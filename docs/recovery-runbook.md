@@ -1,0 +1,32 @@
+# 장애 복구 절차 설계
+
+P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 중단·재처리·오프셋 변경과 복원은 각 환경의 운영 승인 절차에 따른다.
+
+## 초기 대응
+
+1. 장애 환경과 채널, trace ID, 이벤트 위치, 현재 generation, 마지막 성공 시각을 기록한다. Kafka lag, outbox pending age, `RUNNING` oldest age, lease 만료율을 함께 확인한다.
+2. 신규 상태 변경을 제한한다. 결과가 불명확할 수 있는 외부 공급사·게시 worker를 먼저 끄고, 공유 자원 문제가 있으면 해당 환경의 Content Foundry 역할을 일시 중지한다.
+3. 현재 job·attempt·lease와 DB의 승인·revision, Kafka offset, immutable object의 checksum 및 외부 ID를 대조한다. 증거 사본에는 비밀값과 원문 전체를 넣지 않는다.
+
+## 유형별 복구
+
+| 증상 | 확인 및 조치 | 재개 조건 |
+| --- | --- | --- |
+| outbox 지연 증가 | broker health, relay 오류, oldest age와 만료 claim 확인. 장애 해소 뒤 relay가 원래 eventId로 재발행 | 중복 전달이 inbox no-op, outbox backlog 감소 |
+| DB 장애 또는 worker 포화 | 해당 consumer만 pause. DB pool과 오류, 슬롯·on-hold offset 확인 후 제한 재개 | 미커밋 레코드 복귀, poison DLT 증가 없음 |
+| `RUNNING` 정체 | job generation과 heartbeat를 기록. 로컬 작업은 만료 복구, 외부 작업은 제출 여부 대조 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
+| poison DLT | 원본 topic/partition/offset, schema, 오류 및 DLT 발행 상태 확인. 계약 또는 데이터 오류 수정 | 현재 주체·채널·revision·generation 검증 및 승인된 재처리 |
+| 업무 실패 DLT | retry 소진 원인과 현재 승인 상태 확인. 조치 후 re-drive는 새 event ID/generation으로 기록 | retry가 합법적인 상태이고 중복 외부 효과 없음 |
+| 외부 효과 불명 | reconciliation 상태 유지. 요청 키, remote ID, 공급사·업로드 상태 확인 | 이미 반영된 효과를 연결하거나 미반영 증거와 승인으로 재실행 |
+| object 저장과 DB 반영 불일치 | object hash·attempt·최종 참조 대조. 검증된 object만 연결. 정리 전 유예·역참조 검사 | 승인 hash와 실제 파일 일치 |
+| 주장·권리 문제 | 예약 게시 보류, 영향 revision과 publication 기록, 새 근거 검수 | 새 승인 이후 해당 채널의 허용된 공개 전이 |
+
+## 백업 후 복원 리허설
+
+1. 복원 시각, PostgreSQL 백업 식별자, 대응 object 버전·해시, Kafka topic·partition별 offset 참고값을 함께 기록한다.
+2. 새로운 DB 및 bucket에 복원하고 호환 앱 버전으로 schema와 참조 무결성을 확인한다. publisher와 유료 공급사는 비활성 상태로 시작한다.
+3. 백업 시점 이후 outbox/inbox·lease 및 Kafka committed offset 차이를 대조한다. DB보다 offset이 앞서 있으면 replay 가능 범위와 중복 효과를 검토한다. 공유 group 오프셋 변경 없이 격리된 복구 그룹 또는 기존 기록 기반 재배정으로 먼저 검증한다.
+4. 결과 파일과 승인 해시, 외부 요청 및 업로드 상태를 대조한다. sample job의 유실, 중복 결과, scope 누출 여부를 확인한다.
+5. 읽기 경로 → relay/로컬 worker → 승인된 외부 역할 순으로 재개한다. 재개 뒤 backlog, 오류율, 기존 서비스 영향과 대조 결과를 기록한다.
+
+RPO/RTO 목표는 DB·스토리지 운영 위치, 백업 주기 및 리허설 결과를 바탕으로 확정한다. 실제 목표, 복원 시간과 손실된 구간, 재처리 범위를 운영 변경 기록에 남긴다.
