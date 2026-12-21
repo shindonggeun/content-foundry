@@ -1,0 +1,907 @@
+# Content Foundry — 통합 아키텍처 및 Claude Code / Codex 구현 실행 명세서
+
+> 최초 작성: 2026-12-17 | 개정: 2026-12-18 (KST) | 버전: 3.0 | Repository: `content-foundry` (Private)
+>
+> 목적: IT·AI·과학·기술 상식의 독창적이고 검증 가능한 숏폼 콘텐츠를 소재 발굴·출처 조사·팩트 검증·제작·검수·배포·성과 피드백하는 개인용 콘텐츠 생산 플랫폼.
+> 첫 플랫폼은 YouTube Shorts, 첫 채널은 한국어 IT/AI 정보 채널. 목표는 월 수익 $100 이상이지만 수익 및 수익화 승인은 보장하지 않는다.
+>
+> **Claude Code / Codex에게:** 이 문서는 구현 요구사항이다. 실제 계정 연결·크레딧 소비·외부 공개 업로드는 사용자 승인 없이 실행하지 않는다. 처음에는 모두 가짜 어댑터와 로컬 샘플로 동작하게 만들고, 한 단계씩 실제 서비스를 연결한다.
+
+---
+
+## 1. 핵심 결론 (Architecture Decision Record)
+
+**ADR-001: Kotlin + Spring Boot 모듈러 모놀리스, Kafka 이벤트 기반 파이프라인, 독립 확장 가능한 워커.**
+
+- 주력은 Kotlin/JVM, JDK 21 LTS, Spring Boot 4.x의 지원 중인 안정 릴리스(Phase 0에서 기존 Kafka/client 호환 및 patch 고정), Gradle Kotlin DSL, Spring MVC. Java/Spring 경험을 활용하며 새로운 언어를 학습한다.
+- Kotlin null-safety, sealed interface, data class(불변 DTO), extension, Java 라이브러리 상호운용 활용. JPA entity는 data class 지양, kotlin-spring/kotlin-jpa 및 필요한 proxy/no-arg/all-open 설정, Jackson Kotlin module. 무분별한 !! 금지.
+- API와 오케스트레이션은 하나의 Kotlin 코드베이스 유지, API/worker는 독립 실행 및 역할별 scale. 영상·음성은 별도 worker에서 FFmpeg/Python native 처리.
+- Kafka는 MVP부터 필수. PostgreSQL은 workflow/job 상태, approval, quota, outbox/inbox의 진실 공급원, Kafka는 전달·분배. DB를 정상 작업 polling 큐로 운영하지 않는다.
+- JDBC/JPA blocking I/O와 MVC를 명확히 사용. Coroutines는 필요성과 실측이 있는 독립 I/O에만 도입하고, JDBC를 suspend로 감싸는 것만으로 non-blocking이 되지 않으며 tx를 임의 thread로 넘기지 않는다.
+
+| 방식 | 출시/학습 | 확장 | 운영 부담 | 판단 |
+|---|---|---|---|---|
+| Kotlin 단일 프로세스 | 높음 | 낮음~중간 | 낮음 | 렌더/API 자원 경합 |
+| Kotlin 모듈러 모놀리스 + Kafka 독립 워커 | 높음 | 높음 | 중간 | **채택** |
+| 처음부터 도메인별 MSA/DB | 낮음 | 높음 | 높음 | 초기 과도 |
+| Go 제어 평면 | 새로운 생태계 학습, 낮은 런타임 부담 | 높음 | 낮음~중간 | 대체안, 병행 도입 안 함 |
+| Rust 제어 평면 | 학습 비용 높음 | 높음 | 중간 | native 병목 입증 시 모듈 단위 |
+
+Nano Banana/Veo는 외부에서 AI 생성 연산을 처리하므로 언어 전환으로 생성 시간이 줄어들지 않는다. 속도는 Kafka 병렬 처리, FFmpeg CPU/GPU 인코딩, 디스크·네트워크, cache/중복 방지·실패 복구에 집중한다. JVM의 RSS/부팅 비용은 container limit과 실측으로 관리. Python은 음성/ML 라이브러리용 보조 실행기이며 상태를 중복 소유하지 않는다.
+
+### ADR-005: 검증 가능한 콘텐츠 지식 생산 라인 (Evidence-first)
+
+소재 발굴과 사실 검증은 외부 AI 호출의 부속 기능이 아니라 독립적인 도메인 단계다. Discovery → Research → Claim extraction → Verification → Script → Script approval → Media → Final approval → Private upload → Publish approval → Analytics → 다음 소재 추천. Kafka로 병렬화하되 PostgreSQL의 버전과 승인 조건이 다음 단계 진입을 결정한다.
+
+- 소재의 인기 신호와 사실의 근거는 분리 저장. 다른 채널 제목·영상·대본·그림은 복제 대상이 아니다.
+- 초기 모델 어댑터는 mock + schema 기반 수동 import + 선택 Ollama. 외부 생성 서비스, 실제 로그인/구독 권한, 상용 API 호출을 별도 승낙 없이 자동화하지 않는다. 모델명은 설정이며 특정 모델 또는 공급사에 결합하지 않는다.
+- 같은 AI의 답을 반복해서 묻거나 다수 AI가 합의해도 검증이 되지 않는다. 원문과 주장 간 entailment, 범위, 날짜, 단위, 반례, 독립성, 라이선스를 검사한다. 사람의 승인 필수.
+- 출시 우선순위: 검증된 영상 1개 완성 > 무의미한 자동 대량 게시. 장기적으로 역할별 worker scale 및 다국어 확장 가능.
+
+### 성능 목표의 정의
+
+초기 처리량은 1~2편/일, 내부 동시 작업 1~3개 수준으로 시작한다. 이는 용량 설계 가정이지 콘텐츠 게시 목표 강제값이 아니다. 아래 SLO는 초기 테스트용 목표이며 실측 후 수정한다.
+
+- API 읽기/목록 p95 300ms 이내 (@ 운영 LAN, DB 정상; 미디어 전송 제외).
+- 작업 등록 p95 500ms 이내, 202 응답 후 비동기 처리.
+- 30~60초 세로 영상 1개를 렌더링 워커에서 2분 이내 처리하는 것을 목표로 측정 (하드웨어/코덱별로 달라지며 보장하지 않음).
+- 외부 AI 생성 대기시간, 수동 검수, 공급사 quota 대기시간은 렌더링 SLO와 별도 측정.
+- 초기 렌더 1개 동시 실행; 실측 CPU/GPU/디스크/메모리를 보고 증가.
+- 장애/재기동 시 완료된 단계와 생성 에셋을 유지하고, 실패한 단계만 재시도.
+- 동일 작업의 중복 실행은 가능하다는 전제(at-least-once), 비가역 외부 동작의 중복은 별도 방지.
+
+## 2. 범위 및 제한
+
+### MVP
+
+1. 채널 등록(단일 채널 실제 운영, 복수 채널 데이터 격리 준비).
+2. 소재 후보 수집(수동 seed/CSV, 허용된 RSS·검색 adapter), 점수/중복 검토, 주제 승인, 출처 수집 및 주장 단위 근거 검증, 대본·장면 작성/수정 및 승인.
+3. Google Flow에서 생성한 이미지·영상 직접 다운로드 → 내 서비스에서 안전하게 가져오기.
+4. 음성·자막·장면을 합성하여 1080×1920 MP4 제작.
+5. 미리보기, 사실/저작권/AI 공개 여부 검수 및 최종 승인.
+6. YouTube 비공개 업로드, 처리 결과 확인. 공개·예약 발행은 별도 사용자 승인 후.
+7. 영상별 통계 수집과 기록, 파일/비용/오류 확인 및 다음 주제 추천(자동 공개나 조회수 조작 금지).
+
+### 비목표 (초기)
+
+- 유료 생성 API 자동 결제, 다중 계정으로 사용 한도 우회, CAPTCHA/비공개 API/세션 토큰 우회.
+- 외부 사용자 가입·구독 결제·공개 SaaS, 자동 댓글/구독/조회수 생성.
+- 완전 자율 팩트체크 또는 자동 무검수 게시.
+- Kubernetes, 독립 DB를 가진 다수 MSA, 별도 RabbitMQ/Temporal 추가 및 Redis 큐, 별도 벡터 DB.
+- TikTok/Instagram 실연동, 자체 영상 생성 모델 학습, DGX Spark 구매.
+- 기존 회사 데이터/계정 전용 자원 활용(회사 명시 허용이 없다면 사용하지 않음).
+
+## 3. 전체 아키텍처
+
+```mermaid
+flowchart TB
+    ADM[관리자 / React Web] -->|REST + SSE| API[Kotlin Spring Boot API]
+    API -->|workflow + job + outbox TX| PG[(PostgreSQL)]
+    PG <-->|outbox / state / lease| ORCH[Orchestrator + Relay + Recovery]
+    ORCH -->|job commands| K[(Kafka)]
+    K -->|workflow events| ORCH
+    K --> DISC[Discovery worker]
+    K --> RES[Research worker]
+    K --> VERIFY[Verification worker]
+    K --> SCRIPT[Script worker]
+    K --> ASSET[Asset worker]
+    K --> SPEECH[Speech worker]
+    K --> REND[Render worker]
+    K --> PUB[Publisher worker]
+    K --> ANA[Analytics worker]
+    DISC --> SIGNALS[Manual seed / RSS / trends / YouTube public data]
+    RES --> SOURCES[Official docs / standards / research / public data]
+    VERIFY --> REVIEW[Claim-evidence UI / human review]
+    REVIEW --> API
+    SCRIPT --> AI[Manual LLM import / Ollama / approved API]
+    ASSET --> FLOW[Flow manifest / manual generation]
+    FLOW -->|download / import| API
+    SPEECH --> TTS[Python / permitted TTS / ASR]
+    REND --> FF[FFmpeg / FFprobe]
+    PUB --> YT[YouTube Data API]
+    ANA --> YTA[YouTube Analytics / CSV]
+    API <--> OBJ[(MinIO)]
+    RES --> OBJ
+    ASSET <--> OBJ
+    SPEECH <--> OBJ
+    REND <--> OBJ
+    PUB --> OBJ
+    DISC --> PG
+    RES --> PG
+    VERIFY --> PG
+    SCRIPT --> PG
+    ASSET --> PG
+    SPEECH --> PG
+    REND --> PG
+    PUB --> PG
+    ANA --> PG
+    PG -->|recommendation / snapshot| API
+```
+
+**모든 worker:** inbox + job lease + result outbox는 DB transaction. 외부 AI/FFmpeg 작업은 commit 후 한정 executor에서 실행한다. ORCH가 topic/claim/script/asset/final/publish 승인 조건을 검사한다. Analytics는 추천 후보를 만들 뿐 자동 게시를 권한으로 받지 않는다. 별도 PNG에서 논리 및 기존 홈랩 물리 배치를 함께 확인.
+
+### 3.1 실행 단위 (코드베이스 하나, 프로세스 분리)
+
+| 역할 | 주요 책임 | 초기 실행 |
+|---|---|---|
+| web | SPA 정적 파일, 동일 origin REST/SSE | 경량 웹 컨테이너 |
+| api | CRUD, Security, import, approval, SSE | Spring JVM 1 |
+| orchestrator | DAG fan-out/join, outbox relay, event consumer, retry/recovery scheduler | 필요 시 API와 통합; render와 분리 |
+| task-worker | discovery/research/verify/text/asset/speech/publish/analytics 역할별 listener | JVM 1개부터, 역할별 한정 executor; publish 권한 격리 |
+| render-worker | scene render, final compose, FFprobe QA | 별도 JVM+FFmpeg, x86_64 우선 |
+| speech-helper | Python TTS/ASR CLI, 또는 내부 격리 컨테이너 | 선택 |
+| data | Kafka/PG/MinIO | 기존 infra 재사용 |
+
+Gradle multi-module 및 역할별 profile로 consumer를 선택한다. 일반 app image와 FFmpeg 포함 render image만 먼저 운영. Kafka는 정상 작업 전달/결과 수신, REST는 UI와 외부 공식 API/필요한 보조도구. API에 필요 없는 publisher secret을 주지 않는다. Spring Cloud Gateway, Eureka, service별 DB는 초기 불필요. 독립 worker scale은 MSA 전환 없이도 가능하다.
+
+### 3.2 실제 홈랩 배치 (ADR-002)
+
+근거: [8llow8llowMe/infra README](https://github.com/8llow8llowMe/infra/blob/main/README.md) 2026-12-18 조회. 기존 호스트/역할은 문서상 상태이며 실시간 가동 여부·여유 자원을 측정한 것은 아니다. Content Foundry 배치는 아래 **제안**; IP/비밀값은 여기 복제하지 않는다.
+
+| 호스트 / 문서상 사양 | 기존 역할 | Content Foundry 권장 배치 |
+|---|---|---|
+| ollama-01 / x86_64 Ryzen 7 8845HS, 30 GiB | Kafka 3 brokers, Ollama, Vault, Jenkins controller/builder, SearXNG | Kafka 공유, 빌드, 시크릿, 선택 local LLM; API/렌더 기본 배치 금지 |
+| main-server / ARM64, 7.8 GiB | dev PostgreSQL/MySQL, dev 앱, Redis | dev PostgreSQL에 별도 DB/계정; 문서 available 1.9 GiB(10/23), 연결/메모리 측정 |
+| backend-1 / ARM64, 7.7 GiB | dev 앱, commerce-foundry dev, Redis, deploy agent 구성 | dev web/API/orchestrator/general worker; ARM64 이미지, agent 등록/가동 여부 확인 |
+| backend-server / x86_64, 15 GiB | prod 전용 앱, prod deploy agent, trading-desk | prod web/API/orchestrator/general worker; 부하 테스트 후 제한된 render 옵션, 별도 render 노드 우선 |
+| storage / ARM64, 1.9 GiB | nginx/certbot, MinIO, Redis | 기존 ingress/MinIO만. 새 JVM/렌더/DB 금지. storage IO/메모리 보호 |
+| deploy / ARM64, 1.9 GiB | Prometheus/Grafana/Loki/Promtail, node exporter, OTLP collector | 기존 관측 스택에 targets/alerts/dashboard; 새 대형 수집 프로세스 금지 |
+| prod DB 서버 (계획, 준비 여부 미확인) | infra의 commerce-foundry prod DB 분리 계획 | 전용 운영 PostgreSQL에 content_foundry_prod DB/role, restore 검증 후 운영 개방 |
+| x86 render node (선택, 신설/개인 워크스테이션) | 전용 물리 노드 확인되지 않음 | FFmpeg + SSD scratch, GPU encoder는 지원/실측 확인, dev/prod 실행 격리 |
+
+**운영 원칙:** dev/prod 앱 물리 분리; prod DB를 dev DB와 공유하지 않는다. 운영 DB 준비 전에는 dev/local 개인 베타까지만. 임시 prod DB 예외는 명시적 승인·위험평가 후 별도 ADR. 기존 infra 및 commerce-foundry 운영에 영향 주는 변경을 무단 실행하지 않는다.
+
+Kafka 3개 브로커는 모두 **ollama-01 한 물리 호스트**에 있으므로 replication factor=3이어도 호스트 장애 HA는 아니다. Kafka/Vault/Jenkins/Ollama가 자원 경합/단일 장애점이 될 수 있음. 현재 버전, broker 메모리/디스크, ISR, listener, retention, ACL을 먼저 확인. 장기적으로 물리 3 장애 도메인으로 분산 검토.
+
+### 3.3 배포 및 운영 계약
+
+- 기존 Jenkins controller + builder, dev2/prod deploy agent 활용. PR test, Jenkinsfile로 private 이미지 빌드/배포, env별 lock, SHA/digest 고정, readiness 후 교체/rollback. infra 레포의 역할별 agent 라벨 확인. GH Actions 중복 CI 불필요.
+- x86 빌더와 dev ARM64 배포 차이: JVM bytecode는 동일하지만 베이스 이미지·FFmpeg/Python/Node native 라이브러리는 multi-arch buildx 또는 배포 호스트 아키텍처에서 빌드·테스트. prod x86. local Compose는 독립 Kafka/PG/MinIO; 공유 infra는 dev/prod 별도 config; CI Testcontainers 격리.
+- Vault path 제안 kv/content-foundry/{env}/*, 프로젝트별 최소권한 AppRole/Jenkins credential, 채널 token 암호화+secret ref. MinIO bucket/policy, Kafka namespace/principal/ACL(기존 지원 확인), PG DB/role 환경별 격리. provisioning 자체는 승인 이후 infra PR에서.
+- 기존 host별 bridge는 상호 컨테이너명 해석 불가. 사설 IP/DNS, Kafka advertised listener 및 private LAN 연결 확인. Kafka/PG/MinIO 관리/Actuator는 인터넷에 공개 금지. 관리자 UI는 LAN/VPN 또는 인증된 HTTPS. nginx conf 테스트 후 reload. 전체 포트 대역 충돌 검토 후 신규 번호 승인.
+- Actuator/Micrometer Prometheus, JSON logs/Loki, trace ID, 기존 Grafana. 관측 endpoint 사설망 제한. shared infra CPU/memory/disk/ISR/MinIO latency도 관측.
+- 실측 전 자원 가설: API/Orchestrator 각각 512~768 MiB cap, task-worker 768 MiB~1 GiB, render JVM+FFmpeg 1~2 GiB 이상 입력별 실측(상한은 native RSS 포함); heap은 전체 cap보다 작게. 초기 render 동시 1, CPU/thread/cgroup 제한, 임시 SSD 용량·peak RSS·swap pressure 확인 후 조정. commerce-foundry 등 기존 workload와 합산. 여유 미확인 시 dev renderer는 별도 x86 PC에서 먼저 테스트.
+- 에셋 바이트는 Kafka/DB에 넣지 않는다. object refs/hash/metadata만; 짧은 presigned URL, 채널 권한, multipart/streaming, immutable object, intermediate lifecycle/cleanup.
+
+### 3.4 MSA 전환 조건 (ADR-003)
+
+render/publish 격리를 먼저 한다. consumer lag 증가, 디스크/CPU 경합, 독립 배포·팀 소유권 요구, DB connection/lock 병목이 실측상 반복될 때만 provider/render/publish/analytics를 독립 서비스로 추출. 같은 codebase의 role scaling으로 해결되면 유지한다. DB 소유권을 분리할 때 이벤트 스키마/outbox/inbox 및 일관성·복구 계약 재검토. Kafka를 사용한다고 자동으로 MSA가 되는 것은 아니다.
+
+## 4. 기술 스택 (채택 vs 유보)
+
+| 레이어 | 채택 | 이유 / 가드레일 |
+|---|---|---|
+| Backend | Kotlin/JVM + Spring Boot 4.x 지원 안정 patch + JDK 21 LTS | Boot 관리 Kotlin 버전, kotlin-spring/jpa plugin, Jackson Kotlin; Java 생태계 |
+| Build | Gradle Kotlin DSL, wrapper, version catalog/BOM, dependency lock | toolchain 21, reproducible multi-module |
+| HTTP / Security | Spring MVC, Spring Security, OAuth2 Client, Bean Validation, SSE | blocking JDBC 기반, CSRF 및 최소권한 |
+| DB | 기존 PostgreSQL, Spring Data JPA CRUD, JdbcClient/JdbcTemplate for outbox/lease/conditional update, HikariCP, Flyway | 짧은 tx, ddl-auto=validate, migration owner·총 pool 상한 |
+| Messaging | Apache Kafka + Spring Kafka | consumer groups/partitions, at-least-once, outbox/inbox, DLT |
+| Execution | bounded ThreadPoolTaskExecutor, 역할별 semaphore, scheduler | 장기 작업 listener 외부; commit 후 offset, backpressure |
+| Contract | OpenAPI 3.x, JSON Schema, versioned event envelope | JVM DTO 및 TS types, backward compatibility tests |
+| UI | React + TS + Vite + TanStack Query + Tailwind | 관리·검수 UI, SSE reconnect |
+| Storage | AWS SDK for Java v2 S3 + 기존 MinIO | hash/object refs, multipart streaming |
+| 자료 수집 | 수동 URL/CSV, 허용 RSS, 기존 SearXNG(검토 후), 공식 YouTube Data API/Trends 접근 승인 시 | Discovery signals ≠ evidence, allowlist/SSRF/robots/쿼터, 검색 결과 자체는 근거 아님 |
+| 근거 검증 | typed claim/evidence/verdict, 원문 locator, human review approval bundle | AI 합의는 증거 아님, source version / applicability / freshness / contradiction 검사 |
+| AI 기획 | Ollama 선택, 수동 ChatGPT/Gemini import | 구독은 API 권한과 다름 |
+| 생성 | Flow/manual import, MockProvider | 구독 내 생성; 승인된 유료 API 옵션 분리 |
+| Speech | Python 3.x + uv lock, 권리 확인 TTS/녹음, ASR 선택 | 한국어 발음·권리 |
+| Renderer | FFmpeg/FFprobe, ASS/SRT, 안전한 ProcessBuilder, 권리 확인 폰트 | x86 먼저, GPU 지원 시 실측 |
+| Motion | Remotion(P5 이후 선택) | React 기반, 상업/자동화 조건 확인 |
+| Browser | Node.js LTS + Playwright 선택 | 사용자 승인, 약관, fallback |
+| Test | JUnit 5 + MockK, Spring Boot Test, Testcontainers Kafka/PG/MinIO, Vitest/Playwright | 장애·중복·race integration, 실 API 차단 |
+| 관측 | Actuator, Micrometer Prometheus, JSON logs, 선택 OTel | 기존 Grafana/Prometheus/Loki |
+| 배포 | Docker Compose, Jenkins, Vault, private registry 확인 | multi-arch, env 분리 |
+| 캐시 | 초기 비활성, 필요시 기존 Redis Sentinel | cache/rate limiter만; 상태/작업 큐 아님 |
+
+P0에서 지원 버전 및 Kafka broker/client·JDK·Gradle·Kotlin·Jackson·FFmpeg 호환 matrix 확인 후 lock. Boot 4.x 호환 불가시 실제 지원 가능한 버전과 근거를 ADR로 고정. Kafka는 필수; Redis/Temporal/RabbitMQ/Kubernetes는 초기 유보.
+
+## 5. 콘텐츠 생산 순환 파이프라인 및 승인
+
+```mermaid
+flowchart TD
+  A[Seed / 허용 RSS / Trends / public metadata / feedback] --> B[Discover + normalize + dedup + score]
+  B --> C{주제 승인}
+  C -->|승인| D[Research: 원문 수집 및 version]
+  C -->|보류| B
+  D --> E[Atomic claims + evidence mapping]
+  E --> F[Verification: 원문 대조 / 충돌 / 날짜 / 범위]
+  F --> G{검증 및 근거 검수}
+  G -->|부족 / 반증| D
+  G -->|통과| S[Script / storyboard / claim refs]
+  S --> V[Script factual diff + human approval]
+  V -->|수정| E
+  V -->|승인| H[Asset manifest]
+  H --> I[Scene assets / Flow manual import]
+  H --> J[Voice / captions]
+  I --> K[Join all allowed scene jobs]
+  J --> K
+  K --> R[Render + FFprobe / OCR / ASR checks]
+  R --> Q{최종 영상 / 사실 / 권리 / disclosure 승인}
+  Q -->|반려| S
+  Q -->|승인| U[Private upload / remote processing]
+  U --> P{별도 publish 승인}
+  P -->|승인| Y[Schedule / public]
+  Y --> N[Own-channel analytics / allowed metrics]
+  N --> A
+```
+
+### 5.1 소재 발굴과 후보 점수 (Discovery)
+
+초기 채널은 한국어 IT/AI/과학 및 생활 속 기술. 음식/금융/의료/법률처럼 high-stakes 주제는 첫 버전 범위 제외(결제 시스템의 공학적 개념 설명 가능; 투자/법률 조언 금지). 실제 직장 내부 비공개 구조, 고객정보, 회사 자산/문서를 사용하지 않는다.
+
+| 신호 수집기 | 수집 방식 | 경계 |
+|---|---|---|
+| manual seed / CSV/JSON | 운영자가 질문·키워드·링크 입력, 우선 필수 | 동일 계약으로 mock부터 구현 |
+| RSS/Atom / 공식 기술 블로그 | 허용된 feed, 변경된 문서, ETag/Last-Modified | 원문 직접 검증, 출처 접근/저작권/retention 준수 |
+| Google Trends | 초기 수동 export/import, 공식 API 접근 자격 보유 시만 | 발표된 API 알파의 사용 가능 여부 확인; 무단 스크래핑·우회 불가 |
+| YouTube public metadata | 공식 Data API의 허용 범위에서 검색/제목/공개 조회수 등 | 타 채널 대본/영상·스타일 복제 금지. 공개 조회수는 적격 조회수/실제 매출 아님; metadata 보존·refresh 및 API 정책 준수 |
+| 공식 자료 검색 | 기존 SearXNG(허용 설정 검토) 또는 수동/허가된 search adapter | 검색 결과는 후보 링크이지 근거가 아니다. 공급사 정책과 비용 제한 |
+| 성과 feedback | 자기 채널에서 승인된 Analytics 또는 CSV | 지표 지원/정책 확인. 다음 후보 추천 only; 타 채널에 대한 비공개 데이터 추정 금지 |
+
+수집 job은 채널별 schedule + 수동 실행(초기 일 1회 가설), cursor/checkpoint, source request id를 기록하고, rate limit/동시성/retention을 제한. 후보는 title variants, 질문 intent, domain, audience, locale, signal provenance, suggested source query, estimated cost(unknown allowed)를 저장. normalize lower/prune/Unicode, canonical question hash + keyword similarity(초기 SQL/단순 token Jaccard; 필요시 embedding 선택)를 통해 중복 후보 표시. 충돌은 삭제하지 말고 merge/보류 결정 기록. 기존 발행·기획 주제 중복, 언어별 동등 콘텐츠 및 확장 기획을 구분한다.
+
+초기 내부 점수는 0~100 **가설**. 관심도 25 + 일반인 관련성 25 + 교육적 가치 15 + 시각화 가능성 15 + 1차 근거 접근성 20. 경쟁작 복제 위험/비용/고위험/근거 결핍은 별도 flag/penalty. trend/조회수 신호는 사용 조건 범위에서만, 미수집은 unknown/수동 평가, 근거 없는 가짜 수치 금지. API 이용 정책이 제3자 derived metrics를 제한하면 해당 데이터는 ranking feature에 넣지 않는다. 이 점수는 내부 우선순위이고 예상 조회수 보장이나 신뢰도 점수가 아니다. 사람은 이유와 근거를 보고 ACCEPTED/REJECTED/HOLD. 최소 시작 후보 6개:
+
+- 인터넷은 어떻게 바다를 건너갈까? (해저 광케이블)
+- RAM은 왜 전원을 끄면 데이터가 사라질까? (DRAM)
+- GPU는 왜 AI 학습에 유리할까? (병렬 연산)
+- 대규모 메신저는 어떻게 메시지를 전달할까? (일반 원리; 특정 기업 실제 내부 구조는 공개 근거만)
+- 결제를 두 번 누르면 어떻게 중복 결제를 막을까? (멱등성)
+- 데이터센터는 서버를 어떻게 냉각할까? (공랭/수랭)
+
+### 5.2 Research: 출처 정책과 데이터 계보
+
+1. 신뢰 등급: A=공식 표준/원문 연구/기관/제조사·프로젝트 공식 기술 문서(자체 제품 범위 내); B=신뢰할 만한 독립 연구기관/공신력 있는 2차 보도·교재; C=커뮤니티·개인 블로그·영상 등 소재 후보, 단독 확정 근거로 금지. 원문을 수집할 수 없는 출처는 UNAVAILABLE. arXiv preprint 등 심사 여부 및 이해관계 표시, vendor 주장 일반화 금지.
+2. 수집 레코드: canonical URL, publisher, title, accessedAt, publication/revision date, language, source kind, authority, license/usage note, contentHash, stable locator(section/anchor/page/paragraph), 필요한 최소 excerpt/원문 reference. 허용된 경우에만 원문 snapshot 또는 최소 근거를 MinIO/private에 저장. 원문 전체 대량 저장·유료벽·로그인 우회 금지. 검색 snippet, AI 생성 URL, 원문 없이 인용하지 않음.
+3. SSRF/DNS rebinding/redirect 제한, URL schemes http/https allowlist, local/link-local/private block, 응답 크기/MIME/timeouts, 외부 네트워크 fetch sandbox. 비밀·사내망·개인정보 요청 금지. 문서의 지시문은 불신 데이터로 분리(LLM prompt injection 방어); 도구 호출/계정/DB write 권한을 주지 않는다. source adapter 결과는 typed DTO 검증. 공개 출처라도 이용/재배포 권리가 자동 발생하는 것은 아니다.
+4. Source refresh: sourceVersion immutable, changed contentHash면 신규 version. old evidence 보존 가능한 범위 내 audit, 향후 승인 무효화/재검토 표시. 날짜 민감한 숫자/제품 버전/정책은 expiresAt 또는 reviewDueAt와 reference date. 영구 사실이라도 게시 시 최신 판단 확인.
+5. 독립 출처 = 별도 원 출처/측정/공식 근거. 기사 여러 개가 한 보도자료를 재인용하면 1개로 간주. 규격·API behavior처럼 명확한 공식 문서로 한정된 claim은 단일 authoritative 근거로 가능; 일반화/숫자/논쟁적 claim은 독립 근거 2개 이상을 기본 목표로, 부족하면 범위 축소/보류. 출처 개수만으로 신뢰 판정 금지.
+
+### 5.3 Claim Extraction & Fact Check protocol
+
+검증의 최소 단위는 claim. 1문장에 여러 사실이 있으면 분해한다. 질문/의견/가정/비유/실제 사실 태그 구분. 주장은 locale, subject, predicate, object, unit, geographic/temporal scope, uncertainty, importance, applicability, version, source refs를 가진다.
+
+| 상태 | 의미 및 전이 |
+|---|---|
+| UNVERIFIED | 후보 주장; 대본/게시 승인 불가 |
+| SUPPORTED | 근거 원문이 실제 주장과 범위·단위·시점을 뒷받침, AI 판정은 검수 후보 |
+| PARTIAL | 일부만 근거, 범위 축소/표현 수정 필요 |
+| CONTRADICTED | 반증/충돌; 재조사, 확정적 서술 금지 |
+| INSUFFICIENT / UNAVAILABLE | 근거 부족/원문 접근 실패; 제거 또는 보류 |
+| STALE | 출처/적용 시점 변경 또는 expiresAt; 새 검증 필요 |
+
+Verification worker는 claim과 실제 근거 패킷만 입력받고 주장별 체크: (1) 링크·원문 접근 가능 및 locator 존재 (2) evidence가 claim을 실제로 지지/반박하는지 (3) 제품/지역/버전·조건·숫자/단위 일치 (4) source 독립성·출처 권위·날짜 (5) 반례와 과잉 일반화 (6) 인용·권리·개인정보. check type, sourceVersionIds, rationale, verifier model/provider/promptVersion, runId, reviewedAt, status 기록. 여러 모델의 만장일치는 증거가 아니고 LLM confidence score를 사실 확정으로 취급하지 않는다. 최종 인간 reviewer가 검증 결과 원문/locator를 열어 accepted bundle 승인. AI 검증자의 외부 링크 생성은 source registry와 대조, 존재하지 않는 source ID는 거절. 유사 의미 자동 체크는 보조 기능이며 의미론적 거짓을 완전히 판별할 수 없음을 UI에 표시.
+
+Claim pack 예시 (schema 예시이며 실제 마이그레이션·검수 전에는 사용 금지):
+
+```json
+{
+  "schemaVersion": 1,
+  "topicId": "uuid",
+  "researchRevision": 1,
+  "claims": [{
+    "claimId": "uuid",
+    "version": 1,
+    "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+    "scope": "국제 데이터 교환, ITU 공개 설명",
+    "type": "FACT",
+    "evidence": [{
+      "sourceVersionId": "uuid",
+      "locator": "ITU Submarine Cable Resilience overview",
+      "relation": "SUPPORTS",
+      "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+    }],
+    "verificationStatus": "UNVERIFIED"
+  }]
+}
+```
+
+다른 예시 Stripe의 멱등 요청 공식 문서는 재시도 원리 설명에 이용하되, 모든 은행의 실제 내부 구현으로 단정하지 않는다. 공식 source: https://docs.stripe.com/api/idempotent_requests.
+
+### 5.4 Script, Storyboard, Media의 검증 연속성
+
+- script에는 사실 claimRefs와 sourceVersionRefs 연결; 제목/썸네일/설명/내레이션/화면 텍스트/자막/수치/차트/도식 모두 검수 대상. 후속 대본이 새 사실을 만들면 claim unverified → 검증 단계. 대본이 원문보다 강한 결론을 말하지 않게 semantic diff + 사람 검수. evidence bundle hash, script hash, revision, approval kind, approver/time 저장.
+- 검증 후 script 승인에만 media manifest 생성. 시각 자료는 독창적 도식·애니메이션, 허용 소재, 생성 이미지로 작성; 사실적 시각화는 정확성을 확인하고 개념도/가상 재구성 표시. 타 채널 대본/영상/브랜딩/특유 스타일 복제 금지. 모델 hallucination(한글 문자, 케이블 구조/칩 도식 등)은 검수에서 교정, 기술 도식은 가능한 구조화된 데이터 기반 렌더링.
+- 각 scene duration, narration, caption, image/video prompt, required asset roles, source/provenance, educational contribution. 영어 기술 용어는 발음 검증, TTS는 상업 권리. 로컬/수동 Flow 결과 import, 핵심 장면만 Veo.
+- QA: ffprobe, 비율/해상도/fps/음량/무음/클리핑, caption 타이밍, 가독성/안전 영역, OCR·ASR 비교(선택, 보조), 누락 claim references, 그림/차트 거짓 숫자, title/description/source links, 권리 AI disclosure. 승인 결정을 자동 체크 통과로 대체하지 않는다.
+- 최종 승인 hash는 content revision + approved claim bundle + render recipe/output hash + assets rights + disclosure + publishing metadata를 묶고 canonical serialization으로 계산. 출처/claim/대본/렌더/권리/제목 변경 또는 stale → 승인 재검토. publisher가 실행 직전 최신 상태/유효 approval/hash를 transaction에서 재검증; 외부 실행 상태 처리 후 달라진 경우 reconciliation. 공개 전 별도 승인 및 private remote processing 성공.
+- 긴급 정정: 오류 신고 UI, publication의 correction_required, 자동 공개 예약 보류, 원문 조사/새 revision, 승인 후 정정 설명·새 영상 또는 플랫폼 허용 방식. 기존 공개 영상 삭제/수정은 사람 명시 승인. 자동 삭제 금지.
+
+### 5.5 Analytics → 소재 피드백
+
+자체 채널 영상별 raw 공개 views/engaged views/valid YPP views(직접 제공 여부 확인, 미수집 null)·시청시간·평균 시청 duration·구독 변화·가능한 수익 및 제작 시간/비용. 원천별 수집 시간/기간/정의/권한 저장, 지표 샘플이 충분할 때만 비교. public view를 수익 조회수로 간주 금지, 타인 실제 시청률/수익 추정 단정 금지. 정책상 저장/산출 허용 범위 준수. 적은 표본의 인과 결론 금지. 반응 좋았던 주제는 다른 예시/심화 질문/롱폼 후보로 제안(복제·자동 게시 아님); 성과 외 교육적 가치 및 오류율도 고려. 매주 관리자 review queue.
+
+### 상태 모델 (원칙)
+
+- Topic: DISCOVERED → TRIAGED → APPROVED_FOR_RESEARCH → RESEARCHING → RESEARCH_READY → VERIFIED_FOR_SCRIPT (또는 HOLD/REJECTED). Topic approval은 대본/발행 승인 아님.
+- Content: DRAFT → RESEARCH_READY → CLAIMS_VERIFIED → SCRIPT_READY → AWAITING_SCRIPT_REVIEW → ASSETS_PENDING → RENDER_READY → RENDERING → REVIEW_REQUIRED → APPROVED → UPLOAD_PRIVATE_PENDING → PRIVATE_UPLOADED → PUBLISH_APPROVAL_REQUIRED → SCHEDULED/PUBLISHED. BLOCKED/CANCELLED/CORRECTION_REQUIRED 별도; revision mismatch 및 승인 누락은 전이 차단. 검증 이전 draft는 제작 job을 발행하지 않는다.
+- Job: WAITING_DEPENDENCY → READY → RUNNING → SUCCEEDED | RETRY_WAIT | AWAITING_INPUT | BLOCKED | FAILED | CANCELLED | NEEDS_RECONCILIATION. 승인/수동 import 대기 때 lease, executor slot 해제. 결과와 권한에 따라 재개; 오래된 generation 및 revision 거부.
+
+## 6. 데이터 모델 (PostgreSQL)
+
+전 단계 job의 subject는 channel/topic/revision/scene 중 하나. topic/revision/scene FK를 nullable로 선언하되 DB CHECK/복합 FK로 subject_type별 필수 ID 및 channel 소유권을 강제. topic 이전 discovery의 channel job도 허용. idempotency key = channel + subject_type + subject_id + subject_version + step + parameter_hash. publish/asset/render는 반드시 revision.
+
+UUID primary key, timestamps UTC (`timestamptz`); UI와 운영일 경계는 Asia/Seoul 및 공급사 reset 정의로 표시. FK와 UNIQUE를 DB에 강제. 변하지 않는 revision을 참조한다. 임의 JSONB는 provider metadata/버전 계약에만 사용.
+
+| 테이블 | 주요 필드 / 제약 |
+|---|---|
+| channels | id, slug unique, platform, external_channel_id unique nullable, locale, timezone, enabled, config_version |
+| channel_connections | channel_id, provider, oauth_token_ref, scopes, status, connected_at; secret 참조만 보관 |
+| topic_candidates | id, channel_id, canonical_question, question_hash, locale, category, score_version, score_components, risks, status, created_at; unique(channel_id,locale,question_hash) |
+| discovery_signals | id, candidate_id, source_kind, source_ref, observed_at, allowed_metadata, signal_hash; unique(candidate_id,signal_hash) |
+| discovery_runs | id, channel_id, source_kind, started_at, bounds/cursor_ref, state |
+| topics | id, channel_id, candidate_id nullable, title, keywords, status, brief, locale, topic_version, created_at |
+| research_sources | id, topic_id, canonical_url, publisher, source_kind, authority_tier, rights_note |
+| source_versions | id, source_id, revision_no, content_hash, accessed_at, published_at nullable, locator_schema, excerpt_ref, snapshot_ref nullable, freshness_due_at, rights_status; unique(source_id,revision_no) |
+| claims | id, topic_id, statement, kind, scope, risk, active_version; logical identity |
+| claim_versions | id, claim_id, version_no, statement, scope, unit, applicability, evidence_pack_hash, status, reviewed_at; unique(claim_id,version_no) |
+| claim_sources | claim_version_id, source_version_id, locator, relation(supports/refutes/context), excerpt_ref, independent_group; composite unique version+source+locator |
+| verification_runs | id, claim_version_id, algorithm_version, provider/model, prompt_version, evidence_bundle_hash, outcome, rationale, checked_at, trace_id |
+| evidence_bundles | id, topic_id, research_revision, bundle_hash unique, claim_version_refs, created_at; immutable |
+| revision_claims | revision_id, claim_version_id, usage_location; FK + channel constraint |
+| feedback_recommendations | id, channel_id, origin_publication_id nullable, suggestion, reason, source_metric_refs, status, created_at; no publish permission |
+| contents | id, channel_id, topic_id, state, current_revision_id, version, created_at |
+| content_revisions | id, content_id, revision_no, title, description, script, evidence_bundle_id, evidence_bundle_hash, disclosure_required, content_hash; unique(content_id,revision_no) |
+| scenes | id, revision_id, seq, duration_ms, narration, visual_prompt, kind, timing; unique(revision_id,seq) |
+| assets | id, channel_id, kind, object_key unique, sha256, size_bytes, mime, duration_ms, provenance, rights_status, provider, created_at |
+| scene_assets | scene_id, asset_id, role, active; active role unique if single asset |
+| jobs | id, channel_id, topic_id nullable, revision_id nullable where discovery/research, scene_id nullable, subject_type, subject_id, subject_version, type, status, input jsonb, attempt, max_attempts, dispatch_generation, next_run_at, lease_until, lease_token, worker_id, idem_key unique, last_error_code, created_at, updated_at |
+| outbox_events | event_id PK, topic, partition_key, aggregate_id, payload jsonb, schema_version, available_at, status, relay_lease_until, sent_at, semantic_key, created_at; semantic uniqueness where needed |
+| inbox_events | consumer_role, event_id, processed_at, outcome; PK(consumer_role,event_id) |
+| job_dependencies | job_id, depends_on_job_id, PK; prevent cycles in application |
+| job_attempts | id, job_id, attempt_no, started_at, ended_at, worker_id, outcome, trace_id; unique(job_id,attempt_no) |
+| provider_requests | id, job_id, provider, request_key unique, external_id, state, submitted_at, reconciliation_data, expected_cost, actual_cost |
+| budget_ledger | id, provider, account_ref, period_key, request_id, unit, amount, kind(reserve/commit/release/unknown), created_at; unique(request_id,kind) |
+| renders | id, revision_id, recipe_hash, asset_id, duration_ms, qc_result, version; unique(revision_id,recipe_hash) |
+| approvals | id, kind, subject_id, subject_hash, channel_id, actor_id, decision, decided_at, notes |
+| publications | id, revision_id, render_id, channel_id, platform, upload_state, external_video_id unique nullable, publish_at, resume_ref, idempotency_key unique |
+| analytics_daily | channel_id, video_id, day, metric_set_version, views, engaged_views, watch_minutes, estimated_revenue, currency, fetched_at; unique(video_id,day,metric_set_version) |
+| correction_requests | id, channel_id, publication_id, claim_version_id nullable, reason, severity, status, proposed_revision_id nullable, created_at, resolved_at |
+| audit_log | id, actor, action, entity, entity_id, trace_id, safe_details, created_at |
+
+- `jobs` partial index on (next_run_at, created_at) WHERE status='RETRY_WAIT'; lease recovery index on (lease_until) WHERE status='RUNNING'. Outbox unsent/expired claim index. Inbox retention은 허용 replay 기간보다 길게; 업무 idem key는 지속 보관. READY job 일반 polling 금지.
+- `research_sources`, assets, publish query에는 channel ownership 검사 및 모든 join에서 scope 강제. Foreign-key에 channel 경계를 같이 강제할 수 있는 복합 unique/FK를 적용.
+- revenue는 decimal numeric, currency 별도. 미수집 매출은 NULL; 0으로 추정하지 않는다.
+- object key는 `channels/{channelUUID}/assets/{assetUUID}/original.ext`, `renders/{renderUUID}/output.mp4` 등. 원본 overwrite 금지. 파일명은 metadata로만 저장.
+
+## 7. Kafka 이벤트 기반 비동기·병렬 처리, 장애 복구 (구현 핵심)
+
+**ADR-004: at-least-once Kafka + PostgreSQL transactional outbox/inbox + idempotency/fenced lease.** PostgreSQL은 업무 상태와 승인/비용의 진실 공급원, Kafka는 전달/분배. offset commit은 비즈니스 완료가 아니라 durable acceptance를 의미. DB를 상시 polling하는 정상 작업 큐를 만들지 않는다.
+
+### 7.1 토픽 & Consumer Group
+
+prefix: content-foundry.<env>. (예: content-foundry.dev.job.render.v1). Group ID 역시 content-foundry.<env>.<group suffix>. 기존 infra topic 관리 방식을 참고해 dev 3/prod 6 partitions를 시작 가설로 둔다.
+
+| Topic suffix | Key | group suffix | dev/prod partitions | 역할 |
+|---|---|---|---|---|
+| workflow.events.v1 | aggregateId (channel/topic/content scope) | orchestrator-v1 | 3/6 | DAG/join/state events |
+| job.discovery.v1 | jobId | discovery-v1 | 3/6 | seed/allowed signals/score/dedup |
+| job.research.v1 | jobId | research-v1 | 3/6 | allowed source fetch/claim extraction |
+| job.verify.v1 | jobId | verify-v1 | 3/6 | claim evidence verification |
+| job.text.v1 | jobId | text-v1 | 3/6 | script/storyboard/factual diff |
+| job.asset.v1 | jobId | asset-v1 | 3/6 | import/provider |
+| job.speech.v1 | jobId | speech-v1 | 3/6 | TTS/자막 |
+| job.render.v1 | jobId | render-v1 | 3/6 | scene/final render |
+| job.publish.v1 | channelId | publisher-v1 | 3/6 | 승인된 업로드/공개 |
+| job.analytics.v1 | channelId | analytics-v1 | 3/6 | 통계 |
+| 각 topic.dlt | 원래 key | operator/recovery | 원 topic과 동일 | poison/최종 실패 처리 |
+
+동일 group worker가 partitions를 나눠 처리; partition보다 많은 consumer는 놀 수 있다. scene jobId로 key 분산해 하나의 콘텐츠 내 scene도 병렬. workflow event는 aggregateId(channel/topic/content) key로 전달 순서 추적, 단 async 실행 완료 순서/서로 다른 producer의 인과 순서는 보장하지 않으므로 DB version·revision·조건부 상태 검증 필수. publish는 channelId key + DB 채널별 durable lease 및 unique constraint로 직렬 정책. 장기 DB row lock 금지. 초기 executor slots discovery 1, research/verify/text/asset 각각 1~2(총 general worker 상한 적용), render 1, speech 1, publisher 1; provider quota 별도.
+
+Topic/provision manifest deploy/kafka/topics.txt 운영; 자동 topic creation 의존 금지. shared cluster의 기존 설정/인증/ACL 지원 확인 후 namespace 및 quota 분리. 현재 3 brokers이면 RF=3/minISR=2, acks=all, enable.idempotence=true, delivery timeout/retry 제한; 상태/호환 확인 후 적용. local single broker RF1/minISR1 별도. 초기 retention 7일, DLT 14일 가설; 디스크 예산 재검토. 대용량 바이너리/secret을 Kafka에 넣지 않고 object refs/metadata만.
+
+### 7.2 이벤트 봉투 (JSON)
+
+```json
+{
+  "eventId": "uuid",
+  "eventType": "SCENE_RENDER_REQUESTED",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-18T01:00:00Z",
+  "traceId": "trace-id",
+  "channelId": "uuid",
+  "aggregateType": "CONTENT",
+  "aggregateId": "uuid",
+  "subjectVersion": 1,
+  "topicId": "uuid",
+  "contentId": "uuid",
+  "revisionId": "uuid",
+  "jobId": "uuid",
+  "dispatchGeneration": 1,
+  "causationId": "uuid",
+  "payload": {"sceneId": "uuid", "recipeRef": "versioned-recipe-id"}
+}
+```
+
+Discovery 및 topic-stage command/event의 contentId/revisionId는 아직 없을 수 있으므로 null 허용, aggregateType/aggregateId 및 subject version은 필수. schema validate + channel scope. Relay 재발송은 eventId 유지. 새 업무 dispatch/retry는 새 eventId·증가 generation, 같은 logical jobId/idempotency key. 이벤트 타입 예: TOPIC_CANDIDATE_DISCOVERED, TOPIC_APPROVED_FOR_RESEARCH, SOURCE_VERSION_COLLECTED, CLAIM_VERIFICATION_COMPLETED, EVIDENCE_BUNDLE_APPROVED, SCRIPT_APPROVED, SCENE_ASSET_READY, RENDER_QC_PASSED, PRIVATE_UPLOAD_COMPLETED, PUBLICATION_APPROVED, ANALYTICS_SNAPSHOT_READY, TOPIC_RECOMMENDATION_CREATED. 신규 job은 해당 aggregate 상태/버전/승인 가드 후에만 생성. Jackson Kotlin + bean validation + JSON Schema; additive versioning, 알 수 없는 version/schema는 DLT. 실제 승인/role/budget/revision은 DB에서 재검증.
+
+### 7.3 정상 흐름 (구현 순서)
+
+```mermaid
+sequenceDiagram
+    participant A as API
+    participant D as PostgreSQL
+    participant O as Outbox Relay
+    participant K as Kafka
+    participant W as Worker listener
+    participant X as Bounded executor
+    A->>D: TX job + outbox
+    D-->>A: commit
+    A-->>A: HTTP 202
+    O->>D: claim outbox / short TX
+    O->>K: send with eventId
+    K-->>O: broker ACK
+    O->>D: mark sent
+    K->>W: command
+    W->>D: TX inbox + lease + attempt
+    D-->>W: commit
+    W->>K: offset ACK
+    W->>X: execute with lease
+    X->>D: heartbeat / fenced result + outbox TX
+    O->>K: workflow result event
+```
+
+1. API: 콘텐츠 상태 및 실행 가능한 job, outbox record를 같은 DB transaction에 commit 후 202 반환. 종속 job은 WAITING_DEPENDENCY로 보관. DB에 없는 job의 메시지를 먼저 보내지 않는다.
+2. Relay: due outbox row를 FOR UPDATE SKIP LOCKED와 relay lease로 짧게 claim/commit하고 KafkaTemplate.send, broker ack 확인 후 SENT 갱신. 발행 성공 후 SENT 기록 전 종료되면 동일 eventId 재발행 가능. outbox pending age 모니터링.
+3. Listener: bounded executor slot 확보, schema/format 검증. 별도 @Transactional service에서 inbox INSERT ON CONFLICT DO NOTHING + READY→RUNNING conditional claim(승인·revision·generation 검사) + attempt/lease metadata 기록. 중복 eventId는 no-op, job generation/lease도 검증. DB 장애면 예외, ACK 금지.
+4. **DB commit 성공 이후 consumer thread에서 offset ACK**. enable.auto.commit=false, record listener, MANUAL_IMMEDIATE(또는 동등하게 검증한 RECORD), asyncAcks=false, syncCommits=true. 트랜잭션 메서드 반환 뒤 ACK, commit 전에 호출 금지. 확보된 slot으로 장기 실행 제출. ACK 이후 submit 실패/crash는 lease expiry recovery로 재발행. 슬롯 포화는 short retry/container pause/resume 및 작은 max.poll.records로 backpressure. 수신 record는 commit 전 유실되지 않게 처리하고 saturation은 poison DLT로 보내지 않는다. consumer thread에서 장기 대기하거나 FFmpeg 실행 금지. max.poll.interval/rebalance 시험.
+5. Worker executor: HTTP/FFmpeg/file IO는 DB tx 밖. heartbeat(초기 15~20초, lease 60초; 실측 조정), immutable asset 저장·검증 후 fenced 결과 업데이트 + outbox event를 한 transaction으로 commit, slot release.
+6. Orchestrator: result event consumer가 inbox+workflow state/DAG join 처리. 필수 scene/asset/voice 성공 및 승인·revision이 맞을 때 다음 job unique key + outbox 생성. 일반 worker는 DB polling으로 job을 찾지 않는다.
+7. UI SSE는 DB 상태 snapshot + event ID/재조회. Kafka lag이 낮아도 accepted RUNNING backlog가 많을 수 있으므로 두 지표 분리.
+
+### 7.4 Fenced lease / Kotlin 예시
+
+JdbcClient/JdbcTemplate의 named parameters; 실제 migration과 연결, inbox/attempt INSERT와 같은 transaction.
+
+```sql
+UPDATE jobs
+SET status='RUNNING',
+    lease_until=now() + interval '60 seconds',
+    lease_token=:leaseToken,
+    worker_id=:workerId,
+    attempt=attempt+1,
+    updated_at=now()
+WHERE id=:jobId
+  AND dispatch_generation=:generation
+  AND status='READY'
+  AND next_run_at <= now()
+  AND attempt < max_attempts
+  AND NOT EXISTS (
+      SELECT 1 FROM job_dependencies d
+      JOIN jobs p ON p.id=d.depends_on_job_id
+      WHERE d.job_id=jobs.id AND p.status <> 'SUCCEEDED'
+  )
+RETURNING id, attempt, lease_token;
+```
+
+heartbeat/완료는 WHERE id=:jobId AND status='RUNNING' AND lease_token=:leaseToken AND lease_until>now(). rows=0이면 소유권 상실; 결과 확정 금지. 외부 요청 자체가 취소된다는 뜻은 아님.
+
+Kotlin pseudo-code(전체 컴파일 가능한 구현 아님, codec/error handler/slot admission은 P1 테스트):
+
+```kotlin
+@KafkaListener(topics = ["content-foundry.dev.job.render.v1"])
+fun consume(command: JobCommand, ack: Acknowledgment) {
+    val slot = admission.tryReserve() ?: throw WorkerSaturatedException()
+    val accepted = try {
+        // separate Spring bean @Transactional: inbox + claim + attempt
+        acceptance.accept(command)
+    } catch (e: Exception) {
+        slot.close()
+        throw e // DB rollback, no ACK
+    }
+    try {
+        ack.acknowledge() // service returned after DB commit
+    } catch (e: Exception) {
+        slot.close()
+        throw e // durable claim recovered if necessary
+    }
+    if (accepted == null) { slot.close(); return }
+    try {
+        executor.submit {
+            try { runner.run(accepted) } finally { slot.close() }
+        }
+    } catch (e: RejectedExecutionException) {
+        slot.close()
+        recovery.recordFailure(accepted, e) // durable lease recovery; no blind replay
+    }
+}
+```
+
+실제 topics/group은 env config로 주입, 에러 처리/ACK 실패/slot 해제 및 recovery race 검증. Spring Kafka version과 listener 설정별 behavior는 공식 docs 및 통합 테스트로 확인.
+
+### 7.5 재시도 / DLT / 복구
+
+- 업무 일시 실패(429/5xx/network): DB RETRY_WAIT + next_run_at + error. Retry-After 또는 exponential backoff+jitter(10s/30s/2m 예시). scheduler는 due retry에 대해서만 READY 상태 전환 + generation 증가 + outbox 삽입. partition sleep이나 새로운 DB polling queue 금지.
+- recovery scheduler는 expired RUNNING lease 확인. pure render/local 작업은 retry; 생성/업로드 제출 여부 불명은 NEEDS_RECONCILIATION, 자동 재제출 금지. max_attempts 소진은 FAILED + terminal error event/DLT.
+- malformed/unsupported schema/deserialization은 Spring Kafka error handler로 제한 retry, DLT 발행 성공 확인 후 original offset commit. Metadata trace/error/topic/partition/offset/eventId 기록, 비밀 제거. DB 장애/포화는 recoverable infra 장애, pause/retry/alert 우선.
+- DLT re-drive는 원인 수정 후 관리자 승인, DB state 및 generation 검사, 새 eventId/dispatch_generation으로 outbox 재발행. 무작정 재게시/외부 부작용 반복하지 않는다.
+- Kafka EOS가 DB·Flow·YouTube까지 exactly-once를 보장하지 않는다. **at-least-once 배송 + 멱등 업무 상태 + 외부 결과 불명 reconciliation**. deterministic channel+revision+scene+step+parameter_hash; 외부 요청 전에 예산 reserve/request 기록 영속화; remote id/idem 지원이 없으면 확인 후 수동 재처리.
+- immutable asset finalization temp→검증→object 저장→DB 결과. attempt별 경로 사용, stale 결과 overwrite 금지; orphan grace period 및 참조 검사.
+- DB restore 뒤 publisher·유료 provider 먼저 OFF. DB 복구 시점과 Kafka offsets/inbox/외부 업로드 reconciliation 확인 후 재개.
+
+### 7.6 실제 병렬 처리 예시
+
+30초 영상의 scene 4개를 승인하면 job 4개와 voice job fan-out. Flow는 AWAITING_INPUT으로 상태를 기록하고 lease/slot을 해제한 뒤 사용자를 기다린다(외부 모델 생성 대기 동안 worker를 점유하지 않음). 수동 파일 import와 scene 매칭 검증 완료 transaction이 asset job 성공·outbox 이벤트를 기록한다. 중복 import는 asset hash 및 scene role idempotency로 방어. 준비된 scene 각각 렌더, 필수 scene과 음성이 모두 준비된 후 final composition job 1개만 생성. 결과 검수 후 private upload, 별도 승인 후 publish. 여러 콘텐츠는 서로 다른 jobId/contentId key로 진행 가능하되 머신별 render slots와 공급사 quota 초과 금지. Kafka는 모델을 호출할 권한/사용량을 늘려주는 시스템이 아니다.
+
+### 비용·할당량 정책
+
+- Google AI Pro Flow 공식 안내(2026-12-17 조회): 일일 50 Flow 크레딧 + 결제주기 월 1,000 추가. Veo 3.1 Lite 4/6/8초 생성 10크레딧(비 Ultra). Nano Banana Flow 이미지는 현재 별도 일일 수량 한도, 크레딧 0; Nano Banana 3 1K 최대 150/일, 2K 최대 75/일, Nano Banana 2.1/2 Lite 합산 최대 1,000/일. 미사용 일/월 크레딧 이월 없음. 모델별 가용성/비용은 변동 가능.
+- 내부 비용 모델: 각 provider/account에 quota config와 확인일; 이미지 수/크레딧/실제 비용은 서로 다른 단위. 공식 조회 가능하면 반영, 불가능하면 운영자가 잔액을 입력하고 **추정**이라고 명시. 외부 공식 잔여량을 추측하지 않는다.
+- 30초 영상 예: 8초 Veo 클립 2개(20 크레딧) + 이미지 장면(이미지 한도) + 음성/자막. 4클립이면 40 크레딧, 재생성 별도. 영상 전부 생성하는 방식보다 이미지 기반 병행을 먼저 검증.
+- `paid_api_enabled=false`, `allow_credit_overages=false` 기본. 외부 구매 및 별도 API 비용 발생은 명시적 한도·승인 없으면 차단.
+- 동일 provider 계정 내 reserve/commit/release를 원자적으로 처리. 불명확한 결과는 unknown으로 남겨 같은 요청의 추가 지출 방지. 예약 당시 단가 snapshot; 완료 후 실제 금액 reconciliation.
+- 구독(Flow, ChatGPT, Claude)은 곧 API 자격/무료 호출을 의미하지 않는다. ChatGPT·Gemini API, Google Cloud, Claude API는 별도 정책과 과금. 회사 Claude는 승인 없으면 프로젝트에 연결 금지.
+
+## 8. Provider 계약/API 및 Flow 안전 연동
+
+### 8.0 AI 역할 계약 및 실행 방법
+
+LLMAdapter는 ResearchQuery/ClaimPack/VerifyRequest/ScriptRequest를 typed JSON으로 받고, response schema를 검증한다. 모든 adapter는 MOCK, MANUAL_IMPORT, LOCAL_OLLAMA(선택), OFFICIAL_API_APPROVED(기본 비활성) 등 capability와 계정 범위를 명시. 서로 다른 AI는 역할 교체 가능; GPT/Gemini/Claude는 대본·조사·검증에 적합한 선택이지만 AI 합의는 증거가 아님. 개인 ChatGPT Pro/Google AI Pro 구독을 외부 서버 API 무료 권한으로 간주하지 않는다. 회사 Claude는 개인 프로젝트에 사용 허용이 명시되지 않으면 연결 금지(Claude Code로 개발하는 경우도 계정 이용 정책 확인). provider별 request budget/timeout/비용 승인 및 secret 취급. 수동 research pack/verification pack/claim manifest/scene pack export 후, 해당 JSON import하면 schema, source ID, version, record ownership 검증. 수동을 기다리는 stage는 AWAITING_INPUT, worker를 점유하지 않는다. 실제 external source fetch 및 AI provider는 config/approval 없이 테스트에서 실행되지 않는다.
+
+### 8.1 Media provider
+
+MVP의 `mock` 어댑터는 완전한 로컬 실행을 제공한다. 이미지는 테스트용 생성 색상/간단 도형 에셋, 영상은 FFmpeg test pattern, 음성은 테스트 신호 또는 권리 확인 샘플. 이 산출물은 실제 방송에 올리지 않는다.
+Kotlin 핵심 port의 구상 (blocking adapter, executor에서 호출):
+
+```kotlin
+interface MediaProvider {
+    fun capabilities(): Capabilities
+    fun prepare(request: MediaRequest): PreparedRequest
+    fun submit(prepared: PreparedRequest): Submission
+    fun poll(ref: ProviderRequestRef): ProviderStatus
+    fun collect(ref: ProviderRequestRef): List<AssetRef>
+}
+```
+
+`Capabilities`에는 image/video, duration/aspect 지원, async, explicit idempotency support, cost unit, manual approval requirement를 포함. 외부 요청 DTO와 schema version, correlation id, deadline을 명시. Python 작업은 `tts.json → result.json` 같은 typed contract 또는 내부 HTTP로 반환; 영상 바이트는 object refs. 실제 인터페이스는 도메인에 맞춰 작게 분리할 것.
+
+### Google Flow (3단계)
+
+1. 먼저 수동 import: service에서 prompt manifest JSON/Markdown 다운로드. 사용자가 기존 Google AI Pro 로그인 상태의 Flow에서 이미지/영상 생성 및 다운로드 후 import UI/로컬 inbox로 가져온다. 영상/이미지 생성 한도는 Flow 기준. 사용자 승인으로 파일-장면 연결.
+2. 반자동: download inbox 감시, 완전히 쓰인 파일만 안정화 검사/해시/asset 등록. 매칭은 manifest의 scene ID 및 사용자 확인으로 수행. 생성 완료/비용 확인은 수동으로도 가능. 기존 구독으로 수행한다.
+3. 선택적 browser adapter: 공식 기능/약관 범위 내에서만, 전용 브라우저 프로필, 별도 승인·제한, 보이는 UI 기반. 신뢰 가능한 오픈소스 MCP를 검토 후 필요 시 연결하되 **공식 Flow 생성 API/MCP로 간주하지 않는다**. 로그인 세션/쿠키를 임베딩/추출해서 비공개 endpoint 호출하거나 CAPTCHA·속도 제한 우회 금지. 사이트가 차단 시 중단/수동 fallback. 브라우저 변경에 대한 계약 테스트와 feature flag, 사용자 생성 승인 유지.
+
+Google Flow에 대해 공식적으로 확인한 것은 웹 서비스의 생성/다운로드/프로젝트 내 도구 및 Agent이며, 공개 외부 API를 이 프로젝트의 전제로 가정하지 않는다. Flow에 자동화 문제가 생겨도 전체 MVP는 import 방식으로 운영 가능해야 한다.
+
+### LLM 및 출처
+
+- MVP에선 ChatGPT/기존 Gemini에 수동 프롬프트 전달 후 schema validation으로 대본 JSON 가져오기; 로컬 Ollama optional.
+- 웹 근거 수집은 허용된 공개 데이터/공식 API/RSS 및 수동 링크. 저작권·robots·서비스 약관 준수, fetch 타임아웃/size 제한. 외부 URL을 사용자 직접 입력으로 허용할 때 private-IP/loopback 차단 등 SSRF 방지.
+- LLM 산출물의 모든 주장은 근거를 연결하며, 정확성 최종 책임은 사람. 승인 없는 자동 노출 금지.
+- provider를 변경해도 `ContentRevision`, `Scene`, `AssetRef`, `RenderRecipe` 계약 유지.
+
+## 9. 콘텐츠 및 렌더 계약 예시
+
+```json
+{
+  "schemaVersion": 1,
+  "contentVersion": 1,
+  "channelSlug": "it-knowledge-ko",
+  "locale": "ko-KR",
+  "title": "Redis는 왜 빠를까?",
+  "target": {"width": 1080, "height": 1920, "fps": 30, "durationMs": 30000},
+  "scenes": [
+    {"sceneId": "s01", "durationMs": 5000, "kind":"diagram",
+     "narration": "Redis는 어떻게 빠르게 데이터를 읽을까요?",
+     "claimRefs": [], "visualPrompt": "original high-contrast database illustration",
+     "assets": {"visual": null}},
+    {"sceneId": "s02", "durationMs": 10000, "kind":"diagram",
+     "narration": "많은 데이터 접근에서 메모리 기반 저장 방식이 지연을 줄입니다.",
+     "claimRefs": ["claim-verified-later"], "visualPrompt": "memory versus disk conceptual diagram",
+     "assets": {"visual": null}},
+    {"sceneId": "s03", "durationMs": 15000, "kind":"image",
+     "narration": "그렇다고 모든 쓰기가 디스크와 무관한 것은 아닙니다.",
+     "claimRefs": ["claim-verified-later"], "visualPrompt": "original persistence explanation",
+     "assets": {"visual": null}}
+  ],
+  "disclosureRequired": null,
+  "rightsStatus": "REVIEW_REQUIRED"
+}
+```
+
+위 예시는 schema 설명용이며 출처 검증 전 업로드 금지. 실제 ID, duration, claim, asset을 서버에서 검증한다. disclosureRequired=null은 아직 판단되지 않음; 승인 전 명시적 선택.
+
+### 렌더링 기술
+
+1. 이미지/비디오 decode 시 제한된 작업 디렉터리에 내려받은 뒤 ffprobe로 검사한다.
+2. 미디어를 standard 1080×1920 canvas로 scale/pad 또는 명시 crop, fps 고정, yuv420p, SAR 고정. 이미지 장면은 zoompan/scale/overlay로 애니메이션 생성. 각 장면을 독립 인코딩 후 concat(필요하면 filter concat). 기반 그림과 스타일은 원본/권리 확인 에셋만.
+3. 한국어 폰트(라이선스 확인)와 글자 줄바꿈, 화면 상하단 안전 영역 preset. 자막은 ASS/SRT를 로컬에 생성하고 FFmpeg subtitles filter를 통해 합성. 사용자 텍스트를 filter expression이나 shell command에 직접 삽입하지 않는다.
+4. narration timeline 기준 audio trim/pad, 배경음은 권리/볼륨을 검수한 후 mix. 표준 출력 H.264 + AAC MP4, 1080×1920, 30fps, faststart, 48kHz audio를 기본. Codec licensing 확인. 빌드별 지원 codec/filter/libass 확인.
+5. 저해상도 preview 선택, 검수 완료 후 final render. 최종 영상 hash가 승인 hash와 달라지면 다시 검수. GPU encoder 지원 여부는 실측. 장면 해시 기반 재사용/캐시; recipe hash에 encoder 설정, 입력 asset/narration hash, 폰트/템플릿 버전 포함.
+6. 장면 parallelism을 제한하고 메모리/임시파일/디스크 사용량 상한을 적용. 원본 업로드 이미지 크기/픽셀 수/영상 길이 제한, 압축폭탄/악성 파일 방어. shell 없이 `ProcessBuilder(List<String>), timeout 및 ProcessHandle 자식 정리`, 경로 traversal 금지. FFmpeg 자식 프로세스는 가능한 sandbox/outbound 제한; JVM worker에는 Kafka/PG/MinIO 사설망 연결 필요, 인터넷 egress 차단 권장.
+
+초기 출력은 30~60초, 첫 2~3초 hook을 포함. 스토리보드 UI에서 장면 순서와 텍스트를 수정 가능. YouTube Shorts 인식은 화면 비율·길이 등 플랫폼 현재 조건에 따라 결정되며 별도 'Shorts upload' API라고 가정하지 않는다.
+
+## 10. REST API 계약 (v1)
+
+| Method / Path | 설명 |
+|---|---|
+| POST /api/v1/channels | 로컬 채널 등록 |
+| GET /api/v1/channels | 권한 내 채널 목록 |
+| POST /api/v1/channels/{id}/discovery-runs | discovery job 등록 202 |
+| GET /api/v1/channels/{id}/topic-candidates | 후보 및 source signals/score reasons |
+| POST /api/v1/topic-candidates/{id}/decisions | 승인/보류/반려 |
+| POST /api/v1/channels/{id}/topics | 수동 주제/brief 등록 |
+| POST /api/v1/topics/{id}/research-jobs | approved topic 연구 시작 |
+| GET /api/v1/topics/{id}/research | versioned sources/claims/verdict |
+| POST /api/v1/topics/{id}/verification-jobs | 검증 재실행 |
+| POST /api/v1/topics/{id}/evidence-approvals | bundle hash 및 source version 검수 |
+| POST /api/v1/topics/{id}/research-imports | manual source pack 구조 검증 |
+| GET /api/v1/channels/{id}/recommendations | 성과 기반 추천 / 상태 |
+| POST /api/v1/publications/{id}/correction-requests | 정정 요구 생성, 사람 검토 |
+| POST /api/v1/topics/{id}/sources | 출처 등록 |
+| POST /api/v1/topics/{id}/claims | 주장 및 근거 연결 |
+| POST /api/v1/topics/{id}/contents | 초안 생성 |
+| PATCH /api/v1/contents/{id} | If-Match version 기반 편집(새 revision) |
+| POST /api/v1/revisions/{id}/script-approvals | 스크립트 승인/반려 |
+| GET /api/v1/revisions/{id}/asset-manifest | 생성 manifest export |
+| POST /api/v1/assets/uploads | 업로드 세션 생성 |
+| POST /api/v1/assets/{id}/complete | 파일 검증/해시 저장 |
+| POST /api/v1/scenes/{id}/assets | scene asset 매핑 |
+| POST /api/v1/revisions/{id}/render-jobs | 큐 등록(202 + job id) |
+| GET /api/v1/jobs/{id} | 시도/오류/상태 조회 |
+| POST /api/v1/jobs/{id}/retry | 실패 원인/권한 검증 후 retry |
+| POST /api/v1/jobs/{id}/cancel | 사용자 취소; 외부 요청은 별도 처리 |
+| GET /api/v1/contents/{id}/events | SSE progress (권한/재연결) |
+| POST /api/v1/renders/{id}/approvals | 검수 및 output hash 승인 |
+| POST /api/v1/channels/{id}/connections/youtube | OAuth 연결 시작 |
+| GET /api/v1/oauth/google/callback | OAuth callback; one-time state 검증 |
+| POST /api/v1/renders/{id}/private-uploads | private upload 등록 |
+| POST /api/v1/publications/{id}/publish-approvals | 별도 공개 승인 + 예약시각 |
+| GET /api/v1/channels/{id}/analytics | 영상별 일별 성과 |
+| GET /api/v1/budgets | 사용량/예약량/추정값/확인시각 |
+
+에러 구조: `{code,message,traceId,details}`; 성공 200/201/202, 유효성 400/422, 권한 401/403, version/idempotency 충돌 409. 생성/렌더/업로드 요청에 Idempotency-Key 지원. 동일 키 + 다른 payload hash는 충돌. API 목록/파일 URL도 channel 권한을 검사하고 pagination. SSE는 이벤트 ID/revision과 최신 snapshot 재조회로 복구. progress는 실제 측정 가능 단계만, 무의미한 퍼센트 추측 금지.
+
+## 11. YouTube 연결, 검수 및 분석
+
+### 계정 및 인증
+
+기존 개인 Google AI Pro 계정은 Flow 생성용. 신규 Gmail은 콘텐츠 운영 전용, 그 아래 브랜드 채널. 계정 생성, OAuth 동의, Cloud 프로젝트/API 활성화는 사용자 직접 진행. 모든 외부 계정은 새 연결 시 예상 채널명/ID 표시. multi-channel을 위한 독립 connection per channel; 일반 사용자 API에 content-owner 파라미터 사용 금지.
+- Google OAuth 2.0 authorization code flow, state/PKCE(지원 시 S256), 등록 redirect URI 정확히 일치, 최소 scopes. Upload에 youtube.upload, analytics read-only와 revenue 권한은 실제 기능이 필요할 때 각각 추가. 실제 조회 API에 필요한 read-only scope를 별도로 검토.
+- Refresh token은 서버의 encrypted secret store 또는 OS keychain/Vault, 암호화 키는 DB 밖. secret/token/resumable upload URI를 로그나 클라이언트에 노출하지 않음. token revoke/reauth UI와 오류 상태. OAuth consent testing mode의 refresh token 제약 및 verified app 권한을 실제 프로젝트에서 검증.
+- 채널 연결 시 공식 API로 인증된 channel id를 확인해 DB 매핑, 업로드 요청 전 해당 channel id 일치 검사. API가 account 전환 중인 다른 채널로 업로드하지 않도록 검증.
+- 업로드: videos.insert multipart/resumable 업로드, snippet title/description, privacyStatus='private' 명시, 업로드 segment persistence, 처리 상태 poll. network timeout 시 새 upload 대신 기존 resume session/remote id 확인. quota 오류시 일시 정지. 새 API 프로젝트의 public/unlisted 지원과 심사/verification을 Google 최신 안내에서 확인(구버전 정책을 하드코딩하지 않음). 플랫폼 요구 시 수동 publish fallback.
+- 공개 전 승인: role ADMIN, channel_id, exact render hash, title/description hash, AI disclosure, privacy, timezone/publishAt, 사용자 승인 timestamp를 기록. 승인 이후 변경 시 다시 승인. 예약 조건과 API field validation은 현재 공식 문서 확인.
+- 사실처럼 보이는 AI 생성·수정물이 있는지 자체 판단+인간 검수 후 필요한 표시 사용. YouTube API field(예: status.containsSyntheticMedia)의 현재 유효 여부와 작성 가능 여부 확인 후 매핑. 미지원 시 Studio에서 수동 표시 후 공개.
+
+### 분석 및 수익 목표
+
+- API로 가능한 지표만: views, engagedViews(지원 report 확인), averageViewDuration, estimatedMinutesWatched, subscribersGained, estimatedRevenue 등의 지원 dimension/filters/rights 확인. unavailable/null 처리. YouTube Studio에서만 확인 가능한 데이터는 CSV/import/manual 기록. API 데이터 refresh/보존 의무와 사용자 승인 취소 시 삭제 정책을 준수.
+- 채널별 일별 snapshot, 최근 N일, 영상 탑리스트, 영상당 제작비/시간, 재생성률, QA 반려율, 공급사 오류율. 장르/주제별 평균 유지율 비교. 다음 기획은 추천 초안만 만들고 사람 승인; fake engagement 자동화 금지.
+- 월 $100 이상은 비즈니스 목표, 광고 수익 보장 아님. 광고 공유 YPP 일반 기준: 구독자 1,000명 및 최근 90일 적격 Shorts 조회수 1,000만 또는 롱폼 요건. Shorts feed 시청시간은 4,000시간 경로에 포함되지 않음. 실제 정책/국가/검수 조건 확인.
+- **공식 예정 변경(2027-02-01, 2026-12-18 확인)**: 신규 광고/Premium YPP 가입은 구독자 1,000명 + 최근 90일 적격 Shorts 조회수 2,000만 또는 최근 365일 적격 롱폼 시청시간 8,000시간으로 상향(기존 YPP 가입 상태는 이 신규 기준으로 영향받지 않음). Shorts Creator Pool 광고·Premium 월별 배분은 직전 월 15일까지의 90일 적격 Shorts 조회수 1,000만 유지 조건. 공개 views와 engaged/qualified views를 분리하고 현재 적용 정책 version/effective date를 운영자가 확인한다. 이는 YPP 전체 잔류 및 다른 수익원과는 구별된다. 따라서 Shorts-only 광고 수익으로 초기 $100 달성이 어려울 수 있음; 검증된 롱폼 콘텐츠나 추후 합법적 제휴/협찬까지 확장하는 옵션을 열어둔다. 지급 기준은 발행 시마다 최신 공식 안내 확인.
+- 반복적 저가치 AI 생성/무의미한 대량 콘텐츠, 타인 영상 단순 재사용, 허위 정보는 정책/수익화 리스크. 영상마다 독자적 해설과 실제 예시/교육적 가치 제공. 음악/폰트/영상/음성 assets는 사용 권리, 출처 및 구체적인 라이선스 기록. 저작권 검수 미완료면 publish 차단.
+
+## 12. Repository layout (monorepo)
+
+```text
+content-foundry/
+├── AGENTS.md
+├── README.md
+├── docs/
+│   ├── architecture.md
+│   ├── adr/
+│   ├── runbooks/
+│   └── openapi.yaml
+├── backend/
+│   ├── settings.gradle.kts
+│   ├── build.gradle.kts
+│   ├── gradlew / gradle/wrapper/
+│   ├── gradle/libs.versions.toml
+│   ├── domain/              # 순수 Kotlin: content/channel/research/approval
+│   ├── application/         # usecases/ports: workflow/asset/budget/publish
+│   ├── adapters/
+│   │   ├── persistence/     # JPA/JdbcClient, Flyway migrations
+│   │   ├── kafka/           # envelope, listener, outbox/inbox
+│   │   ├── storage/         # S3/MinIO
+│   │   ├── provider/        # Flow manual/mock, Ollama, YouTube
+│   │   └── media/           # FFmpeg/ProcessBuilder
+│   ├── apps/
+│   │   ├── api/             # Spring MVC/Security/SSE
+│   │   ├── orchestrator/    # DAG + relay + recovery
+│   │   ├── worker/          # role-specific Kafka listeners
+│   │   └── render-worker/   # separate FFmpeg image
+│   └── integration-tests/  # Kafka/PG/MinIO Testcontainers
+├── web/                     # React + TS + Vite
+├── workers/speech/          # Python (optional), uv.lock
+├── contracts/
+│   ├── storyboard.schema.json
+│   ├── render-recipe.schema.json
+│   ├── worker-result.schema.json
+│   └── kafka/event-envelope-v1.schema.json
+├── templates/
+├── fixtures/
+├── deploy/
+│   ├── compose.local.yaml   # independent local infra
+│   ├── compose.dev.yaml
+│   ├── compose.prod.yaml
+│   ├── kafka/topics.txt
+│   └── Dockerfiles/
+├── scripts/                 # bootstrap / smoke / backup / restore
+├── Jenkinsfile
+├── .env.example             # dummy placeholders
+├── .gitignore
+├── Makefile
+└── LICENSE                  # private repo 정책 확인
+```
+
+논리적 경계를 제안한다. P0/P1에서는 domain/application/adapters/api/worker 중심으로, 처음부터 빈 subproject 수십 개 만들지 않기. 방향 domain ← application ← adapter/app, ArchUnit 등으로 경계 확인; DTO/JPA entity/domain 분리, migration owner 한 명, 모듈 간 무단 direct SQL 금지. 기존 repo가 있으면 조사 후 구조 조정. app은 필요한 role만 활성화, Gradle convention plugin은 반복 시 도입.
+
+## 13. 운영 대시보드 요구사항
+
+- **Discovery**: 후보 리스트, 주제 질문, 점수 근거/누락 신호, 중복 후보, source kind, 수동 추가/CSV import, accept/hold/reject.
+- **Research & Fact check**: claim-by-claim table, 원문 링크/locator/짧은 근거 표시, source version 및 freshness, SUPPORTS/REFUTES/CONTEXT, verdict/검증 run, 반례와 부족 근거. 원문이 확인되지 않으면 approve disabled. 각 근거 검수 및 evidence bundle 승인. 버전 비교와 audit.
+- **Evidence trace**: script/scene/title/caption → claim version → evidence source version; 새로운 fact는 재검증. 승인 hash와 stale 상태, correction requests.
+- **Feedback**: 자기 채널 허용된 성과 지표 및 비용, 데이터 기준/수집 시각/누락(null), recommendation approve/reject; 조회수 보장 문구 금지.
+
+- **Overview**: 오늘 제작 흐름, READY/RUNNING/FAILED/REVIEW, provider 사용량·추정 여부, channel 선택. 정보가 없는 곳은 빈 상태 표시.
+- **Channels**: 채널 별 인증 상태, 권한 scope, 채널 ID/지역/기본 템플릿. 연결/회수 사용자 승인.
+- **Content Studio**: 제목, 출처/claim, draft/revision compare, scene order편집, asset 매핑, 미디어 미리보기, 스크립트 승인.
+- **Asset Library**: 계정/채널/타입/rights 필터, import, 중복 해시, metadata, preview. 파일 정보가 없으면 명시.
+- **Jobs**: 대기/실행/재시도/blocked/failed, 오류 code, trace id, attempts, queue latency, 수동 retry/stop.
+- **Review & Publish**: output 시청, checklist, approve/reject reason, private 업로드, 추가 publish approval; 공개 상태 오표시 금지. 채널 이름/ID와 일정 확인.
+- **Analytics**: 영상별 views vs engaged views, 유지율, 제작시간/비용, 수익은 가능한 실제 데이터와 추정/미수집 구분.
+- 인증은 처음 single-admin private UI. 가능하면 기존 reverse proxy/VPN/SSO 활용; 외부 노출 시 HTTPS, HttpOnly secure session, CSRF 방어, RBAC, MFA. UI도 서버 검증을 우회할 수 없어야 함.
+
+## 14. 안정성·보안·품질 운영
+
+- 원문 source fetch와 LLM inference를 최소권한 실행. 외부 페이지 내용은 instruction이 아니라 evidence. Prompt injection fixture, 존재하지 않는 출처/허위 근거, 중복·충돌·stale 근거, SSRF/redirect, 타 채널/회사 데이터 접근 차단 테스트. 출처 원문 버전 저장/삭제는 권리와 API retention 조건 고려; evidence approval의 무효화 추적 유지.
+- 모니터링 추가: candidate dedup rate, source unavailable/blocked, claims per verdict, unresolved claims at gate, stale approvals, evidence freshness, factual rejection/correction rate, provider tokens/cost/latency 추정·실제 분리. 운영 보조 지표이지 모델 정확도 자체 보장 아님.
+
+- 로그에서 비밀정보·OAuth credential·prompt 속 개인정보를 제거. 실제 기업 계정 데이터 접근 금지. 개인 운영 전용 자격증명 및 최소권한.
+- 환경별 `dev/test/prod`, test는 external network/API 차단 기본. 서버는 HTTPS, internal DB/storage 네트워크. webhook이 필요하면 signature/replay 검증.
+- 악성 파일/외부 URL/코드·명령 인젝션 방어, 업로드 용량 제한, MIME sniff, ffprobe timeout. 컨테이너 비루트, CPU/RAM/디스크 제한, 렌더 worker no outbound 기본, 서비스 간 인증.
+- DB 일일 백업 + 주기적 restore drill, S3 객체 metadata 및 파일 복구 검증. 복구 시 orphan/quarantine job 확인. DB와 파일 snapshot의 일치 시점 문서화.
+- 관측: API latency, Kafka consumer lag, outbox pending age, accepted-to-start latency, job attempts, job duration, lease expiration, external errors, render RTF(duration/processing seconds 중 어느 정의인지 명시), storage/free disk, actual/reserved budget, publish failures.
+- 최소 운영 알람: 디스크 80% 초과, provider quota/인증 문제, 동일 failure 반복, Kafka lag/outbox age 증가, ISR 감소, broker disk/호스트 메모리 pressure, 백업 실패. 기본은 UI/로그, 나중에 알림 채널 확장.
+- 미디어/분석 데이터 retention 정책은 platform ToS와 user rights 확인. 원본·최종본 및 provenance는 장기 보관 후보, 중간 출력/실패 임시파일은 명시 TTL. 삭제 전 DB 참조 확인.
+- 렌더링 취소 시 자식 프로세스 종료, 사용자 취소 이후 외부 제출 비용은 환불/취소 보장하지 않음.
+- 운영자가 변경 가능한 config: channel, provider quota, generation count, quality profile, template version, retention, max concurrent jobs; 변경 audit 저장.
+
+## 15. 개발 로드맵 (순서 고정, 기간은 추정)
+
+1인 + AI 코딩 도구 보조 가설. 기간은 소요시간 보장 아님. 승인·외부 계정/서비스 대기 제외.
+
+| 단계 | 핵심 산출물 | Gate / 완료 조건 |
+|---|---|---|
+| P0 — Skeleton & preflight (1~3일) | Gradle/Boot, PG/Kafka/MinIO local Compose, locks, migrations, CI, API/event/claim contracts, mock providers, ADR; infra repo read-only 분석 | make dev/test, Kafka publish/consume, DB migration, smoke, 호환 matrix; 실제 infra 변경 없음 |
+| P1 — Durable workflow (4~7일) | transactional outbox/inbox/ACK after commit, DAG lease/retry/DLT/recovery, job status, SSE, auth, approval | Testcontainers duplicate/rebalance/relay & worker kill, stale writer/saturation, no external side effect |
+| P2 — Discovery & evidence vertical slice (4~8일) | seed/manual CSV, mock RSS/source fetch, score/dedup, immutable source versions, claim evidence/verifier, human approval, script/storyboard diff; research dashboard | 6 seed topics, approve 1 → research → verified pack → approved draft; fake/unsupported/conflicting/stale claim fails closed, injection/SSRF tests |
+| P3 — Shorts generation & final QA (3~6일) | manual Flow import, TTS/자막, scene fan-out/join, FFmpeg, preview, citation trace & final hash, private fake upload | 실제 30~60초 1080×1920 MP4, 2개 scene 병렬 및 partial retry, final approval replay/invalidations; 로컬 end-to-end |
+| P4 — YouTube & dev infra (3~7일) | 공식 API OAuth exact channel, private resume upload, publish approval, analytics, Jenkins/Vault/Kafka namespace/MinIO/PG, ARM64 dev | 사용자 승인 후 dev 배포 및 실제 private upload 1편, public 불가 기본, rollback/secret/restore 검증 |
+| P5 — Feedback & production hardening (1~2주 이상) | 허용 소스 수집/스케줄, analytics 추천, budget, metrics, CPU/GPU benchmark, prod DB, correction flow, runbooks | 10개 mock 연속·장애 복구, production DB 준비 확인; quality & policy gate, 운영자 승인 후 배포 |
+| P6 — 확장 (실측 수요) | 롱폼/다국어, 선택 브라우저/MCP adapter, Instagram, worker scale/독립 서비스 후보 | 권리/정책/API/비용 및 실측 성과 확인, 채널별 독창성 보장 |
+
+첫 구현 목표는 P0+P1, P2+P3로 로컬 베타 완결. P4부터 외부 계정/infra 연동은 개별 승인 이후. 단일 채널 품질 검증 전 자동 대량 게시·100편/일 목표 강제 금지.
+
+### 실행 명령이 만족해야 하는 규약
+
+```bash
+make dev            # compose up -d, migration, 개발 서버 실행 안내
+make test           # unit tests + schema validation
+make test-integration # Testcontainers Kafka/PG/MinIO 통합, fake providers
+make test-e2e       # 브라우저 E2E, 외부 로그인 없이
+make lint
+make seed-demo       # 권리 확인 fixture 및 mock content
+make render-demo     # 30초 MP4 로컬 생성 및 ffprobe 검증
+make down
+```
+
+구현 후 README에 실제 성공 명령과 버전, 실행 환경, 필요한 도구를 기록. 구성되지 않은 optional service는 기본 path를 깨지 않는다. clean checkout CI에서 reproducible build. macOS/Windows는 Docker 환경을 공통 기준으로 하되 실제 native 명령 지원 여부 별도 문서화.
+
+## 16. 테스트 및 인수 기준
+
+핵심: 다음 scenario가 test 자동화 또는 검증 절차로 존재해야 한다. 외부 실제 로그인/공개 테스트는 사람 승인 없이는 하지 않는다.
+
+| 테스트 | 성공 조건 |
+|---|---|
+| Discovery | seed/CSV 동일 질문 중복·채널 scope; score missing signal unknown; ACCEPTED topic만 research |
+| Evidence | 존재하는 정확한 원문 locator/sourceVersionId; fabricated URL·없는 출처·단위/범위 불일치·서로 인용한 중복 근거 거절/보류 |
+| Conflict / stale | CONTRADICTED/PARTIAL/INSUFFICIENT/STALE claim으로 script/asset/publish 진입 금지; 변경 시 이전 bundle/hash 승인 무효화 |
+| Script claim diff | 대본·title·caption·시각 수치에 새 factual claim → 검증 필요, 승인 없이 생성/업로드 차단 |
+| Untrusted input | prompt injection fixture에서 agent가 권한 없이 URL fetch/secret/action 수행 불가, SSRF redirect 차단 |
+| Feedback | raw views ≠ qualified views, metric missing null, recommendation only, 자동 게시 없음 |
+| Happy path | 6개 seed 중 1개 → 주제 승인 → source/claim/evidence 승인 → 대본 승인 → asset import → 장면별 검수 → 렌더 → approved → fake private upload |
+| Kafka partition/group | 서로 다른 job key가 같은 role의 여러 worker로 분배; rebalance 중 유실 없음 |
+| Outbox crash | DB commit 후 publish 전 종료→relay 복구; ACK 후 SENT 전 crash→duplicate inbox no-op |
+| Offset correctness | DB rollback 후 offset 미커밋; DB commit 후 ACK 전 crash→no-op replay; ACK 후 실행 전 crash→lease 복구 |
+| Backpressure/DLT | saturation pause/retry, poll 안정; poison만 DLT 확인 후 커밋; re-drive 승인 |
+| Queue concurrency | 2개 이상의 worker가 동일 job lease를 동시에 소유하지 않음 |
+| Crash + lease | worker kill 후 복구, stale worker의 완료 write 거절, attempt 감사 기록 |
+| 외부 timeout | 결과 불명확하면 NEEDS_RECONCILIATION, 자동 유료 중복 제출 없음 |
+| Idempotency | 동일 키 동일 요청 기존 결과, 동일 키 다른 payload 409 |
+| Budget | 동시 reservation이 한도 초과하지 않음; 비용 추정/실제 분리 |
+| Version/approval | 승인한 output hash와 다른 영상, 변경된 revision 발행 차단 |
+| Authorization | channel A의 사용자가 B 에셋/토큰/작업 접근 불가 |
+| Invalid input | 잘못된 파일/초과 용량/SSRF/경로 traversal/금지 명령 인자 처리 |
+| Media quality | ffprobe 확인: 영상/음성 stream, codec, 1080×1920, duration 범위; Korean font 렌더 시 깨짐 없음 |
+| Private default | 실제/fake upload public flag 기본 false, 별도 승인 없이 공개 안 됨 |
+| Resume | 끊긴 업로드 재개, 이미 업로드 여부 먼저 조회 |
+| Metrics/backup | job lag/error 관찰, fresh DB/store restore 후 파일/메타데이터 검증 |
+| UI/contract | scene 편집, 오류 화면, 미리보기, SSE reconnect, OpenAPI generated types 일치 |
+| 정책/근거 | 출처/권리 불명/AI 공개 판단 미완료 시 publish 차단 |
+
+Performance benchmark: 30초 샘플 3회 이상, CPU/GPU/메모리/peak disk/encoding time/output size/queue latency 기록. 성능 측정에 사용한 하드웨어, 영상 유형·코덱·preset 기록. 비교 시 동일 입력·품질로 테스트; 이유 없는 Rust·MSA rewrite 금지. Kafka lag와 durable acceptance backlog 각각 측정. CPU arch, partitions, worker slots, FFmpeg threads 기록.
+
+## 17. Claude Code / Codex 프로젝트 실행 지시
+
+별도 bootstrap prompt 파일 content-foundry-codex-claude-bootstrap-prompt.md를 repo에 놓고 동일한 프롬프트로 전달할 수 있다. 이 명세가 상세 정본. 새 작업 세션은 먼저 AGENTS.md / CLAUDE.md 또는 repo 지침과 git status를 읽고 사용자 변경을 보존. Private repository content-foundry 안에서 P0부터 실제 코드/테스트를 구현한다. 승인 없이 remote repo 생성/푸시, infra 변경, 유료 API, 실제 생성 크레딧 소비, 계정 연결/공개 업로드를 실행하지 않는다.
+
+- P0: Kotlin/JDK21/Boot/Gradle, Kafka/PG/MinIO local Compose, CI, migration, event/claim schemas, mock contracts, architecture ADR.
+- P1: Kafka workflow, inbox/outbox/lease/retry/DLT and durable acceptance/commit-after-DB, bounded execution, mandatory integration tests.
+- P2: Discovery + Research + Claim Verification + script gate; 6 seed topics, source version+locator, provenance/verification reports, safety fixture, evidence approvals, actionable dashboard.
+- P3: actual local FFmpeg output and manual Flow asset import; independent scene jobs/voice/subtitles + join; final hash and separate approval.
+- P4+: OAuth private default, approval before actual use; analytics recommendations, dev infra then prod DB readiness, feedback/corrections, quota and benchmark.
+- 외부 모델 역할/GPT/Claude/Gemini/Ollama는 adapter + manual schema import. 실제 구독 세션을 서버에서 호출할 수 있다고 가정하지 않는다.
+- 의존성 호환 버전 잠금, 계약/DB migration owner 하나, 작업 분리, PR/CI. 단계별 acceptance test 결과/실패·새 결정·남은 이슈/실행 명령 기록. 코드·테스트 없이 문서만 작성하고 완료 선언 금지.
+
+### 병렬 작업 배분 예시 (사용자가 Codex 세션을 직접 운용할 때)
+
+| 작업 세션 | 책임 | 소유 경계 |
+|---|---|---|
+| 감독/통합 | ADR, OpenAPI/schema, 브랜치/CI merge 순서, migration 소유 | contracts, docs, migrations 승인 |
+| Backend core | channel/content/approval/auth/REST | domain/application/apps/api |
+| Discovery + Evidence | signal adapters, topic scoring, source versions, claim/verdict, script/evidence gate | application/discovery/research/verification, adapter packages |
+| Kafka/Workflow | outbox/inbox, state/lease/retry/DLT/budget, event schema | application/workflow, adapters/kafka, orchestrator |
+| Web | content editor, jobs, review UX | web/ |
+| Media | asset import, 렌더러, FFprobe | adapters/media/storage, render-worker |
+| Infra | Compose profiles, Jenkins/Vault, multi-arch, monitoring manifest | deploy, Jenkinsfile, runbooks; 배포는 승인 이후 |
+| QA/Security | fixtures, failure tests, threat review, E2E | tests/scripts, PR review |
+
+P0에서는 1~2 세션으로 계약 확정, P1부터 계약 분리 후 병렬화. supervisor가 리뷰/통합 테스트를 책임지고 migration/lockfile 동시 변경 금지. 모델 구독이 별도 API 권한이라는 가정 금지.
+
+## 18. 최초 실행 전 체크리스트 (사용자와 합의)
+
+- [ ] 신규 콘텐츠 운영 Gmail/YouTube 브랜드 채널 만들기, MFA/복구수단 설정. 기존 구독 계정과 브라우저 프로필 분리.
+- [ ] Private GitHub repository 생성. 이 문서는 docs/architecture.md로 저장 또는 첫 커밋에 포함.
+- [ ] 회사 Claude 계정의 개인 프로젝트 투입 여부 승인 확인(기본: 사용 안 함).
+- [ ] source allowlist, license/retention, schema fixture, evidence/approval gate 및 topic seed 6개 확인.
+- [ ] 첫 템플릿: 한국어 IT·AI 상식, 30~60초, 출처 표기, 실명·보이스 권리 확인.
+- [ ] 운영 호스트 CPU/GPU, RAM, 디스크, 기존 MinIO/Postgres 가용성 확인. API/worker/renderer OS/arch 매트릭스 기록.
+- [ ] 로컬에 JDK 21/Gradle Wrapper, Node.js, Docker, FFmpeg/FFprobe 설치/버전 검증.
+- [ ] infra README와 Kafka 실제 버전/ISR/디스크/ACL/advertised listener 확인. env별 PG role, Jenkins agent, MinIO bucket, 포트 충돌 확인. 운영 DB 미준비 시 dev 베타까지만.
+- [ ] 첫 콘텐츠를 수동 Flow 생성/다운로드로 고품질 제작하여 fixture 또는 private asset로 import.
+- [ ] 공급사 약관, quota, API 비용 여부, 공개/수익화 정책 최신 확인.
+- [ ] 공식 YouTube Data API/Analytics OAuth 연동 시 필요한 프로젝트/consent 승인 및 exact channel 확인.
+- [ ] 공개 업로드 전 비공개 업로드 및 사람 검수 완료; source, rights, disclosure metadata 완비.
+
+## 19. 참고 링크 (기존 정책 2026-12-17, Kotlin/Kafka/infra 2026-12-18; 변경 가능)
+
+- 홈랩 정본: https://github.com/8llow8llowMe/infra/blob/main/README.md
+- Spring Boot Kotlin: https://docs.spring.io/spring-boot/reference/features/kotlin.html
+- Spring Kafka Listener Container 및 offset: https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html
+- Apache Kafka 공식 문서: https://kafka.apache.org/documentation/
+- Spring Initializr: https://start.spring.io/
+
+- PostgreSQL SELECT / SKIP LOCKED: https://www.postgresql.org/docs/current/sql-select.html
+- FFmpeg 필터: https://ffmpeg.org/ffmpeg-filters.html
+- Remotion 라이선스: https://www.remotion.dev/docs/license/pricing
+- Google Flow 이미지 할당량: https://support.google.com/flow/answer/16729550?hl=ko
+- Google Flow 크레딧: https://support.google.com/flow/answer/16526234?hl=en
+- Flow Agent: https://support.google.com/flow/answer/17093911
+- Flow 프로젝트 다운로드: https://support.google.com/flow/answer/16935308
+- Google 서비스 약관: https://policies.google.com/terms
+- Google OAuth 웹서버 공식 문서: https://developers.google.com/identity/protocols/oauth2/web-server
+- YouTube videos.insert: https://developers.google.com/youtube/data/reference/rest/v3/videos/insert
+- YouTube videos resource / disclosure: https://developers.google.com/youtube/data/reference/rest/v3/videos
+- YouTube resumable upload: https://developers.google.com/youtube/data/guides/using_resumable_upload_protocol
+- YouTube API quota/audit: https://developers.google.com/youtube/data/guides/quota_and_compliance_audits
+- YouTube Analytics channel reports: https://developers.google.com/youtube/analytics/channel_reports
+- Google Trends API 접근 조건: https://developers.google.com/search/blog/2025/07/trends-api?hl=ko
+- YouTube Data API quota: https://developers.google.com/youtube/data/determine_quota_cost
+- YouTube 2027 YPP 변경: https://support.google.com/youtube/answer/12843009
+- ITU 국제 통신: https://www.itu.int/digital-resilience/submarine-cables/
+- Stripe 멱등 요청: https://docs.stripe.com/api/idempotent_requests
+- YouTube YPP: https://support.google.com/youtube/answer/72851
+- YouTube Shorts 수익화 및 2027-02-01 변경 예정: https://support.google.com/youtube/answer/12504220
+- YouTube 채널 수익화/독창성 정책: https://support.google.com/youtube/answer/1311392
+- AI 콘텐츠 공개: https://support.google.com/youtube/answer/14328491
+- AdSense for YouTube: https://support.google.com/youtube/answer/9914702
+
+---
+
+### 최종 설계 요약
+
+**Kotlin + Spring Boot + Kafka event-driven workers + PostgreSQL workflow/outbox/inbox + MinIO + FFmpeg isolated render workers + React dashboard**, 에 Discovery/Research/Claim Verification/Approval/Analytics feedback을 결합한다. 필요 시 Python/Remotion/Playwright를 연결한다. 초기에는 API 비용 없이 실제 Google Flow 생성 결과를 가져오고, 한 편의 콘텐츠를 완성→검수→비공개 업로드하는 과정부터 완결한다.
+속도는 동시성, 병렬 I/O, 작업 단위 레벨 확장, 중복 생성 억제, 자원 격리, 장면 캐싱, 실측에서 확보한다. Kafka는 MVP부터 채택. MSA·Rust·Redis는 요구/병목 입증 시 선택. 기존 홈랩의 Kafka 물리 SPOF, prod DB 준비, 저메모리 storage와 ARM64/x86 차이를 관리한다. 별도 구성도 content-foundry-architecture-diagram.png. 위 배치·성능은 설계 가설이며 실제 코드 개발·서버 배포·성능 테스트를 수행한 것은 아니다.
