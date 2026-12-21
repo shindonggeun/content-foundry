@@ -1,0 +1,30 @@
+# 설계 문서 지도
+
+## 기준 자료
+
+| 파일 | 용도 |
+| --- | --- |
+| [architecture.md](architecture.md) | v3.0의 제품 범위, 기술 스택, 데이터 모델, REST·Kafka 계약 및 인수 기준 |
+| [architecture-diagram.png](architecture-diagram.png) | 제어 계층, 승인 기반 파이프라인, 홈랩 배치 후보 |
+| [implementation-prompt.md](implementation-prompt.md) | 구현 단계별 지시 및 작업 보고 형식 |
+
+기준 자료는 사용자가 지정한 D 드라이브 파일 3종을 원본 그대로 보존한 것이다. 현재 작업에는 설계 문서와 저장소 템플릿을 먼저 준비하라는 사용자 지시를 적용한다. 구현을 시작할 때 세 파일을 함께 읽고, 외부 계약과 기술 선택이 달라지면 [기술 결정 기록](decisions.md)에 근거와 적용 범위를 남긴다. 문서에 인용된 과거 공급사 가격·쿼터·정책은 승인된 외부 연동 시점에 다시 확인한다.
+
+## 구현할 때 읽을 순서
+
+| 작업 | 문서 | 기록할 결과 |
+| --- | --- | --- |
+| 전체 시스템 이해 | [시스템 설계](system-design.md) | 실행 단위, 데이터 소유권, 콘텐츠 단계 |
+| P0 · P1 범위 확정 | [구현 계획](implementation-plan.md) | 의존 순서, 납품 단위와 단계 종료 조건 |
+| Kafka · PostgreSQL 구현 | [비동기 워크플로 설계](workflow-design.md) | 트랜잭션, ACK, lease, retry, DLT |
+| REST · DB · 이벤트 구현 | [인터페이스와 데이터 계약](contracts.md) | 권한, 상태 전이, 데이터 무결성 |
+| 리서치 · 검수 설계 | [팩트체크와 검수](editorial-review.md) | 근거 계보, 승인 해시, 발행·정정 조건 |
+| 에셋 · 렌더 · 발행 설계 | [미디어 제작과 발행](media-and-publication.md) | 어댑터, 안전한 import, 파일 QC, 비공개 업로드 |
+| 공유 자원 연결 검토 | [인프라 통합](infra-integration.md) | 환경별 경계와 운영 서비스 보호 |
+| 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |
+| 단계 종료 | [인수 테스트](verification-plan.md) · [작업 기록](project-log.md) | 실제 실행 증거와 미해결 작업 |
+| 리뷰 및 변경 제안 | [기술 결정](decisions.md) · [기여 가이드](../CONTRIBUTING.md) | 결정 근거와 이슈·PR 연결 |
+
+## 기준 도식
+
+![Content Foundry 제어 계층, Kafka 파이프라인 및 홈랩 배치 후보](architecture-diagram.png)
