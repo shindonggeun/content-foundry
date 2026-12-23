@@ -1,0 +1,96 @@
+package foundry
+
+import foundry.api.ErrorCode
+import foundry.support.ApiServerTest
+import foundry.support.Contracts
+import foundry.support.request
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping
+import tools.jackson.databind.JsonNode
+
+/** `contracts/openapi.yaml` 과 코드가 같은 오류 코드, 인증, 경로를 쓴다. */
+@ApiServerTest
+class OpenApiContractTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
+    @param:Qualifier("requestMappingHandlerMapping") private val mappings: RequestMappingHandlerMapping,
+) {
+    private class Operation(val method: String, val path: String, val node: JsonNode)
+
+    private val document = Contracts.openApi
+    private val operations = document["paths"].properties().flatMap { (path, methods) ->
+        methods.properties().map { (method, node) -> Operation(method.uppercase(), path, node) }
+    }
+
+    @Test
+    fun `error codes and statuses match the code`() {
+        val code = document.at("/components/schemas/Error/properties/code")
+        val kotlin = ErrorCode.entries.associate { it.name to it.status.value() }
+        assertEquals(kotlin.keys.toList(), code["enum"].values().map { it.asString() })
+        assertEquals(kotlin, code["x-http-status"].properties().associate { (name, status) -> name to status.asInt() })
+    }
+
+    @Test
+    fun `actual 401 body matches the Error schema`() {
+        val response = request(port, "GET", "/api/v1/channels")
+        assertEquals(401, response.statusCode())
+        val body = Contracts.json.readTree(response.body())
+        val schema = Contracts.schema(document.at("/components/schemas/Error"))
+        assertEquals(emptySet<String>(), Contracts.violations(schema, body))
+        assertEquals("AUTHENTICATION_REQUIRED", body["code"].asString())
+    }
+
+    @Test
+    fun `every operation declares its phase and only health is public`() {
+        operations.forEach { assertTrue(it.node.path("x-phase").asString().matches(Regex("P[0-6]")), it.path) }
+        val public = operations.filter { (it.node["security"] ?: document["security"]).isEmpty }
+        assertEquals(listOf("GET /actuator/health"), public.map { "${it.method} ${it.path}" })
+        val api = operations.filter { it.path.startsWith("/api/v1/") }
+        assertEquals(operations.size - 1, api.size)
+        api.forEach { assertTrue(it.node["responses"].has("401"), "${it.method} ${it.path}") }
+    }
+
+    @Test
+    fun `every POST requires an idempotency key`() {
+        val key = document.at("/components/parameters/IdempotencyKey")
+        assertEquals("Idempotency-Key", key["name"].asString())
+        assertEquals("header", key["in"].asString())
+        assertTrue(key["required"].asBoolean())
+        assertEquals(listOf(8, 128), listOf(key.at("/schema/minLength").asInt(), key.at("/schema/maxLength").asInt()))
+        operations.filter { it.method == "POST" }.forEach { operation ->
+            val refs = operation.node["parameters"].values().map { it.path("\$ref").asString() }
+            assertTrue("#/components/parameters/IdempotencyKey" in refs, operation.path)
+        }
+    }
+
+    @Test
+    fun `every reference resolves`() {
+        val refs = document.findValues("\$ref").map { it.asString() }
+        assertTrue(refs.isNotEmpty())
+        val broken = refs.filter { !it.startsWith("#/") || document.at(it.removePrefix("#")).isMissingNode }
+        assertEquals(emptyList<String>(), broken)
+    }
+
+    @Test
+    fun `health media type matches the document`() {
+        val type = request(port, "GET", "/actuator/health").headers().firstValue("Content-Type").orElseThrow()
+        val responses = operations.single { it.path == "/actuator/health" }.node["responses"]
+        listOf("200", "503").forEach { status ->
+            assertEquals(setOf(type), responses[status]["content"].propertyNames().toSet())
+        }
+    }
+
+    @Test
+    fun `every api mapping is documented`() {
+        val documented = operations.map { "${it.method} ${it.path}" }.toSet()
+        val implemented = mappings.handlerMethods.keys.flatMap { mapping ->
+            val methods = mapping.methodsCondition.methods.map { it.name }.ifEmpty { listOf("ANY") }
+            mapping.patternValues.filter { it.startsWith("/api/") }.flatMap { path -> methods.map { "$it $path" } }
+        }.toSet()
+        assertEquals(emptySet<String>(), implemented - documented)
+    }
+}

@@ -3,7 +3,7 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 plugins {
     kotlin("jvm") version "2.2.21"
     kotlin("plugin.spring") version "2.2.21"
-    id("org.springframework.boot") version "4.0.5"
+    id("org.springframework.boot") version "4.0.11"
 }
 
 repositories {
@@ -24,12 +24,15 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
+    implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.apache.kafka:kafka-clients")
+    // 계약 스키마 검증은 테스트에서만 쓴다
+    testImplementation("com.networknt:json-schema-validator:3.0.9")
     // Docker 없이 앱 기동을 확인한다
     testRuntimeOnly("com.h2database:h2")
     // Docker 없는 로컬은 건너뛰고 CI 는 실행한다 (EnabledWithDockerOrOnCi)
@@ -42,9 +45,11 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    // 토픽 목록을 바꾸면 테스트를 다시 돌린다
-    inputs.file(rootProject.file("../contracts/kafka/topics.txt"))
-    systemProperty("topics.file", rootProject.file("../contracts/kafka/topics.txt").path)
+    // 계약 파일(토픽, 스키마, OpenAPI)을 바꾸면 테스트를 다시 돌린다
+    val contracts = rootProject.file("../contracts")
+    inputs.dir(contracts).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("contracts.dir", contracts.path)
+    systemProperty("topics.file", contracts.resolve("kafka/topics.txt").path)
     // 멈춘 테스트를 2분 안에 실패시키고 어디서 멈췄는지 남긴다
     systemProperty("junit.jupiter.execution.timeout.default", "2m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")

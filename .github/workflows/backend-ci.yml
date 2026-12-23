@@ -1,11 +1,12 @@
 name: backend-ci
 
-# 백엔드 테스트를 실제 PostgreSQL, Kafka, MinIO 컨테이너로 실행한다.
+# 백엔드 테스트를 실제 PostgreSQL, Kafka 컨테이너로 실행한다.
 # Docker 없는 로컬에서 건너뛴 컨테이너 테스트를 여기서 확인하므로, 건너뛴 테스트가 있으면 실패한다.
 on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'contracts/**'
       - '.github/workflows/backend-ci.yml'
       - '.github/scripts/backend-test-count.py'
   push:
@@ -13,6 +14,7 @@ on:
       - main
     paths:
       - 'backend/**'
+      - 'contracts/**'
       - '.github/workflows/backend-ci.yml'
       - '.github/scripts/backend-test-count.py'
 

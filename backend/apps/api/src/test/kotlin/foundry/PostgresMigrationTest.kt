@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.ActiveProfiles
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
@@ -18,6 +19,7 @@ import java.util.UUID
 /** P0-02: 빈 PostgreSQL 에 migration 을 적용하고 다시 실행해도 바뀌지 않는다. */
 @Testcontainers
 @EnabledWithDockerOrOnCi
+@ActiveProfiles("api")
 @SpringBootTest(properties = ["DB_USERNAME=unused", "DB_PASSWORD=unused"])
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,

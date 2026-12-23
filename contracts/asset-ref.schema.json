@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content Foundry asset reference v1",
+  "description": "저장된 파일의 위치와 무결성 값. 메시지에는 파일 대신 이 참조를 넣는다. objectKey 의 ID 일치와 실제 파일 대조는 코드가 검사한다(docs/contracts.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion", "assetId", "channelId", "kind", "objectKey",
+    "sha256", "sizeBytes", "mediaType", "sourceMode", "rightsStatus"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "assetId": { "$ref": "#/$defs/uuid" },
+    "channelId": { "$ref": "#/$defs/uuid" },
+    "kind": { "enum": ["IMAGE", "VIDEO", "AUDIO", "CAPTION"] },
+    "objectKey": {
+      "description": "channels/<channelId>/assets/<assetId>/original.<확장자>",
+      "type": "string",
+      "pattern": "^channels/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/assets/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/original\\.[a-z0-9]{1,8}$"
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "sizeBytes": { "type": "integer", "minimum": 1 },
+    "mediaType": { "description": "kind 마다 허용하는 값이 다르다.", "type": "string" },
+    "durationMs": { "type": "integer", "minimum": 1 },
+    "sourceMode": { "enum": ["MOCK", "MANUAL_IMPORT", "LOCAL", "OFFICIAL_API"] },
+    "rightsStatus": { "enum": ["REVIEW_REQUIRED", "CLEARED", "NOT_PUBLISHABLE"] }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "IMAGE" } } },
+      "then": {
+        "properties": { "mediaType": { "enum": ["image/png", "image/jpeg", "image/webp", "image/svg+xml"] } }
+      }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "VIDEO" } } },
+      "then": { "required": ["durationMs"], "properties": { "mediaType": { "const": "video/mp4" } } }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "AUDIO" } } },
+      "then": {
+        "required": ["durationMs"],
+        "properties": { "mediaType": { "enum": ["audio/wav", "audio/mpeg", "audio/mp4"] } }
+      }
+    },
+    {
+      "if": { "required": ["kind"], "properties": { "kind": { "const": "CAPTION" } } },
+      "then": {
+        "properties": { "mediaType": { "enum": ["application/json", "application/x-subrip", "text/vtt"] } }
+      }
+    },
+    {
+      "$comment": "가짜 공급사 결과는 공개할 수 없다",
+      "if": { "required": ["sourceMode"], "properties": { "sourceMode": { "const": "MOCK" } } },
+      "then": { "properties": { "rightsStatus": { "const": "NOT_PUBLISHABLE" } } }
+    }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  }
+}

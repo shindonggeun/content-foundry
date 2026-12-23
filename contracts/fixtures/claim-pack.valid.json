@@ -1,0 +1,131 @@
+[
+  {
+    "schemaVersion": 1,
+    "topicId": "00000000-0000-4000-8000-000000000002",
+    "researchRevision": 1,
+    "claims": [
+      {
+        "claimId": "00000000-0000-4000-8000-000000000011",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "SUPPORTS",
+            "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+          }
+        ],
+        "verificationStatus": "UNVERIFIED"
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "topicId": "00000000-0000-4000-8000-000000000002",
+    "researchRevision": 2,
+    "claims": [
+      {
+        "claimId": "00000000-0000-4000-8000-000000000011",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "SUPPORTS",
+            "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+          }
+        ],
+        "verificationStatus": "SUPPORTED"
+      },
+      {
+        "claimId": "00000000-0000-4000-8000-000000000012",
+        "version": 2,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "CONTEXT"
+          },
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "SUPPORTS",
+            "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+          }
+        ],
+        "verificationStatus": "PARTIAL"
+      },
+      {
+        "claimId": "00000000-0000-4000-8000-000000000013",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "SUPPORTS",
+            "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+          },
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000022",
+            "locator": "3장 2절",
+            "relation": "REFUTES"
+          }
+        ],
+        "verificationStatus": "CONTRADICTED"
+      }
+    ]
+  },
+  {
+    "schemaVersion": 1,
+    "topicId": "00000000-0000-4000-8000-000000000002",
+    "researchRevision": 1,
+    "claims": [
+      {
+        "claimId": "00000000-0000-4000-8000-000000000011",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [],
+        "verificationStatus": "INSUFFICIENT"
+      },
+      {
+        "claimId": "00000000-0000-4000-8000-000000000012",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "ASSUMPTION",
+        "evidence": [],
+        "verificationStatus": "UNAVAILABLE"
+      },
+      {
+        "claimId": "00000000-0000-4000-8000-000000000013",
+        "version": 1,
+        "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+        "scope": "국제 데이터 교환, ITU 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+            "locator": "ITU Submarine Cable Resilience overview",
+            "relation": "SUPPORTS",
+            "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+          }
+        ],
+        "verificationStatus": "STALE"
+      }
+    ]
+  }
+]

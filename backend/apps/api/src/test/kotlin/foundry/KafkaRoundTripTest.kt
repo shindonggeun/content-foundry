@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.support.Contracts
 import foundry.support.EnabledWithDockerOrOnCi
 import foundry.support.readTopicManifest
 import org.apache.kafka.clients.admin.Admin
@@ -17,8 +18,6 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.kafka.KafkaContainer
 import java.time.Duration
-import java.time.Instant
-import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
@@ -33,15 +32,11 @@ class KafkaRoundTripTest {
             admin.createTopics(topics.map { NewTopic(it, 3, 1.toShort()) }).all().get(30, TimeUnit.SECONDS)
             assertEquals(topics.toSet(), admin.listTopics().names().get(10, TimeUnit.SECONDS))
         }
-        val eventId = UUID.randomUUID().toString()
-        val channelId = UUID.randomUUID()
-        val event = """
-            {"schemaVersion":1,"eventId":"$eventId","eventType":"LOCAL_SMOKE","occurredAt":"${Instant.now()}",
-            "traceId":"$eventId","channelId":"$channelId","aggregateType":"CHANNEL","aggregateId":"$channelId",
-            "subjectVersion":0,"payload":{}}
-        """.trimIndent()
+        val envelope = Contracts.read("fixtures/event-envelope-v1.valid.json")[0]
+        val event = envelope.toString()
+        val key = envelope["aggregateId"].asString()
         val sent = KafkaProducer(connection() + ("acks" to "all"), StringSerializer(), StringSerializer()).use {
-            it.send(ProducerRecord("content-foundry.local.workflow.events.v1", channelId.toString(), event))
+            it.send(ProducerRecord("content-foundry.local.workflow.events.v1", key, event))
                 .get(10, TimeUnit.SECONDS)
         }
         KafkaConsumer(connection() + ("enable.auto.commit" to false), StringDeserializer(), StringDeserializer()).use {
@@ -53,7 +48,7 @@ class KafkaRoundTripTest {
                 if (System.nanoTime() < deadline) it.poll(Duration.ofMillis(250)) else null
             }.flatMap { records -> records.records(partition) }.first()
             assertEquals(sent.offset(), received.offset())
-            assertEquals(channelId.toString(), received.key())
+            assertEquals(key, received.key())
             assertEquals(event, received.value())
         }
     }

@@ -1,0 +1,64 @@
+[
+  {
+    "schemaVersion": 1,
+    "assetId": "00000000-0000-4000-8000-000000000031",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "kind": "IMAGE",
+    "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sizeBytes": 2048,
+    "mediaType": "image/png",
+    "sourceMode": "MANUAL_IMPORT",
+    "rightsStatus": "REVIEW_REQUIRED"
+  },
+  {
+    "schemaVersion": 1,
+    "assetId": "00000000-0000-4000-8000-000000000031",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "kind": "VIDEO",
+    "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.mp4",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sizeBytes": 2048,
+    "mediaType": "video/mp4",
+    "sourceMode": "MANUAL_IMPORT",
+    "rightsStatus": "CLEARED",
+    "durationMs": 5000
+  },
+  {
+    "schemaVersion": 1,
+    "assetId": "00000000-0000-4000-8000-000000000031",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "kind": "AUDIO",
+    "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.wav",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sizeBytes": 2048,
+    "mediaType": "audio/wav",
+    "sourceMode": "LOCAL",
+    "rightsStatus": "REVIEW_REQUIRED",
+    "durationMs": 4200
+  },
+  {
+    "schemaVersion": 1,
+    "assetId": "00000000-0000-4000-8000-000000000031",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "kind": "CAPTION",
+    "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.json",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sizeBytes": 2048,
+    "mediaType": "application/json",
+    "sourceMode": "LOCAL",
+    "rightsStatus": "CLEARED"
+  },
+  {
+    "schemaVersion": 1,
+    "assetId": "00000000-0000-4000-8000-000000000031",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "kind": "IMAGE",
+    "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.svg",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "sizeBytes": 2048,
+    "mediaType": "image/svg+xml",
+    "sourceMode": "MOCK",
+    "rightsStatus": "NOT_PUBLISHABLE"
+  }
+]

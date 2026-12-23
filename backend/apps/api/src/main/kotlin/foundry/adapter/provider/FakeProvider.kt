@@ -1,0 +1,160 @@
+package foundry.adapter.provider
+
+import foundry.application.provider.Artifact
+import foundry.application.provider.Capability
+import foundry.application.provider.ImageInput
+import foundry.application.provider.PreparedRequest
+import foundry.application.provider.ProviderPort
+import foundry.application.provider.ProviderRejectedException
+import foundry.application.provider.ProviderRequest
+import foundry.application.provider.ProviderRequestRef
+import foundry.application.provider.ProviderResponseLostException
+import foundry.application.provider.ProviderResult
+import foundry.application.provider.ProviderStatus
+import foundry.application.provider.ResearchInput
+import foundry.application.provider.SourceMode
+import foundry.application.provider.Submission
+import foundry.application.provider.UnknownProviderRequestException
+import foundry.application.provider.UsageOutcome
+import foundry.application.provider.UsageReceipt
+import foundry.application.provider.UsageUnit
+import foundry.application.provider.stableHash
+import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/** 같은 요청 키로 두 번 제출했다. 호출한 쪽의 버그다. */
+class DuplicateSubmitException(requestKey: String) :
+    RuntimeException("같은 요청 키로 다시 제출했습니다: $requestKey")
+
+/**
+ * 외부 호출 없이 같은 요청에 항상 같은 결과를 내는 공급사. 시계, 난수, 네트워크, 파일을 쓰지 않는다.
+ * 접수 기록은 메모리에만 있어 프로세스를 다시 시작하면 사라진다.
+ */
+class FakeProvider(private val scenario: Scenario = Scenario.SUCCEED) : ProviderPort {
+    enum class Scenario {
+        SUCCEED,
+
+        /** 접수한 뒤 실패로 끝난다. */
+        FAIL,
+
+        /** 접수했지만 끝나지 않는다. */
+        STAY_ACCEPTED,
+
+        /** 접수하지 않고 거절한다. */
+        REJECT,
+
+        /** 요청이 공급사에 닿기 전에 끊긴다. 접수 기록이 없다. */
+        LOSE_REQUEST,
+
+        /** 접수한 뒤 응답만 잃는다. 접수 기록이 있다. */
+        LOSE_RESPONSE,
+    }
+
+    private class Accepted(val prepared: PreparedRequest, val submission: Submission)
+
+    private val submits = ConcurrentHashMap<String, Int>()
+    private val accepted = ConcurrentHashMap<String, Accepted>()
+
+    /** 거절, 유실, 중복을 포함해 [submit] 이 불린 횟수. */
+    fun submitCount(requestKey: String): Int = submits[requestKey] ?: 0
+
+    override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE)
+
+    override fun prepare(request: ProviderRequest): PreparedRequest = when (request.input) {
+        is ResearchInput -> PreparedRequest(request, BigDecimal(2), UsageUnit.CREDITS)
+        is ImageInput -> PreparedRequest(request, BigDecimal(1), UsageUnit.IMAGES)
+    }
+
+    override fun submit(prepared: PreparedRequest): Submission {
+        val key = prepared.requestKey
+        // merge 는 원자적이라 동시에 불려도 하나만 1 을 받는다
+        if (submits.merge(key, 1, Int::plus) != 1) throw DuplicateSubmitException(key)
+        if (scenario == Scenario.REJECT) throw ProviderRejectedException(key, RETRY_AFTER)
+        if (scenario == Scenario.LOSE_REQUEST) throw ProviderResponseLostException(key)
+        val ref = ProviderRequestRef("fake-${seed(prepared)}")
+        val submission = Submission(ref, key, prepared.inputHash, prepared.request.requestedAt)
+        accepted[key] = Accepted(prepared, submission)
+        if (scenario == Scenario.LOSE_RESPONSE) throw ProviderResponseLostException(key)
+        return submission
+    }
+
+    override fun poll(ref: ProviderRequestRef): ProviderStatus {
+        lookup(ref)
+        return when (scenario) {
+            Scenario.FAIL -> ProviderStatus.FAILED
+            Scenario.STAY_ACCEPTED -> ProviderStatus.ACCEPTED
+            else -> ProviderStatus.SUCCEEDED
+        }
+    }
+
+    override fun collect(ref: ProviderRequestRef): ProviderResult {
+        val status = poll(ref)
+        check(status != ProviderStatus.ACCEPTED) { "아직 끝나지 않은 요청입니다: ${ref.value}" }
+        val prepared = lookup(ref).prepared
+        if (status == ProviderStatus.FAILED) return ProviderResult(emptyList(), receipt(prepared, BigDecimal.ZERO))
+        val artifact = when (val input = prepared.request.input) {
+            is ResearchInput -> claimPack(input, seed(prepared))
+            is ImageInput -> image(input, seed(prepared))
+        }
+        return ProviderResult(listOf(artifact), receipt(prepared, BigDecimal.ONE))
+    }
+
+    override fun find(requestKey: String): Submission? = accepted[requestKey]?.submission
+
+    private fun lookup(ref: ProviderRequestRef): Accepted =
+        accepted.values.find { it.submission.ref == ref } ?: throw UnknownProviderRequestException(ref)
+
+    /** 등록된 출처가 없으므로 근거를 비운다. 주장은 항상 UNVERIFIED 다. */
+    private fun claimPack(input: ResearchInput, seed: String): Artifact {
+        val claim = mapOf(
+            "claimId" to uuid(seed),
+            "version" to 1,
+            "statement" to "모의 주장: ${input.question}",
+            "scope" to "가짜 공급사 결과이며 사실이 아니다",
+            "type" to "ASSUMPTION",
+            "evidence" to emptyList<Any>(),
+            "verificationStatus" to "UNVERIFIED",
+        )
+        val pack = mapOf(
+            "schemaVersion" to 1,
+            "topicId" to input.topicId,
+            "researchRevision" to input.researchRevision,
+            "claims" to listOf(claim),
+        )
+        return Artifact("application/json", json.writeValueAsBytes(pack))
+    }
+
+    /** 요청마다 색이 다른 단색 그림. */
+    private fun image(input: ImageInput, seed: String): Artifact {
+        val svg = """<svg xmlns="http://www.w3.org/2000/svg" width="${input.width}" height="${input.height}">""" +
+            """<rect width="100%" height="100%" fill="#${seed.take(6)}"/></svg>"""
+        return Artifact("image/svg+xml", svg.toByteArray())
+    }
+
+    private fun receipt(prepared: PreparedRequest, actual: BigDecimal) = UsageReceipt(
+        requestKey = prepared.requestKey,
+        provider = "FAKE",
+        capability = prepared.request.input.capability,
+        unit = prepared.unit,
+        estimatedMax = prepared.estimatedMax,
+        actual = actual,
+        outcome = UsageOutcome.SETTLED,
+        sourceMode = SourceMode.MOCK,
+        observedAt = prepared.request.requestedAt,
+        cashAmount = BigDecimal.ZERO,
+        currency = "USD",
+    )
+
+    private fun seed(prepared: PreparedRequest) = stableHash(prepared.requestKey, prepared.inputHash)
+
+    private fun uuid(hex: String) =
+        UUID(hex.substring(0, 16).toULong(16).toLong(), hex.substring(16, 32).toULong(16).toLong())
+
+    private companion object {
+        val RETRY_AFTER: Duration = Duration.ofSeconds(30)
+        val json: JsonMapper = JsonMapper.builder().build()
+    }
+}

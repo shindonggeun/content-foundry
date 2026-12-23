@@ -1,0 +1,511 @@
+[
+  {
+    "name": "모르는 스키마 버전",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 2,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "요청 키 누락",
+    "expectedPath": "/requestKey",
+    "instance": {
+      "schemaVersion": 1,
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "빈 요청 키",
+    "expectedPath": "/requestKey",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "모르는 단위",
+    "expectedPath": "/unit",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "TOKENS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "숫자형 예상 최대치",
+    "expectedPath": "/estimatedMax",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": 2,
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "숫자형 사용량",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": 0.167,
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "음수 사용량",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "-0.1",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "지수 표기",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "1e-3",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "앞에 0 이 붙은 수",
+    "expectedPath": "/estimatedMax",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "007",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "actual 키 누락",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "outcome": "UNKNOWN",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z"
+    }
+  },
+  {
+    "name": "정산했는데 사용량 없음",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": null,
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "결과를 모르는데 0 으로 적음",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0",
+      "outcome": "UNKNOWN",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z"
+    }
+  },
+  {
+    "name": "해제했는데 사용량이 있음",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.1",
+      "outcome": "RELEASED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z"
+    }
+  },
+  {
+    "name": "모르는 결과",
+    "expectedPath": "/outcome",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "FAILED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "통화 없는 현금",
+    "expectedPath": "/currency",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167"
+    }
+  },
+  {
+    "name": "금액 없는 통화",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "소문자 통화",
+    "expectedPath": "/currency",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "usd"
+    }
+  },
+  {
+    "name": "숫자형 현금",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": 0.167,
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "현금이 나간 모의 요청",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.01",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "현금을 적지 않은 모의 요청",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z"
+    }
+  },
+  {
+    "name": "UTC 가 아닌 관측 시각",
+    "expectedPath": "/observedAt",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T10:00:00+09:00",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "정의하지 않은 필드",
+    "expectedPath": "/cashAmont",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD",
+      "cashAmont": "0.167"
+    }
+  },
+  {
+    "name": "뒤 0 이 붙은 수",
+    "expectedPath": "/actual",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0.1670",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "소수점 아래가 0 뿐인 수",
+    "expectedPath": "/estimatedMax",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "2.0",
+      "actual": "0.167",
+      "outcome": "SETTLED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.167",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "공백이 든 요청 키",
+    "expectedPath": "/requestKey",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research topic-1",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": "1",
+      "outcome": "SETTLED",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "결과를 모르는데 현금을 적음",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": null,
+      "outcome": "UNKNOWN",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.1",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "결과를 모르는데 현금을 0 으로 적음",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": null,
+      "outcome": "UNKNOWN",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "해제했는데 현금이 있음",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "image:scene-1:v1",
+      "provider": "OPENAI",
+      "capability": "IMAGE",
+      "unit": "USD",
+      "estimatedMax": "0.25",
+      "actual": "0",
+      "outcome": "RELEASED",
+      "sourceMode": "OFFICIAL_API",
+      "observedAt": "2026-12-23T01:00:00Z",
+      "cashAmount": "0.1",
+      "currency": "USD"
+    }
+  },
+  {
+    "name": "결과를 모르는 모의 요청에 현금 0 이 없음",
+    "expectedPath": "/cashAmount",
+    "instance": {
+      "schemaVersion": 1,
+      "requestKey": "research:topic-1:v2",
+      "provider": "FAKE",
+      "capability": "RESEARCH",
+      "unit": "CREDITS",
+      "estimatedMax": "2",
+      "actual": null,
+      "outcome": "UNKNOWN",
+      "sourceMode": "MOCK",
+      "observedAt": "2026-12-23T01:00:00Z"
+    }
+  }
+]
