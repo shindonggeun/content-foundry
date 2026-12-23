@@ -1,0 +1,341 @@
+[
+  {
+    "name": "모르는 스키마 버전",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 2,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "sha256 누락",
+    "expectedPath": "/sha256",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "짧은 sha256",
+    "expectedPath": "/sha256",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "대문자 sha256",
+    "expectedPath": "/sha256",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "빈 파일",
+    "expectedPath": "/sizeBytes",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 0,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "모르는 종류",
+    "expectedPath": "/kind",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "FONT",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "상위 폴더로 나가는 objectKey",
+    "expectedPath": "/objectKey",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/../original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "원본 파일명이 들어간 objectKey",
+    "expectedPath": "/objectKey",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/내 사진.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "서명 URL 을 넣은 objectKey",
+    "expectedPath": "/objectKey",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "https://storage.invalid/channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "미디어 유형 형식 오류",
+    "expectedPath": "/mediaType",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "길이 없는 영상",
+    "expectedPath": "/durationMs",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "VIDEO",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.mp4",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "video/mp4",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "CLEARED"
+    }
+  },
+  {
+    "name": "길이 없는 음성",
+    "expectedPath": "/durationMs",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "AUDIO",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.wav",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "audio/wav",
+      "sourceMode": "LOCAL",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "길이 0",
+    "expectedPath": "/durationMs",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "VIDEO",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.mp4",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "video/mp4",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "CLEARED",
+      "durationMs": 0
+    }
+  },
+  {
+    "name": "모르는 생성 경로",
+    "expectedPath": "/sourceMode",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "BROWSER",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "모르는 권리 상태",
+    "expectedPath": "/rightsStatus",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "PUBLIC"
+    }
+  },
+  {
+    "name": "공개 가능으로 표시한 모의 결과",
+    "expectedPath": "/rightsStatus",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.svg",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/svg+xml",
+      "sourceMode": "MOCK",
+      "rightsStatus": "CLEARED"
+    }
+  },
+  {
+    "name": "정의하지 않은 필드",
+    "expectedPath": "/signedUrl",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "image/png",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED",
+      "signedUrl": "https://storage.invalid/x"
+    }
+  },
+  {
+    "name": "이미지로 올린 HTML",
+    "expectedPath": "/mediaType",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "IMAGE",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.png",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "text/html",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  },
+  {
+    "name": "허용하지 않는 영상 형식",
+    "expectedPath": "/mediaType",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "VIDEO",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.mp4",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "video/webm",
+      "sourceMode": "MANUAL_IMPORT",
+      "rightsStatus": "CLEARED",
+      "durationMs": 5000
+    }
+  },
+  {
+    "name": "음성인데 영상 유형",
+    "expectedPath": "/mediaType",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "AUDIO",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.wav",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "video/mp4",
+      "sourceMode": "LOCAL",
+      "rightsStatus": "REVIEW_REQUIRED",
+      "durationMs": 4200
+    }
+  },
+  {
+    "name": "자막인데 일반 텍스트",
+    "expectedPath": "/mediaType",
+    "instance": {
+      "schemaVersion": 1,
+      "assetId": "00000000-0000-4000-8000-000000000031",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "kind": "CAPTION",
+      "objectKey": "channels/00000000-0000-4000-8000-000000000001/assets/00000000-0000-4000-8000-000000000031/original.json",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "sizeBytes": 2048,
+      "mediaType": "text/plain",
+      "sourceMode": "LOCAL",
+      "rightsStatus": "CLEARED"
+    }
+  }
+]

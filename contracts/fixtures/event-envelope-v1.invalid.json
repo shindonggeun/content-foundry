@@ -1,0 +1,468 @@
+[
+  {
+    "name": "모르는 스키마 버전",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 2,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "eventId 누락",
+    "expectedPath": "/eventId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "최초 사건도 causationId 키는 필요",
+    "expectedPath": "/causationId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "UUID 가 아닌 eventId",
+    "expectedPath": "/eventId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "event-1",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "대문자 UUID",
+    "expectedPath": "/channelId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "ABCDEF00-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "줄바꿈이 붙은 UUID",
+    "expectedPath": "/eventId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101\n",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "UTC 가 아닌 시각",
+    "expectedPath": "/occurredAt",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T10:00:00+09:00",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "날짜만 있는 시각",
+    "expectedPath": "/occurredAt",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "소문자 이벤트 유형",
+    "expectedPath": "/eventType",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "discovery.requested",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "빈 traceId",
+    "expectedPath": "/traceId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "음수 subjectVersion",
+    "expectedPath": "/subjectVersion",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": -1,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "모르는 aggregateType",
+    "expectedPath": "/aggregateType",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "SCENE",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "작업 이벤트에 세대 없음",
+    "expectedPath": "/dispatchGeneration",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000102",
+      "eventType": "SCENE_RENDER_REQUESTED",
+      "occurredAt": "2026-12-23T01:00:00.123456Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CONTENT",
+      "aggregateId": "00000000-0000-4000-8000-000000000003",
+      "subjectVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "contentId": "00000000-0000-4000-8000-000000000003",
+      "revisionId": "00000000-0000-4000-8000-000000000004",
+      "jobId": "00000000-0000-4000-8000-000000000005",
+      "dispatchGeneration": null,
+      "causationId": "00000000-0000-4000-8000-000000000101",
+      "payload": {
+        "sceneId": "00000000-0000-4000-8000-000000000006"
+      }
+    }
+  },
+  {
+    "name": "작업 없이 세대만 있음",
+    "expectedPath": "/dispatchGeneration",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": 1,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "세대 0",
+    "expectedPath": "/dispatchGeneration",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000102",
+      "eventType": "SCENE_RENDER_REQUESTED",
+      "occurredAt": "2026-12-23T01:00:00.123456Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CONTENT",
+      "aggregateId": "00000000-0000-4000-8000-000000000003",
+      "subjectVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "contentId": "00000000-0000-4000-8000-000000000003",
+      "revisionId": "00000000-0000-4000-8000-000000000004",
+      "jobId": "00000000-0000-4000-8000-000000000005",
+      "dispatchGeneration": 0,
+      "causationId": "00000000-0000-4000-8000-000000000101",
+      "payload": {
+        "sceneId": "00000000-0000-4000-8000-000000000006"
+      }
+    }
+  },
+  {
+    "name": "CONTENT 인데 contentId 없음",
+    "expectedPath": "/contentId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000102",
+      "eventType": "SCENE_RENDER_REQUESTED",
+      "occurredAt": "2026-12-23T01:00:00.123456Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CONTENT",
+      "aggregateId": "00000000-0000-4000-8000-000000000003",
+      "subjectVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "contentId": null,
+      "revisionId": null,
+      "jobId": "00000000-0000-4000-8000-000000000005",
+      "dispatchGeneration": 1,
+      "causationId": "00000000-0000-4000-8000-000000000101",
+      "payload": {
+        "sceneId": "00000000-0000-4000-8000-000000000006"
+      }
+    }
+  },
+  {
+    "name": "TOPIC 인데 topicId 없음",
+    "expectedPath": "/topicId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000103",
+      "eventType": "RESEARCH_COMPLETED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "TOPIC",
+      "aggregateId": "00000000-0000-4000-8000-000000000002",
+      "subjectVersion": 2,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": "00000000-0000-4000-8000-000000000007",
+      "dispatchGeneration": 1,
+      "causationId": "00000000-0000-4000-8000-000000000101",
+      "payload": {}
+    }
+  },
+  {
+    "name": "revisionId 만 있고 contentId 없음",
+    "expectedPath": "/contentId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000103",
+      "eventType": "RESEARCH_COMPLETED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "TOPIC",
+      "aggregateId": "00000000-0000-4000-8000-000000000002",
+      "subjectVersion": 2,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "contentId": null,
+      "revisionId": "00000000-0000-4000-8000-000000000004",
+      "jobId": "00000000-0000-4000-8000-000000000007",
+      "dispatchGeneration": 1,
+      "causationId": "00000000-0000-4000-8000-000000000101",
+      "payload": {}
+    }
+  },
+  {
+    "name": "객체가 아닌 payload",
+    "expectedPath": "/payload",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "00000000-0000-4000-8000-000000000901",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": "{}"
+    }
+  },
+  {
+    "name": "공백이 든 traceId",
+    "expectedPath": "/traceId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "trace 1",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  },
+  {
+    "name": "줄바꿈이 든 traceId",
+    "expectedPath": "/traceId",
+    "instance": {
+      "schemaVersion": 1,
+      "eventId": "00000000-0000-4000-8000-000000000101",
+      "eventType": "CHANNEL_CREATED",
+      "occurredAt": "2026-12-23T01:00:00Z",
+      "traceId": "trace-1\nlevel=ERROR",
+      "channelId": "00000000-0000-4000-8000-000000000001",
+      "aggregateType": "CHANNEL",
+      "aggregateId": "00000000-0000-4000-8000-000000000001",
+      "subjectVersion": 0,
+      "topicId": null,
+      "contentId": null,
+      "revisionId": null,
+      "jobId": null,
+      "dispatchGeneration": null,
+      "causationId": null,
+      "payload": {}
+    }
+  }
+]

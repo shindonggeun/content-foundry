@@ -1,0 +1,604 @@
+openapi: 3.1.0
+info:
+  title: Content Foundry API
+  version: 1.0.0-draft
+  description: |
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health 뿐이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+
+    - 채널 멤버가 아니면 자원이 있든 없든 같은 404 본문을 받는다. 403 은 멤버지만 그 행동의 권한이 없을 때만 쓴다(ADR-020).
+    - 긴 작업은 DB 에 저장한 뒤 202 로 접수한다.
+    - 모든 POST 는 Idempotency-Key 가 필요하다. 메서드, 실제 경로(자원 ID 포함), 본문을 묶어 요청 해시를 만든다. 같은 키와 같은 해시는 처음 응답을 돌려주고, 같은 키와 다른 해시는 409 IDEMPOTENCY_CONFLICT 다.
+    - subjectVersion 은 jobs.subject_version 이다. 그 작업이나 승인이 대상으로 삼은 버전을 뜻한다.
+    - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다.
+servers:
+  - url: http://127.0.0.1:18080
+    description: 로컬
+# 따로 적지 않은 경로는 모두 인증이 필요하다
+security:
+  - bearerAuth: []
+tags:
+  - name: channels
+  - name: jobs
+  - name: approvals
+  - name: operations
+
+paths:
+  /actuator/health:
+    get:
+      operationId: getHealth
+      tags: [operations]
+      summary: 상태 확인. 구성 요소의 상세는 보여 주지 않는다
+      x-phase: P0
+      security: []
+      responses:
+        '200':
+          description: 정상
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              schema: { $ref: '#/components/schemas/Health' }
+        '503':
+          description: 요청을 처리할 수 없음
+          content:
+            application/vnd.spring-boot.actuator.v3+json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /api/v1/channels:
+    get:
+      operationId: listChannels
+      tags: [channels]
+      summary: 호출자가 멤버인 채널 목록
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 멤버가 아닌 채널은 빼고 돌려준다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChannelPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: createChannel
+      tags: [channels]
+      summary: 채널 등록. 관리자만 할 수 있다
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelCreate' }
+      responses:
+        '201':
+          description: 등록됨
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아니라 채널을 만들 수 없음. CHANNEL_ACCESS_DENIED
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 본문에 씀. IDEMPOTENCY_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 이미 쓰는 slug 이거나 없는 locale, zoneId. UNPROCESSABLE_REQUEST 이고 details 의 path 로 구분한다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/discovery-runs:
+    post:
+      operationId: startDiscoveryRun
+      tags: [channels]
+      summary: 주제 발굴 작업 접수
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/topics/{topicId}/research-jobs:
+    post:
+      operationId: startResearchJob
+      tags: [jobs]
+      summary: 승인된 주제의 조사 작업 접수
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/TopicId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResearchJobCreate' }
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/jobs/{jobId}:
+    get:
+      operationId: getJob
+      tags: [jobs]
+      summary: 작업 상태와 시도 이력
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: 현재 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/jobs/{jobId}/retry:
+    post:
+      operationId: retryJob
+      tags: [jobs]
+      summary: 실패한 작업의 재시도 접수
+      description: 결과를 모르는 외부 요청(NEEDS_RECONCILIATION)은 재시도할 수 없고 409 JOB_STATE_CONFLICT 다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/jobs/{jobId}/cancel:
+    post:
+      operationId: cancelJob
+      tags: [jobs]
+      summary: 작업 취소 접수
+      description: 이미 제출한 외부 요청의 취소나 환불은 보장하지 않는다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202': { $ref: '#/components/responses/JobAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/topic-candidates/{candidateId}/decisions:
+    post:
+      operationId: decideTopicCandidate
+      tags: [approvals]
+      summary: 주제 후보 승인, 보류, 반려
+      description: subjectHash 는 후보의 채널, 질문, 범위, 버전을 묶은 해시다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/CandidateId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CandidateDecisionRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/ApprovalRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/topics/{topicId}/evidence-approvals:
+    post:
+      operationId: approveEvidence
+      tags: [approvals]
+      summary: 근거 묶음 승인
+      description: subjectHash 는 조사 회차와 그 안의 주장 버전, 출처 버전을 묶은 근거 묶음 해시다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/TopicId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/Approval' }
+      responses:
+        '201': { $ref: '#/components/responses/ApprovalRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/revisions/{revisionId}/script-approvals:
+    post:
+      operationId: approveScript
+      tags: [approvals]
+      summary: 대본과 장면 승인
+      description: subjectHash 는 revision, 승인된 근거 묶음, 대본과 장면을 묶은 해시다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/Approval' }
+      responses:
+        '201': { $ref: '#/components/responses/ApprovalRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/renders/{renderId}/approvals:
+    post:
+      operationId: approveRender
+      tags: [approvals]
+      summary: 최종 영상 승인
+      description: subjectHash 는 revision, 승인된 근거 묶음, 렌더 recipe, 출력 파일 SHA-256, 에셋 권리, AI 공개 표시, 제목과 설명 같은 공개 정보를 묶은 해시다. 출력 파일 해시만으로는 승인할 수 없다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/RenderId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/Approval' }
+      responses:
+        '201': { $ref: '#/components/responses/ApprovalRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/publications/{publicationId}/publish-approvals:
+    post:
+      operationId: approvePublish
+      tags: [approvals]
+      summary: 공개 승인. 최종 영상 승인과 별개다
+      description: subjectHash 는 최종 영상 승인, 대상 채널, 제목, 설명, AI 공개 표시, 공개 범위, 예약 시각을 묶은 해시다. 하나라도 바뀌면 다시 승인받는다.
+      x-phase: P4
+      parameters:
+        - $ref: '#/components/parameters/PublicationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody: { $ref: '#/components/requestBodies/Approval' }
+      responses:
+        '201': { $ref: '#/components/responses/ApprovalRecorded' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 임시 표기다. P0 에는 인증 수단이 없어 모든 요청이 401 이다. 세션 쿠키와 bearer 중 무엇을 쓸지는 #18 에서 정한다.
+
+  headers:
+    Location:
+      description: 만들어진 자원이나 작업의 조회 경로
+      schema: { type: string }
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 채널, 요청 종류, 호출자마다 따로 센다. 채널이 아직 없는 채널 등록은 호출자마다 센다.
+      schema: { type: string, minLength: 8, maxLength: 128, pattern: '^[!-~]+$' }
+    Cursor:
+      name: cursor
+      in: query
+      description: 앞 응답의 nextCursor
+      schema: { type: string, minLength: 1, maxLength: 200 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    TopicId:
+      name: topicId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    CandidateId:
+      name: candidateId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    RevisionId:
+      name: revisionId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    RenderId:
+      name: renderId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    PublicationId:
+      name: publicationId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+
+  requestBodies:
+    Approval:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ApprovalRequest' }
+
+  responses:
+    JobAccepted:
+      description: DB 에 저장하고 접수함. 결과는 작업 조회 경로에서 확인한다
+      headers:
+        Location: { $ref: '#/components/headers/Location' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JobAccepted' }
+    ApprovalRecorded:
+      description: 결정을 기록함
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Approval' }
+    BadRequest:
+      description: 형식 오류. VALIDATION_FAILED
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: 유효한 인증이 없음. AUTHENTICATION_REQUIRED
+      headers:
+        WWW-Authenticate:
+          description: 항상 Bearer
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 채널 멤버지만 이 행동의 권한이 없음. CHANNEL_ACCESS_DENIED
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 없거나 호출자가 멤버가 아닌 채널의 자원. 두 경우의 본문은 traceId 만 다르다. RESOURCE_NOT_FOUND
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: 버전, 승인 해시, 요청 키, 작업 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unprocessable:
+      description: 형식은 맞지만 업무 규칙상 처리할 수 없음. UNPROCESSABLE_REQUEST
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: 서버 오류. 원인은 본문에 적지 않는다. INTERNAL_ERROR
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    # 이 스키마만 떼어 실제 응답을 검증하므로 $ref 를 쓰지 않는다
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message, traceId, details]
+      properties:
+        code:
+          type: string
+          enum:
+            - AUTHENTICATION_REQUIRED
+            - CHANNEL_ACCESS_DENIED
+            - RESOURCE_NOT_FOUND
+            - VALIDATION_FAILED
+            - UNPROCESSABLE_REQUEST
+            - VERSION_CONFLICT
+            - APPROVAL_STALE
+            - IDEMPOTENCY_CONFLICT
+            - JOB_STATE_CONFLICT
+            - INTERNAL_ERROR
+          x-http-status:
+            AUTHENTICATION_REQUIRED: 401
+            CHANNEL_ACCESS_DENIED: 403
+            RESOURCE_NOT_FOUND: 404
+            VALIDATION_FAILED: 400
+            UNPROCESSABLE_REQUEST: 422
+            VERSION_CONFLICT: 409
+            APPROVAL_STALE: 409
+            IDEMPOTENCY_CONFLICT: 409
+            JOB_STATE_CONFLICT: 409
+            INTERNAL_ERROR: 500
+        message: { type: string, minLength: 1 }
+        traceId:
+          description: 서버가 만든 UUID. 요청이 보낸 값은 쓰지 않는다
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        details:
+          description: 항목별 이유. 없으면 빈 배열
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, reason]
+            properties:
+              path: { description: 요청 본문의 JSON Pointer 또는 매개변수 이름, type: string }
+              reason: { type: string, minLength: 1 }
+
+    Uuid:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    UtcInstant:
+      type: string
+      pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z$'
+    Sha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+
+    ChannelCreate:
+      type: object
+      additionalProperties: false
+      required: [slug, locale, zoneId]
+      properties:
+        slug: { type: string, maxLength: 80, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+        locale: { type: string, minLength: 2, maxLength: 35, examples: [ko-KR] }
+        zoneId: { type: string, minLength: 1, maxLength: 80, examples: [Asia/Seoul] }
+    Channel:
+      type: object
+      required: [channelId, slug, locale, zoneId, createdAt]
+      properties:
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        slug: { type: string }
+        locale: { type: string }
+        zoneId: { type: string }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    ChannelPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Channel' }
+        nextCursor: { description: 다음 쪽이 없으면 null, type: [string, 'null'] }
+
+    ResearchJobCreate:
+      type: object
+      additionalProperties: false
+      required: [subjectVersion]
+      properties:
+        subjectVersion: { description: 조사할 주제의 버전. 현재 버전과 다르면 409, type: integer, minimum: 0 }
+    JobStatus:
+      type: string
+      enum:
+        - WAITING_DEPENDENCY
+        - READY
+        - RUNNING
+        - SUCCEEDED
+        - RETRY_WAIT
+        - AWAITING_INPUT
+        - BLOCKED
+        - FAILED
+        - CANCELLED
+        - NEEDS_RECONCILIATION
+    JobAccepted:
+      type: object
+      required: [jobId, status, statusUrl]
+      properties:
+        jobId: { $ref: '#/components/schemas/Uuid' }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        statusUrl: { description: Location 과 같은 값, type: string }
+    Job:
+      type: object
+      required: [jobId, channelId, type, status, attempts, lastErrorCode, nextRunAt, createdAt, updatedAt]
+      properties:
+        jobId: { $ref: '#/components/schemas/Uuid' }
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        type: { type: string }
+        status: { $ref: '#/components/schemas/JobStatus' }
+        attempts:
+          type: array
+          items: { $ref: '#/components/schemas/JobAttempt' }
+        lastErrorCode: { type: [string, 'null'] }
+        nextRunAt:
+          description: RETRY_WAIT 일 때 다음 실행 시각
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        updatedAt: { $ref: '#/components/schemas/UtcInstant' }
+    JobAttempt:
+      type: object
+      required: [attemptNo, startedAt, endedAt, outcome]
+      properties:
+        attemptNo: { type: integer, minimum: 1 }
+        startedAt: { $ref: '#/components/schemas/UtcInstant' }
+        endedAt:
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        outcome: { description: 실행 중이면 null, type: [string, 'null'] }
+
+    ApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, subjectVersion, subjectHash]
+      properties:
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        subjectVersion: { description: 검수한 대상의 버전. 현재 버전과 다르면 409, type: integer, minimum: 0 }
+        subjectHash:
+          description: 검수한 대상의 해시. 현재 해시와 다르면 409 APPROVAL_STALE
+          $ref: '#/components/schemas/Sha256'
+        notes: { type: string, maxLength: 2000 }
+    CandidateDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, subjectVersion, subjectHash]
+      properties:
+        decision: { type: string, enum: [APPROVE, HOLD, REJECT] }
+        subjectVersion: { description: 검수한 후보의 버전. 현재 버전과 다르면 409, type: integer, minimum: 0 }
+        subjectHash: { $ref: '#/components/schemas/Sha256' }
+        notes: { type: string, maxLength: 2000 }
+    Approval:
+      type: object
+      required: [approvalId, subjectId, subjectVersion, subjectHash, decision, decidedAt]
+      properties:
+        approvalId: { $ref: '#/components/schemas/Uuid' }
+        subjectId: { $ref: '#/components/schemas/Uuid' }
+        subjectVersion: { type: integer, minimum: 0 }
+        subjectHash: { $ref: '#/components/schemas/Sha256' }
+        decision: { type: string, enum: [APPROVE, HOLD, REJECT] }
+        decidedAt: { $ref: '#/components/schemas/UtcInstant' }

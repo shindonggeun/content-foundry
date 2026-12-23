@@ -1,0 +1,639 @@
+[
+  {
+    "name": "모르는 스키마 버전",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 2,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "topicId 누락",
+    "expectedPath": "/topicId",
+    "instance": {
+      "schemaVersion": 1,
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "조사 회차 0",
+    "expectedPath": "/researchRevision",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 0,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "주장이 없음",
+    "expectedPath": "/claims",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": []
+    }
+  },
+  {
+    "name": "정의하지 않은 필드",
+    "expectedPath": "/confidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ],
+      "confidence": 0.9
+    }
+  },
+  {
+    "name": "주장에 정의하지 않은 필드",
+    "expectedPath": "/claims/0/confidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED",
+          "confidence": 0.9
+        }
+      ]
+    }
+  },
+  {
+    "name": "주장 버전 누락",
+    "expectedPath": "/claims/0/version",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "공백뿐인 문장",
+    "expectedPath": "/claims/0/statement",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "  \n",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "모르는 주장 유형",
+    "expectedPath": "/claims/0/type",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "RUMOR",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "모르는 검증 상태",
+    "expectedPath": "/claims/0/verificationStatus",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "VERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "두 번째 주장의 ID 형식 오류",
+    "expectedPath": "/claims/1/claimId",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        },
+        {
+          "claimId": "claim-2",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "근거에 출처 버전 없음",
+    "expectedPath": "/claims/0/evidence/0/sourceVersionId",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "빈 locator",
+    "expectedPath": "/claims/0/evidence/0/locator",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "모르는 근거 관계",
+    "expectedPath": "/claims/0/evidence/0/relation",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "PROVES",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "http 가 아닌 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "file:///etc/passwd"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "근거 없는 SUPPORTED",
+    "expectedPath": "/claims/0/evidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [],
+          "verificationStatus": "SUPPORTED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "SUPPORTED 인데 배경 근거뿐",
+    "expectedPath": "/claims/0/evidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "CONTEXT"
+            }
+          ],
+          "verificationStatus": "SUPPORTED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "PARTIAL 인데 반박 근거뿐",
+    "expectedPath": "/claims/0/evidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000022",
+              "locator": "3장 2절",
+              "relation": "REFUTES"
+            }
+          ],
+          "verificationStatus": "PARTIAL"
+        }
+      ]
+    }
+  },
+  {
+    "name": "CONTRADICTED 인데 반박 근거 없음",
+    "expectedPath": "/claims/0/evidence",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/digital-resilience/submarine-cables/"
+            }
+          ],
+          "verificationStatus": "CONTRADICTED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "사용자 정보가 든 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://user@www.itu.int/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "역슬래시로 호스트를 숨긴 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int\\@storage.invalid/"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "공백이 든 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/a b"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "줄바꿈이 든 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https://www.itu.int/a\n"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "호스트가 없는 URL",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "schemaVersion": 1,
+      "topicId": "00000000-0000-4000-8000-000000000002",
+      "researchRevision": 1,
+      "claims": [
+        {
+          "claimId": "00000000-0000-4000-8000-000000000011",
+          "version": 1,
+          "statement": "해저 광케이블은 국제 데이터 교환 대부분을 지원한다.",
+          "scope": "국제 데이터 교환, ITU 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "sourceVersionId": "00000000-0000-4000-8000-000000000021",
+              "locator": "ITU Submarine Cable Resilience overview",
+              "relation": "SUPPORTS",
+              "url": "https:///a"
+            }
+          ],
+          "verificationStatus": "UNVERIFIED"
+        }
+      ]
+    }
+  }
+]

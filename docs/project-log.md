@@ -46,11 +46,25 @@
 | 발견한 문제 | 설치된 Chrome 158에서 렌더 도중 브라우저가 종료되어 2회 중 1회 실패. 고정 headless shell로 바꾼 뒤 2회 모두 정상([ADR-019](decisions.md)) |
 | 미실행 | Linux·ARM64 렌더, CI 렌더(#17) |
 
+## 2026-12-23 · 계약 스키마와 가짜 공급사 (#16)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 추가한 계약 | OpenAPI 3.1 초안(경로 12개, 작업 13개), 이벤트 봉투·근거·에셋·사용량 스키마 4개와 fixture. 스키마로 막지 못하는 규칙은 [계약 문서](contracts.md)에 정리 |
+| P0-05 | 정상 fixture 19건 통과, 잘못된 fixture 95건은 정해 둔 위치에서만 거절. 최상위 키를 하나씩 지운 사례도 모두 거절. 같은 fixture를 Ajv 8.20.0으로, OpenAPI 문서를 `openapi-spec-validator`로 한 번 더 확인해 문제 없음(수동 실행, CI에는 없음) |
+| 버전 | Spring Boot 4.0.5 → 4.0.11(CVE-2026-59414, CVE-2026-22753 수정). 함께 바뀐 주요 버전은 Spring Framework 7.0.12, Spring Security 7.0.10, Tomcat 11.0.30, Jackson 3.1.9, Logback 1.5.38, PostgreSQL 드라이버 42.7.15, Testcontainers 2.0.5. Flyway 11.14.1과 Kafka 클라이언트 4.1.2는 그대로 |
+| 공급사 | `fake`만 있고 기본값과 대체 경로가 없음. `PROVIDER_MODE`가 없거나 `openai`이면 worker가 기동하지 않음. 같은 요청 키로 다시 제출하면 예외가 나고 제출 횟수가 남음 |
+| 인증 | health 조회를 뺀 경로는 인증 없이 부르면 401. 인증 방식은 #18에서 정함 |
+| 역할 실행 | 빌드한 jar로 `worker`, `orchestrator` 기동과 `api,worker`, `api,workr` 거절 확인. 두 역할은 아직 할 일이 없어 기동 직후 정상 종료함 |
+| 발견한 문제 | `backend/.env`에 적은 `SPRING_PROFILES_ACTIVE`는 무시되고 API로 기동함. `spring.profiles.active`로 적으면 동작하므로 `.env.example`에 안내하고, 테스트는 역할을 고정해 이 파일의 영향을 받지 않게 함 |
+| 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar`에서 211건 통과, 컨테이너 테스트 4건 건너뜀 |
+| 미실행 | PostgreSQL migration과 Kafka 왕복(봉투를 새 fixture로 바꿈)은 PR의 `backend-ci`에서 실행. 실제 DB에 연결한 API 기동 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
 | --- | --- | --- |
-| P0 | 런타임·이미지 버전 lock, Docker Compose·빌드·Flyway·계약·mock·CI 만들기, 한글 자막 렌더 확인 | P0-01~07 실제 결과 |
+| P0 | 런타임·이미지 버전 lock, 빌드·Flyway·계약·mock·CI 만들기, 한글 자막 렌더 확인 | P0-01~07 실제 결과 |
 | P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~22 실제 결과 |
 | P2 | 허용 fixture, 근거 최신성 기준, 원천 독립성, claim diff와 검수 UI 구현 | 승인된 근거 묶음 및 대본, 차단 경로 테스트 |
 | P3 | 로컬 렌더, 제작물 권리·QC·최종 해시, fake private upload | 실제 MP4와 FFprobe 결과 |

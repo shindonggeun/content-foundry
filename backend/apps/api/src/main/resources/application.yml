@@ -1,6 +1,9 @@
+# 프로세스 역할은 프로필로 고른다: api(기본), orchestrator, worker. api,orchestrator 만 함께 켤 수 있다(RoleGuard)
 spring:
   application:
     name: content-foundry
+  profiles:
+    default: api
   config:
     # 로컬 실행용 backend/.env. bootRun 은 apps/api 에서, IDE 는 보통 backend 에서 시작한다
     import: "optional:file:../../.env[.properties],optional:file:./.env[.properties]"
@@ -18,3 +21,22 @@ management:
     web:
       exposure:
         include: health
+---
+# 웹 서버와 DB migration 은 API 만 맡는다
+spring:
+  config:
+    activate:
+      on-profile: "!api"
+  main:
+    web-application-type: none
+  flyway:
+    enabled: false
+---
+spring:
+  config:
+    activate:
+      on-profile: worker
+foundry:
+  provider:
+    # 기본값을 두지 않는다. 없거나 모르는 값이면 기동하지 않는다
+    mode: ${PROVIDER_MODE}
