@@ -26,5 +26,7 @@ ADR-001~005는 v3.0에서 이어졌고 ADR-006, ADR-007은 v4.0에서 추가됐�
 | ADR-014 | 제안 | 최초 deployment profile의 브로커 버전 가설은 Infra 문서상의 Kafka 4.3.1, DB major는 PostgreSQL 17이다. P0에서 런타임 실측과 client 호환성 검증 후 pin한다. |
 | ADR-015 | 제안 | 공유 서비스의 호스트·브로커 설정 전환과 Content Foundry 최초 배포를 별도 변경 단위로 리뷰한다. 연결 전 기존 서비스 수요와 운영 담당자의 승인 기준을 확정한다. |
 | ADR-016 | 채택 | 2026-12-23. 기준 명세를 v3.0에서 v4.0으로 바꾼다. v4.0이 ADR-006, ADR-007을 새로 정의해 저장소 결정과 번호가 겹쳤으므로, 저장소 결정 ADR-006~010을 순서대로 ADR-011~015로 옮겼다. 이 변경 전의 커밋과 이슈에 나오는 ADR-006~010은 이전 번호다. 기존 인수 ID는 그대로 두고 P0-07, P1-18~22를 추가했다. 되돌릴 때는 기준 파일 3개와 하위 문서를 함께 되돌린다. |
+| ADR-017 | 채택 | 2026-12-23. 컨테이너가 필요한 테스트는 Testcontainers로 작성하고 기본 `test`에 포함한다. Docker가 없는 로컬에서는 건너뛰고 GitHub Actions `backend-ci`에서 실행하며, 건너뛴 테스트가 있으면 CI가 실패한다. 개발 PC에 Docker를 요구하지 않으면서 P0-02, P0-03과 P1의 실제 검증을 유지하기 위해서다. 통과 증거는 PR의 CI 결과다. |
+| ADR-018 | 채택 | 2026-12-23. PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포가 맡고 이 저장소에는 미들웨어 Compose와 토픽 생성 스크립트를 두지 않는다. 기준 명세의 `deploy/compose.local.yaml`은 만들지 않고, `deploy/kafka/topics.txt`는 앱 계약으로 보아 `contracts/kafka/topics.txt`에 둔다. 앱 배포 파일은 Commerce Foundry를 따라 모듈 폴더의 `<모듈>.Dockerfile`, `docker-compose-<모듈>.yml`로 두고 P4 승인 후 만든다. |
 
 새 결정에는 상태·날짜, 선택 근거, 영향을 받는 계약, rollout 및 복구 방법, 통과 증거를 남긴다. 제안 단계 수치는 런타임에서 측정하고 검증 결과를 문서화한다.

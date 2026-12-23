@@ -1,0 +1,41 @@
+# Claude Code 개인 설정과 워크트리
+.claude/settings.local.json
+.claude/worktrees/
+
+# OS · 편집기
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+
+# Kotlin · Gradle
+.gradle/
+.kotlin/
+build/
+backend/**/bin/
+*.class
+hs_err_pid*.log
+replay_pid*.log
+
+# Node · 관리 화면 · 렌더 결과
+node_modules/
+dist/
+*.tsbuildinfo
+npm-debug.log*
+workers/render/out/
+
+# Python 음성 도구
+.venv/
+__pycache__/
+*.pyc
+
+# 환경 변수와 비밀정보. 키 이름만 적은 .env.example 은 추적한다
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.p12
+*.jks
+client_secret*.json

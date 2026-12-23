@@ -24,6 +24,17 @@
 | 인수 ID | P0-07, P1-18~22 추가. 기존 ID의 번호와 뜻은 유지 |
 | 실행 증거 | 문서 변경이며 P0/P1 통합 테스트는 이 작업에서 실행하지 않음 |
 
+## 2026-12-23 · 백엔드 뼈대와 CI (#14)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 버전 | JDK 21, Gradle 8.14.3, Kotlin 2.2.21, Spring Boot 4.0.5, Jackson 3.1.0, Flyway 11.14.1, PostgreSQL 17.9(드라이버 42.7.10), Kafka 4.3.1(클라이언트 4.1.2), Testcontainers 2.0.4 |
+| 의존성 잠금 | `LockMode.STRICT`. 빠져 있던 `testRuntimeClasspath`를 포함해 모든 구성을 잠금 |
+| 로컬 실행 | Windows 11, Docker 없음. 앱 기동과 health, 토픽 목록, 건너뛰기 조건 테스트 4건 통과. 컨테이너 테스트 4건은 건너뜀 |
+| P0-02, P0-03 | PostgreSQL migration과 Kafka 왕복은 PR의 `backend-ci`에서 실행. 통과 여부는 해당 실행 결과를 따른다 |
+| 인프라 구성 | PostgreSQL, Kafka, MinIO는 Infra 레포가 담당([ADR-018](decisions.md)). 비공개 object 확인(P0-04)은 저장 어댑터 작업으로 이동 |
+| 미실행 | Infra 레포의 PostgreSQL에 연결한 `make dev`, ARM64 실행 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

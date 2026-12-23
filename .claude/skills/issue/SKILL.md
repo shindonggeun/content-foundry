@@ -37,7 +37,7 @@ content-foundry 이슈를 작성하고 **gh 로 바로 등록**한다.
 | `BE` | `backend/`, 백엔드가 소유한 `contracts/` |
 | `WEB` | `web/` |
 | `MEDIA` | `workers/`, 렌더·음성·자막 계약 |
-| `INFRA` | `deploy/`, 빌드, CI, Claude 설정, 저장소 공통 설정 |
+| `INFRA` | `*.Dockerfile`, 배포 compose, 빌드, CI, Claude 설정, 저장소 공통 설정 |
 | `DOCS` | 문서만 |
 
 타입은 `feat` · `fix` · `docs` · `test` · `refactor` · `chore`. 예정된 작업 목적으로 고른다. 기존 동작의 테스트 보강은 `test`, 기능과 그 테스트를 함께 계획하면 `feat` 다.

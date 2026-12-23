@@ -11,7 +11,7 @@ effort: high
 
 - Gradle 명령은 `backend/` 에서 실행한다. 실제 모듈은 `backend/settings.gradle.kts` 로 확인한다. 루트 패키지는 `foundry`.
 - 목표 구조는 `docs/architecture.md` §12 (`domain` · `application` · `adapters/*` · `apps/*`)다. 필요한 모듈만 만들고 빈 모듈을 미리 만들지 않는다.
-- 계약은 `contracts/`, 로컬 의존 서비스는 `deploy/compose.local.yaml`.
+- 계약은 `contracts/`, 토픽 목록은 `contracts/kafka/topics.txt`. PostgreSQL·Kafka·MinIO 구성은 Infra 레포가 맡으므로 여기에 만들지 않는다.
 - **모든 파일은 UTF-8 (no BOM), LF.** `.editorconfig`·`.gitattributes` 를 덮어쓰지 않는다.
 - 토큰·키·서명 URL·실계정 정보를 코드·yaml·테스트 픽스처에 쓰지 않는다. 환경변수 플레이스홀더만 쓴다.
 
@@ -54,7 +54,7 @@ effort: high
 cd backend
 ./gradlew :apps:api:test --tests '*XxxTest'   # 반복 중 — 바꾼 클래스만
 ./gradlew test                                # 보고 전 — 단위 테스트
-./gradlew :apps:api:infrastructureTest        # DB·Kafka·MinIO 를 건드렸을 때 — 로컬 Compose 가 떠 있어야 한다
+./gradlew test --tests '*클래스명'            # DB·Kafka 테스트는 Docker 가 없으면 건너뛰고 backend-ci 가 실행한다
 ```
 
 - Gradle 데몬을 쓴다. **`./gradlew --stop` 은 쓰지 않는다**(다른 세션 빌드까지 끊긴다).

@@ -68,7 +68,7 @@ content-foundry PR 본문을 작성하고 **gh 로 생성**한다. 대화 기록
    | `backend/**` | `backend-core` |
    | `web/**` | `frontend-web` |
    | `workers/**` | `media` |
-   | `deploy/**` · CI | `infra` |
+   | `*.Dockerfile` · `docker-compose-*.yml` · CI | `infra` |
    | `docs/**` 만 | `common-docs` |
    | `.github/**` · `.claude/**` · 루트 설정 | `repository-setup` |
    | `feat` / `fix` / `docs` / `refactor` | `enhancement` / `bug` / `documentation` / `refactor` |

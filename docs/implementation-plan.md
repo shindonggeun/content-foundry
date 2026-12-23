@@ -6,13 +6,13 @@
 
 | 순서 | 작업 | 산출물 | 확인 방법 |
 | --- | --- | --- | --- |
-| P0-1 | 런타임·빌드 버전 결정 | JDK 21, Boot/Kotlin/Gradle/Jackson, Kafka client/broker, PostgreSQL, MinIO의 버전·이미지 digest·호환성 표 | clean checkout 빌드, 관리자 권한 없는 로컬 경로, 이미지 아키텍처 확인 |
-| P0-2 | 로컬 의존 서비스 구성 | PostgreSQL·Kafka·MinIO Compose, loopback 서비스 주소, health check, 토픽 명세 및 로컬 초기화 | 빈 volume에서 초기화 후 재실행, 연결·DB migration·Kafka produce/consume·private object round trip |
+| P0-1 | 런타임·빌드 버전 결정 | JDK 21, Boot/Kotlin/Gradle/Jackson, Kafka client/broker, PostgreSQL의 버전·호환성 표 | clean checkout 빌드, 관리자 권한 없는 로컬 경로 |
+| P0-2 | 의존 서비스 연결과 토픽 명세 | 접속 정보 키 목록, 토픽 명세. 서비스 구성은 Infra 레포가 담당 | CI의 임시 컨테이너에서 DB migration·Kafka produce/consume |
 | P0-3 | 실행 단위 뼈대와 계약 | API health, Orchestrator/Worker 역할 구성, Flyway 초기 migration, OpenAPI·JSON Schema, 결정적 fake fixtures | 스키마 검증, 권한 없는 health 외 접근 검사, fixture 기반 대조 |
 | P0-4 | CI와 로컬 실행 명령 | Gradle wrapper와 lock, 실패 로그를 보관하는 빌드·테스트 작업, README 실제 실행 절차 | clean checkout에서 unit과 smoke, 반복 실행 및 dev/prod 자격증명 없는 동작 확인 |
 | P0-5 | 한글 자막 렌더 확인 | 버전을 고정한 Remotion 실행기, 로컬 한글 폰트, 타임라인 스키마와 입력 검증 | 5초 1080×1920 MP4, FFprobe 결과, 한글 육안 확인 |
 
-**종료 조건**은 로컬 서비스를 실제 시작하고 migration, 스모크 검사, 한글 자막 렌더 확인을 완료하는 것이다. 격리된 토픽에 발행한 메시지를 실제 Kafka에서 소비하고, 비공개 object의 해시를 대조한다. 사용한 버전·명령·결과를 기록한다. 목표 명령은 `make dev`, `make test`, `make test-integration`, `make render-spike`, `make down`이다. Windows 진입점은 도구 실측 후 문서화한다.
+**종료 조건**은 API 기동, migration, 스모크 검사, 한글 자막 렌더 확인을 완료하는 것이다. 격리된 토픽에 발행한 메시지를 실제 Kafka에서 소비한다. 비공개 object 저장은 저장 어댑터를 구현할 때 확인한다. 사용한 버전·명령·결과를 기록한다. 통합 테스트는 로컬 Docker 없이도 CI에서 실행한다([ADR-017](decisions.md)). 목표 명령은 `make dev`, `make test`, `make test-integration`, `make render-spike`이다. Windows 진입점은 도구 실측 후 문서화한다.
 
 ## P1 · 영속 워크플로와 장애 인수
 

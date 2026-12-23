@@ -12,7 +12,7 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 
 1. 기존 이슈·PR·작업 경로와 완료 기준을 확인한다. 이슈 등록·분할이 요청 범위에 있으면 `/issue`를 적용한다.
 2. [단계별 계획](../../../docs/implementation-plan.md)과 [작업 기록](../../../docs/project-log.md)에서 현재 단계(P0~P6)와 해당 인수 ID를 확인한다. 앞 단계의 종료 조건이 남아 있으면 다음 단계 기능을 시작하지 않는다.
-3. 백엔드(`backend/`)·관리 화면(`web/`)·미디어(`workers/`)·계약(`contracts/`)·인프라(`deploy/`) 중 영향 범위를 확인한다.
+3. 백엔드(`backend/`)·관리 화면(`web/`)·미디어(`workers/`)·계약(`contracts/`)·인프라(`.github/workflows/` · 배포 파일) 중 영향 범위를 확인한다.
 4. 배정마다 이슈, 목표, 소유 경로, 선행 작업, 완료 기준, 검증과 통합 순서를 고정한다. 독립 작업은 병렬 실행하고, 공유 계약이나 파일은 한 소유자가 확정한 뒤 후속 작업을 진행한다.
 5. 진행 중 발견된 차단과 범위 변경은 담당자와 통합 순서에 반영한다. 같은 경로에 쓰기 담당자를 중복 배정하지 않고 최종 검증과 완료 여부를 메인 세션이 확인한다.
 
@@ -161,12 +161,12 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 | 바꾼 것 | 명령 |
 |---------|------|
 | `backend/` | `cd backend && ./gradlew test` |
-| DB · Kafka · MinIO 경로 | `docker compose -f deploy/compose.local.yaml up -d --wait` 뒤 `cd backend && ./gradlew :apps:api:infrastructureTest` |
+| DB · Kafka 경로 | 위와 같다. Docker 가 없으면 컨테이너 테스트는 건너뛰므로 PR 의 `backend-ci` 결과로 확인한다 |
 | `workers/render/` · `contracts/timeline.schema.json` | `npm --prefix workers/render run typecheck` · `npm --prefix workers/render test` |
 | 합성 · 폰트 · 렌더 경로 | 위에 더해 `npm --prefix workers/render run render-spike` 와 결과물 육안 확인 |
 | `web/` | 그 `package.json` 의 lint · typecheck · test · build |
 
-- 전체 묶음은 `make test` · `make test-integration` 이다. 모듈이 늘면 실제 태스크를 `Makefile` · `settings.gradle.kts` 로 확인한다.
+- 전체 묶음은 `make test` 다. `make test-integration` 은 컨테이너 테스트를 강제하므로 Docker 가 있을 때만 쓴다. 모듈이 늘면 실제 태스크를 `Makefile` · `settings.gradle.kts` 로 확인한다.
 - Gradle 데몬을 쓴다. `./gradlew --stop` 은 다른 세션 빌드를 끊으므로 쓰지 않는다.
 - 로컬 컨테이너가 없어 못 돌린 검증은 **미실행**으로 적는다.
 - 인수 항목을 검증했으면 [작업 기록](../../../docs/project-log.md)에 명령과 결과를 남긴다.
@@ -194,7 +194,7 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 
 - 커밋은 메인 세션이 경로를 하나씩 스테이징해 만든다. 커밋이 여러 개이고 경로·메시지가 확정됐으면 `git-ops` 에 넘겨도 된다.
 - PR 은 `/pr` 에 **검증 결과를 인자로** 넘겨 만든다.
-  예: `/pr 검증: ./gradlew test 통과 · P1-04 infrastructureTest 통과 · 참고: workflow-guard HIGH 0`
+  예: `/pr 검증: ./gradlew test 통과 · P1-04 backend-ci 통과 · 참고: workflow-guard HIGH 0`
 - 머지 후 워크트리·브랜치 정리와 이슈 체크박스 갱신은 PR 번호·완료 항목을 적어 `git-ops` 에 맡긴다.
 
 ## 완료 조건
