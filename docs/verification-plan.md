@@ -7,9 +7,9 @@
 | ID | 실행 시나리오 | 통과 증거 |
 | --- | --- | --- |
 | P0-01 | clean checkout에서 JDK·Gradle·Boot·Kotlin 빌드, 의존성 잠금 검사 | 버전 표, lock 검사, 반복 빌드 결과 |
-| P0-02 | 임시 볼륨에서 PostgreSQL·Kafka·MinIO Compose 기동 | health, Flyway migration, 빈 DB 기동·재기동 결과 |
+| P0-02 | 임시 PostgreSQL에 Flyway migration 적용 | 빈 DB 적용과 재실행 결과, DB 제약 동작 |
 | P0-03 | 앱 토픽을 명시 생성하고 versioned envelope produce/consume | broker ACK와 소비한 event ID·partition·offset 일치 |
-| P0-04 | private fixture에서 object put/get과 checksum 확인 | 읽기 권한 확인, SHA-256 일치, 익명 읽기 거절 |
+| P0-04 | P0에서 제외. 저장 어댑터를 구현하는 작업에서 private object put/get과 checksum 확인 | 읽기 권한 확인, SHA-256 일치, 익명 읽기 거절 |
 | P0-05 | REST/OpenAPI·event/evidence JSON Schema 검증 및 mock 실행 | 정규 fixture 성공, 잘못된 형식 거절, 외부 공급사 fallback 차단 |
 | P0-06 | 로컬 전체 명령과 CI clean start/stop | OS·CPU·컨테이너 버전 및 성공 명령, 재실행 후 heap·port 충돌 여부 |
 | P0-07 | 고정된 한글 자막 타임라인으로 5초 영상을 렌더 | 1080×1920·30fps·H.264/AAC FFprobe 결과, 한글과 줄바꿈 육안 확인, 겹치는 자막·NFC가 아닌 입력 거절 |
@@ -18,7 +18,7 @@ P0에서 호환성 표에 단일 로컬 브로커와 Infra 문서에 적힌 버�
 
 ## P1 · 통합 및 장애 인수
 
-Testcontainers PostgreSQL과 Kafka를 실제 실행한다. 파일 효과가 있는 케이스는 MinIO 컨테이너를 추가한다. 외부 업로드·과금은 결과를 제어할 수 있는 fake로 대신한다. 테스트는 가능한 경우 barrier나 프로세스 중단 지점을 사용하고, 제한 시간 내 수렴 및 DB/Kafka 증거를 함께 검증한다.
+Testcontainers PostgreSQL과 Kafka를 실제 실행한다. Docker가 없는 로컬에서는 건너뛰고, CI에서는 건너뛴 테스트가 있으면 실패로 처리한다. 인수 증거는 CI 실행 결과를 사용한다. 파일 효과가 있는 케이스는 MinIO 컨테이너를 추가한다. 외부 업로드·과금은 결과를 제어할 수 있는 fake로 대신한다. 테스트는 가능한 경우 barrier나 프로세스 중단 지점을 사용하고, 제한 시간 내 수렴 및 DB/Kafka 증거를 함께 검증한다.
 
 | ID | 재현 시점 | 통과 증거 |
 | --- | --- | --- |

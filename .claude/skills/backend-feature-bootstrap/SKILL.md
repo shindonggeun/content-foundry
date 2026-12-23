@@ -54,7 +54,7 @@ description: content-foundry 백엔드에 새 모듈·컨텍스트(채널·리�
    - 외부 공급사: mock 기본, timeout, capability, 비용 예약, 승인 필요 여부
 
 7. **검증 계획**
-   - 단위: 상태 전이 허용·거절 / 통합: 실제 PostgreSQL·Kafka·MinIO / 계약: 정상·거절 fixture
+   - 단위: 상태 전이 허용·거절 / 통합: 실제 PostgreSQL·Kafka / 계약: 정상·거절 fixture
    - 해당 인수 ID(`docs/verification-plan.md`)와 장애 재현 시점
 
 ## Output Format

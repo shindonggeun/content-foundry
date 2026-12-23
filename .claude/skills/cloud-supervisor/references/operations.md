@@ -25,7 +25,7 @@ gh pr list -R shindonggeun/content-foundry --state open \
 | 커밋 | `gh pr view <N> --json commits` 에 `작업 중 저장`·`WIP` 커밋이 없다 |
 | 본문 | 토큰·서명 URL·실계정 정보·개인정보·수집 원문 전체가 없다 |
 | 종료 키워드 | `Closes #N` 은 그 이슈 완료 기준을 다 채운 PR 에만. 부분 완료면 `Refs #N` 으로 고치게 한다 |
-| 특수 경로 | `.github/workflows/**`, 공용 빌드 설정, `deploy/**`, 기존 Flyway migration 파일이 바뀌면 자동 머지하지 않고 사용자에게 올린다 |
+| 특수 경로 | `.github/workflows/**`, 공용 빌드 설정, `*.Dockerfile`, `docker-compose-*.yml`, 기존 Flyway migration 파일이 바뀌면 자동 머지하지 않고 사용자에게 올린다 |
 
 ### 3. 머지
 
