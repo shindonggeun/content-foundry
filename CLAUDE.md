@@ -6,8 +6,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 명령
 
-렌더 명령은 `workers/render/` 가 있는 트리에서 쓴다. 없으면 아직 반영되지 않은 것이므로 새로 만들지 말고 이슈를 확인한다.
-
 | 목적 | 명령 |
 | --- | --- |
 | 전체 테스트 (Docker 없으면 컨테이너 테스트는 건너뜀) | `make test` |
@@ -23,7 +21,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - PostgreSQL · Kafka · MinIO 의 설치와 설정은 별도 Infra 레포가 맡는다. 이 저장소에 미들웨어 compose 나 토픽 생성 스크립트를 만들지 않는다. `make dev` 는 `backend/.env`(`.env.example` 복사)의 접속 정보로 API 만 띄운다.
 - 앱이 쓰는 토픽은 `contracts/kafka/topics.txt` 에 적는다. 앱 배포 파일은 모듈 폴더에 `<모듈>.Dockerfile` · `docker-compose-<모듈>.yml` 로 짓는다.
 - Gradle 의존성은 엄격하게 잠겨 있어 잠금에 없는 구성은 빌드가 실패한다. 의존성을 바꾸면 `./gradlew :apps:api:dependencies --write-locks` 로 `gradle.lockfile` 도 갱신한다.
-- `render-spike` 는 설치된 Chrome 을 쓴다. 다른 위치면 `REMOTION_BROWSER_EXECUTABLE` 로 지정한다.
+- `render-spike` 는 Remotion 이 고정한 headless Chromium 을 처음 실행할 때 받아 쓴다. 다른 브라우저는 `REMOTION_BROWSER_EXECUTABLE` 로 지정한다.
+- 렌더 입력은 `parseTimeline` 으로 읽는다. 형식은 `contracts/timeline.schema.json`, 시간 순서와 NFC 는 `validateTimeline` 이 검사하므로 규칙을 바꾸면 둘 다 고친다.
 
 ## 구조
 
