@@ -24,6 +24,7 @@
 | 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |
 | 단계 종료 | [인수 테스트](verification-plan.md) · [작업 기록](project-log.md) | 실제 실행 증거와 미해결 작업 |
 | 리뷰 및 변경 제안 | [기술 결정](decisions.md) · [기여 가이드](../CONTRIBUTING.md) | 결정 근거와 이슈·PR 연결 |
+| Claude Code 스킬과 역할 사용 | [스킬 · 역할 운영](claude-agents.md) | 사용한 역할과 등급, 실행한 검증 |
 
 ## 기준 도식
 
