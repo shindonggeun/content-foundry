@@ -24,6 +24,7 @@ dist/
 *.tsbuildinfo
 npm-debug.log*
 workers/render/out/
+workers/render/render.log
 
 # Python 음성 도구
 .venv/

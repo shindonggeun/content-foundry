@@ -8,7 +8,7 @@ on:
       - 'backend/**'
       - 'contracts/**'
       - '.github/workflows/backend-ci.yml'
-      - '.github/scripts/backend-test-count.py'
+      - '.github/scripts/backend-*'
   push:
     branches:
       - main
@@ -16,7 +16,7 @@ on:
       - 'backend/**'
       - 'contracts/**'
       - '.github/workflows/backend-ci.yml'
-      - '.github/scripts/backend-test-count.py'
+      - '.github/scripts/backend-*'
 
 concurrency:
   group: backend-ci-${{ github.ref }}
@@ -29,6 +29,17 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 기동 확인에만 쓴다. 이 실행이 끝나면 사라지는 DB 다
+    services:
+      postgres:
+        image: postgres:17.9-alpine
+        env:
+          POSTGRES_DB: content_foundry
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 127.0.0.1:15432:5432
+        options: --health-cmd "pg_isready -U ci -d content_foundry" --health-interval 5s --health-retries 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -42,10 +53,19 @@ jobs:
         run: ./gradlew test bootJar --no-build-cache
       - name: 실행된 테스트 수 확인
         run: python3 .github/scripts/backend-test-count.py
-      - name: 실패한 테스트 보고서 보관
+      - name: 실제 DB로 기동, 종료, 재기동
+        timeout-minutes: 4
+        env:
+          DB_URL: jdbc:postgresql://127.0.0.1:15432/content_foundry
+          DB_USERNAME: ci
+          DB_PASSWORD: ci-only
+        run: .github/scripts/backend-startup.sh
+      - name: 실패한 테스트 보고서와 기동 로그 보관
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-reports
-          path: backend/**/build/reports/tests/
+          path: |
+            backend/**/build/reports/tests/
+            backend/build/startup-logs/
           retention-days: 7
