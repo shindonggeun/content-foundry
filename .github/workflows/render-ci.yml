@@ -1,0 +1,59 @@
+name: render-ci
+
+# 렌더 워커의 타입 검사와 테스트, 5초 한글 자막 렌더를 확인한다. 만든 영상과 캡처는 7일 동안 내려받을 수 있다.
+on:
+  pull_request:
+    paths:
+      - 'workers/render/**'
+      - 'contracts/timeline.schema.json'
+      - '.github/workflows/render-ci.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'workers/render/**'
+      - 'contracts/timeline.schema.json'
+      - '.github/workflows/render-ci.yml'
+
+concurrency:
+  group: render-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # 명시해야 pipefail 이 켜져 tee 앞 명령의 실패가 드러난다
+    shell: bash
+    working-directory: workers/render
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: workers/render/package-lock.json
+      - run: npm ci
+      - name: 타입 검사
+        run: npm run typecheck
+      - name: 테스트
+        run: npm test
+      - name: 한글 자막 렌더
+        timeout-minutes: 5
+        run: npm run render-spike 2>&1 | tee render.log
+      - name: 렌더 결과와 로그 보관
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: render-result
+          path: |
+            workers/render/out/
+            workers/render/render.log
+          retention-days: 7
+          if-no-files-found: ignore

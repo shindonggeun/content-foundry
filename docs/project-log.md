@@ -60,11 +60,36 @@
 | 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar`에서 211건 통과, 컨테이너 테스트 4건 건너뜀 |
 | 미실행 | PostgreSQL migration과 Kafka 왕복(봉투를 새 fixture로 바꿈)은 PR의 `backend-ci`에서 실행. 실제 DB에 연결한 API 기동 |
 
+## 2026-12-23 · CI와 실행 절차 (#17)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 환경 | CI는 ubuntu-26.04(x86_64), Temurin JDK 21, Node 26, PostgreSQL 17.9, Kafka 4.3.1. 로컬은 Windows 11, Docker 없음 |
+| P0-06 백엔드 | [backend-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51290818468)에서 215건 통과, 건너뜀 0건. 임시 PostgreSQL에 연결한 API를 같은 포트와 DB로 두 번 시작하고 종료. 매번 health 200, 인증 없는 요청 401, SIGTERM 종료 코드 143. `orchestrator`와 `worker`는 종료 코드 0 |
+| P0-06 렌더 | [render-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51290818486)에서 타입 검사, 테스트 6건, 5.013초 영상 렌더 통과. Linux 결과의 SHA-256은 Windows와 다름 |
+| 실패 감지 | 일부러 깨뜨린 임시 커밋에서 [backend-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51290311218)와 [render-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51290311331)가 모두 실패하고 보고서와 로그를 보관. 임시 커밋은 제거 |
+| 자격증명 | dev, prod 자격증명과 저장소 secret 없이 통과. CI DB의 계정은 실행이 끝나면 사라지는 값 |
+| README | Windows PowerShell 명령 중 테스트와 렌더를 실제로 실행. API 실행 명령은 접속할 DB가 없어 미실행 |
+| 미실행 | Infra 레포의 PostgreSQL에 연결한 API 실행, ARM64 실행, heap 사용량 측정 |
+
+### P0 결과
+
+| 인수 ID | 결과 |
+| --- | --- |
+| P0-01 | 통과. clean checkout 빌드와 엄격한 의존성 잠금(#14, `backend-ci`) |
+| P0-02, P0-03 | 통과. PostgreSQL migration과 Kafka 왕복(`backend-ci`) |
+| P0-04 | P0에서 제외. 저장 어댑터를 구현할 때 확인([ADR-018](decisions.md)) |
+| P0-05 | 통과(#16) |
+| P0-06 | 통과. 단, heap 사용량은 측정하지 않음 |
+| P0-07 | 렌더와 규격, 입력 거절은 통과. 한글과 줄바꿈의 사람 확인이 남음 |
+
+P0-07의 사람 확인이 끝나면 P0를 종료한다. ARM64는 배포 대상을 정하는 P4 전에 확인한다.
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
 | --- | --- | --- |
-| P0 | 런타임·이미지 버전 lock, 빌드·Flyway·계약·mock·CI 만들기, 한글 자막 렌더 확인 | P0-01~07 실제 결과 |
+| P0 | 한글 자막 영상의 사람 확인 | P0-07 확인 기록 |
 | P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~22 실제 결과 |
 | P2 | 허용 fixture, 근거 최신성 기준, 원천 독립성, claim diff와 검수 UI 구현 | 승인된 근거 묶음 및 대본, 차단 경로 테스트 |
 | P3 | 로컬 렌더, 제작물 권리·QC·최종 해시, fake private upload | 실제 MP4와 FFprobe 결과 |
