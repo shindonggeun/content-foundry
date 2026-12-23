@@ -12,6 +12,7 @@
 | P0-04 | private fixture에서 object put/get과 checksum 확인 | 읽기 권한 확인, SHA-256 일치, 익명 읽기 거절 |
 | P0-05 | REST/OpenAPI·event/evidence JSON Schema 검증 및 mock 실행 | 정규 fixture 성공, 잘못된 형식 거절, 외부 공급사 fallback 차단 |
 | P0-06 | 로컬 전체 명령과 CI clean start/stop | OS·CPU·컨테이너 버전 및 성공 명령, 재실행 후 heap·port 충돌 여부 |
+| P0-07 | 고정된 한글 자막 타임라인으로 5초 영상을 렌더 | 1080×1920·30fps·H.264/AAC FFprobe 결과, 한글과 줄바꿈 육안 확인, 겹치는 자막·NFC가 아닌 입력 거절 |
 
 P0에서 호환성 표에 단일 로컬 브로커와 Infra 문서에 적힌 버전을 함께 기록한다. ARM64/x86 빌드·실행 결과를 구분한다. 실제 공유 인프라 연결 및 배포 확인은 P4의 승인된 작업이다.
 
@@ -38,6 +39,11 @@ Testcontainers PostgreSQL과 Kafka를 실제 실행한다. 파일 효과가 있�
 | P1-15 | 채널 A 자격으로 채널 B job·승인·SSE 접근 | 상태·이벤트·파일 참조 및 존재 정보의 누출 여부 검증 |
 | P1-16 | SSE 재접속 및 허용 재생 구간 이탈 | 관찰한 version 단조 증가, 누락 구간은 snapshot으로 수렴, 인증 만료/권한 변경 차단 |
 | P1-17 | fake provider가 요청 뒤 응답을 잃음 | `NEEDS_RECONCILIATION` 상태, 자동 추가 제출 없음, 관리자 대조만 재개 |
+| P1-18 | 한도가 여러 개인 요청을 동시에 예약 | 한도 초과 예약 0건, 일부 한도만 예약된 요청 없음, 단위가 다른 요청 거절 |
+| P1-19 | 같은 정산 이벤트 재전달, 추정보다 큰 실제 사용량 | 원장 반영 1건, 초과 기록 후 신규 호출 차단 |
+| P1-20 | 제출 뒤 응답 유실, worker 종료, lease 만료 | 예약 유지와 `NEEDS_RECONCILIATION`, 자동 재제출과 다른 공급사 대체 없음. 미제출이 확인된 요청만 해제 |
+| P1-21 | 기간이 바뀐 뒤 이전 요청의 정산 도착 | 원래 기간에 반영, 새 기간 한도와 기존 원장 불변 |
+| P1-22 | 앱 밖 사용량 관측, 관측값 만료 또는 없음 | 이미 반영된 사용량의 이중 차감 없음, 불명확하면 신규 호출 차단 |
 
 그룹 분배 테스트는 서로 다른 파티션으로 매핑되는 키를 준비하고 두 consumer의 assignment를 확인한 뒤 시작한다. 각 장애 테스트에서 애플리케이션 응답뿐 아니라 inbox/attempt/outbox 행, commit offset, 결과 유일성과 외부 요청 수를 함께 대조한다.
 
@@ -46,7 +52,7 @@ Testcontainers PostgreSQL과 Kafka를 실제 실행한다. 파일 효과가 있�
 | 단계 | 실행 및 기록할 검증 |
 | --- | --- |
 | P2 | 6개 후보에서 하나 승인, 중복·채널 스코프, 원문 locator·독립 출처·버전, unsupported/contradicted/stale 차단, 대본 새 주장, 불신 데이터 처리 |
-| P3 | 30~60초 1080×1920 실 MP4, FFprobe 출력과 자막·한글·음성·권리·해시 검수, 장면 병렬과 부분 retry, 비공개 fake 업로드 |
+| P3 | Remotion으로 만든 30~60초 1080×1920 실 MP4, 한국어 음성 fixture 3종의 자막 정렬, 자막만 수정할 때 소재 재사용, FFprobe 출력과 자막·한글·음성·권리·해시 검수, 장면 병렬과 부분 retry, 비공개 fake 업로드 |
 | P4 | 승인된 dev 환경에서 ARM64 실행, 정확한 채널 연결·비공개 업로드·resume, 별도 공개 승인, 전용 ACL과 기존 서비스 지표, 배포 롤백 |
 | P5 | 10회 mock 연속 실행, 한도와 동시 예약, 원복과 DB/MinIO fresh restore, 30초 샘플 3회 이상의 CPU·GPU·디스크·지연 계측 |
 

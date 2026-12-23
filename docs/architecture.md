@@ -1,6 +1,6 @@
 # Content Foundry — 통합 아키텍처 및 Claude Code / Codex 구현 실행 명세서
 
-> 최초 작성: 2026-12-17 | 개정: 2026-12-18 (KST) | 버전: 3.0 | Repository: `content-foundry` (Private)
+> 최초 작성: 2026-12-17 | 개정: 2026-12-21 (KST) | 버전: 4.0 | Repository: `content-foundry` (Private)
 >
 > 목적: IT·AI·과학·기술 상식의 독창적이고 검증 가능한 숏폼 콘텐츠를 소재 발굴·출처 조사·팩트 검증·제작·검수·배포·성과 피드백하는 개인용 콘텐츠 생산 플랫폼.
 > 첫 플랫폼은 YouTube Shorts, 첫 채널은 한국어 IT/AI 정보 채널. 목표는 월 수익 $100 이상이지만 수익 및 수익화 승인은 보장하지 않는다.
@@ -15,7 +15,7 @@
 
 - 주력은 Kotlin/JVM, JDK 21 LTS, Spring Boot 4.x의 지원 중인 안정 릴리스(Phase 0에서 기존 Kafka/client 호환 및 patch 고정), Gradle Kotlin DSL, Spring MVC. Java/Spring 경험을 활용하며 새로운 언어를 학습한다.
 - Kotlin null-safety, sealed interface, data class(불변 DTO), extension, Java 라이브러리 상호운용 활용. JPA entity는 data class 지양, kotlin-spring/kotlin-jpa 및 필요한 proxy/no-arg/all-open 설정, Jackson Kotlin module. 무분별한 !! 금지.
-- API와 오케스트레이션은 하나의 Kotlin 코드베이스 유지, API/worker는 독립 실행 및 역할별 scale. 영상·음성은 별도 worker에서 FFmpeg/Python native 처리.
+- API와 오케스트레이션은 하나의 Kotlin 코드베이스 유지, API/worker는 독립 실행 및 역할별 scale. 영상·음성은 분리된 실행 역할에서 Node.js/Remotion/FFmpeg 및 선택 Python 보조 처리. Kotlin은 상태·승인·비용·job을 소유한다.
 - Kafka는 MVP부터 필수. PostgreSQL은 workflow/job 상태, approval, quota, outbox/inbox의 진실 공급원, Kafka는 전달·분배. DB를 정상 작업 polling 큐로 운영하지 않는다.
 - JDBC/JPA blocking I/O와 MVC를 명확히 사용. Coroutines는 필요성과 실측이 있는 독립 I/O에만 도입하고, JDBC를 suspend로 감싸는 것만으로 non-blocking이 되지 않으며 tx를 임의 thread로 넘기지 않는다.
 
@@ -38,6 +38,19 @@ Nano Banana/Veo는 외부에서 AI 생성 연산을 처리하므로 언어 전�
 - 같은 AI의 답을 반복해서 묻거나 다수 AI가 합의해도 검증이 되지 않는다. 원문과 주장 간 entailment, 범위, 날짜, 단위, 반례, 독립성, 라이선스를 검사한다. 사람의 승인 필수.
 - 출시 우선순위: 검증된 영상 1개 완성 > 무의미한 자동 대량 게시. 장기적으로 역할별 worker scale 및 다국어 확장 가능.
 
+### ADR-006: 생성·연출·편집 분리
+
+Flow/Veo는 **텍스트 없는 영상 소재**, Nano Banana/GPT Image는 이미지 소재, GPT API는 승인 근거 기반 연출·대본·편집 명세 및 프레임 QA, TTS는 일관된 나레이션, Remotion은 정확한 한글 자막·모션·도식 합성, FFmpeg/FFprobe는 미디어 표준화·검사·최종 출력. 한글 자막/숫자/라벨을 생성형 영상에 태우지 않는다. 음성·자막 수정만으로 Flow 영상 재생성 금지.
+
+- Remotion은 P3 필수 채택. React/TypeScript + Node LTS + Chromium 기반 별도 실행기. React 관리자 UI와 공용 타입/프리셋 공유 가능하되 렌더 환경 격리. FFmpeg는 전처리/정규화/최종 mux/검사, ASS/SRT fallback은 간단 합성용.
+- GPT API는 실제 Pro grant 활성화/개인 API 조직/예산 확인 후 opt-in. 영상 직접 편집 엔진이 아님(Sora API 종료). Flow/Omni 편집은 허용된 공식 UI/수동 방식.
+- SpeechPort: Google Cloud Chirp 3 HD, ElevenLabs, OpenAI Realtime, 선택 Qwen3-TTS/녹음/import. 한국어 A/B 실청 전 품질 단정 금지. Chirp 무료 구간 우선 시험, ElevenLabs 유료권 확보 후 후보.
+- MCP는 운영자/개발 에이전트의 대화형 도구·export/import 경로. 서버 production은 공식 API/SDK + 예산·승인 gate, MCP를 과금/구독 제한 우회에 사용하지 않는다.
+
+### ADR-007: 계정별 비용 통제 (Budget-first)
+
+OpenAI API USD grant, Flow 일/월 credits 및 이미지 개수, GCP 무료 문자, ElevenLabs credits, YouTube quota units, local CPU/GPU 시간은 독립 pool. 현금 청구/구독료/추정 운영비 구분. DB reservation 전 자동 외부 생성 금지. MCP/UI 등 앱 밖 소비도 관측·정산. 공급사 전체 청구 hard cap을 앱이 보장하지 않는다. P1부터 구현.
+
 ### 성능 목표의 정의
 
 초기 처리량은 1~2편/일, 내부 동시 작업 1~3개 수준으로 시작한다. 이는 용량 설계 가정이지 콘텐츠 게시 목표 강제값이 아니다. 아래 SLO는 초기 테스트용 목표이며 실측 후 수정한다.
@@ -57,7 +70,7 @@ Nano Banana/Veo는 외부에서 AI 생성 연산을 처리하므로 언어 전�
 1. 채널 등록(단일 채널 실제 운영, 복수 채널 데이터 격리 준비).
 2. 소재 후보 수집(수동 seed/CSV, 허용된 RSS·검색 adapter), 점수/중복 검토, 주제 승인, 출처 수집 및 주장 단위 근거 검증, 대본·장면 작성/수정 및 승인.
 3. Google Flow에서 생성한 이미지·영상 직접 다운로드 → 내 서비스에서 안전하게 가져오기.
-4. 음성·자막·장면을 합성하여 1080×1920 MP4 제작.
+4. visual-only Flow 소재, 별도 TTS/timing, Remotion 한글 자막·모션, FFmpeg로 1080×1920 MP4 제작. 부분 수정·credit budget·검수 포함.
 5. 미리보기, 사실/저작권/AI 공개 여부 검수 및 최종 승인.
 6. YouTube 비공개 업로드, 처리 결과 확인. 공개·예약 발행은 별도 사용자 승인 후.
 7. 영상별 통계 수집과 기록, 파일/비용/오류 확인 및 다음 주제 추천(자동 공개나 조회수 조작 금지).
@@ -75,50 +88,55 @@ Nano Banana/Veo는 외부에서 AI 생성 연산을 처리하므로 언어 전�
 
 ```mermaid
 flowchart TB
-    ADM[관리자 / React Web] -->|REST + SSE| API[Kotlin Spring Boot API]
-    API -->|workflow + job + outbox TX| PG[(PostgreSQL)]
-    PG <-->|outbox / state / lease| ORCH[Orchestrator + Relay + Recovery]
-    ORCH -->|job commands| K[(Kafka)]
-    K -->|workflow events| ORCH
-    K --> DISC[Discovery worker]
-    K --> RES[Research worker]
-    K --> VERIFY[Verification worker]
-    K --> SCRIPT[Script worker]
+    ADM[React Admin / Remotion Player] -->|REST + SSE| API[Kotlin Spring Boot API]
+    API -->|state + job + outbox TX| PG[(PostgreSQL)]
+    PG <-->|state / lease / outbox| ORCH[Orchestrator + Relay + Recovery]
+    ORCH <-->|commands / workflow events| K[(Kafka)]
+    ORCH --> B[Budget / rights / provider policy]
+    B <-->|atomic reserve / settle| PG
+    K --> DISC[Discovery / Research / Verify]
+    K --> DIR[Director / Script]
     K --> ASSET[Asset worker]
     K --> SPEECH[Speech worker]
-    K --> REND[Render worker]
-    K --> PUB[Publisher worker]
-    K --> ANA[Analytics worker]
-    DISC --> SIGNALS[Manual seed / RSS / trends / YouTube public data]
-    RES --> SOURCES[Official docs / standards / research / public data]
-    VERIFY --> REVIEW[Claim-evidence UI / human review]
-    REVIEW --> API
-    SCRIPT --> AI[Manual LLM import / Ollama / approved API]
-    ASSET --> FLOW[Flow manifest / manual generation]
+    K --> CAP[Caption alignment worker]
+    K --> VQA[Visual QA worker]
+    K --> REND[Render worker Kotlin controller]
+    K --> PUB[Publisher / Analytics]
+    DISC --> SOURCES[Official sources and allowed signals]
+    DIR --> GW[Approved API adapters]
+    ASSET --> GW
+    ASSET --> FLOW[Flow visual-only / manual manifest]
     FLOW -->|download / import| API
-    SPEECH --> TTS[Python / permitted TTS / ASR]
-    REND --> FF[FFmpeg / FFprobe]
-    PUB --> YT[YouTube Data API]
-    ANA --> YTA[YouTube Analytics / CSV]
+    SPEECH --> GW
+    SPEECH --> QWEN[Optional local Qwen3-TTS]
+    CAP --> ASR[Optional faster-whisper]
+    VQA --> GW
+    VQA --> FF[FFmpeg frames / FFprobe]
+    GW --> EXT[OpenAI / Cloud TTS / ElevenLabs]
+    GW -->|budget checks| B
+    REND --> REM[Node Remotion + Chromium + Korean fonts]
+    REM --> FF
+    OP[Operator Codex / Claude Code] -->|OAuth and workspace credits| MCP[Official ElevenLabs MCP]
+    MCP -->|export / import / cost receipt| API
+    PUB --> YT[YouTube Data / Analytics]
     API <--> OBJ[(MinIO)]
-    RES --> OBJ
     ASSET <--> OBJ
     SPEECH <--> OBJ
+    CAP <--> OBJ
+    VQA <--> OBJ
     REND <--> OBJ
-    PUB --> OBJ
+    PUB <--> OBJ
     DISC --> PG
-    RES --> PG
-    VERIFY --> PG
-    SCRIPT --> PG
+    DIR --> PG
     ASSET --> PG
     SPEECH --> PG
+    CAP --> PG
+    VQA --> PG
     REND --> PG
     PUB --> PG
-    ANA --> PG
-    PG -->|recommendation / snapshot| API
 ```
 
-**모든 worker:** inbox + job lease + result outbox는 DB transaction. 외부 AI/FFmpeg 작업은 commit 후 한정 executor에서 실행한다. ORCH가 topic/claim/script/asset/final/publish 승인 조건을 검사한다. Analytics는 추천 후보를 만들 뿐 자동 게시를 권한으로 받지 않는다. 별도 PNG에서 논리 및 기존 홈랩 물리 배치를 함께 확인.
+모든 Kotlin worker는 inbox + lease + result outbox를 짧은 DB transaction으로 처리. 외부 API/Remotion/FFmpeg는 commit 후 bounded executor, provider 호출 전 BudgetPort 원자 예약. Node/Python helper는 DB/Kafka를 직접 소유하지 않고 버전 계약으로 입력/결과를 전달한다. MCP/UI 사용은 별도 사용자 승인 및 receipt import. 앱이 외부 사용량을 강제 통제할 수 없음을 명시. 승인·권리·근거·revision 검증 및 최종 publish gate 유지.
 
 ### 3.1 실행 단위 (코드베이스 하나, 프로세스 분리)
 
@@ -128,11 +146,14 @@ flowchart TB
 | api | CRUD, Security, import, approval, SSE | Spring JVM 1 |
 | orchestrator | DAG fan-out/join, outbox relay, event consumer, retry/recovery scheduler | 필요 시 API와 통합; render와 분리 |
 | task-worker | discovery/research/verify/text/asset/speech/publish/analytics 역할별 listener | JVM 1개부터, 역할별 한정 executor; publish 권한 격리 |
-| render-worker | scene render, final compose, FFprobe QA | 별도 JVM+FFmpeg, x86_64 우선 |
-| speech-helper | Python TTS/ASR CLI, 또는 내부 격리 컨테이너 | 선택 |
+| render-worker | Kotlin controller: recipe/job/lease, subprocess/result | JVM + Node/Chromium/FFmpeg, x86_64 우선 |
+| motion-renderer | Node/React/TS Remotion, preview/final composition | P3 필수 helper, 별도 프로세스; Kafka 직접 소비 안 함 |
+| provider/budget | 계정/가격/권리/쿼터 및 예약·정산 | Kotlin shared port와 PG 단일 상태 |
+| MCP operator | 공식 ElevenLabs MCP 수동 생성/export/import | 운영자 client, runtime API와 분리 |
+| speech-helper | Python Qwen3-TTS / faster-whisper / alignment | 선택, Cloud TTS는 Kotlin HTTP adapter |
 | data | Kafka/PG/MinIO | 기존 infra 재사용 |
 
-Gradle multi-module 및 역할별 profile로 consumer를 선택한다. 일반 app image와 FFmpeg 포함 render image만 먼저 운영. Kafka는 정상 작업 전달/결과 수신, REST는 UI와 외부 공식 API/필요한 보조도구. API에 필요 없는 publisher secret을 주지 않는다. Spring Cloud Gateway, Eureka, service별 DB는 초기 불필요. 독립 worker scale은 MSA 전환 없이도 가능하다.
+Gradle multi-module 및 역할별 profile로 consumer를 선택한다. 일반 app image와 Node/Chromium/FFmpeg/한글 폰트 포함 render image를 운영. 선택 speech helper는 별도 image. ARM64 Chromium/native 검증 전 x86 PC 렌더. Kafka는 정상 작업 전달/결과 수신, REST는 UI와 외부 공식 API/필요한 보조도구. API에 필요 없는 publisher secret을 주지 않는다. Spring Cloud Gateway, Eureka, service별 DB는 초기 불필요. 독립 worker scale은 MSA 전환 없이도 가능하다.
 
 ### 3.2 실제 홈랩 배치 (ADR-002)
 
@@ -147,7 +168,7 @@ Gradle multi-module 및 역할별 profile로 consumer를 선택한다. 일반 ap
 | storage / ARM64, 1.9 GiB | nginx/certbot, MinIO, Redis | 기존 ingress/MinIO만. 새 JVM/렌더/DB 금지. storage IO/메모리 보호 |
 | deploy / ARM64, 1.9 GiB | Prometheus/Grafana/Loki/Promtail, node exporter, OTLP collector | 기존 관측 스택에 targets/alerts/dashboard; 새 대형 수집 프로세스 금지 |
 | prod DB 서버 (계획, 준비 여부 미확인) | infra의 commerce-foundry prod DB 분리 계획 | 전용 운영 PostgreSQL에 content_foundry_prod DB/role, restore 검증 후 운영 개방 |
-| x86 render node (선택, 신설/개인 워크스테이션) | 전용 물리 노드 확인되지 않음 | FFmpeg + SSD scratch, GPU encoder는 지원/실측 확인, dev/prod 실행 격리 |
+| x86 render node (선택, 신설/개인 워크스테이션) | 전용 물리 노드 확인되지 않음 | Remotion/Chromium + FFmpeg + SSD scratch, 선택 Qwen/ASR 별도 cap, GPU encoder 실측, dev/prod 격리 |
 
 **운영 원칙:** dev/prod 앱 물리 분리; prod DB를 dev DB와 공유하지 않는다. 운영 DB 준비 전에는 dev/local 개인 베타까지만. 임시 prod DB 예외는 명시적 승인·위험평가 후 별도 ADR. 기존 infra 및 commerce-foundry 운영에 영향 주는 변경을 무단 실행하지 않는다.
 
@@ -160,7 +181,7 @@ Kafka 3개 브로커는 모두 **ollama-01 한 물리 호스트**에 있으므�
 - Vault path 제안 kv/content-foundry/{env}/*, 프로젝트별 최소권한 AppRole/Jenkins credential, 채널 token 암호화+secret ref. MinIO bucket/policy, Kafka namespace/principal/ACL(기존 지원 확인), PG DB/role 환경별 격리. provisioning 자체는 승인 이후 infra PR에서.
 - 기존 host별 bridge는 상호 컨테이너명 해석 불가. 사설 IP/DNS, Kafka advertised listener 및 private LAN 연결 확인. Kafka/PG/MinIO 관리/Actuator는 인터넷에 공개 금지. 관리자 UI는 LAN/VPN 또는 인증된 HTTPS. nginx conf 테스트 후 reload. 전체 포트 대역 충돌 검토 후 신규 번호 승인.
 - Actuator/Micrometer Prometheus, JSON logs/Loki, trace ID, 기존 Grafana. 관측 endpoint 사설망 제한. shared infra CPU/memory/disk/ISR/MinIO latency도 관측.
-- 실측 전 자원 가설: API/Orchestrator 각각 512~768 MiB cap, task-worker 768 MiB~1 GiB, render JVM+FFmpeg 1~2 GiB 이상 입력별 실측(상한은 native RSS 포함); heap은 전체 cap보다 작게. 초기 render 동시 1, CPU/thread/cgroup 제한, 임시 SSD 용량·peak RSS·swap pressure 확인 후 조정. commerce-foundry 등 기존 workload와 합산. 여유 미확인 시 dev renderer는 별도 x86 PC에서 먼저 테스트.
+- 실측 전 자원 가설: API/Orchestrator 각각 512~768 MiB cap, task-worker 768 MiB~1 GiB, render JVM+Node/Chromium+FFmpeg 전체 RSS 입력별 실측(초기 별도 x86 노드 3~4 GiB 가설, 실제 충분한 여유 필요); heap은 전체 cap보다 작게. 초기 render 동시 1, CPU/thread/cgroup 제한, 임시 SSD 용량·peak RSS·swap pressure 확인 후 조정. commerce-foundry 등 기존 workload와 합산. 여유 미확인 시 dev renderer는 별도 x86 PC에서 먼저 테스트.
 - 에셋 바이트는 Kafka/DB에 넣지 않는다. object refs/hash/metadata만; 짧은 presigned URL, 채널 권한, multipart/streaming, immutable object, intermediate lifecycle/cleanup.
 
 ### 3.4 MSA 전환 조건 (ADR-003)
@@ -182,11 +203,13 @@ render/publish 격리를 먼저 한다. consumer lag 증가, 디스크/CPU 경�
 | Storage | AWS SDK for Java v2 S3 + 기존 MinIO | hash/object refs, multipart streaming |
 | 자료 수집 | 수동 URL/CSV, 허용 RSS, 기존 SearXNG(검토 후), 공식 YouTube Data API/Trends 접근 승인 시 | Discovery signals ≠ evidence, allowlist/SSRF/robots/쿼터, 검색 결과 자체는 근거 아님 |
 | 근거 검증 | typed claim/evidence/verdict, 원문 locator, human review approval bundle | AI 합의는 증거 아님, source version / applicability / freshness / contradiction 검사 |
-| AI 기획 | Ollama 선택, 수동 ChatGPT/Gemini import | 구독은 API 권한과 다름 |
-| 생성 | Flow/manual import, MockProvider | 구독 내 생성; 승인된 유료 API 옵션 분리 |
-| Speech | Python 3.x + uv lock, 권리 확인 TTS/녹음, ASR 선택 | 한국어 발음·권리 |
-| Renderer | FFmpeg/FFprobe, ASS/SRT, 안전한 ProcessBuilder, 권리 확인 폰트 | x86 먼저, GPU 지원 시 실측 |
-| Motion | Remotion(P5 이후 선택) | React 기반, 상업/자동화 조건 확인 |
+| AI 기획·검수 | OpenAI Responses API (grant opt-in), 수동 ChatGPT/Gemini, Ollama 선택 | director JSON/vision frame QA, schema/근거/예산 |
+| 생성 | Flow/manual import, Nano Banana/Veo, GPT Image 승인 adapter, mock | visual-only, scene별 재생성 |
+| Speech | Chirp 3 HD, ElevenLabs, OpenAI Realtime, 선택 Qwen3-TTS/녹음 | voice profile, 한국어 발음/권리/예산 |
+| Caption | TTS timing 또는 faster-whisper + approved script alignment | Unicode NFC, SRT/ASS/JSON, 시간 검증 |
+| Motion/Renderer | Remotion P3 필수, React/TS + Node LTS + Chromium, FFmpeg/FFprobe | 코드 기반 텍스트/모션, 로컬 한글 폰트, x86 실측 |
+| MCP | ElevenLabs 공식 remote OAuth MCP (운영자 client); 자체 MCP P5 선택 | 수동 receipt import, runtime 공식 API |
+| Credit | PG pool / price snapshot / reservation / usage ledger | multi-unit atomic reserve, reconcile, cash cap 0 기본 |
 | Browser | Node.js LTS + Playwright 선택 | 사용자 승인, 약관, fallback |
 | Test | JUnit 5 + MockK, Spring Boot Test, Testcontainers Kafka/PG/MinIO, Vitest/Playwright | 장애·중복·race integration, 실 API 차단 |
 | 관측 | Actuator, Micrometer Prometheus, JSON logs, 선택 OTel | 기존 Grafana/Prometheus/Loki |
@@ -211,13 +234,19 @@ flowchart TD
   S --> V[Script factual diff + human approval]
   V -->|수정| E
   V -->|승인| H[Asset manifest]
-  H --> I[Scene assets / Flow manual import]
-  H --> J[Voice / captions]
-  I --> K[Join all allowed scene jobs]
-  J --> K
-  K --> R[Render + FFprobe / OCR / ASR checks]
+  H --> BUD{Budget / rights gate}
+  BUD -->|승인| I[Visual-only Flow / image / manual asset]
+  BUD -->|승인| J[Separate TTS narration]
+  BUD -->|부족| HOLD[Budget blocked]
+  I --> IQ[Frame QA / scene revision]
+  IQ -->|문제| I
+  J --> CA[Timing / ASR + approved Korean text]
+  IQ --> K[Join assets / captions / voice / QA]
+  CA --> K
+  K --> R[Remotion + FFmpeg / FFprobe QC]
   R --> Q{최종 영상 / 사실 / 권리 / disclosure 승인}
-  Q -->|반려| S
+  Q -->|문제 장면| H
+  Q -->|새 사실 주장| S
   Q -->|승인| U[Private upload / remote processing]
   U --> P{별도 publish 승인}
   P -->|승인| Y[Schedule / public]
@@ -350,8 +379,20 @@ UUID primary key, timestamps UTC (`timestamptz`); UI와 운영일 경계는 Asia
 | inbox_events | consumer_role, event_id, processed_at, outcome; PK(consumer_role,event_id) |
 | job_dependencies | job_id, depends_on_job_id, PK; prevent cycles in application |
 | job_attempts | id, job_id, attempt_no, started_at, ended_at, worker_id, outcome, trace_id; unique(job_id,attempt_no) |
-| provider_requests | id, job_id, provider, request_key unique, external_id, state, submitted_at, reconciliation_data, expected_cost, actual_cost |
-| budget_ledger | id, provider, account_ref, period_key, request_id, unit, amount, kind(reserve/commit/release/unknown), created_at; unique(request_id,kind) |
+| provider_accounts | id, provider, external_org_workspace_ref, secret_ref, allowed_capabilities, source_mode, policy_version, enabled |
+| provider_price_versions | id, provider, model, capability, unit, price_per_unit numeric, currency nullable, effective_at, checked_at, source_url; immutable |
+| quota_pools | id, account_id, pool_kind, unit, period_key, starts_at, ends_at, reset_timezone, verified_limit, app_limit, cash_cap, reserved, settled, external_usage, observed_at, version; unique(account_id,pool_kind,unit,period_key) |
+| quota_observations | id, pool_id, provider_remaining nullable, observed_external_usage nullable, source_kind, observed_at, receipt_ref, confidence, ledger_watermark; immutable dedup |
+| provider_requests | id, job_id nullable for manual, account_id, model, capability, request_key unique, input_hash, external_id, state, submitted_at, reconciliation_ref, price_version_id, source_mode |
+| budget_reservations | id, request_id, pool_id, estimated_max numeric, state(RESERVED/SUBMITTED/SETTLED/RELEASED/UNKNOWN), created_at, updated_at; unique(request_id,pool_id) |
+| budget_ledger | id, pool_id, request_id, event_key unique, unit, delta_reserved, delta_settled, event_kind, price_version_id, source_ref, created_at; append-only |
+| voice_profiles | id, channel_id, provider_account_id, model, voice_id, locale, style, settings_hash, rights_status, generated_under_plan, pronunciation_version, enabled |
+| pronunciation_entries | id, channel_id, version, display_text, spoken_text, locale; unique(channel_id,version,display_text) |
+| narration_tracks | id, revision_id, segment_id, voice_profile_version, display_text_hash, spoken_text_hash, audio_asset_id, timing_asset_id nullable, duration_ms, request_id, rights_status; immutable |
+| caption_tracks | id, revision_id, narration_asset_hash, script_hash, aligner_version, locale, caption_asset_id, validation_status, version; immutable |
+| render_recipes | id, revision_id, recipe_hash unique, template_id, template_version, timeline_asset_id, input_asset_hashes, renderer_digest, font_hash, profile |
+| visual_qa_runs | id, revision_id, scene_id, asset_hash, claim_refs, frame_refs, model_or_rule_version, verdict, defects, trace_id, reviewed_at |
+| mcp_import_receipts | id, account_id, revision_id, manifest_hash, external_asset_id nullable, usage_observation_id nullable, rights_evidence_ref, imported_at; dedup account/manifest/external id |
 | renders | id, revision_id, recipe_hash, asset_id, duration_ms, qc_result, version; unique(revision_id,recipe_hash) |
 | approvals | id, kind, subject_id, subject_hash, channel_id, actor_id, decision, decided_at, notes |
 | publications | id, revision_id, render_id, channel_id, platform, upload_state, external_video_id unique nullable, publish_at, resume_ref, idempotency_key unique |
@@ -380,7 +421,9 @@ prefix: content-foundry.<env>. (예: content-foundry.dev.job.render.v1). Group I
 | job.verify.v1 | jobId | verify-v1 | 3/6 | claim evidence verification |
 | job.text.v1 | jobId | text-v1 | 3/6 | script/storyboard/factual diff |
 | job.asset.v1 | jobId | asset-v1 | 3/6 | import/provider |
-| job.speech.v1 | jobId | speech-v1 | 3/6 | TTS/자막 |
+| job.speech.v1 | jobId | speech-v1 | 3/6 | TTS/음성 정규화 |
+| job.caption.v1 | jobId | caption-v1 | 3/6 | align/ASR/한글 자막 |
+| job.visual-qa.v1 | jobId | visual-qa-v1 | 3/6 | frame sampling / QA / human review |
 | job.render.v1 | jobId | render-v1 | 3/6 | scene/final render |
 | job.publish.v1 | channelId | publisher-v1 | 3/6 | 승인된 업로드/공개 |
 | job.analytics.v1 | channelId | analytics-v1 | 3/6 | 통계 |
@@ -521,16 +564,29 @@ fun consume(command: JobCommand, ack: Acknowledgment) {
 
 ### 7.6 실제 병렬 처리 예시
 
-30초 영상의 scene 4개를 승인하면 job 4개와 voice job fan-out. Flow는 AWAITING_INPUT으로 상태를 기록하고 lease/slot을 해제한 뒤 사용자를 기다린다(외부 모델 생성 대기 동안 worker를 점유하지 않음). 수동 파일 import와 scene 매칭 검증 완료 transaction이 asset job 성공·outbox 이벤트를 기록한다. 중복 import는 asset hash 및 scene role idempotency로 방어. 준비된 scene 각각 렌더, 필수 scene과 음성이 모두 준비된 후 final composition job 1개만 생성. 결과 검수 후 private upload, 별도 승인 후 publish. 여러 콘텐츠는 서로 다른 jobId/contentId key로 진행 가능하되 머신별 render slots와 공급사 quota 초과 금지. Kafka는 모델을 호출할 권한/사용량을 늘려주는 시스템이 아니다.
+45초 Shorts 6~8 scenes 승인 후 visual asset jobs 및 narration job fan-out. Flow 수동 요청 AWAITING_INPUT으로 lease/slot 해제. import transaction에서 asset/outbox, 이어 visual QA job. TTS 성공 이후 caption alignment job; 실제 audio 길이가 타임라인 원본. 필수 visual/QA/rights + narration + caption validation이 모두 준비되면 TimelineRecipe와 final render job 1개. 같은 scene hash의 에셋 재사용, 자막 수정만으로 Flow/TTS 재생성 금지. 새 주장 또는 narration 의미 변경 시 script/evidence 재승인; final hash 변경시 최종 승인 무효화. role slots와 account별 quota/rate 내에서 병렬.
 
-### 비용·할당량 정책
+### 7.7 공급사별 비용·크레딧 정책 (P1 필수)
 
-- Google AI Pro Flow 공식 안내(2026-12-17 조회): 일일 50 Flow 크레딧 + 결제주기 월 1,000 추가. Veo 3.1 Lite 4/6/8초 생성 10크레딧(비 Ultra). Nano Banana Flow 이미지는 현재 별도 일일 수량 한도, 크레딧 0; Nano Banana 3 1K 최대 150/일, 2K 최대 75/일, Nano Banana 2.1/2 Lite 합산 최대 1,000/일. 미사용 일/월 크레딧 이월 없음. 모델별 가용성/비용은 변동 가능.
-- 내부 비용 모델: 각 provider/account에 quota config와 확인일; 이미지 수/크레딧/실제 비용은 서로 다른 단위. 공식 조회 가능하면 반영, 불가능하면 운영자가 잔액을 입력하고 **추정**이라고 명시. 외부 공식 잔여량을 추측하지 않는다.
-- 30초 영상 예: 8초 Veo 클립 2개(20 크레딧) + 이미지 장면(이미지 한도) + 음성/자막. 4클립이면 40 크레딧, 재생성 별도. 영상 전부 생성하는 방식보다 이미지 기반 병행을 먼저 검증.
-- `paid_api_enabled=false`, `allow_credit_overages=false` 기본. 외부 구매 및 별도 API 비용 발생은 명시적 한도·승인 없으면 차단.
-- 동일 provider 계정 내 reserve/commit/release를 원자적으로 처리. 불명확한 결과는 unknown으로 남겨 같은 요청의 추가 지출 방지. 예약 당시 단가 snapshot; 완료 후 실제 금액 reconciliation.
-- 구독(Flow, ChatGPT, Claude)은 곧 API 자격/무료 호출을 의미하지 않는다. ChatGPT·Gemini API, Google Cloud, Claude API는 별도 정책과 과금. 회사 Claude는 승인 없으면 프로젝트에 연결 금지.
+2026-12-21 공식 문서 확인값(Flow 12-17 이전 확인값). 개인 실제 잔액/자격 미확인; 가격/정책/모델/지역 변경 가능. P0/P4에서 재확인하고 snapshot versioning. 기본 external calls off, paid_api_enabled=false, allow_credit_overages=false, cash_cap=0. 별도 구매/자동 충전 금지 기본.
+
+| pool | 단위/주기 | 계획 |
+|---|---|---|
+| OpenAI API Pro 100 | USD grant 결제주기 $100, 최초 일할, 미사용 만료; 개인 API org 연결 | 활성화 후 GPT 기획/검수/Image/Realtime. ChatGPT/Codex allowance 및 API-key Codex 제외, cash charge 구분 |
+| Google AI Pro / Flow | 일/월 Flow credits 및 이미지 개수 각각; 12-17 문서상 일 50 + 월 1,000 추가, 모델별 상이 | visual-only 생성/import, 실제 계정·모델·잔액 확인 |
+| Google Cloud Chirp 3 HD | 월 100만 문자 무료 구간, 초과 $30/M chars, billing 활성화 필요 | 한국어 우선 시험. 예시 앱 cap 50만 자/월, 타 서비스 소비 포함 확인, 현금 cap=0 |
+| ElevenLabs | Free 10k credits/mo 비상업, Starter $6/30k, Creator $22/121k; API 모델별 0.5~1 credit/char 등 | Free/Beta output 실사용 금지; 유료 기간 생성권 확인. MCP/UI/API 동일 workspace pool |
+| Local Qwen / ASR / render | CPU/GPU seconds, disk, 전력 추산 | 공급사 토큰 비용 없음, 실제 서버 운영비 구분 |
+| YouTube | quota units/day | publish/analytics 쿼터 별도 |
+
+OpenAI grant 활성화/수신 org/만료 확인; 보유 유료 잔액이 있으면 grant 소진 후 계속 소비 가능해 내부 cap 보수적. GCP billing 알림은 hard cap 아님. MCP/UI/타 프로젝트는 앱 밖 사용량으로 앱에서 강제 제한 불가. 공식 조회 지원 시 실제 조회, 없으면 사용자 수동 observation/receipt + checked_at, unknown/stale이면 자동 submit 차단. 승인한 상한/기간/계정/근거 없는 override 금지.
+
+**원자 예약:** provider/model/capability/rights/price snapshot → max request units(입력/최대 output/이미지 개수/길이/재시도 비용) → 필요한 모든 pool row를 안정된 순서로 lock/CAS → available >= max 확인 → reservation/ledger/request를 동일 tx에 commit → 외부 호출(트랜잭션 밖) → actual usage 및 receipt 멱등 정산. 단위 일치, Decimal, 다중 pool 원자성. 일/월 window 실제 차감 순서 확인; 동일 Flow 수치를 두 pool에 이중 확정 소비하지 않음.
+- available은 내부 한도-내부 사용-예약 및 공급사 보수적 잔량-아직 미반영 예약 중 작은 값. 공급사 observation as-of/ledger watermark로 이미 반영된 소비를 이중 차감하지 않는다. external usage는 별도 reconciliation. 불명확하면 보수적으로 차단.
+- request key + payload hash/account/model/price snapshot 불변; ledger event_key unique. 미제출 확인 시 release; submit 이후 timeout/crash/lease expiry UNKNOWN/NEEDS_RECONCILIATION, 실제 요청/receipt 확인 전 예약 유지. 자동 유료 retry/fallback 금지. 실제 비용이 estimate를 초과하면 기록+pool 잠금/alert. 조정은 actor/reason/receipt append-only.
+- provider reset zone 및 billing cycle에 따른 새 period row; rollover는 기존 예약/ledger 불변, 늦은 비용은 이전 pool에 귀속. per-video/channel/step cap, token/length cap, concurrency/rate/retry ceiling, 50/80/95% alert, 100% 또는 stale 신규 호출 차단.
+- 외부 사용량 정산: MCP/Flow manifest에 estimated max, 승인, receipt, rights/plan 시점, as-of; import에서 usage·asset dedup; 외부 소비 확인 불가시 UNKNOWN 및 review, publish block. 별도 외부 balance가 없는 경우 가짜 잔액 생성 금지.
+- 회계: grant 소진량/공급사 단위/actual cash/구독료/전력 추정/unknown을 별도 표시. 가령 OpenAI $100 grant 배분 가설 text/research $15, image $40, vision QA $20, speech/편집 $10, 예비 $15. 30편이면 평균 $3.33 allowance/편. ElevenLabs 30k에서 400자 × 2회 × 1credit이면 37편 가설(기타 생성/배율 제외). 초기 추가 구독 목표 $0~6/월(현재 구독료/전기/세금/초과 제외). 매출 $100 목표 보장 아님.
 
 ## 8. Provider 계약/API 및 Flow 안전 연동
 
@@ -565,10 +621,50 @@ Google Flow에 대해 공식적으로 확인한 것은 웹 서비스의 생성/�
 
 ### LLM 및 출처
 
-- MVP에선 ChatGPT/기존 Gemini에 수동 프롬프트 전달 후 schema validation으로 대본 JSON 가져오기; 로컬 Ollama optional.
+- MVP mock/수동 ChatGPT·Gemini JSON import 또는 Ollama; OpenAI API는 grant 활성화 확인 후 opt-in 구조.
 - 웹 근거 수집은 허용된 공개 데이터/공식 API/RSS 및 수동 링크. 저작권·robots·서비스 약관 준수, fetch 타임아웃/size 제한. 외부 URL을 사용자 직접 입력으로 허용할 때 private-IP/loopback 차단 등 SSRF 방지.
 - LLM 산출물의 모든 주장은 근거를 연결하며, 정확성 최종 책임은 사람. 승인 없는 자동 노출 금지.
 - provider를 변경해도 `ContentRevision`, `Scene`, `AssetRef`, `RenderRecipe` 계약 유지.
+
+### 8.2 Speech / 한국어 자막 provider
+
+| Adapter | 구현 요구 |
+|---|---|
+| GOOGLE_CHIRP3 | 공식 Cloud TTS, ko-KR-Chirp3-HD-* voice list 실제 조회, GCP ADC/service account 최소권한, free chars/cash cap. timing 없으면 aligner |
+| ELEVENLABS | 공식 with-timestamps 지원 모델 우선, audio_base64 및 문자별 alignment/normalized_alignment. Eleven v4 등 실제 model/endpoint 호환 확인, 미지원은 일반 TTS + align. API key Vault. Free/Beta 상업 사용 금지, paid 생성 시점·권리 증빙(소급되지 않음) |
+| OPENAI_REALTIME | 신규 gpt-realtime-2.1-mini Realtime API 검증. tts-1/tts-1-hd/gpt-4o-mini-tts 2027-01-06 종료 예정, 신규 의존 금지. streaming audio 수집 후 대본 일치/usage 검증, AI 음성 고지. 일반 audio/speech에서 Realtime 모델 호출 가정 금지 |
+| QWEN_LOCAL | 선택 Python CLI/container, Qwen3-TTS 0.6B/1.7B 한국어 및 Apache 2.0 repo; 모델 weights, voice rights 확인, GPU/CPU 실측 및 별도 제한 |
+| MANUAL / MOCK | 권리 확인 녹음/import 또는 test-only fixture; mock/비상업 산출물은 공개용 불가 |
+
+기본 후보는 Chirp 무료 구간 → ElevenLabs 유료권 확보 후보 → OpenAI grant → local Qwen; 자동 비용 fallback 금지. 한국어 대본 3개(IT 약어, 숫자/영문/단위, 30~60초 이야기)를 같은 조건으로 A/B. 자연스러움·발음·일관성·속도·감정 1~5 실청, ASR mismatch, latency, usage/원가 기록. 승인된 voice profile 한 개 유지; 장면별 임의 목소리 혼용 금지. 음성 복제는 본인 또는 명시 허락·권리 확인, AI 음성 공개 판단.
+
+Port TtsRequest(revisionId,segmentId,spokenText,displayTextHash,locale,voiceProfileVersion,style,maxChars,idempotencyKey) → TtsResult(audioAssetRef,durationMs,alignmentRef?,usageReceiptRef,provenance,rightsStatus). 자연스러운 의미 단위 문장/구간 나레이션, 문제 구간만 교체. provider/model/voice/profile 변경 시 version/hash 및 검수. 실제 audio duration에 맞게 장면 길이 결정; 60초 초과면 새 대본 검수, 억지 재생속도 금지.
+
+한글 자막은 **승인된 display text**를 원본으로 사용. spokenText는 발음 사전(예: API→에이피아이, Kafka→카프카)로 별도 버전, 의미·단위 변화 금지. TTS character/normalized timing을 display grapheme에 매핑; 없으면 faster-whisper timestamps 또는 align, 원본 대본과 monotonic alignment. ASR 텍스트로 대본 덮어쓰기 금지. 누락/중복/역순/낮은 confidence/mismatch는 review. Unicode NFC, 어절/글자 폭 기준 1~2줄, safe area/문자 뭉침/타이밍 overflow 검증. caption JSON + SRT/ASS export, Remotion은 JSON 사용. Pretendard 또는 Noto Sans KR 로컬 폰트와 라이선스/hash, 폰트 로드 완료, glyph coverage/raster visual check. 음성 변경 시 caption/render hash 재생성.
+
+### 8.3 MCP: 운영자 경로와 runtime API 분리
+
+공식 ElevenLabs remote MCP(2026-12-21): https://api.elevenlabs.io/v1/mcp . OAuth sign-in, workspace/scopes 승인, 생성은 해당 workspace의 credits 소비. 설치·실 인증·실 생성은 별도 사용자 승인. 회사 Claude 계정은 회사 허가 없으면 사용 금지.
+
+```bash
+# Codex 공식 가이드
+codex plugin marketplace add elevenlabs/plugin
+codex plugin add elevenlabs@elevenlabs
+codex mcp login elevenlabs
+# Claude Code 공식 가이드
+claude mcp add --transport http elevenlabs https://api.elevenlabs.io/v1/mcp
+# Claude Code 세션에서 /mcp 실행 후 사용자 OAuth 인증
+```
+
+운영자: Content Foundry manifest/estimated max/rights 승인 → Codex/Claude MCP에서 제한 범위 내 수동 생성 → workspace 결과 export/download(실제 지원 확인) → 앱 import/scene 매칭 + usage receipt/plan/rights/hash 검증. 외부 MCP 호출을 앱이 강제 차단할 수는 없음. 수동 receipt 없으면 reconcile/review; publish block. 서버에서 정기·비동기 production은 공급사 공식 API/SDK와 BudgetPort 사용(공식 문서 권장). 외부 MCP tool discover+allowlist, OAuth 최소권한, 광범위한 media tools를 자동 배치 agent에 위임 금지; MCP가 무료나 추가 quota를 주는 것 아님.
+
+P4에서 공식 MCP 연동 가이드 및 승인된 작은 private 테스트. P5 선택 자체 Content Foundry MCP: 표준 SDK/전송 호환 검토, local stdio 또는 authenticated streamable HTTP. tool list_topics/get_evidence_pack/get_job/get_budget_snapshot/prepare_asset_manifest(읽기), request_preview(로컬 무과금), import_asset_receipt(권한·idempotency). 도구는 application use case 호출; DB/Kafka 직결 금지. read/write scope, channel ownership, schema, audit, TLS/OAuth, replay/rate/SSRF, untrusted tool output. paid generate/publish/reset quota/delete 등 기본 미노출. 실제 필요 검증 전 외부 공개/구현 금지.
+
+### 8.4 GPT director / Visual QA 및 부분 수정
+
+OpenAI Responses API는 활성화된 개인 grant org에서 opt-in. 모델은 availability, vision, structured output, rate/price 확인 후 config. GPT Image Sunburst/Flare 최신 후보는 model ID 검증. Sora API 2026-09-24 종료, MP4 직접 생성/수정 엔진으로 가정 금지. 기존 manual ChatGPT/Gemini/Ollama와 교체 가능. Director: 승인 claimRefs, mediaType, duration, prompt, style, motion/graphics preset ID, audio cue, cost class. 프롬프트 기본: "Vertical 9:16 clean visual footage only. No text, captions, letters, numbers, logos, narration or overlays. Leave subtitle safe areas." 그래도 텍스트/원치 않는 음성이 남을 수 있어 OCR+인간 검수, source audio mute/replace 또는 scene 재생성. 45초는 6~8 scene visual asset(3~8초 중심)/이미지·도식 혼합; 실제 나레이션 길이 기준.
+
+FFmpeg scene 시작/중간/끝 sample 및 추가 sample cap → GPT vision/규칙/OCR/ASR → defect timestamp, severity, reason, asset hash, claimRef, recommendedAction ACCEPT/LOCAL_EDIT/REGENERATE_SCENE/RESEARCH_REVIEW. 전체 움직임·오디오·정확성을 일부 frame으로 보장할 수 없음. 사람 전체 시청 필수. QA도 유료 quota 예약. 새 주장/값은 재검증; graphic 숫자·라벨은 승인된 구조화 값으로 렌더. 변경된 scene/transition dependency만 invalidation; 나머지 에셋 재생성 금지.
 
 ## 9. 콘텐츠 및 렌더 계약 예시
 
@@ -601,16 +697,37 @@ Google Flow에 대해 공식적으로 확인한 것은 웹 서비스의 생성/�
 
 위 예시는 schema 설명용이며 출처 검증 전 업로드 금지. 실제 ID, duration, claim, asset을 서버에서 검증한다. disclosureRequired=null은 아직 판단되지 않음; 승인 전 명시적 선택.
 
-### 렌더링 기술
+### 9.1 Remotion timeline / 렌더 실행 계약 (P3 필수)
 
-1. 이미지/비디오 decode 시 제한된 작업 디렉터리에 내려받은 뒤 ffprobe로 검사한다.
-2. 미디어를 standard 1080×1920 canvas로 scale/pad 또는 명시 crop, fps 고정, yuv420p, SAR 고정. 이미지 장면은 zoompan/scale/overlay로 애니메이션 생성. 각 장면을 독립 인코딩 후 concat(필요하면 filter concat). 기반 그림과 스타일은 원본/권리 확인 에셋만.
-3. 한국어 폰트(라이선스 확인)와 글자 줄바꿈, 화면 상하단 안전 영역 preset. 자막은 ASS/SRT를 로컬에 생성하고 FFmpeg subtitles filter를 통해 합성. 사용자 텍스트를 filter expression이나 shell command에 직접 삽입하지 않는다.
-4. narration timeline 기준 audio trim/pad, 배경음은 권리/볼륨을 검수한 후 mix. 표준 출력 H.264 + AAC MP4, 1080×1920, 30fps, faststart, 48kHz audio를 기본. Codec licensing 확인. 빌드별 지원 codec/filter/libass 확인.
-5. 저해상도 preview 선택, 검수 완료 후 final render. 최종 영상 hash가 승인 hash와 달라지면 다시 검수. GPU encoder 지원 여부는 실측. 장면 해시 기반 재사용/캐시; recipe hash에 encoder 설정, 입력 asset/narration hash, 폰트/템플릿 버전 포함.
-6. 장면 parallelism을 제한하고 메모리/임시파일/디스크 사용량 상한을 적용. 원본 업로드 이미지 크기/픽셀 수/영상 길이 제한, 압축폭탄/악성 파일 방어. shell 없이 `ProcessBuilder(List<String>), timeout 및 ProcessHandle 자식 정리`, 경로 traversal 금지. FFmpeg 자식 프로세스는 가능한 sandbox/outbound 제한; JVM worker에는 Kafka/PG/MinIO 사설망 연결 필요, 인터넷 egress 차단 권장.
+```json
+{
+  "schemaVersion": 1,
+  "revisionId": "approved-revision-id",
+  "target": {"width":1080,"height":1920,"fps":30,"durationMs":45000},
+  "template":{"id":"it-explainer-ko","version":"1.0.0","fontHash":"sha256"},
+  "tracks":{
+    "visual":[{"sceneId":"s01","assetRef":"object-id","assetSha256":"sha256","startMs":0,"endMs":6000,"fit":"cover","motionPreset":"slow-zoom"}],
+    "narration":[{"assetRef":"approved-audio-id","startMs":0,"durationMs":45000,"gainDb":0}],
+    "captions":[{"startMs":200,"endMs":2500,"text":"인터넷은 어떻게 연결될까요?","emphasis":["인터넷"]}],
+    "graphics":[{"sceneId":"s01","preset":"title","claimRefs":[],"startMs":0,"endMs":3000,"props":{"text":"인터넷의 원리"}}],
+    "music":[]
+  },
+  "rightsStatus":"REVIEW_REQUIRED",
+  "approvalHash":"approved-script-hash"
+}
+```
 
-초기 출력은 30~60초, 첫 2~3초 hook을 포함. 스토리보드 UI에서 장면 순서와 텍스트를 수정 가능. YouTube Shorts 인식은 화면 비율·길이 등 플랫폼 현재 조건에 따라 결정되며 별도 'Shorts upload' API라고 가정하지 않는다.
+예시 일부 track만 표현; 실제 recipe는 전체 coverage, overlap legality, asset refs + rights + hashes + revision 검증. duration ms→frame 일관 rounding(policy version). template version, image digest, Chromium/renderer version, font hashes, asset hashes, timeline hash, encoder profile로 immutable recipe hash. GPT 생성 임의 JS/HTML/명령 실행 금지; allowlisted composition preset + schema 검증된 JSON props만. 수정 시 새로운 recipe, 승인된 이전 출력 불변.
+
+1. Kotlin RenderPort.render(recipeRef, outputProfile)가 job/approval/storage/lease/timeout 제어. Node helper에 제한 scratch local JSON/asset paths, output path, structured progress/result. DB TX/consumer 밖 bounded executor 역할. Node helper DB/Kafka 직접 연결 금지. ProcessBuilder args/no shell, 자식 정리, cgroup CPU/RAM/디스크 제한, 렌더 네트워크 egress 차단, traversal/SSRF/MIME·픽셀·길이 제한.
+2. workers/render Remotion compositions: ShortsExplainer, image/clip scene, title/caption, diagram/metric, transitions, BGM/effects. React/TS+Node LTS/pinned Chromium 및 @remotion/renderer bundle/selectComposition/renderMedia 또는 CLI. 동일 template/preset props 기반 @remotion/player preview(선택 UI, preview 실제 렌더 별도), final player. 로컬 폰트 loadFont/wait; 한글 자막·라벨/숫자는 전부 코드 합성. 폰트 라이선스 포함, safe-area config, contrast/1~2줄, glyph 검사. D3/Manim은 P6 확장.
+3. FFmpeg 전처리: ffprobe, crop/pad 1080x1920, 30fps/SAR fixed/yuv420p, source Flow audio mute 기본(권리 승인 효과음만 남김), normalize 48kHz. Remotion scene/voice/captions/overlay/authorized audio 합성, final FFmpeg mux 필요한 경우, H.264 + AAC MP4 faststart, loudness/true peak 검사(실측 preset), loss 중복 encode 최소화. ASS/SRT/libass fallback은 간단 합성 혹은 진단이며 Remotion 필수 경로 제거 아님.
+4. scene별 asset/voice/QA/caption dependencies join & preview 360/540p 가설, final 1080p. 기존 동일 input hash의 media 재사용, 캐시 key template/font/recipe/version/rights. transition 또는 audio 길이 변경이 이웃 scene에 전파되면 관련 render cache만 invalidation. 최종 encode 필요하더라도 다른 media 외부 재생성 금지. caption 수정은 factual diff/preview만 재검수; 의미 변경은 script/evidence gate. final output hash + QA/rights/approval binding, preview 승인=최종 승인 아님.
+5. QA ffprobe stream/codecs/duration, caption Unicode/layout/sync, no black/blank frame, audio clipping/누락/offset, 실제 사실/그림/숫자/권리/AI disclosure 확인. 사람 전체 시청 후 final approve. 사용자 검토 없이 자동 공개 금지.
+
+Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보다 무거울 수 있음. 3개 샘플(이미지+자막, Flow+음성, 복잡한 모션)을 각 3회 benchmark; preview/final latency/RTF, CPU/GPU/peak RSS/temp disk 기록. 초기 render concurrency=1, Chromium page slots 측정; x86 PC에서 P3 검증, ARM64 dev browser/codec 지원 별도 확인(저메모리 storage 금지). 2분 SLO는 가설. Remotion 개인/3인 이하 무료 라이선스 자격 및 상업 사용 조건 12-21 확인, 확대 시 재확인.
+
+초기 30~60초, 1080×1920, first hook 2~3초, 독창적인 내용과 출처에 맞는 scene. 플랫폼의 현재 Shorts 요건을 따르며 별도 Shorts upload endpoint 가정 금지.
 
 ## 10. REST API 계약 (v1)
 
@@ -649,7 +766,21 @@ Google Flow에 대해 공식적으로 확인한 것은 웹 서비스의 생성/�
 | POST /api/v1/renders/{id}/private-uploads | private upload 등록 |
 | POST /api/v1/publications/{id}/publish-approvals | 별도 공개 승인 + 예약시각 |
 | GET /api/v1/channels/{id}/analytics | 영상별 일별 성과 |
-| GET /api/v1/budgets | 사용량/예약량/추정값/확인시각 |
+| GET /api/v1/budgets | account/pool/unit/period, reserved/actual/estimated/unknown/as-of |
+| GET /api/v1/provider-accounts | capability/rights/price/snapshot, 비밀 제외 |
+| POST /api/v1/provider-accounts/{id}/quota-observations | 관리자 실제 잔액/receipt 등록 |
+| PUT /api/v1/quota-pools/{id}/policy | limit/cash cap/rate If-Match + audit |
+| POST /api/v1/provider-requests/{id}/reconcile | receipt 검증 및 멱등 정산 |
+| POST /api/v1/revisions/{id}/generation-plans | pool별 비용 추정/manifest, 실제 호출 아님 |
+| POST /api/v1/generation-plans/{id}/approvals | manifest hash/한도/expiry 승인 |
+| POST /api/v1/revisions/{id}/voice-jobs | voice profile/rights/예산 gate 후 202 |
+| GET /api/v1/revisions/{id}/caption-tracks | display text/시간/검증 상태 |
+| POST /api/v1/revisions/{id}/caption-tracks | revision 생성, factual diff/시간 재검증 |
+| POST /api/v1/scenes/{id}/visual-qa-jobs | frame sample 및 QA |
+| POST /api/v1/scenes/{id}/revision-requests | 부분 수정/재생성 계획 |
+| POST /api/v1/revisions/{id}/mcp-imports | manifest/receipt/rights/asset hash |
+| GET /api/v1/revisions/{id}/timeline | recipe/track, scoped refs |
+| POST /api/v1/revisions/{id}/preview-jobs | 저해상도 preview, 최종 승인 아님 |
 
 에러 구조: `{code,message,traceId,details}`; 성공 200/201/202, 유효성 400/422, 권한 401/403, version/idempotency 충돌 409. 생성/렌더/업로드 요청에 Idempotency-Key 지원. 동일 키 + 다른 payload hash는 충돌. API 목록/파일 URL도 channel 권한을 검사하고 pagination. SSE는 이벤트 ID/revision과 최신 snapshot 재조회로 복구. progress는 실제 측정 가능 단계만, 무의미한 퍼센트 추측 금지.
 
@@ -695,20 +826,33 @@ content-foundry/
 │   │   ├── persistence/     # JPA/JdbcClient, Flyway migrations
 │   │   ├── kafka/           # envelope, listener, outbox/inbox
 │   │   ├── storage/         # S3/MinIO
-│   │   ├── provider/        # Flow manual/mock, Ollama, YouTube
+│   │   ├── provider/        # Flow manual, OpenAI, Chirp, ElevenLabs, local, YouTube
 │   │   └── media/           # FFmpeg/ProcessBuilder
 │   ├── apps/
 │   │   ├── api/             # Spring MVC/Security/SSE
 │   │   ├── orchestrator/    # DAG + relay + recovery
 │   │   ├── worker/          # role-specific Kafka listeners
-│   │   └── render-worker/   # separate FFmpeg image
+│   │   └── render-worker/   # isolated JVM + Node/Chromium/FFmpeg
 │   └── integration-tests/  # Kafka/PG/MinIO Testcontainers
 ├── web/                     # React + TS + Vite
-├── workers/speech/          # Python (optional), uv.lock
+├── workers/
+│   ├── render/             # Remotion React/TS + Node CLI, package lock
+│   │   ├── src/
+│   │   ├── public/fonts/    # pinned Korean fonts and licenses
+│   │   └── tests/
+│   ├── speech/             # optional Python Qwen/ASR/align, uv.lock
+│   └── mcp/                # scoped own MCP P5 optional
 ├── contracts/
 │   ├── storyboard.schema.json
 │   ├── render-recipe.schema.json
 │   ├── worker-result.schema.json
+│   ├── timeline.schema.json
+│   ├── narration-result.schema.json
+│   ├── captions.schema.json
+│   ├── visual-qa.schema.json
+│   ├── usage-receipt.schema.json
+│   ├── generation-plan.schema.json
+│   ├── mcp-import.schema.json
 │   └── kafka/event-envelope-v1.schema.json
 ├── templates/
 ├── fixtures/
@@ -735,6 +879,9 @@ content-foundry/
 - **Evidence trace**: script/scene/title/caption → claim version → evidence source version; 새로운 fact는 재검증. 승인 hash와 stale 상태, correction requests.
 - **Feedback**: 자기 채널 허용된 성과 지표 및 비용, 데이터 기준/수집 시각/누락(null), recommendation approve/reject; 조회수 보장 문구 금지.
 
+- **Media Studio**: visual-only asset, voice profile/rights, Korean display vs spoken text/dictionary, captions timing editor, scene timeline/preview, defective frames and partial revision, recipe/cache/approval hash.
+- **Provider & Credits**: per account/org + pool/unit/reset/as-of; actual provider reported vs app estimation, reserved/settled/external/unknown, cash forecast & price version separately. 50/80/95% alert, 100%/stale blocked, per-content cost/time, reconcile/manual receipt, policy change audit. Different credits never simply summed.
+- **MCP & imports**: official MCP guide/scopes (no secret display), manifest download, receipt/plan/provenance/rights import. App-external calls not presented as controlled.
 - **Overview**: 오늘 제작 흐름, READY/RUNNING/FAILED/REVIEW, provider 사용량·추정 여부, channel 선택. 정보가 없는 곳은 빈 상태 표시.
 - **Channels**: 채널 별 인증 상태, 권한 scope, 채널 ID/지역/기본 템플릿. 연결/회수 사용자 승인.
 - **Content Studio**: 제목, 출처/claim, draft/revision compare, scene order편집, asset 매핑, 미디어 미리보기, 스크립트 승인.
@@ -756,24 +903,25 @@ content-foundry/
 - 관측: API latency, Kafka consumer lag, outbox pending age, accepted-to-start latency, job attempts, job duration, lease expiration, external errors, render RTF(duration/processing seconds 중 어느 정의인지 명시), storage/free disk, actual/reserved budget, publish failures.
 - 최소 운영 알람: 디스크 80% 초과, provider quota/인증 문제, 동일 failure 반복, Kafka lag/outbox age 증가, ISR 감소, broker disk/호스트 메모리 pressure, 백업 실패. 기본은 UI/로그, 나중에 알림 채널 확장.
 - 미디어/분석 데이터 retention 정책은 platform ToS와 user rights 확인. 원본·최종본 및 provenance는 장기 보관 후보, 중간 출력/실패 임시파일은 명시 TTL. 삭제 전 DB 참조 확인.
+- 음성 복제·AI 음성 공개·provider terms 및 rights audit; noncommercial/Beta/mock asset publish 차단. Node/Chromium/FFmpeg dependency SBOM/patch, renderer 외부 코드 실행 금지.
 - 렌더링 취소 시 자식 프로세스 종료, 사용자 취소 이후 외부 제출 비용은 환불/취소 보장하지 않음.
 - 운영자가 변경 가능한 config: channel, provider quota, generation count, quality profile, template version, retention, max concurrent jobs; 변경 audit 저장.
 
 ## 15. 개발 로드맵 (순서 고정, 기간은 추정)
 
-1인 + AI 코딩 도구 보조 가설. 기간은 소요시간 보장 아님. 승인·외부 계정/서비스 대기 제외.
+1인 + AI 코딩 도구 보조 가설. 기존 repo 진행 현황 미확인; 실제 git/status/tests 확인 후 완료 단계 유지, gap만 구현. 승인 대기 제외. P0 렌더 스파이크로 기술 리스크 먼저 검증.
 
 | 단계 | 핵심 산출물 | Gate / 완료 조건 |
 |---|---|---|
-| P0 — Skeleton & preflight (1~3일) | Gradle/Boot, PG/Kafka/MinIO local Compose, locks, migrations, CI, API/event/claim contracts, mock providers, ADR; infra repo read-only 분석 | make dev/test, Kafka publish/consume, DB migration, smoke, 호환 matrix; 실제 infra 변경 없음 |
-| P1 — Durable workflow (4~7일) | transactional outbox/inbox/ACK after commit, DAG lease/retry/DLT/recovery, job status, SSE, auth, approval | Testcontainers duplicate/rebalance/relay & worker kill, stale writer/saturation, no external side effect |
-| P2 — Discovery & evidence vertical slice (4~8일) | seed/manual CSV, mock RSS/source fetch, score/dedup, immutable source versions, claim evidence/verifier, human approval, script/storyboard diff; research dashboard | 6 seed topics, approve 1 → research → verified pack → approved draft; fake/unsupported/conflicting/stale claim fails closed, injection/SSRF tests |
-| P3 — Shorts generation & final QA (3~6일) | manual Flow import, TTS/자막, scene fan-out/join, FFmpeg, preview, citation trace & final hash, private fake upload | 실제 30~60초 1080×1920 MP4, 2개 scene 병렬 및 partial retry, final approval replay/invalidations; 로컬 end-to-end |
-| P4 — YouTube & dev infra (3~7일) | 공식 API OAuth exact channel, private resume upload, publish approval, analytics, Jenkins/Vault/Kafka namespace/MinIO/PG, ARM64 dev | 사용자 승인 후 dev 배포 및 실제 private upload 1편, public 불가 기본, rollback/secret/restore 검증 |
-| P5 — Feedback & production hardening (1~2주 이상) | 허용 소스 수집/스케줄, analytics 추천, budget, metrics, CPU/GPU benchmark, prod DB, correction flow, runbooks | 10개 mock 연속·장애 복구, production DB 준비 확인; quality & policy gate, 운영자 승인 후 배포 |
-| P6 — 확장 (실측 수요) | 롱폼/다국어, 선택 브라우저/MCP adapter, Instagram, worker scale/독립 서비스 후보 | 권리/정책/API/비용 및 실측 성과 확인, 채널별 독창성 보장 |
+| P0 — Skeleton & media spike (1~3일) | Gradle/Boot/PG/Kafka/MinIO local, schemas/mock/ADR, Node/Remotion local Korean 5초 spike, infra read-only | make dev/test, Kafka publish/consume/migration, 5초 MP4/한글 육안 확인, 호환 matrix, 외부 크레딧 없음 |
+| P1 — Durable workflow & budget (4~8일) | outbox/inbox/fenced lease/ACK/retry/DLT, pool/price snapshot, atomic reserve/settle/reconcile/stale, SSE/auth/approval | concurrent reserve, duplicate/crash/unknown/external usage/rollover/security 테스트, no external side effect |
+| P2 — Discovery/evidence/director (4~8일) | seed/dedup/source/claim validation, human approval, storyboard/visual-only prompts, rights/voice/cost contracts | 6 seed 중 1 approved topic→evidence→script, false/stale/conflict claim blocked, valid director JSON |
+| P3 — Media & local E2E (5~10일) | Flow mock/manual import, TTS ports, Korean alignment/phonetics, visual QA, Remotion mandatory templates/preview + FFmpeg, partial revision/cache | 3 Korean fixtures, 실제 30~60초 MP4/음성 싱크, 2+ scene 병렬, 수정/ retry 중복 비용 없음, rights/QA gate, fake private upload |
+| P4 — Controlled providers & dev (4~10일) | 별도 승인 후 GPT grant/Chirp/ElevenLabs API 소형 A/B, Flow 수동/ElevenLabs MCP receipt, quota verify, YouTube OAuth private, Jenkins/Vault/dev | 사용량/권리 실제 확인, 1 voice 선택, 승인된 1 private upload, 기본 public 금지, rollback/restore/ARM64 호환 |
+| P5 — Feedback/hardening (1~2주 이상) | analytics/corrections/cost metrics, production DB, x86 benchmark, 선택 내부 MCP read-only/import | 10 mock 연속/장애 복구, reconciliation 및 security/restore, prod DB readiness, 승인 후 deploy |
+| P6 — 확장 (실측 수요) | 롱폼/다국어/릴스, 선택 Manim/D3/Qwen local GPU, 허용 Flow browser adapter, 필요시 서비스 추출 | 정책/권리/비용/독창성/성능 실측 기반 |
 
-첫 구현 목표는 P0+P1, P2+P3로 로컬 베타 완결. P4부터 외부 계정/infra 연동은 개별 승인 이후. 단일 채널 품질 검증 전 자동 대량 게시·100편/일 목표 강제 금지.
+먼저 P0+P1, P2+P3로 로컬 완결. P4 외부 계정 연결/크레딧/API/배포 각각 별도 승인. 첫 3편 실제 편집 평가로 voice/템플릿 결정. 품질·시청성과 기반, 무검수 대량 공개 금지.
 
 ### 실행 명령이 만족해야 하는 규약
 
@@ -784,7 +932,11 @@ make test-integration # Testcontainers Kafka/PG/MinIO 통합, fake providers
 make test-e2e       # 브라우저 E2E, 외부 로그인 없이
 make lint
 make seed-demo       # 권리 확인 fixture 및 mock content
-make render-demo     # 30초 MP4 로컬 생성 및 ffprobe 검증
+make render-spike    # 5초 Korean glyph/Remotion/FFprobe mock
+make render-demo     # 30초 Remotion MP4 + caption/voice sync + FFprobe
+make test-budget     # race/settlement/unknown/rollover
+make test-media      # font/timing/recipe/cache/rights
+make benchmark-media # 3종 fixture time/RSS measured, no provider credit
 make down
 ```
 
@@ -811,7 +963,14 @@ make down
 | Crash + lease | worker kill 후 복구, stale worker의 완료 write 거절, attempt 감사 기록 |
 | 외부 timeout | 결과 불명확하면 NEEDS_RECONCILIATION, 자동 유료 중복 제출 없음 |
 | Idempotency | 동일 키 동일 요청 기존 결과, 동일 키 다른 payload 409 |
-| Budget | 동시 reservation이 한도 초과하지 않음; 비용 추정/실제 분리 |
+| Budget | atomic multi-pool race, duplicate/event no repeat, unit mismatch, estimate vs actual, stale/unknown deny, provider as-of/watermark no double count |
+| Period/grant | daily/monthly/cycle reset, old UNKNOWN preserved, late settle original pool, grant vs cash, overrun audit & block |
+| MCP/manual | receipt dedup, missing rights/usage blocks, scopes/channel/auth/injection, no paid-generate/public tools; no unapproved external network in CI |
+| TTS | 3 same Korean fixtures, dictionary/English/numeric, voice/version & rights, free/Beta/mock cannot publish |
+| Alignment | approved text preserved, monotonic time/no overflow/overlap, ASR mismatch opens review |
+| Remotion | 5s Korean spike + 30–60s real MP4, font/local licenses, typography/safe area, no network/arbitrary code |
+| Scene revision | caption-only/one bad scene reuse unchanged media/narration, recipe/cache isolation, final approval invalidated |
+| Visual QA | sampled timestamp, no silent claim override or human bypass, OCR/ASR defects review |
 | Version/approval | 승인한 output hash와 다른 영상, 변경된 revision 발행 차단 |
 | Authorization | channel A의 사용자가 B 에셋/토큰/작업 접근 불가 |
 | Invalid input | 잘못된 파일/초과 용량/SSRF/경로 traversal/금지 명령 인자 처리 |
@@ -829,10 +988,10 @@ Performance benchmark: 30초 샘플 3회 이상, CPU/GPU/메모리/peak disk/enc
 별도 bootstrap prompt 파일 content-foundry-codex-claude-bootstrap-prompt.md를 repo에 놓고 동일한 프롬프트로 전달할 수 있다. 이 명세가 상세 정본. 새 작업 세션은 먼저 AGENTS.md / CLAUDE.md 또는 repo 지침과 git status를 읽고 사용자 변경을 보존. Private repository content-foundry 안에서 P0부터 실제 코드/테스트를 구현한다. 승인 없이 remote repo 생성/푸시, infra 변경, 유료 API, 실제 생성 크레딧 소비, 계정 연결/공개 업로드를 실행하지 않는다.
 
 - P0: Kotlin/JDK21/Boot/Gradle, Kafka/PG/MinIO local Compose, CI, migration, event/claim schemas, mock contracts, architecture ADR.
-- P1: Kafka workflow, inbox/outbox/lease/retry/DLT and durable acceptance/commit-after-DB, bounded execution, mandatory integration tests.
+- P1: Kafka workflow/inbox/outbox/lease/retry/DLT, durable acceptance/ACK-after-DB, bounded execution, atomic budget reservation/reconciliation, integration tests.
 - P2: Discovery + Research + Claim Verification + script gate; 6 seed topics, source version+locator, provenance/verification reports, safety fixture, evidence approvals, actionable dashboard.
-- P3: actual local FFmpeg output and manual Flow asset import; independent scene jobs/voice/subtitles + join; final hash and separate approval.
-- P4+: OAuth private default, approval before actual use; analytics recommendations, dev infra then prod DB readiness, feedback/corrections, quota and benchmark.
+- P3: Remotion + FFmpeg real output, Korean fonts/timing, manual Flow, TTS/ASR provider ports, visual QA, partial scene retry, final hash approval.
+- P4+: approved provider API/MCP tests & reconciliation, OAuth private default, analytics/recommendations, dev infra then prod DB readiness, cost and benchmark.
 - 외부 모델 역할/GPT/Claude/Gemini/Ollama는 adapter + manual schema import. 실제 구독 세션을 서버에서 호출할 수 있다고 가정하지 않는다.
 - 의존성 호환 버전 잠금, 계약/DB migration owner 하나, 작업 분리, PR/CI. 단계별 acceptance test 결과/실패·새 결정·남은 이슈/실행 명령 기록. 코드·테스트 없이 문서만 작성하고 완료 선언 금지.
 
@@ -845,7 +1004,9 @@ Performance benchmark: 30초 샘플 3회 이상, CPU/GPU/메모리/peak disk/enc
 | Discovery + Evidence | signal adapters, topic scoring, source versions, claim/verdict, script/evidence gate | application/discovery/research/verification, adapter packages |
 | Kafka/Workflow | outbox/inbox, state/lease/retry/DLT/budget, event schema | application/workflow, adapters/kafka, orchestrator |
 | Web | content editor, jobs, review UX | web/ |
-| Media | asset import, 렌더러, FFprobe | adapters/media/storage, render-worker |
+| Media & Render | import, Remotion/Chromium/FFmpeg, visual QA, timeline | adapters/media/storage, render-worker, workers/render |
+| Voice & Caption | TTS adapter, pronunciation, alignment, rights | provider speech, speech helper, caption usecases |
+| Provider/MCP/Budget | GPT/Chirp/ElevenLabs, quota snapshots and receipt | adapters/provider, application/budget, runbooks |
 | Infra | Compose profiles, Jenkins/Vault, multi-arch, monitoring manifest | deploy, Jenkinsfile, runbooks; 배포는 승인 이후 |
 | QA/Security | fixtures, failure tests, threat review, E2E | tests/scripts, PR review |
 
@@ -862,11 +1023,15 @@ P0에서는 1~2 세션으로 계약 확정, P1부터 계약 분리 후 병렬화
 - [ ] 로컬에 JDK 21/Gradle Wrapper, Node.js, Docker, FFmpeg/FFprobe 설치/버전 검증.
 - [ ] infra README와 Kafka 실제 버전/ISR/디스크/ACL/advertised listener 확인. env별 PG role, Jenkins agent, MinIO bucket, 포트 충돌 확인. 운영 DB 미준비 시 dev 베타까지만.
 - [ ] 첫 콘텐츠를 수동 Flow 생성/다운로드로 고품질 제작하여 fixture 또는 private asset로 import.
+- [ ] Remotion 라이선스/폰트/Chromium/Node lock, 한글 영상 및 나레이션 smoke 검증.
+- [ ] GPT Pro API grant 실제 활성화/개인 org/잔액/만료/모델 한도, 자동 충전 상태 확인. OpenAI legacy TTS 비채택.
+- [ ] GCP billing/Chirp quota와 앱 cap, ElevenLabs Free vs paid 생성 시점/권리, A/B 예산 승인.
+- [ ] MCP OAuth workspace/scopes와 import receipt, 회사 계정 사용 정책 확인.
 - [ ] 공급사 약관, quota, API 비용 여부, 공개/수익화 정책 최신 확인.
 - [ ] 공식 YouTube Data API/Analytics OAuth 연동 시 필요한 프로젝트/consent 승인 및 exact channel 확인.
 - [ ] 공개 업로드 전 비공개 업로드 및 사람 검수 완료; source, rights, disclosure metadata 완비.
 
-## 19. 참고 링크 (기존 정책 2026-12-17, Kotlin/Kafka/infra 2026-12-18; 변경 가능)
+## 19. 참고 링크 (기존 정책 2026-12-17, Kotlin/Kafka/infra 2026-12-18, media/API/MCP 2026-12-21 확인; 변경 가능)
 
 - 홈랩 정본: https://github.com/8llow8llowMe/infra/blob/main/README.md
 - Spring Boot Kotlin: https://docs.spring.io/spring-boot/reference/features/kotlin.html
@@ -877,6 +1042,26 @@ P0에서는 1~2 세션으로 계약 확정, P1부터 계약 분리 후 병렬화
 - PostgreSQL SELECT / SKIP LOCKED: https://www.postgresql.org/docs/current/sql-select.html
 - FFmpeg 필터: https://ffmpeg.org/ffmpeg-filters.html
 - Remotion 라이선스: https://www.remotion.dev/docs/license/pricing
+- Remotion render: https://www.remotion.dev/docs/renderer/render-media
+- Remotion fonts: https://www.remotion.dev/docs/fonts
+- Remotion captions: https://www.remotion.dev/elements/captions/
+- OpenAI Pro API grant: https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions
+- OpenAI API pricing: https://developers.openai.com/api/docs/pricing
+- OpenAI image: https://developers.openai.com/api/docs/guides/image-generation
+- OpenAI vision: https://developers.openai.com/api/docs/guides/images-vision
+- OpenAI TTS/Realtime migration: https://developers.openai.com/api/docs/guides/text-to-speech
+- Sora 종료: https://help.openai.com/en/articles/20001152-what-to-know-about-the-sora-discontinuation
+- ElevenLabs pricing: https://elevenlabs.io/pricing
+- ElevenLabs 권리: https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform
+- ElevenLabs MCP: https://elevenlabs.io/docs/eleven-api/resources/mcp-server
+- ElevenLabs MCP CLI: https://elevenlabs.io/blog/get-started-with-elevenlabs-mcp
+- ElevenLabs timestamps: https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps
+- Google Cloud TTS pricing: https://cloud.google.com/text-to-speech/pricing
+- Google Cloud Korean voices: https://docs.cloud.google.com/text-to-speech/docs/list-voices-and-types?hl=ko
+- Google Cloud TTS output: https://docs.cloud.google.com/text-to-speech/docs/basics
+- Qwen3-TTS: https://github.com/QwenLM/Qwen3-TTS
+- faster-whisper: https://github.com/SYSTRAN/faster-whisper
+- Manim (선택): https://github.com/ManimCommunity/manim
 - Google Flow 이미지 할당량: https://support.google.com/flow/answer/16729550?hl=ko
 - Google Flow 크레딧: https://support.google.com/flow/answer/16526234?hl=en
 - Flow Agent: https://support.google.com/flow/answer/17093911
@@ -901,7 +1086,8 @@ P0에서는 1~2 세션으로 계약 확정, P1부터 계약 분리 후 병렬화
 
 ---
 
-### 최종 설계 요약
+### 최종 설계 요약 (v4.0)
 
-**Kotlin + Spring Boot + Kafka event-driven workers + PostgreSQL workflow/outbox/inbox + MinIO + FFmpeg isolated render workers + React dashboard**, 에 Discovery/Research/Claim Verification/Approval/Analytics feedback을 결합한다. 필요 시 Python/Remotion/Playwright를 연결한다. 초기에는 API 비용 없이 실제 Google Flow 생성 결과를 가져오고, 한 편의 콘텐츠를 완성→검수→비공개 업로드하는 과정부터 완결한다.
-속도는 동시성, 병렬 I/O, 작업 단위 레벨 확장, 중복 생성 억제, 자원 격리, 장면 캐싱, 실측에서 확보한다. Kafka는 MVP부터 채택. MSA·Rust·Redis는 요구/병목 입증 시 선택. 기존 홈랩의 Kafka 물리 SPOF, prod DB 준비, 저메모리 storage와 ARM64/x86 차이를 관리한다. 별도 구성도 content-foundry-architecture-diagram.png. 위 배치·성능은 설계 가설이며 실제 코드 개발·서버 배포·성능 테스트를 수행한 것은 아니다.
+**Kotlin/Spring Boot + Kafka + PostgreSQL/Outbox/Inbox + MinIO + React UI + Remotion/Node/Chromium + FFmpeg**. Evidence-first 소재 발굴·출처·주장 검증·revision-bound approval 유지. GPT director/visual QA, visual-only Flow/Nano Banana/Veo, 별도 TTS/한글 타임라인/scene retry/cache, 공식 ElevenLabs MCP 운영자 경로와 공식 API production 분리, 공급사별 budget/rights/receipt/정산을 필수 통합한다. 선택 Python/faster-whisper/Qwen3-TTS, Manim은 확장. 실제 API/MCP 연결/비용/공개/서버 배포는 사용자 개별 승인 전 금지.
+
+속도는 병렬 장면/독립 worker/중복 생성 방지/Chromium·FFmpeg 실측. Kafka MVP 필수, MSA·Rust·Redis는 병목 증명 전 보류. 기존 홈랩 Kafka 물리 SPOF와 prod DB 준비, ARM64/x86 호환성·render resource cap. 구독/가격은 문서 기준이며 사용자 실제 잔액·음질·서버 용량 미확인. 구성도 content-foundry-architecture-diagram.png. 실제 구현/테스트/계정 연결/구매/배포는 수행하지 않은 설계 명세다.
