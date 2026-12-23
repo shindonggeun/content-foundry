@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content Foundry caption timeline v1",
+  "description": "형식만 검사한다. 자막 순서와 겹침, 영상 길이 초과, 1프레임 미만 자막, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "target", "tracks"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "target": {
+      "type": "object",
+      "required": ["width", "height", "fps", "durationMs"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 2, "multipleOf": 2 },
+        "height": { "type": "integer", "minimum": 2, "multipleOf": 2 },
+        "fps": { "type": "integer", "minimum": 1, "maximum": 120 },
+        "durationMs": { "type": "integer", "minimum": 1, "maximum": 60000 }
+      }
+    },
+    "tracks": {
+      "type": "object",
+      "required": ["captions"],
+      "additionalProperties": false,
+      "properties": {
+        "captions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["startMs", "endMs", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "startMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+              "endMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+              "text": {
+                "description": "1~2줄, 줄마다 1~22자. 빈 줄은 허용하지 않는다.",
+                "type": "string",
+                "pattern": "^(?=[^\\n]*\\S)[^\\n]{1,22}(\\n(?=[^\\n]*\\S)[^\\n]{1,22})?$"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

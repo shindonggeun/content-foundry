@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "target": { "width": 1080, "height": 1920, "fps": 30, "durationMs": 5000 },
+  "tracks": {
+    "captions": [
+      { "startMs": 200, "endMs": 2200, "text": "한글 자막 렌더링" },
+      { "startMs": 2200, "endMs": 4800, "text": "화면과 자막은\n별도 트랙입니다" }
+    ]
+  }
+}
