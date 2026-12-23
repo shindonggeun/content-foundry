@@ -11,6 +11,7 @@
 | `workflow.events.v1` | `aggregateId` | `orchestrator-v1` |
 | `job.discovery.v1` / `job.research.v1` / `job.verify.v1` | `jobId` | `discovery-v1` / `research-v1` / `verify-v1` |
 | `job.text.v1` / `job.asset.v1` / `job.speech.v1` / `job.render.v1` | `jobId` | `text-v1` / `asset-v1` / `speech-v1` / `render-v1` |
+| `job.caption.v1` / `job.visual-qa.v1` | `jobId` | `caption-v1` / `visual-qa-v1` |
 | `job.publish.v1` / `job.analytics.v1` | `channelId` | `publisher-v1` / `analytics-v1` |
 | `<원본 suffix>.dlt` | 원본 key | 승인된 복구 운영 경로 |
 
