@@ -54,6 +54,13 @@ foundry:
     bootstrap-admin:
       login-id: ${BOOTSTRAP_ADMIN_LOGIN_ID:}
       password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  # MinIO. region 을 뺀 넷이 모두 비어 있으면 파일 기능만 꺼지고, 일부만 있으면 기동하지 않는다
+  storage:
+    endpoint: ${STORAGE_ENDPOINT:}
+    region: ${STORAGE_REGION:us-east-1}
+    bucket: ${STORAGE_BUCKET:}
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

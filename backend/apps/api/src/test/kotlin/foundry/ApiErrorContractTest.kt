@@ -2,6 +2,7 @@ package foundry
 
 import foundry.application.auth.PasswordHasher
 import foundry.support.ApiServerTest
+import foundry.support.Contracts
 import foundry.support.FakeAuthStore
 import foundry.support.TestSession
 import foundry.support.assertError
@@ -19,6 +20,8 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
+import tools.jackson.core.json.JsonWriteFeature
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 /** 로그인한 사용자가 받는 오류도 모두 `Error` 스키마를 따른다. */
@@ -112,6 +115,49 @@ class ApiErrorContractTest @Autowired constructor(
     fun `path ids are lower case uuids`(id: String) {
         assertError(400, "VALIDATION_FAILED", request(port, "GET", "/api/v1/jobs/$id", *admin.headers), "jobId")
         assertError(400, "VALIDATION_FAILED", startDiscovery(port, admin, id), "channelId")
+        listOf("GET" to "", "GET" to "/content", "PUT" to "/content", "POST" to "/complete").forEach { (method, path) ->
+            val response = request(port, method, "/api/v1/assets/$id$path", *admin.headers, "Idempotency-Key", randomKey())
+            assertError(400, "VALIDATION_FAILED", response, "assetId")
+        }
+    }
+
+    /** 정상 본문에서 적은 필드만 바꾼다. 첫 줄은 빈 본문이다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/channelId,/kind,/mediaType,/sizeBytes,/sha256,/sourceNote'""",
+            """'{"channelId":"1-1-1-1-1","kind":"TEXT","mediaType":"","sha256":"ABC"}' | '/channelId,/kind,/mediaType,/sha256'""",
+            """'{"sizeBytes":0,"durationMs":0,"sourceNote":" "}' | '/sizeBytes,/durationMs,/sourceNote'""",
+            """'{"sizeBytes":"1","durationMs":true}' | '/sizeBytes,/durationMs'""",
+            """'{"sizeBytes":1.0,"durationMs":null}' | '/sizeBytes,/durationMs'""",
+            """'{"sizeBytes":99999999999999999999,"durationMs":2147483648}' | '/sizeBytes,/durationMs'""",
+            // PostgreSQL 이 저장하지 못하는 글자
+            """'{"sourceNote":"a\u0000b"}' | '/sourceNote'""",
+            """'{"sourceNote":"a\ud800b"}' | '/sourceNote'""",
+        ],
+    )
+    fun `malformed asset fields are named`(fields: String, paths: String) {
+        val valid = Contracts.json.readTree(
+            """{"channelId":"${UUID.randomUUID()}","kind":"IMAGE","mediaType":"image/png","sizeBytes":1,""" +
+                """"sha256":"${"a".repeat(64)}","sourceNote":"출처 \ud83c\udfac\n둘째 줄"}""",
+        ) as ObjectNode
+        val changed = if (fields == "{}") Contracts.json.createObjectNode() else valid.setAll(Contracts.json.readTree(fields) as ObjectNode)
+        // 짝 없는 surrogate 는 UTF-8 로 보낼 수 없어 이스케이프로 적는다
+        val body = Contracts.json.writer().with(JsonWriteFeature.ESCAPE_NON_ASCII).writeValueAsString(changed)
+        val headers = arrayOf(*admin.headers, "Idempotency-Key", randomKey())
+        val response = request(port, "POST", "/api/v1/assets/uploads", *headers, body = body)
+        assertError(400, "VALIDATION_FAILED", response, *paths.split(",").toTypedArray())
+    }
+
+    @Test
+    fun `upload needs a content length`() {
+        val upload = "PUT /api/v1/assets/${UUID.randomUUID()}/content HTTP/1.1"
+        val session = arrayOf("Cookie: ${admin.cookie}", "X-CSRF-Token: ${admin.csrfToken}")
+        listOf("Transfer-Encoding: chunked", "Content-Length: 0").forEach {
+            val response = sendHead(port, upload, *session, it)
+            assertTrue(response.startsWith("HTTP/1.1 400 ") && "\"Content-Length\"" in response, response)
+        }
     }
 
     @Test

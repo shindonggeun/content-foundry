@@ -4,7 +4,10 @@ import foundry.application.ActionNotAllowedException
 import foundry.application.IdempotencyConflictException
 import foundry.application.ResourceNotFoundException
 import foundry.application.UnprocessableRequestException
+import foundry.application.asset.AssetStateConflictException
+import foundry.application.asset.UploadInterruptedException
 import foundry.application.auth.LoginFailedException
+import foundry.application.storage.StorageUnavailableException
 import jakarta.servlet.RequestDispatcher
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -22,12 +25,16 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.servlet.NoHandlerFoundException
+import tools.jackson.core.exc.JacksonIOException
 import tools.jackson.databind.json.JsonMapper
 
 /** 오류 본문을 쓰는 유일한 곳. 필터, 컨트롤러, 오류 디스패치가 함께 쓴다. */
 @Component
 @Profile("api")
 class ApiErrorWriter(private val json: JsonMapper) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    /** 이미 보내기 시작한 응답에는 쓰지 않는다. 파일 내용 뒤에 JSON 이 붙는다. */
     fun write(
         request: HttpServletRequest,
         response: HttpServletResponse,
@@ -35,12 +42,19 @@ class ApiErrorWriter(private val json: JsonMapper) {
         details: List<ErrorDetail> = emptyList(),
         message: String = code.message,
     ) {
+        if (response.isCommitted) return
         response.status = code.status.value()
         if (code == ErrorCode.AUTHENTICATION_REQUIRED) response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Session")
         response.contentType = MediaType.APPLICATION_JSON_VALUE
-        json.writeValue(response.outputStream, ApiError(code, message, request.traceId, details))
+        try {
+            json.writeValue(response.outputStream, ApiError(code, message, request.traceId, details))
+        } catch (e: JacksonIOException) {
+            log.debug("오류 응답을 받을 클라이언트가 끊겼습니다", e)
+        }
     }
 }
+
+private const val RETRY_AFTER_SECONDS = "5"
 
 /** 예외를 오류 코드로 바꾼다. 모르는 예외는 로그에만 남기고 원인을 본문에 적지 않는다. */
 @RestControllerAdvice
@@ -48,8 +62,13 @@ class ApiErrorWriter(private val json: JsonMapper) {
 class ApiExceptionHandler(private val errors: ApiErrorWriter) {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    /**
+     * 보내던 응답이 실패하면 받은 예외를 그대로 던진다. 여기서 삼키면 정상 종료로 보여, 약속한 길이보다 짧은 응답이
+     * 열린 연결에 남는다. 던지면 Tomcat 이 연결을 끊어 잘린 것을 알린다.
+     */
     @ExceptionHandler
     fun handle(e: Exception, request: HttpServletRequest, response: HttpServletResponse) {
+        if (response.isCommitted) throw e
         when (e) {
             is InvalidRequestException ->
                 errors.write(request, response, ErrorCode.VALIDATION_FAILED, e.details)
@@ -73,6 +92,22 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                     request, response, ErrorCode.UNPROCESSABLE_REQUEST,
                     e.reasons.map { (name, reason) -> ErrorDetail("/$name", reason) },
                 )
+            is AssetStateConflictException ->
+                errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
+            is UploadInterruptedException ->
+                errors.write(
+                    request, response, ErrorCode.VALIDATION_FAILED,
+                    listOf(ErrorDetail(HttpHeaders.CONTENT_LENGTH, "본문이 이 길이만큼 오지 않았습니다")),
+                )
+            is RangeNotSatisfiableException -> {
+                response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes */${e.size}")
+                errors.write(request, response, ErrorCode.RANGE_NOT_SATISFIABLE)
+            }
+            is StorageUnavailableException -> {
+                log.warn("저장소를 쓸 수 없습니다: {}", e.message, e.cause)
+                response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
+                errors.write(request, response, ErrorCode.STORAGE_UNAVAILABLE)
+            }
             else -> if (e is ErrorResponse && e.statusCode.is4xxClientError) {
                 // 받지 않는 Content-Type, Accept 등 Spring 이 거절한 요청
                 errors.write(request, response, ErrorCode.VALIDATION_FAILED)

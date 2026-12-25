@@ -100,8 +100,8 @@ class ChannelAccessPostgresTest @Autowired constructor(
 
         access.require(owner.actor(), channel, ChannelAction.START_JOB)
         access.require(viewer.actor(), channel, ChannelAction.VIEW)
-        assertThrows(ActionNotAllowedException::class.java) {
-            access.require(viewer.actor(), channel, ChannelAction.START_JOB)
+        listOf(ChannelAction.START_JOB, ChannelAction.IMPORT_ASSET).forEach {
+            assertThrows(ActionNotAllowedException::class.java) { access.require(viewer.actor(), channel, it) }
         }
         val stranger = jdbc.addUser(passwords, admin = true)
         listOf(channel, UUID.randomUUID()).forEach {

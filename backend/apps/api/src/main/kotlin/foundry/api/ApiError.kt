@@ -27,5 +27,10 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     APPROVAL_STALE(HttpStatus.CONFLICT, "검수한 내용이 그 사이 바뀌었습니다"),
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "같은 Idempotency-Key 를 다른 요청에 썼습니다"),
     JOB_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 작업 상태에서는 할 수 없습니다"),
+    ASSET_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 파일 상태에서는 할 수 없습니다"),
+    RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 구간이 파일 크기를 벗어났습니다"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다"),
+
+    /** 저장소가 없거나 답하지 않거나 동시 전송 한도에 닿았다. */
+    STORAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "지금 파일을 처리할 수 없습니다. 잠시 뒤 다시 시도합니다"),
 }

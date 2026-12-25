@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId})이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 채널 멤버가 아니면 자원이 있든 없든 같은 404 본문을 받는다. 403 은 멤버지만 그 행동의 권한이 없을 때만 쓴다(ADR-020).
@@ -22,6 +22,7 @@ tags:
   - name: auth
   - name: channels
   - name: jobs
+  - name: assets
   - name: approvals
   - name: operations
 
@@ -257,6 +258,181 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/assets/uploads:
+    post:
+      operationId: createAssetUpload
+      tags: [assets]
+      summary: 외부에서 만든 파일의 가져오기 접수
+      description: |
+        uploadUrl 로 파일을 올린 뒤 complete 를 부른다. 24시간 안에 끝내지 않으면 EXPIRED 가 되고 새로 접수해야 한다.
+        출처는 MANUAL_IMPORT, 권리 상태는 REVIEW_REQUIRED 로 시작한다. 저장소가 설정되지 않은 서버는 503 이다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetUploadCreate' }
+      responses:
+        '201':
+          description: 올릴 자리를 만듦
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 종류에 맞지 않거나 받지 않는 형식(SVG 포함), 크기 한도 초과, 영상·음성에 길이가 없거나 다른 종류에 길이가 있음
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+
+  /api/v1/assets/{assetId}:
+    get:
+      operationId: getAsset
+      tags: [assets]
+      summary: 파일의 상태와 출처
+      description: 올리기나 확정의 응답을 받지 못했으면 이 경로로 status 와 uploaded 를 확인한다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '200':
+          description: 현재 상태
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/assets/{assetId}/content:
+    put:
+      operationId: uploadAssetContent
+      tags: [assets]
+      summary: 파일 바이트 올리기
+      description: |
+        형식, 크기, SHA-256 이 접수한 값과 다르면 저장하지 않는다. 확정하기 전에는 다시 올릴 수 있다.
+        Content-Type 은 보지 않고 Idempotency-Key 도 쓰지 않는다. 서버가 본문을 다 받기 전에 거절하면 응답 대신
+        연결 끊김을 볼 수 있으므로 그때는 상태를 다시 조회한다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+        - name: Content-Length
+          in: header
+          required: true
+          description: 접수한 sizeBytes 와 같아야 한다. 브라우저는 스스로 붙인다
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '204': { description: 확인을 통과해 저장함 }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+          description: Content-Length 가 없거나 본문이 그만큼 오지 않음. VALIDATION_FAILED
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 이미 확정했거나 기한이 지남. ASSET_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 내용이 접수한 형식, 크기, SHA-256 과 다름. details 의 path 는 /mediaType, /sizeBytes, /sha256 이다
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+    get:
+      operationId: getAssetContent
+      tags: [assets]
+      summary: 미리보기와 내려받기
+      description: |
+        확정한 파일만 보낸다. 확정 전이면 404 다. Range 는 한 구간만 받고, 여러 구간이나 틀린 형식은 무시하고 전체를 보낸다.
+        이미지, 영상, 음성은 inline, 나머지는 attachment 다. HEAD 는 같은 헤더만 보낸다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+        - name: download
+          in: query
+          description: 있으면 값과 상관없이 attachment 로 보낸다
+          allowEmptyValue: true
+          schema: { type: string }
+        - name: Range
+          in: header
+          schema: { type: string, examples: ['bytes=0-1048575'] }
+        - name: If-Range
+          in: header
+          description: ETag 와 다르면 Range 를 무시한다
+          schema: { type: string }
+      responses:
+        '200':
+          description: 파일 전체
+          headers:
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            ETag: { $ref: '#/components/headers/ContentETag' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            Content-Disposition: { $ref: '#/components/headers/ContentDisposition' }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '206':
+          description: 요청한 구간
+          headers:
+            Content-Range: { description: bytes 처음-끝/전체 크기, schema: { type: string } }
+            Accept-Ranges: { $ref: '#/components/headers/AcceptRanges' }
+            ETag: { $ref: '#/components/headers/ContentETag' }
+            Cache-Control: { $ref: '#/components/headers/NoStore' }
+            Content-Disposition: { $ref: '#/components/headers/ContentDisposition' }
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '416': { $ref: '#/components/responses/RangeNotSatisfiable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+
+  /api/v1/assets/{assetId}/complete:
+    post:
+      operationId: completeAssetUpload
+      tags: [assets]
+      summary: 올린 파일의 확정
+      description: |
+        요청 본문은 없고, 보내도 읽지 않는다. 올린 파일을 다시 확인하며 최종 위치로 옮긴 뒤 READY 로 바꾸고 응답한다.
+        확정한 파일은 덮어쓰지 않는다. 이미 확정했으면 같은 결과를 돌려준다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 확정됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 올리지 않았거나, 기한이 지났거나, 최종 위치에 다른 내용이 있음. ASSET_STATE_CONFLICT. 같은 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+
   /api/v1/topic-candidates/{candidateId}/decisions:
     post:
       operationId: decideTopicCandidate
@@ -388,6 +564,18 @@ components:
     Location:
       description: 만들어진 자원이나 작업의 조회 경로
       schema: { type: string }
+    AcceptRanges:
+      description: 항상 bytes
+      schema: { type: string }
+    ContentETag:
+      description: 큰따옴표로 묶은 SHA-256
+      schema: { type: string }
+    NoStore:
+      description: 항상 private, no-store
+      schema: { type: string }
+    ContentDisposition:
+      description: inline 이나 attachment. 파일 이름은 assetId 와 확장자다
+      schema: { type: string }
 
   parameters:
     IdempotencyKey:
@@ -441,6 +629,12 @@ components:
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
 
+    AssetId:
+      name: assetId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+
   requestBodies:
     Approval:
       required: true
@@ -486,7 +680,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
-      description: 버전, 승인 해시, 요청 키, 작업 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT
+      description: 버전, 승인 해시, 요청 키, 작업이나 파일 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT, ASSET_STATE_CONFLICT
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -495,8 +689,26 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    RangeNotSatisfiable:
+      description: 파일에 없는 구간. RANGE_NOT_SATISFIABLE
+      headers:
+        Content-Range:
+          description: bytes */전체 크기
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InternalError:
       description: 서버 오류. 원인은 본문에 적지 않는다. INTERNAL_ERROR
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    StorageUnavailable:
+      description: 저장소가 설정되지 않았거나, 답하지 않거나, 동시 전송 한도에 닿음. STORAGE_UNAVAILABLE
+      headers:
+        Retry-After:
+          description: 다시 시도할 때까지의 초
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -520,7 +732,10 @@ components:
             - APPROVAL_STALE
             - IDEMPOTENCY_CONFLICT
             - JOB_STATE_CONFLICT
+            - ASSET_STATE_CONFLICT
+            - RANGE_NOT_SATISFIABLE
             - INTERNAL_ERROR
+            - STORAGE_UNAVAILABLE
           x-http-status:
             AUTHENTICATION_REQUIRED: 401
             CSRF_TOKEN_INVALID: 403
@@ -532,7 +747,10 @@ components:
             APPROVAL_STALE: 409
             IDEMPOTENCY_CONFLICT: 409
             JOB_STATE_CONFLICT: 409
+            ASSET_STATE_CONFLICT: 409
+            RANGE_NOT_SATISFIABLE: 416
             INTERNAL_ERROR: 500
+            STORAGE_UNAVAILABLE: 503
         message: { type: string, minLength: 1 }
         traceId:
           description: 서버가 만든 UUID. 요청이 보낸 값은 쓰지 않는다
@@ -668,6 +886,69 @@ components:
             - $ref: '#/components/schemas/UtcInstant'
             - type: 'null'
         outcome: { description: 실행 중이면 null, type: [string, 'null'] }
+
+    AssetKind:
+      type: string
+      enum: [IMAGE, VIDEO, AUDIO, CAPTION]
+    AssetUploadCreate:
+      type: object
+      additionalProperties: false
+      required: [channelId, kind, mediaType, sizeBytes, sha256, sourceNote]
+      properties:
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        mediaType:
+          description: IMAGE 는 image/png, image/jpeg, image/webp, VIDEO 는 video/mp4, AUDIO 는 audio/wav, audio/mpeg, audio/mp4, CAPTION 은 application/json, application/x-subrip, text/vtt. 그 밖은 422
+          type: string
+          minLength: 1
+          maxLength: 100
+        sizeBytes: { description: 'VIDEO 512MiB, AUDIO 64MiB, IMAGE 20MiB, CAPTION 1MiB 까지. 넘으면 422', type: integer, minimum: 1 }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        durationMs: { description: 'VIDEO 와 AUDIO 는 필수, 나머지는 적지 않는다', type: integer, minimum: 1, maximum: 2147483647 }
+        sourceNote: { description: 어디서 어떻게 만들었는지. 공백만 적을 수 없고 NUL 문자는 받지 않는다, type: string, minLength: 1, maxLength: 500, pattern: '\S' }
+    Asset:
+      type: object
+      required:
+        - assetId
+        - channelId
+        - kind
+        - mediaType
+        - sizeBytes
+        - sha256
+        - durationMs
+        - sourceMode
+        - rightsStatus
+        - sourceNote
+        - status
+        - uploaded
+        - createdAt
+        - expiresAt
+        - readyAt
+        - uploadUrl
+        - contentUrl
+      properties:
+        assetId: { $ref: '#/components/schemas/Uuid' }
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        mediaType: { type: string }
+        sizeBytes: { type: integer, minimum: 1 }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        durationMs: { description: 올린 쪽이 적은 값. 이미지와 자막은 null, type: [integer, 'null'], minimum: 1 }
+        sourceMode: { type: string, enum: [MOCK, MANUAL_IMPORT, LOCAL, OFFICIAL_API] }
+        rightsStatus: { type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
+        sourceNote: { type: [string, 'null'] }
+        status: { description: 'PENDING 은 확정 전, EXPIRED 는 확정하지 않은 채 기한이 지난 것', type: string, enum: [PENDING, READY, EXPIRED] }
+        uploaded: { description: 확인을 통과한 본문을 올린 적이 있음. PENDING 이고 true 면 complete 를 부를 수 있다, type: boolean }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        expiresAt:
+          description: 올리기와 확정의 기한. READY 에는 뜻이 없다
+          $ref: '#/components/schemas/UtcInstant'
+        readyAt:
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        uploadUrl: { description: PENDING 일 때 파일을 올릴 경로. 아니면 null, type: [string, 'null'] }
+        contentUrl: { description: READY 일 때 내용을 받을 경로. 아니면 null, type: [string, 'null'] }
 
     ApprovalRequest:
       type: object

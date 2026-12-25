@@ -5,9 +5,12 @@ enum class ChannelRole { VIEWER, EDITOR, REVIEWER, OWNER }
 
 /** 채널 안에서 하는 행동과 필요한 최소 역할. 표는 `docs/contracts.md` 에 있다. */
 enum class ChannelAction(val minimumRole: ChannelRole) {
-    /** 작업과 상태 조회 */
+    /** 작업과 상태, 파일 조회 */
     VIEW(ChannelRole.VIEWER),
 
     /** 작업 접수 */
     START_JOB(ChannelRole.EDITOR),
+
+    /** 파일 접수, 올리기, 확정 */
+    IMPORT_ASSET(ChannelRole.EDITOR),
 }
