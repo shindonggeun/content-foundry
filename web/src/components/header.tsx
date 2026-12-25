@@ -1,0 +1,37 @@
+'use client';
+
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { logout } from '@/api/client';
+import { useSession } from '@/session/auth-gate';
+import { reloadSession, replaceSession } from '@/session/session';
+import { ErrorNotice } from './error-notice';
+import { button } from './styles';
+
+export function Header() {
+  const client = useQueryClient();
+  const { user, csrfToken } = useSession();
+  const signOut = useMutation({
+    mutationFn: () => logout(csrfToken),
+    onSuccess: () => replaceSession(client, null),
+    // 서버에서는 로그아웃됐을 수 있다. 세션을 다시 읽어 끝났으면 로그인 화면으로, 아니면 오류를 보여 준다
+    onError: (error) => (error.outcomeUnknown ? reloadSession(client) : undefined),
+  });
+
+  return (
+    <header className="border-b border-line bg-panel">
+      <div className="mx-auto flex max-w-2xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
+        <div className="min-w-0 flex-1">
+          <Link href="/channels" className="inline-flex min-h-11 items-center font-semibold">
+            Content Foundry
+          </Link>
+          <p className="text-sm break-all text-muted">{user.loginId}</p>
+        </div>
+        <button type="button" className={button} disabled={signOut.isPending} onClick={() => signOut.mutate()}>
+          로그아웃
+        </button>
+        {signOut.error && <ErrorNotice error={signOut.error}>로그아웃하지 못했습니다. 다시 눌러 주세요.</ErrorNotice>}
+      </div>
+    </header>
+  );
+}

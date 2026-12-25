@@ -1,0 +1,5 @@
+.next/
+next-env.d.ts
+src/api/schema.gen.ts
+test-results/
+playwright-report/
