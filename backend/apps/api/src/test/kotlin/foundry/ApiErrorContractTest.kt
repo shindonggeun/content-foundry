@@ -9,14 +9,17 @@ import foundry.support.createChannel
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.sendHead
+import foundry.support.startDiscovery
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
+import java.util.UUID
 
 /** 로그인한 사용자가 받는 오류도 모두 `Error` 스키마를 따른다. */
 @ApiServerTest
@@ -101,6 +104,20 @@ class ApiErrorContractTest @Autowired constructor(
             val response = request(port, "POST", "/api/v1/channels", *headers, body = valid)
             assertError(400, "VALIDATION_FAILED", response, "Idempotency-Key")
         }
+    }
+
+    /** H2 에는 테이블이 없어서, 조회까지 가면 500 이다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["not-a-uuid", "1-1-1-1-1", "00000000-0000-4000-8000-00000000000A", "%20"])
+    fun `path ids are lower case uuids`(id: String) {
+        assertError(400, "VALIDATION_FAILED", request(port, "GET", "/api/v1/jobs/$id", *admin.headers), "jobId")
+        assertError(400, "VALIDATION_FAILED", startDiscovery(port, admin, id), "channelId")
+    }
+
+    @Test
+    fun `discovery needs an idempotency key`() {
+        val path = "/api/v1/channels/${UUID.randomUUID()}/discovery-runs"
+        assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers), "Idempotency-Key")
     }
 
     @ParameterizedTest

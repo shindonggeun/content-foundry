@@ -12,6 +12,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Connection
 import java.sql.DriverManager
+import java.util.UUID
 
 /**
  * 실제 PostgreSQL 에 migration 을 적용하고 API 서버를 띄운다.
@@ -55,6 +56,35 @@ fun JdbcClient.addUser(passwords: PasswordHasher, admin: Boolean = false, enable
     sql("INSERT INTO users (id, login_id, password_hash, is_admin, enabled) VALUES (?, ?, ?, ?, ?)")
         .params(user.id, user.loginId, passwords.hash(user.password), admin, enabled).update()
     return user
+}
+
+fun JdbcClient.addMember(channel: UUID, user: TestUser, role: String) {
+    sql("INSERT INTO channel_members (channel_id, user_id, role) VALUES (?, ?, ?)").params(channel, user.id, role).update()
+}
+
+/**
+ * [block] 동안 [table] 에 쓴 행이 [condition] 에 맞으면 그 문장을 실패시킨다. [event] 는 INSERT 나 UPDATE 다.
+ * 다른 테스트와 DB 를 나눠 쓰므로 [condition] 은 이 테스트의 행만 가리켜야 한다.
+ */
+fun <T> JdbcClient.whileFailing(event: String, table: String, condition: String, block: () -> T): T {
+    val name = "fail_${UUID.randomUUID().toString().replace("-", "")}"
+    sql(
+        """
+        CREATE FUNCTION $name() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF $condition THEN RAISE EXCEPTION 'failure for test'; END IF;
+            RETURN NULL;
+        END;
+        $$
+        """,
+    ).update()
+    try {
+        sql("CREATE TRIGGER $name AFTER $event ON $table FOR EACH ROW EXECUTE FUNCTION $name()").update()
+        return block()
+    } finally {
+        // 함수를 지우면 트리거도 함께 지워진다
+        sql("DROP FUNCTION $name() CASCADE").update()
+    }
 }
 
 fun JdbcClient.count(sql: String, vararg params: Any): Int =

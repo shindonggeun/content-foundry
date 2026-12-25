@@ -6,7 +6,11 @@ import foundry.application.auth.Actor
 import org.springframework.stereotype.Service
 import java.util.UUID
 
-/** 채널 범위의 요청은 모두 여기서 권한을 확인한다. */
+/**
+ * 채널 ID 를 받는 요청의 권한을 확인한다.
+ *
+ * 작업 ID 로 조회하는 요청은 채널을 모르므로 `JobStore.findByMember` 가 멤버십을 조인해 같은 404 를 만든다.
+ */
 @Service
 class ChannelAccess(private val channels: ChannelStore) {
     /**

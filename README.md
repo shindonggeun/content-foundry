@@ -1,6 +1,6 @@
 # Content Foundry
 
-검증한 출처와 주장에 기반해 콘텐츠를 제작하고, 사람의 검수를 거쳐 발행하는 파이프라인입니다. P0(로컬 기반과 계약)를 마치고 P1을 구현하고 있습니다. 지금 API는 상태 확인, 로그인, 채널 등록과 목록까지 동작하고, 작업 처리는 이어서 추가합니다.
+검증한 출처와 주장에 기반해 콘텐츠를 제작하고, 사람의 검수를 거쳐 발행하는 파이프라인입니다. P0(로컬 기반과 계약)를 마치고 P1을 구현하고 있습니다. 지금 API는 상태 확인, 로그인, 채널 등록과 목록, 주제 발굴 접수와 작업 조회까지 동작합니다. 접수한 작업은 DB에 `READY`로 남고, 실제 실행은 이어서 추가합니다.
 
 ## 준비물
 
@@ -40,8 +40,11 @@ $body = @{ loginId = "<로그인 ID>"; password = (Read-Host "비밀번호") } |
 $login = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType "application/json" -Body $body -SessionVariable web
 $headers = @{ "X-CSRF-Token" = $login.csrfToken; "Idempotency-Key" = [guid]::NewGuid().ToString() }
 $channel = '{"slug":"it-science","locale":"ko-KR","zoneId":"Asia/Seoul"}'
-Invoke-RestMethod "$api/channels" -Method Post -ContentType "application/json" -Headers $headers -Body $channel -WebSession $web
+$created = Invoke-RestMethod "$api/channels" -Method Post -ContentType "application/json" -Headers $headers -Body $channel -WebSession $web
 Invoke-RestMethod "$api/channels" -WebSession $web
+$headers["Idempotency-Key"] = [guid]::NewGuid().ToString()
+$job = Invoke-RestMethod "$api/channels/$($created.channelId)/discovery-runs" -Method Post -Headers $headers -WebSession $web
+Invoke-RestMethod "$api/jobs/$($job.jobId)" -WebSession $web
 ```
 
 `Secure` 쿠키는 HTTPS 전용이라 로컬 HTTP에서만 끕니다. `dev`나 `test` 프로필이 아니거나 `prod`가 함께 있으면 `AUTH_COOKIE_SECURE=false`로 기동하지 않습니다.

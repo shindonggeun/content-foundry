@@ -37,6 +37,8 @@ class SecurityTest @Autowired constructor(
     @CsvSource(
         "GET, /api/v1/channels",
         "POST, /api/v1/channels",
+        "POST, /api/v1/channels/00000000-0000-4000-8000-000000000001/discovery-runs",
+        "GET, /api/v1/jobs/00000000-0000-4000-8000-000000000001",
         "PATCH, /api/v1/contents/00000000-0000-4000-8000-000000000001",
         "DELETE, /api/v1/channels/00000000-0000-4000-8000-000000000001",
         "POST, /api/v1/auth/logout",
@@ -69,7 +71,12 @@ class SecurityTest @Autowired constructor(
     fun `changes need the csrf token of the same session`() {
         val (session, other) = List(2) { store.addUser(passwords).openSession(port) }
         val tokens = listOf(null, "", "wrong", other.csrfToken, session.csrfToken.uppercase())
-        listOf("POST /api/v1/auth/logout", "POST /api/v1/channels", "DELETE /no-such-path").forEach { target ->
+        listOf(
+            "POST /api/v1/auth/logout",
+            "POST /api/v1/channels",
+            "POST /api/v1/channels/00000000-0000-4000-8000-000000000001/discovery-runs",
+            "DELETE /no-such-path",
+        ).forEach { target ->
             val (method, path) = target.split(" ")
             tokens.forEach { token ->
                 val csrf = token?.let { arrayOf("X-CSRF-Token", it) }.orEmpty()

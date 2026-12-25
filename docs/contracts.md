@@ -15,7 +15,8 @@
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
-- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다.
+- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
+- 발굴 실행은 범위와 커서가 생기기 전(P2)에는 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
 - `RETRY_WAIT` due 시각, `RUNNING` lease, 미전송 outbox를 인덱싱한다. Inbox와 이벤트 tombstone은 허용 재생 기간과 복구 여유를 기준으로 보존한다.
@@ -97,6 +98,12 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `topicId`, `contentId`, `revisionId` | 초기 채널 단위 작업에서는 null 허용, 미디어·발행은 revision 필수 |
 | `jobId`, `dispatchGeneration`, `causationId` | 작업 이벤트에서 식별과 stale 거절. 최초 사건의 causation 표현은 스키마로 고정 |
 | `payload` | 이벤트 유형별 JSON Schema. 파일은 object reference와 무결성 값으로 참조 |
+
+작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다.
+
+| 이벤트 | 토픽 | key | 대상 | `payload` |
+| --- | --- | --- | --- | --- |
+| `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
 
 기존 consumer가 읽을 수 있는 선택 필드 추가로 v1을 확장한다. 기존 필드의 의미, 키, 필수 여부 또는 데이터 형태가 바뀌는 경우 별도 버전 및 생산자·소비자 전환 계획을 작성한다. 대표 v1 fixture는 `contracts/fixtures/`에 두고 계약 테스트가 읽는다.
 

@@ -9,10 +9,12 @@ import foundry.support.TestSession
 import foundry.support.TestUser
 import foundry.support.addUser
 import foundry.support.assertError
+import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.createChannel
 import foundry.support.randomKey
 import foundry.support.randomSlug
+import foundry.support.whileFailing
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -25,14 +27,10 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.AbstractPlatformTransactionManager
-import java.net.http.HttpResponse
 import java.sql.Connection
 import java.time.Duration
 import java.util.UUID
-import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CyclicBarrier
-import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** P1-12: 같은 키의 요청은 몇 번, 언제 와도 한 번만 커밋된다. */
@@ -156,28 +154,10 @@ class IdempotencyPostgresTest @Autowired constructor(
     /** 채널과 멤버를 쓴 뒤 감사 기록만 실패시킨다. 트리거는 이 테스트의 관리자에게만 걸린다. */
     @Test
     fun `failure after the channel insert rolls everything back`() {
-        val name = "fail_audit_${UUID.randomUUID().toString().replace("-", "")}"
-        jdbc.sql(
-            """
-            CREATE FUNCTION $name() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                IF NEW.actor_id = '${admin.id}'
-                    AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id = NEW.channel_id) THEN
-                    RAISE EXCEPTION 'audit failure for test';
-                END IF;
-                RETURN NEW;
-            END;
-            $$
-            """,
-        ).update()
-        try {
-            jdbc.sql("CREATE TRIGGER $name BEFORE INSERT ON audit_log FOR EACH ROW EXECUTE FUNCTION $name()").update()
-            assertError(500, "INTERNAL_ERROR", create())
-            assertNothingCommitted()
-        } finally {
-            // 함수를 지우면 트리거도 함께 지워진다
-            jdbc.sql("DROP FUNCTION $name() CASCADE").update()
-        }
+        val afterMember = "NEW.actor_id = '${admin.id}' " +
+            "AND EXISTS (SELECT 1 FROM channel_members WHERE channel_id = NEW.channel_id)"
+        jdbc.whileFailing("INSERT", "audit_log", afterMember) { assertError(500, "INTERNAL_ERROR", create()) }
+        assertNothingCommitted()
         assertEquals(201, create().statusCode())
         assertCommitted(channels = 1)
     }
@@ -208,13 +188,6 @@ class IdempotencyPostgresTest @Autowired constructor(
         assertEquals(channels, jdbc.count("channel_members WHERE user_id = ? AND role = 'OWNER'", admin.id))
         assertEquals(channels, jdbc.count("audit_log WHERE actor_id = ? AND action = 'CHANNEL_CREATED'", admin.id))
         assertEquals(requests, jdbc.count("idempotent_requests WHERE actor_id = ?", admin.id))
-    }
-
-    private fun concurrently(count: Int, send: (Int) -> HttpResponse<String>): List<HttpResponse<String>> {
-        val barrier = CyclicBarrier(count)
-        return Executors.newFixedThreadPool(count).use { pool ->
-            pool.invokeAll(List(count) { index -> Callable { barrier.await(); send(index) } }).map { it.get() }
-        }
     }
 
     private fun Connection.insertRequest(body: String) {

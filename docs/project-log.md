@@ -95,6 +95,15 @@
 | 검토 | DB, 보안, 워크플로, 계층, 전체 diff 검토에서 CRITICAL과 HIGH 0건. MEDIUM 지적은 V2를 머지하기 전에 반영 |
 | 남은 위험 | 로그인 시도 제한과 Host 검증이 없음([ADR-022](decisions.md)). 같은 키의 요청이 몰리면 연결 풀 4개가 최대 10초 묶일 수 있음 |
 
+## 2026-12-25 · 발굴 작업 접수와 조회 (#18 둘째 PR)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | `POST /api/v1/channels/{channelId}/discovery-runs`, `GET /api/v1/jobs/{jobId}`. 실제 발행은 #19 |
+| 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 353건 중 304건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2). 건너뛴 테스트의 `backend-ci` 결과는 PR에 기록 |
+| P1-12, P1-15(작업 부분), P1-23 | 멱등, 작업, outbox, 감사 INSERT와 응답 저장을 하나씩 실패시키면 네 기록이 모두 남지 않고, 같은 키로 다시 보내면 성공하는지 확인하는 테스트를 추가 |
+| 남은 위험 | #19 전까지 접수한 작업은 `READY`에 머문다. 채널마다 동시에 진행하는 발굴 수를 제한하지 않는다 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
