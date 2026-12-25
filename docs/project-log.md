@@ -100,8 +100,11 @@
 | 확인 항목 | 결과 |
 | --- | --- |
 | 범위 | `POST /api/v1/channels/{channelId}/discovery-runs`, `GET /api/v1/jobs/{jobId}`. 실제 발행은 #19 |
-| 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 353건 중 304건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2). 건너뛴 테스트의 `backend-ci` 결과는 PR에 기록 |
-| P1-12, P1-15(작업 부분), P1-23 | 멱등, 작업, outbox, 감사 INSERT와 응답 저장을 하나씩 실패시키면 네 기록이 모두 남지 않고, 같은 키로 다시 보내면 성공하는지 확인하는 테스트를 추가 |
+| 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 353건 중 304건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2) |
+| CI 실행 | [backend-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51751938391)에서 365건 통과, 건너뜀 0건 |
+| P1-12(작업 접수) | 같은 키로 동시에 8건을 보내면 커밋된 작업은 1건이고 8건 모두 같은 응답을 받음. 키가 서로 다르면 8건 |
+| P1-15(작업 부분) | 멤버가 아닌 채널의 작업과 없는 작업이 `traceId`만 다른 같은 404. 승인과 SSE 부분은 #22 |
+| P1-23 | 멱등, 작업, outbox, 감사 INSERT와 응답 저장을 하나씩 실패시키면 네 기록이 모두 남지 않고, 같은 키로 다시 보내면 성공 |
 | 남은 위험 | #19 전까지 접수한 작업은 `READY`에 머문다. 채널마다 동시에 진행하는 발굴 수를 제한하지 않는다 |
 
 ## 2026-12-25 · ChatGPT 구독 연결 시험 준비 (#33)
@@ -139,6 +142,23 @@
 | SSE 조건 | 1초마다 이벤트를 보내는 임시 서버를 `next start` 뒤에 두고 4초 동안 읽음. gzip을 켜면 0줄, 끄면 이벤트 3건이 바로 도착. 30초 넘게 조용한 응답은 30초에 500으로 끊김 |
 | 검토 | 화면, 보안, 전체 diff 검토에서 CRITICAL과 HIGH 0건. LOW 지적은 반영하거나 ADR-030의 남는 위험에 기록 |
 | 미실행 | PostgreSQL·Kafka 컨테이너 테스트는 PR의 `backend-ci`에서 실행. 실제 폰에서 홈 화면 설치는 #41에서 확인. 403 `CHANNEL_ACCESS_DENIED`와 404는 화면 테스트의 가짜 응답으로만 확인 |
+
+## 2026-12-25 · outbox 발행과 작업 수락 (#19)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | `orchestrator`의 relay, `worker`의 명령 수락과 offset 확정([ADR-032](decisions.md)). 실행기, heartbeat, 완료는 #20, 재시도·lease 회수·DLT·취소는 #21 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. `./gradlew test bootJar --rerun-tasks`에서 435건 통과, 건너뜀 0건. PostgreSQL 17.9, Kafka 4.3.1(클라이언트 4.1.2), spring-kafka 4.0.10 |
+| P1-02 | 발행 직전에 멈춘 relay의 행을 claim 만료 뒤 다른 relay가 원래 `eventId`로 발행. 토픽에 1건, 저장된 봉투와 같은 본문 |
+| P1-03 | ACK 뒤 `SENT` 전에 멈추면 같은 `eventId`가 토픽에 2건. inbox 1건, 시도 1건, 실행 전달 1건이고 확정 offset은 2 |
+| P1-04 | 시도 INSERT를 실패시키는 동안 작업 행이 그대로이고 inbox와 시도가 없으며 확정 offset은 0. 같은 파티션의 뒤 명령은 처리되지 않고 다른 파티션은 처리됨. 실패를 없애면 순서대로 수락 |
+| P1-05 | 커밋 뒤 ACK 전에 멈추면 확정 offset은 0. 다시 온 명령은 중복으로 처리돼 lease와 시도 횟수가 그대로이고 offset만 확정 |
+| P1-10(앞부분) | 깨진 봉투에서 소비를 멈추고 offset을 유지. 다시 시작해도 같은 레코드에서 멈추고 본문은 로그에 없음. DLT는 #21 |
+| offset 대조 | 수락 테스트마다 확정 offset 앞의 모든 명령이 inbox에 있는지 확인 |
+| 역할 기동 | `backend-startup.sh`에서 브로커 없이 두 역할이 떠 있다가 SIGTERM에 143으로 종료 |
+| 발견한 문제 | 레코드를 5개씩 읽으면 한 파티션의 재시도가 다른 파티션까지 17초 넘게 막음. 하나씩 읽게 바꿈 |
+| 한계 | 프로세스 종료는 예외로 재현했고 `kill -9`는 쓰지 않음. 공유 브로커와 여러 worker 프로세스는 확인하지 않음 |
+| 남은 위험 | 실행기를 넣은 뒤 #21 전에 worker가 죽으면 작업이 `RUNNING`으로 남는다. 깨진 봉투는 #21 전까지 사람이 처리한다 |
 
 ## 남은 작업
 

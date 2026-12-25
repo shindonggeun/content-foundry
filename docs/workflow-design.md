@@ -42,17 +42,50 @@ sequenceDiagram
 ```
 
 1. API 또는 Orchestrator가 대상 버전·승인·권한을 확인하고 job과 outbox를 한 번에 커밋한다. API는 커밋 뒤 `202`와 job 식별자를 반환한다.
-2. Relay는 `FOR UPDATE SKIP LOCKED`로 짧게 claim하고 트랜잭션을 종료한 뒤 전송한다. Broker ACK 후 현재 relay claim과 일치할 때 `SENT`로 갱신한다. 전송 전 중단은 다시 claim하고, ACK 이후 `SENT` 이전 중단은 같은 `eventId`를 다시 발행한다.
-3. Listener는 envelope와 payload를 검증하고 executor slot을 확보한다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·승인 버전을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다.
+2. Relay는 `FOR UPDATE SKIP LOCKED`로 짧게 claim하고 트랜잭션을 종료한 뒤 전송한다. Broker ACK 후 현재 relay claim과 일치할 때 `SENT`로 갱신한다. 전송 전 중단은 다시 claim하고, ACK 이후 `SENT` 이전 중단은 같은 `eventId`를 다시 발행한다. 자세한 규칙은 아래 [Relay](#relay)에 있다.
+3. Listener는 envelope와 payload를 검증하고 executor slot을 확보한다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·승인 버전을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다. 판정 순서는 아래 [수락 판정](#수락-판정)에 있다.
 4. Consumer thread에서 트랜잭션 반환 이후 offset ACK를 호출한다. 초기 설계값은 record listener, `enable.auto.commit=false`, `MANUAL_IMMEDIATE`, `asyncAcks=false`, `syncCommits=true`다. 이전의 미처리 레코드를 건너뛰도록 같은 partition의 후속 offset을 커밋하지 않게 테스트한다. 포화 시 pause/resume과 제한된 poll 배치로 소비를 조절한다.
 5. 예약 슬롯에서 업무를 실행한다. lease heartbeat·완료는 `jobId + generation + leaseToken + RUNNING + 유효 임대` 조건을 검사한다. 처리 시간은 DB 서버 시각을 기준으로 판단한다. 결과 행과 outbox는 한 트랜잭션으로 반영하고 슬롯을 반환한다. ACK 또는 submit에서 스레드가 종료되더라도 기록된 lease가 복구 근거다.
 6. Orchestrator는 결과의 전달 순서와 무관하게 DB에 있는 필수 dependency 성공, 현재 revision과 승인 상태를 읽는다. 병렬 결과 경쟁은 업무 유일 키와 상태 CAS로 해결하고, 후속 job과 outbox를 한 번만 생성한다.
+
+### Relay
+
+`orchestrator` 역할이 스레드 하나로 돈다. 여러 프로세스를 켜도 된다.
+
+- 1초마다 `PENDING`이고 `available_at`이 지난 행을 20개까지 claim한다. claim은 60초 뒤 만료되고, 만료된 행은 어느 relay든 다시 잡는다. 가득 찼으면 쉬지 않고 이어서 돈다.
+- 봉투는 저장된 JSON을 다시 만들지 않고 그대로 보낸다. relay가 모르는 선택 필드가 빠지지 않게 하기 위해서다.
+- Broker가 ACK한 행만 `SENT`로 바꾼다. 실패했거나 결과를 모르는 행은 건드리지 않고 claim이 만료되면 같은 `eventId`로 다시 보낸다. 없는 토픽처럼 계속 실패하는 행도 60초씩 빠져 있으므로 뒤의 행을 막지 않는다.
+- claim 유효 시간은 전송을 시작할 수 있는 20초, `max.block.ms` 5초, `delivery.timeout.ms` 20초, `SENT` 갱신 10초를 더한 값보다 길어야 한다. 짧으면 다른 relay가 같은 행을 다시 보내지만 유실은 없다.
+- 같은 key라도 발행 순서를 보장하지 않는다. 순서는 DB 상태와 generation으로 판단한다.
+
+### 수락 판정
+
+작업 행을 먼저 잠그고(`FOR UPDATE`), 판정한 뒤 inbox, 작업, 시도 순서로 쓴다. 같은 작업을 바꾸는 다른 트랜잭션도 작업 행을 먼저 잠근다. 위에서부터 처음 맞는 줄을 적용한다.
+
+| 조건 | inbox 기록 |
+| --- | --- |
+| 작업이 없음. 복원한 DB가 Kafka보다 과거일 때 생긴다 | `IGNORED` `JOB_NOT_FOUND` |
+| 채널, 작업 종류, `subjectVersion`이 작업과 다름 | `IGNORED` `ENVELOPE_MISMATCH` |
+| generation이 작업보다 작음 / 큼 | `IGNORED` `STALE_GENERATION` / `GENERATION_AHEAD` |
+| 작업이 `READY`가 아님 | `IGNORED` `JOB_NOT_READY` |
+| 남은 시도가 없음 | `IGNORED` `ATTEMPTS_EXHAUSTED` |
+| 그 밖 | `ACCEPTED`. 작업은 `RUNNING`, 시도 번호 +1, lease 60초 |
+
+같은 role과 `eventId`의 inbox가 이미 있으면 아무것도 쓰지 않고 offset만 확정한다. 작업 입력은 `jobs.input`에서 읽는다.
+
+### 지금 구현된 범위
+
+- worker는 실행기가 등록된 작업 종류의 토픽만 구독한다. 등록된 실행기가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
+- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. DLT는 #21이 더한다.
+- 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
+- 만료된 lease를 회수하지 않는다. 실행기를 넣은 뒤(#20) #21 전에 worker가 죽으면 작업이 `RUNNING`으로 남는다.
+- offset 확정에 실패하면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수(#21)가 되살린다.
 
 ## Lease · 실패 분류
 
 | 상황 | 상태와 동작 |
 | --- | --- |
-| 배치 직후 포화 또는 일시 DB 불가 | durable acceptance 이전이면 해당 offset을 보존하고 제한 재시도·알림 |
+| 배치 직후 포화 또는 일시 DB 불가 | durable acceptance 이전이면 해당 offset을 보존하고 간격을 둔 재시도·알림. 횟수를 다 써도 레코드를 건너뛰지 않는다 |
 | 명령 주소/스키마 손상, 지원하지 않는 버전 | 원인과 원본 위치를 안전한 메타데이터로 남기고 DLT 발행 확인 후 ACK |
 | 업무의 일시 오류 | `RETRY_WAIT` + `next_run_at`. due scheduler가 `READY`와 새 generation/eventId를 같은 트랜잭션으로 발행 |
 | 로컬 작업 lease 만료 | 만료 여부를 원자적으로 확인해 회수. 이전 token의 heartbeat/완료는 거절 |
