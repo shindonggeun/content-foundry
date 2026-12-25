@@ -1,0 +1,130 @@
+import {createHash} from 'node:crypto';
+import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {performance} from 'node:perf_hooks';
+import {bundle} from '@remotion/bundler';
+import {openBrowser, renderMedia, renderStill, selectComposition} from '@remotion/renderer';
+import {VERSION} from 'remotion/version';
+import {resolveCaptionStyle} from './caption-style.ts';
+import {parseTimeline} from './parse-timeline.ts';
+import {findRenderProblems, measureRender} from './render-checks.ts';
+import {prepareInputs} from './render-inputs.ts';
+import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
+import {SCENE_EFFECTS_VERSION} from './scene-motion.ts';
+import type {SceneVideoProps} from './scene-video.tsx';
+
+/** 여러 렌더가 같이 쓰는 번들과 브라우저. */
+export type RenderSession = Awaited<ReturnType<typeof openSession>>;
+
+async function openSession(outputDir: string, stage: string) {
+  const emptyPublicDir = join(stage, 'public');
+  await mkdir(emptyPublicDir);
+  const started = performance.now();
+  // 입력과 폰트는 렌더마다 다르므로 번들을 만든 뒤 publicDir 에 넣는다.
+  const serveUrl = await bundle({
+    entryPoint: join(workerDir, 'src/root.tsx'), outDir: join(stage, 'bundle'), publicDir: emptyPublicDir,
+  });
+  const publicDir = join(serveUrl, 'public');
+  await mkdir(publicDir, {recursive: true});
+  const bundleMilliseconds = Math.round(performance.now() - started);
+  const options = browserOptions();
+  const browser = await openBrowser('chrome', options);
+  return {outputDir, stage, publicDir, bundleMilliseconds, browser, shared: {serveUrl, puppeteerInstance: browser, ...options}};
+}
+
+/** 번들과 브라우저를 한 번 준비해 넘기고, 끝나면 중간 파일까지 정리한다. */
+export async function withRenderSession<T>(
+  outputDir: string, use: (session: RenderSession) => Promise<T>,
+): Promise<T> {
+  const stage = await createStage(outputDir);
+  let session: RenderSession | undefined;
+  try {
+    session = await openSession(outputDir, stage);
+    return await use(session);
+  } finally {
+    await session?.browser.close({silent: true});
+    await removeStage(stage, outputDir);
+  }
+}
+
+/** 타임라인과 입력 파일을 모두 확인하고 렌더할 준비를 한다. 거절할 입력은 여기서 멈춘다. */
+async function prepareTimeline({publicDir, shared}: RenderSession, timelineJson: string, inputDir: string) {
+  const timeline = parseTimeline(JSON.parse(timelineJson));
+  if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
+  const style = resolveCaptionStyle(timeline);
+  const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+  await writeFile(join(publicDir, fontFile(style.font)), style.bytes);
+  const inputProps: SceneVideoProps = captionProps(timeline, style);
+  const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps});
+  const {captionBoxes} = composition.props as SceneVideoProps;
+  return {timeline, style, inputs, inputProps, composition, captionBoxes: captionBoxes!};
+}
+
+export interface RenderRequest {
+  readonly timelineJson: string;
+  /** 타임라인의 assets[].file 이 있는 폴더. */
+  readonly inputDir: string;
+  /** 결과 파일 이름. <name>.mp4 와 <name>.json 을 만든다. */
+  readonly name: string;
+}
+
+export type RenderReport = Awaited<ReturnType<typeof renderTimeline>>;
+
+/** 자동 검사를 모두 통과한 MP4 와 기록만 결과 폴더에 옮긴다. */
+export async function renderTimeline(session: RenderSession, {timelineJson, inputDir, name}: RenderRequest) {
+  const started = performance.now();
+  const {timeline, style, inputs, inputProps, composition, captionBoxes} =
+    await prepareTimeline(session, timelineJson, inputDir);
+  const inputMilliseconds = Math.round(performance.now() - started);
+
+  const draft = join(session.stage, `${name}.mp4`);
+  const encodeStarted = performance.now();
+  await renderMedia({
+    ...session.shared, composition, inputProps,
+    codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft, concurrency: '100%',
+  });
+  const encodeMilliseconds = Math.round(performance.now() - encodeStarted);
+
+  const checkStarted = performance.now();
+  const measured = await measureRender(draft, timeline, captionBoxes);
+  const problems = findRenderProblems(timeline, style.preset, measured);
+  if (problems.length) throw new Error(`Render "${name}" failed its checks:\n- ${problems.join('\n- ')}`);
+  const checkMilliseconds = Math.round(performance.now() - checkStarted);
+
+  const video = await readFile(draft);
+  const {loudnessLufs, truePeakDbtp, longestSilenceMs, longestBlackMs} = measured;
+  const report = {
+    ...timeline.target, frames: measured.frames,
+    timelineSha256: createHash('sha256').update(timelineJson).digest('hex'),
+    inputs,
+    sceneEffectsVersion: SCENE_EFFECTS_VERSION,
+    captionPreset: {id: style.preset.id, version: style.preset.version},
+    captionFont: {id: style.font.id, sha256: style.font.sha256},
+    remotionVersion: VERSION,
+    durationSeconds: measured.durationMs / 1_000,
+    videoCodec: measured.videoCodec, audioCodec: measured.audioCodec, audioSampleRate: measured.audioSampleRate,
+    checks: {loudnessLufs, truePeakDbtp, longestSilenceMs, longestBlackMs, captionBoxes},
+    sha256: createHash('sha256').update(video).digest('hex'),
+    inputMilliseconds, encodeMilliseconds, checkMilliseconds,
+    totalMilliseconds: Math.round(performance.now() - started),
+    bytes: video.byteLength,
+  };
+  const reportDraft = join(session.stage, `${name}.json`);
+  await writeFile(reportDraft, JSON.stringify(report, null, 2) + '\n');
+  await rename(draft, join(session.outputDir, `${name}.mp4`));
+  await rename(reportDraft, join(session.outputDir, `${name}.json`));
+  return report;
+}
+
+/** 영상을 만들지 않고 고른 프레임만 PNG 로 그린다. */
+export async function renderFrames(
+  session: RenderSession, {timelineJson, inputDir}: Omit<RenderRequest, 'name'>, frames: readonly number[],
+): Promise<Buffer[]> {
+  const {inputProps, composition} = await prepareTimeline(session, timelineJson, inputDir);
+  const images: Buffer[] = [];
+  for (const frame of frames) {
+    const {buffer} = await renderStill({...session.shared, composition, inputProps, frame, imageFormat: 'png'});
+    images.push(buffer!);
+  }
+  return images;
+}

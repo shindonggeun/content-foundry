@@ -1,7 +1,7 @@
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {staticFile} from 'remotion';
-import type {CaptionFont, CaptionPreset} from './caption-style.ts';
+import type {CaptionBox, CaptionFont, CaptionPreset} from './caption-style.ts';
 import type {CaptionTimeline} from './timeline.ts';
 
 /** file 은 publicDir 안의 파일 이름이다. */
@@ -55,8 +55,8 @@ export function Caption({preset, font, text}: CaptionStyle & {readonly text: str
   );
 }
 
-/** 폰트를 읽은 뒤 모든 자막을 보이지 않게 그려, 안전 영역을 벗어나는 자막이 있으면 던진다. */
-export function assertCaptionsFit(timeline: CaptionTimeline, {preset, font}: CaptionStyle): void {
+/** 폰트를 읽은 뒤 모든 자막을 보이지 않게 그려, 안전 영역을 벗어나는 자막이 있으면 던지고 없으면 상자 위치를 돌려준다. */
+export function assertCaptionsFit(timeline: CaptionTimeline, {preset, font}: CaptionStyle): CaptionBox[] {
   const {width, height} = timeline.target;
   const {captions} = timeline.tracks;
   const host = document.createElement('div');
@@ -69,18 +69,28 @@ export function assertCaptionsFit(timeline: CaptionTimeline, {preset, font}: Cap
         <Caption preset={preset} font={font} text={cue.text} />
       </div>
     ))));
-    captions.forEach((cue, index) => {
+    return captions.map((cue, index) => {
       const problem = overflowOf(host.children[index], preset);
       if (problem) {
         throw new Error(
           `Caption ${index + 1} at ${cue.startMs}ms does not fit preset "${preset.id}": ${problem}`,
         );
       }
+      return boxOf(host.children[index]);
     });
   } finally {
     root.unmount();
     host.remove();
   }
+}
+
+function boxOf(frame: Element): CaptionBox {
+  const outer = frame.getBoundingClientRect();
+  const bounds = frame.firstElementChild!.firstElementChild!.getBoundingClientRect();
+  return {
+    topPx: bounds.top - outer.top, rightPx: bounds.right - outer.left,
+    bottomPx: bounds.bottom - outer.top, leftPx: bounds.left - outer.left,
+  };
 }
 
 function overflowOf(frame: Element, {box, safeArea}: CaptionPreset): string | undefined {

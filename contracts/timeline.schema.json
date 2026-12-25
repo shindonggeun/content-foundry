@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Content Foundry caption timeline v1",
-  "description": "형식만 검사한다. 자막 순서와 겹침, 영상 길이 초과, 1프레임 미만 자막, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역은 렌더 워커가 렌더 전에 검사한다.",
+  "title": "Content Foundry render timeline v1",
+  "description": "형식만 검사한다. 자막과 장면의 순서와 길이, 음성 길이, 파일 종류와 음악 권리, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역, 실제 파일의 해시와 길이는 렌더 워커가 렌더 전에 검사한다.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "target", "tracks"],
@@ -24,11 +24,103 @@
         "durationMs": { "type": "integer", "minimum": 1, "maximum": 60000 }
       }
     },
+    "assets": {
+      "description": "장면, 음성, 음악이 쓰는 로컬 파일. tracks.scenes 와 함께만 쓴다.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "file", "sha256", "rightsStatus"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/assetId" },
+          "kind": { "enum": ["IMAGE", "VIDEO", "AUDIO"] },
+          "file": {
+            "description": "입력 폴더 안의 파일 이름. 경로나 URL 은 받지 않는다. 확장자는 kind 마다 다르다.",
+            "type": "string",
+            "maxLength": 80
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "durationMs": {
+            "description": "파일에서 잰 실제 길이. VIDEO 와 AUDIO 에 필요하고 IMAGE 에는 쓰지 않는다.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "rightsStatus": {
+            "description": "asset-ref 의 값을 그대로 옮긴다. 음악은 CLEARED 만 받는다.",
+            "enum": ["REVIEW_REQUIRED", "CLEARED", "NOT_PUBLISHABLE"]
+          }
+        },
+        "allOf": [
+          {
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "IMAGE" } } },
+            "then": {
+              "properties": { "file": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\.(png|jpg|jpeg)$" }, "durationMs": false }
+            },
+            "else": { "required": ["durationMs"] }
+          },
+          {
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "VIDEO" } } },
+            "then": { "properties": { "file": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\.mp4$" } } }
+          },
+          {
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "AUDIO" } } },
+            "then": { "properties": { "file": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\.(wav|mp3|m4a)$" } } }
+          }
+        ]
+      }
+    },
     "tracks": {
       "type": "object",
       "required": ["captions"],
       "additionalProperties": false,
       "properties": {
+        "scenes": {
+          "description": "0ms 부터 영상 끝까지 빈틈과 겹침 없이 이어지는 장면.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "required": ["startMs", "endMs", "assetId"],
+            "additionalProperties": false,
+            "properties": {
+              "startMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+              "endMs": { "type": "integer", "minimum": 1, "maximum": 60000 },
+              "assetId": { "$ref": "#/$defs/assetId" },
+              "motion": {
+                "description": "이미지 움직임. IMAGE 에만 쓰고 없으면 움직이지 않는다.",
+                "enum": ["zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down"]
+              },
+              "transition": {
+                "description": "앞 장면에서 이 장면으로 넘어오는 효과. startMs 부터 durationMs 동안 앞 장면 위에 나타난다. 없으면 바로 바뀐다.",
+                "type": "object",
+                "required": ["type", "durationMs"],
+                "additionalProperties": false,
+                "properties": {
+                  "type": { "enum": ["crossfade", "slide-left"] },
+                  "durationMs": { "type": "integer", "minimum": 1, "maximum": 2000 }
+                }
+              }
+            }
+          }
+        },
+        "music": {
+          "description": "영상 처음부터 끝까지 까는 배경 음악 하나.",
+          "type": "object",
+          "required": ["assetId", "gainDb"],
+          "additionalProperties": false,
+          "properties": {
+            "assetId": { "$ref": "#/$defs/assetId" },
+            "gainDb": {
+              "description": "원본 대비 음량. 0 이면 원본 그대로다.",
+              "type": "number",
+              "minimum": -60,
+              "maximum": 0
+            }
+          }
+        },
         "captions": {
           "type": "array",
           "items": {
@@ -42,11 +134,23 @@
                 "description": "1~2줄, 줄마다 1~22자. 빈 줄은 허용하지 않는다. 22자는 형식 상한이고, 실제로 들어가는지는 프리셋의 폰트와 크기로 잰다.",
                 "type": "string",
                 "pattern": "^(?=[^\\n]*\\S)[^\\n]{1,22}(\\n(?=[^\\n]*\\S)[^\\n]{1,22})?$"
+              },
+              "voiceAssetId": {
+                "description": "이 자막을 읽은 음성. startMs 에 재생을 시작하고, 자막과 장면이 끝나기 전에 끝나야 한다.",
+                "$ref": "#/$defs/assetId"
               }
             }
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "assetId": {
+      "description": "이 타임라인 안에서만 쓰는 ID.",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     }
   }
 }

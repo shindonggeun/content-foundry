@@ -42,6 +42,14 @@ export interface CaptionPreset {
   };
 }
 
+/** 그려진 자막 상자의 위치. 영상 왼쪽 위가 0 이다. */
+export interface CaptionBox {
+  readonly topPx: number;
+  readonly rightPx: number;
+  readonly bottomPx: number;
+  readonly leftPx: number;
+}
+
 export interface CaptionRegistry {
   readonly presets: readonly CaptionPreset[];
   readonly fonts: readonly CaptionFont[];
