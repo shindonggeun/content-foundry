@@ -39,6 +39,11 @@ class SecurityTest @Autowired constructor(
         "POST, /api/v1/channels",
         "POST, /api/v1/channels/00000000-0000-4000-8000-000000000001/discovery-runs",
         "GET, /api/v1/jobs/00000000-0000-4000-8000-000000000001",
+        "POST, /api/v1/assets/uploads",
+        "GET, /api/v1/assets/00000000-0000-4000-8000-000000000001",
+        "PUT, /api/v1/assets/00000000-0000-4000-8000-000000000001/content",
+        "GET, /api/v1/assets/00000000-0000-4000-8000-000000000001/content",
+        "POST, /api/v1/assets/00000000-0000-4000-8000-000000000001/complete",
         "PATCH, /api/v1/contents/00000000-0000-4000-8000-000000000001",
         "DELETE, /api/v1/channels/00000000-0000-4000-8000-000000000001",
         "POST, /api/v1/auth/logout",
@@ -75,6 +80,9 @@ class SecurityTest @Autowired constructor(
             "POST /api/v1/auth/logout",
             "POST /api/v1/channels",
             "POST /api/v1/channels/00000000-0000-4000-8000-000000000001/discovery-runs",
+            "POST /api/v1/assets/uploads",
+            "PUT /api/v1/assets/00000000-0000-4000-8000-000000000001/content",
+            "POST /api/v1/assets/00000000-0000-4000-8000-000000000001/complete",
             "DELETE /no-such-path",
         ).forEach { target ->
             val (method, path) = target.split(" ")
@@ -94,6 +102,8 @@ class SecurityTest @Autowired constructor(
         val body = "Content-Length: 1000000"
         val form = sendHead(port, "PUT /api/v1/channels HTTP/1.1", body, "Content-Type: application/x-www-form-urlencoded")
         assertTrue(form.startsWith("HTTP/1.1 401 "), form)
+        val upload = sendHead(port, "PUT /api/v1/assets/00000000-0000-4000-8000-000000000001/content HTTP/1.1", body)
+        assertTrue(upload.startsWith("HTTP/1.1 401 "), upload)
         val login = "POST /api/v1/auth/login HTTP/1.1"
         val multipart = sendHead(port, login, body, "Content-Type: multipart/form-data; boundary=x")
         assertTrue(multipart.startsWith("HTTP/1.1 400 ") && "VALIDATION_FAILED" in multipart, multipart)

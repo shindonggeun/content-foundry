@@ -3,7 +3,11 @@ package foundry
 import foundry.api.CSRF_HEADER
 import foundry.api.ErrorCode
 import foundry.api.SESSION_COOKIE
+import foundry.application.asset.AssetKind
+import foundry.application.asset.AssetStatus
+import foundry.application.asset.RightsStatus
 import foundry.application.job.JobStatus
+import foundry.application.provider.SourceMode
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.request
@@ -41,6 +45,22 @@ class OpenApiContractTest @Autowired constructor(
     fun `job states match the code`() {
         val states = document.at("/components/schemas/JobStatus/enum").values().map { it.asString() }
         assertEquals(JobStatus.entries.map { it.name }, states)
+    }
+
+    @Test
+    fun `asset values match the code`() {
+        fun values(pointer: String) = document.at("/components/schemas/$pointer/enum").values().map { it.asString() }
+        assertEquals(AssetKind.entries.map { it.name }, values("AssetKind"))
+        assertEquals(AssetStatus.entries.map { it.name }, values("Asset/properties/status"))
+        assertEquals(SourceMode.entries.map { it.name }, values("Asset/properties/sourceMode"))
+        assertEquals(RightsStatus.entries.map { it.name }, values("Asset/properties/rightsStatus"))
+    }
+
+    /** 보안 필터가 비동기 디스패치를 인증하지 않아, 비동기 응답은 보내던 파일이 401 로 끝난다(ADR-033). */
+    @Test
+    fun `file content is written on the request thread`() {
+        val handlers = mappings.handlerMethods.filterKeys { "/api/v1/assets/{assetId}/content" in it.patternValues }
+        assertEquals(listOf(Void.TYPE, Void.TYPE), handlers.values.map { it.returnType.parameterType })
     }
 
     @Test

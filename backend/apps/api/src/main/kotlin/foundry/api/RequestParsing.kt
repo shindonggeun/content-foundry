@@ -12,17 +12,44 @@ import java.util.UUID
 class InvalidRequestException(val details: List<ErrorDetail>) :
     RuntimeException("형식이 틀린 요청입니다: ${details.map { it.path }}")
 
+/** 형식은 맞지만 크기가 [size] 인 파일에 없는 구간. 416 이다. */
+class RangeNotSatisfiableException(val size: Long) : RuntimeException("파일에 없는 구간입니다")
+
 fun invalid(path: String, reason: String): Nothing =
     throw InvalidRequestException(listOf(ErrorDetail(path, reason)))
 
-/** 필수 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. */
-class TextField(val name: String, private val length: IntRange, private val pattern: Regex? = null) {
+/** JSON 본문의 필드. [required] 가 아니면 빠져도 되지만 null 은 받지 않는다. */
+sealed class BodyField(val name: String, private val required: Boolean) {
     /** 틀린 이유. 맞으면 null. */
     fun problem(value: JsonNode?): String? = when {
-        value == null || value.isNull -> "필수입니다"
-        !value.isString -> "문자열이어야 합니다"
-        else -> problem(value.stringValue())
+        value == null && !required -> null
+        value == null || value.isNull && required -> "필수입니다"
+        else -> valueProblem(value)
     }
+
+    protected abstract fun valueProblem(value: JsonNode): String?
+
+    /** [problem] 이 없는 값을 한 가지 글자로 적는다. 요청 해시가 이 값을 쓴다. */
+    abstract fun text(value: JsonNode): String
+}
+
+/** 정수 필드. `1.0` 과 `1e3` 은 받지 않는다. */
+class IntegerField(name: String, private val range: LongRange, required: Boolean = true) : BodyField(name, required) {
+    override fun valueProblem(value: JsonNode): String? = when {
+        !value.isIntegralNumber -> "정수여야 합니다"
+        !value.canConvertToLong() || value.longValue() !in range -> "${range.first}~${range.last} 이어야 합니다"
+        else -> null
+    }
+
+    override fun text(value: JsonNode) = value.longValue().toString()
+}
+
+/** 필수 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. */
+class TextField(name: String, private val length: IntRange, private val pattern: Regex? = null) : BodyField(name, true) {
+    override fun valueProblem(value: JsonNode): String? =
+        if (value.isString) problem(value.stringValue()) else "문자열이어야 합니다"
+
+    override fun text(value: JsonNode): String = value.stringValue()
 
     fun problem(text: String): String? = when {
         text.codePointCount(0, text.length) !in length -> "${length.first}~${length.last}자여야 합니다"
@@ -36,7 +63,7 @@ private const val MAX_BODY_BYTES = 64 * 1024
 /** 모르는 필드를 이만큼만 알려 준다. 오류 응답이 요청만큼 커지지 않게 한다. */
 private const val MAX_UNKNOWN_FIELDS = 10
 private val IDEMPOTENCY_KEY = Regex("[!-~]{8,128}")
-private val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+internal val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /** 중복 키는 뒤의 값으로 조용히 덮이지 않게 거절한다. */
 private val strictJson = JsonMapper.builder()
@@ -44,14 +71,14 @@ private val strictJson = JsonMapper.builder()
     .build()
 
 /** 본문을 한도까지만 읽는다. 로그인은 인증 없이 열려 있어 크기를 제한하지 않으면 메모리를 채울 수 있다. */
-fun HttpServletRequest.readTextFields(vararg fields: TextField): Map<String, String> {
+fun HttpServletRequest.readTextFields(vararg fields: BodyField): Map<String, String> {
     val body = inputStream.readNBytes(MAX_BODY_BYTES + 1)
     if (body.size > MAX_BODY_BYTES) invalid("", "본문은 ${MAX_BODY_BYTES}바이트까지입니다")
     return parseTextFields(body, *fields)
 }
 
-/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 받은 그대로 돌려준다. */
-fun parseTextFields(body: ByteArray, vararg fields: TextField): Map<String, String> {
+/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 이고, 보내지 않은 필드는 빠진다. */
+fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, String> {
     val root = try {
         strictJson.readTree(body)
     } catch (_: JacksonException) {
@@ -63,7 +90,7 @@ fun parseTextFields(body: ByteArray, vararg fields: TextField): Map<String, Stri
         .map { ErrorDetail(JsonPointer.empty().appendProperty(it).toString(), "모르는 필드입니다") } +
         fields.mapNotNull { field -> field.problem(root[field.name])?.let { ErrorDetail("/${field.name}", it) } }
     if (problems.isNotEmpty()) throw InvalidRequestException(problems)
-    return fields.associate { it.name to root[it.name].stringValue() }
+    return fields.mapNotNull { field -> root[field.name]?.let { field.name to field.text(it) } }.toMap()
 }
 
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */

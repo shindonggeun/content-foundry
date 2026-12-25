@@ -54,6 +54,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // 512MiB 파일이 이 안에서 오가야 한다(AssetContentTest)
+    maxHeapSize = "512m"
     // 계약 파일(토픽, 스키마, OpenAPI)을 바꾸면 테스트를 다시 돌린다
     val contracts = rootProject.file("../contracts")
     inputs.dir(contracts).withPathSensitivity(PathSensitivity.RELATIVE)

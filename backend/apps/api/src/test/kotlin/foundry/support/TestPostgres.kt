@@ -18,6 +18,7 @@ import java.util.UUID
 /**
  * 실제 PostgreSQL 에 migration 을 적용하고 API 서버를 띄운다.
  * 컨테이너와 컨텍스트를 테스트 클래스끼리 나눠 쓰므로 데이터는 임의의 slug 와 로그인 ID 로 나눈다.
+ * 파일 저장소는 꺼져 있다. 필요하면 [StorageApiTest] 를 쓴다.
  */
 @Target(AnnotationTarget.CLASS)
 @Testcontainers
@@ -26,7 +27,15 @@ import java.util.UUID
 @ContextConfiguration(initializers = [PostgresSettings::class])
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["BOOTSTRAP_ADMIN_LOGIN_ID=", "BOOTSTRAP_ADMIN_PASSWORD=", "AUTH_COOKIE_SECURE=true"],
+    properties = [
+        "BOOTSTRAP_ADMIN_LOGIN_ID=",
+        "BOOTSTRAP_ADMIN_PASSWORD=",
+        "AUTH_COOKIE_SECURE=true",
+        "STORAGE_ENDPOINT=",
+        "STORAGE_BUCKET=",
+        "STORAGE_ACCESS_KEY=",
+        "STORAGE_SECRET_KEY=",
+    ],
 )
 annotation class PostgresApiTest
 

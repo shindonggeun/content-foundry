@@ -18,9 +18,12 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.node.ObjectNode
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -30,7 +33,7 @@ class PostgresMigrationTest @Autowired constructor(
 
     @Test
     fun `migrations apply once to an empty database`() {
-        assertEquals("2", flyway.info().current().version.version)
+        assertEquals("3", flyway.info().current().version.version)
         assertEquals(0, flyway.migrate().migrationsExecuted)
     }
 
@@ -215,12 +218,80 @@ class PostgresMigrationTest @Autowired constructor(
             "jobs_retry_due_idx" to "RETRY_WAIT",
             "jobs_lease_expiry_idx" to "RUNNING",
             "outbox_events_pending_idx" to "PENDING",
+            "assets_pending_expiry_idx" to "PENDING",
+            "assets_unpurged_idx" to "PENDING",
         )
         conditions.forEach { (index, status) ->
             val definition = jdbc.sql("SELECT indexdef FROM pg_indexes WHERE indexname = ?")
                 .param(index).query(String::class.java).single()
             assertTrue("WHERE" in definition && "'$status'" in definition, definition)
         }
+    }
+
+    @Test
+    fun `asset rows describe one possible file`() {
+        val channel = channel()
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("assets", asset(channel) + changes) }
+
+        rejected("assets_kind", "kind" to "TEXT")
+        rejected("assets_media_type", "media_type" to "image/png")
+        rejected("assets_media_type", "kind" to "AUDIO")
+        rejected("assets_duration_required", "duration_ms" to null)
+        rejected("assets_duration", "duration_ms" to 0)
+        listOf(0L, 5L * 1024 * 1024 * 1024 + 1).forEach { rejected("assets_size", "size_bytes" to it) }
+        listOf("A".repeat(64), "a".repeat(63)).forEach { rejected("assets_sha256_format", "sha256" to it) }
+        rejected("assets_source_mode", "source_mode" to "PAID")
+        rejected("assets_rights_status", "rights_status" to "OK")
+        rejected("assets_mock_not_publishable", "source_mode" to "MOCK", "rights_status" to "CLEARED")
+        rejected("assets_status", "status" to "DONE")
+        rejected("assets_ready", "status" to "READY")
+        rejected("assets_ready", "ready_at" to EPOCH)
+        rejected("assets_purged", "temp_purged_at" to EPOCH)
+        rejected("assets_expiry", "expires_at" to EPOCH)
+        assertRejected("assets_channel_id_fkey") { insert("assets", asset(UUID.randomUUID())) }
+
+        insert("assets", asset(channel) + mapOf("kind" to "IMAGE", "media_type" to "image/png", "duration_ms" to null))
+        insert("assets", asset(channel) + mapOf("source_mode" to "MOCK", "rights_status" to "NOT_PUBLISHABLE"))
+    }
+
+    /** 다른 채널이나 다른 asset 의 위치를 가리키는 행은 만들 수 없다. */
+    @Test
+    fun `object keys belong to their own channel and asset`() {
+        val channel = channel()
+        val row = asset(channel)
+        val id = row.getValue("id")
+        val other = UUID.randomUUID()
+        listOf(
+            "channels/$other/assets/$id/original.mp4", "channels/$channel/assets/$other/original.mp4",
+            "channels/$channel/assets/$id/original.MP4", "channels/$channel/assets/$id/original",
+            "x/channels/$channel/assets/$id/original.mp4", "uploads/$channel/$id/$other",
+        ).forEach { assertRejected("assets_object_key_format") { insert("assets", row + ("object_key" to it)) } }
+        listOf(
+            "uploads/$other/$id/$other", "uploads/$channel/$other/$other", "uploads/$channel/$id/x",
+            "channels/$channel/assets/$id/original.mp4",
+        ).forEach { assertRejected("assets_temp_key_format") { insert("assets", row + ("temp_key" to it)) } }
+        insert("assets", row + ("temp_key" to "uploads/$channel/$id/$other"))
+    }
+
+    @Test
+    fun `asset identity never changes and a finished asset stays finished`() {
+        val channel = channel()
+        val id = asset(channel).let { insert("assets", it); it.getValue("id") }
+        fun update(change: String) = jdbc.sql("UPDATE assets SET $change WHERE id = ?").param(id).update()
+        fun assertFrozen(change: String) = assertRejected("asset identity is immutable: $id") { update(change) }
+
+        val identity = listOf(
+            "id = gen_random_uuid()", "channel_id = '${channel()}'", "kind = 'AUDIO'", "media_type = 'audio/mp4'",
+            "object_key = object_key || 'x'", "sha256 = repeat('b', 64)", "size_bytes = 2", "source_mode = 'LOCAL'",
+        )
+        identity.forEach(::assertFrozen)
+        fun tempKey() = "temp_key = 'uploads/$channel/$id/${UUID.randomUUID()}'"
+        repeat(2) { assertEquals(1, update(tempKey())) }
+        assertEquals(1, update("status = 'READY', ready_at = now()"))
+
+        (identity + tempKey() + "status = 'PENDING', ready_at = NULL" + "status = 'EXPIRED', ready_at = NULL").forEach(::assertFrozen)
+        assertEquals(1, update("temp_purged_at = now(), rights_status = 'CLEARED'"))
     }
 
     /** 의도한 제약이 거절했는지 이름으로 확인한다. */
@@ -254,6 +325,13 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun insertJob(channel: UUID): UUID = UUID.randomUUID().also { insert("jobs", job(channel, it)) }
 
+    private fun asset(channel: UUID, id: UUID = UUID.randomUUID()): Map<String, Any?> = mapOf(
+        "id" to id, "channel_id" to channel, "kind" to "VIDEO", "media_type" to "video/mp4",
+        "object_key" to "channels/$channel/assets/$id/original.mp4", "sha256" to "a".repeat(64), "size_bytes" to 1L,
+        "duration_ms" to 1000, "source_mode" to "MANUAL_IMPORT", "rights_status" to "REVIEW_REQUIRED",
+        "status" to "PENDING", "expires_at" to OffsetDateTime.now().plusDays(1),
+    )
+
     private fun attempt(channel: UUID, job: UUID) = mapOf(
         "id" to UUID.randomUUID(), "channel_id" to channel, "job_id" to job, "attempt_no" to 1,
         "dispatch_generation" to 1, "worker_id" to "worker-1", "trace_id" to "trace",
@@ -270,5 +348,9 @@ class PostgresMigrationTest @Autowired constructor(
             "partition_key" to id.toString(), "event_type" to "DISCOVERY_RUN_REQUESTED", "job_id" to job,
             "dispatch_generation" to generation, "envelope" to Json(Contracts.json.writeValueAsString(envelope)),
         )
+    }
+
+    private companion object {
+        val EPOCH: OffsetDateTime = Instant.EPOCH.atOffset(ZoneOffset.UTC)
     }
 }

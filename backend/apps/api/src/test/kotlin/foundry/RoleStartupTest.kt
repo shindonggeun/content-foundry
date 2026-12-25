@@ -4,7 +4,9 @@ import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
 import foundry.api.auth.AuthProperties
+import foundry.application.asset.TempUploadSweeper
 import foundry.application.provider.ProviderPort
+import foundry.application.storage.ObjectStorage
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -15,6 +17,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.context.WebApplicationContext
@@ -30,6 +33,7 @@ class RoleStartupTest {
             assertEquals(1, context.count<SecurityFilterChain>())
             assertEquals(0, context.count<UserDetailsService>(), "임시 비밀번호 사용자가 없어야 한다")
             assertEquals(0, context.count<ProviderPort>())
+            assertEquals(false, context.getBean(ObjectStorage::class.java).enabled, "저장소 설정이 없어도 뜬다")
         }
 
     @Test
@@ -118,13 +122,28 @@ class RoleStartupTest {
         assertStops("BOOTSTRAP_ADMIN_PASSWORD", "api,test", loginId, "--BOOTSTRAP_ADMIN_PASSWORD=short")
     }
 
-    /** DB 주소가 틀려도 설정 오류가 먼저 나온다. 메시지에 비밀번호가 없어야 한다. */
+    @Test
+    fun `api starts with a storage that does not answer`() =
+        start("api", "--spring.flyway.enabled=false", *STORAGE.toTypedArray()).use {
+            assertEquals(true, it.getBean(ObjectStorage::class.java).enabled)
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["STORAGE_ENDPOINT", "STORAGE_BUCKET", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY"])
+    fun `incomplete storage settings stop before the database`(name: String) {
+        val (one, others) = STORAGE.partition { it.startsWith("--$name=") }
+        assertStops("빠진 이름: [$name]", "api", *others.toTypedArray())
+        val rest = others.map { it.substringBefore('=').removePrefix("--") }
+        assertStops("빠진 이름: $rest", "api", *one.toTypedArray())
+    }
+
+    /** DB 주소가 틀려도 설정 오류가 먼저 나온다. 메시지에 비밀번호와 키가 없어야 한다. */
     private fun assertStops(reason: String, profiles: String, vararg args: String) {
         val failure = assertThrows(IllegalStateException::class.java) {
             start(profiles, "--DB_URL=jdbc:h2:tcp://127.0.0.1:1/none", *args).close()
         }
         assertTrue(reason in failure.message.orEmpty(), failure.message)
-        args.filter { "PASSWORD" in it }.map { it.substringAfter('=') }.forEach {
+        args.filter { "PASSWORD" in it || "_KEY" in it }.map { it.substringAfter('=') }.forEach {
             assertEquals(false, it in failure.message.orEmpty())
         }
     }
@@ -133,6 +152,9 @@ class RoleStartupTest {
         assertEquals(false, context is WebApplicationContext)
         assertEquals(0, context.count<SecurityFilterChain>())
         assertEquals(0, context.count<Flyway>(), "migration 은 API 만 실행한다")
+        assertEquals(0, context.count<ObjectStorage>() + context.count<TempUploadSweeper>())
+        // 예약 작업이 있으면 할 일이 없는 역할이 끝나지 않는다
+        assertEquals(0, context.count<ScheduledAnnotationBeanPostProcessor>())
     }
 
     private inline fun <reified T : Any> ConfigurableApplicationContext.count() =
@@ -153,9 +175,22 @@ class RoleStartupTest {
             "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
             "--KAFKA_ENV=test",
             "--foundry.relay.poll-interval=1h",
+            "--STORAGE_ENDPOINT=",
+            "--STORAGE_BUCKET=",
+            "--STORAGE_ACCESS_KEY=",
+            "--STORAGE_SECRET_KEY=",
         )
         // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
         val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
         return SpringApplicationBuilder(ContentFoundryApplication::class.java).run(*merged.toTypedArray())
+    }
+
+    private companion object {
+        val STORAGE = listOf(
+            "--STORAGE_ENDPOINT=http://127.0.0.1:1",
+            "--STORAGE_BUCKET=content-foundry-test",
+            "--STORAGE_ACCESS_KEY=${UUID.randomUUID()}",
+            "--STORAGE_SECRET_KEY=${UUID.randomUUID()}",
+        )
     }
 }
