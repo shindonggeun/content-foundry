@@ -80,6 +80,14 @@ class LoginTest : SpikeTest() {
     }
 
     @Test
+    fun `unexpected token response is revoked`() {
+        server.tokenType = "mac"
+        assertEquals(1, run("login"))
+        assertNull(store.read()!!.tokens)
+        assertEquals("refresh-canary-1", server.revokeRequests.single()["token"])
+    }
+
+    @Test
     fun `start address cannot be guessed`() {
         val statuses = mutableListOf<Int>()
         run("login", browser = { start ->

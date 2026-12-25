@@ -2,9 +2,9 @@ package foundry.spike.chatgptplan
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.SocketException
 import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
@@ -113,7 +113,8 @@ class CallbackServer(port: Int, private val state: String) : AutoCloseable {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         return try {
             HttpServer.create(InetSocketAddress(loopback, port), 0)
-        } catch (_: BindException) {
+        } catch (_: SocketException) {
+            // 이미 쓰는 포트이거나 Windows 가 예약한 범위다
             HttpServer.create(InetSocketAddress(loopback, 0), 0)
         }
     }

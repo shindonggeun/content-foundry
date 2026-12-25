@@ -140,7 +140,7 @@ class CredentialStore(private val dir: Path) {
                 .build(),
         )
 
-        private fun currentWindowsUser(): UserPrincipal {
+        internal fun currentWindowsUser(): UserPrincipal {
             val name = System.getenv("USERNAME") ?: System.getProperty("user.name")
             val lookup = FileSystems.getDefault().userPrincipalLookupService
             val domain = System.getenv("USERDOMAIN") ?: return lookup.lookupPrincipalByName(name)

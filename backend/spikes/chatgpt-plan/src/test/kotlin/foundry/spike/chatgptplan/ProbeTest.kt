@@ -195,6 +195,10 @@ class ProbeTest : SpikeTest() {
         result(completedWith(functionCall)) { it.reply(400, """{"error":{"code":"invalid_request"}}""") }.let {
             assertTrue(it.contains("| 실패 |") && it.contains("함수 결과 전달: HTTP 400 invalid_request"), it)
         }
+        val bare = completedWith("""{"type":"reasoning","id":"rs_1","summary":[]}""", functionCall)
+        result(bare) { it.reply(400, """{"error":{"code":"invalid_request"}}""") }.let {
+            assertTrue(it.contains("| 미확인 |") && it.contains("암호화된 내용이 없음"), it)
+        }
         assertTrue(result(completedWith(functionCall)) { it.events(FakeOpenAi.delta("모름"), FakeOpenAi.COMPLETED) }.contains("| 미확인 |"))
     }
 
@@ -202,6 +206,7 @@ class ProbeTest : SpikeTest() {
     fun `image probe checks the order of colors`() {
         assertEquals(SUCCESS, Probe.IMAGE.verdict(completed("Yellow, blue, red, green.")))
         assertEquals(FAILURE, Probe.IMAGE.verdict(completed("red, green, blue, yellow")))
+        assertEquals(UNKNOWN, Probe.IMAGE.verdict(completed("노랑, 파랑, 빨강, 초록")))
     }
 
     @Test

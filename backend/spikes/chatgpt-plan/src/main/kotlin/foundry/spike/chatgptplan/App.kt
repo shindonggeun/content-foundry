@@ -102,17 +102,19 @@ class App(
         val code = callback["code"]?.takeIf { it.isNotEmpty() } ?: throw SpikeException("로그인 응답에 code 가 없습니다.")
         val clientId = issuedClientId(callback, saved.clientId)
         val response = auth.exchange(clientId, code, attempt.verifier, redirectUri)
-        val tokens = auth.tokens(response)
-        try {
+        val tokens = try {
+            val tokens = auth.tokens(response)
             val idToken = response.text("id_token") ?: throw SpikeException("토큰 응답에 ID 토큰이 없습니다.")
             verifyIdToken(idToken, auth.signingKeys(provider), endpoints.issuer, clientId, attempt.nonce, clock.instant())
             store.locked {
                 if (store.read()?.tokens != null) throw SpikeException("그사이 다른 창에서 로그인했습니다. 이번 로그인은 저장하지 않습니다.")
                 store.write(saved.withTokens(clientId, tokens))
             }
+            tokens
         } catch (e: SpikeException) {
             // 검증이나 저장을 못 한 토큰은 원격에서도 끊어 본다
-            out.println(revokeMessage(auth.revoke(clientId, tokens.refresh)))
+            val revoked = response.text("refresh_token")?.let { auth.revoke(clientId, it) } ?: false
+            out.println(if (revoked) "이번 로그인으로 받은 토큰은 해지했습니다." else revokeMessage(false))
             throw e
         }
 

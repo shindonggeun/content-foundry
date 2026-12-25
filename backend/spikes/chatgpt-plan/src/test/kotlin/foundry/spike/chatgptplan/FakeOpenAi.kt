@@ -52,6 +52,7 @@ class FakeOpenAi : AutoCloseable {
         }
     }
     var scope = "openid $PLAN_SCOPE"
+    var tokenType = "Bearer"
     var idToken: (Map<String, Any?>) -> String = { signed("RS256", it) }
     var claims: (Map<String, Any?>) -> Map<String, Any?> = { it }
     var refreshError: Pair<Int, String>? = null
@@ -132,7 +133,7 @@ class FakeOpenAi : AutoCloseable {
     private fun HttpExchange.replyTokens(idToken: String?) {
         val tokens = issueTokens(Instant.now())
         val body = json.createObjectNode().put("access_token", tokens.access).put("refresh_token", tokens.refresh)
-            .put("token_type", "Bearer").put("expires_in", 3600).put("scope", scope).put("earliest_refresh_at", 1_800_000_000)
+            .put("token_type", tokenType).put("expires_in", 3600).put("scope", scope).put("earliest_refresh_at", 1_800_000_000)
         idToken?.let { body.put("id_token", it) }
         reply(200, body.toString())
     }
