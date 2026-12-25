@@ -46,7 +46,7 @@
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. JSON 본문은 64KiB까지 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
@@ -106,6 +106,10 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
+
+`inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 [수락 판정](workflow-design.md#수락-판정)에 있다.
+
+재배정 명령(#21)의 `occurredAt`은 재배정한 시각이다. 접수 시각을 다시 쓰지 않는다.
 
 기존 consumer가 읽을 수 있는 선택 필드 추가로 v1을 확장한다. 기존 필드의 의미, 키, 필수 여부 또는 데이터 형태가 바뀌는 경우 별도 버전 및 생산자·소비자 전환 계획을 작성한다. 대표 v1 fixture는 `contracts/fixtures/`에 두고 계약 테스트가 읽는다.
 

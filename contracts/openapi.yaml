@@ -157,7 +157,7 @@ paths:
       operationId: startDiscoveryRun
       tags: [channels]
       summary: 주제 발굴 작업 접수
-      description: 요청 본문은 없고, 보내도 읽지 않는다. 다른 Idempotency-Key 로 보내면 다른 실행이다.
+      description: 요청 본문은 없고, 보내도 읽지 않는다. 다른 Idempotency-Key 로 보내면 다른 실행이다. 입력이 없어 P2 전에는 409, 422 가 나오지 않는다.
       x-phase: P1
       security: [{ sessionCookie: [], csrfToken: [] }]
       parameters:

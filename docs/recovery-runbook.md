@@ -16,8 +16,8 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 | 화면이 모든 요청에 500 | 화면 서버 로그에서 `WEB_ALLOWED_HOSTS`, `API_ORIGIN` 형식 오류 확인. 이름은 포트와 스킴 없이, 주소는 origin만 적고 재기동 | 로그인 화면 표시 |
 | outbox 지연 증가 | broker health, relay 오류, oldest age와 만료 claim 확인. 장애 해소 뒤 relay가 원래 eventId로 재발행 | 중복 전달이 inbox no-op, outbox backlog 감소 |
 | DB 장애 또는 worker 포화 | 해당 consumer만 pause. DB pool과 오류, 슬롯·on-hold offset 확인 후 제한 재개 | 미커밋 레코드 복귀, poison DLT 증가 없음 |
-| `RUNNING` 정체 | job generation과 heartbeat를 기록. 로컬 작업은 만료 복구, 외부 작업은 제출 여부 대조 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
-| poison DLT | 원본 topic/partition/offset, schema, 오류 및 DLT 발행 상태 확인. 계약 또는 데이터 오류 수정 | 현재 주체·채널·revision·generation 검증 및 승인된 재처리 |
+| `RUNNING` 정체 | job generation과 heartbeat를 기록. 로컬 작업은 만료 복구, 외부 작업은 제출 여부 대조. 자동 회수는 #21에서 들어오며, 그전에는 `SELECT id, worker_id, lease_until FROM jobs WHERE status = 'RUNNING' AND lease_until < CURRENT_TIMESTAMP`로 찾기만 하고 손으로 상태를 바꾸지 않는다 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
+| poison DLT | 원본 topic/partition/offset, schema, 오류 및 DLT 발행 상태 확인. 계약 또는 데이터 오류 수정. DLT가 들어오는 #21 전에는 worker가 그 토픽의 소비를 멈추고 ERROR 로그에 위치를 남긴다 | 현재 주체·채널·revision·generation 검증 및 승인된 재처리 |
 | 업무 실패 DLT | retry 소진 원인과 현재 승인 상태 확인. 조치 후 re-drive는 새 event ID/generation으로 기록 | retry가 합법적인 상태이고 중복 외부 효과 없음 |
 | 외부 효과 불명 | reconciliation 상태 유지. 요청 키, remote ID, 공급사·업로드 상태 확인 | 이미 반영된 효과를 연결하거나 미반영 증거와 승인으로 재실행 |
 | object 저장과 DB 반영 불일치 | object hash·attempt·최종 참조 대조. 검증된 object만 연결. 정리 전 유예·역참조 검사 | 승인 hash와 실제 파일 일치 |
