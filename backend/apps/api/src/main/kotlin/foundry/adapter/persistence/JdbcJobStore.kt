@@ -1,15 +1,19 @@
 package foundry.adapter.persistence
 
+import foundry.application.job.AcceptedJob
 import foundry.application.job.Job
 import foundry.application.job.JobAttempt
+import foundry.application.job.JobForAcceptance
 import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
 import foundry.application.job.NewJob
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.json.JsonMapper
 import java.sql.ResultSet
+import java.time.Duration
 import java.util.UUID
 
 private const val JOB_COLUMNS =
@@ -55,6 +59,76 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .query { rs, _ -> rs.toJob() to rs.toAttempt() }
             .list()
         return rows.firstOrNull()?.first?.copy(attempts = rows.mapNotNull { it.second })
+    }
+
+    override fun lockForAcceptance(jobId: UUID): JobForAcceptance? = jdbc
+        .sql(
+            """
+            SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
+                next_run_at <= CURRENT_TIMESTAMP AS due
+            FROM jobs WHERE id = :jobId FOR UPDATE
+            """,
+        )
+        .param("jobId", jobId)
+        .query { rs, _ ->
+            JobForAcceptance(
+                channelId = rs.uuid("channel_id"),
+                type = JobType.valueOf(rs.getString("type")),
+                subjectVersion = rs.getInt("subject_version"),
+                status = JobStatus.valueOf(rs.getString("status")),
+                generation = rs.getInt("dispatch_generation"),
+                attempt = rs.getInt("attempt"),
+                maxAttempts = rs.getInt("max_attempts"),
+                due = rs.getBoolean("due"),
+            )
+        }
+        .optional().orElse(null)
+
+    override fun startAttempt(jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration): AcceptedJob {
+        val job = jdbc
+            .sql(
+                """
+                UPDATE jobs
+                SET status = 'RUNNING', attempt = attempt + 1, worker_id = :workerId, lease_token = :leaseToken,
+                    lease_until = CURRENT_TIMESTAMP + :leaseSeconds * INTERVAL '1 second',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = :jobId AND status = 'READY' AND dispatch_generation = :generation
+                RETURNING id, channel_id, type, dispatch_generation, attempt, lease_token, trace_id, input::text AS input
+                """,
+            )
+            .param("workerId", workerId)
+            .param("leaseToken", UUID.randomUUID())
+            .param("leaseSeconds", leaseTtl.toSeconds())
+            .param("jobId", jobId)
+            .param("generation", generation)
+            .query { rs, _ ->
+                AcceptedJob(
+                    id = rs.uuid("id"),
+                    channelId = rs.uuid("channel_id"),
+                    type = JobType.valueOf(rs.getString("type")),
+                    generation = rs.getInt("dispatch_generation"),
+                    attempt = rs.getInt("attempt"),
+                    leaseToken = rs.uuid("lease_token"),
+                    traceId = rs.getString("trace_id"),
+                    input = json.readValue(rs.getString("input"), object : TypeReference<Map<String, String>>() {}),
+                )
+            }
+            .single()
+        jdbc.sql(
+            """
+            INSERT INTO job_attempts (id, channel_id, job_id, attempt_no, dispatch_generation, worker_id, trace_id)
+            VALUES (:id, :channelId, :jobId, :attempt, :generation, :workerId, :traceId)
+            """,
+        )
+            .param("id", UUID.randomUUID())
+            .param("channelId", job.channelId)
+            .param("jobId", job.id)
+            .param("attempt", job.attempt)
+            .param("generation", job.generation)
+            .param("workerId", workerId)
+            .param("traceId", job.traceId)
+            .update()
+        return job
     }
 
     private fun ResultSet.toJob() = Job(

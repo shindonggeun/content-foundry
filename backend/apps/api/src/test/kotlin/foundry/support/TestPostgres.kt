@@ -1,6 +1,7 @@
 package foundry.support
 
 import foundry.application.auth.PasswordHasher
+import org.flywaydb.core.Flyway
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
@@ -45,6 +46,14 @@ object TestPostgres {
             "DB_USERNAME=${container.username}",
             "DB_PASSWORD=${container.password}",
         )
+
+    /** 같은 컨테이너의 빈 database [name] 을 만들고 migration 을 적용한다. */
+    fun migratedDatabase(name: String): List<String> {
+        connect().use { it.createStatement().execute("CREATE DATABASE $name") }
+        val url = "jdbc:postgresql://${container.host}:${container.firstMappedPort}/$name"
+        Flyway.configure().dataSource(url, container.username, container.password).load().migrate()
+        return listOf("DB_URL=$url", "DB_USERNAME=${container.username}", "DB_PASSWORD=${container.password}")
+    }
 
     /** 앱의 연결 풀을 쓰지 않는 연결. */
     fun connect(): Connection =

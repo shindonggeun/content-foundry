@@ -27,11 +27,11 @@ class EventEnvelope(
     val schemaVersion = 1
 
     companion object {
-        /** 새로 접수한 [job] 의 실행 명령. generation 과 시각은 DB 에 적힌 값을 쓴다. 입력은 `jobs.input` 에서 읽는다. */
-        fun requested(job: Job) = EventEnvelope(
+        /** [job] 의 실행 명령. generation 은 DB 에 적힌 값을 쓰고, worker 는 입력을 `jobs.input` 에서 읽는다. */
+        fun requested(job: Job, occurredAt: Instant) = EventEnvelope(
             eventId = UUID.randomUUID(),
             eventType = job.type.requestedEvent,
-            occurredAt = job.createdAt,
+            occurredAt = occurredAt,
             traceId = job.traceId,
             channelId = job.channelId,
             aggregateType = "CHANNEL",

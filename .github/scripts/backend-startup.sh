@@ -41,9 +41,23 @@ for round in 1 2; do
   expect "api $round 회차 종료 코드(SIGTERM)" 143 "$code"
 done
 
-# 아직 할 일이 없는 역할은 기동한 뒤 바로 끝난다
+# HTTP 가 없는 역할은 로그로 기동을 확인한다. 브로커가 없어도 떠 있고 SIGTERM 에 끝난다
 for role in orchestrator worker; do
+  SPRING_PROFILES_ACTIVE=$role PROVIDER_MODE=fake KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9 KAFKA_ENV=ci \
+    java -jar "$jar" > "$logs/$role.log" 2>&1 &
+  pid=$!
+  for _ in $(seq 60); do
+    grep -q 'Started ContentFoundryApplication' "$logs/$role.log" && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 1
+  done
+  sleep 3
+  alive=no
+  if kill -0 "$pid" 2>/dev/null && grep -q 'Started ContentFoundryApplication' "$logs/$role.log"; then alive=yes; fi
+  expect "$role 기동 3초 뒤 실행 중" yes "$alive"
+  kill -TERM "$pid"
   code=0
-  SPRING_PROFILES_ACTIVE=$role PROVIDER_MODE=fake timeout 60 java -jar "$jar" > "$logs/$role.log" 2>&1 || code=$?
-  expect "$role 종료 코드" 0 "$code"
+  wait "$pid" || code=$?
+  pid=
+  expect "$role 종료 코드(SIGTERM)" 143 "$code"
 done

@@ -1,0 +1,160 @@
+package foundry
+
+import foundry.adapter.kafka.JobCommandListener
+import foundry.adapter.kafka.RejectedCommandException
+import foundry.adapter.kafka.readJobCommand
+import foundry.application.job.AcceptResult
+import foundry.application.job.AcceptedJob
+import foundry.application.job.IgnoreReason
+import foundry.application.job.JobCommand
+import foundry.application.job.JobExecutor
+import foundry.application.job.JobForAcceptance
+import foundry.application.job.JobStatus
+import foundry.application.job.JobType
+import foundry.application.job.decide
+import foundry.support.Contracts
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
+import java.util.UUID
+
+/** Docker 없이 보는 명령 처리 규칙: 봉투 읽기, 판정 순서, 커밋과 ACK 와 실행의 순서. */
+class JobCommandListenerTest {
+    private val channel = "00000000-0000-4000-8000-000000000001"
+    private val envelope = """
+        {"schemaVersion":1,"eventId":"00000000-0000-4000-8000-000000000101","eventType":"DISCOVERY_RUN_REQUESTED",
+        "traceId":"trace-1","channelId":"$channel","aggregateType":"CHANNEL","aggregateId":"$channel",
+        "subjectVersion":0,"jobId":"00000000-0000-4000-8000-000000000005","dispatchGeneration":1,"futureField":{}}
+    """.trimIndent()
+    private val command = JobCommand(
+        eventId = UUID.fromString("00000000-0000-4000-8000-000000000101"),
+        traceId = "trace-1",
+        channelId = UUID.fromString(channel),
+        subjectVersion = 0,
+        jobId = UUID.fromString("00000000-0000-4000-8000-000000000005"),
+        generation = 1,
+        type = JobType.DISCOVERY_RUN,
+    )
+    private val row = JobForAcceptance(
+        command.channelId, command.type, subjectVersion = 0, JobStatus.READY, generation = 1, attempt = 0, maxAttempts = 3,
+        due = true,
+    )
+    private val steps = mutableListOf<String>()
+
+    @Test
+    fun `only the fields used for the decision are read`() = assertEquals(command, read(envelope))
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """ schemaVersion     | "schemaVersion":1    | "schemaVersion":2 """,
+            """ schemaVersion     | "schemaVersion":1    | "schemaVersion":"1" """,
+            """ eventId           | "eventId":"0         | "eventId":"x """,
+            """ eventType         | DISCOVERY_RUN_       | RESEARCH_RUN_ """,
+            """ traceId           | "trace-1"            | "trace 1" """,
+            """ channelId         | "channelId":"0       | "channelId":" """,
+            """ aggregateType     | "CHANNEL"            | null """,
+            """ aggregateId       | "aggregateId":"00    | "aggregateId":"10 """,
+            """ subjectVersion    | "subjectVersion":0   | "subjectVersion":-1 """,
+            """ jobId             | "jobId":             | "job": """,
+            """ dispatchGeneration| "dispatchGeneration":1 | "dispatchGeneration":null """,
+            """ dispatchGeneration| "dispatchGeneration":1 | "dispatchGeneration":0 """,
+        ],
+    )
+    fun `a wrong field is rejected by name`(field: String, from: String, to: String) =
+        assertRejected(field, envelope.replace(from, to))
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "[]", "\"text\""])
+    fun `a body that is not an envelope is rejected`(body: String) = assertRejected("schemaVersion", body)
+
+    @Test
+    fun `a broken body is rejected without quoting it`() {
+        assertRejected("body", null)
+        assertRejected("body", envelope.dropLast(1))
+        assertRejected("body", "$envelope PRIVATE")
+    }
+
+    /** 앞의 이유가 우선한다. */
+    @ParameterizedTest
+    @CsvSource(
+        "STALE_GENERATION,   2, 0, CANCELLED",
+        "GENERATION_AHEAD,   0, 3, READY",
+        "JOB_NOT_READY,      1, 3, RUNNING",
+        "ATTEMPTS_EXHAUSTED, 1, 3, READY",
+    )
+    fun `the first reason that applies wins`(reason: IgnoreReason, generation: Int, attempt: Int, status: JobStatus) {
+        val job = row.copy(generation = generation, attempt = attempt, status = status)
+        assertEquals(reason, decide(command, job))
+        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(command, job.copy(subjectVersion = 1)))
+        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(command, job.copy(channelId = UUID.randomUUID())))
+        assertEquals(IgnoreReason.JOB_NOT_FOUND, decide(command, null))
+    }
+
+    @ParameterizedTest
+    @EnumSource(JobStatus::class)
+    fun `only a ready job starts`(status: JobStatus) =
+        assertEquals(if (status == JobStatus.READY) null else IgnoreReason.JOB_NOT_READY, decide(command, row.copy(status = status)))
+
+    @Test
+    fun `offset is acknowledged after the commit and before the job runs`() {
+        val job = AcceptedJob(
+            command.jobId, command.channelId, command.type, generation = 1, attempt = 1, UUID.randomUUID(), "trace-1", emptyMap(),
+        )
+        receive(AcceptResult.Accepted(job))
+        assertEquals(listOf("commit", "ack", "submit"), steps)
+        // 확정하지 못했으면 실행하지 않는다
+        steps.clear()
+        assertThrows(IllegalStateException::class.java) { receive(AcceptResult.Accepted(job)) { error("commit failed") } }
+        assertEquals(listOf("commit"), steps)
+    }
+
+    @Test
+    fun `ignored and repeated commands are only acknowledged`() {
+        listOf(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), AcceptResult.Duplicate).forEach {
+            steps.clear()
+            receive(it)
+            assertEquals(listOf("commit", "ack"), steps)
+        }
+    }
+
+    @Test
+    fun `a failed commit is not acknowledged`() {
+        val listener = listener { _, _ -> error("rolled back") }
+        assertThrows(IllegalStateException::class.java) { listener.onMessage(record()) { steps += "ack" } }
+        assertEquals(emptyList<String>(), steps)
+    }
+
+    private fun receive(result: AcceptResult, ack: () -> Unit = { steps += "ack" }) =
+        listener { _, _ -> steps += "commit"; result }.onMessage(record(), ack)
+
+    private fun listener(accept: (String, JobCommand) -> AcceptResult) = JobCommandListener(
+        object : JobExecutor {
+            override val type = JobType.DISCOVERY_RUN
+
+            override fun submit(job: AcceptedJob) {
+                steps += "submit"
+            }
+        },
+        Contracts.json,
+        accept,
+    )
+
+    private fun record() = ConsumerRecord("topic", 0, 0L, "key", envelope)
+
+    private fun read(body: String?) = Contracts.json.readJobCommand(body, JobType.DISCOVERY_RUN)
+
+    private fun assertRejected(field: String, body: String?) {
+        val rejected = assertThrows(RejectedCommandException::class.java) { read(body) }
+        assertEquals(field, rejected.field)
+        assertEquals(null, rejected.cause)
+        assertFalse("PRIVATE" in rejected.message.orEmpty())
+    }
+}
