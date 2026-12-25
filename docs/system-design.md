@@ -45,7 +45,7 @@ flowchart LR
 | 영역 | 설계 |
 | --- | --- |
 | JVM | Kotlin/JVM, JDK 21, 호환성 검증 후 Spring Boot 4.x 지원 patch 고정, Gradle Kotlin DSL 및 lock |
-| 영속성 | Spring Data JPA로 업무 CRUD, JDBC로 lease·outbox·CAS, HikariCP, Flyway, `ddl-auto=validate` |
+| 영속성 | JDBC(`JdbcClient`), HikariCP, Flyway. 업무 CRUD의 Spring Data JPA와 `ddl-auto=validate`는 필요해질 때 추가([ADR-023](decisions.md)) |
 | API·메시지 | Spring MVC, Spring Security, OpenAPI 3.x, SSE, Spring Kafka, JSON Schema |
 | 웹 | React, TypeScript, Vite, TanStack Query와 Tailwind |
 | 스토리지·미디어 | S3 SDK와 MinIO, Remotion(React/TypeScript, Node LTS, Chromium), FFmpeg/FFprobe와 ASS/SRT, Python/uv 음성 도구(선택) |
@@ -66,4 +66,4 @@ flowchart LR
 | 에셋·최종 검수 | 출처, 권리, 렌더 레시피, 미리보기와 QC, 최종 영상 해시 | 편집 권한자의 import, 검수 권한자의 최종 승인 |
 | 발행·성과 | 채널명/ID, 실제 원격 상태, 공개 일정·승인, 지표 수집 시각 | 승인된 관리자만 별도 공개 승인, 분석과 추천은 채널 범위 내에서 조회 |
 
-P1의 로컬 단일 관리자 fixture로 API 권한과 작업 상태를 먼저 검증하고, P2부터 근거 검수 UI를 연결한다. 역할 이름과 위임 규칙은 API 계약에서 정한다. 버튼 비활성화와 오류 표시는 서버가 반환한 권한·현재 버전·차단 사유를 반영한다.
+P1의 로컬 단일 관리자 fixture로 API 권한과 작업 상태를 먼저 검증하고, P2부터 근거 검수 UI를 연결한다. 역할 이름과 행동별 최소 역할은 [API 계약의 채널 역할](contracts.md#채널-역할)을 따른다. 버튼 비활성화와 오류 표시는 서버가 반환한 권한·현재 버전·차단 사유를 반영한다.

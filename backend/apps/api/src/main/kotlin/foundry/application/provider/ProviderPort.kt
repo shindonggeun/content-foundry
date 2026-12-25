@@ -1,10 +1,10 @@
 package foundry.application.provider
 
+import foundry.application.sha256Hex
+import foundry.application.stableHash
 import java.math.BigDecimal
-import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
-import java.util.HexFormat
 import java.util.UUID
 
 /**
@@ -139,10 +139,3 @@ class ProviderUnavailableException(cause: Throwable) :
 
 class UnknownProviderRequestException(ref: ProviderRequestRef) :
     RuntimeException("공급사가 모르는 요청입니다: ${ref.value}")
-
-/** 값마다 길이를 붙여 ("ab","c") 와 ("a","bc") 를 구분한 SHA-256. */
-fun stableHash(vararg parts: String): String =
-    sha256Hex(parts.joinToString("") { "${it.length}:$it" }.toByteArray())
-
-private fun sha256Hex(bytes: ByteArray): String =
-    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

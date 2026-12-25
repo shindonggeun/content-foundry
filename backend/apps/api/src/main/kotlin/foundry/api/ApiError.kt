@@ -12,17 +12,20 @@ data class ApiError(
 
 data class ErrorDetail(val path: String, val reason: String)
 
-enum class ErrorCode(val status: HttpStatus) {
-    AUTHENTICATION_REQUIRED(HttpStatus.UNAUTHORIZED),
+enum class ErrorCode(val status: HttpStatus, val message: String) {
+    AUTHENTICATION_REQUIRED(HttpStatus.UNAUTHORIZED, "인증이 필요합니다"),
+
+    /** 세션은 유효하지만 변경 요청에 그 세션의 CSRF 토큰이 없다. */
+    CSRF_TOKEN_INVALID(HttpStatus.FORBIDDEN, "X-CSRF-Token 이 없거나 올바르지 않습니다"),
 
     /** 멤버지만 이 행동의 권한이 없거나, 관리자가 아닌데 채널을 만들려 한다. 멤버가 아니면 [RESOURCE_NOT_FOUND] 다(ADR-020). */
-    CHANNEL_ACCESS_DENIED(HttpStatus.FORBIDDEN),
-    RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND),
-    VALIDATION_FAILED(HttpStatus.BAD_REQUEST),
-    UNPROCESSABLE_REQUEST(HttpStatus.UNPROCESSABLE_CONTENT),
-    VERSION_CONFLICT(HttpStatus.CONFLICT),
-    APPROVAL_STALE(HttpStatus.CONFLICT),
-    IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT),
-    JOB_STATE_CONFLICT(HttpStatus.CONFLICT),
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR),
+    CHANNEL_ACCESS_DENIED(HttpStatus.FORBIDDEN, "이 행동의 권한이 없습니다"),
+    RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "자원을 찾을 수 없습니다"),
+    VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "요청 형식이 올바르지 않습니다"),
+    UNPROCESSABLE_REQUEST(HttpStatus.UNPROCESSABLE_CONTENT, "처리할 수 없는 입력입니다"),
+    VERSION_CONFLICT(HttpStatus.CONFLICT, "그 사이 버전이 바뀌었습니다"),
+    APPROVAL_STALE(HttpStatus.CONFLICT, "검수한 내용이 그 사이 바뀌었습니다"),
+    IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "같은 Idempotency-Key 를 다른 요청에 썼습니다"),
+    JOB_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 작업 상태에서는 할 수 없습니다"),
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다"),
 }

@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.adapter.provider.FakeProvider
+import foundry.api.auth.AuthProperties
 import foundry.application.provider.ProviderPort
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +16,7 @@ import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.context.WebApplicationContext
+import java.util.UUID
 
 /** 같은 코드가 프로필에 따라 다른 프로세스로 뜨고, 역할이 없으면 뜨지 않는다. */
 class RoleStartupTest {
@@ -65,6 +67,45 @@ class RoleStartupTest {
         assertTrue(reason in failure.message.orEmpty(), failure.message)
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["", "api", "api,orchestrator", "api,prod", "api,dev,prod"])
+    fun `bootstrap admin outside dev and test stops before the database`(profiles: String) =
+        assertStops(
+            "dev 나 test 프로필에서만", profiles,
+            "--BOOTSTRAP_ADMIN_LOGIN_ID=local-admin", "--BOOTSTRAP_ADMIN_PASSWORD=${UUID.randomUUID()}",
+        )
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "api", "api,prod", "api,dev,prod"])
+    fun `insecure cookie outside dev and test stops before the database`(profiles: String) =
+        assertStops("AUTH_COOKIE_SECURE", profiles, "--AUTH_COOKIE_SECURE=false")
+
+    @Test
+    fun `insecure cookie is allowed in dev`() =
+        start("api,dev", "--AUTH_COOKIE_SECURE=false", "--spring.flyway.enabled=false").use {
+            assertEquals(false, it.getBean(AuthProperties::class.java).cookieSecure)
+        }
+
+    @Test
+    fun `incomplete bootstrap admin stops before the database`() {
+        val password = "--BOOTSTRAP_ADMIN_PASSWORD=${UUID.randomUUID()}"
+        val loginId = "--BOOTSTRAP_ADMIN_LOGIN_ID=local-admin"
+        assertStops("BOOTSTRAP_ADMIN_LOGIN_ID", "api,dev", password)
+        assertStops("BOOTSTRAP_ADMIN_PASSWORD", "api,dev", loginId)
+        assertStops("BOOTSTRAP_ADMIN_PASSWORD", "api,test", loginId, "--BOOTSTRAP_ADMIN_PASSWORD=short")
+    }
+
+    /** DB 주소가 틀려도 설정 오류가 먼저 나온다. 메시지에 비밀번호가 없어야 한다. */
+    private fun assertStops(reason: String, profiles: String, vararg args: String) {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            start(profiles, "--DB_URL=jdbc:h2:tcp://127.0.0.1:1/none", *args).close()
+        }
+        assertTrue(reason in failure.message.orEmpty(), failure.message)
+        args.filter { "PASSWORD" in it }.map { it.substringAfter('=') }.forEach {
+            assertEquals(false, it in failure.message.orEmpty())
+        }
+    }
+
     private fun assertBackground(context: ConfigurableApplicationContext) {
         assertEquals(false, context is WebApplicationContext)
         assertEquals(0, context.count<SecurityFilterChain>())
@@ -75,14 +116,19 @@ class RoleStartupTest {
         getBeanNamesForType(T::class.java).size
 
     private fun start(profiles: String, vararg args: String): ConfigurableApplicationContext {
-        return SpringApplicationBuilder(ContentFoundryApplication::class.java).run(
+        val defaults = listOf(
             "--DB_URL=jdbc:h2:mem:role;MODE=PostgreSQL",
             "--DB_USERNAME=sa",
             "--DB_PASSWORD=",
             "--server.port=0",
-            // 빈 값도 넘겨야 backend/.env 의 spring.profiles.active 를 덮고 기본 프로필로 뜬다
+            // 빈 값도 넘겨야 backend/.env 의 값을 덮는다. 프로필이 비면 기본 프로필로 뜬다
             "--spring.profiles.active=$profiles",
-            *args,
+            "--BOOTSTRAP_ADMIN_LOGIN_ID=",
+            "--BOOTSTRAP_ADMIN_PASSWORD=",
+            "--AUTH_COOKIE_SECURE=true",
         )
+        // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
+        val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
+        return SpringApplicationBuilder(ContentFoundryApplication::class.java).run(*merged.toTypedArray())
     }
 }
