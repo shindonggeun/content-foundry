@@ -101,7 +101,7 @@ async function renderPreset(shared, style, setupMilliseconds) {
   const encodeStarted = performance.now();
   await renderMedia({
     ...shared, composition, inputProps,
-    codec: 'h264', audioCodec: 'aac', outputLocation: draft, concurrency: 1,
+    codec: 'h264', audioCodec: 'aac', outputLocation: draft, concurrency: '100%',
   });
   const encodeMilliseconds = Math.round(performance.now() - encodeStarted);
   const video = await readFile(draft);

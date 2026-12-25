@@ -54,6 +54,11 @@ const compositions = [
   },
 ];
 
+// 이름을 주면 그 구성만 렌더한다.
+const only = process.argv[2];
+const selected = compositions.filter(({name}) => !only || name === only);
+assert(selected.length, `Unknown composition "${only}". Use one of: ${compositions.map(({name}) => name).join(', ')}`);
+
 /** 음성 사이 간격이 같도록 장면마다 자막을 놓고, 자막은 다음 음성이 시작할 때까지 둔다. */
 function buildTimeline({scenes}, assets) {
   const assetOf = (assetId) => assets.find(({id}) => id === assetId);
@@ -116,15 +121,15 @@ await withRenderSession(output, async (session) => {
   const assets = await createAssets(inputDir);
   const sampleMilliseconds = since(assetsStarted);
 
-  const timelines = compositions.map((composition) => JSON.stringify(buildTimeline(composition, assets), null, 2));
+  const timelines = selected.map((composition) => JSON.stringify(buildTimeline(composition, assets), null, 2));
   const repeatStarted = performance.now();
-  const mixed = compositions[1];
-  const repeatFrame = frameAt(mixed.captures['slide-over-video'], target.fps);
-  const [first, second] = await renderFrames(session, {timelineJson: timelines[1], inputDir}, [repeatFrame, repeatFrame]);
+  // 마지막 캡처는 전환 중인 프레임이다.
+  const repeatFrame = frameAt(Object.values(selected.at(-1).captures).at(-1), target.fps);
+  const [first, second] = await renderFrames(session, {timelineJson: timelines.at(-1), inputDir}, [repeatFrame, repeatFrame]);
   assert(first.equals(second), 'The same frame must render to the same bytes');
   const repeatMilliseconds = since(repeatStarted);
 
-  for (const [index, {name, captures}] of compositions.entries()) {
+  for (const [index, {name, captures}] of selected.entries()) {
     const report = await renderTimeline(session, {timelineJson: timelines[index], inputDir, name});
     for (const [label, milliseconds] of Object.entries(captures)) {
       await callFf('ffmpeg', [
