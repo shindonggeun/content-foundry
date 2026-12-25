@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, before, test} from 'node:test';
+import {prepareInputs} from '../src/render-inputs.ts';
+import {callFf} from '../src/render-tools.ts';
+import {inputPath, type AssetKind, type TimelineAsset} from '../src/timeline.ts';
+
+const root = mkdtempSync(join(tmpdir(), 'render-inputs-'));
+const inputDir = join(root, 'input');
+const publicDir = join(root, 'public');
+const pathOf = (file: string) => join(inputDir, file);
+
+before(async () => {
+  mkdirSync(inputDir);
+  const [width, height] = [16, 16];
+  const frames = ['-f', 'image2pipe', '-c:v', 'rawvideo', '-pixel_format', 'gray', '-video_size', `${width}x${height}`,
+    '-frame_size', String(width * height), '-framerate', '10', '-i', 'pipe:0'];
+  const samples = ['-f', 's16le', '-ar', '48000', '-ac', '1', '-i', 'pipe:0'];
+  const make = (input: string[], bytes: number, ...output: string[]) =>
+    callFf('ffmpeg', ['-v', 'error', ...input, ...output], {input: Buffer.alloc(bytes, 60)});
+  await make(frames, width * height, '-frames:v', '1', '-update', '1', pathOf('picture.png'));
+  await make(frames, width * height * 10, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', pathOf('clip.mp4'));
+  await make(samples, 96_000, pathOf('voice.wav'));
+  await make(samples, 96_000, '-c:a', 'aac', pathOf('sound-only.mp4'));
+});
+after(() => rmSync(root, {recursive: true}));
+
+function assetFor(kind: AssetKind, file: string, change: Partial<TimelineAsset> = {}): TimelineAsset {
+  const sha256 = createHash('sha256').update(readFileSync(pathOf(file))).digest('hex');
+  return {
+    id: 'sample', kind, file, sha256, rightsStatus: 'NOT_PUBLISHABLE',
+    ...(kind !== 'IMAGE' && {durationMs: 1_000}), ...change,
+  };
+}
+const prepare = (...assets: TimelineAsset[]) => prepareInputs(assets, inputDir, publicDir);
+
+test('verified bytes are copied and recorded with their measured length', async () => {
+  const assets = [
+    assetFor('IMAGE', 'picture.png'), assetFor('VIDEO', 'clip.mp4', {durationMs: 1_050}), assetFor('AUDIO', 'voice.wav'),
+  ];
+  const inputs = await prepare(...assets);
+  assert.deepEqual(inputs.map(({kind, durationMs}) => [kind, durationMs]), [['IMAGE', null], ['VIDEO', 1_000], ['AUDIO', 1_000]]);
+  for (const [index, asset] of assets.entries()) {
+    const bytes = readFileSync(pathOf(asset.file));
+    assert(bytes.equals(readFileSync(join(publicDir, inputPath(asset)))));
+    assert.deepEqual(
+      [inputs[index].file, inputs[index].sha256, inputs[index].bytes], [asset.file, asset.sha256, bytes.byteLength],
+    );
+  }
+});
+
+test('a file with another hash is rejected and not copied', async () => {
+  const asset = assetFor('IMAGE', 'picture.png', {sha256: 'a'.repeat(64)});
+  await assert.rejects(prepare(asset), /"sample" file picture\.png SHA-256 is [0-9a-f]{64}, expected a{64}/);
+  assert(!existsSync(join(publicDir, inputPath(asset))));
+});
+
+test('a length that differs from the timeline is rejected with both values', async () => {
+  await assert.rejects(prepare(assetFor('AUDIO', 'voice.wav', {durationMs: 1_051})),
+    /voice\.wav is 1000ms, but the timeline says 1051ms \(tolerance 50ms\)/);
+  await assert.rejects(prepare(assetFor('VIDEO', 'clip.mp4', {durationMs: 949})), /clip\.mp4 is 1000ms, .* 949ms/);
+});
+
+test('contents that do not match the kind are rejected', async () => {
+  await assert.rejects(prepare(assetFor('VIDEO', 'sound-only.mp4')), /no supported VIDEO stream, found audio aac/);
+  writeFileSync(pathOf('text.png'), 'not a picture');
+  await assert.rejects(prepare(assetFor('IMAGE', 'text.png')), /text\.png .*(not a readable IMAGE|no supported IMAGE stream)/);
+  // 재생 목록으로 다른 파일을 열게 하는 입력도 확장자의 형식으로만 읽는다.
+  writeFileSync(pathOf('playlist.mp4'), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${pathOf('clip.mp4')}\n#EXT-X-ENDLIST\n`);
+  await assert.rejects(prepare(assetFor('VIDEO', 'playlist.mp4')), /playlist\.mp4 is not a readable VIDEO/);
+});
+
+test('missing files, folders and links out of the input folder are rejected', async (t) => {
+  const picture = assetFor('IMAGE', 'picture.png');
+  await assert.rejects(prepare({...picture, file: 'missing.png'}), /missing\.png could not be read/);
+  mkdirSync(pathOf('folder.png'));
+  await assert.rejects(prepare({...picture, file: 'folder.png'}), /folder\.png is not a regular file/);
+
+  writeFileSync(join(root, 'outside.png'), readFileSync(pathOf('picture.png')));
+  try {
+    symlinkSync(join(root, 'outside.png'), pathOf('outside-link.png'));
+    symlinkSync(pathOf('picture.png'), pathOf('inside-link.png'));
+  } catch {
+    t.skip('Symbolic links are not available');
+    return;
+  }
+  await assert.rejects(prepare({...picture, file: 'outside-link.png'}), /outside-link\.png points outside the input folder/);
+  await prepare({...picture, file: 'inside-link.png'});
+});

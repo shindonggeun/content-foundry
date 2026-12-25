@@ -11,6 +11,7 @@ import {
 } from 'remotion';
 import {assertCaptionsFit, Caption, loadCaptionFont, type CaptionFontFile} from './caption.tsx';
 import type {CaptionPreset} from './caption-style.ts';
+import {SceneVideo, sceneVideoMetadata, type SceneVideoProps} from './scene-video.tsx';
 import {
   captionAt,
   frameAt,
@@ -53,17 +54,25 @@ function KoreanCaptionSpike({timeline, preset, font}: CaptionVideoProps) {
 }
 
 registerRoot(() => (
-  <Composition
-    id="KoreanCaptionSpike"
-    component={KoreanCaptionSpike}
-    // 타임라인과 프리셋은 렌더할 때 inputProps 로만 받는다.
-    defaultProps={{} as CaptionVideoProps}
-    calculateMetadata={async ({props: {timeline, preset, font}}) => {
-      validateTimeline(timeline);
-      await loadCaptionFont(font);
-      assertCaptionsFit(timeline, {preset, font});
-      const {width, height, fps, durationMs} = timeline.target;
-      return {width, height, fps, durationInFrames: frameAt(durationMs, fps)};
-    }}
-  />
+  <>
+    <Composition
+      id="KoreanCaptionSpike"
+      component={KoreanCaptionSpike}
+      // 타임라인과 프리셋은 렌더할 때 inputProps 로만 받는다.
+      defaultProps={{} as CaptionVideoProps}
+      calculateMetadata={async ({props: {timeline, preset, font}}) => {
+        validateTimeline(timeline);
+        await loadCaptionFont(font);
+        assertCaptionsFit(timeline, {preset, font});
+        const {width, height, fps, durationMs} = timeline.target;
+        return {width, height, fps, durationInFrames: frameAt(durationMs, fps)};
+      }}
+    />
+    <Composition
+      id="SceneVideo"
+      component={SceneVideo}
+      defaultProps={{} as SceneVideoProps}
+      calculateMetadata={sceneVideoMetadata}
+    />
+  </>
 ));

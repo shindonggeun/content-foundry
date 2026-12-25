@@ -1,0 +1,153 @@
+import {resolve} from 'node:path';
+import type {CaptionBox, CaptionPreset} from './caption-style.ts';
+import {callFf, probeFile} from './render-tools.ts';
+import {captionAt, frameAt, type CaptionTimeline} from './timeline.ts';
+
+const DURATION_TOLERANCE_MS = 50;
+const MAX_SILENCE_MS = 3_000;
+const MAX_TRUE_PEAK_DBTP = -1;
+const BLACK_LIMIT_MS = 500;
+const SILENCE_NOISE_DB = -50;
+
+// FFmpeg blackdetect 의 기본값과 같다. Remotion 에 든 FFmpeg 에는 그 필터가 없어 작은 회색조 프레임으로 센다.
+const BLACK_LUMA = 0.1 * 255;
+const BLACK_PIXEL_RATIO = 0.98;
+export const GRAY_WIDTH = 36;
+export const GRAY_HEIGHT = 64;
+
+export interface RenderMeasurements {
+  readonly width?: number;
+  readonly height?: number;
+  readonly frameRate?: string;
+  readonly frames: number;
+  readonly durationMs: number;
+  readonly videoCodec?: string;
+  readonly pixelFormat?: string;
+  readonly audioCodec?: string;
+  readonly audioSampleRate: number;
+  /** 무음이면 -Infinity 다. */
+  readonly loudnessLufs: number;
+  readonly truePeakDbtp: number;
+  readonly longestSilenceMs: number;
+  readonly longestBlackMs: number;
+  readonly captionBoxes: readonly CaptionBox[];
+}
+
+export async function measureRender(
+  path: string, timeline: CaptionTimeline, captionBoxes: readonly CaptionBox[],
+): Promise<RenderMeasurements> {
+  const {streams, format} = await probeFile(path);
+  const visual = streams.find((stream) => stream.codec_type === 'video');
+  const audio = streams.find((stream) => stream.codec_type === 'audio');
+  // 한 번만 디코드해서 화면과 소리를 같이 잰다. rawvideo 형식이 없어 image2pipe 로 바이트만 받는다.
+  const {stdout, stderr} = await callFf('ffmpeg', [
+    '-hide_banner', '-nostats', '-i', resolve(path),
+    '-map', '0:v', '-vf', `scale=${GRAY_WIDTH}:${GRAY_HEIGHT},format=gray`, '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1',
+    '-map', '0:a', '-af', `silencedetect=noise=${SILENCE_NOISE_DB}dB:d=0.1,loudnorm=print_format=json`, '-f', 'null', '-',
+  ], {encoding: 'latin1', stripFinalNewline: false});
+  return {
+    width: visual?.width, height: visual?.height,
+    frameRate: visual?.avg_frame_rate, frames: Number(visual?.nb_frames),
+    durationMs: Math.round(Number(format.duration) * 1_000),
+    videoCodec: visual?.codec_name, pixelFormat: visual?.pix_fmt,
+    audioCodec: audio?.codec_name, audioSampleRate: Number(audio?.sample_rate),
+    ...parseAudioLog(stderr),
+    longestBlackMs: longestBlackMs(Buffer.from(stdout, 'latin1'), timeline, captionBoxes),
+    captionBoxes,
+  };
+}
+
+/** silencedetect 와 loudnorm 이 stderr 에 남긴 값을 읽는다. */
+export function parseAudioLog(
+  log: string,
+): Pick<RenderMeasurements, 'loudnessLufs' | 'truePeakDbtp' | 'longestSilenceMs'> {
+  const level = (name: string) => {
+    const value = log.match(new RegExp(`"${name}" : "([^"]+)"`))?.[1];
+    return value === '-inf' ? -Infinity : Number(value);
+  };
+  const silences = [...log.matchAll(/silence_duration: ([\d.]+)/g)].map(([, seconds]) => Number(seconds) * 1_000);
+  return {
+    loudnessLufs: level('input_i'), truePeakDbtp: level('input_tp'),
+    longestSilenceMs: Math.round(Math.max(0, ...silences)),
+  };
+}
+
+/** 자막 상자가 걸친 줄은 빼고 센다. 자막만 남은 검은 화면도 찾기 위해서다. */
+export function longestBlackMs(
+  gray: Uint8Array, timeline: CaptionTimeline, captionBoxes: readonly CaptionBox[],
+): number {
+  const {target: {height, fps}, tracks: {captions}} = timeline;
+  const frameSize = GRAY_WIDTH * GRAY_HEIGHT;
+  let longest = 0;
+  let current = 0;
+  for (let frame = 0; (frame + 1) * frameSize <= gray.length; frame += 1) {
+    const cue = captionAt(timeline, frame);
+    const box = cue && captionBoxes[captions.indexOf(cue)];
+    const boxFrom = box ? Math.floor(box.topPx / height * GRAY_HEIGHT) : GRAY_HEIGHT;
+    const boxTo = box ? Math.ceil(box.bottomPx / height * GRAY_HEIGHT) : GRAY_HEIGHT;
+    let pixels = 0;
+    let black = 0;
+    for (let row = 0; row < GRAY_HEIGHT; row += 1) {
+      if (row >= boxFrom && row < boxTo) continue;
+      for (let column = 0; column < GRAY_WIDTH; column += 1) {
+        pixels += 1;
+        if (gray[frame * frameSize + row * GRAY_WIDTH + column] <= BLACK_LUMA) black += 1;
+      }
+    }
+    current = pixels > 0 && black >= pixels * BLACK_PIXEL_RATIO ? current + 1 : 0;
+    longest = Math.max(longest, current);
+  }
+  return Math.round(longest * 1_000 / fps);
+}
+
+/** 기준을 벗어난 항목을 모두 돌려준다. 비어 있으면 통과다. */
+export function findRenderProblems(
+  timeline: CaptionTimeline, {safeArea}: Pick<CaptionPreset, 'safeArea'>, measured: RenderMeasurements,
+): string[] {
+  const {target: {width, height, fps, durationMs}, tracks: {music, captions}} = timeline;
+  const problems: string[] = [];
+  const expect = (name: string, actual: unknown, expected: unknown) => {
+    if (actual !== expected) problems.push(`${name} is ${actual}, expected ${expected}`);
+  };
+  expect('Resolution', `${measured.width}x${measured.height}`, `${width}x${height}`);
+  expect('Frame rate', measured.frameRate, `${fps}/1`);
+  expect('Frame count', measured.frames, frameAt(durationMs, fps));
+  expect('Video codec', measured.videoCodec, 'h264');
+  expect('Pixel format', measured.pixelFormat, 'yuv420p');
+  expect('Audio codec', measured.audioCodec, 'aac');
+  expect('Audio sample rate', measured.audioSampleRate, 48_000);
+  // 측정하지 못한 값(NaN)도 통과하지 않게 부정형으로 비교한다.
+  if (!(Math.abs(measured.durationMs - durationMs) <= DURATION_TOLERANCE_MS)) {
+    problems.push(`Duration is ${measured.durationMs}ms, expected ${durationMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`);
+  }
+
+  const hasSound = Boolean(music) || captions.some((cue) => cue.voiceAssetId);
+  if (measured.longestSilenceMs >= durationMs - DURATION_TOLERANCE_MS) {
+    problems.push('The whole video is silent');
+  } else if (hasSound && measured.longestSilenceMs > MAX_SILENCE_MS) {
+    problems.push(`Silence lasts ${measured.longestSilenceMs}ms, the limit is ${MAX_SILENCE_MS}ms`);
+  }
+  if (!(measured.truePeakDbtp <= MAX_TRUE_PEAK_DBTP)) {
+    problems.push(`True peak is ${measured.truePeakDbtp}dBTP, the limit is ${MAX_TRUE_PEAK_DBTP}dBTP`);
+  }
+  if (measured.longestBlackMs >= BLACK_LIMIT_MS) {
+    problems.push(`Black screen lasts ${measured.longestBlackMs}ms, the limit is ${BLACK_LIMIT_MS}ms`);
+  }
+
+  expect('Measured caption count', measured.captionBoxes.length, captions.length);
+  // 브라우저가 소수점으로 배치하므로 반 픽셀까지는 같은 자리로 본다.
+  const tolerance = 0.5;
+  measured.captionBoxes.forEach((box, index) => {
+    const cue = captions[index];
+    if (!cue) return;
+    const label = `Caption ${index + 1} at ${cue.startMs}ms`;
+    if (
+      box.topPx < safeArea.topPx - tolerance || box.leftPx < safeArea.leftPx - tolerance ||
+      box.rightPx > width - safeArea.rightPx + tolerance || box.bottomPx > height - safeArea.bottomPx + tolerance
+    ) {
+      problems.push(`${label} leaves the safe area`);
+    }
+    if (cue.endMs > measured.durationMs) problems.push(`${label} ends at ${cue.endMs}ms, after the video`);
+  });
+  return problems;
+}
