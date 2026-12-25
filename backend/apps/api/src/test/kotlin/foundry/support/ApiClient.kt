@@ -96,11 +96,11 @@ fun newChannel(port: Int, session: TestSession): UUID {
 fun startDiscovery(port: Int, session: TestSession, channel: Any, key: String = randomKey()): HttpResponse<String> =
     request(port, "POST", "/api/v1/channels/$channel/discovery-runs", *session.headers, "Idempotency-Key", key)
 
-/** [count] 개의 요청을 동시에 보내고 보낸 순서대로 응답을 돌려준다. */
-fun concurrently(count: Int, send: (Int) -> HttpResponse<String>): List<HttpResponse<String>> {
+/** [action] 을 스레드 [count] 개에서 동시에 시작하고 번호 순서대로 결과를 돌려준다. */
+fun <T> concurrently(count: Int, action: (Int) -> T): List<T> {
     val barrier = CyclicBarrier(count)
     return Executors.newFixedThreadPool(count).use { pool ->
-        pool.invokeAll(List(count) { index -> Callable { barrier.await(); send(index) } }).map { it.get() }
+        pool.invokeAll(List(count) { index -> Callable { barrier.await(); action(index) } }).map { it.get() }
     }
 }
 

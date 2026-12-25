@@ -62,8 +62,32 @@ spring:
       on-profile: "!api"
   main:
     web-application-type: none
+    # 웹 서버가 없어도 SIGTERM 까지 떠 있는다. 구독이 멈춘 worker 가 정상 종료로 보이지 않게 한다
+    keep-alive: true
   flyway:
     enabled: false
+---
+spring:
+  config:
+    activate:
+      on-profile: "orchestrator | worker"
+foundry:
+  kafka:
+    # 기본값을 두지 않는다. 없거나 형식이 틀리면 기동하지 않는다
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+    # 토픽과 consumer group 이름에 들어간다. orchestrator 와 worker 가 같아야 한다
+    env: ${KAFKA_ENV}
+---
+spring:
+  config:
+    activate:
+      on-profile: orchestrator
+foundry:
+  relay:
+    poll-interval: 1s
+    batch-size: 20
+    # 줄이면 발행 중인 행을 다른 relay 가 다시 잡아 중복 발행된다. 근거는 OutboxRelay 에 있다
+    claim-ttl: 60s
 ---
 spring:
   config:
@@ -73,3 +97,5 @@ foundry:
   provider:
     # 기본값을 두지 않는다. 없거나 모르는 값이면 기동하지 않는다
     mode: ${PROVIDER_MODE}
+  worker:
+    lease-ttl: 60s

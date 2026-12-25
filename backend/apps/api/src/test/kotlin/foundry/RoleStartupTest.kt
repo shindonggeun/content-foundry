@@ -1,5 +1,7 @@
 package foundry
 
+import foundry.adapter.kafka.JobCommandContainers
+import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
 import foundry.api.auth.AuthProperties
 import foundry.application.provider.ProviderPort
@@ -31,14 +33,35 @@ class RoleStartupTest {
         }
 
     @Test
+    fun `api alone starts without kafka`() =
+        start("api", "--KAFKA_BOOTSTRAP_SERVERS=", "--KAFKA_ENV=", "--spring.flyway.enabled=false").use { context ->
+            val packages = context.beanDefinitionNames.mapNotNull { context.getType(it)?.packageName }
+            assertEquals(emptyList<String>(), packages.filter { "kafka" in it })
+        }
+
+    @ParameterizedTest
+    @CsvSource(
+        "orchestrator, KAFKA_ENV", "orchestrator, KAFKA_BOOTSTRAP_SERVERS",
+        "worker, KAFKA_ENV", "worker, KAFKA_BOOTSTRAP_SERVERS",
+    )
+    fun `background roles do not start without kafka settings`(role: String, name: String) {
+        val failure = assertThrows(Exception::class.java) { start(role, "--PROVIDER_MODE=fake", "--$name=").close() }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { name in it.message.orEmpty() }, "$failure")
+    }
+
+    /** 브로커가 없어도 뜬다. */
+    @Test
     fun `orchestrator has neither http nor a provider`() = start("orchestrator").use { context ->
         assertBackground(context)
         assertEquals(0, context.count<ProviderPort>())
+        assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
     }
 
     @Test
     fun `worker has only the fake provider`() = start("worker", "--PROVIDER_MODE=fake").use { context ->
         assertBackground(context)
+        assertEquals(0, context.count<OutboxRelayLoop>())
+        assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "실행기가 없으면 구독하지 않는다")
         assertEquals(
             listOf(FakeProvider::class),
             context.getBeansOfType(ProviderPort::class.java).values.map { it::class },
@@ -126,6 +149,10 @@ class RoleStartupTest {
             "--BOOTSTRAP_ADMIN_LOGIN_ID=",
             "--BOOTSTRAP_ADMIN_PASSWORD=",
             "--AUTH_COOKIE_SECURE=true",
+            // 연결할 브로커가 없다. relay 는 첫 주기를 기다리는 동안 끝난다
+            "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
+            "--KAFKA_ENV=test",
+            "--foundry.relay.poll-interval=1h",
         )
         // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
         val merged = (defaults + args).associateBy { it.substringBefore('=') }.values

@@ -27,10 +27,11 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    // 자동 구성은 쓰지 않는다. 역할별 설정은 adapter/kafka 에 있다
+    implementation("org.springframework.kafka:spring-kafka")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
-    testImplementation("org.apache.kafka:kafka-clients")
     // 계약 스키마 검증은 테스트에서만 쓴다
     testImplementation("com.networknt:json-schema-validator:3.0.9")
     // Docker 없이 앱 기동을 확인한다

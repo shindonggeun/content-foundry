@@ -9,9 +9,12 @@ enum class JobStatus {
     AWAITING_INPUT, BLOCKED, FAILED, CANCELLED, NEEDS_RECONCILIATION,
 }
 
-/** [topicSuffix] 는 `contracts/kafka/topics.txt` 의 이름이다. 환경 이름은 relay 가 붙인다. */
-enum class JobType(val topicSuffix: String, val requestedEvent: String) {
-    DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED"),
+/**
+ * [topicSuffix] 는 `contracts/kafka/topics.txt` 의 이름이고, [consumerRole] 은 consumer group 의 이름이자
+ * `inbox_events.consumer_role` 이다. 환경 이름은 Kafka adapter 가 붙인다.
+ */
+enum class JobType(val topicSuffix: String, val requestedEvent: String, val consumerRole: String) {
+    DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED", "discovery-v1"),
 }
 
 data class Job(
