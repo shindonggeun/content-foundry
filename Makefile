@@ -1,4 +1,4 @@
-.PHONY: dev test test-integration render-spike
+.PHONY: dev test test-integration render-spike render-scenes
 
 # API 실행. PostgreSQL 은 Infra 레포가 관리하고 접속 정보는 backend/.env 에 둔다
 dev:
@@ -17,3 +17,7 @@ test-integration:
 # 5초 한글 자막과 45초 장면 합성 MP4, 검사 결과를 workers/render/out 에 만든다. 고정된 Chromium 은 처음 실행할 때 받는다
 render-spike:
 	npm --prefix workers/render run render-spike
+
+# 45초 장면 합성 MP4 두 개만 만든다
+render-scenes:
+	npm --prefix workers/render run render-scenes

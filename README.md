@@ -20,7 +20,7 @@ PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리
 | --- | --- | --- |
 | 전체 테스트 | `make test` | `.\backend\gradlew.bat -p backend test`<br>`npm --prefix workers/render run typecheck`<br>`npm --prefix workers/render test` |
 | 한글 자막 5초 영상과 45초 장면 합성 영상 | `make render-spike` | `npm --prefix workers/render run render-spike` |
-| 45초 장면 합성 영상만 | `npm --prefix workers/render run render-scenes` | 같은 명령 |
+| 45초 장면 합성 영상만 | `make render-scenes` | `npm --prefix workers/render run render-scenes` |
 | API 실행 | `make dev` | `.\backend\gradlew.bat -p backend :apps:api:bootRun` |
 
 - 영상, 캡처, 결과 기록은 `workers/render/out/`에 만들어집니다. 렌더용 Chromium은 처음 실행할 때 내려받습니다.
@@ -76,7 +76,7 @@ Invoke-RestMethod "$api/jobs/$($job.jobId)" -WebSession $web
 - 입력 파일은 이름과 SHA-256으로만 받고 외부 네트워크를 쓰지 않습니다. 음악은 권리가 확인된(`CLEARED`) 파일만 받습니다.
 - 렌더가 끝나면 해상도, 길이, 무음, 음량 초과, 검은 화면, 자막 범위를 검사합니다. 하나라도 어긋나면 이유를 적고 결과를 내보내지 않습니다.
 - 결과 기록(JSON)에 타임라인과 입력 파일의 SHA-256, 권리 상태, 검사에서 잰 값이 남습니다.
-- 시험용 그림, 영상, 소리는 `render-scenes`가 실행할 때 코드로 만들며 저장소에 넣지 않습니다.
+- 시험용 그림, 영상, 소리는 `render-scenes`가 실행할 때 코드로 만들며 저장소에 넣지 않습니다. `npm run render-scenes -- scenes-8-images`처럼 이름을 주면 그 구성만 렌더합니다.
 
 ## CI
 
