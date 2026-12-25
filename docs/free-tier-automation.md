@@ -16,7 +16,7 @@
 지켜야 할 조건:
 
 - **ChatGPT 구독**은 [약관 3.1](https://openai.com/policies/sign-in-with-chatgpt-terms/)의 조건을 지킨다. 연결한 본인의 요청이나 본인이 명시적으로 허락한 자동 작업에만 쓴다. 계정을 돌려 쓰거나 다른 도구에 API처럼 열어 주지 않는다. 나중에 다른 사용자가 생기면 그 사람의 요청에 운영자의 구독을 쓸 수 없다.
-- **ChatGPT 토큰은 아직 홈서버에 두지 않는다.** 약관 1조는 토큰을 원격이나 관리형 환경에 저장하지 말라고 하고, 3.1과 [자체 VM 문서](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)는 본인이 관리하는 서버를 허용해 서로 엇갈린다. OpenAI의 허용 답변을 받기 전에는 토큰 파일과 구독 작업을 운영자 PC에 둔다. 홈서버의 Vault나 PostgreSQL에 암호화해 넣는 것도 홈서버 저장이므로 같은 조건을 따른다. PC가 꺼져 있으면 조사, 대본, 화면 검수는 기다린다. 문의 초안은 [시험 문서](chatgpt-plan-spike.md)에 있다.
+- **ChatGPT 토큰은 홈서버의 전용 볼륨에 파일로 둔다.** 운영자가 [trading-desk](https://github.com/shindonggeun/trading-desk/blob/d7a2b65/docs/deploy.md)에서 쓰는 방식이고 [자체 VM 문서](https://developers.openai.com/siwc/token-sharing-open-source/self-hosted-vms)도 토큰 파일을 옮기는 절차를 안내한다. 다만 약관 1조에는 토큰을 원격이나 관리형 환경에 저장하지 말라는 문장이 있어, OpenAI가 허용하지 않는다고 답하면 파일을 지우고 운영자 PC에서만 돌린다. 다른 앱의 토큰 파일을 복사하거나 함께 쓰지 않는다. 구독 한도는 trading-desk와 나눠 쓴다.
 - 이 연결은 [이미지 생성을 지원하지 않는다](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations). Codex 자체 로그인으로는 이미지를 만들 수 있지만 [구독 한도를 3~5배 빨리 쓰고, 프로그램으로 만들 때는 이미지 API를 쓰라고 안내한다](https://learn.chatgpt.com/docs/image-generation).
 - **OpenAI 크레딧**은 구독이 7일 이상 유지된 뒤 직접 신청한다. 첫 달은 남은 기간만큼만 나오고, 쓰지 않은 금액은 결제 주기가 끝나면 사라진다. 자동 충전을 끄고 [지출 상한](https://developers.openai.com/api/docs/guides/spend-limits)을 건다.
 - **Google 크레딧**은 혜택 페이지에서 직접 활성화한다. 선불 계정이면 [먼저 선불 금액(보통 최소 $5)을 넣어야 크레딧을 쓸 수 있고](https://aistudio.google.com/docs/billing), 그 뒤에는 크레딧이 먼저 빠진다. 선불 잔액이 0이 되면 크레딧도 쓰이지 않는다. 자동 충전은 끈다.
