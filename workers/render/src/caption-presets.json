@@ -1,0 +1,28 @@
+[
+  {
+    "id": "default",
+    "version": 1,
+    "fontId": "noto-sans-kr-700",
+    "fontSizePx": 76,
+    "lineHeight": 1.3,
+    "color": "#f5fbff",
+    "outline": null,
+    "box": { "background": "#091021", "paddingXPx": 32, "paddingYPx": 24, "radiusPx": 24 },
+    "align": "center",
+    "position": "bottom",
+    "safeArea": { "topPx": 76, "rightPx": 76, "bottomPx": 280, "leftPx": 76 }
+  },
+  {
+    "id": "test-outline",
+    "version": 1,
+    "fontId": "black-han-sans-400",
+    "fontSizePx": 116,
+    "lineHeight": 1.25,
+    "color": "#ffe14d",
+    "outline": { "color": "#000000", "widthPx": 10 },
+    "box": { "background": null, "paddingXPx": 16, "paddingYPx": 16, "radiusPx": 0 },
+    "align": "left",
+    "position": "middle",
+    "safeArea": { "topPx": 160, "rightPx": 76, "bottomPx": 280, "leftPx": 76 }
+  }
+]

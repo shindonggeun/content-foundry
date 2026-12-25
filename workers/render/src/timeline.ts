@@ -13,6 +13,8 @@ export interface RenderTarget {
 
 export interface CaptionTimeline {
   readonly schemaVersion: 1;
+  /** 등록된 자막 프리셋 ID. 없으면 default 를 쓴다. */
+  readonly captionPresetId?: string;
   readonly target: RenderTarget;
   readonly tracks: {readonly captions: readonly CaptionCue[]};
 }

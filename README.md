@@ -22,10 +22,29 @@ PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리
 | 한글 자막 5초 영상 | `make render-spike` | `npm --prefix workers/render run render-spike` |
 | API 실행 | `make dev` | `.\backend\gradlew.bat -p backend :apps:api:bootRun` |
 
-- 영상과 캡처는 `workers/render/out/`에 만들어집니다. 렌더용 Chromium은 처음 실행할 때 내려받습니다.
+- 영상과 캡처는 `workers/render/out/`에 자막 프리셋별로 만들어집니다. 렌더용 Chromium은 처음 실행할 때 내려받습니다.
 - API를 실행하려면 `backend/.env.example`을 `backend/.env`로 복사하고 이 프로젝트 전용 DB의 접속 정보를 채웁니다. 시작할 때 DB migration이 적용됩니다. `.env`는 커밋하지 않습니다.
 - API가 뜨면 `http://127.0.0.1:18080/actuator/health`가 `UP`을 반환합니다. `Ctrl+C`로 종료합니다.
 - `orchestrator`와 `worker` 역할은 아직 할 일이 없어 기동한 뒤 바로 끝납니다. 역할을 고르는 방법은 `backend/.env.example`에 있습니다.
+
+## 자막 폰트와 스타일
+
+자막 모양은 렌더 입력의 `captionPresetId`로 고릅니다. 적지 않으면 `default`를 씁니다. `test-outline`은 전환을 확인하는 시험용입니다.
+
+| 바꿀 것 | 파일 |
+| --- | --- |
+| 프리셋(크기, 줄 간격, 색, 외곽선, 배경, 정렬, 위치, 안전 영역) | `workers/render/src/caption-presets.json` |
+| 쓸 수 있는 폰트 목록 | `workers/render/fonts/fonts.json` |
+
+새 폰트는 이렇게 추가합니다.
+
+1. 영상 사용과 저장소 포함이 모두 허용되는 라이선스인지 확인합니다. 확인하지 못한 폰트는 커밋하지 않습니다.
+2. `workers/render/fonts/<폰트 ID>/`에 폰트 파일(`.ttf`, `.otf`)과 라이선스 원문(`.txt`, `.md`)을 넣습니다. 굵기마다 파일과 ID를 따로 둡니다.
+3. `fonts.json`에 ID, 폰트 이름(`family`), 굵기(`weight`), 폰트 파일과 라이선스 파일 경로, 출처, SHA-256을 적습니다. 굵기는 폰트 파일에 기록된 값(OS/2 `usWeightClass`)과 같아야 합니다. SHA-256은 `sha256sum <파일>`이나 PowerShell의 `Get-FileHash <파일>`로 구하고 소문자로 적습니다.
+4. `caption-presets.json`에 프리셋을 추가하고 `fontId`로 폰트를 고릅니다. 이미 쓰는 프리셋의 모양이나 폰트를 바꿀 때는 `version`을 올립니다. `default`를 바꾸면 모양을 고정한 `caption-style.test.ts`도 함께 고칩니다.
+5. `npm --prefix workers/render test`와 `npm --prefix workers/render run render-spike`를 실행하고 `workers/render/out/`의 프리셋별 캡처를 눈으로 확인합니다.
+
+목록에 없는 폰트, SHA-256이 다른 파일, 자막 글자가 없는 폰트는 다른 폰트로 바꾸지 않고 렌더 전에 거절합니다. 자막이 안전 영역을 벗어나도 거절합니다. 크기와 여백은 px 그대로 쓰므로 1080×1920이 아닌 영상에는 맞는 프리셋을 따로 만듭니다.
 
 ## CI
 
