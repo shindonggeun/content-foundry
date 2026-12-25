@@ -1,14 +1,20 @@
-.PHONY: dev test test-integration render-spike render-scenes
+.PHONY: dev dev-web test test-integration render-spike render-scenes
 
 # API 실행. PostgreSQL 은 Infra 레포가 관리하고 접속 정보는 backend/.env 에 둔다
 dev:
 	cd backend && sh gradlew :apps:api:bootRun
+
+# 관리 화면 실행(http://127.0.0.1:3000). API 는 make dev 로 따로 띄운다
+dev-web:
+	npm --prefix web run dev
 
 # Docker 가 없으면 컨테이너 테스트는 건너뛴다. CI 에서는 모두 실행된다
 test:
 	cd backend && sh gradlew test
 	npm --prefix workers/render run typecheck
 	npm --prefix workers/render test
+	npm --prefix web run typecheck
+	npm --prefix web test
 
 # 컨테이너 테스트를 건너뛰지 않는다. Docker 가 없으면 실패한다
 test-integration:

@@ -1,0 +1,48 @@
+{
+  "name": "@content-foundry/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../contracts/openapi.yaml -o src/api/schema.gen.ts",
+    "predev": "npm run generate",
+    "dev": "next dev -H 127.0.0.1 -p 3000",
+    "prebuild": "npm run generate",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 3000",
+    "prelint": "npm run generate",
+    "lint": "eslint --max-warnings 0 .",
+    "pretypecheck": "npm run generate",
+    "typecheck": "next typegen && tsc --noEmit",
+    "pretest": "npm run generate",
+    "test": "vitest run",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.9",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.3",
+    "jsdom": "31.3.0",
+    "openapi-typescript": "7.13.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}
