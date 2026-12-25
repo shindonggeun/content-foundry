@@ -1,5 +1,6 @@
+import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, rename, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
@@ -68,10 +69,9 @@ export interface RenderRequest {
   readonly name: string;
 }
 
-export type RenderReport = Awaited<ReturnType<typeof renderTimeline>>;
-
 /** 자동 검사를 모두 통과한 MP4 와 기록만 결과 폴더에 옮긴다. */
 export async function renderTimeline(session: RenderSession, {timelineJson, inputDir, name}: RenderRequest) {
+  assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/, 'Render name must be a plain file name');
   const started = performance.now();
   const {timeline, style, inputs, inputProps, composition, captionBoxes} =
     await prepareTimeline(session, timelineJson, inputDir);
@@ -111,6 +111,8 @@ export async function renderTimeline(session: RenderSession, {timelineJson, inpu
   };
   const reportDraft = join(session.stage, `${name}.json`);
   await writeFile(reportDraft, JSON.stringify(report, null, 2) + '\n');
+  // 기록이 있으면 그 영상도 다 옮겨진 것이다. 이전 기록이 새 영상 옆에 남지 않게 먼저 지운다.
+  await rm(join(session.outputDir, `${name}.json`), {force: true});
   await rename(draft, join(session.outputDir, `${name}.mp4`));
   await rename(reportDraft, join(session.outputDir, `${name}.json`));
   return report;

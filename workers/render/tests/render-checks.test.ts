@@ -58,10 +58,12 @@ test('all problems are reported together', () => {
   assert.equal(problemsOf({frames: 1, truePeakDbtp: 0, longestBlackMs: 4_000}).length, 3);
 });
 
-test('long quiet parts are allowed without voices or music, but a silent video is not', () => {
-  const plain = {...timeline, tracks: {captions: timeline.tracks.captions}};
-  assert.deepEqual(problemsOf({longestSilenceMs: 3_500}, plain), []);
-  assert.deepEqual(problemsOf({longestSilenceMs: 4_000}, plain), ['The whole video is silent']);
+test('a length between two frames is compared with the rounded-up video', () => {
+  // 실제 렌더에서 나온 길이다. 프레임과 AAC 패킷이 모두 올림돼 적힌 길이보다 50ms 넘게 길다.
+  for (const [durationMs, frames, measuredMs] of [[45_067, 1_353, 45_120], [44_535, 1_337, 44_587]]) {
+    const input = {...timeline, target: {...timeline.target, durationMs}};
+    assert.deepEqual(problemsOf({frames, durationMs: measuredMs}, input), []);
+  }
 });
 
 test('audio levels are read from the FFmpeg log', () => {
@@ -80,8 +82,8 @@ test('black frames are counted without the caption rows', () => {
   const frameSize = GRAY_WIDTH * GRAY_HEIGHT;
   const gray = Buffer.alloc(frameSize * 120, 128);
   // 0~9 프레임은 검고, 자막이 나오는 60~89 프레임은 자막 줄만 밝다.
-  gray.fill(16, 0, frameSize * 10);
-  gray.fill(16, frameSize * 60, frameSize * 90);
+  gray.fill(5, 0, frameSize * 10);
+  gray.fill(5, frameSize * 60, frameSize * 90);
   for (let frame = 60; frame < 90; frame += 1) {
     gray.fill(200, frameSize * frame + GRAY_WIDTH * 40, frameSize * frame + GRAY_WIDTH * 54);
   }
@@ -90,9 +92,10 @@ test('black frames are counted without the caption rows', () => {
   assert.equal(longestBlackMs(gray, {...timeline, tracks: {captions: []}}, []), 333);
 
   // 밝은 점이 2% 를 넘으면 어두운 그림이지 검은 화면이 아니다.
-  const dark = Buffer.alloc(frameSize, 16);
+  const dark = Buffer.alloc(frameSize, 5);
   dark.fill(128, 0, Math.ceil(frameSize * 0.02) + 1);
   assert.equal(longestBlackMs(dark, timeline, [box]), 0);
+  assert.equal(longestBlackMs(Buffer.alloc(frameSize * 60, 20), timeline, [box]), 0);
 });
 
 test('a real file with a black, silent second half fails', async () => {

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 import {prepareInputs} from '../src/render-inputs.ts';
-import {callFf} from '../src/render-tools.ts';
+import {callFf, probeFile} from '../src/render-tools.ts';
 import {inputPath, type AssetKind, type TimelineAsset} from '../src/timeline.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'render-inputs-'));
@@ -25,6 +25,10 @@ before(async () => {
   await make(frames, width * height * 10, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', pathOf('clip.mp4'));
   await make(samples, 96_000, pathOf('voice.wav'));
   await make(samples, 96_000, '-c:a', 'aac', pathOf('sound-only.mp4'));
+  await make(samples, 96_000, '-c:a', 'aac', '-f', 'mp4', pathOf('voice.m4a'));
+  await make(samples, 96_000, '-c:a', 'libmp3lame', pathOf('voice.mp3'));
+  await make(frames, width * height, '-frames:v', '1', '-update', '1', '-pix_fmt', 'yuvj420p', pathOf('photo.jpg'));
+  await make(frames, width * height, '-frames:v', '1', '-update', '1', '-vf', 'scale=8194:2', pathOf('wide.png'));
 });
 after(() => rmSync(root, {recursive: true}));
 
@@ -39,7 +43,7 @@ const prepare = (...assets: TimelineAsset[]) => prepareInputs(assets, inputDir, 
 
 test('verified bytes are copied and recorded with their measured length', async () => {
   const assets = [
-    assetFor('IMAGE', 'picture.png'), assetFor('VIDEO', 'clip.mp4', {durationMs: 1_050}), assetFor('AUDIO', 'voice.wav'),
+    assetFor('IMAGE', 'picture.png'), assetFor('VIDEO', 'clip.mp4', {durationMs: 1_002}), assetFor('AUDIO', 'voice.wav'),
   ];
   const inputs = await prepare(...assets);
   assert.deepEqual(inputs.map(({kind, durationMs}) => [kind, durationMs]), [['IMAGE', null], ['VIDEO', 1_000], ['AUDIO', 1_000]]);
@@ -59,9 +63,36 @@ test('a file with another hash is rejected and not copied', async () => {
 });
 
 test('a length that differs from the timeline is rejected with both values', async () => {
-  await assert.rejects(prepare(assetFor('AUDIO', 'voice.wav', {durationMs: 1_051})),
-    /voice\.wav is 1000ms, but the timeline says 1051ms \(tolerance 50ms\)/);
-  await assert.rejects(prepare(assetFor('VIDEO', 'clip.mp4', {durationMs: 949})), /clip\.mp4 is 1000ms, .* 949ms/);
+  await assert.rejects(prepare(assetFor('AUDIO', 'voice.wav', {durationMs: 1_003})),
+    /voice\.wav is 1000ms, but the timeline says 1003ms \(tolerance 2ms\)/);
+  await assert.rejects(prepare(assetFor('VIDEO', 'clip.mp4', {durationMs: 997})), /clip\.mp4 is 1000ms, .* 997ms/);
+});
+
+test('the other accepted formats pass with the length read by ffprobe', async () => {
+  await prepare(assetFor('IMAGE', 'photo.jpg'));
+  for (const file of ['voice.m4a', 'voice.mp3']) {
+    const {streams: [stream]} = await probeFile(pathOf(file));
+    await prepare(assetFor('AUDIO', file, {durationMs: Math.ceil(Number(stream.duration) * 1_000)}));
+  }
+});
+
+test('files that are too large to decode safely are rejected', async () => {
+  await assert.rejects(prepare(assetFor('IMAGE', 'wide.png')), /wide\.png is 8194x2, the limit is 8192px per side/);
+  const picture = assetFor('IMAGE', 'picture.png');
+  writeFileSync(pathOf('huge.png'), '');
+  truncateSync(pathOf('huge.png'), 64 * 1_024 ** 2 + 1);
+  await assert.rejects(prepare({...picture, file: 'huge.png'}), /huge\.png is 67108865 bytes, the limit for IMAGE is 67108864/);
+});
+
+test('animated pictures and playlists in front of a sound are rejected', async () => {
+  const picture = readFileSync(pathOf('picture.png'));
+  const chunk = Buffer.concat([Buffer.from([0, 0, 0, 8]), Buffer.from('acTL'), Buffer.alloc(12)]);
+  // 서명(8바이트)과 IHDR(25바이트) 뒤에 넣는다.
+  writeFileSync(pathOf('animated.png'), Buffer.concat([picture.subarray(0, 33), chunk, picture.subarray(33)]));
+  await assert.rejects(prepare(assetFor('IMAGE', 'animated.png')), /animated\.png is an animated PNG/);
+  writeFileSync(pathOf('list.mp3'),
+    Buffer.concat([Buffer.from('ffconcat version 1.0\nfile voice.wav\n#'), readFileSync(pathOf('voice.mp3'))]));
+  await assert.rejects(prepare(assetFor('AUDIO', 'list.mp3')), /list\.mp3 does not start with MP3 data/);
 });
 
 test('contents that do not match the kind are rejected', async () => {

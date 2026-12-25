@@ -9,8 +9,8 @@ const MAX_TRUE_PEAK_DBTP = -1;
 const BLACK_LIMIT_MS = 500;
 const SILENCE_NOISE_DB = -50;
 
-// FFmpeg blackdetect 의 기본값과 같다. Remotion 에 든 FFmpeg 에는 그 필터가 없어 작은 회색조 프레임으로 센다.
-const BLACK_LUMA = 0.1 * 255;
+// Remotion 에 든 FFmpeg 에는 blackdetect 가 없어 작은 회색조 프레임으로 센다. 밤하늘 같은 어두운 그림은 통과시킨다.
+const BLACK_LUMA = 10;
 const BLACK_PIXEL_RATIO = 0.98;
 export const GRAY_WIDTH = 36;
 export const GRAY_HEIGHT = 64;
@@ -42,17 +42,19 @@ export async function measureRender(
   // 한 번만 디코드해서 화면과 소리를 같이 잰다. rawvideo 형식이 없어 image2pipe 로 바이트만 받는다.
   const {stdout, stderr} = await callFf('ffmpeg', [
     '-hide_banner', '-nostats', '-i', resolve(path),
-    '-map', '0:v', '-vf', `scale=${GRAY_WIDTH}:${GRAY_HEIGHT},format=gray`, '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1',
+    '-map', '0:v', '-fps_mode', 'passthrough', '-vf', `scale=${GRAY_WIDTH}:${GRAY_HEIGHT},format=gray`, '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1',
     '-map', '0:a', '-af', `silencedetect=noise=${SILENCE_NOISE_DB}dB:d=0.1,loudnorm=print_format=json`, '-f', 'null', '-',
   ], {encoding: 'latin1', stripFinalNewline: false});
+  const gray = Buffer.from(stdout, 'latin1');
   return {
     width: visual?.width, height: visual?.height,
-    frameRate: visual?.avg_frame_rate, frames: Number(visual?.nb_frames),
+    // 파일에 적힌 수가 아니라 실제로 디코드된 프레임을 센다.
+    frameRate: visual?.avg_frame_rate, frames: gray.length / (GRAY_WIDTH * GRAY_HEIGHT),
     durationMs: Math.round(Number(format.duration) * 1_000),
     videoCodec: visual?.codec_name, pixelFormat: visual?.pix_fmt,
     audioCodec: audio?.codec_name, audioSampleRate: Number(audio?.sample_rate),
     ...parseAudioLog(stderr),
-    longestBlackMs: longestBlackMs(Buffer.from(stdout, 'latin1'), timeline, captionBoxes),
+    longestBlackMs: longestBlackMs(gray, timeline, captionBoxes),
     captionBoxes,
   };
 }
@@ -104,27 +106,29 @@ export function longestBlackMs(
 export function findRenderProblems(
   timeline: CaptionTimeline, {safeArea}: Pick<CaptionPreset, 'safeArea'>, measured: RenderMeasurements,
 ): string[] {
-  const {target: {width, height, fps, durationMs}, tracks: {music, captions}} = timeline;
+  const {target: {width, height, fps, durationMs}, tracks: {captions}} = timeline;
   const problems: string[] = [];
   const expect = (name: string, actual: unknown, expected: unknown) => {
     if (actual !== expected) problems.push(`${name} is ${actual}, expected ${expected}`);
   };
   expect('Resolution', `${measured.width}x${measured.height}`, `${width}x${height}`);
   expect('Frame rate', measured.frameRate, `${fps}/1`);
-  expect('Frame count', measured.frames, frameAt(durationMs, fps));
+  const frames = frameAt(durationMs, fps);
+  expect('Frame count', measured.frames, frames);
   expect('Video codec', measured.videoCodec, 'h264');
   expect('Pixel format', measured.pixelFormat, 'yuv420p');
   expect('Audio codec', measured.audioCodec, 'aac');
   expect('Audio sample rate', measured.audioSampleRate, 48_000);
   // 측정하지 못한 값(NaN)도 통과하지 않게 부정형으로 비교한다.
-  if (!(Math.abs(measured.durationMs - durationMs) <= DURATION_TOLERANCE_MS)) {
-    problems.push(`Duration is ${measured.durationMs}ms, expected ${durationMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`);
+  // 영상은 프레임 단위로 올림되고, 오디오 패킷만큼 조금 더 길 수 있다.
+  const videoMs = Math.round(frames * 1_000 / fps);
+  if (!(Math.abs(measured.durationMs - videoMs) <= DURATION_TOLERANCE_MS)) {
+    problems.push(`Duration is ${measured.durationMs}ms, expected ${videoMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`);
   }
 
-  const hasSound = Boolean(music) || captions.some((cue) => cue.voiceAssetId);
-  if (measured.longestSilenceMs >= durationMs - DURATION_TOLERANCE_MS) {
+  if (measured.longestSilenceMs >= videoMs - DURATION_TOLERANCE_MS) {
     problems.push('The whole video is silent');
-  } else if (hasSound && measured.longestSilenceMs > MAX_SILENCE_MS) {
+  } else if (measured.longestSilenceMs > MAX_SILENCE_MS) {
     problems.push(`Silence lasts ${measured.longestSilenceMs}ms, the limit is ${MAX_SILENCE_MS}ms`);
   }
   if (!(measured.truePeakDbtp <= MAX_TRUE_PEAK_DBTP)) {
