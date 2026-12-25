@@ -81,16 +81,25 @@
 | P0-04 | P0에서 제외. 저장 어댑터를 구현할 때 확인([ADR-018](decisions.md)) |
 | P0-05 | 통과(#16) |
 | P0-06 | 통과. 단, heap 사용량은 측정하지 않음 |
-| P0-07 | 렌더와 규격, 입력 거절은 통과. 한글과 줄바꿈의 사람 확인이 남음 |
+| P0-07 | 통과. 렌더와 규격, 입력 거절에 더해 2026-12-25에 사용자가 [render-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51737682841) 영상의 한글 자막을 확인 |
 
-P0-07의 사람 확인이 끝나면 P0를 종료한다. ARM64는 배포 대상을 정하는 P4 전에 확인한다.
+2026-12-25에 P0를 종료하고 P1을 시작했다. ARM64는 배포 대상을 정하는 P4 전에 확인한다.
+
+## 2026-12-25 · 로그인, 채널, 요청 멱등 (#18 첫 PR)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | V2 migration, 로그인·로그아웃·세션 조회, CSRF, 채널 등록·목록, 요청 멱등. 발굴 접수와 작업 조회는 둘째 PR |
+| 로컬 실행 | Windows 11, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 328건 중 291건 통과, 실패 0건, 건너뜀 37건(PostgreSQL 35, Kafka 2) |
+| CI 실행 | [backend-ci](https://github.com/shindonggeun/content-foundry/actions/runs/51749093131)(ubuntu-26.04)에서 333건 통과, 건너뜀 0건. PostgreSQL 40건과 Kafka 2건 포함. P1-24와 P1-12, P1-15의 채널 등록·목록 부분 확인 |
+| 검토 | DB, 보안, 워크플로, 계층, 전체 diff 검토에서 CRITICAL과 HIGH 0건. MEDIUM 지적은 V2를 머지하기 전에 반영 |
+| 남은 위험 | 로그인 시도 제한과 Host 검증이 없음([ADR-022](decisions.md)). 같은 키의 요청이 몰리면 연결 풀 4개가 최대 10초 묶일 수 있음 |
 
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
 | --- | --- | --- |
-| P0 | 한글 자막 영상의 사람 확인 | P0-07 확인 기록 |
-| P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~22 실제 결과 |
+| P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~24 실제 결과 |
 | P2 | 허용 fixture, 근거 최신성 기준, 원천 독립성, claim diff와 검수 UI 구현 | 승인된 근거 묶음 및 대본, 차단 경로 테스트 |
 | P3 | 로컬 렌더, 제작물 권리·QC·최종 해시, fake private upload | 실제 MP4와 FFprobe 결과 |
 | P4 승인 전 | 공유 Kafka 인증·ACL·quota 상태, Vault 정책, 유효 배치 호스트·DNS·인그레스·SSE, 운영 담당자 확인 | 승인된 계획과 격리 검증 기록 |

@@ -61,7 +61,7 @@ sequenceDiagram
 | 최대 시도 소진 | `FAILED` + terminal event 및 DLT. 관리자 re-drive는 현재 DB 상태로 재검증 후 새 generation |
 | 취소 | 대기·수락 상태는 현재 lease/generation을 무효화. 외부 요청 진행 중이면 대조가 끝날 때까지 결과 확정 보류 |
 
-업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
+업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. `attempt`는 되돌리지 않으며, 재처리와 실패가 아닌 중단 뒤의 재개는 `max_attempts`를 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
 
 초기 heartbeat 15~20초, lease 60초는 조정 가능한 시작값이다. P1에서 DB 지연과 executor 포화를 재현해 허용 지연을 정한다. worker 또는 relay가 생긴 효과를 잃지 않도록 파일은 attempt별 임시 경로에 쓴 뒤 checksum을 검사하고, 유효 token이 확보한 결과만 참조한다.
 

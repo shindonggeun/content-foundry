@@ -22,6 +22,11 @@ object Contracts {
 
     fun schema(node: JsonNode): Schema = registry.getSchema(node)
 
+    /** `components/schemas` 의 스키마. `$ref` 가 가리키는 다른 스키마도 함께 읽는다. */
+    fun openApiSchema(name: String): Schema = schema(
+        json.createObjectNode().put("\$ref", "#/components/schemas/$name").set("components", openApi["components"]),
+    )
+
     /** 실패 위치를 JSON Pointer 로 모은다. 빠졌거나 정의하지 않은 필드는 그 필드 이름까지 붙인다. */
     fun violations(schema: Schema, instance: JsonNode): Set<String> = schema.validate(instance)
         .map { error ->

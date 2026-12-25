@@ -1,6 +1,8 @@
 package foundry
 
+import foundry.api.CSRF_HEADER
 import foundry.api.ErrorCode
+import foundry.api.SESSION_COOKIE
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.request
@@ -39,29 +41,44 @@ class OpenApiContractTest @Autowired constructor(
         val response = request(port, "GET", "/api/v1/channels")
         assertEquals(401, response.statusCode())
         val body = Contracts.json.readTree(response.body())
-        val schema = Contracts.schema(document.at("/components/schemas/Error"))
-        assertEquals(emptySet<String>(), Contracts.violations(schema, body))
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("Error"), body))
         assertEquals("AUTHENTICATION_REQUIRED", body["code"].asString())
     }
 
     @Test
-    fun `every operation declares its phase and only health is public`() {
+    fun `every operation declares its phase and only health and login are public`() {
         operations.forEach { assertTrue(it.node.path("x-phase").asString().matches(Regex("P[0-6]")), it.path) }
         val public = operations.filter { (it.node["security"] ?: document["security"]).isEmpty }
-        assertEquals(listOf("GET /actuator/health"), public.map { "${it.method} ${it.path}" })
+        assertEquals(
+            setOf("GET /actuator/health", "POST /api/v1/auth/login"),
+            public.map { "${it.method} ${it.path}" }.toSet(),
+        )
         val api = operations.filter { it.path.startsWith("/api/v1/") }
         assertEquals(operations.size - 1, api.size)
         api.forEach { assertTrue(it.node["responses"].has("401"), "${it.method} ${it.path}") }
     }
 
     @Test
-    fun `every POST requires an idempotency key`() {
+    fun `every change needs the session cookie and its csrf token`() {
+        val schemes = document.at("/components/securitySchemes").properties()
+            .associate { (name, scheme) -> name to "${scheme["in"].asString()} ${scheme["name"].asString()}" }
+        assertEquals(mapOf("sessionCookie" to "cookie $SESSION_COOKIE", "csrfToken" to "header $CSRF_HEADER"), schemes)
+        operations.filterNot { it.path in setOf("/actuator/health", "/api/v1/auth/login") }.forEach { operation ->
+            val required = (operation.node["security"] ?: document["security"]).values().single().propertyNames().toSet()
+            val expected = if (operation.method == "GET") setOf("sessionCookie") else setOf("sessionCookie", "csrfToken")
+            assertEquals(expected, required, "${operation.method} ${operation.path}")
+        }
+    }
+
+    /** 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. */
+    @Test
+    fun `every POST outside auth requires an idempotency key`() {
         val key = document.at("/components/parameters/IdempotencyKey")
         assertEquals("Idempotency-Key", key["name"].asString())
         assertEquals("header", key["in"].asString())
         assertTrue(key["required"].asBoolean())
         assertEquals(listOf(8, 128), listOf(key.at("/schema/minLength").asInt(), key.at("/schema/maxLength").asInt()))
-        operations.filter { it.method == "POST" }.forEach { operation ->
+        operations.filter { it.method == "POST" && !it.path.startsWith("/api/v1/auth/") }.forEach { operation ->
             val refs = operation.node["parameters"].values().map { it.path("\$ref").asString() }
             assertTrue("#/components/parameters/IdempotencyKey" in refs, operation.path)
         }

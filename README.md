@@ -1,6 +1,6 @@
 # Content Foundry
 
-검증한 출처와 주장에 기반해 콘텐츠를 제작하고, 사람의 검수를 거쳐 발행하는 파이프라인입니다. 현재 P0(로컬 기반과 계약)까지 구현했습니다. 로그인과 작업 처리는 P1에서 추가하므로 지금 API는 health 외의 요청을 모두 401로 거절합니다.
+검증한 출처와 주장에 기반해 콘텐츠를 제작하고, 사람의 검수를 거쳐 발행하는 파이프라인입니다. P0(로컬 기반과 계약)를 마치고 P1을 구현하고 있습니다. 지금 API는 상태 확인, 로그인, 채널 등록과 목록까지 동작하고, 작업 처리는 이어서 추가합니다.
 
 ## 준비물
 
@@ -25,7 +25,26 @@ PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리
 - 영상과 캡처는 `workers/render/out/`에 자막 프리셋별로 만들어집니다. 렌더용 Chromium은 처음 실행할 때 내려받습니다.
 - API를 실행하려면 `backend/.env.example`을 `backend/.env`로 복사하고 이 프로젝트 전용 DB의 접속 정보를 채웁니다. 시작할 때 DB migration이 적용됩니다. `.env`는 커밋하지 않습니다.
 - API가 뜨면 `http://127.0.0.1:18080/actuator/health`가 `UP`을 반환합니다. `Ctrl+C`로 종료합니다.
+- 로그인하려면 아래 [로컬 관리자와 로그인](#로컬-관리자와-로그인)을 따릅니다. 상태 확인과 로그인 외의 경로는 세션이 없으면 401입니다.
 - `orchestrator`와 `worker` 역할은 아직 할 일이 없어 기동한 뒤 바로 끝납니다. 역할을 고르는 방법은 `backend/.env.example`에 있습니다.
+
+### 로컬 관리자와 로그인
+
+1. `backend/.env`에 `spring.profiles.active=api,dev`, `BOOTSTRAP_ADMIN_LOGIN_ID`, `BOOTSTRAP_ADMIN_PASSWORD`(12자 이상), `AUTH_COOKIE_SECURE=false`를 적고 API를 실행합니다. 그 로그인 ID가 없을 때만 만들고, 이미 있으면 비밀번호와 권한을 바꾸지 않습니다.
+2. 만든 뒤에는 `BOOTSTRAP_ADMIN_*` 값을 지워도 됩니다. `dev`나 `test` 프로필이 아닌데 값이 남아 있으면 API가 기동하지 않습니다.
+3. 로그인하면 세션 쿠키와 `csrfToken`을 받습니다. 조회는 쿠키만, 변경은 `X-CSRF-Token`과 `Idempotency-Key`도 보냅니다. PowerShell에서는 다음과 같이 확인합니다.
+
+```powershell
+$api = "http://127.0.0.1:18080/api/v1"
+$body = @{ loginId = "<로그인 ID>"; password = (Read-Host "비밀번호") } | ConvertTo-Json
+$login = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType "application/json" -Body $body -SessionVariable web
+$headers = @{ "X-CSRF-Token" = $login.csrfToken; "Idempotency-Key" = [guid]::NewGuid().ToString() }
+$channel = '{"slug":"it-science","locale":"ko-KR","zoneId":"Asia/Seoul"}'
+Invoke-RestMethod "$api/channels" -Method Post -ContentType "application/json" -Headers $headers -Body $channel -WebSession $web
+Invoke-RestMethod "$api/channels" -WebSession $web
+```
+
+`Secure` 쿠키는 HTTPS 전용이라 로컬 HTTP에서만 끕니다. `dev`나 `test` 프로필이 아니거나 `prod`가 함께 있으면 `AUTH_COOKIE_SECURE=false`로 기동하지 않습니다.
 
 ## 자막 폰트와 스타일
 

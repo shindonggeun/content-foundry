@@ -6,25 +6,36 @@
 
 | 범위 | 테이블과 규칙 |
 | --- | --- |
-| 채널과 인증 | `channels`, `channel_connections`, 채널 멤버십. 읽기·쓰기·승인에서 동일한 범위 검사. 외부 토큰은 secret 참조로 저장 |
+| 채널과 인증 | `users`, `user_sessions`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰은 해시만, 외부 토큰은 secret 참조로 저장 |
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
-| 업무 실행 | `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 업무 idem key, consumer role + event ID, job + attempt 번호 유일성 |
+| 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
 
-- API 멱등 요청의 범위는 채널·요청 종류·호출자와 키다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 요청 해시는 메서드, 자원 ID를 포함한 실제 경로, 정규화한 본문을 묶어 만든다. 경로를 빼면 다른 작업에 보낸 재시도가 같은 요청으로 보인다. 인증 후 키와 요청 해시를 비교한다. 동일 해시의 재요청은 기존 응답을 반환하고 다른 해시는 충돌 처리한다. 업무 멱등 키는 채널·subject 종류와 ID·subject 버전·step·parameter hash로 별도 관리한다.
+- API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
+- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다.
+- `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
 - `RETRY_WAIT` due 시각, `RUNNING` lease, 미전송 outbox를 인덱싱한다. Inbox와 이벤트 tombstone은 허용 재생 기간과 복구 여유를 기준으로 보존한다.
 - 예산은 필요한 한도 행을 정해진 순서로 잠그고 예약·원장·공급사 요청을 한 트랜잭션에 커밋한 뒤, 트랜잭션 밖에서 제출한다. 제출하지 않은 것이 확인된 예약만 해제하고, 결과를 모르는 요청은 `NEEDS_RECONCILIATION`으로 두고 예약을 유지한다. 서로 다른 단위의 한도는 합산하지 않는다.
 - Flyway가 스키마를 소유한다. P0에서 빈 DB 마이그레이션과 재시작을 검사한다. 기존 데이터가 생기면 이전 버전 DB의 복제본을 대상으로 마이그레이션과 구버전 호환을 검증한다.
 
+### 요청 멱등 처리
+
+- 요청 해시 v1은 `idem-v1`, 메서드, 경로, 본문 필드의 (이름, 값) 쌍을 순서대로 넣고 값마다 길이를 붙인 SHA-256이다. 각 값은 `길이:값` 모양으로 구분자 없이 잇는다. 길이는 UTF-16 코드 단위이고, 이어 붙인 문자열을 UTF-8 바이트로 바꿔 해시한다. 경로는 받은 URI가 아니라 검증한 ID로 다시 만들고 쿼리는 넣지 않는다. 경로를 빼면 다른 작업에 보낸 재시도가 같은 요청으로 보인다.
+- 필드는 JSON Pointer 이름순으로 넣는다. 값은 다듬지 않고 받은 그대로, 정수는 10진 문자열로 넣는다. 값이 없는 선택 필드는 보내지 않은 것과 같다. 모르는 필드와 중복 키는 해시를 만들기 전에 400이다. 그래서 키 순서와 공백, escape만 다른 본문은 같은 요청이다.
+- 검사 순서는 401, 403(CSRF), 400(형식), 404·403(멤버십·역할·관리자), 멱등 기록, 422(업무 규칙), 쓰기다. 권한을 먼저 보므로 권한이 회수된 뒤의 재요청은 저장된 응답을 받지 못한다.
+- 멱등 기록은 업무 쓰기보다 먼저 같은 트랜잭션에 넣는다. 같은 키의 요청은 앞의 트랜잭션이 끝날 때까지 기다렸다가 저장된 응답이나 409를 받고, 앞의 트랜잭션이 롤백되면 첫 요청이 된다. 10초 안에 끝나지 않으면 롤백하고 500이며, 같은 키로 다시 보낼 수 있다.
+- 성공한 응답의 상태, `Location`, 본문만 저장하고 재요청에 그대로 돌려준다. 오류는 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다. 응답을 받지 못한 요청은 같은 키로 다시 보내 결과를 확인한다.
+
 ## REST / SSE
 
 | 작업 | v1 진입점 | 확인할 응답과 효과 |
 | --- | --- | --- |
-| 채널 관리 | `POST/GET /api/v1/channels` | 사용자 범위 내 생성·목록, 채널 ID 확정 |
+| 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401 |
+| 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
@@ -34,11 +45,12 @@
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. JSON 본문은 64KiB까지 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
-| `AUTHENTICATION_REQUIRED` | 401 | 유효 인증 없음 |
+| `AUTHENTICATION_REQUIRED` | 401 | 유효한 세션 없음. 로그인 실패 포함 |
+| `CSRF_TOKEN_INVALID` | 403 | 세션은 유효하지만 변경 요청에 그 세션의 `X-CSRF-Token`이 없음 |
 | `CHANNEL_ACCESS_DENIED` | 403 | 채널 멤버지만 그 행동의 권한이 없음. 채널 등록은 관리자가 아님 |
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
@@ -52,7 +64,29 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
 
-인증 방식은 #18에서 정한다. 기준 명세 13절은 HttpOnly 세션과 CSRF 방어를 요구한다. bearer 토큰을 쓰면 CSRF 방어는 필요 없지만 브라우저의 기본 `EventSource`가 `Authorization` 헤더를 보내지 못해 SSE 연결 방법을 따로 정해야 한다. 지금 `openapi.yaml`의 bearer 표기와 CSRF를 끈 설정은 임시다.
+### 인증
+
+인증은 HttpOnly 세션 쿠키와 CSRF 토큰으로 한다([ADR-022](decisions.md)).
+
+- 로그인하면 `cf_session` 쿠키(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`)와 본문의 `csrfToken`을 받는다. 쿠키 값은 본문에 없고 DB에는 해시만 있다. 세션은 로그인한 때부터 12시간 뒤 만료되고 늘어나지 않는다.
+- 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 세션이 같으면 바뀌지 않으며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
+- 세션, 사용자의 활성 여부, 관리자 여부는 요청마다 DB에서 읽는다. 로그아웃, 만료, 비활성화는 다음 요청부터 적용된다.
+- SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않으므로 화면을 같은 origin에 두는 구성을 전제로 한다(#29).
+
+### 채널 역할
+
+역할은 `VIEWER` ⊂ `EDITOR` ⊂ `REVIEWER` ⊂ `OWNER` 순서로 앞의 권한을 포함한다. 관리자(`users.is_admin`)는 채널을 만들 수 있을 뿐이고, 멤버가 아닌 채널은 볼 수 없다.
+
+| 행동 | 비멤버 | VIEWER | EDITOR | REVIEWER | OWNER |
+| --- | --- | --- | --- | --- | --- |
+| 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
+| 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
+| 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
+| 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
+| 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
+
+편집한 사람이 검수자이면 자기 편집을 승인할 수 있다. 한 사람이 운영하는 것을 전제로 하며, 여러 명이 쓰기 전에 다시 정한다.
 
 ## Kafka envelope
 

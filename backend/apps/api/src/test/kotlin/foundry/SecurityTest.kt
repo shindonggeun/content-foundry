@@ -1,18 +1,28 @@
 package foundry
 
+import foundry.application.auth.PasswordHasher
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
+import foundry.support.FakeAuthStore
+import foundry.support.assertError
 import foundry.support.request
+import foundry.support.sendHead
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 
-/** 인증 없이 열리는 경로는 health 조회 하나다. */
+/** 인증 없이 열리는 경로는 health 조회와 로그인뿐이다. 로그인은 [AuthControllerTest] 가 본다. */
 @ApiServerTest
-class SecurityTest(@param:LocalServerPort private val port: Int) {
+class SecurityTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
+    private val store: FakeAuthStore,
+    private val passwords: PasswordHasher,
+) {
     @Test
     fun `health is public and hides component details`() {
         val response = request(port, "GET", "/actuator/health")
@@ -29,6 +39,9 @@ class SecurityTest(@param:LocalServerPort private val port: Int) {
         "POST, /api/v1/channels",
         "PATCH, /api/v1/contents/00000000-0000-4000-8000-000000000001",
         "DELETE, /api/v1/channels/00000000-0000-4000-8000-000000000001",
+        "POST, /api/v1/auth/logout",
+        "GET, /api/v1/auth/session",
+        "GET, /api/v1/auth/login",
         "GET, /no-such-path",
         "GET, /",
         "GET, /error",
@@ -45,6 +58,49 @@ class SecurityTest(@param:LocalServerPort private val port: Int) {
     fun `unverified credentials are ignored`() {
         assertUnauthorized("GET", "/api/v1/channels", "Authorization", "Bearer not-a-real-token")
         assertUnauthorized("GET", "/api/v1/channels", "Authorization", "Basic dXNlcjpwYXNzd29yZA==")
+        listOf("", "not-a-token", "A".repeat(43)).forEach { token ->
+            assertUnauthorized("GET", "/api/v1/channels", "Cookie", "cf_session=$token")
+            // 세션이 없으면 CSRF 토큰보다 인증을 먼저 묻는다
+            assertUnauthorized("POST", "/api/v1/channels", "Cookie", "cf_session=$token", "X-CSRF-Token", "x")
+        }
+    }
+
+    @Test
+    fun `changes need the csrf token of the same session`() {
+        val (session, other) = List(2) { store.addUser(passwords).openSession(port) }
+        val tokens = listOf(null, "", "wrong", other.csrfToken, session.csrfToken.uppercase())
+        listOf("POST /api/v1/auth/logout", "POST /api/v1/channels", "DELETE /no-such-path").forEach { target ->
+            val (method, path) = target.split(" ")
+            tokens.forEach { token ->
+                val csrf = token?.let { arrayOf("X-CSRF-Token", it) }.orEmpty()
+                assertError(403, "CSRF_TOKEN_INVALID", request(port, method, path, "Cookie", session.cookie, *csrf))
+            }
+        }
+        // 거절된 로그아웃은 세션을 끝내지 않는다. 조회에는 토큰이 필요 없다
+        assertEquals(200, request(port, "GET", "/api/v1/auth/session", "Cookie", session.cookie).statusCode())
+    }
+
+    /** 본문을 보내지 않고 응답을 기다린다. 서버가 본문을 먼저 읽으면 시간 초과로 실패한다. */
+    @Test
+    fun `refused requests are answered before their body arrives`() {
+        // multipart 기본 상한(10MB)보다 작아야 한다. 넘으면 읽지 않고 거절돼 설정이 켜져 있어도 통과한다
+        val body = "Content-Length: 1000000"
+        val form = sendHead(port, "PUT /api/v1/channels HTTP/1.1", body, "Content-Type: application/x-www-form-urlencoded")
+        assertTrue(form.startsWith("HTTP/1.1 401 "), form)
+        val login = "POST /api/v1/auth/login HTTP/1.1"
+        val multipart = sendHead(port, login, body, "Content-Type: multipart/form-data; boundary=x")
+        assertTrue(multipart.startsWith("HTTP/1.1 400 ") && "VALIDATION_FAILED" in multipart, multipart)
+    }
+
+    @Test
+    fun `health does not depend on the session store`() {
+        val session = store.addUser(passwords).openSession(port)
+        store.unavailable = true
+        try {
+            assertEquals(200, request(port, "GET", "/actuator/health", "Cookie", session.cookie).statusCode())
+        } finally {
+            store.unavailable = false
+        }
     }
 
     @Test
@@ -58,7 +114,7 @@ class SecurityTest(@param:LocalServerPort private val port: Int) {
     private fun assertUnauthorized(method: String, path: String, vararg headers: String) {
         val response = request(port, method, path, *headers)
         assertEquals(401, response.statusCode())
-        assertEquals("Bearer", response.headers().firstValue("WWW-Authenticate").orElse(null))
+        assertEquals("Session", response.headers().firstValue("WWW-Authenticate").orElse(null))
         assertEquals(emptyList<String>(), response.headers().allValues("Set-Cookie"))
         val expected = """{"code":"AUTHENTICATION_REQUIRED","message":"인증이 필요합니다",""" +
             """"traceId":"${traceId(response.body())}","details":[]}"""
