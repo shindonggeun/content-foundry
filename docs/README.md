@@ -20,6 +20,8 @@
 | REST · DB · 이벤트 구현 | [인터페이스와 데이터 계약](contracts.md) | 권한, 상태 전이, 데이터 무결성 |
 | 리서치 · 검수 설계 | [팩트체크와 검수](editorial-review.md) | 근거 계보, 승인 해시, 발행·정정 조건 |
 | 에셋 · 렌더 · 발행 설계 | [미디어 제작과 발행](media-and-publication.md) | 어댑터, 안전한 import, 파일 QC, 비공개 업로드 |
+| 자동 제작과 비용 한도 | [크레딧과 무료 한도 안의 자동 제작](free-tier-automation.md) | 단계별 한도, 확인 두 번, 멈추는 조건 |
+| 음성 선택 | [무료 한국어 음성 후보](voice-options.md) | 상업 이용 조건, 한도, 청취 시험 |
 | 공유 자원 연결 검토 | [인프라 통합](infra-integration.md) | 환경별 경계와 운영 서비스 보호 |
 | 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |
 | 단계 종료 | [인수 테스트](verification-plan.md) · [작업 기록](project-log.md) | 실제 실행 증거와 미해결 작업 |
