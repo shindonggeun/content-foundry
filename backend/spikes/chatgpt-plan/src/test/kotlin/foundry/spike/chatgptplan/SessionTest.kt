@@ -146,7 +146,7 @@ class SessionTest : SpikeTest() {
             files.forEach { assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(it))) }
         } else {
             val principals = (files + dir).flatMap { Files.getFileAttributeView(it, AclFileAttributeView::class.java).acl }.map { it.principal() }
-            assertEquals(setOf(Files.getOwner(files.first())), principals.toSet())
+            assertEquals(setOf(CredentialStore.currentWindowsUser()), principals.toSet())
         }
     }
 

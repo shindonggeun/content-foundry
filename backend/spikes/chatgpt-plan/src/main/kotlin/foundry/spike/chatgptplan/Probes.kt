@@ -157,7 +157,11 @@ enum class Probe(val id: String, private val prompt: String) {
 
     private fun judgeColors(text: String): Judgement {
         val seen = Regex("[a-z]+").findAll(text.lowercase()).map { it.value }.filter { it in ColorBands.NAMES }.toList()
-        return if (seen == ColorBands.NAMES) success("색 4개의 순서를 맞게 읽음") else failure("이미지를 받았지만 색을 잘못 읽음")
+        return when {
+            seen == ColorBands.NAMES -> success("색 4개의 순서를 맞게 읽음")
+            seen.isEmpty() -> unknown("완료됐지만 답에 영어 색 이름이 없음")
+            else -> failure("이미지를 받았지만 색을 잘못 읽음")
+        }
     }
 
     private fun judgeKorean(text: String): Judgement {
@@ -240,6 +244,10 @@ class ProbeRunner(private val session: Session, private val api: PlanApi, privat
         (request.get("input") as ArrayNode).addAll(answer.output).addAll(results)
         val final = api.respond(accessToken, request)
         val judgement = probe.judge(final)
-        return final to if (judgement.verdict == Verdict.SUCCESS) judgement else Judgement(judgement.verdict, "함수 결과 전달: ${judgement.reason}")
+        if (judgement.verdict == Verdict.SUCCESS) return final to judgement
+        // 암호화된 내용이 없는 추론 항목은 서버가 찾지 못해 거절할 수 있다. 함수 도구가 안 된다는 뜻이 아니다
+        val incomplete = answer.output.any { it.text("type") == "reasoning" && it.text("encrypted_content") == null }
+        val verdict = if (incomplete) Verdict.UNKNOWN else judgement.verdict
+        return final to Judgement(verdict, "함수 결과 전달: ${judgement.reason}" + if (incomplete) ", 추론 항목에 암호화된 내용이 없음" else "")
     }
 }

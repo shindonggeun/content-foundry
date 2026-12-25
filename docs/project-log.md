@@ -125,8 +125,8 @@
 | 준비 확인 | 결과 |
 | --- | --- |
 | 시험 도구 | `backend/spikes/chatgpt-plan`. API jar에 들어가지 않고, `CI` 환경변수가 있으면 외부 호출 전에 거절 |
-| 로컬 실행 | Linux, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 430건 중 381건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2). 새 시험 도구의 77건은 모두 실행했고 127.0.0.1의 가짜 서버만 사용 |
-| 남은 위험 | 실제 응답 형식이 공식 문서와 다르면 시험이 실패할 수 있음. Windows에서는 실행해 보지 못했고, Windows 줄바꿈만 Linux에서 흉내 내 77건을 통과. 비공개 레포와 홈서버의 허용 여부는 OpenAI 답변이 필요 |
+| 로컬 실행 | Linux, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 431건 중 382건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2). 새 시험 도구의 78건은 모두 실행했고 127.0.0.1의 가짜 서버만 사용 |
+| 남은 위험 | 실제 응답 형식이 공식 문서와 다르면 시험이 실패할 수 있음. Windows에서는 실행해 보지 못했고, Windows 줄바꿈만 Linux에서 흉내 내 78건을 통과. 비공개 레포와 홈서버의 허용 여부는 OpenAI 답변이 필요 |
 
 ## 남은 작업
 
