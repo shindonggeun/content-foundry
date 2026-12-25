@@ -107,15 +107,14 @@ class OutboxRelayKafkaTest @Autowired constructor(
         assertEquals(1, workflow.attempts(job))
     }
 
-    /** 없는 토픽은 max.block.ms 만큼 막은 뒤 실패한다. 묶음이 1개여도 다음 주기에는 뒤의 행이 나간다. */
+    /** 없는 토픽은 max.block.ms 만큼 막은 뒤 실패한다. 행마다 막으면 다섯 건이 전송 시간 20초를 다 쓴다. */
     @Test
-    fun `an event without a topic holds back only itself`(output: CapturedOutput) {
-        val lost = workflow.addEvent("job.research.v1")
+    fun `events without a topic do not hold back the ones behind them`(output: CapturedOutput) {
+        val missing = List(5) { workflow.addEvent("job.research.v1") }
+        val lost = missing.first()
         val job = workflow.startRun()
-        val relay = OutboxRelay(outbox, publisher, 1, CLAIM_TTL)
-        assertEquals(1, relay.publishDue())
-        assertEquals("PENDING", workflow.outboxStatus(lost))
-        assertEquals(1, relay.publishDue())
+        assertEquals(6, relay().publishDue())
+        assertEquals(setOf("PENDING"), missing.map(workflow::outboxStatus).toSet())
         assertEquals("SENT", workflow.outboxStatus(workflow.eventId(job)))
         assertEquals(1, env.records(TOPIC).size)
         assertTrue("eventId=$lost topic=${env.settings.topic("job.research.v1")}" in output.all)

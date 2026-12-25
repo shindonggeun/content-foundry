@@ -41,7 +41,7 @@ for round in 1 2; do
   expect "api $round 회차 종료 코드(SIGTERM)" 143 "$code"
 done
 
-# HTTP 가 없는 역할은 로그로 기동을 확인한다. 브로커가 없어도 떠 있고 SIGTERM 에 끝난다
+# HTTP 가 없는 역할은 로그로 기동을 확인한다. 보낼 명령이 없어 브로커에는 접속하지 않고, relay 의 DB 조회만 확인한다
 for role in orchestrator worker; do
   SPRING_PROFILES_ACTIVE=$role PROVIDER_MODE=fake KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9 KAFKA_ENV=ci \
     java -jar "$jar" > "$logs/$role.log" 2>&1 &
@@ -55,6 +55,7 @@ for role in orchestrator worker; do
   alive=no
   if kill -0 "$pid" 2>/dev/null && grep -q 'Started ContentFoundryApplication' "$logs/$role.log"; then alive=yes; fi
   expect "$role 기동 3초 뒤 실행 중" yes "$alive"
+  expect "$role relay 오류" 0 "$(grep -c 'outbox 를 처리하지 못했습니다' "$logs/$role.log" || true)"
   kill -TERM "$pid"
   code=0
   wait "$pid" || code=$?

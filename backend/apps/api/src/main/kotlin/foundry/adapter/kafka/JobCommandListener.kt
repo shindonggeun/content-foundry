@@ -20,7 +20,7 @@ class RejectedCommandException(val field: String) : RuntimeException("실행 명
 class JobCommandListener(
     private val executor: JobExecutor,
     private val json: JsonMapper,
-    private val accept: (role: String, command: JobCommand) -> AcceptResult,
+    private val accept: (JobCommand) -> AcceptResult,
 ) : AcknowledgingMessageListener<String, String> {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -37,8 +37,8 @@ class JobCommandListener(
             throw rejected
         }
         MDC.putCloseable("traceId", command.traceId).use {
-            val result = accept(type.consumerRole, command)
-            // 여기서 실패하면 실행하지 않는다. 다시 받은 명령은 Duplicate 가 되고 작업은 lease 만료로 복구한다
+            val result = accept(command)
+            // 여기서 예외가 나면 실행하지 않는다. 다시 받은 명령은 Duplicate 가 되고 작업은 lease 만료로 복구한다
             checkNotNull(acknowledgment).acknowledge()
             when (result) {
                 is AcceptResult.Accepted -> executor.submit(result.job)

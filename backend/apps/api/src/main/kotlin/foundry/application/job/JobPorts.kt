@@ -1,6 +1,7 @@
 package foundry.application.job
 
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
 /** 채널을 대상으로 하는 새 작업. [parameterHash] 는 [input] 의 해시이고 업무 멱등 키의 일부다. */
@@ -26,6 +27,15 @@ interface JobStore {
     /** 잠근 READY 작업을 RUNNING 으로 바꾸고 새 lease 와 시도를 기록한다. */
     fun startAttempt(jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration): AcceptedJob
 }
+
+/** relay 가 잡은 outbox 행. [envelope] 은 저장된 JSON 이고, relay 가 모르는 필드도 그대로 보낸다. */
+class ClaimedEvent(
+    val eventId: UUID,
+    val topicSuffix: String,
+    val partitionKey: String,
+    val envelope: String,
+    val createdAt: Instant,
+)
 
 interface OutboxStore {
     /** 이벤트를 만드는 변경과 같은 트랜잭션에서 부른다. */

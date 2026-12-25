@@ -12,12 +12,12 @@ class JobAcceptance(
     private val leaseTtl: Duration,
 ) {
     /** 예외가 나면 아무것도 남지 않으므로 같은 명령을 다시 처리한다. */
-    fun accept(role: String, command: JobCommand): AcceptResult {
+    fun accept(command: JobCommand): AcceptResult {
         val job = jobs.lockForAcceptance(command.jobId)
         val ignored = decide(command, job)
         // 무시로 기록하면 때가 돼도 실행되지 않는다
         check(ignored != null || job?.due == true) { "next_run_at 보다 먼저 온 명령입니다" }
-        if (!inbox.record(role, command.eventId, ignored)) return AcceptResult.Duplicate
+        if (!inbox.record(command.type.consumerRole, command.eventId, ignored)) return AcceptResult.Duplicate
         if (ignored != null) return AcceptResult.Ignored(ignored)
         return AcceptResult.Accepted(jobs.startAttempt(command.jobId, command.generation, workerId, leaseTtl))
     }
