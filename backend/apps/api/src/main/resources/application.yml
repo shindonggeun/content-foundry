@@ -31,6 +31,8 @@ spring:
 server:
   address: 127.0.0.1
   port: ${API_PORT:18080}
+  # X-Forwarded-Host 를 Host 로 읽지 않는다. 일부 배포 환경에서는 Boot 의 기본값이 달라진다(HostFilter)
+  forward-headers-strategy: none
 management:
   endpoints:
     web:
@@ -41,6 +43,9 @@ logging:
     # 오류 응답의 traceId 로 로그를 찾는다
     correlation: "[%X{traceId:-}] "
 foundry:
+  http:
+    # 이 이름으로 온 요청만 받는다. 포트 없이 쉼표로 나눈다. 앞단이 Host 를 바꿔 보내면 그 이름도 적는다
+    allowed-hosts: ${API_ALLOWED_HOSTS:127.0.0.1,localhost}
   auth:
     cookie-secure: ${AUTH_COOKIE_SECURE:true}
     # 로그인한 때부터 센다. 요청이 와도 늘리지 않는다
