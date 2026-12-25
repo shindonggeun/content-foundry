@@ -48,7 +48,23 @@ test('scenes, voices and music at their limits are accepted', () => {
     }),
     captions: replace(replace(captions, 0, {startMs: 2_000, endMs: 4_000}), 1, {startMs: 6_000, endMs: 9_000}),
   }));
-  parseTimeline({...base, assets: assets.slice(0, 5), tracks: {scenes, captions}});
+});
+
+test('without music the voices must carry the whole video', () => {
+  const withoutMusic = (...cues: CaptionCue[]) => ({...base, assets: assets.slice(0, 5), tracks: {scenes, captions: cues}});
+  // 장면마다 보면 짧은 쉼이지만 이어지면 길다.
+  rejects(withoutMusic(...captions), /Video without music has no voice for 2500ms from 2500ms to 5000ms, but the limit is 2000ms/);
+  const second = {...captions[1], startMs: 4_500, endMs: 8_500};
+  rejects(withoutMusic(captions[0], second), /Video without music has no voice for 4500ms from 7500ms to 12000ms/);
+  parseTimeline(withoutMusic(captions[0], second, {startMs: 9_000, endMs: 11_000, text: '셋', voiceAssetId: 'voice-1'}));
+  rejects({...base, assets: assets.slice(0, 3), tracks: {scenes, captions: []}}, /Scenes need at least one voice or music/);
+});
+
+test('a voice pushed past the end of the video by frame rounding is rejected', () => {
+  const ending = (startMs: number) => withCaption(2, {startMs, endMs: 12_000, voiceAssetId: 'voice-1'});
+  parseTimeline(ending(10_000));
+  rejects({...ending(9_999), assets: replace(assets, 3, {durationMs: 2_001})},
+    /Caption 3 at 9999ms has a voice that plays until 12001ms, after the video ends at 12000ms/);
 });
 
 test('assets, voices and music need scenes', () => {
@@ -71,6 +87,7 @@ test('asset format rules come from the schema', () => {
   rejects({...base, assets: [assets[0], withoutDuration, ...assets.slice(2)]}, /\/assets\/1 .*durationMs/);
   rejects(withScene(0, {motion: 'spin' as never}), /schema: .*\/motion/);
   rejects(withTracks({music: {assetId: 'song', gainDb: 1}}), /schema: .*\/gainDb/);
+  rejects(withTracks({music: {assetId: 'song', gainDb: -41}}), /schema: .*\/gainDb/);
 });
 
 test('every referenced asset exists once with the right kind and every asset is used', () => {

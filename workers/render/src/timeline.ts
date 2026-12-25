@@ -53,7 +53,7 @@ export interface CaptionTimeline {
   };
 }
 
-/** 음성이 있는 장면에서 말없이 이어질 수 있는 최대 시간. */
+/** 음성이 있는 장면과 음악이 없는 영상에서 말없이 이어질 수 있는 최대 시간. */
 const MAX_VOICE_GAP_MS = 2_000;
 
 export function frameAt(milliseconds: number, fps: number): number {
@@ -180,24 +180,35 @@ function validateScenes({target, assets, tracks: {scenes, music, captions}}: Cap
         `but scene ${sceneIndex + 1} ends at ${scenes[sceneIndex].endMs}ms`,
       );
     }
+    // 재생은 프레임에 맞춰 최대 1프레임 늦게 시작하므로 영상 끝에서 잘릴 수 있다.
+    if (frameAt(startMs, fps) + voiceMs * fps / 1_000 > frameAt(durationMs, fps)) {
+      const playedEnd = Math.ceil(frameAt(startMs, fps) * 1_000 / fps + voiceMs);
+      throw new Error(`${label} has a voice that plays until ${playedEnd}ms, after the video ends at ${durationMs}ms`);
+    }
     return [{sceneIndex, startMs, endMs: voiceEnd}];
   });
-  scenes.forEach((scene, index) => {
-    const spoken = voices.filter(({sceneIndex}) => sceneIndex === index);
-    if (!spoken.length) return;
-    let quietFrom = scene.startMs;
-    for (const {startMs, endMs} of [...spoken, {startMs: scene.endMs, endMs: scene.endMs}]) {
+  const assertSpoken = (label: string, range: {startMs: number; endMs: number}, spoken: typeof voices) => {
+    let quietFrom = range.startMs;
+    for (const {startMs, endMs} of [...spoken, {startMs: range.endMs, endMs: range.endMs}]) {
       if (startMs - quietFrom > MAX_VOICE_GAP_MS) {
         throw new Error(
-          `Scene ${index + 1} at ${scene.startMs}ms has no voice for ${startMs - quietFrom}ms ` +
+          `${label} has no voice for ${startMs - quietFrom}ms ` +
           `from ${quietFrom}ms to ${startMs}ms, but the limit is ${MAX_VOICE_GAP_MS}ms`,
         );
       }
       quietFrom = endMs;
     }
+  };
+  scenes.forEach((scene, index) => {
+    const spoken = voices.filter(({sceneIndex}) => sceneIndex === index);
+    if (spoken.length) assertSpoken(`Scene ${index + 1} at ${scene.startMs}ms`, scene, spoken);
   });
 
-  if (music) {
+  if (!music) {
+    if (!voices.length) throw new Error('Scenes need at least one voice or music');
+    // 장면마다 짧은 쉼이라도 이어지면 소리 없는 구간이 길어진다.
+    assertSpoken('Video without music', {startMs: 0, endMs: durationMs}, voices);
+  } else {
     const asset = assetFor('Music', music.assetId, 'AUDIO');
     if (asset.rightsStatus !== 'CLEARED') {
       throw new Error(`Music asset "${asset.id}" is ${asset.rightsStatus}, but music must be CLEARED`);

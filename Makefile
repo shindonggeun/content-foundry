@@ -14,6 +14,6 @@ test:
 test-integration:
 	cd backend && CI=true sh gradlew test --rerun
 
-# 5초 한글 자막 MP4 와 검사 결과를 workers/render/out 에 만든다. 고정된 Chromium 은 처음 실행할 때 받는다
+# 5초 한글 자막과 45초 장면 합성 MP4, 검사 결과를 workers/render/out 에 만든다. 고정된 Chromium 은 처음 실행할 때 받는다
 render-spike:
 	npm --prefix workers/render run render-spike
