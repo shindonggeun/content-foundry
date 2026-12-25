@@ -29,6 +29,14 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     // 자동 구성은 쓰지 않는다. 역할별 설정은 adapter/kafka 에 있다
     implementation("org.springframework.kafka:spring-kafka")
+    // MinIO 저장(S3 API). 동기 스트리밍만 쓰므로 netty 와 apache 클라이언트를 빼고 JDK 연결을 쓴다
+    implementation(platform("software.amazon.awssdk:bom:2.61.7"))
+    implementation("software.amazon.awssdk:s3") {
+        exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
+        exclude(group = "software.amazon.awssdk", module = "apache-client")
+        exclude(group = "software.amazon.awssdk", module = "apache5-client")
+    }
+    implementation("software.amazon.awssdk:url-connection-client")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
