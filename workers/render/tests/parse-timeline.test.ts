@@ -46,3 +46,13 @@ test('rules outside the schema still apply', () => {
   assert.throws(() => parseTimeline(captions({...first, startMs: 201, endMs: 202})), /timing/);
   assert.throws(() => parseTimeline(captions({...first, text: first.text.normalize('NFD')})), /NFC|schema/);
 });
+
+test('caption preset ID is optional and must be a registry-style ID', () => {
+  assert.equal(parseTimeline(fixture).captionPresetId, undefined);
+  for (const captionPresetId of ['default', 'test-outline', 'a1', 'a'.repeat(64)]) {
+    assert.equal(parseTimeline({...fixture, captionPresetId}).captionPresetId, captionPresetId);
+  }
+  for (const captionPresetId of ['', 'Default', 'a_b', '-a', 'a-', '../a', 'a\n', 'a'.repeat(65), null, 1]) {
+    assert.throws(() => parseTimeline({...fixture, captionPresetId}), /\/captionPresetId/, String(captionPresetId));
+  }
+});

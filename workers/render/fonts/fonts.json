@@ -1,0 +1,20 @@
+[
+  {
+    "id": "noto-sans-kr-700",
+    "family": "Noto Sans KR",
+    "weight": 700,
+    "file": "noto-sans-kr-700/NotoSansKR_700Bold.ttf",
+    "license": "noto-sans-kr-700/OFL.txt",
+    "sha256": "c76f806dc46b8e7981410cb083801f7f124b7f8bc0d181cdae80e78f16d0e9cc",
+    "source": "npm @expo-google-fonts/noto-sans-kr 0.4.4"
+  },
+  {
+    "id": "black-han-sans-400",
+    "family": "Black Han Sans",
+    "weight": 400,
+    "file": "black-han-sans-400/BlackHanSans_400Regular.ttf",
+    "license": "black-han-sans-400/OFL.txt",
+    "sha256": "24b7f51ab85c91757f92a5767a4368b6bc68bf1cc667cd7d11278056bca7eaef",
+    "source": "npm @expo-google-fonts/black-han-sans 0.4.1"
+  }
+]
