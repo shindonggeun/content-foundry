@@ -6,7 +6,7 @@ Content Foundry는 채널별 콘텐츠 제작을 추적한다. 주제, 근거 �
 
 | 실행 단위 | 책임 | 상태와 자원 |
 | --- | --- | --- |
-| Admin Web | 후보 비교, 근거·장면·최종 영상 검수, 작업 진행 및 오류 표시 | React/TypeScript, REST 변경, SSE로 진행 갱신 |
+| Admin Web | 후보 비교, 근거·장면·최종 영상 검수, 작업 진행 및 오류 표시 | Next.js 서버가 정적 페이지를 주고 `/api/v1`을 API로 넘김. REST 변경, SSE로 진행 갱신 |
 | API | 인증, 채널 권한, 요청 검증, 상태와 승인 기록, 에셋 import | Spring MVC/Security, PostgreSQL의 상태·감사 원본 |
 | Orchestrator | 업무 상태 전이, 의존 작업 fan-out/join, relay, 만료 lease와 예정 retry 복구 | PostgreSQL 트랜잭션, Kafka 결과 수신 및 명령 발행 |
 | Role Worker | Discovery, Research, Verify, Text, Asset, Speech, Caption, Visual QA, Render, Publish, Analytics 역할별 실행 | Kafka group 및 제한된 executor, 긴 작업은 DB 트랜잭션 밖에서 실행 |
@@ -47,7 +47,7 @@ flowchart LR
 | JVM | Kotlin/JVM, JDK 21, 호환성 검증 후 Spring Boot 4.x 지원 patch 고정, Gradle Kotlin DSL 및 lock |
 | 영속성 | JDBC(`JdbcClient`), HikariCP, Flyway. 업무 CRUD의 Spring Data JPA와 `ddl-auto=validate`는 필요해질 때 추가([ADR-023](decisions.md)) |
 | API·메시지 | Spring MVC, Spring Security, OpenAPI 3.x, SSE, Spring Kafka, JSON Schema |
-| 웹 | React, TypeScript, Vite, TanStack Query와 Tailwind |
+| 웹 | Next.js(App Router), React, TypeScript, TanStack Query와 Tailwind([ADR-030](decisions.md)) |
 | 스토리지·미디어 | S3 SDK와 MinIO, Remotion(React/TypeScript, Node LTS, Chromium), FFmpeg/FFprobe와 ASS/SRT, Python/uv 음성 도구(선택) |
 | 검증·관측 | JUnit 5, MockK, Testcontainers, Vitest, Playwright, Actuator/Micrometer, 구조화 로그 |
 | 환경 | 로컬 Docker Compose, 승인 후 Jenkins/Vault 및 홈랩 관측 재사용 |

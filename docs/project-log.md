@@ -128,11 +128,23 @@
 | 로컬 실행 | Linux, Docker 없음. `./gradlew test bootJar --rerun-tasks`에서 431건 중 382건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2). 새 시험 도구의 78건은 모두 실행했고 127.0.0.1의 가짜 서버만 사용 |
 | 남은 위험 | 실제 응답 형식이 공식 문서와 다르면 시험이 실패할 수 있음. Windows에서는 실행해 보지 못했고, Windows 줄바꿈만 Linux에서 흉내 내 78건을 통과. 비공개 레포와 홈서버의 허용 여부는 OpenAI 답변이 필요 |
 
+## 2026-12-25 · 관리 화면 뼈대, 로그인, 채널 목록 (#29)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | Next.js 16.5.3 관리 화면(로그인, 로그아웃, 채널 목록과 등록), 화면 서버와 API의 Host 검사, `web-ci`([ADR-030](decisions.md)) |
+| 로컬 실행 | Linux x86_64, Node 22.24, Docker 없음. `web/`의 lint, 타입 검사, 테스트 71건, 빌드 통과. `./gradlew test bootJar`에서 452건 중 403건 통과, 실패 0건, 건너뜀 49건(PostgreSQL 47, Kafka 2) |
+| 브라우저 확인 | 로컬 PostgreSQL 16과 실제 API, 빌드한 화면에 Chromium을 붙여 7건 통과(360×740). 로그인 전 채널 요청 없음, 두 번 눌러도 채널 1개, 응답을 잃은 뒤 같은 키로 재전송하면 1개이고 고쳐 보내면 409 안내, 세션이 끝나면 로그인 화면, 가로 스크롤 없음, HTML·브라우저 저장소·콘솔에 세션 값 없음 |
+| P1-25 | 다른 Host 이름으로 부르면 화면, 정적 파일, 프록시 경로, API가 모두 400. 로그인은 올바른 비밀번호여도 세션이 생기지 않음 |
+| SSE 조건 | 1초마다 이벤트를 보내는 임시 서버를 `next start` 뒤에 두고 4초 동안 읽음. gzip을 켜면 0줄, 끄면 이벤트 3건이 바로 도착. 30초 넘게 조용한 응답은 30초에 500으로 끊김 |
+| 검토 | 화면, 보안, 전체 diff 검토에서 CRITICAL과 HIGH 0건. LOW 지적은 반영하거나 ADR-030의 남는 위험에 기록 |
+| 미실행 | PostgreSQL·Kafka 컨테이너 테스트는 PR의 `backend-ci`에서 실행. 실제 폰에서 홈 화면 설치는 #41에서 확인. 403 `CHANNEL_ACCESS_DENIED`와 404는 화면 테스트의 가짜 응답으로만 확인 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
 | --- | --- | --- |
-| P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~24 실제 결과 |
+| P1 | job·outbox/inbox·lease/retry/DLT·취소·승인·auth·SSE·예산 통제 구현, 실패 복구와 mock DAG 끝까지 수행 | P1-01~25 실제 결과 |
 | P2 | 허용 fixture, 근거 최신성 기준, 원천 독립성, claim diff와 검수 UI 구현 | 승인된 근거 묶음 및 대본, 차단 경로 테스트 |
 | P3 | 로컬 렌더, 제작물 권리·QC·최종 해시, fake private upload | 실제 MP4와 FFprobe 결과 |
 | P4 승인 전 | 공유 Kafka 인증·ACL·quota 상태, Vault 정책, 유효 배치 호스트·DNS·인그레스·SSE, 운영 담당자 확인 | 승인된 계획과 격리 검증 기록 |

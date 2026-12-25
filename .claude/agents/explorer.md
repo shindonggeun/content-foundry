@@ -13,7 +13,7 @@ omitClaudeMd: true
 
 - 엔트리 `AGENTS.md`, 문서 지도 `docs/README.md`, 규칙 정본 `docs/*.md`
 - `backend/` Kotlin·Spring Boot. 실제 모듈은 `backend/settings.gradle.kts` 의 `include` 로 확인한다. 목표 구조는 `docs/architecture.md` §12 이고 아직 없는 모듈이 있다
-- `contracts/` JSON Schema (`contracts/kafka/` 이벤트 봉투와 토픽 목록), `workers/render/` Remotion·TypeScript, `web/` 관리 화면(생성 전일 수 있다)
+- `contracts/` JSON Schema (`contracts/kafka/` 이벤트 봉투와 토픽 목록), `workers/render/` Remotion·TypeScript, `web/` 관리 화면(Next.js)
 - DB 스키마: `backend/**/db/migration/V*__*.sql`
 
 ## 방법
