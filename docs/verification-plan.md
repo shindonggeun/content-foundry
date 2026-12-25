@@ -9,7 +9,7 @@
 | P0-01 | clean checkout에서 JDK·Gradle·Boot·Kotlin 빌드, 의존성 잠금 검사 | 버전 표, lock 검사, 반복 빌드 결과 |
 | P0-02 | 임시 PostgreSQL에 Flyway migration 적용 | 빈 DB 적용과 재실행 결과, DB 제약 동작 |
 | P0-03 | 앱 토픽을 명시 생성하고 versioned envelope produce/consume | broker ACK와 소비한 event ID·partition·offset 일치 |
-| P0-04 | P0에서 제외. 저장 어댑터를 구현하는 작업에서 private object put/get과 checksum 확인 | 읽기 권한 확인, SHA-256 일치, 익명 읽기 거절 |
+| P0-04 | P0에서 제외하고 #42에서 확인. private object put/get과 checksum 확인 | 읽기 권한 확인, SHA-256 일치, 익명 읽기 거절 |
 | P0-05 | REST/OpenAPI·event/evidence JSON Schema 검증 및 mock 실행 | 정규 fixture 성공, 잘못된 형식 거절, 외부 공급사 fallback 차단 |
 | P0-06 | 로컬 전체 명령과 CI clean start/stop | OS·CPU·컨테이너 버전 및 성공 명령, 재실행 후 heap·port 충돌 여부 |
 | P0-07 | 고정된 한글 자막 타임라인으로 5초 영상을 렌더 | 1080×1920·30fps·H.264/AAC FFprobe 결과, 한글과 줄바꿈 육안 확인, 겹치는 자막·NFC가 아닌 입력 거절 |
@@ -58,6 +58,17 @@ Testcontainers PostgreSQL과 Kafka를 실제 실행한다. Docker가 없는 로�
 | P3 | Remotion으로 만든 30~60초 1080×1920 실 MP4, 한국어 음성 fixture 3종의 자막 정렬, 자막만 수정할 때 소재 재사용, FFprobe 출력과 자막·한글·음성·권리·해시 검수, 장면 병렬과 부분 retry, 비공개 fake 업로드 |
 | P4 | 승인된 dev 환경에서 ARM64 실행, 정확한 채널 연결·비공개 업로드·resume, 별도 공개 승인, 전용 ACL과 기존 서비스 지표, 배포 롤백 |
 | P5 | 10회 mock 연속 실행, 한도와 동시 예약, 원복과 DB/MinIO fresh restore, 30초 샘플 3회 이상의 CPU·GPU·디스크·지연 계측 |
+
+### P3 · 파일 저장과 미리보기
+
+| ID | 재현 시점 | 통과 증거 |
+| --- | --- | --- |
+| P3-01 | 같은 확정 요청을 반복하거나 동시에 보냄. 멱등 키는 같을 때와 다를 때 모두 | `READY` 1건, 감사 1건, 최종 object의 수정 시각 불변 |
+| P3-02 | 신고한 값과 다른 해시, 크기, 형식의 파일을 올림 | 422, 임시와 최종 위치 모두 object 없음, 확정 거절 |
+| P3-03 | 최종 object 저장 뒤 DB 커밋 전에 실패, 저장 응답 유실 | 다시 보내면 `READY`로 수렴하고 덮어쓰지 않음. 최종 위치의 내용이 다르면 409 |
+| P3-04 | 비멤버와 VIEWER의 요청, 멤버십을 회수한 뒤의 재요청 | 비멤버는 없는 파일과 `traceId`만 다른 404, VIEWER는 조회만 가능 |
+| P3-05 | 구간 재생, 전송 도중 저장소 실패, 큰 파일, 전송 중 DB 연결 | 206과 416, 잘린 응답에 오류 본문이 붙지 않고 연결 종료, 제한된 heap에서 왕복, 전송 중 DB 연결 0개 |
+| P3-06 | 업로드 만료, 정리 도중 실패, 진행 중인 업로드와의 경합 | 유예가 지난 임시 object만 삭제, 다음 주기에 이어서 삭제, 확정한 파일 보존 |
 
 ## 실행 기록 형식
 
