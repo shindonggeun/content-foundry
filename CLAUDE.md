@@ -19,7 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 렌더 테스트 하나 | `cd workers/render && node --test --test-name-pattern="이름 일부" tests/timeline.test.ts` |
 
 - Windows Git Bash 에 `make` 가 없으면 `Makefile` 의 명령을 직접 실행한다.
-- 로컬에서 Docker 를 켤 필요는 없다. PostgreSQL · Kafka 를 쓰는 테스트에는 `@Testcontainers` 와 `@EnabledWithDockerOrOnCi` 를 붙인다. Docker 없는 로컬은 건너뛰고 `backend-ci` 가 실행하며, CI 는 건너뛴 테스트가 있으면 실패한다. 로컬에서 건너뛴 테스트는 CI 결과를 보기 전까지 통과로 보고하지 않는다.
+- 로컬에서 Docker 를 켤 필요는 없다. PostgreSQL · Kafka · MinIO 를 쓰는 테스트에는 `@Testcontainers` 와 `@EnabledWithDockerOrOnCi` 를 붙인다. Docker 없는 로컬은 건너뛰고 `backend-ci` 가 실행하며, CI 는 건너뛴 테스트가 있으면 실패한다. 로컬에서 건너뛴 테스트는 CI 결과를 보기 전까지 통과로 보고하지 않는다.
 - PostgreSQL · Kafka · MinIO 의 설치와 설정은 별도 Infra 레포가 맡는다. 이 저장소에 미들웨어 compose 나 토픽 생성 스크립트를 만들지 않는다. `make dev` 는 `backend/.env`(`.env.example` 복사)의 접속 정보로 API 만 띄운다.
 - 앱이 쓰는 토픽은 `contracts/kafka/topics.txt` 에 적는다. 앱 배포 파일은 모듈 폴더에 `<모듈>.Dockerfile` · `docker-compose-<모듈>.yml` 로 짓는다.
 - Gradle 의존성은 엄격하게 잠겨 있어 잠금에 없는 구성은 빌드가 실패한다. 의존성을 바꾸면 `./gradlew :apps:api:dependencies --write-locks` 로 `gradle.lockfile` 도 갱신한다.

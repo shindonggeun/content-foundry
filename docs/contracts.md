@@ -41,7 +41,8 @@
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
-| 바이너리 및 게시 | assets upload/complete, render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
+| 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
+| 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
 | 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 예약·실사용·추정·불명을 구분하고 비밀 값은 제외. 정책 변경은 `If-Match`와 감사 기록, 정산은 영수증 기준으로 멱등 처리 |
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
@@ -59,11 +60,34 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `VERSION_CONFLICT` / `APPROVAL_STALE` | 409 | 편집 버전 또는 승인 해시 불일치 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel |
+| `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
+| `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `INTERNAL_ERROR` | 500 | 서버 오류. 원인은 본문에 적지 않음 |
+| `STORAGE_UNAVAILABLE` | 503 | 저장소가 설정되지 않았거나, 응답하지 않거나, 동시 전송 한도에 도달. `Retry-After`를 함께 보냄 |
 
 멤버가 아닌 채널의 자원은 있든 없든 같은 본문의 404로 답한다. 목록에서는 빼고, 객체 URL과 SSE 재접속에도 같은 규칙을 적용한다([ADR-020](decisions.md)).
 
 승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
+
+### 파일 저장
+
+외부에서 만든 파일을 가져와 확정하고 보여 주는 규칙이다. 바이트는 API가 중계하고 서명 URL은 만들지 않는다([ADR-033](decisions.md)).
+
+| 상태 | 뜻 | 다음 상태 |
+| --- | --- | --- |
+| `PENDING` | 접수함. 24시간 안에 올리고 확정해야 함 | `READY`, `EXPIRED` |
+| `READY` | 확정함. 채널, 종류, 형식, 위치, 해시, 크기가 바뀌지 않음 | 없음 |
+| `EXPIRED` | 확정하지 않은 채 만료됨 | 없음. 새로 접수 |
+
+1. **접수** `POST /assets/uploads`는 종류, 형식, 크기, SHA-256, 출처 메모를 받는다. 영상과 음성은 길이도 받는다. 크기 한도는 영상 512MiB, 음성 64MiB, 이미지 20MiB, 자막 1MiB다.
+2. **올리기** `PUT /assets/{id}/content`는 파일 바이트를 그대로 받는다. JSON 본문 규칙과 64KiB 한도, `Idempotency-Key`는 적용하지 않는다. `Content-Length`가 있어야 하고 신고한 크기와 같아야 한다. 형식, 크기, 해시가 하나라도 다르면 저장하지 않는다. 다시 올리면 새 임시 키에 쓴다.
+3. **확정** `POST /assets/{id}/complete`는 임시 파일을 다시 읽어 확인하면서 최종 키로 옮긴다. 이미 확정한 파일이면 같은 결과를 돌려준다.
+4. **조회** `GET /assets/{id}/content`는 `READY`만 돌려준다. 단일 `Range`를 지원하고 여러 구간은 무시한다. 형식이 이미지, 영상, 음성이 아니거나 `?download`가 있으면 첨부로 보낸다.
+
+- 임시 키는 `uploads/<channelId>/<assetId>/<uuid>`, 최종 키는 `contracts/asset-ref.schema.json`의 모양이다. 최종 키는 이미 있으면 쓰지 않는다. REST 응답에는 저장소 키를 넣지 않는다.
+- 확정은 [요청 멱등 처리](#요청-멱등-처리)의 순서에서 하나만 다르다. 긴 파일 전송을 트랜잭션 밖에 두려고 최종 object를 멱등 기록보다 먼저 쓴다. 내용이 접수한 해시로 정해져 있어 여러 번 해도 결과가 같고, `READY` 전환, 감사, 멱등 기록은 함께 커밋한다.
+- 임시 object는 확정하거나 만료된 뒤 1시간이 지나면 지운다. 최종 object는 자동으로 지우지 않는다.
+- `durationMs`는 올린 쪽이 적은 값이다. 렌더 전에 실제 길이와 대조한다.
 
 ### 인증
 
@@ -85,6 +109,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
+| 파일 조회·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
 | 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
 | 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |

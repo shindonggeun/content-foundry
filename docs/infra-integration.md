@@ -28,7 +28,7 @@
 
 Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 접속에 SASL_SSL/SCRAM과 프로젝트별 ACL을 기술한다. 최초 접근 전 운영 담당자가 실제 이미지, 클라이언트용 리스너 상태, 인증서 SAN·CA, ACL 및 quota 지원을 확인한다. 전환 미완료 또는 권한 격리 미충족 시 공유 연결을 보류한다. 프로비저닝 주체가 환경별 토픽과 DLT를 생성하고 앱에는 업무별 read/write 권한만 준다. 인증 전환이나 브로커 재시작이 필요한 경우 영향 서비스와 별도 작업으로 조율한다. 3개 브로커가 같은 물리 호스트에 있어 호스트 장애 시 함께 내려갈 수 있다. [Kafka 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/README.md) · [공유 클러스터 온보딩](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/SHARED-CLUSTER.md)
 
-DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책과 필요한 multipart 권한만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. Dev 배포 자격증명은 prod 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
+DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). Dev 배포 자격증명은 prod 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
 
 ## 공유 환경 연결의 종료 조건
 
