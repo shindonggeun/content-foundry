@@ -10,10 +10,12 @@ import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
 import foundry.support.TestUser
+import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.assertError
 import foundry.support.count
 import foundry.support.createChannel
+import foundry.support.newChannel
 import foundry.support.randomSlug
 import foundry.support.request
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -36,8 +38,8 @@ class ChannelAccessPostgresTest @Autowired constructor(
     @Test
     fun `list has only the channels of the caller`() {
         val (first, second) = List(2) { jdbc.addUser(passwords, admin = true) }
-        val mine = create(first.openSession(port))
-        val theirs = create(second.openSession(port))
+        val mine = newChannel(port, first.openSession(port))
+        val theirs = newChannel(port, second.openSession(port))
         // 관리자도 멤버가 아닌 채널은 볼 수 없다
         assertEquals(listOf(mine), first.listedChannels())
         assertEquals(listOf(theirs), second.listedChannels())
@@ -83,7 +85,7 @@ class ChannelAccessPostgresTest @Autowired constructor(
         assertEquals(0, jdbc.count("idempotent_requests WHERE actor_id = ?", member.id))
 
         val admin = jdbc.addUser(passwords, admin = true)
-        val channel = create(admin.openSession(port))
+        val channel = newChannel(port, admin.openSession(port))
         assertEquals(
             1, jdbc.count("channel_members WHERE channel_id = ? AND user_id = ? AND role = 'OWNER'", channel, admin.id),
         )
@@ -92,7 +94,7 @@ class ChannelAccessPostgresTest @Autowired constructor(
     @Test
     fun `membership decides access to a channel`() {
         val owner = jdbc.addUser(passwords, admin = true)
-        val channel = create(owner.openSession(port))
+        val channel = newChannel(port, owner.openSession(port))
         val viewer = jdbc.addUser(passwords)
         jdbc.addMember(channel, viewer, "VIEWER")
 
@@ -107,12 +109,6 @@ class ChannelAccessPostgresTest @Autowired constructor(
         }
     }
 
-    private fun create(session: TestSession): UUID {
-        val response = createChannel(port, session)
-        assertEquals(201, response.statusCode(), response.body())
-        return UUID.fromString(Contracts.json.readTree(response.body())["channelId"].asString())
-    }
-
     private fun list(session: TestSession, query: String = ""): JsonNode {
         val response = request(port, "GET", "/api/v1/channels$query", *session.headers)
         assertEquals(200, response.statusCode(), response.body())
@@ -123,8 +119,4 @@ class ChannelAccessPostgresTest @Autowired constructor(
         list(openSession(port))["items"].values().map { UUID.fromString(it["channelId"].asString()) }
 
     private fun TestUser.actor() = Actor(id, loginId, admin = false)
-
-    private fun JdbcClient.addMember(channel: UUID, user: TestUser, role: String) =
-        sql("INSERT INTO channel_members (channel_id, user_id, role) VALUES (?, ?, ?)")
-            .params(channel, user.id, role).update()
 }

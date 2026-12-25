@@ -3,6 +3,7 @@ package foundry
 import foundry.api.CSRF_HEADER
 import foundry.api.ErrorCode
 import foundry.api.SESSION_COOKIE
+import foundry.application.job.JobStatus
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.request
@@ -34,6 +35,12 @@ class OpenApiContractTest @Autowired constructor(
         val kotlin = ErrorCode.entries.associate { it.name to it.status.value() }
         assertEquals(kotlin.keys.toList(), code["enum"].values().map { it.asString() })
         assertEquals(kotlin, code["x-http-status"].properties().associate { (name, status) -> name to status.asInt() })
+    }
+
+    @Test
+    fun `job states match the code`() {
+        val states = document.at("/components/schemas/JobStatus/enum").values().map { it.asString() }
+        assertEquals(JobStatus.entries.map { it.name }, states)
     }
 
     @Test

@@ -8,6 +8,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 
 private val client: HttpClient = HttpClient.newHttpClient()
 
@@ -82,6 +85,24 @@ fun createChannel(
     port, "POST", "/api/v1/channels", *session.headers, "Idempotency-Key", key,
     body = Contracts.json.writeValueAsString(mapOf("slug" to slug, "locale" to locale, "zoneId" to zoneId)),
 )
+
+/** 만든 채널의 ID. */
+fun newChannel(port: Int, session: TestSession): UUID {
+    val response = createChannel(port, session)
+    assertEquals(201, response.statusCode(), response.body())
+    return UUID.fromString(Contracts.json.readTree(response.body())["channelId"].asString())
+}
+
+fun startDiscovery(port: Int, session: TestSession, channel: Any, key: String = randomKey()): HttpResponse<String> =
+    request(port, "POST", "/api/v1/channels/$channel/discovery-runs", *session.headers, "Idempotency-Key", key)
+
+/** [count] 개의 요청을 동시에 보내고 보낸 순서대로 응답을 돌려준다. */
+fun concurrently(count: Int, send: (Int) -> HttpResponse<String>): List<HttpResponse<String>> {
+    val barrier = CyclicBarrier(count)
+    return Executors.newFixedThreadPool(count).use { pool ->
+        pool.invokeAll(List(count) { index -> Callable { barrier.await(); send(index) } }).map { it.get() }
+    }
+}
 
 /** 상태와 코드, 틀린 항목의 위치, `Error` 스키마를 함께 확인한다. */
 fun assertError(status: Int, code: String, response: HttpResponse<String>, vararg paths: String) {

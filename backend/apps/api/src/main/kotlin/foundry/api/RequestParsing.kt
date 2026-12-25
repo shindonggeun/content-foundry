@@ -6,6 +6,7 @@ import tools.jackson.core.JsonPointer
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.util.UUID
 
 /** 형식이 틀린 요청. 400 이고 항목별 이유를 모두 담는다. */
 class InvalidRequestException(val details: List<ErrorDetail>) :
@@ -35,6 +36,7 @@ private const val MAX_BODY_BYTES = 64 * 1024
 /** 모르는 필드를 이만큼만 알려 준다. 오류 응답이 요청만큼 커지지 않게 한다. */
 private const val MAX_UNKNOWN_FIELDS = 10
 private val IDEMPOTENCY_KEY = Regex("[!-~]{8,128}")
+private val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /** 중복 키는 뒤의 값으로 조용히 덮이지 않게 거절한다. */
 private val strictJson = JsonMapper.builder()
@@ -63,6 +65,10 @@ fun parseTextFields(body: ByteArray, vararg fields: TextField): Map<String, Stri
     if (problems.isNotEmpty()) throw InvalidRequestException(problems)
     return fields.associate { it.name to root[it.name].stringValue() }
 }
+
+/** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */
+fun parseUuid(name: String, value: String): UUID =
+    if (UUID_TEXT.matches(value)) UUID.fromString(value) else invalid(name, "소문자 UUID 여야 합니다")
 
 fun HttpServletRequest.idempotencyKey(): String =
     getHeaders("Idempotency-Key").toList().singleOrNull()?.takeIf(IDEMPOTENCY_KEY::matches)

@@ -1,0 +1,85 @@
+package foundry.api.job
+
+import foundry.api.idempotencyKey
+import foundry.api.parseUuid
+import foundry.api.toResponseEntity
+import foundry.api.traceId
+import foundry.application.auth.Session
+import foundry.application.idempotency.IdempotentRequest
+import foundry.application.idempotency.StoredResponse
+import foundry.application.idempotency.requestHash
+import foundry.application.job.Job
+import foundry.application.job.JobService
+import foundry.application.job.JobStatus
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.context.annotation.Profile
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.util.UUID
+
+class JobAcceptedResponse(val jobId: UUID, val status: JobStatus, val statusUrl: String)
+
+class JobResponse(
+    val jobId: UUID,
+    val channelId: UUID,
+    val type: String,
+    val status: JobStatus,
+    val attempts: List<JobAttemptResponse>,
+    val lastErrorCode: String?,
+    val nextRunAt: Instant?,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+)
+
+class JobAttemptResponse(val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?)
+
+@RestController
+@Profile("api")
+class JobController(private val jobs: JobService, private val json: JsonMapper) {
+    /** 요청 본문은 없다. 보내도 읽지 않는다. */
+    @PostMapping("/api/v1/channels/{channelId}/discovery-runs")
+    fun startDiscoveryRun(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable channelId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val channel = parseUuid("channelId", channelId)
+        val hash = requestHash("POST", "/api/v1/channels/$channel/discovery-runs")
+        return jobs.startDiscoveryRun(
+            session.actor,
+            channel,
+            IdempotentRequest("startDiscoveryRun", request.idempotencyKey(), hash),
+            request.traceId,
+        ) { accepted(it) }.toResponseEntity()
+    }
+
+    @GetMapping("/api/v1/jobs/{jobId}")
+    fun get(@AuthenticationPrincipal session: Session, @PathVariable jobId: String): JobResponse =
+        jobs.get(session.actor, parseUuid("jobId", jobId)).toResponse()
+
+    private fun accepted(job: Job): StoredResponse {
+        val url = "/api/v1/jobs/${job.id}"
+        val body = json.writeValueAsString(JobAcceptedResponse(job.id, job.status, url))
+        return StoredResponse(HttpStatus.ACCEPTED.value(), body, location = url)
+    }
+
+    private fun Job.toResponse() = JobResponse(
+        jobId = id,
+        channelId = channelId,
+        type = type.name,
+        status = status,
+        attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome) },
+        lastErrorCode = lastErrorCode,
+        // 다른 상태의 next_run_at 은 지난 예정 시각이라 보내지 않는다
+        nextRunAt = nextRunAt.takeIf { status == JobStatus.RETRY_WAIT },
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+}
