@@ -1,16 +1,6 @@
 package foundry.application.job
 
-import java.time.Instant
 import java.util.UUID
-
-/** relay 가 잡은 outbox 행. [envelope] 은 저장된 JSON 이고, relay 가 모르는 필드도 그대로 보낸다. */
-class ClaimedEvent(
-    val eventId: UUID,
-    val topicSuffix: String,
-    val partitionKey: String,
-    val envelope: String,
-    val createdAt: Instant,
-)
 
 /** 봉투에서 수락 판정에 쓰는 값. 형식은 Kafka adapter 가 확인했다. */
 data class JobCommand(

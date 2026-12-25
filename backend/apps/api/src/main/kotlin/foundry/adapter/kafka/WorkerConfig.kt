@@ -82,6 +82,10 @@ internal fun jobCommandContainer(
         setMessageListener(listener)
         ackMode = ContainerProperties.AckMode.MANUAL_IMMEDIATE
         isSyncCommits = true
+        // 기본값 60초는 lease 와 같아, 늦게 확정된 작업이 만료된 lease 로 실행될 수 있다
+        syncCommitTimeout = Duration.ofSeconds(10)
+        // 정하지 않으면 인증이나 권한 오류에 컨테이너가 끝난다
+        setAuthExceptionRetryInterval(Duration.ofSeconds(30))
         isAsyncAcks = false
         isStopImmediate = true
     }

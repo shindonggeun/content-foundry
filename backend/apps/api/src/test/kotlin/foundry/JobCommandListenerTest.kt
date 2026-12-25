@@ -127,15 +127,15 @@ class JobCommandListenerTest {
 
     @Test
     fun `a failed commit is not acknowledged`() {
-        val listener = listener { _, _ -> error("rolled back") }
+        val listener = listener { _ -> error("rolled back") }
         assertThrows(IllegalStateException::class.java) { listener.onMessage(record()) { steps += "ack" } }
         assertEquals(emptyList<String>(), steps)
     }
 
     private fun receive(result: AcceptResult, ack: () -> Unit = { steps += "ack" }) =
-        listener { _, _ -> steps += "commit"; result }.onMessage(record(), ack)
+        listener { _ -> steps += "commit"; result }.onMessage(record(), ack)
 
-    private fun listener(accept: (String, JobCommand) -> AcceptResult) = JobCommandListener(
+    private fun listener(accept: (JobCommand) -> AcceptResult) = JobCommandListener(
         object : JobExecutor {
             override val type = JobType.DISCOVERY_RUN
 

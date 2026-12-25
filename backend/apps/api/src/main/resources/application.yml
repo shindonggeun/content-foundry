@@ -82,6 +82,13 @@ spring:
   config:
     activate:
       on-profile: orchestrator
+  # relay 는 트랜잭션 없이 DB 를 부르므로 default-timeout 이 걸리지 않는다. 늘리면 claim-ttl 도 늘린다(OutboxRelay)
+  datasource:
+    hikari:
+      connection-timeout: 5000
+  jdbc:
+    template:
+      query-timeout: 10s
 foundry:
   relay:
     poll-interval: 1s

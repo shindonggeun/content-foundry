@@ -33,8 +33,8 @@ class OutboxRelay(
 
     private companion object {
         /**
-         * claim 뒤 이 시간이 지나면 새로 보내지 않는다. 기본 claim-ttl 60초는 이 값에 producer 의
-         * max.block 5초, delivery.timeout 20초, SENT 갱신 10초, 여유 5초를 더한 값이다. 더 짧으면 중복 발행이 는다.
+         * claim 뒤 이 시간이 지나면 새로 보내지 않는다. 기본 claim-ttl 60초는 이 값에 마지막 전송 25초와
+         * SENT 갱신 15초(연결 대기 5초, 쿼리 10초)를 더한 값이다. 더 짧으면 중복 발행이 는다.
          */
         val SEND_WINDOW: Duration = Duration.ofSeconds(20)
     }

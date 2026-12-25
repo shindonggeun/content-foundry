@@ -37,11 +37,16 @@ class KafkaEventPublisher(private val kafka: KafkaSettings) : EventPublisher, Di
 
     override fun publish(events: List<ClaimedEvent>, sendWithin: Duration): Set<UUID> {
         val started = System.nanoTime()
+        // 없는 토픽은 행마다 max.block 만큼 막는다. 같은 토픽을 건너뛰지 않으면 전송 시간을 다 써서 뒤의 행이 계속 밀린다
+        val failedTopics = mutableSetOf<String>()
         val sending = events.mapNotNull { event ->
+            if (event.topicSuffix in failedTopics) return@mapNotNull null
             if (System.nanoTime() - started >= sendWithin.toNanos()) return@mapNotNull null
-            // 메타데이터를 못 얻으면 기다리지 않고 바로 던진다
-            attempt(event) { template.send(kafka.topic(event.topicSuffix), event.partitionKey, event.envelope) }
-                ?.let { event to it }
+            val result = attempt(event) {
+                template.send(kafka.topic(event.topicSuffix), event.partitionKey, event.envelope)
+            }
+            if (result == null) failedTopics += event.topicSuffix
+            result?.let { event to it }
         }
         // delivery.timeout.ms 안에 반드시 끝난다
         return sending.filter { (event, result) -> attempt(event) { result.get() } != null }

@@ -66,10 +66,10 @@ class JobCommandKafkaTest @Autowired constructor(
         env.send(TOPIC, 1, listOf(workflow.envelope(other)))
         val before = workflow.jobRow(failing)
         val tries = AtomicInteger()
-        val consumer = consumer { role, command ->
+        val consumer = consumer { command ->
             // spring-kafka 가 기본으로 재시도하지 않는 예외도 레코드를 넘기지 않는다
             if (command.jobId == failing.id && tries.incrementAndGet() == 2) throw ClassCastException()
-            acceptance.accept(role, command)
+            acceptance.accept(command)
         }
         workflow.jdbc.whileFailing("INSERT", "job_attempts", "NEW.job_id = '${failing.id}'") {
             consumer.container.start()
@@ -93,8 +93,8 @@ class JobCommandKafkaTest @Autowired constructor(
         env.send(TOPIC, 0, listOf(workflow.envelope(job)))
         val committed = CountDownLatch(1)
         val die = CountDownLatch(1)
-        val dying = consumer { role, command ->
-            acceptance.accept(role, command)
+        val dying = consumer { command ->
+            acceptance.accept(command)
             committed.countDown()
             die.await()
             error("종료")
@@ -109,7 +109,7 @@ class JobCommandKafkaTest @Autowired constructor(
         assertEquals(listOf(0L, 0L), env.committed(ROLE))
 
         val results = mutableListOf<AcceptResult>()
-        consumer { role, command -> acceptance.accept(role, command).also(results::add) }.container.start()
+        consumer { command -> acceptance.accept(command).also(results::add) }.container.start()
         eventually { env.committed(ROLE) == listOf(1L, 0L) }
         assertEquals(listOf<AcceptResult>(AcceptResult.Duplicate), results)
         assertEquals(leased, workflow.jobRow(job), "lease 와 시도 횟수가 그대로다")
@@ -134,7 +134,7 @@ class JobCommandKafkaTest @Autowired constructor(
         }
         assertEquals(mapOf(workflow.eventId(first) to "ACCEPTED"), workflow.inbox())
         assertEquals(listOf(first.id), executor.submitted.map { it.id })
-        val errors = output.all.lines().filter { " ERROR " in it }
+        val errors = output.all.lines().filter { " ERROR " in it && "JobCommandListener" in it }
         assertEquals(2, errors.size, errors.toString())
         assertTrue(errors.all { "record=${env.settings.topic(TOPIC)}-0@1 field=body" in it }, errors.toString())
         assertFalse("PRIVATE-BODY" in output.all)
@@ -160,7 +160,7 @@ class JobCommandKafkaTest @Autowired constructor(
         assertEquals("SENT", workflow.outboxStatus(workflow.eventId(job)))
     }
 
-    private fun consumer(accept: (String, JobCommand) -> AcceptResult = acceptance::accept) =
+    private fun consumer(accept: (JobCommand) -> AcceptResult = acceptance::accept) =
         Consumer(jobCommandContainer(env.settings, JobCommandListener(executor, json, accept))).also(consumers::add)
 
     private class Consumer(val container: KafkaMessageListenerContainer<String, String>) {

@@ -20,8 +20,6 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-private const val ROLE = "discovery-v1"
-
 /** 수락 트랜잭션이 남기는 행. */
 @WorkflowTest
 class JobAcceptancePostgresTest @Autowired constructor(
@@ -35,7 +33,7 @@ class JobAcceptancePostgresTest @Autowired constructor(
     fun `accepted command starts the first attempt with a lease`() {
         val job = workflow.startRun()
         val command = workflow.command(job)
-        val accepted = (acceptance.accept(ROLE, command) as AcceptResult.Accepted).job
+        val accepted = (acceptance.accept(command) as AcceptResult.Accepted).job
 
         val row = workflow.jobRow(job)
         assertEquals(listOf("RUNNING", "${accepted.leaseToken}"), listOf("status", "lease_token").map { row[it].asString() })
@@ -70,8 +68,8 @@ class JobAcceptancePostgresTest @Autowired constructor(
             IgnoreReason.ATTEMPTS_EXHAUSTED -> command.after("attempt = max_attempts")
         }
         val before = workflow.jobRow(job)
-        assertEquals(AcceptResult.Ignored(reason), acceptance.accept(ROLE, ignored))
-        assertEquals(AcceptResult.Duplicate, acceptance.accept(ROLE, ignored))
+        assertEquals(AcceptResult.Ignored(reason), acceptance.accept(ignored))
+        assertEquals(AcceptResult.Duplicate, acceptance.accept(ignored))
         assertEquals(before, workflow.jobRow(job))
         assertEquals(0, workflow.attempts(job))
         assertEquals(mapOf(command.eventId to reason.name), workflow.inbox())
@@ -82,17 +80,17 @@ class JobAcceptancePostgresTest @Autowired constructor(
     fun `command that comes before its time leaves nothing`() {
         val job = workflow.startRun()
         val command = workflow.command(job).after("next_run_at = CURRENT_TIMESTAMP + INTERVAL '1 hour'")
-        assertThrows(IllegalStateException::class.java) { acceptance.accept(ROLE, command) }
+        assertThrows(IllegalStateException::class.java) { acceptance.accept(command) }
         assertEquals(0, workflow.inbox().size)
         command.after("next_run_at = CURRENT_TIMESTAMP")
-        assertTrue(acceptance.accept(ROLE, command) is AcceptResult.Accepted)
+        assertTrue(acceptance.accept(command) is AcceptResult.Accepted)
     }
 
     @Test
     fun `the same command handled at once is accepted once`() {
         val job = workflow.startRun()
         val command = workflow.command(job)
-        val results = concurrently(4) { acceptance.accept(ROLE, command) }
+        val results = concurrently(4) { acceptance.accept(command) }
         assertEquals(1, results.count { it is AcceptResult.Accepted })
         assertEquals(3, results.count { it == AcceptResult.Duplicate })
         assertEquals(1, workflow.attempts(job))
