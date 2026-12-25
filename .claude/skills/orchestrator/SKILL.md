@@ -164,7 +164,8 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 | DB · Kafka 경로 | 위와 같다. Docker 가 없으면 컨테이너 테스트는 건너뛰므로 PR 의 `backend-ci` 결과로 확인한다 |
 | `workers/render/` · `contracts/timeline.schema.json` | `npm --prefix workers/render run typecheck` · `npm --prefix workers/render test` |
 | 합성 · 폰트 · 렌더 경로 | 위에 더해 `npm --prefix workers/render run render-spike` 와 결과물 육안 확인 |
-| `web/` | 그 `package.json` 의 lint · typecheck · test · build |
+| `web/` · `contracts/openapi.yaml` | `npm --prefix web run lint` · `npm --prefix web run typecheck` · `npm --prefix web test` · `npm --prefix web run build` |
+| 로그인 · 프록시 · 화면 흐름 | 위에 더해 `npm --prefix web run test:e2e`. 실제 API 와 PostgreSQL 이 필요하다. 못 돌리면 PR 의 `web-ci` 결과로 확인한다 |
 
 - 전체 묶음은 `make test` 다. `make test-integration` 은 컨테이너 테스트를 강제하므로 Docker 가 있을 때만 쓴다. 모듈이 늘면 실제 태스크를 `Makefile` · `settings.gradle.kts` 로 확인한다.
 - Gradle 데몬을 쓴다. `./gradlew --stop` 은 다른 세션 빌드를 끊으므로 쓰지 않는다.

@@ -12,6 +12,8 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 
 | 증상 | 확인 및 조치 | 재개 조건 |
 | --- | --- | --- |
+| 화면이나 API가 모든 요청에 400 | 접속한 이름이 `WEB_ALLOWED_HOSTS`에, 화면 서버의 `API_ORIGIN`에 쓴 이름이 `API_ALLOWED_HOSTS`에 있는지 확인 후 이름을 더하고 재기동 | 허용한 이름으로 로그인 화면 표시, 다른 이름은 계속 400 |
+| 화면이 모든 요청에 500 | 화면 서버 로그에서 `WEB_ALLOWED_HOSTS`, `API_ORIGIN` 형식 오류 확인. 이름은 포트와 스킴 없이, 주소는 origin만 적고 재기동 | 로그인 화면 표시 |
 | outbox 지연 증가 | broker health, relay 오류, oldest age와 만료 claim 확인. 장애 해소 뒤 relay가 원래 eventId로 재발행 | 중복 전달이 inbox no-op, outbox backlog 감소 |
 | DB 장애 또는 worker 포화 | 해당 consumer만 pause. DB pool과 오류, 슬롯·on-hold offset 확인 후 제한 재개 | 미커밋 레코드 복귀, poison DLT 증가 없음 |
 | `RUNNING` 정체 | job generation과 heartbeat를 기록. 로컬 작업은 만료 복구, 외부 작업은 제출 여부 대조 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
