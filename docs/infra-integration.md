@@ -34,12 +34,12 @@ DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 �
 
 ## 렌더 이미지
 
-`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 317MB, 푼 크기는 1.27GB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 렌더 작업을 받는 Kotlin worker와 Compose 구성은 #20 뒤에 추가한다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다.
+`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 렌더 작업을 받는 Kotlin worker와 Compose 구성은 #20 뒤에 추가한다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다.
 
 ```bash
 docker build -f workers/render/render.Dockerfile -t content-foundry-render .
 docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
-  --cpuset-cpus 0-3 --memory 4g --memory-swap 4g --pids-limit 512 --tmpfs /tmp:size=256m \
+  --cpuset-cpus 0-3 --memory 4g --memory-swap 4g --pids-limit 512 -v /tmp \
   -v render-out:/app/workers/render/out content-foundry-render
 ```
 
@@ -47,9 +47,10 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 
 - 작업 폴더를 `/app/workers/render`로 둔다. Remotion은 작업 폴더를 기준으로 Chromium을 찾으므로 다른 곳에서 실행하면 내려받으려다 실패한다.
 - 쓰기는 `out`과 `/tmp`에만 필요하다. `out`에 호스트 폴더를 연결하면 UID 10001이 쓸 수 있어야 한다.
-- 컨테이너를 강제로 끝내면 `out`에 `.build-*` 폴더가 남는다. 작업마다 새 볼륨을 쓰거나 시작할 때 지운다.
+- 작업마다 새 컨테이너와 새 볼륨을 쓰고 입력 폴더는 읽기 전용으로 연결한다. 볼륨을 같이 쓰면 잘못된 입력에 뚫린 렌더가 다른 작업의 영상과 기록을 바꿀 수 있고, 강제로 끝낸 렌더의 `.build-*` 폴더도 남는다. 위의 `render-out`은 로컬 확인용 이름이다.
+- `/tmp`를 메모리(tmpfs)로 두지 않는다. Remotion이 입력 영상을 `/tmp`에 다시 복사하므로 큰 입력에서 공간이나 메모리가 모자란다. `-v /tmp`로 만든 볼륨은 `--rm`과 함께 지워진다.
 - 읽기 전용으로 띄우면 번들 캐시를 쓰지 못한다는 경고가 나오지만 결과에는 영향이 없다.
-- Remotion은 Chromium을 `--no-sandbox`로 실행한다. 컨테이너가 유일한 격리이므로 위의 네트워크 차단과 권한 제한을 함께 쓴다.
+- Remotion은 Chromium을 `--no-sandbox`로 실행한다. 컨테이너가 유일한 격리이므로 위의 네트워크 차단과 권한 제한을 함께 쓴다. 이 격리는 비밀값과 네트워크가 없는 렌더 전용 컨테이너에서만 성립한다. 같은 UID의 프로세스는 서로의 환경변수를 읽을 수 있으므로, DB와 Kafka, MinIO에 접속하는 Kotlin worker를 붙일 때는 컨테이너를 나누는 방법을 먼저 검토하고 격리를 다시 확인한다.
 
 ### 권장 한도
 
@@ -58,13 +59,16 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 | 자원 | 권장 | 근거 |
 | --- | --- | --- |
 | CPU | 4코어, `cpuset`으로 지정 | 45초 영상에 4코어 60초대, 2코어 90초 안팎. Remotion은 보이는 코어 수만큼 탭을 연다. cgroup v1 호스트에서 `--cpus 2`를 줘도 4코어로 인식했고 `--cpuset-cpus`는 인식했다. cgroup v2는 확인하지 않음 |
-| 메모리 | 4GiB | 탭 4개에서 최대 2.3GiB. 3GiB는 성공, 2GiB는 메모리 초과로 실패. 남는 부분은 아직 없는 Kotlin worker와 큰 입력의 몫이다. 코어를 늘리면 탭도 늘어 다시 재야 한다 |
-| `out` 임시 디스크 | 4GiB | 시험 영상은 최대 75MiB. 입력을 번들 폴더에 복사하므로 입력 크기의 두 배에 결과와 여유를 더한다. 입력 영상 하나의 상한은 512MiB다 |
-| `/tmp` | 256MiB | 최대 38MiB. tmpfs라 메모리 한도에 포함된다 |
+| 메모리 | 4GiB | 탭 4개에서 최대 2.3GiB, 379MiB 영상을 넣으면 2.5GiB. 작은 영상은 3GiB에서 성공하고 2GiB에서 메모리 초과로 실패했다. 남는 부분은 큰 입력과 재지 못한 순간값의 몫이고, 같은 컨테이너에 다른 프로세스를 더하면 다시 잰다. 코어를 늘리면 탭도 늘어 다시 재야 한다 |
+| 임시 디스크 | `out`과 `/tmp`를 합쳐 4GiB | 379MiB 영상을 넣으면 `out` 1,044MiB, `/tmp` 621MiB로 입력의 약 4.4배를 썼다. 입력 영상 하나의 상한은 512MiB다. 여러 개면 합계의 5배로 잡는데, 이 비율은 한 번 잰 값에서 추정했다. 작은 시험 영상은 합쳐서 113MiB였다. 위 명령은 용량을 제한하지 않으므로 배포 구성에서 제한한다 |
 | 프로세스 | 512 | 최대 163개 |
 | 종료 대기 | 10초 | 렌더 중 SIGTERM을 보내면 0.2초 안에 Chromium과 FFmpeg까지 끝나고 종료 코드는 143이다. 작업을 마무리하는 시간은 Kotlin worker를 넣을 때 다시 정한다 |
 
 측정 환경은 Linux x86_64 4코어, 메모리 15GiB, Docker 29.10.2이고, 이미지 5장과 15초 영상을 섞은 1080×1920 45초 영상(`scenes-5-images-video`)을 썼다. 메모리는 페이지 캐시를 뺀 값을 0.3초 간격으로 잰 최댓값이라 짧은 순간의 값은 빠졌을 수 있다.
+
+### 갱신
+
+베이스 이미지와 Chromium은 고정돼 있어 보안 수정이 저절로 들어오지 않는다. 배포용 이미지를 만들기 전에 Node, Temurin, Remotion의 새 버전을 확인하고 `--pull --no-cache`로 빌드해 Debian 패키지도 새로 받는다. Chromium과 FFmpeg은 Remotion 버전을 올려야 바뀐다.
 
 ### 아키텍처
 

@@ -1,4 +1,4 @@
-# 적은 것만 이미지로 보낸다. .env 나 렌더 결과가 섞이지 않는다.
+# 적은 것만 이미지로 보낸다.
 *
 !contracts/timeline.schema.json
 !workers/render/package.json
@@ -7,3 +7,10 @@
 !workers/render/fonts
 !workers/render/scripts
 !workers/render/src
+# 허용한 폴더 안에 있어도 비밀 파일은 뺀다. 뒤에 적은 규칙이 이기므로 끝에 둔다.
+**/.env*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks
