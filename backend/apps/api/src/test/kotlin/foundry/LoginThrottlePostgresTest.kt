@@ -63,6 +63,7 @@ class LoginThrottlePostgresTest @Autowired constructor(
         val responses = concurrently(10) { login("wrong") }
         assertEquals(listOf(401) + List(9) { 429 }, responses.map { it.statusCode() }.sorted())
         assertEquals(6, failures(account), "막힌 요청은 세지 않는다")
+        assertEquals(1, failures(source), "계정이 막혀 비교하지 않은 요청은 주소에도 남지 않는다")
     }
 
     /** 앞의 시도를 기다린 요청이 방금 적힌 시각 때문에 막힌 것으로 보이지 않는다. */

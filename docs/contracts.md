@@ -146,15 +146,15 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 인증은 HttpOnly 세션 쿠키와 CSRF 토큰으로 한다([ADR-022](decisions.md)).
 
 - 로그인하면 `cf_session` 쿠키(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`)와 본문의 `csrfToken`을 받는다. 쿠키 값은 본문에 없고 DB에는 해시만 있다. 세션은 로그인한 때부터 12시간 뒤 만료되고 늘어나지 않는다.
-- 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 세션이 같으면 바뀌지 않으며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
+- 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 2단계 인증으로 쿠키가 바뀔 때만 바뀌며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
 - 세션, 사용자의 활성 여부, 관리자 여부는 요청마다 DB에서 읽는다. 로그아웃, 만료, 비활성화는 다음 요청부터 적용된다.
 - 2단계 인증이 필수(`AUTH_MFA_REQUIRED`)이거나 사용자가 TOTP를 켰으면, 로그인 직후의 세션은 대기 상태다(`SessionInfo.mfa.pending`). 대기 세션은 세션 조회, 로그아웃, `mfa/verify`, `mfa/totp`, `mfa/totp/confirm`만 부를 수 있고 나머지는 401 `MFA_REQUIRED`다([ADR-037](decisions.md)).
-- 대기 세션이 확인을 마치면 쿠키와 `csrfToken`이 바뀌고 이전 쿠키는 쓸 수 없다. 다른 탭이 `CSRF_TOKEN_INVALID`를 받으면 `GET /api/v1/auth/session`으로 토큰을 다시 얻는다. 이미 확인한 세션이 다시 확인할 때는 바뀌지 않는다.
+- `mfa/verify`와 `mfa/totp/confirm`에 성공하면 쿠키와 `csrfToken`이 바뀌고 이전 쿠키는 쓸 수 없다. 다른 탭이 `CSRF_TOKEN_INVALID`를 받으면 `GET /api/v1/auth/session`으로 토큰을 다시 얻는다.
 - `mfa/verify`에는 TOTP 6자리나 복구 코드를 보낸다. 둘 다 한 번만 쓸 수 있다. 틀린 코드와 비밀번호 재확인 실패는 세션 만료와 구분되게 422다. TOTP 비밀값은 등록을 시작할 때, 복구 코드 10개는 등록을 확인하거나 재발급할 때 한 번만 보여 준다.
 - TOTP를 켜거나 해제하면 그 사용자의 다른 세션은 끝난다. 이미 켜진 TOTP를 바꾸려면 코드로 해제한 뒤 다시 등록한다.
-- 시도는 로그인 ID, 접속 주소(IPv6는 /64), 코드 확인은 사용자별로 24시간 동안 센다. 로그인 ID와 사용자는 5번, 주소는 20번째 시도부터 5초에서 두 배씩 늘려 최대 15분을 기다리게 한다. 기다리는 동안의 요청은 세지 않는다. 없는 로그인 ID도 똑같이 세므로 응답으로 계정이 있는지 알 수 없다.
+- 시도는 로그인 ID, 접속 주소(IPv6는 /64), 코드 확인은 사용자별로 24시간 동안 센다. 로그인 ID와 사용자는 5번, 주소는 20번째 시도부터 5초에서 두 배씩 늘려 최대 15분을 기다리게 한다. 막힌 동안의 요청은 세지 않는다. 없는 로그인 ID도 똑같이 세므로 응답으로 계정이 있는지 알 수 없다.
 - 접속 주소는 직접 연결한 주소다. 그 주소가 `AUTH_TRUSTED_PROXIES`(CIDR 목록)에 있을 때만 `X-Forwarded-For`를 오른쪽부터 읽어 목록에 없는 첫 주소를 쓴다.
-- 계정 연결, 유튜브 공개, 한도 변경은 실행 직전에 `RecentMfa`를 불러 10분 안의 2단계 인증을 확인한다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다.
+- 계정 연결, 유튜브 공개, 한도 변경은 요청을 접수하는 API 트랜잭션에서 `RecentMfa`로 10분 안의 2단계 인증을 확인한다. worker에는 세션이 없으므로 나중에 실행할 때는 저장된 승인만 확인하고, 세션 ID를 작업이나 메시지에 넣지 않는다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다.
 - 인증 요청은 세션 없음(401), `MFA_REQUIRED`(401), CSRF(403), 형식(400), 시도 제한(429), 상태(409), 틀린 값(422) 순서로 검사한다.
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.

@@ -6,25 +6,15 @@ import foundry.application.audit.AuditStore
 import foundry.application.stableHash
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
 /** 지금 2단계 인증 상태에서는 할 수 없다. 이미 켰거나, 켜지 않았거나, 등록 시간이 지났거나, 서버에 키가 없다. */
 class MfaStateConflictException : RuntimeException("지금 2단계 인증 상태에서는 할 수 없습니다")
 
-class RecentMfaRequiredException : RuntimeException("최근 2단계 인증이 필요합니다")
-
-/** 되돌리기 어려운 작업 앞에서 부른다. 호출자의 트랜잭션에 합류한다. */
-fun interface RecentMfa {
-    /** 최근에 2단계 인증을 확인하지 않은 세션이면 [RecentMfaRequiredException]. */
-    fun require(sessionId: UUID)
-}
-
 /** 등록을 시작할 때 한 번만 내보낸다. [secret] 은 Base32 다. */
 class TotpEnrollment(val secret: String, val otpauthUri: String)
-
-/** [rotatedToken] 이 있으면 쿠키를 바꿔야 한다. 이전 토큰은 이미 쓸 수 없다. */
-class MfaResult(val session: Session, val rotatedToken: String?)
 
 /** 2단계 인증(TOTP, 복구 코드)의 등록, 확인, 해제. */
 class MfaService(
@@ -36,7 +26,7 @@ class MfaService(
     private val audit: AuditStore,
     private val tx: TransactionOperations,
     private val settings: AuthSettings,
-) : RecentMfa {
+) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** 이미 켜져 있으면 거절한다. 비밀번호만 아는 사람이 비밀값을 바꾸지 못하게 한다. */
@@ -46,7 +36,7 @@ class MfaService(
         val keyId = cipher.keyId
         if (keyId == null || session.mfa.enrolled) throw MfaStateConflictException()
         if (!matched) {
-            log.warn("2단계 인증 등록의 비밀번호가 틀렸습니다")
+            log.warn("2단계 인증 등록의 비밀번호가 틀렸습니다. 사용자 {}", actor.userId)
             throw UnprocessableRequestException(mapOf("password" to "비밀번호가 올바르지 않습니다"))
         }
         val secret = randomBytes(Totp.SECRET_BYTES)
@@ -61,44 +51,43 @@ class MfaService(
     }
 
     /** TOTP 를 켜고 다른 세션을 끝낸다. 복구 코드는 이때 한 번만 내보낸다. */
-    fun confirmEnrollment(session: Session, code: String, traceId: String): Pair<MfaResult, List<String>> =
+    fun confirmEnrollment(session: Session, code: String, traceId: String): Pair<OpenedSession, List<String>> =
         attempt(session) { userId, locked ->
-            val pending = locked.record?.takeIf { !it.enabled && it.fresh } ?: throw MfaStateConflictException()
-            val step = matchingStep(userId, pending, code, locked.now) ?: rejectCode()
+            val pending = locked.record?.takeIf { !it.enabled && it.updatedAt > locked.now - ENROLLMENT_TTL }
+                ?: throw MfaStateConflictException()
+            val step = matchingStep(userId, pending, code, locked.now) ?: rejectCode(userId)
             if (!mfa.enable(userId, step)) throw MfaStateConflictException()
             val codes = newRecoveryCodes(userId)
-            val result = verified(session, locked.now)
+            val opened = verified(session, locked.now)
             sessions.revokeOthers(userId, keep = session.sessionId)
             record(userId, "MFA_ENABLED", traceId)
-            result to codes
+            opened to codes
         }
 
-    /** 대기 세션이면 토큰을 바꾸고, 이미 확인한 세션이면 확인 시각만 새로 적는다. */
-    fun verify(session: Session, code: String, traceId: String): MfaResult = attempt(session) { userId, locked ->
+    /** 대기 세션을 풀거나, 이미 확인한 세션의 확인 시각을 새로 적는다. */
+    fun verify(session: Session, code: String, traceId: String): OpenedSession = attempt(session) { userId, locked ->
         useCode(userId, locked, code, traceId)
         verified(session, locked.now)
     }
 
     /** TOTP 와 복구 코드를 지우고 다른 세션을 끝낸다. 필수 설정이면 이 세션도 다시 등록할 때까지 대기다. */
     fun disable(session: Session, code: String, traceId: String): Session = attempt(session) { userId, locked ->
+        requireActive(session)
         useCode(userId, locked, code, traceId)
         mfa.delete(userId)
         sessions.revokeOthers(userId, keep = session.sessionId)
         sessions.clearVerified(userId)
         record(userId, "MFA_DISABLED", traceId)
-        session.withMfa(MfaStatus(enrolled = false, pending = settings.mfaRequired, verifiedAt = null))
+        session.withMfa(settings.mfaStatus(enrolled = false, verifiedAt = null))
     }
 
     /** 이전 복구 코드는 모두 지운다. */
     fun replaceRecoveryCodes(session: Session, code: String, traceId: String): List<String> =
         attempt(session) { userId, locked ->
+            requireActive(session)
             useCode(userId, locked, code, traceId)
             newRecoveryCodes(userId).also { record(userId, "MFA_RECOVERY_CODES_REPLACED", traceId) }
         }
-
-    override fun require(sessionId: UUID) {
-        if (!sessions.verifiedWithin(sessionId, settings.recentMfaWindow)) throw RecentMfaRequiredException()
-    }
 
     /** 시도를 먼저 세고 [change] 를 한 트랜잭션으로 돌린다. 세션이 아니라 사용자로 세어 다시 로그인해도 이어진다. */
     private fun <T : Any> attempt(session: Session, change: (UUID, LockedMfa) -> T): T {
@@ -109,14 +98,19 @@ class MfaService(
         return result
     }
 
+    /** 잠금을 기다리는 사이 다른 기기가 이 세션을 끝냈으면 아무것도 바꾸지 않는다. */
+    private fun requireActive(session: Session) {
+        if (!sessions.isActive(session.sessionId)) throw SessionEndedException()
+    }
+
     /** 켜져 있는 TOTP 의 코드나 복구 코드를 한 번 쓴다. 틀리면 예외로 전부 롤백한다. */
     private fun useCode(userId: UUID, locked: LockedMfa, code: String, traceId: String) {
         val record = locked.record?.takeIf { it.enabled } ?: throw MfaStateConflictException()
         if (TOTP_CODE.matches(code)) {
             val step = matchingStep(userId, record, code, locked.now)
-            if (step == null || !mfa.advanceStep(userId, step)) rejectCode()
+            if (step == null || !mfa.advanceStep(userId, step)) rejectCode(userId)
         } else {
-            if (!mfa.useRecoveryCode(userId, recoveryCodeHash(userId, code))) rejectCode()
+            if (!mfa.useRecoveryCode(userId, recoveryCodeHash(userId, code))) rejectCode(userId)
             record(userId, "MFA_RECOVERY_CODE_USED", traceId)
         }
     }
@@ -126,22 +120,19 @@ class MfaService(
         return Totp.matchingStep(secret, code, now, after = record.lastUsedStep)
     }
 
-    private fun rejectCode(): Nothing {
-        log.warn("2단계 인증 코드가 틀렸습니다")
+    /** 비밀번호가 샜다는 신호일 수 있어 누구의 것인지 남긴다. */
+    private fun rejectCode(userId: UUID): Nothing {
+        log.warn("2단계 인증 코드가 틀렸습니다. 사용자 {}", userId)
         throw UnprocessableRequestException(mapOf("code" to "코드가 올바르지 않거나 이미 쓴 코드입니다"))
     }
 
-    /** 대기에서 확인됨으로 바뀔 때만 토큰을 바꾼다. 확인된 세션까지 바꾸면 다른 탭의 요청이 끊긴다. */
-    private fun verified(session: Session, now: Instant): MfaResult {
-        val status = MfaStatus(enrolled = true, pending = false, verifiedAt = now)
-        if (!session.mfa.pending) {
-            if (!sessions.markVerified(session.sessionId)) throw SessionEndedException()
-            return MfaResult(session.withMfa(status), rotatedToken = null)
-        }
+    /** 확인할 때마다 토큰을 바꾼다. 미리 심거나 훔친 쿠키가 확인된 세션이나 최근 인증을 얻지 못한다. */
+    private fun verified(session: Session, now: Instant): OpenedSession {
         val token = newSessionToken()
         val tokenHash = sessionTokenHash(token)
         if (!sessions.promote(session.sessionId, session.tokenHash, tokenHash)) throw SessionEndedException()
-        return MfaResult(session.withMfa(status, tokenHash, csrfToken(token)), token)
+        val status = settings.mfaStatus(enrolled = true, verifiedAt = now)
+        return OpenedSession(token, session.withMfa(status, tokenHash, csrfToken(token)))
     }
 
     private fun newRecoveryCodes(userId: UUID): List<String> {
@@ -164,6 +155,9 @@ class MfaService(
 
     private companion object {
         const val RECOVERY_CODES = 10
+
+        /** 등록을 시작하고 이 안에 확인해야 한다. */
+        val ENROLLMENT_TTL: Duration = Duration.ofMinutes(10)
         val TOTP_CODE = Regex("[0-9]{6}")
     }
 }

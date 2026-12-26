@@ -96,7 +96,7 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                 )
             }
             is TooManyAttemptsException -> {
-                log.warn("시도가 많아 막았습니다")
+                log.warn("시도가 많아 막았습니다. 범위 {}", e.scope)
                 errors.write(request, response, ErrorCode.TOO_MANY_ATTEMPTS, retryAfter = e.retryAfter)
             }
             is SessionEndedException -> errors.write(request, response, ErrorCode.AUTHENTICATION_REQUIRED)

@@ -15,8 +15,11 @@ class AuthSettings(
     val sessionTtl: Duration,
     val mfaRequired: Boolean,
     val mfaIssuer: String,
-    val recentMfaWindow: Duration,
-)
+) {
+    /** 필수이거나 사용자가 켰는데 이 세션에서 아직 확인하지 않았으면 대기다. */
+    fun mfaStatus(enrolled: Boolean, verifiedAt: Instant?) =
+        MfaStatus(enrolled, pending = (mfaRequired || enrolled) && verifiedAt == null, verifiedAt)
+}
 
 /** [pending] 이면 2단계 인증을 마칠 때까지 일부 경로만 쓸 수 있다. */
 class MfaStatus(val enrolled: Boolean, val pending: Boolean, val verifiedAt: Instant?)
@@ -67,7 +70,13 @@ class AuthService(
     fun checkPassword(loginId: String, password: String, address: String): User? {
         val account = loginId.lowercase()
         throttle.reserve(ThrottleScope.ADDRESS, address)
-        throttle.reserve(ThrottleScope.ACCOUNT, account)
+        try {
+            throttle.reserve(ThrottleScope.ACCOUNT, account)
+        } catch (e: TooManyAttemptsException) {
+            // 비밀번호를 비교하지 않는다. 막힌 계정을 다시 눌렀다고 같은 주소의 다른 사용자까지 막지 않는다
+            throttle.refund(ThrottleScope.ADDRESS, address)
+            throw e
+        }
         val user = users.findByLoginId(account)
         val matched = passwords.matches(password, user?.passwordHash ?: unknownUserHash)
         if (user == null || !matched || !user.enabled) return null
@@ -77,13 +86,15 @@ class AuthService(
         return user
     }
 
-    fun logout(session: Session) = sessions.revoke(session.tokenHash)
+    /** 토큰이 아니라 세션으로 끝낸다. 다른 탭의 2단계 인증이 그 사이 토큰을 바꿨어도 끝난다. */
+    fun logout(session: Session) {
+        sessions.revokeById(session.actor.userId, session.sessionId)
+    }
 
     fun findSession(token: String): Session? {
         val tokenHash = sessionTokenHash(token)
         return sessions.findActive(tokenHash)?.let {
-            val pending = (settings.mfaRequired || it.mfaEnrolled) && it.mfaVerifiedAt == null
-            val mfa = MfaStatus(it.mfaEnrolled, pending, it.mfaVerifiedAt)
+            val mfa = settings.mfaStatus(it.mfaEnrolled, it.mfaVerifiedAt)
             Session(it.sessionId, it.actor, tokenHash, csrfToken(token), it.expiresAt, mfa)
         }
     }

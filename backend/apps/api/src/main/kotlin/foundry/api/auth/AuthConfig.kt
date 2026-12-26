@@ -38,7 +38,7 @@ class AuthProperties(
     val bootstrapAdmin: BootstrapAdmin,
 ) {
     /** [encryptionKey] 는 32바이트의 base64 다. 비어 있으면 TOTP 를 등록할 수 없다. */
-    class Mfa(val required: Boolean, val encryptionKey: String, val issuer: String, val recentWindow: Duration)
+    class Mfa(val required: Boolean, val encryptionKey: String, val issuer: String)
 
     /** 로컬에서 쓸 첫 관리자. 둘 다 비어 있으면 만들지 않는다. */
     class BootstrapAdmin(val loginId: String, val password: String) {
@@ -51,9 +51,7 @@ class AuthProperties(
 @EnableConfigurationProperties(AuthProperties::class)
 class AuthConfig {
     @Bean
-    fun authSettings(properties: AuthProperties) = AuthSettings(
-        properties.sessionTtl, properties.mfa.required, properties.mfa.issuer, properties.mfa.recentWindow,
-    )
+    fun authSettings(properties: AuthProperties) = AuthSettings(properties.sessionTtl, properties.mfa.required, properties.mfa.issuer)
 
     @Bean
     fun attemptThrottle(store: ThrottleStore) = AttemptThrottle(store)
@@ -130,8 +128,10 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
         check(settings.trustedProxies.all { Cidr.parse(it) != null }) {
             "AUTH_TRUSTED_PROXIES 는 10.0.0.0/8 같은 CIDR 의 쉼표 목록이어야 하고 /0 은 쓸 수 없습니다"
         }
-        if (!mfa.required && !local) {
-            LoggerFactory.getLogger(javaClass).warn("2단계 인증이 필수가 아닙니다. 외부에 열기 전에 AUTH_MFA_REQUIRED=true 로 둡니다")
+        val log = LoggerFactory.getLogger(javaClass)
+        if (!mfa.required && !local) log.warn("2단계 인증이 필수가 아닙니다. 외부에 열기 전에 AUTH_MFA_REQUIRED=true 로 둡니다")
+        if (settings.trustedProxies.isEmpty() && "prod" in profiles) {
+            log.warn("AUTH_TRUSTED_PROXIES 가 비어 있습니다. 프록시 뒤라면 모든 사용자의 로그인 시도를 한 주소로 셉니다")
         }
     }
 

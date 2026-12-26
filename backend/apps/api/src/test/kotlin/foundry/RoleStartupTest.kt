@@ -5,6 +5,7 @@ import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
 import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
+import foundry.application.auth.RecentMfa
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.randomMfaKey
@@ -64,6 +65,7 @@ class RoleStartupTest {
         assertBackground(context)
         assertEquals(0, context.count<ProviderPort>())
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
+        assertEquals(1, context.count<RecentMfa>(), "모든 역할의 유스케이스가 주입받을 수 있어야 한다")
     }
 
     @Test

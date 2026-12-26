@@ -23,8 +23,7 @@ class JdbcMfaStore(private val jdbc: JdbcClient) : MfaStore {
         val record = jdbc
             .sql(
                 """
-                SELECT enabled_at IS NOT NULL AS enabled, updated_at > now() - INTERVAL '10 minutes' AS fresh,
-                       key_id, secret_ciphertext, last_used_step
+                SELECT enabled_at IS NOT NULL AS enabled, updated_at, key_id, secret_ciphertext, last_used_step
                 FROM user_mfa WHERE user_id = :userId
                 """,
             )
@@ -32,7 +31,7 @@ class JdbcMfaStore(private val jdbc: JdbcClient) : MfaStore {
             .query { rs, _ ->
                 MfaRecord(
                     enabled = rs.getBoolean("enabled"),
-                    fresh = rs.getBoolean("fresh"),
+                    updatedAt = rs.instant("updated_at"),
                     keyId = rs.getString("key_id"),
                     sealedSecret = rs.getBytes("secret_ciphertext"),
                     lastUsedStep = rs.getLong("last_used_step"),
@@ -61,7 +60,7 @@ class JdbcMfaStore(private val jdbc: JdbcClient) : MfaStore {
         .sql(
             """
             UPDATE user_mfa SET enabled_at = now(), last_used_step = :step, updated_at = now()
-            WHERE user_id = :userId AND enabled_at IS NULL AND updated_at > now() - INTERVAL '10 minutes'
+            WHERE user_id = :userId AND enabled_at IS NULL
             """,
         )
         .param("userId", userId)

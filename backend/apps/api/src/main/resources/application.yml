@@ -13,6 +13,10 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: 4
+  jdbc:
+    template:
+      # 트랜잭션 밖의 문장(시도 제한)도 행 잠금을 끝없이 기다리지 않게 한다. 트랜잭션 안에서는 아래 default-timeout 을 따른다
+      query-timeout: 10s
   web:
     resources:
       # 정적 파일을 내보내지 않는다. 없는 경로도 다른 오류와 같은 404 본문으로 답한다
@@ -61,7 +65,6 @@ foundry:
       # TOTP 비밀값을 암호화하는 32바이트 키(base64). 없으면 등록할 수 없다
       encryption-key: ${AUTH_MFA_ENCRYPTION_KEY:}
       issuer: Content Foundry
-      recent-window: 10m
     # dev, test 프로필에서만 쓴다. 비어 있으면 만들지 않는다
     bootstrap-admin:
       login-id: ${BOOTSTRAP_ADMIN_LOGIN_ID:}
