@@ -31,5 +31,7 @@ class AssetContentService(
 
     /** 전송이 끝날 때까지 한도 하나를 잡는다. DB 연결은 잡지 않는다. */
     fun read(asset: Asset, range: ByteRange?, send: (InputStream) -> Unit) =
-        limits.download { storage.open(asset.objectKey, range).use(send) }
+        limits.download {
+            storage.open(asset.objectKey, range).use { send(DeadlineInputStream(it, limits.downloadTime)) }
+        }
 }

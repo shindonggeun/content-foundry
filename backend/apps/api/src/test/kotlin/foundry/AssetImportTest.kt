@@ -147,6 +147,25 @@ class AssetImportTest @Autowired constructor(
     @Test
     fun `interrupted upload stores nothing and can be repeated`() {
         val id = api.created(channel, file)
+        val ended = CountDownLatch(1)
+        val watching = object : ObjectStorage by storage.real {
+            override fun put(key: TempKey, body: InputStream, length: Long, timeout: Duration) = try {
+                storage.real.put(key, body, length, timeout)
+            } finally {
+                ended.countDown()
+            }
+        }
+        storage.during(watching) {
+            sendHalf(id)
+            assertTrue(ended.await(30, TimeUnit.SECONDS))
+        }
+        assertEquals(emptyList<Any>(), TestMinio.uploads(channel, id))
+        assertEquals(204, api.put(id, file.bytes).statusCode())
+        api.complete(id).asset(200)
+        assertEquals(1, TestMinio.uploads(channel, id).size)
+    }
+
+    private fun sendHalf(id: UUID) {
         Socket("127.0.0.1", port).use { socket ->
             val head = listOf(
                 "PUT /api/v1/assets/$id/content HTTP/1.1", "Host: 127.0.0.1", "Cookie: ${api.session.cookie}",
@@ -155,10 +174,29 @@ class AssetImportTest @Autowired constructor(
             socket.getOutputStream().write(head.joinToString("\r\n").toByteArray())
             socket.getOutputStream().write(file.bytes, 0, file.bytes.size / 2)
         }
-        // 끊긴 요청이 끝나기를 기다릴 필요 없이 다시 올린다. 끝난 뒤에도 임시 파일은 하나다
+    }
+
+    /** 임시 파일은 저장됐는데 응답을 잃거나 DB 에 적지 못했다. 다시 올리면 새 위치에 저장하고 확정한다. */
+    @Test
+    fun `failure after the temporary object is repaired by another upload`() {
+        val id = api.created(channel, file)
+        val losing = object : ObjectStorage by storage.real {
+            override fun put(key: TempKey, body: InputStream, length: Long, timeout: Duration) {
+                storage.real.put(key, body, length, timeout)
+                throw StorageUnavailableException("응답 유실")
+            }
+        }
+        storage.during(losing) { assertError(503, "STORAGE_UNAVAILABLE", api.put(id, file.bytes)) }
+        jdbc.whileFailing("UPDATE", "assets", "NEW.temp_key IS NOT NULL AND NEW.channel_id = '$channel'") {
+            assertError(500, "INTERNAL_ERROR", api.put(id, file.bytes))
+        }
+        assertEquals(2, TestMinio.uploads(channel, id).size)
+        assertEquals(false, api.get(id).asset(200)["uploaded"].asBoolean())
+        assertError(409, "ASSET_STATE_CONFLICT", api.complete(id))
+
         assertEquals(204, api.put(id, file.bytes).statusCode())
         api.complete(id).asset(200)
-        assertEquals(1, TestMinio.uploads(channel, id).size)
+        assertCompletedOnce(id)
     }
 
     @Test
@@ -331,6 +369,21 @@ class AssetImportTest @Autowired constructor(
         assertError(409, "ASSET_STATE_CONFLICT", api.put(empty, file.bytes))
         assertError(409, "ASSET_STATE_CONFLICT", api.complete(uploaded))
         assertEquals(emptyList<Any>(), finals(uploaded))
+    }
+
+    @Test
+    fun `upload that ends after the deadline is refused and removed`() {
+        val id = api.created(channel, file)
+        val slow = object : ObjectStorage by storage.real {
+            override fun put(key: TempKey, body: InputStream, length: Long, timeout: Duration) {
+                storage.real.put(key, body, length, timeout)
+                jdbc.sql("UPDATE assets SET created_at = now() - interval '2 days', expires_at = now() WHERE id = ?")
+                    .param(id).update()
+            }
+        }
+        storage.during(slow) { assertError(409, "ASSET_STATE_CONFLICT", api.put(id, file.bytes)) }
+        assertEquals(false, api.get(id).asset(200)["uploaded"].asBoolean())
+        assertEquals(emptyList<Any>(), TestMinio.uploads(channel, id))
     }
 
     /** 동시에 올리기 2, 확정 1 이다. */

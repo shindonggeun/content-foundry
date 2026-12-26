@@ -11,10 +11,10 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import org.springframework.core.env.Environment
-import org.springframework.scheduling.annotation.EnableScheduling
 import org.springframework.stereotype.Component
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
+import software.amazon.awssdk.http.urlconnection.ProxyConfiguration
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient
 import software.amazon.awssdk.profiles.ProfileFile
 import software.amazon.awssdk.regions.Region
@@ -44,11 +44,10 @@ class StorageProperties(
     val enabled: Boolean get() = missing.isEmpty()
 }
 
-/** 파일을 다루는 역할은 아직 API 뿐이다. 임시 파일 정리도 여기서만 예약한다. */
+/** 파일을 다루는 역할은 아직 API 뿐이다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("api")
 @EnableConfigurationProperties(StorageProperties::class)
-@EnableScheduling
 class StorageConfig {
     @Bean
     fun objectStorage(properties: StorageProperties): ObjectStorage =
@@ -56,7 +55,7 @@ class StorageConfig {
 }
 
 /**
- * 적어 준 접속 정보만 쓴다. AWS 환경변수의 자격, `~/.aws`, 인스턴스 메타데이터는 찾지 않는다.
+ * 적어 준 접속 정보만 쓴다. AWS 환경변수의 자격, `~/.aws`, 인스턴스 메타데이터, 환경의 HTTP 프록시는 찾지 않는다.
  *
  * 재시도하지 않는다. 받은 본문은 다시 보낼 수 없고, 다시 하는 일은 요청 멱등과 다음 정리 주기가 맡는다.
  */
@@ -72,6 +71,12 @@ internal fun s3Client(properties: StorageProperties): S3Client = S3Client.builde
             UrlConnectionHttpClient.builder()
                 .connectionTimeout(Duration.ofSeconds(3))
                 .socketTimeout(Duration.ofSeconds(30))
+                .proxyConfiguration(
+                    ProxyConfiguration.builder()
+                        .useSystemPropertyValues(false)
+                        .useEnvironmentVariablesValues(false)
+                        .build(),
+                )
                 .build(),
         ),
     )

@@ -1,11 +1,11 @@
 package foundry.application.asset
 
-import foundry.application.storage.StorageUnavailableException
-import org.springframework.context.annotation.Profile
-import org.springframework.stereotype.Component
 import java.time.Duration
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+
+/** 동시에 옮길 수 있는 파일 수에 닿았다. 저장소 장애는 아니다. */
+class TransferLimitExceededException : RuntimeException("동시 전송 한도에 닿았습니다")
 
 /** 접수한 뒤 올리고 확정할 때까지의 기한. */
 val UPLOAD_TTL: Duration = Duration.ofHours(24)
@@ -20,10 +20,11 @@ val UPLOAD_TIMEOUT: Duration = Duration.ofMinutes(30)
 
 val COMPLETE_TIMEOUT: Duration = Duration.ofMinutes(10)
 
-/** 한 프로세스가 동시에 중계하는 파일 수. 넘으면 [StorageUnavailableException] 이다. */
-@Component
-@Profile("api")
-class TransferLimits {
+/** 더 걸리면 연결을 끊는다. 브라우저는 남은 구간을 다시 요청하고, 그때 권한을 다시 확인받는다. */
+val DOWNLOAD_TIMEOUT: Duration = Duration.ofMinutes(30)
+
+/** 한 프로세스가 동시에 중계하는 파일 수와 한 번의 제한 시간. 수를 넘으면 [TransferLimitExceededException] 이다. */
+class TransferLimits(val uploadTime: Duration = UPLOAD_TIMEOUT, val downloadTime: Duration = DOWNLOAD_TIMEOUT) {
     private val uploads = Semaphore(2)
     private val completions = Semaphore(1)
     private val downloads = Semaphore(16)
@@ -37,7 +38,7 @@ class TransferLimits {
 
     private fun <T> Semaphore.limit(wait: Duration, block: () -> T): T {
         if (!tryAcquire(wait.toMillis(), TimeUnit.MILLISECONDS)) {
-            throw StorageUnavailableException("동시 전송 한도에 닿았습니다")
+            throw TransferLimitExceededException()
         }
         try {
             return block()

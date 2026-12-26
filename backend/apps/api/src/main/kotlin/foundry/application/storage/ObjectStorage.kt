@@ -50,10 +50,13 @@ interface ObjectStorage {
     /** false 면 설정이 없어 모든 호출이 [StorageUnavailableException] 이다. */
     val enabled: Boolean
 
-    /** [body] 가 예외를 던지면 연결을 끊고 아무것도 저장하지 않는다. */
+    /**
+     * [body] 가 예외를 던지면 연결을 끊고 아무것도 저장하지 않는다.
+     * @throws StorageUnavailableException 요청이 실패했거나 [body] 를 읽지 못했다
+     */
     fun put(key: TempKey, body: InputStream, length: Long, timeout: Duration)
 
-    /** 이미 있으면 덮어쓰지 않고 false 다. */
+    /** 이미 있으면 덮어쓰지 않고 false 다. 실패는 [put] 과 같다. */
     fun putIfAbsent(key: FinalKey, body: InputStream, length: Long, mediaType: String, timeout: Duration): Boolean
 
     /** 저장소가 없다고 답한 때만 false 다. 권한 오류와 시간 초과는 [StorageUnavailableException] 이다. */

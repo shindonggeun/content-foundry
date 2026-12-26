@@ -174,7 +174,7 @@ class AssetImportService(
     }
 
     private fun store(asset: Asset, key: TempKey, body: InputStream) {
-        val source = PushbackInputStream(body, ImportRules.HEAD_BYTES)
+        val source = PushbackInputStream(DeadlineInputStream(body, limits.uploadTime), ImportRules.HEAD_BYTES)
         val head = try {
             source.readNBytes(ImportRules.HEAD_BYTES)
         } catch (e: IOException) {
@@ -186,7 +186,7 @@ class AssetImportService(
         source.unread(head)
         val verified = VerifyingInputStream(source, asset.sizeBytes, asset.sha256)
         try {
-            storage.put(key, verified, asset.sizeBytes, UPLOAD_TIMEOUT)
+            storage.put(key, verified, asset.sizeBytes, limits.uploadTime)
         } catch (e: StorageUnavailableException) {
             when (verified.fault) {
                 Fault.HASH -> unprocessable("sha256", "접수한 SHA-256 과 다릅니다")
@@ -197,7 +197,7 @@ class AssetImportService(
         }
     }
 
-    /** 실패해도 정리 작업이 지운다. */
+    /** 실패해도 정리 작업이 지운다. 유예([PURGE_GRACE])를 넘겨 정리가 이미 끝난 파일만 예외다. */
     private fun discard(key: TempKey) = try {
         storage.delete(key)
     } catch (e: StorageUnavailableException) {

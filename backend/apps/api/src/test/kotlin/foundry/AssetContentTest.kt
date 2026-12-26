@@ -79,6 +79,7 @@ class AssetContentTest @Autowired constructor(
             "ETag" to "\"${file.sha256}\"",
             "Cache-Control" to "private, no-store",
             "Content-Security-Policy" to "sandbox; default-src 'none'",
+            "Cross-Origin-Resource-Policy" to "same-origin",
             "Content-Disposition" to "inline; filename=\"$id.mp4\"",
             "X-Content-Type-Options" to "nosniff",
             "Content-Range" to null,
@@ -183,7 +184,7 @@ class AssetContentTest @Autowired constructor(
         assertTrue("Content-Length: ${file.bytes.size}" in head, head)
         assertTrue(body.size in 1..<file.bytes.size, "${body.size}")
         assertArrayEquals(file.bytes.copyOf(body.size), body)
-        assertTrue("저장소를 읽지 못했습니다: $id" in output.out)
+        assertTrue("파일을 끝까지 보내지 못했습니다: $id" in output.out)
         // 다음 요청은 정상이다
         assertArrayEquals(file.bytes, api.content(id).body())
     }
