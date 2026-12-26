@@ -4,6 +4,7 @@ import foundry.application.ActionNotAllowedException
 import foundry.application.IdempotencyConflictException
 import foundry.application.ResourceNotFoundException
 import foundry.application.UnprocessableRequestException
+import foundry.application.VersionConflictException
 import foundry.application.asset.AssetStateConflictException
 import foundry.application.asset.TransferLimitExceededException
 import foundry.application.asset.UploadInterruptedException
@@ -106,6 +107,7 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             // 없는 경로와 지원하지 않는 메서드도 없는 자원과 같은 본문이다
             is ResourceNotFoundException, is NoHandlerFoundException, is HttpRequestMethodNotSupportedException ->
                 errors.write(request, response, ErrorCode.RESOURCE_NOT_FOUND)
+            is VersionConflictException -> errors.write(request, response, ErrorCode.VERSION_CONFLICT)
             is IdempotencyConflictException -> errors.write(request, response, ErrorCode.IDEMPOTENCY_CONFLICT)
             is UnprocessableRequestException -> {
                 // 경로 매개변수는 이름 그대로, 본문 필드는 JSON Pointer 로 적는다

@@ -23,11 +23,12 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
+import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -90,6 +91,53 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("auth_throttles_failures") { throttle("failures" to -1) }
         throttle()
         assertRejected("auth_throttles_pkey") { throttle() }
+    }
+
+    @Test
+    fun `production settings keep to their limits`() {
+        val channel = channel()
+        val settings = mapOf("channel_id" to channel, "version" to 2)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("${PRODUCTION_SETTINGS}_$constraint") { insert(PRODUCTION_SETTINGS, settings + changes) }
+        rejected("version", "version" to 0)
+        // 채널을 넣을 때 version 1 이 함께 생긴다
+        rejected("pkey", "version" to 1)
+        rejected("voice_format", "voice_id" to "Fake")
+        rejected("preset_format", "caption_preset_id" to "a--b")
+        rejected("duration", "target_duration_seconds" to 29)
+        rejected("duration", "target_duration_seconds" to 61)
+        rejected("scene_count", "target_scene_count" to 1, "target_duration_seconds" to 30)
+        rejected("scene_count", "target_scene_count" to 21, "target_duration_seconds" to 60)
+        rejected("scene_length", "target_scene_count" to 2)
+        rejected("scene_length", "target_scene_count" to 16)
+        rejected("daily_count", "daily_topic_count" to 0)
+        rejected("daily_count", "daily_topic_count" to 4)
+        listOf("discovery_time", "default_publish_time").forEach { rejected("minutes", it to LocalTime.of(7, 0, 1)) }
+        val (image, video) = "IMAGE_CENTRIC" to "AI_VIDEO_INCLUDED"
+        listOf(emptyArray(), arrayOf("MANUAL"), arrayOf(image, null), arrayOf(image, image), arrayOf(image, video, image))
+            .forEach { rejected("modes", "production_mode_priority" to it) }
+
+        insert(PRODUCTION_SETTINGS, settings + ("production_mode_priority" to arrayOf(video, image)))
+        listOf("UPDATE $PRODUCTION_SETTINGS SET voice_id = 'a'", "DELETE FROM $PRODUCTION_SETTINGS").forEach {
+            assertRejected("append-only table") { jdbc.sql("$it WHERE channel_id = ?").param(channel).update() }
+        }
+        assertRejected("append-only table") { jdbc.sql("TRUNCATE $PRODUCTION_SETTINGS").update() }
+    }
+
+    /** V8 을 적용하기 전에 만든 채널도 기본값을 갖는다. 다른 테스트의 행과 섞이지 않게 schema 를 따로 만든다. */
+    @Test
+    fun `existing channels receive the default settings`() {
+        val schema = "backfill_${UUID.randomUUID().toString().replace("-", "")}"
+        fun migrate(target: String) = Flyway.configure().configuration(flyway.configuration)
+            .schemas(schema).createSchemas(true).target(target).load().migrate()
+        // 물음표를 붙이면 그 번호의 파일이 없어도 그 앞까지 적용한다
+        migrate("7?")
+        val channel = channel(table = "$schema.channels")
+        migrate("8")
+        val versions = jdbc.sql("SELECT version FROM $schema.$PRODUCTION_SETTINGS WHERE channel_id = ? AND created_by IS NULL")
+            .param(channel).query(Int::class.java).list()
+        assertEquals(listOf(1), versions)
+        jdbc.sql("DROP SCHEMA $schema CASCADE").update()
     }
 
     @Test
@@ -491,8 +539,8 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun user(): UUID = userRow().let { insert("users", it); it["id"] as UUID }
 
-    private fun channel(slug: String = randomSlug()): UUID = UUID.randomUUID().also {
-        insert("channels", mapOf("id" to it, "slug" to slug, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
+    private fun channel(slug: String = randomSlug(), table: String = "channels"): UUID = UUID.randomUUID().also {
+        insert(table, mapOf("id" to it, "slug" to slug, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
     }
 
     private fun topicRow(channel: UUID) =
@@ -563,6 +611,7 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     private companion object {
+        const val PRODUCTION_SETTINGS = "channel_production_settings"
         val EPOCH: OffsetDateTime = Instant.EPOCH.atOffset(ZoneOffset.UTC)
     }
 }

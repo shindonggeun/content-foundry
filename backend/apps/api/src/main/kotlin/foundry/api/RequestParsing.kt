@@ -78,30 +78,46 @@ private val strictJson = JsonMapper.builder()
     .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
     .build()
 
+fun HttpServletRequest.readTextFields(vararg fields: BodyField): Map<String, String> = parseTextFields(readBody(), *fields)
+
+/**
+ * 닫힌 JSON 객체를 통째로 읽는다. 배열이 있거나 null 이 빠진 필드와 다를 때 쓴다.
+ * [checks] 는 필드마다 틀린 이유를 답하고, 여기 없는 필드는 거절한다.
+ */
+fun HttpServletRequest.readJsonObject(checks: Map<String, (JsonNode?) -> String?>): JsonNode {
+    val root = parseObject(readBody())
+    val problems = root.problems(checks)
+    if (problems.isNotEmpty()) throw InvalidRequestException(problems)
+    return root
+}
+
 /** 본문을 한도까지만 읽는다. 로그인은 인증 없이 열려 있어 크기를 제한하지 않으면 메모리를 채울 수 있다. */
-fun HttpServletRequest.readTextFields(vararg fields: BodyField): Map<String, String> {
+private fun HttpServletRequest.readBody(): ByteArray {
     val body = inputStream.readNBytes(MAX_BODY_BYTES + 1)
     if (body.size > MAX_BODY_BYTES) invalid("", "본문은 ${MAX_BODY_BYTES}바이트까지입니다")
-    return parseTextFields(body, *fields)
+    return body
 }
 
 /** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 이고, 보내지 않았거나 null 인 필드는 빠진다. */
 fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, String> {
-    val root = try {
-        strictJson.readTree(body)
-    } catch (_: JacksonException) {
-        invalid("", "JSON 이 아니거나 같은 키가 두 번 있습니다")
-    }
-    if (!root.isObject) invalid("", "JSON 객체가 필요합니다")
-    val unknown = root.propertyNames() - fields.map { it.name }.toSet()
-    val problems = unknown.take(MAX_UNKNOWN_FIELDS)
-        .map { ErrorDetail(JsonPointer.empty().appendProperty(it).toString(), "모르는 필드입니다") } +
-        fields.mapNotNull { field -> field.problem(root[field.name])?.let { ErrorDetail("/${field.name}", it) } }
+    val root = parseObject(body)
+    val problems = root.problems(fields.associate { it.name to it::problem })
     if (problems.isNotEmpty()) throw InvalidRequestException(problems)
     return fields.mapNotNull { field ->
         root[field.name]?.takeUnless { it.isNull }?.let { field.name to field.text(it) }
     }.toMap()
 }
+
+private fun parseObject(body: ByteArray): JsonNode = try {
+    strictJson.readTree(body)
+} catch (_: JacksonException) {
+    invalid("", "JSON 이 아니거나 같은 키가 두 번 있습니다")
+}.also { if (!it.isObject) invalid("", "JSON 객체가 필요합니다") }
+
+private fun JsonNode.problems(checks: Map<String, (JsonNode?) -> String?>): List<ErrorDetail> =
+    (propertyNames() - checks.keys).take(MAX_UNKNOWN_FIELDS)
+        .map { ErrorDetail(JsonPointer.empty().appendProperty(it).toString(), "모르는 필드입니다") } +
+        checks.mapNotNull { (name, problem) -> problem(this[name])?.let { ErrorDetail("/$name", it) } }
 
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */
 fun parseUuid(name: String, value: String): UUID =

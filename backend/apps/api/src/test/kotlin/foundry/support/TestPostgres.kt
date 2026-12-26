@@ -129,5 +129,11 @@ fun <T> JdbcClient.whileFailing(event: String, table: String, condition: String,
     }
 }
 
+/** 이 연결의 트랜잭션을 기다리는 다른 연결이 있는가. pg_stat_activity 는 트랜잭션 안에서 처음 읽은 값이 유지돼 쓰지 않는다. */
+fun Connection.blocksAnother(): Boolean = createStatement().use { statement ->
+    val sql = "SELECT count(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))"
+    statement.executeQuery(sql).use { it.next() && it.getInt(1) > 0 }
+}
+
 fun JdbcClient.count(sql: String, vararg params: Any): Int =
     sql("SELECT count(*) FROM $sql").params(*params).query(Int::class.java).single()

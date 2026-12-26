@@ -8,6 +8,9 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 작업과 상태, 파일 조회 */
     VIEW(ChannelRole.VIEWER),
 
+    /** 제작 설정 변경 */
+    MANAGE_SETTINGS(ChannelRole.OWNER),
+
     /** 작업 접수 */
     START_JOB(ChannelRole.EDITOR),
 
