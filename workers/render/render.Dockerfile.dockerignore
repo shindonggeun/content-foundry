@@ -1,0 +1,9 @@
+# 적은 것만 이미지로 보낸다. .env 나 렌더 결과가 섞이지 않는다.
+*
+!contracts/timeline.schema.json
+!workers/render/package.json
+!workers/render/package-lock.json
+!workers/render/tsconfig.json
+!workers/render/fonts
+!workers/render/scripts
+!workers/render/src
