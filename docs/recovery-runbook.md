@@ -21,7 +21,7 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 | 업무 실패 DLT | retry 소진 원인과 현재 승인 상태 확인. 조치 후 re-drive는 새 event ID/generation으로 기록 | retry가 합법적인 상태이고 중복 외부 효과 없음 |
 | 외부 효과 불명 | reconciliation 상태 유지. 요청 키, remote ID, 공급사·업로드 상태 확인 | 이미 반영된 효과를 연결하거나 미반영 증거와 승인으로 재실행 |
 | object 저장과 DB 반영 불일치 | object hash·attempt·최종 참조 대조. 검증된 object만 연결. 정리 전 유예·역참조 검사 | 승인 hash와 실제 파일 일치 |
-| 파일은 `EXPIRED`인데 최종 object가 있음 | 확정 도중 멈춘 뒤 다시 요청하지 않은 파일. 자동으로 지우지 않으므로 `assets.object_key`와 해시를 기록하고 필요하면 새로 접수 | 새 파일이 `READY`. 남은 object는 참조가 없음을 확인한 뒤 수동 삭제 |
+| 파일은 `EXPIRED`인데 최종 object가 있음 | 확정 도중 멈춘 뒤 다시 요청하지 않은 파일. 후보는 `assets`에서 `status = 'EXPIRED' AND temp_key IS NOT NULL`인 행이고, 그 `object_key`가 저장소에 있는지 확인. 자동으로 지우지 않으므로 `assets.object_key`와 해시를 기록하고 필요하면 새로 접수 | 새 파일이 `READY`. 남은 object는 참조가 없음을 확인한 뒤 수동 삭제 |
 | 파일은 `READY`인데 object가 없거나 해시가 다름 | 버킷 복원 시점과 `assets`의 해시·크기를 대조. 같은 해시의 백업만 같은 키로 복원 | 조회가 200이고 해시 일치. 복원할 수 없으면 새 파일로 접수하고 이전 승인 무효화 |
 | 주장·권리 문제 | 예약 게시 보류, 영향 revision과 publication 기록, 새 근거 검수 | 새 승인 이후 해당 채널의 허용된 공개 전이 |
 

@@ -83,14 +83,14 @@ class TempUploadSweeperTest @Autowired constructor(
         val (first, second) = List(2) { api.uploaded(channel, file) }
         listOf(first, second).forEach { overdueBy(it, "2 hours") }
         val purged = mutableListOf<UUID>()
-        // 하나가 실패해도 나머지는 지운다
+        // 첫 주기가 실패한 것에서 끝나도, 다음 주기는 그것을 뒤로 미루고 나머지를 지운다
         val failing = object : ObjectStorage by storage.real {
             override fun deleteUploads(channelId: UUID, assetId: UUID) {
                 if (assetId == first) throw StorageUnavailableException("장애")
                 storage.real.deleteUploads(channelId, assetId)
             }
         }
-        storage.during(failing) { sweeper.sweep() }
+        storage.during(failing) { repeat(2) { sweeper.sweep() } }
         assertEquals(listOf("EXPIRED", "EXPIRED"), listOf(first, second).map(::status))
         assertEquals(listOf(1, 0), listOf(first, second).map { TestMinio.uploads(channel, it).size })
 
@@ -104,6 +104,20 @@ class TempUploadSweeperTest @Autowired constructor(
         assertEquals(listOf(first), purged)
         assertEquals(0, TestMinio.uploads(channel, first).size)
         assertEquals(2, jdbc.count("assets WHERE channel_id = ? AND temp_purged_at IS NOT NULL", channel))
+    }
+
+    @Test
+    fun `sweep stops at the first failure`() {
+        List(2) { api.uploaded(channel, file) }.forEach { overdueBy(it, "2 hours") }
+        var attempts = 0
+        val outage = object : ObjectStorage by storage.real {
+            override fun deleteUploads(channelId: UUID, assetId: UUID) {
+                attempts++
+                throw StorageUnavailableException("장애")
+            }
+        }
+        storage.during(outage) { sweeper.sweep() }
+        assertEquals(1, attempts)
     }
 
     /** 유예보다 오래 걸린 업로드다. 정리가 먼저 끝났으므로 올린 쪽이 자기 파일을 지워야 남지 않는다. */

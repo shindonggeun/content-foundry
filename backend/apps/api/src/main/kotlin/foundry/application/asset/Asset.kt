@@ -82,4 +82,7 @@ interface AssetStore {
     fun findUnpurged(grace: Duration, limit: Int): List<AssetLocation>
 
     fun markPurged(assetId: UUID)
+
+    /** 다음 [findUnpurged] 에서 맨 뒤로 보낸다. */
+    fun deferPurge(assetId: UUID)
 }

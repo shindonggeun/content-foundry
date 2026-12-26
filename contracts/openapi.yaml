@@ -341,7 +341,7 @@ paths:
         '204': { description: 확인을 통과해 저장함 }
         '400':
           $ref: '#/components/responses/BadRequest'
-          description: Content-Length 가 없거나 본문이 그만큼 오지 않음. VALIDATION_FAILED
+          description: Content-Length 가 없거나 본문이 제한 시간 안에 그만큼 오지 않음. VALIDATION_FAILED
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -938,7 +938,7 @@ components:
         rightsStatus: { type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
         sourceNote: { type: [string, 'null'] }
         status: { description: 'PENDING 은 확정 전, EXPIRED 는 확정하지 않은 채 기한이 지난 것', type: string, enum: [PENDING, READY, EXPIRED] }
-        uploaded: { description: 확인을 통과한 본문을 올린 적이 있음. PENDING 이고 true 면 complete 를 부를 수 있다, type: boolean }
+        uploaded: { description: 확인을 통과한 본문을 올린 적이 있음. PENDING 이고 기한 안이면 complete 를 부를 수 있다, type: boolean }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
         expiresAt:
           description: 올리기와 확정의 기한. READY 에는 뜻이 없다

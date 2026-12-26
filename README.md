@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | JDK | 21 | 백엔드. Gradle은 저장소의 wrapper를 사용 |
 | Node.js | 22.22.2 이상 22.x, 24.15 이상 24.x, 26 이상(CI는 26) | 관리 화면, 한글 자막 렌더 |
-| Docker | 선택 | PostgreSQL, Kafka 테스트. 없으면 건너뛰고 CI에서 실행 |
+| Docker | 선택 | PostgreSQL, Kafka, MinIO 테스트. 없으면 건너뛰고 CI에서 실행 |
 
 PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리합니다. 테스트와 렌더는 계정이나 비밀번호 없이 실행할 수 있습니다.
 

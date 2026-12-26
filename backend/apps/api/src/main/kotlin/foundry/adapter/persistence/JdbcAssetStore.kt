@@ -66,7 +66,12 @@ class JdbcAssetStore(private val jdbc: JdbcClient) : AssetStore {
         .optional().getOrNull()
 
     override fun attachUpload(assetId: UUID, key: TempKey): Boolean = jdbc
-        .sql("UPDATE assets SET temp_key = :key, updated_at = now() WHERE id = :assetId AND status = 'PENDING'")
+        .sql(
+            """
+            UPDATE assets SET temp_key = :key, updated_at = now()
+            WHERE id = :assetId AND status = 'PENDING' AND expires_at > now()
+            """,
+        )
         .param("key", key.value)
         .param("assetId", assetId)
         .update() == 1
@@ -111,6 +116,10 @@ class JdbcAssetStore(private val jdbc: JdbcClient) : AssetStore {
         jdbc.sql("UPDATE assets SET temp_purged_at = now(), updated_at = now() WHERE id = :assetId")
             .param("assetId", assetId)
             .update()
+    }
+
+    override fun deferPurge(assetId: UUID) {
+        jdbc.sql("UPDATE assets SET updated_at = now() WHERE id = :assetId").param("assetId", assetId).update()
     }
 
     private fun ResultSet.toAsset() = Asset(

@@ -42,6 +42,9 @@ logging:
   pattern:
     # 오류 응답의 traceId 로 로그를 찾는다
     correlation: "[%X{traceId:-}] "
+  level:
+    # 전체 로그 수준을 낮춰도 저장소 요청의 Authorization 헤더를 찍지 않게 고정한다
+    sun.net.www.protocol.http: INFO
 foundry:
   http:
     # 이 이름으로 온 요청만 받는다. 포트 없이 쉼표로 나눈다. 앞단이 Host 를 바꿔 보내면 그 이름도 적는다

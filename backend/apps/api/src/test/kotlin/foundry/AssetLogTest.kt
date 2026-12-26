@@ -21,10 +21,12 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.test.context.TestPropertySource
 import java.util.UUID
 
-/** 저장소 접속 키와 서명은 정상과 실패 어느 쪽의 로그에도 남지 않는다. */
+/** 저장소 접속 키와 서명은 정상과 실패 어느 쪽의 로그에도, JDK 로그를 DEBUG 로 낮춰도 남지 않는다. */
 @StorageApiTest
+@TestPropertySource(properties = ["logging.level.sun=DEBUG"])
 @ExtendWith(OutputCaptureExtension::class)
 class AssetLogTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,

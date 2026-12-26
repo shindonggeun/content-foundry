@@ -5,6 +5,7 @@ import foundry.application.IdempotencyConflictException
 import foundry.application.ResourceNotFoundException
 import foundry.application.UnprocessableRequestException
 import foundry.application.asset.AssetStateConflictException
+import foundry.application.asset.TransferLimitExceededException
 import foundry.application.asset.UploadInterruptedException
 import foundry.application.auth.LoginFailedException
 import foundry.application.storage.StorageUnavailableException
@@ -97,7 +98,7 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             is UploadInterruptedException ->
                 errors.write(
                     request, response, ErrorCode.VALIDATION_FAILED,
-                    listOf(ErrorDetail(HttpHeaders.CONTENT_LENGTH, "본문이 이 길이만큼 오지 않았습니다")),
+                    listOf(ErrorDetail(HttpHeaders.CONTENT_LENGTH, "본문이 이 길이만큼 제한 시간 안에 오지 않았습니다")),
                 )
             is RangeNotSatisfiableException -> {
                 response.setHeader(HttpHeaders.CONTENT_RANGE, "bytes */${e.size}")
@@ -105,8 +106,11 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             }
             is StorageUnavailableException -> {
                 log.warn("저장소를 쓸 수 없습니다: {}", e.message, e.cause)
-                response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
-                errors.write(request, response, ErrorCode.STORAGE_UNAVAILABLE)
+                writeStorageUnavailable(request, response)
+            }
+            is TransferLimitExceededException -> {
+                log.warn(e.message)
+                writeStorageUnavailable(request, response)
             }
             else -> if (e is ErrorResponse && e.statusCode.is4xxClientError) {
                 // 받지 않는 Content-Type, Accept 등 Spring 이 거절한 요청
@@ -116,6 +120,11 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                 errors.write(request, response, ErrorCode.INTERNAL_ERROR)
             }
         }
+    }
+
+    private fun writeStorageUnavailable(request: HttpServletRequest, response: HttpServletResponse) {
+        response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
+        errors.write(request, response, ErrorCode.STORAGE_UNAVAILABLE)
     }
 }
 

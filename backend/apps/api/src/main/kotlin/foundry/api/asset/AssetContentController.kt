@@ -33,8 +33,8 @@ private val INLINE = setOf(
     "image/png", "image/jpeg", "image/webp", "video/mp4", "audio/wav", "audio/mpeg", "audio/mp4",
 )
 
-/** 응답을 보내다가 저장소를 읽지 못했다. 원인을 붙이면 Spring 이 클라이언트 끊김으로 잘못 볼 수 있어 로그에만 남긴다. */
-class ContentStreamFailedException : RuntimeException("파일을 보내다가 저장소를 읽지 못해 응답을 끊습니다")
+/** 응답을 끝까지 보내지 못했다. 원인을 붙이면 Spring 이 클라이언트 끊김으로 잘못 볼 수 있어 로그에만 남긴다. */
+class ContentStreamFailedException : RuntimeException("파일을 끝까지 보내지 못해 응답을 끊습니다")
 
 /**
  * 파일 바이트를 중계한다. 요청 스레드에서 직접 읽고 쓴다. 비동기 응답 타입은 보안 필터가 비동기 디스패치를
@@ -86,11 +86,12 @@ class AssetContentController(private val imports: AssetImportService, private va
         setHeader(HttpHeaders.ETAG, asset.etag)
         setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store")
         setHeader("Content-Security-Policy", "sandbox; default-src 'none'")
+        setHeader("Cross-Origin-Resource-Policy", "same-origin")
         val name = "${asset.id}.${asset.objectKey.extension}"
         setHeader(HttpHeaders.CONTENT_DISPOSITION, "${if (attachment) "attachment" else "inline"}; filename=\"$name\"")
     }
 
-    /** 저장소를 못 읽으면 실패시키고, 클라이언트가 끊었으면 조용히 끝낸다. */
+    /** 저장소를 못 읽거나 제한 시간을 넘으면 실패시키고, 클라이언트가 끊었으면 조용히 끝낸다. */
     private fun copy(asset: Asset, source: InputStream, response: HttpServletResponse, length: Long) {
         val buffer = ByteArray(BUFFER_BYTES)
         var remaining = length
@@ -117,7 +118,7 @@ class AssetContentController(private val imports: AssetImportService, private va
             response.reset()
             throw StorageUnavailableException("파일을 읽지 못했습니다", cause)
         }
-        log.error("파일을 보내다가 저장소를 읽지 못했습니다: {}", asset.id, cause)
+        log.error("파일을 끝까지 보내지 못했습니다: {}", asset.id, cause)
         throw ContentStreamFailedException()
     }
 
