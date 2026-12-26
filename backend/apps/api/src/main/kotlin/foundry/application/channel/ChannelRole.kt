@@ -13,4 +13,7 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
 
     /** 파일 접수, 올리기, 확정 */
     IMPORT_ASSET(ChannelRole.EDITOR),
+
+    /** 주제 등록, 콘텐츠 생성 */
+    EDIT_CONTENT(ChannelRole.EDITOR),
 }

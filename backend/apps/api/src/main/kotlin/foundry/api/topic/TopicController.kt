@@ -1,0 +1,68 @@
+package foundry.api.topic
+
+import foundry.api.TextField
+import foundry.api.idempotencyKey
+import foundry.api.parseUuid
+import foundry.api.readTextFields
+import foundry.api.toResponseEntity
+import foundry.api.traceId
+import foundry.application.MULTI_LINE_TEXT
+import foundry.application.ONE_LINE_TEXT
+import foundry.application.auth.Session
+import foundry.application.idempotency.IdempotentRequest
+import foundry.application.idempotency.StoredResponse
+import foundry.application.idempotency.requestHash
+import foundry.application.topic.NewTopic
+import foundry.application.topic.Topic
+import foundry.application.topic.TopicService
+import foundry.application.topic.TopicStatus
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.context.annotation.Profile
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.util.UUID
+
+private val TITLE = TextField("title", 1..200, ONE_LINE_TEXT)
+private val BRIEF = TextField("brief", 1..4000, MULTI_LINE_TEXT, required = false)
+
+class TopicResponse(
+    val topicId: UUID,
+    val channelId: UUID,
+    val title: String,
+    val brief: String?,
+    val status: TopicStatus,
+    val createdAt: Instant,
+)
+
+@RestController
+@Profile("api")
+class TopicController(private val topics: TopicService, private val json: JsonMapper) {
+    @PostMapping("/api/v1/channels/{channelId}/topics", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun create(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable channelId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val channel = parseUuid("channelId", channelId)
+        val key = request.idempotencyKey()
+        val body = request.readTextFields(TITLE, BRIEF)
+        return topics.create(
+            session.actor,
+            channel,
+            NewTopic(body.getValue("title"), body["brief"]),
+            IdempotentRequest("createTopic", key, requestHash("POST", "/api/v1/channels/$channel/topics", body)),
+            request.traceId,
+        ) {
+            StoredResponse(HttpStatus.CREATED.value(), json.writeValueAsString(it.toResponse()))
+        }.toResponseEntity()
+    }
+
+    private fun Topic.toResponse() = TopicResponse(id, channelId, title, brief, status, createdAt)
+}

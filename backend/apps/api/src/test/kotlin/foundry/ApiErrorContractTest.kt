@@ -7,6 +7,8 @@ import foundry.support.FakeAuthStore
 import foundry.support.TestSession
 import foundry.support.assertError
 import foundry.support.createChannel
+import foundry.support.createContent
+import foundry.support.createTopic
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.sendHead
@@ -119,6 +121,11 @@ class ApiErrorContractTest @Autowired constructor(
             val response = request(port, method, "/api/v1/assets/$id$path", *admin.headers, "Idempotency-Key", randomKey())
             assertError(400, "VALIDATION_FAILED", response, "assetId")
         }
+        assertError(400, "VALIDATION_FAILED", createTopic(port, admin, id), "channelId")
+        assertError(400, "VALIDATION_FAILED", createContent(port, admin, id), "topicId")
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/$id/contents"), "channelId")
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id"), "contentId")
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id/revisions/1"), "contentId")
     }
 
     /** 정상 본문에서 적은 필드만 바꾼다. 첫 줄은 빈 본문이다. */
@@ -160,11 +167,64 @@ class ApiErrorContractTest @Autowired constructor(
         }
     }
 
-    @Test
-    fun `discovery needs an idempotency key`() {
-        val path = "/api/v1/channels/${UUID.randomUUID()}/discovery-runs"
-        assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers), "Idempotency-Key")
+    @ParameterizedTest
+    @ValueSource(strings = ["0", "-1", "01", "%2B1", "1.0", "one", "2147483648"])
+    fun `revision numbers are positive integers`(revisionNo: String) {
+        val path = "/api/v1/contents/${UUID.randomUUID()}/revisions/$revisionNo"
+        assertError(400, "VALIDATION_FAILED", get(path), "revisionNo")
     }
+
+    @Test
+    fun `every new post needs an idempotency key`() {
+        listOf("channels/${UUID.randomUUID()}/discovery-runs", "topics/${UUID.randomUUID()}/contents").forEach {
+            assertError(400, "VALIDATION_FAILED", request(port, "POST", "/api/v1/$it", *admin.headers), "Idempotency-Key")
+        }
+        val topics = "/api/v1/channels/${UUID.randomUUID()}/topics"
+        val response = request(port, "POST", topics, *admin.headers, body = """{"title":"a"}""")
+        assertError(400, "VALIDATION_FAILED", response, "Idempotency-Key")
+    }
+
+    /** 제목과 설명은 사람이 쓴 문구다. DB 가 거절할 값이 여기서 걸리지 않으면 500 이 된다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/title'""",
+            """'{"title":null,"brief":null}' | '/title'""",
+            """'{"title":"a","brief":1,"status":"HOLD"}' | '/brief,/status'""",
+            """'{"title":"","brief":""}' | '/title,/brief'""",
+            """'{"title":" ","brief":" \n "}' | '/title,/brief'""",
+            """'{"title":"\u3000","brief":"\u00a0"}' | '/title,/brief'""",
+            """'{"title":"a\u0000","brief":"a\u0000"}' | '/title,/brief'""",
+            """'{"title":"\ud800","brief":"a\udc00"}' | '/title,/brief'""",
+            """'{"title":"a\nb","brief":"a\r\nb"}' | '/title,/brief'""",
+        ],
+    )
+    fun `topic text that cannot be stored is refused`(body: String, paths: String) =
+        assertError(400, "VALIDATION_FAILED", postTopic(body), *paths.split(",").toTypedArray())
+
+    @Test
+    fun `topic text has a limit`() {
+        val body = """{"title":"${"가".repeat(201)}","brief":"${"가".repeat(4001)}"}"""
+        assertError(400, "VALIDATION_FAILED", postTopic(body), "/title", "/brief")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "state=, state",
+        "state=draft, state",
+        "state=DONE, state",
+        "state=DRAFT&state=DRAFT, state",
+        "limit=0, limit",
+        "cursor=, cursor",
+        "cursor=1, cursor",
+        "cursor=1_1-1-1-1-1, cursor",
+        "cursor=-1_00000000-0000-4000-8000-000000000001, cursor",
+        "cursor=1234567890123456789_00000000-0000-4000-8000-000000000001, cursor",
+        "cursor=1_------------------------------------, cursor",
+    )
+    fun `content list parameters are checked`(query: String, path: String) =
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/${UUID.randomUUID()}/contents?$query"), path)
 
     @ParameterizedTest
     @CsvSource(
@@ -220,6 +280,13 @@ class ApiErrorContractTest @Autowired constructor(
         }
         assertError(500, "INTERNAL_ERROR", session)
     }
+
+    private fun get(path: String) = request(port, "GET", path, *admin.headers)
+
+    private fun postTopic(body: String) = request(
+        port, "POST", "/api/v1/channels/${UUID.randomUUID()}/topics", *admin.headers,
+        "Idempotency-Key", randomKey(), body = body,
+    )
 
     private fun post(body: String) =
         request(port, "POST", "/api/v1/channels", *admin.headers, "Idempotency-Key", randomKey(), body = body)

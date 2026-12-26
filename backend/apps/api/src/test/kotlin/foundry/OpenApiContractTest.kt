@@ -6,8 +6,10 @@ import foundry.api.SESSION_COOKIE
 import foundry.application.asset.AssetKind
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.RightsStatus
+import foundry.application.content.ContentState
 import foundry.application.job.JobStatus
 import foundry.application.provider.SourceMode
+import foundry.application.topic.TopicStatus
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.request
@@ -42,9 +44,16 @@ class OpenApiContractTest @Autowired constructor(
     }
 
     @Test
-    fun `job states match the code`() {
-        val states = document.at("/components/schemas/JobStatus/enum").values().map { it.asString() }
-        assertEquals(JobStatus.entries.map { it.name }, states)
+    fun `states match the code`() {
+        val enums = mapOf(
+            "JobStatus" to JobStatus.entries,
+            "TopicStatus" to TopicStatus.entries,
+            "ContentState" to ContentState.entries,
+        )
+        enums.forEach { (schema, entries) ->
+            val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }
+            assertEquals(entries.map { it.name }, states, schema)
+        }
     }
 
     @Test

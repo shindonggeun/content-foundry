@@ -1,10 +1,12 @@
 package foundry
 
+import foundry.api.InvalidRequestException
 import foundry.api.TextField
 import foundry.api.parseTextFields
 import foundry.application.idempotency.requestHash
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class RequestHashTest {
@@ -39,6 +41,26 @@ class RequestHashTest {
     fun `null and missing fields are the same`() {
         assertEquals(requestHash("POST", path, mapOf("a" to "1")), requestHash("POST", path, mapOf("a" to "1", "b" to null)))
         assertNotEquals(requestHash("POST", path, mapOf("a" to "1")), requestHash("POST", path, mapOf("a" to "1", "b" to "")))
+    }
+
+    @Test
+    fun `optional field without a value is left out`() {
+        fun parse(json: String) =
+            parseTextFields(json.toByteArray(), TextField("title", 1..9), TextField("brief", 1..9, required = false))
+        val expected = mapOf("title" to "a")
+        assertEquals(expected, parse("""{"title":"a"}"""))
+        assertEquals(expected, parse("""{"title":"a","brief":null}"""))
+        assertEquals(expected + ("brief" to "b"), parse("""{"title":"a","brief":"b"}"""))
+        // 값이 있으면 필수 필드와 똑같이 검사하고, 필수 필드의 null 은 여전히 틀린 값이다
+        val wrong = mapOf(
+            """{"title":"a","brief":""}""" to "/brief",
+            """{"title":"a","brief":1}""" to "/brief",
+            """{"title":null}""" to "/title",
+        )
+        wrong.forEach { (json, path) ->
+            val failure = assertThrows(InvalidRequestException::class.java) { parse(json) }
+            assertEquals(listOf(path), failure.details.map { it.path })
+        }
     }
 
     @Test

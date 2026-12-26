@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo})이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 채널 멤버가 아니면 자원이 있든 없든 같은 404 본문을 받는다. 403 은 멤버지만 그 행동의 권한이 없을 때만 쓴다(ADR-020).
@@ -21,6 +21,8 @@ security:
 tags:
   - name: auth
   - name: channels
+  - name: topics
+  - name: contents
   - name: jobs
   - name: assets
   - name: approvals
@@ -172,6 +174,135 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/topics:
+    post:
+      operationId: createTopic
+      tags: [topics]
+      summary: 주제를 직접 등록
+      description: 후보를 거치지 않고 사람이 고른 주제다. TRIAGED 로 시작하고 주제 승인 기록은 만들지 않는다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopicCreate' }
+      responses:
+        '201':
+          description: 등록됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Topic' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 본문에 씀. IDEMPOTENCY_CONFLICT
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/contents:
+    get:
+      operationId: listContents
+      tags: [contents]
+      summary: 채널의 콘텐츠 목록. 최근에 만든 것부터
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: state
+          in: query
+          description: 이 상태인 콘텐츠만. 하나만 받는다
+          schema: { $ref: '#/components/schemas/ContentState' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 한 쪽
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/topics/{topicId}/contents:
+    post:
+      operationId: createContent
+      tags: [contents]
+      summary: 주제의 콘텐츠 초안 생성
+      description: 요청 본문은 없고, 보내도 읽지 않는다. revision 없이 DRAFT 로 만든다. 다른 Idempotency-Key 로 보내면 다른 콘텐츠다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/TopicId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: 만들어짐
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Content' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 요청에 씀. IDEMPOTENCY_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 보류하거나 반려한 주제. UNPROCESSABLE_REQUEST
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/contents/{contentId}:
+    get:
+      operationId: getContent
+      tags: [contents]
+      summary: 콘텐츠의 현재 상태와 현재 revision 요약
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+      responses:
+        '200':
+          description: 현재 상태
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Content' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/contents/{contentId}/revisions/{revisionNo}:
+    get:
+      operationId: getContentRevision
+      tags: [contents]
+      summary: revision 하나와 그 장면. 지난 revision 도 같은 경로로 읽는다
+      description: 저장된 revision 은 바뀌지 않는다. 번호는 1부터 현재 revision 까지 빈칸 없이 있다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - $ref: '#/components/parameters/RevisionNo'
+      responses:
+        '200':
+          description: revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Revision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/topics/{topicId}/research-jobs:
@@ -576,6 +707,9 @@ components:
     ContentDisposition:
       description: inline 이나 attachment. 파일 이름은 assetId 와 확장자다
       schema: { type: string }
+    ETag:
+      description: 따옴표로 감싼 contents.version. 편집 요청의 If-Match 에 그대로 보낸다
+      schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
 
   parameters:
     IdempotencyKey:
@@ -603,6 +737,16 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
+    ContentId:
+      name: contentId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
+    RevisionNo:
+      name: revisionNo
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
     CandidateId:
       name: candidateId
       in: path
@@ -828,6 +972,115 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Channel' }
+        nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
+
+    TopicCreate:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title: { description: 제어 문자와 공백만 있는 값은 받지 않는다, type: string, minLength: 1, maxLength: 200, pattern: '\S' }
+        brief: { description: 줄바꿈 말고는 제어 문자를 받지 않는다. null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 4000, pattern: '\S' }
+    TopicStatus:
+      type: string
+      enum: [DISCOVERED, TRIAGED, APPROVED_FOR_RESEARCH, RESEARCHING, RESEARCH_READY, VERIFIED_FOR_SCRIPT, HOLD, REJECTED]
+    Topic:
+      type: object
+      required: [topicId, channelId, title, brief, status, createdAt]
+      properties:
+        topicId: { $ref: '#/components/schemas/Uuid' }
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        title: { type: string }
+        brief: { type: [string, 'null'] }
+        status: { $ref: '#/components/schemas/TopicStatus' }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    ContentState:
+      type: string
+      enum:
+        - DRAFT
+        - RESEARCH_READY
+        - CLAIMS_VERIFIED
+        - SCRIPT_READY
+        - AWAITING_SCRIPT_REVIEW
+        - ASSETS_PENDING
+        - RENDER_READY
+        - RENDERING
+        - REVIEW_REQUIRED
+        - APPROVED
+        - UPLOAD_PRIVATE_PENDING
+        - PRIVATE_UPLOADED
+        - PUBLISH_APPROVAL_REQUIRED
+        - SCHEDULED
+        - PUBLISHED
+        - BLOCKED
+        - CANCELLED
+        - CORRECTION_REQUIRED
+    RevisionSummary:
+      type: object
+      required: [revisionId, revisionNo, title, sceneCount, contentHash, createdAt]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        revisionNo: { description: 콘텐츠 안에서 1부터 빈칸 없이 오른다. version 과 다른 값이다, type: integer, minimum: 1 }
+        title: { type: string }
+        sceneCount: { type: integer, minimum: 1, maximum: 60 }
+        contentHash:
+          description: 제목과 장면의 해시(content-v1). ID, 순번, 시각은 넣지 않는다
+          $ref: '#/components/schemas/Sha256'
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    Scene:
+      type: object
+      required: [sceneId, seq, durationMs, narration, caption, imagePrompt, videoPrompt]
+      properties:
+        sceneId: { description: revision 마다 새로 만든다, $ref: '#/components/schemas/Uuid' }
+        seq: { type: integer, minimum: 1, maximum: 60 }
+        durationMs: { description: 목표 길이, type: integer, minimum: 1, maximum: 60000 }
+        narration: { type: string }
+        caption: { type: string }
+        imagePrompt: { type: [string, 'null'] }
+        videoPrompt: { type: [string, 'null'] }
+    Revision:
+      type: object
+      required: [revisionId, contentId, revisionNo, title, sceneCount, contentHash, createdAt, scenes]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        revisionNo: { type: integer, minimum: 1 }
+        title: { type: string }
+        sceneCount: { type: integer, minimum: 1, maximum: 60 }
+        contentHash: { $ref: '#/components/schemas/Sha256' }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        scenes:
+          description: seq 순서
+          type: array
+          items: { $ref: '#/components/schemas/Scene' }
+    Content:
+      type: object
+      required: [contentId, channelId, topic, state, version, currentRevision, createdAt, updatedAt]
+      properties:
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        topic:
+          type: object
+          required: [topicId, title]
+          properties:
+            topicId: { $ref: '#/components/schemas/Uuid' }
+            title: { type: string }
+        state: { $ref: '#/components/schemas/ContentState' }
+        version: { description: 콘텐츠가 바뀔 때마다 1씩 오른다. 상세 조회의 ETag 와 같은 값이다, type: integer, minimum: 1 }
+        currentRevision:
+          description: revision 이 아직 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/RevisionSummary'
+            - type: 'null'
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        updatedAt: { $ref: '#/components/schemas/UtcInstant' }
+    ContentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Content' }
         nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
 
     ResearchJobCreate:

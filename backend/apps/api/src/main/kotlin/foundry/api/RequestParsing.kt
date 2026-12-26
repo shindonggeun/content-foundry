@@ -18,11 +18,14 @@ class RangeNotSatisfiableException(val size: Long) : RuntimeException("파일에
 fun invalid(path: String, reason: String): Nothing =
     throw InvalidRequestException(listOf(ErrorDetail(path, reason)))
 
-/** JSON 본문의 필드. [required] 가 아니면 빠져도 되지만 null 은 받지 않는다. */
-sealed class BodyField(val name: String, private val required: Boolean) {
+/**
+ * JSON 본문의 필드. [required] 가 아니면 빠져도 된다.
+ * null 은 [nullable] 일 때만 받고, 보내지 않은 것과 같게 본다.
+ */
+sealed class BodyField(val name: String, private val required: Boolean, private val nullable: Boolean = false) {
     /** 틀린 이유. 맞으면 null. */
     fun problem(value: JsonNode?): String? = when {
-        value == null && !required -> null
+        value == null && !required || value?.isNull == true && nullable -> null
         value == null || value.isNull && required -> "필수입니다"
         else -> valueProblem(value)
     }
@@ -44,8 +47,13 @@ class IntegerField(name: String, private val range: LongRange, required: Boolean
     override fun text(value: JsonNode) = value.longValue().toString()
 }
 
-/** 필수 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. */
-class TextField(name: String, private val length: IntRange, private val pattern: Regex? = null) : BodyField(name, true) {
+/** 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. */
+class TextField(
+    name: String,
+    private val length: IntRange,
+    private val pattern: Regex? = null,
+    required: Boolean = true,
+) : BodyField(name, required, nullable = !required) {
     override fun valueProblem(value: JsonNode): String? =
         if (value.isString) problem(value.stringValue()) else "문자열이어야 합니다"
 
@@ -77,7 +85,7 @@ fun HttpServletRequest.readTextFields(vararg fields: BodyField): Map<String, Str
     return parseTextFields(body, *fields)
 }
 
-/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 이고, 보내지 않은 필드는 빠진다. */
+/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 이고, 보내지 않았거나 null 인 필드는 빠진다. */
 fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, String> {
     val root = try {
         strictJson.readTree(body)
@@ -90,7 +98,9 @@ fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, Stri
         .map { ErrorDetail(JsonPointer.empty().appendProperty(it).toString(), "모르는 필드입니다") } +
         fields.mapNotNull { field -> field.problem(root[field.name])?.let { ErrorDetail("/${field.name}", it) } }
     if (problems.isNotEmpty()) throw InvalidRequestException(problems)
-    return fields.mapNotNull { field -> root[field.name]?.let { field.name to field.text(it) } }.toMap()
+    return fields.mapNotNull { field ->
+        root[field.name]?.takeUnless { it.isNull }?.let { field.name to field.text(it) }
+    }.toMap()
 }
 
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */

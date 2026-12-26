@@ -1,0 +1,221 @@
+package foundry.adapter.persistence
+
+import foundry.application.content.Content
+import foundry.application.content.ContentPosition
+import foundry.application.content.ContentState
+import foundry.application.content.ContentStore
+import foundry.application.content.Revision
+import foundry.application.content.RevisionDraft
+import foundry.application.content.RevisionSummary
+import foundry.application.content.Scene
+import foundry.application.content.SceneDraft
+import foundry.application.topic.TopicStatus
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+import java.sql.ResultSet
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlin.jvm.optionals.getOrNull
+
+private const val REVISION_COLUMNS =
+    "r.id AS revision_id, r.revision_no, r.title AS revision_title, r.scene_count, r.content_hash, " +
+        "r.created_at AS revision_created_at"
+
+private const val CONTENT_COLUMNS =
+    "c.id, c.channel_id, c.topic_id, t.title AS topic_title, c.state, c.version, c.created_at, c.updated_at, " +
+        REVISION_COLUMNS
+
+/** `contents` 나, 방금 쓴 행을 담은 CTE 를 `c` 로 두고 붙인다. */
+private const val CONTENT_JOINS =
+    "JOIN topics t ON t.id = c.topic_id LEFT JOIN content_revisions r ON r.id = c.current_revision_id"
+
+/** `contents`, `content_revisions`, `scenes` */
+@Repository
+class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
+    /** 주제의 상태를 같은 문장에서 확인한다. 나눠 읽으면 그 사이 반려된 주제에도 콘텐츠가 생긴다. */
+    override fun insert(id: UUID, topicId: UUID, state: ContentState): Content? = jdbc
+        .sql(
+            """
+            WITH c AS (
+                INSERT INTO contents (id, channel_id, topic_id, state)
+                SELECT :id, channel_id, id, :state FROM topics WHERE id = :topicId AND status IN (:allowed)
+                RETURNING *
+            )
+            SELECT $CONTENT_COLUMNS FROM c $CONTENT_JOINS
+            """,
+        )
+        .param("id", id)
+        .param("topicId", topicId)
+        .param("state", state.name)
+        .param("allowed", TopicStatus.entries.filter { it.allowsContent }.map { it.name })
+        .query { rs, _ -> rs.toContent() }
+        .optional().getOrNull()
+
+    override fun findByMember(contentId: UUID, userId: UUID): Content? = jdbc
+        .sql(
+            """
+            SELECT $CONTENT_COLUMNS FROM contents c $CONTENT_JOINS
+            JOIN channel_members m ON m.channel_id = c.channel_id AND m.user_id = :userId
+            WHERE c.id = :contentId
+            """,
+        )
+        .param("contentId", contentId)
+        .param("userId", userId)
+        .query { rs, _ -> rs.toContent() }
+        .optional().getOrNull()
+
+    override fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision? {
+        val rows = jdbc
+            .sql(
+                """
+                SELECT $REVISION_COLUMNS,
+                    s.id AS scene_id, s.seq, s.duration_ms, s.narration, s.caption, s.image_prompt, s.video_prompt
+                FROM content_revisions r
+                JOIN channel_members m ON m.channel_id = r.channel_id AND m.user_id = :userId
+                JOIN scenes s ON s.revision_id = r.id
+                WHERE r.content_id = :contentId AND r.revision_no = :revisionNo
+                ORDER BY s.seq
+                """,
+            )
+            .param("contentId", contentId)
+            .param("revisionNo", revisionNo)
+            .param("userId", userId)
+            .query { rs, _ -> rs.toRevisionSummary() to rs.toScene() }
+            .list()
+        return rows.firstOrNull()?.let { (summary, _) -> Revision(contentId, summary, rows.map { it.second }) }
+    }
+
+    override fun findByChannel(
+        channelId: UUID,
+        state: ContentState?,
+        after: ContentPosition,
+        limit: Int,
+    ): List<Content> = jdbc
+        .sql(
+            """
+            SELECT $CONTENT_COLUMNS FROM contents c $CONTENT_JOINS
+            WHERE c.channel_id = :channelId
+              AND (CAST(:state AS varchar) IS NULL OR c.state = :state)
+              AND (c.created_at, c.id) < (:afterCreatedAt, :afterId)
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT :limit
+            """,
+        )
+        .param("channelId", channelId)
+        .param("state", state?.name)
+        .param("afterCreatedAt", after.createdAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", after.id)
+        .param("limit", limit)
+        .query { rs, _ -> rs.toContent() }
+        .list()
+
+    /**
+     * 잠근 뒤 새 문장으로 읽는다. 조인에 `FOR UPDATE OF c` 를 붙이면 앞 트랜잭션을 기다린 경우 `c` 만 최신이고
+     * revision 은 기다리기 전의 행이라, 현재 revision 이 없는 것처럼 보인다.
+     */
+    override fun lock(channelId: UUID, contentId: UUID): Content? {
+        jdbc.sql("SELECT id FROM contents WHERE id = :contentId AND channel_id = :channelId FOR UPDATE")
+            .param("contentId", contentId)
+            .param("channelId", channelId)
+            .query { rs, _ -> rs.uuid("id") }
+            .optional().getOrNull() ?: return null
+        return jdbc.sql("SELECT $CONTENT_COLUMNS FROM contents c $CONTENT_JOINS WHERE c.id = :contentId")
+            .param("contentId", contentId)
+            .query { rs, _ -> rs.toContent() }
+            .single()
+    }
+
+    override fun appendRevision(
+        content: Content,
+        draft: RevisionDraft,
+        contentHash: String,
+        state: ContentState,
+    ): Content {
+        val revisionId = UUID.randomUUID()
+        jdbc.sql(
+            """
+            INSERT INTO content_revisions (id, channel_id, content_id, revision_no, title, scene_count, content_hash)
+            VALUES (:id, :channelId, :contentId, :revisionNo, :title, :sceneCount, :contentHash)
+            """,
+        )
+            .param("id", revisionId)
+            .param("channelId", content.channelId)
+            .param("contentId", content.id)
+            .param("revisionNo", (content.currentRevision?.revisionNo ?: 0) + 1)
+            .param("title", draft.title)
+            .param("sceneCount", draft.scenes.size)
+            .param("contentHash", contentHash)
+            .update()
+        insertScenes(content.channelId, revisionId, draft.scenes)
+        return jdbc
+            .sql(
+                """
+                WITH c AS (
+                    UPDATE contents
+                    SET state = :state, current_revision_id = :revisionId, version = version + 1, updated_at = now()
+                    WHERE id = :contentId AND version = :version
+                    RETURNING *
+                )
+                SELECT $CONTENT_COLUMNS FROM c $CONTENT_JOINS
+                """,
+            )
+            .param("state", state.name)
+            .param("revisionId", revisionId)
+            .param("contentId", content.id)
+            .param("version", content.version)
+            .query { rs, _ -> rs.toContent() }
+            .single()
+    }
+
+    /** 장면마다 왕복하지 않게 한 문장으로 넣는다. */
+    private fun insertScenes(channelId: UUID, revisionId: UUID, scenes: List<SceneDraft>) {
+        val rows = scenes.joinToString { "(?, ?, ?, ?, ?, ?, ?, ?, ?)" }
+        val values = scenes.flatMapIndexed { index, scene ->
+            listOf(
+                UUID.randomUUID(), channelId, revisionId, index + 1, scene.durationMs,
+                scene.narration, scene.caption, scene.imagePrompt, scene.videoPrompt,
+            )
+        }
+        jdbc.sql(
+            """
+            INSERT INTO scenes
+                (id, channel_id, revision_id, seq, duration_ms, narration, caption, image_prompt, video_prompt)
+            VALUES $rows
+            """,
+        ).params(values).update()
+    }
+
+    private fun ResultSet.toContent() = Content(
+        id = uuid("id"),
+        channelId = uuid("channel_id"),
+        topicId = uuid("topic_id"),
+        topicTitle = getString("topic_title"),
+        state = ContentState.valueOf(getString("state")),
+        version = getInt("version"),
+        // 아직 없으면 LEFT JOIN 이 모든 컬럼을 NULL 로 채운다
+        currentRevision = if (getObject("revision_id") == null) null else toRevisionSummary(),
+        createdAt = instant("created_at"),
+        updatedAt = instant("updated_at"),
+    )
+
+    private fun ResultSet.toRevisionSummary() = RevisionSummary(
+        id = uuid("revision_id"),
+        revisionNo = getInt("revision_no"),
+        title = getString("revision_title"),
+        sceneCount = getInt("scene_count"),
+        contentHash = getString("content_hash"),
+        createdAt = instant("revision_created_at"),
+    )
+
+    private fun ResultSet.toScene() = Scene(
+        id = uuid("scene_id"),
+        seq = getInt("seq"),
+        content = SceneDraft(
+            durationMs = getInt("duration_ms"),
+            narration = getString("narration"),
+            caption = getString("caption"),
+            imagePrompt = getString("image_prompt"),
+            videoPrompt = getString("video_prompt"),
+        ),
+    )
+}

@@ -1,0 +1,190 @@
+package foundry.api.content
+
+import foundry.api.idempotencyKey
+import foundry.api.invalid
+import foundry.api.parseLimit
+import foundry.api.parseUuid
+import foundry.api.toResponseEntity
+import foundry.api.traceId
+import foundry.application.auth.Session
+import foundry.application.content.Content
+import foundry.application.content.ContentPosition
+import foundry.application.content.ContentService
+import foundry.application.content.ContentState
+import foundry.application.content.Revision
+import foundry.application.content.RevisionSummary
+import foundry.application.content.Scene
+import foundry.application.idempotency.IdempotentRequest
+import foundry.application.idempotency.StoredResponse
+import foundry.application.idempotency.requestHash
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.context.annotation.Profile
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
+
+class ContentResponse(
+    val contentId: UUID,
+    val channelId: UUID,
+    val topic: ContentTopicResponse,
+    val state: ContentState,
+    val version: Int,
+    val currentRevision: RevisionSummaryResponse?,
+    val createdAt: Instant,
+    val updatedAt: Instant,
+)
+
+class ContentTopicResponse(val topicId: UUID, val title: String)
+
+class RevisionSummaryResponse(
+    val revisionId: UUID,
+    val revisionNo: Int,
+    val title: String,
+    val sceneCount: Int,
+    val contentHash: String,
+    val createdAt: Instant,
+)
+
+class ContentPageResponse(val items: List<ContentResponse>, val nextCursor: String?)
+
+class RevisionResponse(
+    val revisionId: UUID,
+    val contentId: UUID,
+    val revisionNo: Int,
+    val title: String,
+    val sceneCount: Int,
+    val contentHash: String,
+    val createdAt: Instant,
+    val scenes: List<SceneResponse>,
+)
+
+class SceneResponse(
+    val sceneId: UUID,
+    val seq: Int,
+    val durationMs: Int,
+    val narration: String,
+    val caption: String,
+    val imagePrompt: String?,
+    val videoPrompt: String?,
+)
+
+@RestController
+@Profile("api")
+class ContentController(private val contents: ContentService, private val json: JsonMapper) {
+    /** 요청 본문은 없다. 보내도 읽지 않는다. */
+    @PostMapping("/api/v1/topics/{topicId}/contents")
+    fun create(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable topicId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val topic = parseUuid("topicId", topicId)
+        val hash = requestHash("POST", "/api/v1/topics/$topic/contents")
+        return contents.create(
+            session.actor,
+            topic,
+            IdempotentRequest("createContent", request.idempotencyKey(), hash),
+            request.traceId,
+        ) {
+            val body = json.writeValueAsString(it.toResponse())
+            StoredResponse(HttpStatus.CREATED.value(), body, location = "/api/v1/contents/${it.id}")
+        }.toResponseEntity()
+    }
+
+    @GetMapping("/api/v1/channels/{channelId}/contents")
+    fun list(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable channelId: String,
+        @RequestParam(required = false) state: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false) limit: String?,
+    ): ContentPageResponse {
+        val page = contents.list(
+            session.actor,
+            parseUuid("channelId", channelId),
+            state?.let(::parseState),
+            cursor?.let(::parseCursor) ?: ContentPosition.START,
+            parseLimit(limit),
+        )
+        return ContentPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())
+    }
+
+    /** ETag 는 응답의 해시가 아니라 `version` 이다. 편집 요청이 If-Match 로 돌려보낸다. */
+    @GetMapping("/api/v1/contents/{contentId}")
+    fun get(@AuthenticationPrincipal session: Session, @PathVariable contentId: String): ResponseEntity<ContentResponse> {
+        val content = contents.get(session.actor, parseUuid("contentId", contentId))
+        return ResponseEntity.ok().eTag("\"${content.version}\"").body(content.toResponse())
+    }
+
+    @GetMapping("/api/v1/contents/{contentId}/revisions/{revisionNo}")
+    fun getRevision(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable contentId: String,
+        @PathVariable revisionNo: String,
+    ): RevisionResponse {
+        val content = parseUuid("contentId", contentId)
+        // +1 이나 01 은 받지 않는다. 한 revision 의 경로는 하나다
+        val number = revisionNo.toIntOrNull()?.takeIf { it >= 1 && "$it" == revisionNo }
+            ?: invalid("revisionNo", "1 이상의 정수여야 합니다")
+        return contents.getRevision(session.actor, content, number).toResponse()
+    }
+
+    private fun parseState(value: String): ContentState =
+        ContentState.entries.find { it.name == value } ?: invalid("state", "모르는 상태입니다")
+
+    private fun parseCursor(value: String): ContentPosition {
+        val (micros, id) = CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
+        return ContentPosition(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
+    }
+
+    /** DB 시각은 마이크로초까지라 잃는 값이 없다. */
+    private fun ContentPosition.toCursor() = "${ChronoUnit.MICROS.between(Instant.EPOCH, createdAt)}_$id"
+
+    private fun Content.toResponse() = ContentResponse(
+        contentId = id,
+        channelId = channelId,
+        topic = ContentTopicResponse(topicId, topicTitle),
+        state = state,
+        version = version,
+        currentRevision = currentRevision?.toResponse(),
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+    )
+
+    private fun RevisionSummary.toResponse() =
+        RevisionSummaryResponse(id, revisionNo, title, sceneCount, contentHash, createdAt)
+
+    private fun Revision.toResponse() = RevisionResponse(
+        revisionId = summary.id,
+        contentId = contentId,
+        revisionNo = summary.revisionNo,
+        title = summary.title,
+        sceneCount = summary.sceneCount,
+        contentHash = summary.contentHash,
+        createdAt = summary.createdAt,
+        scenes = scenes.map { it.toResponse() },
+    )
+
+    private fun Scene.toResponse() = SceneResponse(
+        sceneId = id,
+        seq = seq,
+        durationMs = content.durationMs,
+        narration = content.narration,
+        caption = content.caption,
+        imagePrompt = content.imagePrompt,
+        videoPrompt = content.videoPrompt,
+    )
+
+    private companion object {
+        val CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
+    }
+}
