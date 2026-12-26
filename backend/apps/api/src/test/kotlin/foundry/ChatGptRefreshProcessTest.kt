@@ -4,11 +4,13 @@ import foundry.adapter.chatgpt.OAuthClient
 import foundry.application.connection.AccessRefusal
 import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.ChatGptAccess
+import foundry.application.connection.ConnectionException
 import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.UsePurpose
 import foundry.support.ChatGptFixture
 import foundry.support.RefreshProcess
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -41,6 +43,27 @@ class ChatGptRefreshProcessTest : ChatGptFixture() {
             processes.forEach { it.destroyForcibly() }
         }
         assertEquals(1, server.tokenRequests.size)
+        assertEquals("refresh-canary-2", tokens!!.issued.refresh)
+    }
+
+    @Test
+    fun `lock held by another process is given up after the wait`() {
+        holdRefresh()
+        val process = RefreshProcess.start(dir, server, connectExpired(), owner.userId)
+        try {
+            assertTrue(received.await(60, SECONDS))
+            var ran = false
+            val failure = assertThrows(ConnectionException::class.java) { file.locked(Duration.ofMillis(200)) { ran = true } }
+            assertTrue("다른 작업이" in failure.message!!, failure.message)
+            assertFalse(ran)
+            // 기다리다 만 것이 앞의 갱신을 방해하지 않는다
+            release.countDown()
+            assertEquals(0, process.waitFor())
+            file.locked(Duration.ofSeconds(5)) { ran = true }
+            assertTrue(ran)
+        } finally {
+            process.destroyForcibly()
+        }
         assertEquals("refresh-canary-2", tokens!!.issued.refresh)
     }
 

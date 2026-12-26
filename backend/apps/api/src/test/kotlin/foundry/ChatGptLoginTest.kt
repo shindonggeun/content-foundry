@@ -5,12 +5,15 @@ import foundry.adapter.chatgpt.OAuthSignIn
 import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ChatGptLogin
+import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.ConnectionException
 import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.Credentials
 import foundry.application.connection.IssuedTokens
+import foundry.application.connection.RemoteRevocation
 import foundry.application.connection.StoredTokens
 import foundry.application.connection.TokenFile
+import foundry.cli.forKorean
 import foundry.cli.runChatGpt
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
@@ -19,6 +22,7 @@ import foundry.support.FakeAuthServer.Companion.redirect
 import foundry.support.FakeAuthServer.Companion.signIn
 import foundry.support.FakeAuthStore
 import foundry.support.TestUser
+import foundry.support.reply
 import foundry.support.store
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.context.support.GenericApplicationContext
 import org.springframework.transaction.support.TransactionOperations
 import java.io.ByteArrayOutputStream
@@ -36,6 +41,7 @@ import java.io.PrintStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
@@ -128,23 +134,77 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertEquals("access-canary-1", tokens!!.issued.access)
     }
 
-    /** 중단된 갱신, 다른 연결의 토큰, 재로그인 상태에 남은 토큰. */
+    /** 같은 연결이 남긴 토큰. */
     @ParameterizedTest
-    @ValueSource(strings = ["interrupted refresh", "other connection", "relogin", "no row"])
-    fun `leftover token is revoked once and replaced`(case: String) {
+    @ValueSource(strings = ["interrupted refresh", "relogin", "undeleted logout"])
+    fun `leftover token is revoked once and replaced`(case: String, log: CapturedOutput) {
         when (case) {
             "interrupted refresh" -> connect(refreshStartedAt = clock.now)
-            "other connection" -> connect().also { store.connect(UUID.randomUUID(), owner.userId) }
             "relogin" -> store.requireRelogin(connect())
-            else -> file.store(UUID.randomUUID(), server, clock.now)
+            else -> store.disconnect(connect(), RemoteRevocation.UNCONFIRMED)
         }
-        // 해지하지 못해도 새로 로그인한다
-        server.revokeStatus = 500
+        // 해지하지 못해도 새로 로그인한다. 갱신이 중간에 끝났으면 해지에 성공해도 새 토큰은 모른다
+        if (case != "interrupted refresh") server.revokeStatus = 500
         assertEquals(0, login(), output)
         assertEquals(listOf("refresh-canary-1"), server.revokeRequests.map { it["token"] })
         assertEquals("access-canary-2", tokens!!.issued.access)
         assertEquals(tokens!!.connectionId, store.find()!!.connectionId)
         assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status)
+        assertTrue("앞서 남은 토큰의 원격 해지를 확인하지 못했습니다" in log.all)
+    }
+
+    /** 같은 OS 사용자가 다른 환경에서 쓰는 토큰일 수 있다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["other connection", "disconnected", "no row"])
+    fun `token of another connection stops the login and is kept`(case: String) {
+        if (case != "no row") store.connect(UUID.randomUUID(), owner.userId)
+        if (case == "disconnected") store.disconnect(store.find()!!.connectionId, RemoteRevocation.CONFIRMED)
+        val other = UUID.randomUUID()
+        file.store(other, server, clock.now)
+        assertEquals(1, login { error("브라우저를 열면 안 된다") })
+        assertTrue("CHATGPT_TOKEN_DIR" in output && "chatgpt logout" in output, output)
+        assertEquals(other, tokens!!.connectionId)
+        assertEquals(0, server.requests.get())
+
+        captured.reset()
+        assertEquals(0, run("status"))
+        assertTrue("쓰지 않는 토큰이 토큰 폴더에 남아 있습니다" in output, output)
+        logout()
+        captured.reset()
+        assertEquals(0, run("status"))
+        assertFalse("남아 있습니다" in output, output)
+        assertEquals(0, login(), output)
+    }
+
+    @Test
+    fun `status points at tokens left by a failed logout`() {
+        login()
+        captured.reset()
+        run("status")
+        assertFalse("남아 있습니다" in output, output)
+        store.disconnect(store.find()!!.connectionId, RemoteRevocation.CONFIRMED)
+        run("status")
+        assertTrue("남아 있습니다" in output, output)
+    }
+
+    @Test
+    fun `login warns when the folder does not hold the connection`(log: CapturedOutput) {
+        store.connect(UUID.randomUUID(), owner.userId)
+        assertEquals(0, login { start ->
+            assertTrue("이 토큰 폴더에 토큰이 없습니다" in log.all, "브라우저를 열기 전에 알린다")
+            signIn(start)
+        }, output)
+        assertEquals(tokens!!.connectionId, store.find()!!.connectionId)
+    }
+
+    @Test
+    fun `login after a broken connection says the old one may remain`(log: CapturedOutput) {
+        val connectionId = connect()
+        file.locked(WAIT) { file.clearTokens() }
+        store.requireRelogin(connectionId)
+        assertEquals(0, login(), output)
+        assertTrue("앞 연결이 원격에 남아 있을 수 있습니다" in log.all)
+        assertFalse("이 토큰 폴더에 토큰이 없습니다" in log.all)
     }
 
     @Test
@@ -159,7 +219,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `login finished elsewhere is kept and the new one is revoked`() {
         val exit = login { start ->
             val connectionId = UUID.randomUUID()
-            val other = StoredTokens(connectionId, IssuedTokens("other", "other", clock.now))
+            val other = StoredTokens(connectionId, IssuedTokens("other", "other", clock.now, clock.now))
             file.locked(WAIT) { file.write(Credentials("host", "client", other)) }
             store.connect(connectionId, owner.userId)
             signIn(start)
@@ -210,6 +270,25 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertTrue("받은 토큰은 해지했습니다" in output)
     }
 
+    /** 토큰이 발급됐어도 값을 몰라 해지할 수 없다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["lost", "unreadable"])
+    fun `lost exchange response points at the remote settings`(case: String) {
+        server.onExchange = { exchange, _ -> if (case == "lost") exchange.close() else exchange.reply(200, "canary") }
+        assertEquals(1, login())
+        assertTrue("ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output, output)
+        assertNotConnected()
+        assertEquals(1, server.tokenRequests.size)
+        assertTrue(server.revokeRequests.isEmpty())
+    }
+
+    @Test
+    fun `refused exchange does not point at the remote settings`() {
+        server.onExchange = { exchange, _ -> exchange.reply(400, """{"error":"invalid_grant"}""") }
+        assertEquals(1, login())
+        assertTrue("invalid_grant" in output && "ChatGPT 설정" !in output, output)
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["connect", "audit", "file", "revoke"])
     fun `login that cannot be stored is revoked and deleted`(failing: String) {
@@ -230,6 +309,37 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertRevoked()
         assertEquals(emptyList<String>(), audit.actions)
         assertTrue(if (failing == "revoke") "해지를 확인하지 못했습니다" in output else "해지했습니다" in output, output)
+    }
+
+    @Test
+    fun `start address opens once`() {
+        val statuses = mutableListOf<Int>()
+        val exit = login { start ->
+            val authorize = redirect(start)
+            fetch(start).let {
+                statuses += it.statusCode()
+                assertTrue("중단하고 다시 실행하세요" in it.body())
+                assertTrue(it.headers().firstValue("Location").isEmpty)
+            }
+            fetch(redirect(authorize))
+        }
+        assertEquals(listOf(404), statuses)
+        assertEquals(0, exit, output)
+        assertTrue("직접 열지 않았는데 열리지 않으면 Ctrl+C 로 중단하고" in output, output)
+    }
+
+    @Test
+    fun `korean output survives an ascii console`() {
+        fun printed(charset: Charset): ByteArray {
+            val bytes = ByteArrayOutputStream()
+            PrintStream(bytes, true, charset).forKorean().println("연결")
+            return bytes.toByteArray()
+        }
+        assertEquals("연결", printed(Charsets.US_ASCII).decodeToString().trim())
+        assertEquals("연결", printed(Charsets.UTF_8).decodeToString().trim())
+        // Windows 콘솔의 인코딩은 그대로 쓴다
+        val korean = Charset.forName("MS949")
+        assertEquals("연결", printed(korean).toString(korean).trim())
     }
 
     @Test
@@ -380,7 +490,8 @@ class ChatGptLoginTest : ChatGptFixture() {
         val signIn = OAuthSignIn(server.endpoints, client, loginTimeout, Clock.systemUTC())
         val transactions = TransactionOperations.withoutTransaction()
         val context = GenericApplicationContext()
-        context.beanFactory.registerSingleton("connections", ChatGptConnections(store, file, client, users, audit, transactions, clock))
+        context.beanFactory.registerSingleton("operator", ChatGptOperator(users, store, file, clock))
+        context.beanFactory.registerSingleton("connections", ChatGptConnections(store, file, client, audit, transactions, clock))
         context.beanFactory.registerSingleton("login", ChatGptLogin(store, file, client, signIn, audit, transactions))
         context.refresh()
         return runChatGpt(args.toList(), emptyMap(), PrintStream(captured, true, Charsets.UTF_8), browser) { context }

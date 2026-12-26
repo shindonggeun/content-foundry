@@ -38,7 +38,10 @@ interface ConnectionStore {
     /** 동의도 함께 끈다. 이미 연결된 상태가 아니면 바꾸지 않는다. */
     fun requireRelogin(connectionId: UUID)
 
-    fun disconnect(connectionId: UUID, revocation: RemoteRevocation)
+    /**
+     * 바꿨으면 true. 이미 해제한 연결은 확인하지 못했던 해지를 이번에 확인했을 때만 바꾼다.
+     */
+    fun disconnect(connectionId: UUID, revocation: RemoteRevocation): Boolean
 
     /** 새로 켰으면 true. 이미 켜져 있거나 연결된 상태가 아니면 바꾸지 않고 false. */
     fun consentToScheduledUse(connectionId: UUID): Boolean
@@ -48,7 +51,10 @@ interface ConnectionStore {
 }
 
 /** 새로 발급된 토큰. 값이 로그에 찍히지 않도록 토큰을 담는 타입은 data class 로 만들지 않는다. */
-class IssuedTokens(val access: String, val refresh: String, val expiresAt: Instant)
+class IssuedTokens(val access: String, val refresh: String, val issuedAt: Instant, val expiresAt: Instant) {
+    /** 이 시각이 지나면 갱신한다. 수명이 짧은 토큰을 받자마자 다시 갱신하지 않게 수명의 절반까지는 쓴다. */
+    val refreshAt: Instant = expiresAt.minus(minOf(Duration.ofMinutes(5), Duration.between(issuedAt, expiresAt).dividedBy(2)))
+}
 
 /**
  * 파일에 있는 토큰.
@@ -119,8 +125,14 @@ interface BrowserSignIn {
     fun signIn(saved: Credentials, port: Int?, announce: (URI) -> Unit, keep: (clientId: String, IssuedTokens) -> Unit)
 }
 
-/** 갱신 요청의 제한 시간(30초)보다 길어야 앞의 갱신이 끝나기를 기다릴 수 있다. */
-internal val LOCK_WAIT: Duration = Duration.ofSeconds(35)
+/** 갱신 요청 하나의 제한 시간. 아래 두 값은 이 시간에 맞춘다. */
+internal val REFRESH_TIMEOUT: Duration = Duration.ofSeconds(30)
+
+/** 앞의 갱신이 끝나기를 기다릴 수 있는 시간. */
+internal val LOCK_WAIT: Duration = REFRESH_TIMEOUT.plusSeconds(5)
+
+/** 갱신 표시가 이보다 오래됐으면 중간에 끝난 갱신으로 본다. */
+internal val REFRESH_LIMIT: Duration = REFRESH_TIMEOUT.multipliedBy(2)
 
 /** 파일을 잠그고 외부를 부르는 동안 DB 연결을 잡고 있지 않게 한다. */
 internal fun requireNoTransaction() = check(!TransactionSynchronizationManager.isActualTransactionActive()) {

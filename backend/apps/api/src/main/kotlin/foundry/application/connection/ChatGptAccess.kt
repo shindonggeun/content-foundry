@@ -48,17 +48,19 @@ class ChatGptAccess(
     fun accessToken(requestedBy: UUID, purpose: UsePurpose): String {
         requireNoTransaction()
         val connectionId = allowedConnection(requestedBy, purpose)
-        val seen = file.read()?.tokens
+        val seen = readFile().tokens
         if (seen?.connectionId == connectionId && !expiresSoon(seen)) return seen.issued.access
         // DB 에는 잠금을 푼 뒤 적는다. 그사이 해제되거나 새로 연결되면 조건이 맞지 않아 아무것도 바꾸지 않는다
         return when (val outcome = file.locked(LOCK_WAIT) { renew(connectionId) }) {
             is Outcome.Usable -> {
                 if (outcome.refreshed) record { connections.markRefreshed(connectionId) }
+                // 기다리는 동안 해제되거나 동의가 꺼졌을 수 있다
+                if (allowedConnection(requestedBy, purpose) != connectionId) throw AccessRefusedException(AccessRefusal.NOT_CONNECTED)
                 outcome.access
             }
-            is Outcome.Broken -> {
+            Outcome.Broken -> {
                 record { connections.requireRelogin(connectionId) }
-                throw AccessRefusedException(outcome.refusal)
+                throw AccessRefusedException(AccessRefusal.RELOGIN_REQUIRED)
             }
         }
     }
@@ -76,11 +78,14 @@ class ChatGptAccess(
         throw AccessRefusedException(refusal)
     }
 
+    /** 파일이 없거나 읽을 수 없으면 폴더를 잘못 지정했거나 볼륨이 빠진 것일 수 있어 DB 를 바꾸지 않고 거절한다. */
+    private fun readFile() = file.read() ?: throw AccessRefusedException(AccessRefusal.NOT_CONNECTED)
+
     /** 잠금 안에서 다시 읽은 값으로 정한다. 기다리는 동안 다른 프로세스가 갱신했으면 그 토큰을 쓴다. */
     private fun renew(connectionId: UUID): Outcome {
-        val saved = file.read()
+        val saved = readFile()
         // 전에 토큰을 지우고 DB 갱신에 실패했으면 여기서 DB 를 맞춘다
-        val tokens = saved?.tokens ?: return Outcome.Broken(AccessRefusal.NOT_CONNECTED)
+        val tokens = saved.tokens ?: return Outcome.Broken
         if (tokens.connectionId != connectionId) throw AccessRefusedException(AccessRefusal.NOT_CONNECTED)
         if (tokens.refreshStartedAt != null) return broken("refresh_interrupted")
         if (!expiresSoon(tokens)) return Outcome.Usable(tokens.issued.access, refreshed = false)
@@ -112,7 +117,7 @@ class ChatGptAccess(
             // 갱신 표시가 남아 있어 이 토큰으로 다시 보내지 않는다. DB 상태는 그대로 바꾼다
             log.warn("쓸 수 없는 토큰을 지우지 못했습니다: {}", e.message)
         }
-        return Outcome.Broken(AccessRefusal.RELOGIN_REQUIRED)
+        return Outcome.Broken
     }
 
     private fun untilExpiry(tokens: StoredTokens): Outcome {
@@ -120,7 +125,7 @@ class ChatGptAccess(
         return Outcome.Usable(tokens.issued.access, refreshed = false)
     }
 
-    private fun expiresSoon(tokens: StoredTokens) = clock.instant() > tokens.issued.expiresAt.minus(REFRESH_MARGIN)
+    private fun expiresSoon(tokens: StoredTokens) = clock.instant() > tokens.issued.refreshAt
 
     /** 토큰 파일이 원본이다. DB 에 적지 못해도 결과를 바꾸지 않는다. */
     private fun record(update: () -> Unit) = try {
@@ -131,11 +136,10 @@ class ChatGptAccess(
 
     private sealed interface Outcome {
         class Usable(val access: String, val refreshed: Boolean) : Outcome
-        class Broken(val refusal: AccessRefusal) : Outcome
+        data object Broken : Outcome
     }
 
     private companion object {
-        val REFRESH_MARGIN: Duration = Duration.ofMinutes(5)
         val RETRY_DELAY: Duration = Duration.ofMinutes(1)
     }
 }

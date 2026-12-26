@@ -52,7 +52,12 @@ class OAuthSignIn(
         }
         val code = callback["code"]?.takeIf { it.isNotEmpty() } ?: throw ConnectionException("로그인 응답에 code 가 없습니다.")
         val clientId = issuedClientId(callback, saved.clientId)
-        val response = client.exchange(clientId, code, attempt.verifier, redirectUri)
+        val response = try {
+            client.exchange(clientId, code, attempt.verifier, redirectUri)
+        } catch (e: LostResponseException) {
+            // 토큰이 발급됐어도 값을 몰라 해지할 수 없다
+            throw ConnectionException("${e.message} ChatGPT 설정에서 이 앱의 연결을 확인하세요.")
+        }
         try {
             keep(clientId, verified(response, discovered, clientId, attempt.nonce))
         } catch (e: Exception) {

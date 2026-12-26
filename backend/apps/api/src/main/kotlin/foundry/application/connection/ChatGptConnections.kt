@@ -5,22 +5,11 @@ import foundry.application.UnprocessableRequestException
 import foundry.application.audit.AuditEvent
 import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
-import foundry.application.auth.UserStore
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
-
-/** DB 와 토큰 파일을 대조한 지금 상태. 연결한 적이 없으면 시각이 모두 null 이다. */
-class ConnectionState(
-    val status: ConnectionStatus,
-    val connectedAt: Instant? = null,
-    val lastRefreshedAt: Instant? = null,
-    val scheduledUseConsentedAt: Instant? = null,
-    val remoteRevocation: RemoteRevocation? = null,
-)
 
 /** 상태 조회, 해제, 예약 작업 동의. 모두 관리자만 쓴다. */
 @Service
@@ -28,29 +17,18 @@ class ChatGptConnections(
     private val connections: ConnectionStore,
     private val file: TokenFile,
     private val auth: AuthServer,
-    private val users: UserStore,
     private val audit: AuditStore,
     private val transactions: TransactionOperations,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     fun status(actor: Actor): ConnectionState {
         requireAdmin(actor)
-        return statusForCommand()
-    }
-
-    /** 권한을 확인하지 않는다. 이 서버에서 명령을 실행하는 운영자만 쓴다. */
-    fun statusForCommand(): ConnectionState = stateOf(connections.find())
-
-    /** 명령에 적은 로그인 ID 의 사용자. */
-    fun operator(loginId: String): Actor {
-        val user = users.findByLoginId(loginId.lowercase())
-        if (user == null || !user.enabled || !user.admin) throw ConnectionException("활성 관리자의 로그인 ID 가 아닙니다.")
-        return Actor(user.id, user.loginId, user.admin)
+        return stateOf(connections.find())
     }
 
     /**
-     * 인증 서버에 해지를 요청하고, 결과와 상관없이 토큰을 지운다. DB 상태와 어긋난 토큰도 지운다.
-     * 토큰을 지우지 못하면 해제하지 않고 실패한다.
+     * 인증 서버에 해지를 요청하고, 결과와 상관없이 토큰을 지운다. DB 의 연결과 다른 토큰도 지운다.
+     * 토큰을 지우지 못해도 이미 해지했을 수 있으므로 해제한 상태로 저장한 뒤 실패한다. 다시 해제하면 남은 토큰을 지운다.
      */
     fun disconnect(actor: Actor, traceId: String): ConnectionState {
         requireNoTransaction()
@@ -59,24 +37,34 @@ class ChatGptConnections(
             val saved = file.read()
             val tokens = saved?.tokens
             val revoked = tokens != null && auth.revoke(checkNotNull(saved.clientId), tokens.issued.refresh)
-            file.clearTokens()
+            // 갱신이 중간에 끝났으면 서버가 새로 발급한 토큰은 해지하지 못했을 수 있다
+            val revocation =
+                if (revoked && tokens?.refreshStartedAt == null) RemoteRevocation.CONFIRMED else RemoteRevocation.UNCONFIRMED
+            val deletion = runCatching { file.clearTokens() }
+            recordDisconnect(actor, tokens?.connectionId, revocation, traceId)
+            deletion.getOrThrow()
             val connection = connections.find()
-            val leftUnrevoked = tokens != null && !revoked
-            when {
-                connection == null ->
-                    ConnectionState(ConnectionStatus.DISCONNECTED, remoteRevocation = RemoteRevocation.UNCONFIRMED.takeIf { leftUnrevoked })
-                connection.status == ConnectionStatus.DISCONNECTED && !leftUnrevoked -> stateOf(connection)
-                else -> {
-                    val confirmed = revoked && tokens?.connectionId == connection.connectionId
-                    transactions.executeWithoutResult {
-                        connections.disconnect(
-                            connection.connectionId,
-                            if (confirmed) RemoteRevocation.CONFIRMED else RemoteRevocation.UNCONFIRMED,
-                        )
-                        audit.record(connectionEvent(actor, "PROVIDER_DISCONNECTED", connection.connectionId, traceId))
-                    }
-                    stateOf(connections.find())
-                }
+            val state = stateOf(connection)
+            // 다른 연결의 토큰을 해지하지 못한 것은 DB 의 연결에 적을 수 없어 응답으로만 알린다
+            val unrecorded = tokens != null && tokens.connectionId != connection?.connectionId &&
+                revocation == RemoteRevocation.UNCONFIRMED
+            if (unrecorded) state.copy(remoteRevocation = revocation) else state
+        }
+    }
+
+    /** [revocation] 은 파일에 있던 [revokedId] 의 결과다. DB 의 연결이 아니면 그 연결의 해지는 확인하지 못한 것이다. */
+    private fun recordDisconnect(actor: Actor, revokedId: UUID?, revocation: RemoteRevocation, traceId: String) {
+        val currentId = connections.find()?.connectionId
+        transactions.executeWithoutResult {
+            val ended = mutableMapOf<UUID, RemoteRevocation>()
+            if (revokedId != null) ended[revokedId] = revocation
+            if (currentId != null) {
+                val current = if (revokedId == currentId) revocation else RemoteRevocation.UNCONFIRMED
+                if (connections.disconnect(currentId, current)) ended[currentId] = current
+            }
+            ended.forEach { (connectionId, result) ->
+                val details = mapOf("remoteRevocation" to result.name)
+                audit.record(connectionEvent(actor, "PROVIDER_DISCONNECTED", connectionId, traceId, details))
             }
         }
     }
@@ -120,32 +108,14 @@ class ChatGptConnections(
         return state
     }
 
-    /** 잠그지 않고 읽기만 한다. 어긋난 DB 상태는 토큰을 쓰는 쪽이 고친다. */
-    private fun stateOf(connection: ProviderConnection?): ConnectionState {
-        if (connection == null) return ConnectionState(ConnectionStatus.DISCONNECTED)
-        val unusable = connection.status == ConnectionStatus.CONNECTED && !holdsTokens(connection.connectionId)
-        return ConnectionState(
-            status = if (unusable) ConnectionStatus.RELOGIN_REQUIRED else connection.status,
-            connectedAt = connection.connectedAt,
-            lastRefreshedAt = connection.lastRefreshedAt,
-            scheduledUseConsentedAt = connection.scheduledUseConsentedAt.takeUnless { unusable },
-            remoteRevocation = connection.remoteRevocation,
-        )
-    }
-
-    /** 막 시작한 갱신은 곧 끝나므로 연결된 것으로 본다. */
-    private fun holdsTokens(connectionId: UUID): Boolean {
-        val tokens = file.read()?.tokens
-        if (tokens == null || tokens.connectionId != connectionId) return false
-        return tokens.refreshStartedAt == null || clock.instant() <= tokens.refreshStartedAt.plus(REFRESH_LIMIT)
-    }
+    private fun stateOf(connection: ProviderConnection?) = connectionState(connection, file, clock.instant())
 
     private companion object {
         val DISCONNECT_WAIT: Duration = Duration.ofSeconds(10)
-        val REFRESH_LIMIT: Duration = Duration.ofSeconds(60)
     }
 }
 
 /** 채널과 상관없는 기록이다. 토큰과 client_id 는 넣지 않는다. */
-internal fun connectionEvent(actor: Actor, action: String, connectionId: UUID, traceId: String) =
-    AuditEvent(actor.userId, channelId = null, action, "PROVIDER_CONNECTION", connectionId, traceId)
+internal fun connectionEvent(
+    actor: Actor, action: String, connectionId: UUID, traceId: String, details: Map<String, String> = emptyMap(),
+) = AuditEvent(actor.userId, channelId = null, action, "PROVIDER_CONNECTION", connectionId, traceId, details)

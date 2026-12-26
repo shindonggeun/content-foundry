@@ -12,11 +12,14 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.springframework.boot.test.system.CapturedOutput
 import java.net.URI
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
@@ -122,6 +125,61 @@ class CredentialFileTest : ChatGptFixture() {
     }
 
     @Test
+    fun `folder linked into a repository is refused`() {
+        assumeTrue(posix)
+        val dotfiles = Files.createDirectories(home.resolve("dotfiles/config"))
+        Files.createDirectory(home.resolve("dotfiles/.git"))
+        val config = Files.createSymbolicLink(home.resolve(".config"), dotfiles)
+        assertRefused("Git 저장소 밖", config.resolve("content-foundry/chatgpt"))
+        assertEquals(0, Files.list(dotfiles).use { it.count() })
+
+        val outside = Files.createDirectory(home.resolve("outside"))
+        val link = Files.createSymbolicLink(home.resolve("link"), outside)
+        CredentialFile { link.resolve("chatgpt") }.locked(WAIT) {}
+        assertTrue(Files.exists(outside.resolve("chatgpt")))
+    }
+
+    @Test
+    fun `folder used for something else is left alone`() {
+        assumeTrue(posix)
+        val shared = Files.createDirectory(home.resolve("shared"))
+        val open = PosixFilePermissions.fromString("rwxr-x---")
+        Files.setPosixFilePermissions(shared, open)
+        Files.writeString(shared.resolve("notes.txt"), "")
+        assertRefused("전용 폴더", shared)
+        assertEquals(open, Files.getPosixFilePermissions(shared))
+
+        // 우리 파일만 있으면 좁히고, 이미 좁으면 다른 파일이 있어도 된다
+        Files.move(shared.resolve("notes.txt"), shared.resolve("credentials-old.tmp"))
+        CredentialFile { shared }.locked(WAIT) {}
+        assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(shared)))
+        Files.writeString(shared.resolve("notes.txt"), "")
+        CredentialFile { shared }.locked(WAIT) {}
+    }
+
+    @Test
+    fun `folder of another user is refused`() {
+        assumeTrue(posix)
+        val root = Files.getAttribute(home, "unix:uid") == 0
+        // root 만 소유자를 바꿀 수 있고, root 가 아니면 `/usr` 가 남의 폴더다
+        val foreign = if (root) Files.createDirectory(home.resolve("foreign")).also { Files.setAttribute(it, "unix:uid", 12345) } else Path.of("/usr")
+        assertRefused("소유자", foreign)
+    }
+
+    @Test
+    fun `replacement denied by a reader is tried again`() {
+        var attempts = 0
+        CredentialFile.retryDenied { if (++attempts < 3) throw AccessDeniedException("credentials.json") }
+        assertEquals(3, attempts)
+        attempts = 0
+        assertThrows(AccessDeniedException::class.java) { CredentialFile.retryDenied { attempts++; throw AccessDeniedException("x") } }
+        assertEquals(5, attempts)
+        attempts = 0
+        assertThrows(NoSuchFileException::class.java) { CredentialFile.retryDenied { attempts++; throw NoSuchFileException("x") } }
+        assertEquals(1, attempts)
+    }
+
+    @Test
     fun `default folder is per user`() {
         val windows = CredentialFile.defaultDir("Windows 11", mapOf("LOCALAPPDATA" to "/local"), "/home/me")
         assertEquals(Path.of("/local/content-foundry/chatgpt"), windows)
@@ -144,6 +202,11 @@ class CredentialFileTest : ChatGptFixture() {
             "http://auth.openai.com/jwks", "https://auth.openai.com.example.test/jwks", "https://example.test/jwks",
             "https://auth.openai.com@example.test/jwks", "https://user@auth.openai.com/jwks", "https://auth.openai.com:8443/jwks",
         ).forEach { assertFalse(trusts(URI(it)), it) }
+    }
+
+    private fun assertRefused(reason: String, path: Path) {
+        val failure = assertThrows(ConnectionException::class.java) { CredentialFile { path }.locked(WAIT) {} }
+        assertTrue(reason in failure.message!!, failure.message)
     }
 
     private companion object {

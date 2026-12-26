@@ -1,5 +1,6 @@
 package foundry.adapter.chatgpt
 
+import com.sun.security.auth.module.UnixSystem
 import foundry.application.connection.ConnectionException
 import foundry.application.connection.Credentials
 import foundry.application.connection.IssuedTokens
@@ -10,6 +11,7 @@ import tools.jackson.databind.JsonNode
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystems
 import java.nio.file.Files
@@ -19,6 +21,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE
 import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.AclEntry
 import java.nio.file.attribute.AclEntryFlag
@@ -41,7 +44,7 @@ import java.util.concurrent.locks.ReentrantLock
  */
 class CredentialFile(location: () -> Path) : TokenFile {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val dir by lazy { location().also(::requireOutsideRepository) }
+    private val dir by lazy { location().normalize().also(::requireOutsideRepository) }
     private val file get() = dir.resolve("credentials.json")
 
     override fun read(): Credentials? {
@@ -86,7 +89,9 @@ class CredentialFile(location: () -> Path) : TokenFile {
                 while (buffer.hasRemaining()) channel.write(buffer)
                 channel.force(true)
             }
-            Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING)
+            retryDenied { Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING) }
+            // 폴더까지 기록해야 전원이 나가도 옛 refresh token 으로 돌아가지 않는다. Windows 는 폴더를 열 수 없다
+            if (POSIX) FileChannel.open(dir, READ).use { it.force(true) }
         } finally {
             Files.deleteIfExists(temporary)
         }
@@ -121,6 +126,13 @@ class CredentialFile(location: () -> Path) : TokenFile {
         } catch (e: FileAlreadyExistsException) {
             if (!Files.isDirectory(dir)) throw e
         }
+        if (POSIX && Files.getAttribute(dir, "unix:uid") != UnixSystem().uid.toInt()) {
+            throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)의 소유자가 지금 실행한 OS 사용자가 아닙니다.")
+        }
+        // 다른 용도로 쓰던 폴더의 권한을 바꾸지 않는다
+        if (!isOwnerOnly(dir) && Files.newDirectoryStream(dir).use { found -> found.any { !OWN_FILE.matches("${it.fileName}") } }) {
+            throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)에 다른 파일이 있고 다른 사용자도 볼 수 있습니다. 전용 폴더를 적으세요.")
+        }
         if (POSIX) {
             Files.setPosixFilePermissions(dir, OWNER_DIR.value())
         } else {
@@ -130,11 +142,14 @@ class CredentialFile(location: () -> Path) : TokenFile {
     }
 
     private fun requireOwnerOnlyAcl(path: Path) {
+        if (!isOwnerOnly(path)) throw ConnectionException("토큰 폴더의 접근 권한을 현재 사용자로 제한하지 못해 저장하지 않았습니다.")
+    }
+
+    private fun isOwnerOnly(path: Path): Boolean {
+        if (POSIX) return OWNER_DIR.value().containsAll(Files.getPosixFilePermissions(path))
         val user = currentWindowsUser()
         val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java).acl
-        if (acl.isEmpty() || acl.any { it.principal() != user }) {
-            throw ConnectionException("토큰 폴더의 접근 권한을 현재 사용자로 제한하지 못해 저장하지 않았습니다.")
-        }
+        return acl.isNotEmpty() && acl.all { it.principal() == user }
     }
 
     private fun <T> guarded(block: () -> T): T = try {
@@ -147,6 +162,9 @@ class CredentialFile(location: () -> Path) : TokenFile {
         /** 파일 잠금은 프로세스 사이에만 통하므로 같은 JVM 의 스레드는 이 잠금으로 막는다. */
         private val JVM_LOCK = ReentrantLock()
         private const val LOCK_POLL_MILLIS = 50L
+        private const val MOVE_ATTEMPTS = 5
+        private const val MOVE_RETRY_MILLIS = 20L
+        private val OWN_FILE = Regex("credentials(\\.json|\\.lock|-.*\\.tmp)")
         private val POSIX = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
         private val OWNER_DIR = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
         private val OWNER_FILE =
@@ -161,10 +179,27 @@ class CredentialFile(location: () -> Path) : TokenFile {
             return base.resolve("content-foundry").resolve("chatgpt")
         }
 
-        /** 실수로 커밋하지 않게 저장소 안은 거절한다. worktree 의 `.git` 은 파일이다. */
+        /** Windows 에서는 다른 프로세스가 읽는 순간의 교체가 거절된다. 읽기는 금방 끝난다. */
+        internal fun retryDenied(move: () -> Unit) {
+            repeat(MOVE_ATTEMPTS - 1) {
+                try {
+                    return move()
+                } catch (_: AccessDeniedException) {
+                    Thread.sleep(MOVE_RETRY_MILLIS)
+                }
+            }
+            move()
+        }
+
+        /**
+         * 실수로 커밋하지 않게 저장소 안은 거절한다. worktree 의 `.git` 은 파일이다.
+         * `~/.config` 를 dotfiles 저장소에 연결해 두기도 하므로 링크를 푼 위치도 본다.
+         */
         private fun requireOutsideRepository(dir: Path) {
             if (!dir.isAbsolute) throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)는 절대 경로여야 합니다.")
-            if (generateSequence(dir.normalize()) { it.parent }.any { Files.exists(it.resolve(".git")) }) {
+            val parents = generateSequence(dir) { it.parent }
+            val real = parents.first { Files.exists(it) }.toRealPath()
+            if ((parents + generateSequence(real) { it.parent }).any { Files.exists(it.resolve(".git")) }) {
                 throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)는 Git 저장소 밖에 있어야 합니다.")
             }
         }
@@ -196,7 +231,7 @@ class CredentialFile(location: () -> Path) : TokenFile {
             credentials.tokens?.let {
                 val tokens = root.putObject("tokens").put("connectionId", it.connectionId.toString())
                     .put("access", it.issued.access).put("refresh", it.issued.refresh)
-                    .put("expiresAt", it.issued.expiresAt.toString())
+                    .put("issuedAt", it.issued.issuedAt.toString()).put("expiresAt", it.issued.expiresAt.toString())
                 it.refreshStartedAt?.let { at -> tokens.put("refreshStartedAt", at.toString()) }
                 it.retryAt?.let { at -> tokens.put("retryAt", at.toString()) }
             }
@@ -215,6 +250,7 @@ class CredentialFile(location: () -> Path) : TokenFile {
                         issued = IssuedTokens(
                             access = tokens.get("access").stringValue(),
                             refresh = tokens.get("refresh").stringValue(),
+                            issuedAt = tokens.instant("issuedAt")!!,
                             expiresAt = tokens.instant("expiresAt")!!,
                         ),
                         refreshStartedAt = tokens.instant("refreshStartedAt"),

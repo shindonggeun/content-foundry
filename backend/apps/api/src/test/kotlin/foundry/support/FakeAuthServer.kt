@@ -104,10 +104,11 @@ class FakeAuthServer : AutoCloseable {
         server.start()
     }
 
-    /** 서버가 지금 유효하다고 보는 토큰. */
+    /** 서버가 지금 유효하다고 보는 토큰. 수명은 1시간이다. */
     fun issueTokens(expiresAt: Instant): IssuedTokens {
         val number = issued.incrementAndGet()
-        return IssuedTokens("access-canary-$number", "refresh-canary-$number", expiresAt).also { currentRefresh = it.refresh }
+        return IssuedTokens("access-canary-$number", "refresh-canary-$number", expiresAt.minusSeconds(3600), expiresAt)
+            .also { currentRefresh = it.refresh }
     }
 
     fun HttpExchange.replyTokens(idToken: String? = null, change: (MutableMap<String, Any?>) -> Unit = {}) {
