@@ -204,10 +204,13 @@ class AssetImportService(
         log.warn("임시 파일을 지우지 못했습니다: {}", key.value, e)
     }
 
-    /** 최종 위치에 접수한 내용이 있게 한다. 이미 있으면 덮어쓰지 않고 다시 읽어 확인한다. */
+    /** 최종 위치에 접수한 내용이 있게 한다. 이미 있으면 덮어쓰지 않고, 남은 제한 시간 안에 다시 읽어 확인한다. */
     private fun secureFinal(asset: Asset, uploaded: TempKey) {
+        val startedAt = System.nanoTime()
         if (!storage.exists(asset.objectKey) && copyToFinal(asset, uploaded)) return
-        val existing = VerifyingInputStream(storage.open(asset.objectKey), asset.sizeBytes, asset.sha256)
+        val remaining = COMPLETE_TIMEOUT.minusNanos(System.nanoTime() - startedAt)
+        val stored = DeadlineInputStream(storage.open(asset.objectKey), remaining)
+        val existing = VerifyingInputStream(stored, asset.sizeBytes, asset.sha256)
         try {
             existing.use { it.transferTo(OutputStream.nullOutputStream()) }
         } catch (e: IOException) {
