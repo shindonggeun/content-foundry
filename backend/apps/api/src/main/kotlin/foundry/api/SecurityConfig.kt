@@ -15,7 +15,7 @@ import org.springframework.security.web.authentication.AnonymousAuthenticationFi
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher.pathPattern
 import org.springframework.security.web.util.matcher.OrRequestMatcher
 
-/** health 와 로그인을 뺀 모든 경로는 세션이 필요하다. */
+/** health 와 로그인을 뺀 모든 경로는 세션이 필요하다. 2단계 인증을 마치지 않은 세션은 그중 일부만 쓴다. */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 @Profile("api")
@@ -27,6 +27,14 @@ class SecurityConfig {
             pathPattern(HttpMethod.GET, "/actuator/health"),
             pathPattern(HttpMethod.POST, "/api/v1/auth/login"),
         )
+        // 해제와 복구 코드 재발급은 넣지 않는다. 확인을 마친 세션만 할 수 있다
+        val pendingEndpoints = OrRequestMatcher(
+            pathPattern(HttpMethod.GET, "/api/v1/auth/session"),
+            pathPattern(HttpMethod.POST, "/api/v1/auth/logout"),
+            pathPattern(HttpMethod.POST, "/api/v1/auth/mfa/verify"),
+            pathPattern(HttpMethod.POST, "/api/v1/auth/mfa/totp"),
+            pathPattern(HttpMethod.POST, "/api/v1/auth/mfa/totp/confirm"),
+        )
         return http
             .authorizeHttpRequests {
                 it.requestMatchers(publicEndpoints).permitAll()
@@ -34,7 +42,7 @@ class SecurityConfig {
             }
             // 빈으로 등록하면 서블릿 필터로도 한 번 더 등록되므로 여기서 만든다
             .addFilterBefore(
-                SessionAuthenticationFilter(auth, errors, publicEndpoints),
+                SessionAuthenticationFilter(auth, errors, publicEndpoints, pendingEndpoints),
                 AnonymousAuthenticationFilter::class.java,
             )
             // HttpSession 을 만들지 않는다. 로그인은 user_sessions 에 저장한다

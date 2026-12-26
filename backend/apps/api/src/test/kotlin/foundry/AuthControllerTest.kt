@@ -7,6 +7,7 @@ import foundry.support.FakeAuthStore
 import foundry.support.TestUser
 import foundry.support.assertError
 import foundry.support.errorWithoutTraceId
+import foundry.support.postAuth
 import foundry.support.request
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -94,6 +95,13 @@ class AuthControllerTest @Autowired constructor(
         assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("SessionInfo"), body))
         assertEquals(session.csrfToken, body["csrfToken"].asString())
         assertEquals(emptyList<String>(), response.headers().allValues("Set-Cookie"))
+    }
+
+    @Test
+    fun `totp cannot be enrolled without a server key`() {
+        val user = store.addUser(passwords)
+        val response = postAuth(port, user.openSession(port), "mfa/totp", "password", user.password)
+        assertError(409, "MFA_STATE_CONFLICT", response)
     }
 
     @Test

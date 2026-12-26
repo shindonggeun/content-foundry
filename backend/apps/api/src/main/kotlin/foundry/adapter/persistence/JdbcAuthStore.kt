@@ -2,13 +2,14 @@ package foundry.adapter.persistence
 
 import foundry.application.auth.ActiveSession
 import foundry.application.auth.Actor
+import foundry.application.auth.ClientInfo
+import foundry.application.auth.DeviceSession
 import foundry.application.auth.SessionStore
 import foundry.application.auth.User
 import foundry.application.auth.UserStore
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.time.Duration
-import java.time.Instant
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
@@ -42,34 +43,40 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         .param("passwordHash", passwordHash)
         .update() == 1
 
-    override fun create(userId: UUID, tokenHash: String, ttl: Duration): Instant = jdbc
-        .sql(
+    override fun create(userId: UUID, tokenHash: String, ttl: Duration, client: ClientInfo) {
+        jdbc.sql(
             """
-            INSERT INTO user_sessions (id, user_id, token_hash, expires_at)
-            VALUES (:id, :userId, :tokenHash, now() + :ttlSeconds * INTERVAL '1 second')
-            RETURNING expires_at
+            INSERT INTO user_sessions (id, user_id, token_hash, expires_at, user_agent, client_address)
+            VALUES (:id, :userId, :tokenHash, now() + :ttlSeconds * INTERVAL '1 second', :userAgent, :address)
             """,
         )
-        .param("id", UUID.randomUUID())
-        .param("userId", userId)
-        .param("tokenHash", tokenHash)
-        .param("ttlSeconds", ttl.toSeconds())
-        .query { rs, _ -> rs.instant("expires_at") }
-        .single()
+            .param("id", UUID.randomUUID())
+            .param("userId", userId)
+            .param("tokenHash", tokenHash)
+            .param("ttlSeconds", ttl.toSeconds())
+            .param("userAgent", client.userAgent)
+            .param("address", client.address)
+            .update()
+    }
 
     override fun findActive(tokenHash: String): ActiveSession? = jdbc
         .sql(
             """
-            SELECT u.id, u.login_id, u.is_admin, s.expires_at
+            SELECT s.id AS session_id, s.expires_at, s.mfa_verified_at, u.id, u.login_id, u.is_admin,
+                   m.user_id IS NOT NULL AS mfa_enrolled
             FROM user_sessions s JOIN users u ON u.id = s.user_id
+            LEFT JOIN user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
             WHERE s.token_hash = :tokenHash AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled
             """,
         )
         .param("tokenHash", tokenHash)
         .query { rs, _ ->
             ActiveSession(
-                Actor(rs.uuid("id"), rs.getString("login_id"), rs.getBoolean("is_admin")),
-                rs.instant("expires_at"),
+                sessionId = rs.uuid("session_id"),
+                actor = Actor(rs.uuid("id"), rs.getString("login_id"), rs.getBoolean("is_admin")),
+                expiresAt = rs.instant("expires_at"),
+                mfaEnrolled = rs.getBoolean("mfa_enrolled"),
+                mfaVerifiedAt = rs.instantOrNull("mfa_verified_at"),
             )
         }
         .optional().getOrNull()
@@ -79,4 +86,90 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
             .param("tokenHash", tokenHash)
             .update()
     }
+
+    override fun listActive(userId: UUID): List<DeviceSession> = jdbc
+        .sql(
+            """
+            SELECT id, created_at, expires_at, mfa_verified_at IS NOT NULL AS mfa_verified, user_agent, client_address
+            FROM user_sessions
+            WHERE user_id = :userId AND revoked_at IS NULL AND expires_at > now()
+            ORDER BY created_at DESC, id
+            LIMIT 50
+            """,
+        )
+        .param("userId", userId)
+        .query { rs, _ ->
+            DeviceSession(
+                sessionId = rs.uuid("id"),
+                createdAt = rs.instant("created_at"),
+                expiresAt = rs.instant("expires_at"),
+                mfaVerified = rs.getBoolean("mfa_verified"),
+                userAgent = rs.getString("user_agent"),
+                clientAddress = rs.getString("client_address"),
+            )
+        }
+        .list()
+
+    override fun revokeById(userId: UUID, sessionId: UUID): Boolean = jdbc
+        .sql(
+            """
+            UPDATE user_sessions SET revoked_at = now()
+            WHERE id = :id AND user_id = :userId AND revoked_at IS NULL AND expires_at > now()
+            """,
+        )
+        .param("id", sessionId)
+        .param("userId", userId)
+        .update() == 1
+
+    override fun revokeOthers(userId: UUID, keep: UUID) {
+        jdbc.sql("UPDATE user_sessions SET revoked_at = now() WHERE user_id = :userId AND id <> :keep AND revoked_at IS NULL")
+            .param("userId", userId)
+            .param("keep", keep)
+            .update()
+    }
+
+    override fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean = jdbc
+        .sql(
+            """
+            UPDATE user_sessions SET token_hash = :newHash, mfa_verified_at = now()
+            WHERE id = :id AND token_hash = :oldHash AND revoked_at IS NULL AND expires_at > now()
+            """,
+        )
+        .param("id", sessionId)
+        .param("oldHash", oldHash)
+        .param("newHash", newHash)
+        .update() == 1
+
+    override fun markVerified(sessionId: UUID): Boolean = jdbc
+        .sql(
+            """
+            UPDATE user_sessions SET mfa_verified_at = now()
+            WHERE id = :id AND revoked_at IS NULL AND expires_at > now()
+            """,
+        )
+        .param("id", sessionId)
+        .update() == 1
+
+    override fun clearVerified(userId: UUID) {
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = NULL WHERE user_id = :userId AND mfa_verified_at IS NOT NULL")
+            .param("userId", userId)
+            .update()
+    }
+
+    override fun verifiedWithin(sessionId: UUID, window: Duration): Boolean = jdbc
+        .sql(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM user_sessions s JOIN users u ON u.id = s.user_id
+                JOIN user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
+                WHERE s.id = :id AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled
+                  AND s.mfa_verified_at > now() - :windowSeconds * INTERVAL '1 second'
+            )
+            """,
+        )
+        .param("id", sessionId)
+        .param("windowSeconds", window.toSeconds())
+        .query(Boolean::class.java)
+        .single()
 }

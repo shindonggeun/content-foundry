@@ -48,6 +48,13 @@ class SecurityTest @Autowired constructor(
         "DELETE, /api/v1/channels/00000000-0000-4000-8000-000000000001",
         "POST, /api/v1/auth/logout",
         "GET, /api/v1/auth/session",
+        "GET, /api/v1/auth/sessions",
+        "DELETE, /api/v1/auth/sessions/00000000-0000-4000-8000-000000000001",
+        "POST, /api/v1/auth/mfa/verify",
+        "POST, /api/v1/auth/mfa/totp",
+        "POST, /api/v1/auth/mfa/totp/confirm",
+        "POST, /api/v1/auth/mfa/totp/disable",
+        "POST, /api/v1/auth/mfa/recovery-codes",
         "GET, /api/v1/auth/login",
         "GET, /no-such-path",
         "GET, /",
@@ -78,6 +85,8 @@ class SecurityTest @Autowired constructor(
         val tokens = listOf(null, "", "wrong", other.csrfToken, session.csrfToken.uppercase())
         listOf(
             "POST /api/v1/auth/logout",
+            "POST /api/v1/auth/mfa/totp",
+            "DELETE /api/v1/auth/sessions/00000000-0000-4000-8000-000000000001",
             "POST /api/v1/channels",
             "POST /api/v1/channels/00000000-0000-4000-8000-000000000001/discovery-runs",
             "POST /api/v1/assets/uploads",

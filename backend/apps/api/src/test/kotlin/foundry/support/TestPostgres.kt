@@ -1,7 +1,9 @@
 package foundry.support
 
+import foundry.ContentFoundryApplication
 import foundry.application.auth.PasswordHasher
 import org.flywaydb.core.Flyway
+import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
@@ -35,6 +37,9 @@ import java.util.UUID
         "STORAGE_BUCKET=",
         "STORAGE_ACCESS_KEY=",
         "STORAGE_SECRET_KEY=",
+        "AUTH_MFA_REQUIRED=false",
+        "AUTH_MFA_ENCRYPTION_KEY=",
+        "AUTH_TRUSTED_PROXIES=",
     ],
 )
 annotation class PostgresApiTest
@@ -67,6 +72,25 @@ object TestPostgres {
     /** 앱의 연결 풀을 쓰지 않는 연결. */
     fun connect(): Connection =
         DriverManager.getConnection(container.jdbcUrl, container.username, container.password)
+}
+
+/** 같은 DB 로 API 를 새로 띄운다. 재시작한 서버를 대신한다. */
+fun <T> startApi(vararg settings: String, check: (ConfigurableApplicationContext) -> T): T {
+    val defaults = TestPostgres.settings + listOf(
+        "spring.profiles.active=api,test",
+        "server.port=0",
+        "BOOTSTRAP_ADMIN_LOGIN_ID=",
+        "BOOTSTRAP_ADMIN_PASSWORD=",
+        "AUTH_COOKIE_SECURE=true",
+        "AUTH_MFA_REQUIRED=false",
+        "AUTH_MFA_ENCRYPTION_KEY=",
+        "AUTH_TRUSTED_PROXIES=",
+    )
+    // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
+    val merged = (defaults + settings).associateBy { it.substringBefore('=') }.values
+    return SpringApplicationBuilder(ContentFoundryApplication::class.java)
+        .run(*merged.map { "--$it" }.toTypedArray())
+        .use(check)
 }
 
 fun JdbcClient.addUser(passwords: PasswordHasher, admin: Boolean = false, enabled: Boolean = true): TestUser {
