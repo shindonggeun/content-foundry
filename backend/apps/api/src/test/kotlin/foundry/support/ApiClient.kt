@@ -47,14 +47,14 @@ fun sendHead(port: Int, vararg head: String): String = Socket("127.0.0.1", port)
 
 /** 로그인 ID 와 비밀번호는 매번 임의 값이다. */
 class TestUser(val id: UUID, val loginId: String, val password: String) {
-    fun login(port: Int, password: String = this.password): HttpResponse<String> = request(
-        port, "POST", "/api/v1/auth/login",
+    fun login(port: Int, password: String = this.password, vararg headers: String): HttpResponse<String> = request(
+        port, "POST", "/api/v1/auth/login", *headers,
         body = Contracts.json.writeValueAsString(mapOf("loginId" to loginId, "password" to password)),
     )
 
     /** 실제 로그인 경로로 세션을 얻는다. */
-    fun openSession(port: Int): TestSession {
-        val response = login(port)
+    fun openSession(port: Int, vararg headers: String): TestSession {
+        val response = login(port, headers = headers)
         assertEquals(200, response.statusCode(), response.body())
         val cookie = response.headers().firstValue("Set-Cookie").orElseThrow().substringBefore(';')
         return TestSession(cookie, Contracts.json.readTree(response.body())["csrfToken"].asString())

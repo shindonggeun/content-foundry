@@ -15,8 +15,14 @@ data class ErrorDetail(val path: String, val reason: String)
 enum class ErrorCode(val status: HttpStatus, val message: String) {
     AUTHENTICATION_REQUIRED(HttpStatus.UNAUTHORIZED, "인증이 필요합니다"),
 
+    /** 세션은 유효하지만 2단계 인증을 마치지 않았다. */
+    MFA_REQUIRED(HttpStatus.UNAUTHORIZED, "2단계 인증이 필요합니다"),
+
     /** 세션은 유효하지만 변경 요청에 그 세션의 CSRF 토큰이 없다. */
     CSRF_TOKEN_INVALID(HttpStatus.FORBIDDEN, "X-CSRF-Token 이 없거나 올바르지 않습니다"),
+
+    /** 되돌리기 어려운 작업인데 최근에 2단계 인증을 확인하지 않았다. */
+    RECENT_MFA_REQUIRED(HttpStatus.FORBIDDEN, "최근 2단계 인증이 필요합니다"),
 
     /** 멤버지만 이 행동의 권한이 없거나, 관리자가 아닌데 채널을 만들려 한다. 멤버가 아니면 [RESOURCE_NOT_FOUND] 다(ADR-020). */
     CHANNEL_ACCESS_DENIED(HttpStatus.FORBIDDEN, "이 행동의 권한이 없습니다"),
@@ -29,6 +35,8 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     JOB_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 작업 상태에서는 할 수 없습니다"),
     ASSET_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 파일 상태에서는 할 수 없습니다"),
     RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 구간이 파일 크기를 벗어났습니다"),
+    MFA_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 2단계 인증 상태에서는 할 수 없습니다"),
+    TOO_MANY_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "시도가 많아 잠시 막혔습니다"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다"),
 
     /** 저장소가 없거나 답하지 않거나 동시 전송 한도에 닿았다. */

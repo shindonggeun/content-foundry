@@ -8,6 +8,10 @@ import foundry.application.asset.AssetStateConflictException
 import foundry.application.asset.TransferLimitExceededException
 import foundry.application.asset.UploadInterruptedException
 import foundry.application.auth.LoginFailedException
+import foundry.application.auth.MfaStateConflictException
+import foundry.application.auth.RecentMfaRequiredException
+import foundry.application.auth.SessionEndedException
+import foundry.application.auth.TooManyAttemptsException
 import foundry.application.storage.StorageUnavailableException
 import jakarta.servlet.RequestDispatcher
 import jakarta.servlet.http.HttpServletRequest
@@ -17,6 +21,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.boot.webmvc.error.ErrorController
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Controller
@@ -29,6 +34,7 @@ import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.NoHandlerFoundException
 import tools.jackson.core.exc.JacksonIOException
 import tools.jackson.databind.json.JsonMapper
+import java.time.Duration
 
 /** 오류 본문을 쓰는 유일한 곳. 필터, 컨트롤러, 오류 디스패치가 함께 쓴다. */
 @Component
@@ -43,10 +49,15 @@ class ApiErrorWriter(private val json: JsonMapper) {
         code: ErrorCode,
         details: List<ErrorDetail> = emptyList(),
         message: String = code.message,
+        retryAfter: Duration? = null,
     ) {
         if (response.isCommitted) return
         response.status = code.status.value()
-        if (code == ErrorCode.AUTHENTICATION_REQUIRED) response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Session")
+        if (code.status == HttpStatus.UNAUTHORIZED) response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Session")
+        // 초 단위로 올린다. 0 이면 바로 다시 보내도 막힐 수 있다
+        retryAfter?.let {
+            response.setHeader(HttpHeaders.RETRY_AFTER, it.plusNanos(999_999_999).toSeconds().coerceAtLeast(1).toString())
+        }
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         try {
             json.writeValue(response.outputStream, ApiError(code, message, request.traceId, details))
@@ -84,6 +95,13 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                     message = "로그인 ID 또는 비밀번호가 올바르지 않습니다",
                 )
             }
+            is TooManyAttemptsException -> {
+                log.warn("시도가 많아 막았습니다")
+                errors.write(request, response, ErrorCode.TOO_MANY_ATTEMPTS, retryAfter = e.retryAfter)
+            }
+            is SessionEndedException -> errors.write(request, response, ErrorCode.AUTHENTICATION_REQUIRED)
+            is RecentMfaRequiredException -> errors.write(request, response, ErrorCode.RECENT_MFA_REQUIRED)
+            is MfaStateConflictException -> errors.write(request, response, ErrorCode.MFA_STATE_CONFLICT)
             is ActionNotAllowedException -> errors.write(request, response, ErrorCode.CHANNEL_ACCESS_DENIED)
             // 없는 경로와 지원하지 않는 메서드도 없는 자원과 같은 본문이다
             is ResourceNotFoundException, is NoHandlerFoundException, is HttpRequestMethodNotSupportedException ->

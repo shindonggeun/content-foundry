@@ -7,20 +7,25 @@ import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
+import foundry.support.randomMfaKey
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ConfigurableApplicationContext
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.context.WebApplicationContext
+import java.util.Base64
 import java.util.UUID
 
 /** 같은 코드가 프로필에 따라 다른 프로세스로 뜨고, 역할이 없으면 뜨지 않는다. */
@@ -137,13 +142,56 @@ class RoleStartupTest {
         assertStops("빠진 이름: $rest", "api", *one.toTypedArray())
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = ["api,prod", "api,dev,prod"])
+    fun `prod needs two step login`(profiles: String) = assertStops("AUTH_MFA_REQUIRED", profiles)
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "api", "api,dev", "api,prod"])
+    fun `required two step login needs a key`(profiles: String) =
+        assertStops("AUTH_MFA_ENCRYPTION_KEY 가 필요", profiles, "--AUTH_MFA_REQUIRED=true")
+
+    @Test
+    fun `broken encryption key stops even when it is not required`() {
+        val short = Base64.getEncoder().encodeToString(UUID.randomUUID().toString().toByteArray().copyOf(31))
+        listOf("not base64: ${UUID.randomUUID()}", short, randomMfaKey().trimEnd('=') + "=x").forEach {
+            assertStops("32바이트", "api,dev", "--AUTH_MFA_ENCRYPTION_KEY=$it")
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["0.0.0.0/0", "::/0", "10.0.0.0", "10.0.0.0/33", "proxy.example/24", "10.0.0.0/8,x"])
+    fun `trusted proxies must be narrow address ranges`(proxies: String) =
+        assertStops("AUTH_TRUSTED_PROXIES", "api,dev", "--AUTH_TRUSTED_PROXIES=$proxies")
+
+    @Test
+    fun `prod starts with two step login and a key`() = start(
+        "api,prod", "--AUTH_MFA_REQUIRED=true", "--AUTH_MFA_ENCRYPTION_KEY=${randomMfaKey()}",
+        "--AUTH_TRUSTED_PROXIES=10.0.0.0/8, 2001:db8::/32", "--spring.flyway.enabled=false",
+    ).use {
+        val properties = it.getBean(AuthProperties::class.java)
+        assertEquals(true, properties.mfa.required)
+        assertEquals(listOf("10.0.0.0/8", "2001:db8::/32"), properties.trustedProxies)
+    }
+
+    @ParameterizedTest
+    @CsvSource("api, true", "'api,dev', false")
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `optional two step login is warned about outside dev and test`(
+        profiles: String,
+        warned: Boolean,
+        output: CapturedOutput,
+    ) = start(profiles, "--spring.flyway.enabled=false").use {
+        assertEquals(warned, "2단계 인증이 필수가 아닙니다" in output.out)
+    }
+
     /** DB 주소가 틀려도 설정 오류가 먼저 나온다. 메시지에 비밀번호와 키가 없어야 한다. */
     private fun assertStops(reason: String, profiles: String, vararg args: String) {
         val failure = assertThrows(IllegalStateException::class.java) {
             start(profiles, "--DB_URL=jdbc:h2:tcp://127.0.0.1:1/none", *args).close()
         }
         assertTrue(reason in failure.message.orEmpty(), failure.message)
-        args.filter { "PASSWORD" in it || "_KEY" in it }.map { it.substringAfter('=') }.forEach {
+        args.filter { "PASSWORD" in it || "KEY" in it }.map { it.substringAfter('=') }.forEach {
             assertEquals(false, it in failure.message.orEmpty())
         }
     }
@@ -179,6 +227,9 @@ class RoleStartupTest {
             "--STORAGE_BUCKET=",
             "--STORAGE_ACCESS_KEY=",
             "--STORAGE_SECRET_KEY=",
+            "--AUTH_MFA_REQUIRED=false",
+            "--AUTH_MFA_ENCRYPTION_KEY=",
+            "--AUTH_TRUSTED_PROXIES=",
         )
         // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
         val merged = (defaults + args).associateBy { it.substringBefore('=') }.values

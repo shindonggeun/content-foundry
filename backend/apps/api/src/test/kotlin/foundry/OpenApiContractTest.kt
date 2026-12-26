@@ -139,11 +139,14 @@ class OpenApiContractTest @Autowired constructor(
 
     @Test
     fun `every api mapping is documented`() {
+        val isAuth = { operation: String -> " /api/v1/auth/" in operation }
         val documented = operations.map { "${it.method} ${it.path}" }.toSet()
         val implemented = mappings.handlerMethods.keys.flatMap { mapping ->
             val methods = mapping.methodsCondition.methods.map { it.name }.ifEmpty { listOf("ANY") }
             mapping.patternValues.filter { it.startsWith("/api/") }.flatMap { path -> methods.map { "$it $path" } }
         }.toSet()
         assertEquals(emptySet<String>(), implemented - documented)
+        // 인증 경로는 모두 구현했으므로 문서에만 있는 경로도 없어야 한다
+        assertEquals(documented.filter(isAuth).toSet(), implemented.filter(isAuth).toSet())
     }
 }

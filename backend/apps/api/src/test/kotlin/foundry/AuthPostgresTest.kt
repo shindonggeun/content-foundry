@@ -1,21 +1,21 @@
 package foundry
 
 import foundry.application.auth.AuthService
+import foundry.application.auth.ClientInfo
 import foundry.application.auth.PasswordHasher
 import foundry.support.PostgresApiTest
-import foundry.support.TestPostgres
 import foundry.support.TestSession
 import foundry.support.TestUser
 import foundry.support.addUser
 import foundry.support.assertError
 import foundry.support.count
 import foundry.support.request
+import foundry.support.startApi
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 
@@ -85,30 +85,27 @@ class AuthPostgresTest @Autowired constructor(
         val admin = TestUser.random()
         val other = TestUser.random()
         start(admin.loginId, admin.password) { auth ->
-            assertTrue(auth.login(admin.loginId, admin.password).session.actor.admin)
+            assertTrue(auth.login(admin.loginId, admin.password, CLIENT).session.actor.admin)
         }
         val stored = "SELECT password_hash FROM users WHERE login_id = ?"
         val first = jdbc.sql(stored).param(admin.loginId).query(String::class.java).single()
         assertTrue(first.startsWith("{bcrypt}"))
-        start(admin.loginId, other.password) { auth -> auth.login(admin.loginId, admin.password) }
+        start(admin.loginId, other.password) { auth -> auth.login(admin.loginId, admin.password, CLIENT) }
         assertEquals(first, jdbc.sql(stored).param(admin.loginId).query(String::class.java).single())
     }
 
     private fun start(loginId: String, password: String, check: (AuthService) -> Unit) {
-        val args = TestPostgres.settings + listOf(
-            "spring.profiles.active=api,test",
-            "server.port=0",
-            "BOOTSTRAP_ADMIN_LOGIN_ID=$loginId",
-            "BOOTSTRAP_ADMIN_PASSWORD=$password",
-            "AUTH_COOKIE_SECURE=true",
-        )
-        SpringApplicationBuilder(ContentFoundryApplication::class.java)
-            .run(*args.map { "--$it" }.toTypedArray())
-            .use { check(it.getBean(AuthService::class.java)) }
+        startApi("BOOTSTRAP_ADMIN_LOGIN_ID=$loginId", "BOOTSTRAP_ADMIN_PASSWORD=$password") {
+            check(it.getBean(AuthService::class.java))
+        }
     }
 
     private fun TestSession.status() = request(port, "GET", "/api/v1/auth/session", "Cookie", cookie).statusCode()
 
     private fun TestSession.assertRefused() =
         assertError(401, "AUTHENTICATION_REQUIRED", request(port, "GET", "/api/v1/auth/session", "Cookie", cookie))
+
+    private companion object {
+        val CLIENT = ClientInfo("192.0.2.1", userAgent = null)
+    }
 }

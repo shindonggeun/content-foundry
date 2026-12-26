@@ -20,11 +20,13 @@ const val CSRF_HEADER = "X-CSRF-Token"
  * 세션 쿠키로 인증하고, 변경 요청이면 CSRF 토큰도 확인한다. 세션이 없으면 그대로 넘겨 보안 체인이 401 로 답한다.
  *
  * [publicEndpoints] 에서는 쿠키를 보지 않는다. 남은 쿠키 때문에 로그인이 막히거나 health 가 DB 에 묶이지 않는다.
+ * 2단계 인증을 마치지 않은 세션은 [pendingEndpoints] 만 쓸 수 있고, 나머지는 없는 경로까지 모두 401 이다.
  */
 class SessionAuthenticationFilter(
     private val auth: AuthService,
     private val errors: ApiErrorWriter,
     private val publicEndpoints: RequestMatcher,
+    private val pendingEndpoints: RequestMatcher,
 ) : OncePerRequestFilter() {
     override fun shouldNotFilter(request: HttpServletRequest) = publicEndpoints.matches(request)
 
@@ -40,8 +42,11 @@ class SessionAuthenticationFilter(
         }
         if (session != null) {
             // 오류 디스패치는 처음 요청에서 이미 확인했다
-            if (request.dispatcherType == DispatcherType.REQUEST && !request.csrfAllowed(session)) {
-                return errors.write(request, response, ErrorCode.CSRF_TOKEN_INVALID)
+            if (request.dispatcherType == DispatcherType.REQUEST) {
+                if (session.mfa.pending && !pendingEndpoints.matches(request)) {
+                    return errors.write(request, response, ErrorCode.MFA_REQUIRED)
+                }
+                if (!request.csrfAllowed(session)) return errors.write(request, response, ErrorCode.CSRF_TOKEN_INVALID)
             }
             SecurityContextHolder.setContext(
                 SecurityContextImpl(UsernamePasswordAuthenticationToken.authenticated(session, null, emptyList())),

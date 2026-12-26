@@ -70,6 +70,29 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     @Test
+    fun `two step login and throttle rows are checked`() {
+        val user = user()
+        val mfa = mapOf("user_id" to user, "key_id" to "0123456789abcdef", "secret_ciphertext" to ByteArray(48))
+        assertRejected("user_mfa_key_id_format") { insert("user_mfa", mfa + ("key_id" to "KEY")) }
+        assertRejected("user_mfa_secret_length") { insert("user_mfa", mfa + ("secret_ciphertext" to ByteArray(20))) }
+        assertRejected("user_mfa_step") { insert("user_mfa", mfa + ("last_used_step" to -1)) }
+        val code = mapOf("user_id" to user, "code_hash" to stableHash("a"))
+        assertRejected("mfa_recovery_codes_user_id_fkey") { insert("mfa_recovery_codes", code) }
+        insert("user_mfa", mfa)
+        assertRejected("mfa_recovery_codes_hash_format") { insert("mfa_recovery_codes", code + ("code_hash" to "plain")) }
+        insert("mfa_recovery_codes", code)
+
+        val key = stableHash(user.toString())
+        val attempts = mapOf("scope" to "MFA", "key_hash" to key, "failures" to 1, "blocked_until" to OffsetDateTime.now())
+        fun throttle(vararg changes: Pair<String, Any>) = insert("auth_throttles", attempts + changes)
+        assertRejected("auth_throttles_scope") { throttle("scope" to "OTHER") }
+        assertRejected("auth_throttles_key_format") { throttle("key_hash" to "plain") }
+        assertRejected("auth_throttles_failures") { throttle("failures" to -1) }
+        throttle()
+        assertRejected("auth_throttles_pkey") { throttle() }
+    }
+
+    @Test
     fun `job state and lease agree`() {
         val channel = channel()
         assertRejected("jobs_status") { insert("jobs", job(channel) + ("status" to "DONE")) }

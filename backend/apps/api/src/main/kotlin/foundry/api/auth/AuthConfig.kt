@@ -1,8 +1,15 @@
 package foundry.api.auth
 
+import foundry.application.audit.AuditStore
+import foundry.application.auth.AttemptThrottle
 import foundry.application.auth.AuthService
+import foundry.application.auth.AuthSettings
+import foundry.application.auth.MfaService
+import foundry.application.auth.MfaStore
 import foundry.application.auth.PasswordHasher
+import foundry.application.auth.SecretCipher
 import foundry.application.auth.SessionStore
+import foundry.application.auth.ThrottleStore
 import foundry.application.auth.UserStore
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
@@ -17,10 +24,22 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
+import org.springframework.transaction.support.TransactionOperations
 import java.time.Duration
+import java.util.Base64
 
 @ConfigurationProperties("foundry.auth")
-class AuthProperties(val cookieSecure: Boolean, val sessionTtl: Duration, val bootstrapAdmin: BootstrapAdmin) {
+class AuthProperties(
+    val cookieSecure: Boolean,
+    val sessionTtl: Duration,
+    /** `X-Forwarded-For` 를 믿을 프록시의 CIDR. 비어 있으면 헤더를 보지 않는다. */
+    val trustedProxies: List<String>,
+    val mfa: Mfa,
+    val bootstrapAdmin: BootstrapAdmin,
+) {
+    /** [encryptionKey] 는 32바이트의 base64 다. 비어 있으면 TOTP 를 등록할 수 없다. */
+    class Mfa(val required: Boolean, val encryptionKey: String, val issuer: String, val recentWindow: Duration)
+
     /** 로컬에서 쓸 첫 관리자. 둘 다 비어 있으면 만들지 않는다. */
     class BootstrapAdmin(val loginId: String, val password: String) {
         val given: Boolean get() = loginId.isNotEmpty() || password.isNotEmpty()
@@ -32,12 +51,40 @@ class AuthProperties(val cookieSecure: Boolean, val sessionTtl: Duration, val bo
 @EnableConfigurationProperties(AuthProperties::class)
 class AuthConfig {
     @Bean
+    fun authSettings(properties: AuthProperties) = AuthSettings(
+        properties.sessionTtl, properties.mfa.required, properties.mfa.issuer, properties.mfa.recentWindow,
+    )
+
+    @Bean
+    fun attemptThrottle(store: ThrottleStore) = AttemptThrottle(store)
+
+    /** 비밀번호 비교는 트랜잭션 밖에서 해야 하므로 `@Transactional` 대신 [tx] 로 필요한 곳만 묶는다. */
+    @Bean
     fun authService(
         users: UserStore,
         sessions: SessionStore,
         passwords: PasswordHasher,
-        properties: AuthProperties,
-    ) = AuthService(users, sessions, passwords, properties.sessionTtl)
+        throttle: AttemptThrottle,
+        audit: AuditStore,
+        tx: TransactionOperations,
+        settings: AuthSettings,
+    ) = AuthService(users, sessions, passwords, throttle, audit, tx, settings)
+
+    @Bean
+    fun mfaService(
+        auth: AuthService,
+        mfa: MfaStore,
+        sessions: SessionStore,
+        cipher: SecretCipher,
+        throttle: AttemptThrottle,
+        audit: AuditStore,
+        tx: TransactionOperations,
+        settings: AuthSettings,
+    ) = MfaService(auth, mfa, sessions, cipher, throttle, audit, tx, settings)
+
+    /** 형식은 [AuthSettingsGuard] 가 먼저 확인한다. */
+    @Bean
+    fun clientAddress(properties: AuthProperties) = ClientAddress(properties.trustedProxies.mapNotNull(Cidr::parse))
 
     /** migration 이 끝난 뒤 실행된다. 어느 환경에서 되는지는 [AuthSettingsGuard] 가 먼저 막는다. */
     @Bean
@@ -65,11 +112,32 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
         val local = "prod" !in profiles && ("dev" in profiles || "test" in profiles)
         check(settings.cookieSecure || local) { "AUTH_COOKIE_SECURE=false 는 dev 나 test 프로필에서만 쓸 수 있습니다" }
         val admin = settings.bootstrapAdmin
-        if (!admin.given) return
-        check(local) { "BOOTSTRAP_ADMIN_* 은 dev 나 test 프로필에서만 쓸 수 있습니다" }
-        check(LOGIN_ID.problem(admin.loginId) == null) { "BOOTSTRAP_ADMIN_LOGIN_ID 의 형식이 올바르지 않습니다" }
-        check(admin.password.length >= 12 && fitsPasswordLimit(admin.password)) {
-            "BOOTSTRAP_ADMIN_PASSWORD 는 12자 이상, ${MAX_PASSWORD_BYTES}바이트 이하여야 합니다"
+        if (admin.given) {
+            check(local) { "BOOTSTRAP_ADMIN_* 은 dev 나 test 프로필에서만 쓸 수 있습니다" }
+            check(LOGIN_ID.problem(admin.loginId) == null) { "BOOTSTRAP_ADMIN_LOGIN_ID 의 형식이 올바르지 않습니다" }
+            check(admin.password.length >= 12 && fitsPasswordLimit(admin.password)) {
+                "BOOTSTRAP_ADMIN_PASSWORD 는 12자 이상, ${MAX_PASSWORD_BYTES}바이트 이하여야 합니다"
+            }
         }
+        val mfa = settings.mfa
+        check(mfa.required || "prod" !in profiles) { "prod 프로필은 AUTH_MFA_REQUIRED=true 가 필요합니다" }
+        check(mfa.encryptionKey.isEmpty() || isEncryptionKey(mfa.encryptionKey)) {
+            "AUTH_MFA_ENCRYPTION_KEY 는 32바이트를 base64 로 적은 값이어야 합니다"
+        }
+        check(!mfa.required || mfa.encryptionKey.isNotEmpty()) {
+            "AUTH_MFA_REQUIRED=true 면 AUTH_MFA_ENCRYPTION_KEY 가 필요합니다"
+        }
+        check(settings.trustedProxies.all { Cidr.parse(it) != null }) {
+            "AUTH_TRUSTED_PROXIES 는 10.0.0.0/8 같은 CIDR 의 쉼표 목록이어야 하고 /0 은 쓸 수 없습니다"
+        }
+        if (!mfa.required && !local) {
+            LoggerFactory.getLogger(javaClass).warn("2단계 인증이 필수가 아닙니다. 외부에 열기 전에 AUTH_MFA_REQUIRED=true 로 둡니다")
+        }
+    }
+
+    private fun isEncryptionKey(text: String) = try {
+        Base64.getDecoder().decode(text).size == 32
+    } catch (_: IllegalArgumentException) {
+        false
     }
 }

@@ -6,6 +6,8 @@ info:
     P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo})이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
+    - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인을 마치면 쿠키와 CSRF 토큰이 바뀐다.
+    - 로그인과 코드 확인을 여러 번 틀리면 429 TOO_MANY_ATTEMPTS 이고 Retry-After 초 뒤에 다시 시도한다(ADR-037).
     - 채널 멤버가 아니면 자원이 있든 없든 같은 404 본문을 받는다. 403 은 멤버지만 그 행동의 권한이 없을 때만 쓴다(ADR-020).
     - 긴 작업은 DB 에 저장한 뒤 202 로 접수한다.
     - 허용하지 않은 Host 이름으로 온 요청은 경로와 관계없이 400 VALIDATION_FAILED 이고 details 의 path 는 Host 다(ADR-030).
@@ -53,7 +55,7 @@ paths:
       operationId: login
       tags: [auth]
       summary: 로그인. 세션 쿠키를 만든다
-      description: 실패한 이유는 알려 주지 않는다. 없는 사용자, 틀린 비밀번호, 비활성 사용자 모두 같은 401 이다.
+      description: 실패한 이유는 알려 주지 않는다. 없는 사용자, 틀린 비밀번호, 비활성 사용자 모두 같은 401 이다. 로그인 ID 나 접속 주소의 시도가 많으면 계정이 있는지, 비밀번호가 맞는지와 관계없이 같은 429 다. mfa.pending 이 true 면 2단계 인증을 이어서 한다.
       x-phase: P1
       security: []
       requestBody:
@@ -73,6 +75,7 @@ paths:
               schema: { $ref: '#/components/schemas/SessionInfo' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/auth/logout:
@@ -98,11 +101,220 @@ paths:
       x-phase: P1
       responses:
         '200':
-          description: 유효한 세션. CSRF 토큰은 세션이 같으면 바뀌지 않는다
+          description: 유효한 세션. CSRF 토큰은 2단계 인증으로 쿠키가 바뀔 때만 바뀐다
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SessionInfo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/mfa/verify:
+    post:
+      operationId: verifyMfa
+      tags: [auth]
+      summary: 2단계 인증 확인. TOTP 6자리나 복구 코드
+      description: 대기 세션이면 쿠키와 CSRF 토큰을 바꾸고 이전 쿠키는 쓸 수 없게 한다. 이미 확인한 세션이면 확인 시각만 새로 적는다. 같은 코드는 한 번만 받는다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: 확인됨
+          headers:
+            Set-Cookie:
+              description: 대기 세션이었을 때만 보내는 새 cf_session. 만료 시각은 로그인한 때부터 12시간 그대로다
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: TOTP 를 켜지 않음. MFA_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 코드가 틀렸거나 이미 쓴 코드. UNPROCESSABLE_REQUEST 이고 path 는 /code
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/mfa/totp:
+    post:
+      operationId: startTotpEnrollment
+      tags: [auth]
+      summary: TOTP 등록 시작
+      description: 비밀번호를 다시 확인하고 새 비밀값을 만든다. 비밀값은 이 응답에만 있다. 10분 안에 확인하지 않으면 다시 시작한다. 다시 시작하면 앞의 비밀값은 쓸 수 없다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordConfirmation' }
+      responses:
+        '200':
+          description: 비밀값. 확인하기 전에는 켜지지 않는다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpEnrollment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 이미 켜져 있거나 서버에 암호화 키가 없음. MFA_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 비밀번호가 틀림. UNPROCESSABLE_REQUEST 이고 path 는 /password
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/mfa/totp/confirm:
+    post:
+      operationId: confirmTotpEnrollment
+      tags: [auth]
+      summary: TOTP 등록 확인. TOTP 를 켜고 복구 코드를 발급한다
+      description: 사용자의 다른 세션은 모두 끝난다. 복구 코드는 이 응답에만 있다. 받지 못했으면 다시 발급한다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpCodeRequest' }
+      responses:
+        '200':
+          description: 켜짐
+          headers:
+            Set-Cookie:
+              description: 대기 세션이었을 때만 보내는 새 cf_session. 만료 시각은 로그인한 때부터 12시간 그대로다
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpConfirmation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 시작한 등록이 없거나 10분이 지났거나 이미 켜져 있음. MFA_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 코드가 틀렸거나 이미 쓴 코드. UNPROCESSABLE_REQUEST 이고 path 는 /code
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/mfa/totp/disable:
+    post:
+      operationId: disableTotp
+      tags: [auth]
+      summary: TOTP 해제. 복구 코드도 지운다
+      description: 사용자의 다른 세션은 모두 끝난다. 2단계 인증이 필수면 이 세션은 다시 등록할 때까지 대기 상태다. 대기 세션은 부를 수 없다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: 해제됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: TOTP 를 켜지 않음. MFA_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 코드가 틀렸거나 이미 쓴 코드. UNPROCESSABLE_REQUEST 이고 path 는 /code
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/mfa/recovery-codes:
+    post:
+      operationId: replaceRecoveryCodes
+      tags: [auth]
+      summary: 복구 코드 재발급. 이전 코드는 모두 쓸 수 없다
+      description: 복구 코드는 이 응답에만 있다. 대기 세션은 부를 수 없다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MfaCodeRequest' }
+      responses:
+        '200':
+          description: 새 복구 코드
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryCodes' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: TOTP 를 켜지 않음. MFA_STATE_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 코드가 틀렸거나 이미 쓴 코드. UNPROCESSABLE_REQUEST 이고 path 는 /code
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/sessions:
+    get:
+      operationId: listSessions
+      tags: [auth]
+      summary: 로그인된 기기 목록
+      x-phase: P1
+      responses:
+        '200':
+          description: 호출자의 유효한 세션. 최근에 로그인한 50개까지
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/auth/sessions/{sessionId}:
+    delete:
+      operationId: revokeSession
+      tags: [auth]
+      summary: 기기 하나를 로그아웃. 지금 세션이면 쿠키도 지운다
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+      responses:
+        '204': { description: 폐기됨 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF 토큰이 없거나 틀림. CSRF_TOKEN_INVALID
+        '404':
+          $ref: '#/components/responses/NotFound'
+          description: 없거나 이미 끝났거나 다른 사용자의 세션. RESOURCE_NOT_FOUND
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/channels:
@@ -690,7 +902,7 @@ components:
       type: apiKey
       in: header
       name: X-CSRF-Token
-      description: 로그인과 세션 조회가 돌려주는 csrfToken. 다른 세션의 값은 403 이다
+      description: 로그인, 세션 조회, 2단계 인증 확인이 돌려주는 csrfToken. 다른 세션의 값은 403 이다
 
   headers:
     Location:
@@ -768,6 +980,11 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      schema: { $ref: '#/components/schemas/Uuid' }
     JobId:
       name: jobId
       in: path
@@ -806,7 +1023,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: 세션이 없거나 만료, 폐기됨. 로그인 실패 포함. AUTHENTICATION_REQUIRED
+      description: 세션이 없거나 만료, 폐기됨. 로그인 실패 포함. AUTHENTICATION_REQUIRED. 세션은 유효하지만 2단계 인증을 마치지 않았으면 MFA_REQUIRED
       headers:
         WWW-Authenticate:
           description: 항상 Session
@@ -815,7 +1032,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
-      description: 채널 멤버지만 이 행동의 권한이 없음. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+      description: 채널 멤버지만 이 행동의 권한이 없음. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID. 되돌리기 어려운 작업인데 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -825,7 +1042,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
-      description: 버전, 승인 해시, 요청 키, 작업이나 파일 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT, ASSET_STATE_CONFLICT
+      description: 버전, 승인 해시, 요청 키, 작업이나 파일 상태, 2단계 인증 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT, ASSET_STATE_CONFLICT, MFA_STATE_CONFLICT
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -840,6 +1057,12 @@ components:
         Content-Range:
           description: bytes */전체 크기
           schema: { type: string }
+    TooManyAttempts:
+      description: 로그인이나 코드 확인을 여러 번 시도해 잠시 막힘. 맞는 값을 보내도 같은 응답이고, 막힌 동안의 요청은 대기를 늘리지 않는다. TOO_MANY_ATTEMPTS
+      headers:
+        Retry-After:
+          description: 다시 시도할 때까지 남은 초
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -868,7 +1091,9 @@ components:
           type: string
           enum:
             - AUTHENTICATION_REQUIRED
+            - MFA_REQUIRED
             - CSRF_TOKEN_INVALID
+            - RECENT_MFA_REQUIRED
             - CHANNEL_ACCESS_DENIED
             - RESOURCE_NOT_FOUND
             - VALIDATION_FAILED
@@ -879,11 +1104,15 @@ components:
             - JOB_STATE_CONFLICT
             - ASSET_STATE_CONFLICT
             - RANGE_NOT_SATISFIABLE
+            - MFA_STATE_CONFLICT
+            - TOO_MANY_ATTEMPTS
             - INTERNAL_ERROR
             - STORAGE_UNAVAILABLE
           x-http-status:
             AUTHENTICATION_REQUIRED: 401
+            MFA_REQUIRED: 401
             CSRF_TOKEN_INVALID: 403
+            RECENT_MFA_REQUIRED: 403
             CHANNEL_ACCESS_DENIED: 403
             RESOURCE_NOT_FOUND: 404
             VALIDATION_FAILED: 400
@@ -894,6 +1123,8 @@ components:
             JOB_STATE_CONFLICT: 409
             ASSET_STATE_CONFLICT: 409
             RANGE_NOT_SATISFIABLE: 416
+            MFA_STATE_CONFLICT: 409
+            TOO_MANY_ATTEMPTS: 429
             INTERNAL_ERROR: 500
             STORAGE_UNAVAILABLE: 503
         message: { type: string, minLength: 1 }
@@ -937,7 +1168,7 @@ components:
         password: { description: UTF-8 로 72바이트까지, type: string, minLength: 1, maxLength: 72 }
     SessionInfo:
       type: object
-      required: [user, csrfToken, expiresAt]
+      required: [user, csrfToken, expiresAt, mfa]
       properties:
         user:
           type: object
@@ -948,6 +1179,75 @@ components:
             admin: { type: boolean }
         csrfToken: { $ref: '#/components/schemas/Sha256' }
         expiresAt: { $ref: '#/components/schemas/UtcInstant' }
+        mfa:
+          type: object
+          required: [enrolled, pending, verifiedAt]
+          properties:
+            enrolled: { description: TOTP 를 켰는지, type: boolean }
+            pending: { description: true 면 2단계 인증을 마쳐야 한다. enrolled 가 false 면 먼저 등록한다, type: boolean }
+            verifiedAt:
+              description: 이 세션에서 마지막으로 확인한 시각
+              oneOf:
+                - $ref: '#/components/schemas/UtcInstant'
+                - type: 'null'
+    PasswordConfirmation:
+      type: object
+      additionalProperties: false
+      required: [password]
+      properties:
+        password: { description: UTF-8 로 72바이트까지, type: string, minLength: 1, maxLength: 72 }
+    TotpCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { description: 인증 앱의 6자리, type: string, minLength: 6, maxLength: 6, pattern: '^[0-9]{6}$' }
+    MfaCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { description: 인증 앱의 6자리나 복구 코드. 복구 코드는 대소문자와 - 를 구분하지 않는다, type: string, minLength: 6, maxLength: 19, pattern: '^([0-9]{6}|[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){3})$' }
+    TotpEnrollment:
+      type: object
+      required: [secret, otpauthUri]
+      properties:
+        secret: { description: Base32 로 적은 비밀값, type: string, pattern: '^[A-Z2-7]{32}$' }
+        otpauthUri: { description: 인증 앱이 QR 로 읽는 주소. 비밀값이 들어 있다, type: string, pattern: '^otpauth://totp/' }
+    RecoveryCodeList:
+      type: array
+      minItems: 10
+      maxItems: 10
+      items: { type: string, pattern: '^[a-z2-7]{4}(-[a-z2-7]{4}){3}$' }
+    TotpConfirmation:
+      type: object
+      required: [session, recoveryCodes]
+      properties:
+        session: { $ref: '#/components/schemas/SessionInfo' }
+        recoveryCodes: { $ref: '#/components/schemas/RecoveryCodeList' }
+    RecoveryCodes:
+      type: object
+      required: [recoveryCodes]
+      properties:
+        recoveryCodes: { $ref: '#/components/schemas/RecoveryCodeList' }
+    DeviceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Device' }
+    Device:
+      type: object
+      required: [sessionId, createdAt, expiresAt, current, mfaVerified, userAgent, clientAddress]
+      properties:
+        sessionId: { $ref: '#/components/schemas/Uuid' }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        expiresAt: { $ref: '#/components/schemas/UtcInstant' }
+        current: { description: 이 요청을 보낸 세션인지, type: boolean }
+        mfaVerified: { type: boolean }
+        userAgent: { description: 로그인할 때 보낸 User-Agent. 200자까지, type: [string, 'null'] }
+        clientAddress: { description: 로그인한 IPv4 주소나 IPv6 의 /64 대역, type: [string, 'null'] }
 
     ChannelCreate:
       type: object

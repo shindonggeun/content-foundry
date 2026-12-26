@@ -2,9 +2,10 @@ package foundry.application.audit
 
 import java.util.UUID
 
+/** 로그인과 2단계 인증처럼 채널에 속하지 않는 변경은 [channelId] 가 null 이다. */
 class AuditEvent(
     val actorId: UUID,
-    val channelId: UUID,
+    val channelId: UUID?,
     val action: String,
     val entityType: String,
     val entityId: UUID,
