@@ -1,0 +1,161 @@
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useState } from 'react';
+import { assetContentPath, checkAssetContent, getAsset, type Asset } from '@/api/client';
+import { KIND_NAMES } from '@/files/formats';
+import { useSession } from '@/session/auth-gate';
+import { ErrorNotice } from './error-notice';
+import { fileSize, localTime, Rights, StorageHint } from './file-parts';
+import { button, heading } from './styles';
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+const STATUSES: Record<Asset['status'], string> = {
+  PENDING: '확정 전',
+  READY: '확정됨',
+  EXPIRED: '기한이 지나 가져오지 못함',
+};
+
+const SOURCES: Record<Asset['sourceMode'], string> = {
+  MOCK: '시험용 공급사',
+  MANUAL_IMPORT: '직접 가져옴',
+  LOCAL: '로컬에서 만듦',
+  OFFICIAL_API: '공급사 API',
+};
+
+export function AssetView() {
+  const assetId = useSearchParams()?.get('id') ?? '';
+  return (
+    <>
+      <h1 className={heading}>파일</h1>
+      {/* key 가 없으면 다른 파일로 옮겨도 앞 파일의 재생 실패가 남는다 */}
+      {UUID.test(assetId) ? <Details key={assetId} assetId={assetId} /> : <p>파일을 찾을 수 없습니다. 주소를 확인하세요</p>}
+      <Link href="/files" className={button}>
+        파일 가져오기
+      </Link>
+    </>
+  );
+}
+
+function Details({ assetId }: { assetId: string }) {
+  const { user } = useSession();
+  const { data: asset, error, refetch } = useQuery({
+    queryKey: ['asset', user.userId, assetId],
+    queryFn: ({ signal }) => getAsset(assetId, signal),
+    // 탭을 옮겼다 돌아온 사이의 오류로 보던 영상이 사라지지 않게 한다
+    refetchOnWindowFocus: false,
+  });
+
+  if (error) {
+    return (
+      <ErrorNotice error={error}>
+        {error.status !== 404 && (
+          <button type="button" className={button} onClick={() => void refetch()}>
+            다시 시도
+          </button>
+        )}
+      </ErrorNotice>
+    );
+  }
+  if (!asset) return <p role="status">파일을 불러오는 중입니다</p>;
+
+  const { status, readyAt, durationMs } = asset;
+  const facts: [string, string][] = [
+    ['상태', STATUSES[status]],
+    ['종류', KIND_NAMES[asset.kind]],
+    ['형식', asset.mediaType],
+    ['크기', fileSize(asset.sizeBytes)],
+    ...(durationMs === null ? [] : [['길이', `${durationMs / 1000}초 (가져올 때 적은 값)`] as [string, string]]),
+    ['출처', SOURCES[asset.sourceMode]],
+    ['출처 메모', asset.sourceNote ?? '없음'],
+    ['접수', localTime(asset.createdAt)],
+    ...(readyAt === null ? [] : [['확정', localTime(readyAt)] as [string, string]]),
+    ...(status === 'PENDING' ? [['확정 기한', localTime(asset.expiresAt)] as [string, string]] : []),
+  ];
+  return (
+    <>
+      <p>
+        <Rights status={asset.rightsStatus} />
+      </p>
+      {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}
+      <dl className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+        {facts.map(([name, value]) => (
+          <div key={name} className="flex gap-3">
+            <dt className="w-20 shrink-0 text-muted">{name}</dt>
+            <dd className="min-w-0 break-words">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
+}
+
+function Preview({ asset }: { asset: Asset }) {
+  const { user } = useSession();
+  const [broken, setBroken] = useState(false);
+  const { error, isPending, isFetching, refetch } = useQuery({
+    queryKey: ['asset-content', user.userId, asset.assetId],
+    queryFn: ({ signal }) => checkAssetContent(asset.assetId, signal),
+    refetchOnWindowFocus: false,
+  });
+  const path = assetContentPath(asset.assetId);
+
+  if (isPending || (broken && isFetching)) return <p role="status">파일을 볼 수 있는지 확인하는 중입니다</p>;
+
+  const reopen = () => {
+    setBroken(false);
+    void refetch();
+  };
+  if (error) {
+    return (
+      <ErrorNotice error={error}>
+        <StorageHint error={error} />
+        <button type="button" className={button} onClick={reopen}>
+          다시 시도
+        </button>
+      </ErrorNotice>
+    );
+  }
+
+  const onError = () => {
+    setBroken(true);
+    void refetch();
+  };
+  return (
+    <>
+      {broken ? (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p>파일은 받을 수 있지만 이 브라우저가 재생하지 못하는 형식입니다. 내려받아 확인하세요.</p>
+          <button type="button" className={button} onClick={reopen}>
+            다시 열기
+          </button>
+        </div>
+      ) : (
+        <Media kind={asset.kind} path={path} onError={onError} />
+      )}
+      {/* download 가 있으면 503 이 와도 화면이 오류 본문으로 바뀌지 않는다 */}
+      <a href={`${path}?download`} download className={button}>
+        내려받기
+      </a>
+    </>
+  );
+}
+
+function Media({ kind, path, onError }: { kind: Asset['kind']; path: string; onError: () => void }) {
+  const shape = 'max-h-[70dvh] w-full rounded-lg';
+  switch (kind) {
+    case 'IMAGE':
+      // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={path} alt="미리보기" className={`${shape} object-contain`} onError={onError} />;
+    case 'VIDEO':
+      return <video src={path} aria-label="미리보기" className={shape} onError={onError} controls playsInline preload="metadata" />;
+    case 'AUDIO':
+      return <audio src={path} aria-label="미리듣기" className="w-full" onError={onError} controls preload="metadata" />;
+    case 'CAPTION':
+      return <p>자막은 내려받아 확인합니다</p>;
+  }
+}

@@ -8,6 +8,8 @@ import { reloadSession, replaceSession } from '@/session/session';
 import { ErrorNotice } from './error-notice';
 import { button } from './styles';
 
+const navLink = 'inline-flex min-h-11 min-w-11 items-center justify-center px-2 underline';
+
 export function Header() {
   const client = useQueryClient();
   const { user, csrfToken } = useSession();
@@ -27,6 +29,14 @@ export function Header() {
           </Link>
           <p className="text-sm break-all text-muted">{user.loginId}</p>
         </div>
+        <nav className="flex gap-1">
+          <Link href="/channels" className={navLink}>
+            채널
+          </Link>
+          <Link href="/files" className={navLink}>
+            파일
+          </Link>
+        </nav>
         <button type="button" className={button} disabled={signOut.isPending} onClick={() => signOut.mutate()}>
           로그아웃
         </button>

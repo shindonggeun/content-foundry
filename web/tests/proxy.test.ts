@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseAllowedHosts, parseApiOrigin, proxy } from '@/proxy';
+import { proxy } from '@/proxy';
+import { parseAllowedHosts, parseApiOrigin } from '@/server/upstream';
 
 const send = (path: string, headers: Record<string, string> = { host: '127.0.0.1:3000' }) =>
   proxy(new NextRequest(`http://127.0.0.1:3000${path}`, { headers }));

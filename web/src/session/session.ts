@@ -59,6 +59,14 @@ export function dropUserData(client: QueryClient) {
 
 export const reloadSession = (client: QueryClient) => client.invalidateQueries({ queryKey: sessionQuery.queryKey });
 
+/**
+ * 401 은 다시 로그인하기 전에 보낸 요청의 늦은 응답일 수 있어 지금 세션을 확인한다. CSRF 는 다른 탭에서 다시
+ * 로그인해 토큰이 바뀐 경우다. 자동으로 다시 보내지 않고 새 토큰만 받아 사람이 다시 누르게 한다
+ */
+export function recheckSession(client: QueryClient, error: ApiError) {
+  if (error.status === 401 || error.code === 'CSRF_TOKEN_INVALID') return reloadSession(client);
+}
+
 export function createQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
     queryCache: new QueryCache({
@@ -66,13 +74,7 @@ export function createQueryClient(): QueryClient {
         if (error.status === 401) replaceSession(client, endedState(client));
       },
     }),
-    mutationCache: new MutationCache({
-      onError: (error) => {
-        // 401 은 다시 로그인하기 전에 보낸 요청의 늦은 응답일 수 있어 지금 세션을 확인한다. CSRF 는 다른 탭에서 다시
-        // 로그인해 토큰이 바뀐 경우다. 자동으로 다시 보내지 않고 새 토큰만 받아 사람이 다시 누르게 한다
-        if (error.status === 401 || error.code === 'CSRF_TOKEN_INVALID') return reloadSession(client);
-      },
-    }),
+    mutationCache: new MutationCache({ onError: (error) => recheckSession(client, error) }),
     defaultOptions: {
       // 'always' 가 아니면 오프라인에서 멈췄다가 연결된 뒤 사람이 모르게 보낸다
       queries: { networkMode: 'always', retry: (count, { status }) => count < 1 && !(status && status >= 400 && status < 500) },
