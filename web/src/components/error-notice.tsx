@@ -13,7 +13,10 @@ const TITLES: Record<ErrorCode, string> = {
   APPROVAL_STALE: '검수를 다시 해야 합니다',
   IDEMPOTENCY_CONFLICT: '앞서 보낸 요청이 이미 처리됐습니다',
   JOB_STATE_CONFLICT: '작업 상태가 맞지 않습니다',
+  ASSET_STATE_CONFLICT: '파일 상태가 맞지 않습니다',
+  RANGE_NOT_SATISFIABLE: '파일에 없는 구간입니다',
   INTERNAL_ERROR: '서버가 처리하지 못했습니다',
+  STORAGE_UNAVAILABLE: '파일 저장소를 쓸 수 없습니다',
 };
 
 export function ErrorNotice({ error, children }: { error: ApiError; children?: ReactNode }) {

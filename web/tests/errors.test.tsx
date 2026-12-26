@@ -44,7 +44,10 @@ describe('ErrorNotice', () => {
     [403, 'CHANNEL_ACCESS_DENIED', '권한이 없습니다'],
     [404, 'RESOURCE_NOT_FOUND', '찾을 수 없습니다'],
     [409, 'IDEMPOTENCY_CONFLICT', '앞서 보낸 요청이 이미 처리됐습니다'],
+    [409, 'ASSET_STATE_CONFLICT', '파일 상태가 맞지 않습니다'],
+    [416, 'RANGE_NOT_SATISFIABLE', '파일에 없는 구간입니다'],
     [422, 'UNPROCESSABLE_REQUEST', '쓸 수 없는 값이 있습니다'],
+    [503, 'STORAGE_UNAVAILABLE', '파일 저장소를 쓸 수 없습니다'],
   ])('%i %s', (status, code, title) => {
     const details = [{ path: '/slug', reason: '이유' }];
     render(<ErrorNotice error={new ApiError(status, { code, message: '서버 설명', traceId: TRACE_ID, details })} />);
