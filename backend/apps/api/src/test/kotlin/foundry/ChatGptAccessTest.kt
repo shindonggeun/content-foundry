@@ -1,0 +1,333 @@
+package foundry
+
+import com.sun.net.httpserver.HttpExchange
+import foundry.adapter.chatgpt.CredentialFile
+import foundry.adapter.chatgpt.OAuthClient
+import foundry.application.connection.AccessRefusal
+import foundry.application.connection.AccessRefusedException
+import foundry.application.connection.ChatGptAccess
+import foundry.application.connection.ConnectionException
+import foundry.application.connection.ConnectionStatus
+import foundry.application.connection.Credentials
+import foundry.application.connection.RemoteRevocation
+import foundry.application.connection.TokenFile
+import foundry.application.connection.UsePurpose
+import foundry.support.ChatGptFixture
+import foundry.support.FakeAuthServer
+import foundry.support.reply
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
+
+/** access token 을 내주는 조건과 갱신. 프로세스 사이의 잠금은 [ChatGptRefreshProcessTest] 가 본다. */
+class ChatGptAccessTest : ChatGptFixture() {
+    @Test
+    fun `token that lasts is returned without a request`() {
+        connect(expiresIn = Duration.ofMinutes(5))
+        assertEquals("access-canary-1", access())
+        assertEquals(0, server.requests.get())
+    }
+
+    @Test
+    fun `expiring token is refreshed and both tokens are replaced`() {
+        connect(expiresIn = Duration.ofMinutes(4))
+        assertEquals("access-canary-2", access())
+
+        assertEquals(
+            mapOf(
+                "grant_type" to "refresh_token", "client_id" to FakeAuthServer.CLIENT_ID,
+                "refresh_token" to "refresh-canary-1", "resource" to server.endpoints.api,
+            ),
+            server.tokenRequests.single(),
+        )
+        assertEquals(listOf("content-foundry"), server.userAgents)
+        val saved = tokens!!
+        assertEquals("refresh-canary-2", saved.issued.refresh)
+        assertEquals(clock.now.plusSeconds(3600), saved.issued.expiresAt)
+        assertNull(saved.refreshStartedAt)
+        assertNotNull(store.find()!!.lastRefreshedAt)
+        assertEquals("access-canary-2", access())
+        assertEquals(1, server.tokenRequests.size)
+    }
+
+    @Test
+    fun `restarted process continues with the last stored refresh token`() {
+        connect(expiresIn = Duration.ZERO)
+        access()
+        clock.advance(Duration.ofHours(1))
+
+        val restarted = access(file = CredentialFile { dir })
+        assertEquals("access-canary-3", restarted)
+        assertEquals(listOf("refresh-canary-1", "refresh-canary-2"), server.tokenRequests.map { it["refresh_token"] })
+    }
+
+    @Test
+    fun `refresh response may leave out the scope and the refresh token`() {
+        connect(expiresIn = Duration.ZERO)
+        server.scope = null
+        server.onRefresh = { with(server) { it.replyTokens { body -> body -= "refresh_token" } } }
+        assertEquals("access-canary-2", access())
+        assertEquals("refresh-canary-1", tokens!!.issued.refresh)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = ["invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"],
+    )
+    fun `rejected refresh token needs a new login`(code: String) {
+        connect(expiresIn = Duration.ofMinutes(1))
+        server.onRefresh = { it.reply(400, """{"error":"$code","error_description":"canary"}""") }
+        assertNeedsRelogin()
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["lost", "timeout", "truncated", "text", "array", "no access", "no lifetime", "long lifetime", "mac", "too large", "no plan"])
+    fun `unknown refresh result needs a new login`(case: String) {
+        connect(expiresIn = Duration.ofMinutes(1))
+        val stop = CountDownLatch(1)
+        fun tokensWith(change: (MutableMap<String, Any?>) -> Unit): (HttpExchange) -> Unit =
+            { with(server) { it.replyTokens(change = change) } }
+        server.onRefresh = when (case) {
+            "lost" -> { exchange -> exchange.close() }
+            "timeout" -> { _ -> stop.await() }
+            "truncated" -> { exchange ->
+                exchange.sendResponseHeaders(200, 1000)
+                exchange.responseBody.write("""{"access_token":"canary"""".toByteArray())
+                exchange.responseBody.flush()
+            }
+            "text" -> { exchange -> exchange.reply(200, "canary") }
+            "array" -> { exchange -> exchange.reply(200, """["canary"]""") }
+            "no access" -> tokensWith { it -= "access_token" }
+            "no lifetime" -> tokensWith { it -= "expires_in" }
+            "long lifetime" -> tokensWith { it["expires_in"] = Long.MAX_VALUE }
+            "mac" -> tokensWith { it["token_type"] = "mac" }
+            "too large" -> tokensWith { it["extra"] = "a".repeat(1024 * 1024) }
+            else -> tokensWith { it["scope"] = "openid profile" }
+        }
+        val quick = OAuthClient(server.endpoints, clock, requestTimeout = Duration.ofMillis(if (case == "timeout") 300 else 30_000))
+        try {
+            assertNeedsRelogin(ChatGptAccess(store, file, quick, clock))
+        } finally {
+            stop.countDown()
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = ["503 | {\"error\":\"server_error\"}", "429 | canary", "408 | ''", "400 | {\"error\":\"canary_other\"}", "401 | ''", "302 | ''"],
+    )
+    fun `temporary failure keeps the tokens and waits a minute`(status: Int, body: String) {
+        connect(expiresIn = Duration.ofMinutes(4))
+        server.onRefresh = {
+            it.responseHeaders.add("Location", "${server.base}/token")
+            it.reply(status, body)
+        }
+        repeat(2) { assertEquals("access-canary-1", access(), "아직 유효한 토큰은 쓴다") }
+        clock.advance(Duration.ofSeconds(59))
+        assertEquals("access-canary-1", access())
+        assertEquals(1, server.requests.get())
+        assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status)
+
+        clock.advance(Duration.ofSeconds(1))
+        server.onRefresh = { with(server) { it.replyTokens() } }
+        assertEquals("access-canary-2", access())
+        assertEquals("refresh-canary-1", server.tokenRequests.last()["refresh_token"])
+        assertNull(tokens!!.retryAt)
+    }
+
+    @Test
+    fun `temporary failure after expiry gives nothing`() {
+        connect(expiresIn = Duration.ZERO)
+        server.onRefresh = { it.reply(503, "") }
+        repeat(2) { assertRefused(AccessRefusal.TRY_LATER) { access() } }
+        assertEquals(1, server.tokenRequests.size)
+        assertEquals("refresh-canary-1", tokens!!.issued.refresh)
+    }
+
+    @Test
+    fun `request that never left keeps the tokens`() {
+        connect(expiresIn = Duration.ZERO)
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val closedPort = ServerSocket(0, 1, loopback).use { it.localPort }
+        assertRefused(AccessRefusal.TRY_LATER) { access(auth = OAuthClient(FakeAuthServer.endpoints("http://127.0.0.1:$closedPort"), clock)) }
+
+        clock.advance(Duration.ofMinutes(1))
+        // TLS 협상 중에 끊는다
+        ServerSocket(0, 1, loopback).use { socket ->
+            Thread.startVirtualThread { runCatching { socket.accept().close() } }
+            assertRefused(AccessRefusal.TRY_LATER) {
+                access(auth = OAuthClient(FakeAuthServer.endpoints("https://127.0.0.1:${socket.localPort}"), clock))
+            }
+        }
+        clock.advance(Duration.ofMinutes(1))
+        assertEquals("access-canary-2", access())
+    }
+
+    @Test
+    fun `unsaved refresh token is never handed out`() {
+        connect(expiresIn = Duration.ofMinutes(1))
+        val full = object : TokenFile by file {
+            override fun write(credentials: Credentials) {
+                // 갱신 표시는 적고 새 토큰은 적지 못한다
+                if (credentials.tokens?.refreshStartedAt == null) throw ConnectionException("디스크가 가득 찼습니다")
+                file.write(credentials)
+            }
+        }
+        val failure = assertThrows(ConnectionException::class.java) { access(file = full) }
+        assertNoSecret(failure)
+        assertNotNull(tokens!!.refreshStartedAt)
+        assertEquals(1, server.tokenRequests.size)
+        assertNeedsRelogin()
+    }
+
+    @Test
+    fun `interrupted refresh is not sent again`() {
+        connect(expiresIn = Duration.ofMinutes(1))
+        val received = CountDownLatch(1)
+        val stop = CountDownLatch(1)
+        server.onRefresh = { received.countDown(); stop.await() }
+        Executors.newSingleThreadExecutor().use { pool ->
+            val call = pool.submit(Callable { access() })
+            assertTrue(received.await(30, SECONDS))
+            pool.shutdownNow()
+            assertThrows(ExecutionException::class.java) { call.get(30, SECONDS) }
+        }
+        stop.countDown()
+        assertNeedsRelogin()
+    }
+
+    @Test
+    fun `tokens that cannot be deleted are still not used`() {
+        connect(expiresIn = Duration.ofMinutes(1))
+        server.onRefresh = { it.reply(400, """{"error":"invalid_grant"}""") }
+        val stuck = object : TokenFile by file {
+            override fun clearTokens() = throw ConnectionException("지울 수 없습니다")
+        }
+        repeat(2) { assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access(file = stuck) } }
+        assertEquals(ConnectionStatus.RELOGIN_REQUIRED, store.find()!!.status)
+        assertEquals(1, server.tokenRequests.size)
+    }
+
+    @Test
+    fun `database failure after the refresh changes nothing for the caller`(output: CapturedOutput) {
+        connect(expiresIn = Duration.ZERO)
+        store.failing = "markRefreshed"
+        assertEquals("access-canary-2", access())
+        assertTrue("DB 에 적지 못했습니다(DataAccessResourceFailureException)" in output.all)
+
+        clock.advance(Duration.ofHours(1))
+        store.failing = "requireRelogin"
+        server.onRefresh = { it.reply(400, """{"error":"invalid_grant"}""") }
+        assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access() }
+        // 토큰은 이미 지웠다. 다음 호출이 DB 를 맞춘다
+        store.failing = null
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        assertEquals(ConnectionStatus.RELOGIN_REQUIRED, store.find()!!.status)
+        assertEquals(2, server.tokenRequests.size)
+    }
+
+    @Test
+    fun `tokens of another connection are not used`() {
+        connect()
+        store.connect(UUID.randomUUID(), owner.userId)
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status, "로그인이 끝나는 중일 수 있어 바꾸지 않는다")
+        assertNotNull(tokens)
+        assertEquals(0, server.requests.get())
+    }
+
+    @Test
+    fun `refused callers cause no request`() {
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        val connectionId = connect(expiresIn = Duration.ZERO)
+        assertRefused(AccessRefusal.NOT_OWNER) { access(requestedBy = UUID.randomUUID()) }
+        assertRefused(AccessRefusal.CONSENT_REQUIRED) { access(purpose = UsePurpose.SCHEDULED_JOB) }
+        store.ownerActive = false
+        UsePurpose.entries.forEach { assertRefused(AccessRefusal.OWNER_INACTIVE) { access(purpose = it) } }
+        store.ownerActive = true
+        store.disconnect(connectionId, RemoteRevocation.UNCONFIRMED)
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        assertEquals(0, server.requests.get())
+    }
+
+    @Test
+    fun `scheduled use follows the consent`() {
+        val connectionId = connect()
+        store.consentToScheduledUse(connectionId)
+        assertEquals("access-canary-1", access(purpose = UsePurpose.SCHEDULED_JOB))
+        assertRefused(AccessRefusal.NOT_OWNER) { access(requestedBy = UUID.randomUUID(), purpose = UsePurpose.SCHEDULED_JOB) }
+        store.withdrawScheduledUse(connectionId)
+        assertRefused(AccessRefusal.CONSENT_REQUIRED) { access(purpose = UsePurpose.SCHEDULED_JOB) }
+        assertEquals("access-canary-1", access())
+    }
+
+    @Test
+    fun `call inside a transaction is a bug`() {
+        connect()
+        TransactionSynchronizationManager.setActualTransactionActive(true)
+        try {
+            assertThrows(IllegalStateException::class.java) { access() }
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false)
+        }
+    }
+
+    @Test
+    fun `threads of one process refresh once`() {
+        connect(expiresIn = Duration.ZERO)
+        val barrier = CyclicBarrier(4)
+        Executors.newFixedThreadPool(4).use { pool ->
+            val results = List(4) { pool.submit(Callable { barrier.await(); access(file = CredentialFile { dir }) }) }.map { it.get() }
+            assertEquals(setOf("access-canary-2"), results.toSet())
+        }
+        assertEquals(1, server.tokenRequests.size)
+    }
+
+    private fun access(
+        requestedBy: UUID = owner.userId,
+        purpose: UsePurpose = UsePurpose.USER_REQUEST,
+        file: TokenFile = this.file,
+        auth: OAuthClient = OAuthClient(server.endpoints, clock),
+    ): String = ChatGptAccess(store, file, auth, clock).accessToken(requestedBy, purpose)
+
+    /** 아직 유효한 access token 도 주지 않고, 다시 불러도 요청이 늘지 않는다. */
+    private fun assertNeedsRelogin(access: ChatGptAccess = ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock)) {
+        store.consentToScheduledUse(store.find()!!.connectionId)
+        repeat(2) { assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access.accessToken(owner.userId, UsePurpose.USER_REQUEST) } }
+        assertEquals(1, server.tokenRequests.size)
+        assertNull(tokens)
+        assertEquals(FakeAuthServer.CLIENT_ID, file.read()!!.clientId, "등록 정보는 남긴다")
+        val connection = store.find()!!
+        assertEquals(ConnectionStatus.RELOGIN_REQUIRED, connection.status)
+        assertNull(connection.scheduledUseConsentedAt)
+        // 시간이 지나도 다시 보내지 않는다
+        clock.advance(Duration.ofHours(1))
+        assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access.accessToken(owner.userId, UsePurpose.USER_REQUEST) }
+        assertEquals(1, server.tokenRequests.size)
+    }
+
+    private fun assertRefused(expected: AccessRefusal, call: () -> String) {
+        val failure = assertThrows(AccessRefusedException::class.java) { call() }
+        assertEquals(expected, failure.refusal)
+        assertNoSecret(failure)
+    }
+}

@@ -6,6 +6,8 @@ import foundry.adapter.provider.FakeProvider
 import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
 import foundry.application.auth.RecentMfa
+import foundry.application.connection.ChatGptAccess
+import foundry.application.connection.ChatGptLogin
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.randomMfaKey
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -26,6 +29,8 @@ import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProc
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.context.WebApplicationContext
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import java.util.UUID
 
@@ -80,6 +85,23 @@ class RoleStartupTest {
     }
 
     @Test
+    fun `cli runs commands without http, migration or a provider`(@TempDir home: Path) {
+        val tokenDir = home.resolve("chatgpt")
+        start("cli", "--CHATGPT_TOKEN_DIR=$tokenDir").use { context ->
+            assertBackground(context)
+            assertEquals(0, context.count<ProviderPort>())
+            assertEquals(1, context.count<ChatGptLogin>())
+        }
+        assertEquals(false, Files.exists(tokenDir), "명령을 실행하기 전에는 폴더를 만들지 않는다")
+    }
+
+    @Test
+    fun `only the cli can log in`() = start("api", "--spring.flyway.enabled=false").use { context ->
+        assertEquals(0, context.count<ChatGptLogin>())
+        assertEquals(1, context.count<ChatGptAccess>())
+    }
+
+    @Test
     fun `worker does not start with an unknown provider`() {
         assertThrows(Exception::class.java) { start("worker", "--PROVIDER_MODE=openai").close() }
     }
@@ -91,6 +113,8 @@ class RoleStartupTest {
         "dev; 중 하나가 필요합니다",
         "api,worker; 함께 켤 수 없습니다",
         "orchestrator,worker; 함께 켤 수 없습니다",
+        "api,cli; 함께 켤 수 없습니다",
+        "worker,cli; 함께 켤 수 없습니다",
         delimiter = ';',
     )
     fun `wrong roles stop before anything else starts`(profiles: String, reason: String) {

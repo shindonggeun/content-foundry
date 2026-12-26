@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo})이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}), ChatGPT 연결(/api/v1/provider-connections/chatgpt)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -28,6 +28,7 @@ tags:
   - name: jobs
   - name: assets
   - name: approvals
+  - name: provider-connections
   - name: operations
 
 paths:
@@ -891,6 +892,68 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/provider-connections/chatgpt:
+    get:
+      operationId: getChatGptConnection
+      tags: [provider-connections]
+      summary: ChatGPT 구독 연결 상태. 관리자만 볼 수 있다
+      description: DB 의 상태와 서버의 토큰 파일을 대조한 결과다. 인증 서버는 부르지 않는다. 연결은 서버에서 명령으로만 한다.
+      x-phase: P2
+      responses:
+        '200': { $ref: '#/components/responses/ProviderConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      operationId: disconnectChatGpt
+      tags: [provider-connections]
+      summary: ChatGPT 연결 해제. 관리자만 할 수 있다
+      description: 인증 서버에 해지를 요청하고 결과와 상관없이 저장한 토큰을 지운다. 해지를 확인하지 못해도 200 이고 remoteRevocation 이 UNCONFIRMED 다. 이미 해제된 연결이면 그 상태를 그대로 돌려준다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/ProviderConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/provider-connections/chatgpt/scheduled-use-consent:
+    put:
+      operationId: consentToChatGptScheduledUse
+      tags: [provider-connections]
+      summary: 예약 작업에 구독을 쓰는 데 동의. 연결한 본인만 할 수 있다
+      description: 요청 본문은 없고, 보내도 읽지 않는다. 이미 동의했으면 처음 동의한 시각을 그대로 둔다. 해제하거나 다시 로그인하면 꺼진다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/ProviderConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아니거나 연결한 본인이 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 연결된 상태가 아님. UNPROCESSABLE_REQUEST 이고 details 의 path 는 /connection 이다
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      operationId: withdrawChatGptScheduledUse
+      tags: [provider-connections]
+      summary: 예약 작업 동의 철회. 관리자면 할 수 있다
+      description: 이미 꺼져 있으면 그대로 200 이다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/ProviderConnection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '500': { $ref: '#/components/responses/InternalError' }
+
 components:
   securitySchemes:
     sessionCookie:
@@ -1017,6 +1080,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Approval' }
+    ProviderConnection:
+      description: 지금 연결 상태
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ProviderConnection' }
     BadRequest:
       description: 형식 오류. VALIDATION_FAILED
       content:
@@ -1534,3 +1602,33 @@ components:
         subjectHash: { $ref: '#/components/schemas/Sha256' }
         decision: { type: string, enum: [APPROVE, HOLD, REJECT] }
         decidedAt: { $ref: '#/components/schemas/UtcInstant' }
+
+    ProviderConnection:
+      description: 토큰, client_id, 연결한 계정의 정보는 어떤 응답에도 넣지 않는다
+      type: object
+      additionalProperties: false
+      required: [status, connectedAt, lastRefreshedAt, scheduledUseConsentedAt, remoteRevocation]
+      properties:
+        status:
+          description: RELOGIN_REQUIRED 는 토큰이 폐기됐거나 갱신 결과를 모르는 상태다. 다시 로그인하기 전에는 인증 서버에 요청하지 않는다
+          type: string
+          enum: [CONNECTED, RELOGIN_REQUIRED, DISCONNECTED]
+        connectedAt:
+          description: 마지막으로 로그인한 시각. 해제해도 남고, 연결한 적이 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        lastRefreshedAt:
+          description: 토큰을 마지막으로 갱신한 시각. 로그인 뒤 갱신한 적이 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        scheduledUseConsentedAt:
+          description: 예약 작업에 구독을 쓰기로 동의한 시각. null 이면 꺼짐
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        remoteRevocation:
+          description: 해제할 때 인증 서버의 폐기를 확인했는지. UNCONFIRMED 면 ChatGPT 설정에서 앱 연결을 직접 끊어야 한다. 해제한 상태가 아니면 null
+          type: [string, 'null']
+          enum: [CONFIRMED, UNCONFIRMED, null]

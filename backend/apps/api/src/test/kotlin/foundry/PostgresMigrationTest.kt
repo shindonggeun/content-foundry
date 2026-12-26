@@ -219,6 +219,31 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     @Test
+    fun `provider connection state agrees with consent and revocation`() {
+        // 행이 하나뿐이라 다른 테스트가 남긴 것부터 지운다
+        jdbc.sql("DELETE FROM provider_connections").update()
+        val connection = mapOf(
+            "provider" to "CHATGPT", "connection_id" to UUID.randomUUID(), "status" to "CONNECTED", "connected_by" to user(),
+        )
+        val consent = "scheduled_use_consented_at" to OffsetDateTime.now()
+        val revocation = "remote_revocation" to "CONFIRMED"
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("provider_connections", connection + changes) }
+        rejected("provider_connections_provider", "provider" to "OTHER")
+        rejected("provider_connections_status", "status" to "UNKNOWN")
+        rejected("provider_connections_remote_revocation", "status" to "DISCONNECTED", "remote_revocation" to "MAYBE")
+        rejected("provider_connections_disconnected", "status" to "DISCONNECTED")
+        rejected("provider_connections_disconnected", revocation)
+        rejected("provider_connections_disconnected", "status" to "RELOGIN_REQUIRED", revocation)
+        rejected("provider_connections_consent", "status" to "RELOGIN_REQUIRED", consent)
+        rejected("provider_connections_consent", "status" to "DISCONNECTED", revocation, consent)
+        rejected("provider_connections_connected_by_fkey", "connected_by" to UUID.randomUUID())
+        insert("provider_connections", connection + consent)
+        rejected("provider_connections_pkey", "connection_id" to UUID.randomUUID())
+        jdbc.sql("DELETE FROM provider_connections").update()
+    }
+
+    @Test
     fun `approvals and audit log are append only`() {
         val (user, channel) = user() to channel()
         insert(

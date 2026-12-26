@@ -1,0 +1,231 @@
+package foundry.adapter.chatgpt
+
+import foundry.application.connection.ConnectionException
+import foundry.application.connection.Credentials
+import foundry.application.connection.IssuedTokens
+import foundry.application.connection.StoredTokens
+import foundry.application.connection.TokenFile
+import org.slf4j.LoggerFactory
+import tools.jackson.databind.JsonNode
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystems
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryFlag
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserPrincipal
+import java.nio.file.attribute.UserPrincipalNotFoundException
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.TimeUnit.NANOSECONDS
+import java.util.concurrent.locks.ReentrantLock
+
+/**
+ * 저장소 밖의 파일 하나에 토큰을 둔다. 현재 사용자만 읽을 수 있고, 바꿀 때는 통째로 교체한다.
+ *
+ * [location] 은 처음 쓸 때 확인한다. 이 연결을 쓰지 않는 프로세스는 폴더가 없어도 뜬다.
+ */
+class CredentialFile(location: () -> Path) : TokenFile {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val dir by lazy { location().also(::requireOutsideRepository) }
+    private val file get() = dir.resolve("credentials.json")
+
+    override fun read(): Credentials? {
+        val bytes = try {
+            Files.readAllBytes(file)
+        } catch (_: NoSuchFileException) {
+            return null
+        } catch (e: IOException) {
+            throw ConnectionException("토큰 파일을 읽지 못했습니다(${e.javaClass.simpleName}).")
+        }
+        return decode(bytes).also { if (it == null) log.warn("토큰 파일이 손상됐습니다. 다시 로그인해야 합니다") }
+    }
+
+    /**
+     * 잠금 파일은 JVM 잠금을 잡은 동안에만 연다. POSIX 파일 잠금은 프로세스 단위라, 같은 프로세스가 그 파일을
+     * 열었다 닫기만 해도 풀린다.
+     */
+    override fun <T> locked(wait: Duration, action: () -> T): T {
+        val deadline = System.nanoTime() + wait.toNanos()
+        if (!JVM_LOCK.tryLock(wait.toNanos(), NANOSECONDS)) throw busy()
+        try {
+            return openLockFile().use { channel ->
+                while (guarded { channel.tryLock() } == null) {
+                    if (System.nanoTime() >= deadline) throw busy()
+                    Thread.sleep(LOCK_POLL_MILLIS)
+                }
+                removeTemporaryFiles()
+                action()
+            }
+        } finally {
+            JVM_LOCK.unlock()
+        }
+    }
+
+    override fun write(credentials: Credentials) = guarded {
+        // 임시 파일도 만들 때부터 권한이 좁다. Windows 는 폴더의 ACL 을 물려받는다
+        val temporary = dir.resolve("credentials-${UUID.randomUUID()}.tmp")
+        try {
+            FileChannel.open(temporary, setOf(CREATE_NEW, WRITE), *OWNER_FILE).use { channel ->
+                if (!POSIX) requireOwnerOnlyAcl(temporary)
+                val buffer = ByteBuffer.wrap(encode(credentials))
+                while (buffer.hasRemaining()) channel.write(buffer)
+                channel.force(true)
+            }
+            Files.move(temporary, file, ATOMIC_MOVE, REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+        Unit
+    }
+
+    override fun clearTokens() {
+        val saved = read()
+        if (saved == null) {
+            guarded { Files.deleteIfExists(file) }
+        } else if (saved.tokens != null) {
+            write(saved.with(tokens = null))
+        }
+    }
+
+    private fun busy() = ConnectionException("다른 작업이 토큰 파일을 쓰고 있습니다. 잠시 뒤 다시 시도하세요.")
+
+    private fun openLockFile(): FileChannel = guarded {
+        prepareDir()
+        FileChannel.open(dir.resolve("credentials.lock"), setOf(CREATE, WRITE), *OWNER_FILE)
+    }
+
+    /** 저장하다 강제로 끝나면 토큰이 든 임시 파일이 남는다. */
+    private fun removeTemporaryFiles() = guarded {
+        Files.newDirectoryStream(dir, "credentials-*.tmp").use { left -> left.forEach(Files::deleteIfExists) }
+    }
+
+    private fun prepareDir() {
+        Files.createDirectories(dir.parent)
+        try {
+            if (POSIX) Files.createDirectory(dir, OWNER_DIR) else Files.createDirectory(dir)
+        } catch (e: FileAlreadyExistsException) {
+            if (!Files.isDirectory(dir)) throw e
+        }
+        if (POSIX) {
+            Files.setPosixFilePermissions(dir, OWNER_DIR.value())
+        } else {
+            Files.getFileAttributeView(dir, AclFileAttributeView::class.java).acl = ownerOnlyAcl(currentWindowsUser())
+            requireOwnerOnlyAcl(dir)
+        }
+    }
+
+    private fun requireOwnerOnlyAcl(path: Path) {
+        val user = currentWindowsUser()
+        val acl = Files.getFileAttributeView(path, AclFileAttributeView::class.java).acl
+        if (acl.isEmpty() || acl.any { it.principal() != user }) {
+            throw ConnectionException("토큰 폴더의 접근 권한을 현재 사용자로 제한하지 못해 저장하지 않았습니다.")
+        }
+    }
+
+    private fun <T> guarded(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        throw ConnectionException("토큰 파일을 저장하지 못했습니다(${e.javaClass.simpleName}).")
+    }
+
+    companion object {
+        /** 파일 잠금은 프로세스 사이에만 통하므로 같은 JVM 의 스레드는 이 잠금으로 막는다. */
+        private val JVM_LOCK = ReentrantLock()
+        private const val LOCK_POLL_MILLIS = 50L
+        private val POSIX = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+        private val OWNER_DIR = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        private val OWNER_FILE =
+            if (POSIX) arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))) else emptyArray()
+
+        fun defaultDir(osName: String, env: Map<String, String>, home: String): Path {
+            val base = if (osName.startsWith("Windows")) {
+                Path.of(env["LOCALAPPDATA"] ?: throw ConnectionException("LOCALAPPDATA 환경변수가 없습니다."))
+            } else {
+                Path.of(home, ".config")
+            }
+            return base.resolve("content-foundry").resolve("chatgpt")
+        }
+
+        /** 실수로 커밋하지 않게 저장소 안은 거절한다. worktree 의 `.git` 은 파일이다. */
+        private fun requireOutsideRepository(dir: Path) {
+            if (!dir.isAbsolute) throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)는 절대 경로여야 합니다.")
+            if (generateSequence(dir.normalize()) { it.parent }.any { Files.exists(it.resolve(".git")) }) {
+                throw ConnectionException("토큰 폴더(CHATGPT_TOKEN_DIR)는 Git 저장소 밖에 있어야 합니다.")
+            }
+        }
+
+        /** 현재 사용자 한 명만 허용하고, 안에 만드는 파일도 물려받게 한다. */
+        internal fun ownerOnlyAcl(user: UserPrincipal): List<AclEntry> = listOf(
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(user)
+                .setPermissions(*AclEntryPermission.values())
+                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
+                .build(),
+        )
+
+        internal fun currentWindowsUser(): UserPrincipal {
+            val name = System.getenv("USERNAME") ?: System.getProperty("user.name")
+            val lookup = FileSystems.getDefault().userPrincipalLookupService
+            val domain = System.getenv("USERDOMAIN") ?: return lookup.lookupPrincipalByName(name)
+            return try {
+                lookup.lookupPrincipalByName("$domain\\$name")
+            } catch (_: UserPrincipalNotFoundException) {
+                lookup.lookupPrincipalByName(name)
+            }
+        }
+
+        private fun encode(credentials: Credentials): ByteArray {
+            val root = json.createObjectNode().put("hostId", credentials.hostId)
+            credentials.clientId?.let { root.put("clientId", it) }
+            credentials.tokens?.let {
+                val tokens = root.putObject("tokens").put("connectionId", it.connectionId.toString())
+                    .put("access", it.issued.access).put("refresh", it.issued.refresh)
+                    .put("expiresAt", it.issued.expiresAt.toString())
+                it.refreshStartedAt?.let { at -> tokens.put("refreshStartedAt", at.toString()) }
+                it.retryAt?.let { at -> tokens.put("retryAt", at.toString()) }
+            }
+            return json.writeValueAsBytes(root)
+        }
+
+        /** 한 값이라도 읽을 수 없으면 null. 갱신 표시를 놓치고 토큰을 쓰지 않게 한다. */
+        private fun decode(bytes: ByteArray): Credentials? = try {
+            val root = json.readTree(bytes)
+            Credentials(
+                hostId = root.get("hostId").stringValue(),
+                clientId = root.get("clientId")?.stringValue(),
+                tokens = root.get("tokens")?.let { tokens ->
+                    StoredTokens(
+                        connectionId = UUID.fromString(tokens.get("connectionId").stringValue()),
+                        issued = IssuedTokens(
+                            access = tokens.get("access").stringValue(),
+                            refresh = tokens.get("refresh").stringValue(),
+                            expiresAt = tokens.instant("expiresAt")!!,
+                        ),
+                        refreshStartedAt = tokens.instant("refreshStartedAt"),
+                        retryAt = tokens.instant("retryAt"),
+                    )
+                },
+            )
+        } catch (_: RuntimeException) {
+            null
+        }
+
+        private fun JsonNode.instant(field: String): Instant? = get(field)?.let { Instant.parse(it.stringValue()) }
+    }
+}

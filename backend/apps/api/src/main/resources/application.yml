@@ -76,6 +76,9 @@ foundry:
     bucket: ${STORAGE_BUCKET:}
     access-key: ${STORAGE_ACCESS_KEY:}
     secret-key: ${STORAGE_SECRET_KEY:}
+  chatgpt:
+    # 토큰 파일을 둘 절대 경로. 비어 있으면 OS 사용자별 기본 폴더다(CredentialFile)
+    token-dir: ${CHATGPT_TOKEN_DIR:}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:
