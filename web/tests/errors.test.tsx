@@ -40,13 +40,17 @@ describe('오류 읽기', () => {
 describe('ErrorNotice', () => {
   it.each<[number, ErrorCode, string]>([
     [401, 'AUTHENTICATION_REQUIRED', '로그인하지 못했습니다'],
+    [401, 'MFA_REQUIRED', '2단계 인증이 필요합니다'],
     [403, 'CSRF_TOKEN_INVALID', '세션이 바뀌었습니다. 다시 눌러 주세요'],
     [403, 'CHANNEL_ACCESS_DENIED', '권한이 없습니다'],
+    [403, 'RECENT_MFA_REQUIRED', '2단계 인증을 다시 해야 합니다'],
     [404, 'RESOURCE_NOT_FOUND', '찾을 수 없습니다'],
     [409, 'IDEMPOTENCY_CONFLICT', '앞서 보낸 요청이 이미 처리됐습니다'],
     [409, 'ASSET_STATE_CONFLICT', '파일 상태가 맞지 않습니다'],
+    [409, 'MFA_STATE_CONFLICT', '2단계 인증 상태가 맞지 않습니다'],
     [416, 'RANGE_NOT_SATISFIABLE', '파일에 없는 구간입니다'],
     [422, 'UNPROCESSABLE_REQUEST', '쓸 수 없는 값이 있습니다'],
+    [429, 'TOO_MANY_ATTEMPTS', '시도가 많아 잠시 막혔습니다. 조금 뒤 다시 해 주세요'],
     [503, 'STORAGE_UNAVAILABLE', '파일 저장소를 쓸 수 없습니다'],
   ])('%i %s', (status, code, title) => {
     const details = [{ path: '/slug', reason: '이유' }];

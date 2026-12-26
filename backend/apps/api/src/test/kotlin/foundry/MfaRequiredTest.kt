@@ -15,6 +15,7 @@ import foundry.support.startTotp
 import foundry.support.totpCode
 import foundry.support.verifyMfa
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -52,6 +53,35 @@ class MfaRequiredTest @Autowired constructor(
         val response = request(port, method, path, "Cookie", store.addUser(passwords).openSession(port).cookie)
         assertError(401, "MFA_REQUIRED", response)
         assertEquals("Session", response.headers().firstValue("WWW-Authenticate").orElse(null))
+    }
+
+    /** 계약에 경로가 늘면 여기서 함께 검사한다. 대기 세션에 여는 경로는 이 목록과 `SecurityConfig` 를 같이 고친다. */
+    @Test
+    fun `a pending session reaches no other path in the contract`() {
+        val open = setOf(
+            "GET /actuator/health",
+            "POST /api/v1/auth/login",
+            "GET /api/v1/auth/session",
+            "POST /api/v1/auth/logout",
+            "POST /api/v1/auth/mfa/verify",
+            "POST /api/v1/auth/mfa/totp",
+            "POST /api/v1/auth/mfa/totp/confirm",
+        )
+        val operations = Contracts.openApi["paths"].properties().flatMap { (path, methods) ->
+            methods.properties().map { (method, _) -> "${method.uppercase()} $path" }
+        }
+        assertEquals(emptySet<String>(), open - operations.toSet())
+        val blocked = operations - open
+        // 파일(#42)과 주제·콘텐츠(#62) API 가 빠지면 목록을 잘못 읽은 것이다
+        listOf("assets", "topics", "contents").forEach { name -> assertTrue(blocked.any { "/$name" in it }, name) }
+
+        val session = store.addUser(passwords).openSession(port)
+        blocked.forEach {
+            val (method, path) = it.split(' ')
+            // CSRF 토큰을 함께 보내도 2단계 인증 때문에 막힌다
+            val target = path.replace(Regex("\\{[^}]+}"), "00000000-0000-4000-8000-000000000001")
+            assertError(401, "MFA_REQUIRED", request(port, method, target, *session.headers))
+        }
     }
 
     @Test
