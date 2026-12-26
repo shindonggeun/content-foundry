@@ -6,7 +6,7 @@
 
 | 범위 | 테이블과 규칙 |
 | --- | --- |
-| 채널과 인증 | `users`, `user_sessions`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰은 해시만, 외부 토큰은 secret 참조로 저장 |
+| 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
@@ -78,7 +78,9 @@
 
 | 작업 | v1 진입점 | 확인할 응답과 효과 |
 | --- | --- | --- |
-| 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401 |
+| 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401, 시도가 많으면 429 |
+| 2단계 인증 | `POST /api/v1/auth/mfa/verify`, `/mfa/totp`, `/mfa/totp/confirm`, `/mfa/totp/disable`, `/mfa/recovery-codes` | TOTP 등록·확인·해제, 복구 코드 발급. 같은 코드는 한 번만 받음 |
+| 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
@@ -96,7 +98,9 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
 | `AUTHENTICATION_REQUIRED` | 401 | 유효한 세션 없음. 로그인 실패 포함 |
+| `MFA_REQUIRED` | 401 | 세션은 유효하지만 2단계 인증을 아직 확인하지 않음 |
 | `CSRF_TOKEN_INVALID` | 403 | 세션은 유효하지만 변경 요청에 그 세션의 `X-CSRF-Token`이 없음 |
+| `RECENT_MFA_REQUIRED` | 403 | 최근 10분 안에 2단계 인증을 확인하지 않고 민감한 작업을 요청함. TOTP를 켜지 않은 사용자 포함 |
 | `CHANNEL_ACCESS_DENIED` | 403 | 채널 멤버지만 그 행동의 권한이 없음. 채널 등록은 관리자가 아님 |
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
@@ -106,6 +110,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
+| `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
+| `TOO_MANY_ATTEMPTS` | 429 | 로그인이나 코드 확인 시도가 많음. `Retry-After` 초 뒤에 다시 시도 |
 | `INTERNAL_ERROR` | 500 | 서버 오류. 원인은 본문에 적지 않음 |
 | `STORAGE_UNAVAILABLE` | 503 | 저장소가 설정되지 않았거나, 응답하지 않거나, 동시 전송 한도에 도달. `Retry-After`를 함께 보냄 |
 
@@ -142,6 +148,14 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - 로그인하면 `cf_session` 쿠키(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`)와 본문의 `csrfToken`을 받는다. 쿠키 값은 본문에 없고 DB에는 해시만 있다. 세션은 로그인한 때부터 12시간 뒤 만료되고 늘어나지 않는다.
 - 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 세션이 같으면 바뀌지 않으며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
 - 세션, 사용자의 활성 여부, 관리자 여부는 요청마다 DB에서 읽는다. 로그아웃, 만료, 비활성화는 다음 요청부터 적용된다.
+- 2단계 인증이 필수(`AUTH_MFA_REQUIRED`)이거나 사용자가 TOTP를 켰으면, 로그인 직후의 세션은 대기 상태다(`SessionInfo.mfa.pending`). 대기 세션은 세션 조회, 로그아웃, `mfa/verify`, `mfa/totp`, `mfa/totp/confirm`만 부를 수 있고 나머지는 401 `MFA_REQUIRED`다([ADR-037](decisions.md)).
+- 대기 세션이 확인을 마치면 쿠키와 `csrfToken`이 바뀌고 이전 쿠키는 쓸 수 없다. 다른 탭이 `CSRF_TOKEN_INVALID`를 받으면 `GET /api/v1/auth/session`으로 토큰을 다시 얻는다. 이미 확인한 세션이 다시 확인할 때는 바뀌지 않는다.
+- `mfa/verify`에는 TOTP 6자리나 복구 코드를 보낸다. 둘 다 한 번만 쓸 수 있다. 틀린 코드와 비밀번호 재확인 실패는 세션 만료와 구분되게 422다. TOTP 비밀값은 등록을 시작할 때, 복구 코드 10개는 등록을 확인하거나 재발급할 때 한 번만 보여 준다.
+- TOTP를 켜거나 해제하면 그 사용자의 다른 세션은 끝난다. 이미 켜진 TOTP를 바꾸려면 코드로 해제한 뒤 다시 등록한다.
+- 시도는 로그인 ID, 접속 주소(IPv6는 /64), 코드 확인은 사용자별로 24시간 동안 센다. 로그인 ID와 사용자는 5번, 주소는 20번째 시도부터 5초에서 두 배씩 늘려 최대 15분을 기다리게 한다. 기다리는 동안의 요청은 세지 않는다. 없는 로그인 ID도 똑같이 세므로 응답으로 계정이 있는지 알 수 없다.
+- 접속 주소는 직접 연결한 주소다. 그 주소가 `AUTH_TRUSTED_PROXIES`(CIDR 목록)에 있을 때만 `X-Forwarded-For`를 오른쪽부터 읽어 목록에 없는 첫 주소를 쓴다.
+- 계정 연결, 유튜브 공개, 한도 변경은 실행 직전에 `RecentMfa`를 불러 10분 안의 2단계 인증을 확인한다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다.
+- 인증 요청은 세션 없음(401), `MFA_REQUIRED`(401), CSRF(403), 형식(400), 시도 제한(429), 상태(409), 틀린 값(422) 순서로 검사한다.
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
 - 이 프록시를 지나는 SSE는 30초보다 짧은 간격으로 heartbeat를 보낸다.
