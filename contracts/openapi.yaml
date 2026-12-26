@@ -279,6 +279,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Content' }
+        '304': { description: If-None-Match 가 지금 ETag 와 같음. 본문은 없다 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }

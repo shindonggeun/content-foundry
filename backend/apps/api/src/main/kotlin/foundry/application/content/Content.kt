@@ -42,12 +42,7 @@ data class SceneDraft(
 )
 
 /** 목록에서의 자리. 최근에 만든 것이 앞이고, 같은 시각은 ID 로 가른다. */
-class ContentPosition(val createdAt: Instant, val id: UUID) {
-    companion object {
-        /** 모든 콘텐츠보다 앞. UUID 의 가장 큰 값을 쓴다. */
-        val START = ContentPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
-    }
-}
+class ContentPosition(val createdAt: Instant, val id: UUID)
 
 interface ContentStore {
     /** 콘텐츠를 만들 수 없는 상태의 주제면 null. 주제의 채널을 그대로 쓴다. */
@@ -59,8 +54,8 @@ interface ContentStore {
     /** 장면까지 읽는다. revision 이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision?
 
-    /** 채널의 콘텐츠를 [after] 다음부터 [limit] 개까지. [state] 가 null 이면 모든 상태다. */
-    fun findByChannel(channelId: UUID, state: ContentState?, after: ContentPosition, limit: Int): List<Content>
+    /** 채널의 콘텐츠를 [after] 다음부터 [limit] 개까지. [after] 가 null 이면 처음부터, [state] 가 null 이면 모든 상태다. */
+    fun findByChannel(channelId: UUID, state: ContentState?, after: ContentPosition?, limit: Int): List<Content>
 
     /** 트랜잭션이 끝날 때까지 콘텐츠를 잠그고 읽는다. 이 채널의 콘텐츠가 아니면 null. */
     fun lock(channelId: UUID, contentId: UUID): Content?

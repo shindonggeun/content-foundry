@@ -158,7 +158,7 @@ class TopicContentPostgresTest @Autowired constructor(
     fun `held or rejected topic takes no content`(status: String) {
         val topic = newTopic(port, session, channel)
         setTopicStatus(topic, status)
-        assertError(422, "UNPROCESSABLE_REQUEST", createContent(port, session, topic, key), "/topicId")
+        assertError(422, "UNPROCESSABLE_REQUEST", createContent(port, session, topic, key), "topicId")
         assertCommitted(topics = 1)
         setTopicStatus(topic, "TRIAGED")
         createContent(port, session, topic, key).created("Content")
@@ -179,7 +179,6 @@ class TopicContentPostgresTest @Autowired constructor(
                     createContent(port, theirs, topic),
                     get("/api/v1/channels/$channel/contents", theirs),
                     get("/api/v1/contents/$content", theirs),
-                    get("/api/v1/contents/$content/revisions/1", theirs),
                 )
             }
         responses.forEach { assertError(404, "RESOURCE_NOT_FOUND", it) }

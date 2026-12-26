@@ -54,7 +54,7 @@ class ContentService(
     fun getRevision(actor: Actor, contentId: UUID, revisionNo: Int): Revision =
         contents.findRevisionByMember(contentId, revisionNo, actor.userId) ?: throw ResourceNotFoundException()
 
-    fun list(actor: Actor, channelId: UUID, state: ContentState?, after: ContentPosition, limit: Int): ContentPage {
+    fun list(actor: Actor, channelId: UUID, state: ContentState?, after: ContentPosition?, limit: Int): ContentPage {
         access.require(actor, channelId, ChannelAction.VIEW)
         val found = contents.findByChannel(channelId, state, after, limit + 1)
         val items = found.take(limit)

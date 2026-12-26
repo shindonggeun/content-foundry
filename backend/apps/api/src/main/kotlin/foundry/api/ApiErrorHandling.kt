@@ -25,6 +25,7 @@ import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.NoHandlerFoundException
 import tools.jackson.core.exc.JacksonIOException
 import tools.jackson.databind.json.JsonMapper
@@ -88,11 +89,16 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             is ResourceNotFoundException, is NoHandlerFoundException, is HttpRequestMethodNotSupportedException ->
                 errors.write(request, response, ErrorCode.RESOURCE_NOT_FOUND)
             is IdempotencyConflictException -> errors.write(request, response, ErrorCode.IDEMPOTENCY_CONFLICT)
-            is UnprocessableRequestException ->
+            is UnprocessableRequestException -> {
+                // 경로 매개변수는 이름 그대로, 본문 필드는 JSON Pointer 로 적는다
+                val parameters = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE) as? Map<*, *>
                 errors.write(
                     request, response, ErrorCode.UNPROCESSABLE_REQUEST,
-                    e.reasons.map { (name, reason) -> ErrorDetail("/$name", reason) },
+                    e.reasons.map { (name, reason) ->
+                        ErrorDetail(if (parameters?.containsKey(name) == true) name else "/$name", reason)
+                    },
                 )
+            }
             is AssetStateConflictException ->
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
             is UploadInterruptedException ->

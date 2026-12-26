@@ -15,8 +15,11 @@ import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
 import foundry.support.TestUser
+import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.assertError
 import foundry.support.count
+import foundry.support.errorWithoutTraceId
 import foundry.support.newChannel
 import foundry.support.newContent
 import foundry.support.newTopic
@@ -79,6 +82,7 @@ class ContentRevisionPostgresTest @Autowired constructor(
         val response = get("/api/v1/contents/$content")
         val detail = response.json("Content")
         assertEquals("\"2\"", response.headers().firstValue("ETag").orElseThrow())
+        assertEquals(304, get("/api/v1/contents/$content", headers = arrayOf("If-None-Match", "\"2\"")).statusCode())
         assertEquals(listOf(2, 1), listOf(detail["version"], detail.at("/currentRevision/revisionNo")).map { it.asInt() })
         assertEquals("DRAFT", detail["state"].asString())
 
@@ -107,6 +111,23 @@ class ContentRevisionPostgresTest @Autowired constructor(
         assertNotEquals(first["contentHash"], revision(2)["contentHash"])
         assertEquals(404, get("/api/v1/contents/$content/revisions/3").statusCode())
         assertSaved(2)
+    }
+
+    /** revision 이 실제로 있어야 권한 때문에 404 인지 알 수 있다. */
+    @Test
+    fun `revision of another channel looks like a missing one`() {
+        save()
+        val outsider = jdbc.addUser(passwords, admin = true).openSession(port)
+        val responses = listOf(content, UUID.randomUUID()).flatMap {
+            listOf("/api/v1/contents/$it", "/api/v1/contents/$it/revisions/1").map { path -> get(path, outsider) }
+        }
+        responses.forEach { assertError(404, "RESOURCE_NOT_FOUND", it) }
+        assertEquals(1, responses.map(::errorWithoutTraceId).toSet().size)
+
+        val viewer = jdbc.addUser(passwords)
+        jdbc.addMember(channel, viewer, "VIEWER")
+        val response = get("/api/v1/contents/$content/revisions/1", viewer.openSession(port))
+        assertEquals(sampleDraft, response.json("Revision").toDraft())
     }
 
     @Test
@@ -221,7 +242,8 @@ class ContentRevisionPostgresTest @Autowired constructor(
         jdbc.sql("UPDATE contents SET state = ? WHERE id = ?").params(state.name, content).update()
     }
 
-    private fun get(path: String) = request(port, "GET", path, *session.headers)
+    private fun get(path: String, session: TestSession = this.session, vararg headers: String) =
+        request(port, "GET", path, *session.headers, *headers)
 
     private fun HttpResponse<String>.json(schema: String): JsonNode {
         assertEquals(200, statusCode(), body())

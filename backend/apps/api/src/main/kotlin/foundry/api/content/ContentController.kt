@@ -112,7 +112,7 @@ class ContentController(private val contents: ContentService, private val json: 
             session.actor,
             parseUuid("channelId", channelId),
             state?.let(::parseState),
-            cursor?.let(::parseCursor) ?: ContentPosition.START,
+            cursor?.let(::parseCursor),
             parseLimit(limit),
         )
         return ContentPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())

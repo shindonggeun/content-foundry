@@ -13,6 +13,7 @@ import foundry.application.topic.TopicStatus
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
+import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
@@ -29,16 +30,20 @@ private const val CONTENT_COLUMNS =
 private const val CONTENT_JOINS =
     "JOIN topics t ON t.id = c.topic_id LEFT JOIN content_revisions r ON r.id = c.current_revision_id"
 
+/** 모든 콘텐츠보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
+private val START = ContentPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+
 /** `contents`, `content_revisions`, `scenes` */
 @Repository
 class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
-    /** 주제의 상태를 같은 문장에서 확인한다. 나눠 읽으면 그 사이 반려된 주제에도 콘텐츠가 생긴다. */
+    /** 주제를 잠그고 상태를 확인한다. 잠그지 않으면 그 사이 반려된 주제에도 콘텐츠가 생긴다. */
     override fun insert(id: UUID, topicId: UUID, state: ContentState): Content? = jdbc
         .sql(
             """
             WITH c AS (
                 INSERT INTO contents (id, channel_id, topic_id, state)
                 SELECT :id, channel_id, id, :state FROM topics WHERE id = :topicId AND status IN (:allowed)
+                FOR SHARE
                 RETURNING *
             )
             SELECT $CONTENT_COLUMNS FROM c $CONTENT_JOINS
@@ -88,7 +93,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
     override fun findByChannel(
         channelId: UUID,
         state: ContentState?,
-        after: ContentPosition,
+        after: ContentPosition?,
         limit: Int,
     ): List<Content> = jdbc
         .sql(
@@ -103,18 +108,19 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         )
         .param("channelId", channelId)
         .param("state", state?.name)
-        .param("afterCreatedAt", after.createdAt.atOffset(ZoneOffset.UTC))
-        .param("afterId", after.id)
+        .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", (after ?: START).id)
         .param("limit", limit)
         .query { rs, _ -> rs.toContent() }
         .list()
 
     /**
-     * 잠근 뒤 새 문장으로 읽는다. 조인에 `FOR UPDATE OF c` 를 붙이면 앞 트랜잭션을 기다린 경우 `c` 만 최신이고
+     * 잠근 뒤 새 문장으로 읽는다. 조인에 잠금을 바로 붙이면 앞 트랜잭션을 기다린 경우 `c` 만 최신이고
      * revision 은 기다리기 전의 행이라, 현재 revision 이 없는 것처럼 보인다.
+     * 이 콘텐츠를 FK 로 가리키는 행의 INSERT 는 막지 않는다.
      */
     override fun lock(channelId: UUID, contentId: UUID): Content? {
-        jdbc.sql("SELECT id FROM contents WHERE id = :contentId AND channel_id = :channelId FOR UPDATE")
+        jdbc.sql("SELECT id FROM contents WHERE id = :contentId AND channel_id = :channelId FOR NO KEY UPDATE")
             .param("contentId", contentId)
             .param("channelId", channelId)
             .query { rs, _ -> rs.uuid("id") }
