@@ -4,6 +4,7 @@ import foundry.application.asset.TransferLimits
 import foundry.application.auth.PasswordHasher
 import foundry.support.AssetClient
 import foundry.support.StorageApiTest
+import foundry.support.StorageProbe
 import foundry.support.TestFile
 import foundry.support.TestMinio
 import foundry.support.addUser
@@ -33,6 +34,7 @@ class TransferDeadlineTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
+    private val storage: StorageProbe,
 ) {
     private lateinit var api: AssetClient
     private lateinit var channel: UUID
@@ -43,34 +45,45 @@ class TransferDeadlineTest @Autowired constructor(
         channel = newChannel(port, api.session)
     }
 
-    /** 형식을 확인하는 중에 느린 것과 그 뒤에 느린 것이 두 자리를 모두 잡는다. 내용은 맞게 보내 시간만으로 끝나게 한다. */
     @Test
     fun `slow uploads give their slots back`() {
         val file = TestFile.mp4()
-        val slow = listOf(1, 1000).map { api.created(channel, file) to it }
-        val sockets = slow.map { (id, sent) ->
-            connect(id, "PUT", "X-CSRF-Token: ${api.session.csrfToken}", "Content-Length: ${file.bytes.size}")
-                .also { it.getOutputStream().write(file.bytes, 0, sent) }
-        }
+        val slow = List(2) { api.created(channel, file) }
         val waiting = api.created(channel, file)
-        var tick = 0
+        val calls = storage.calls.get()
+        val sockets = slow.map { startUpload(it, file, SENT) }
         try {
-            within("올리기 자리가 잡힌다") { api.put(waiting, file.bytes).statusCode() == 503 }
+            within("두 요청이 저장소에 보내는 중이다") { storage.calls.get() == calls + 2 }
+            assertEquals(503, api.put(waiting, file.bytes).statusCode())
+            var next = SENT
             within("제한 시간 뒤 자리가 돌아온다") {
-                sockets.zip(slow) { socket, (_, sent) ->
-                    // 이미 끊겼으면 쓰기가 실패한다
-                    try {
-                        socket.getOutputStream().write(file.bytes, sent + tick, 1)
-                    } catch (_: IOException) {
-                    }
-                }
-                tick++
+                sockets.forEach { it.send(file, next) }
+                next++
                 api.put(waiting, file.bytes).statusCode() == 204
             }
         } finally {
             sockets.forEach { it.close() }
         }
-        slow.forEach { (id, _) -> assertEquals(emptyList<Any>(), TestMinio.uploads(channel, id)) }
+        slow.forEach { assertEquals(emptyList<Any>(), TestMinio.uploads(channel, it)) }
+    }
+
+    /** 저장소 요청을 시작하기 전이라 저장소의 제한 시간이 걸리지 않는 구간이다. */
+    @Test
+    fun `slow upload ends even before its format is known`() {
+        val file = TestFile.mp4()
+        startUpload(api.created(channel, file), file, 1).use { socket ->
+            var next = 1
+            within("제한 시간 뒤 응답이 온다") {
+                socket.send(file, next)
+                next++
+                // 형식을 확인하는 16바이트를 다 보내기 전에 끝나야 한다
+                assertTrue(next < 16, "${next}바이트를 보냈다")
+                Thread.sleep(400)
+                socket.getInputStream().available() > 0
+            }
+            val status = socket.getInputStream().bufferedReader().readLine()
+            assertTrue(status.startsWith("HTTP/1.1 400"), status)
+        }
     }
 
     @Test
@@ -86,6 +99,16 @@ class TransferDeadlineTest @Autowired constructor(
             }
             assertTrue(received < SIZE, "$received 바이트를 받았다")
         }
+    }
+
+    private fun startUpload(id: UUID, file: TestFile, count: Int): Socket =
+        connect(id, "PUT", "X-CSRF-Token: ${api.session.csrfToken}", "Content-Length: ${file.bytes.size}")
+            .also { it.getOutputStream().write(file.bytes, 0, count) }
+
+    /** 한 바이트를 더 보낸다. 서버가 이미 끊었으면 쓰기가 실패한다. */
+    private fun Socket.send(file: TestFile, index: Int) = try {
+        getOutputStream().write(file.bytes, index, 1)
+    } catch (_: IOException) {
     }
 
     private fun connect(id: UUID, method: String, vararg headers: String): Socket {
@@ -110,6 +133,7 @@ class TransferDeadlineTest @Autowired constructor(
 
     private companion object {
         const val SIZE = 20 * 1024 * 1024
+        const val SENT = 1000
     }
 }
 
