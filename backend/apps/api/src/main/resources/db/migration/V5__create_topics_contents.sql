@@ -101,10 +101,12 @@ $$;
 CREATE TRIGGER scenes_seq_within_revision BEFORE INSERT ON scenes
     FOR EACH ROW EXECUTE FUNCTION reject_scene_outside_revision();
 
--- revision 을 만든 트랜잭션이 커밋할 때 장면이 모두 있어야 한다. 그래서 커밋된 revision 에는 빈 자리가 없다
+-- revision 을 만든 트랜잭션이 커밋할 때 장면이 모두 있어야 한다. 그래서 커밋된 revision 에는 빈 자리가 없다.
+-- revision 과 장면을 CTE 한 문장으로 넣으면 위 트리거가 revision 을 보지 못하므로 마지막 자리도 센다
 CREATE FUNCTION reject_incomplete_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    IF (SELECT count(*) FROM scenes WHERE revision_id = NEW.id) <> NEW.scene_count THEN
+    IF (SELECT (count(*), max(seq)) FROM scenes WHERE revision_id = NEW.id)
+        IS DISTINCT FROM (NEW.scene_count::bigint, NEW.scene_count) THEN
         RAISE EXCEPTION 'content_revisions_scenes_complete: revision % needs % scenes', NEW.id, NEW.scene_count
             USING ERRCODE = 'check_violation';
     END IF;

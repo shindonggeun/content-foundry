@@ -287,6 +287,21 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("content_revisions_scenes_complete") { insert("content_revisions", revision) }
         assertRejected("content_revisions_scenes_complete") { insertRevision(revision, seqs = listOf(2)) }
         assertRejected("scenes_seq_within_revision") { insertRevision(revision, seqs = listOf(1, 3)) }
+        // 한 문장으로 넣으면 장면을 넣을 때 revision 이 아직 보이지 않는다
+        assertRejected("content_revisions_scenes_complete") {
+            jdbc.sql(
+                """
+                WITH r AS (
+                    INSERT INTO content_revisions (id, channel_id, content_id, revision_no, title, scene_count, content_hash)
+                    VALUES (:id, :channelId, :contentId, 1, '제목', 2, :hash)
+                )
+                INSERT INTO scenes (id, channel_id, revision_id, seq, duration_ms, narration, caption)
+                SELECT gen_random_uuid(), :channelId, :id, seq, 1000, '읽는 문구', '화면 문구' FROM unnest(ARRAY[1, 3]) AS seq
+                """,
+            )
+                .param("id", revision["id"]).param("channelId", channel).param("contentId", revision["content_id"])
+                .param("hash", stableHash("a")).update()
+        }
         assertRejected("scenes_revision_seq_key") { insertRevision(revision, seqs = listOf(1, 1)) }
 
         insertRevision(revision, seqs = listOf(2, 1))
