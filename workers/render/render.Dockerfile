@@ -33,7 +33,7 @@ ARG CHROMIUM_VERSION
 RUN node scripts/install-chromium.mjs /tmp/chromium.zip "$CHROMIUM_VERSION"
 
 FROM node
-# libnss3 과 libexpat1 은 Chromium 이 쓰고, tini 는 종료 신호를 자식 프로세스까지 전한다.
+# libnss3 과 libexpat1 은 Chromium 이 쓰고, tini 는 종료 신호를 전하고 끝난 자식 프로세스를 거둔다.
 # FFmpeg 과 FFprobe 는 Remotion 에 든 것을, 한글 폰트는 fonts/ 의 파일을 쓴다.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libexpat1 libnss3 tini \
