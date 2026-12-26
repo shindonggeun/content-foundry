@@ -26,7 +26,7 @@ FROM node AS build
 RUN apt-get update && apt-get install -y --no-install-recommends unzip
 WORKDIR /app/workers/render
 COPY workers/render/package.json workers/render/package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 COPY --from=chromium /chromium.zip /tmp/
 COPY workers/render/scripts/install-chromium.mjs scripts/
 ARG CHROMIUM_VERSION
@@ -35,10 +35,12 @@ RUN node scripts/install-chromium.mjs /tmp/chromium.zip "$CHROMIUM_VERSION"
 FROM node
 # libnss3 과 libexpat1 은 Chromium 이 쓰고, tini 는 종료 신호를 전하고 끝난 자식 프로세스를 거둔다.
 # FFmpeg 과 FFprobe 는 Remotion 에 든 것을, 한글 폰트는 fonts/ 의 파일을 쓴다.
+# 권한을 올릴 수 있는 setuid 와 setgid 표시는 쓰지 않으므로 지운다.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libexpat1 libnss3 tini \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --user-group --no-create-home --home-dir /tmp render
+    && useradd --uid 10001 --user-group --no-create-home --home-dir /tmp render \
+    && find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:$PATH HOME=/tmp NODE_ENV=production
 
@@ -50,7 +52,7 @@ COPY workers/render/package.json workers/render/tsconfig.json ./
 COPY workers/render/fonts fonts
 COPY workers/render/src src
 COPY workers/render/scripts scripts
-# 결과와 중간 파일을 쓰는 유일한 폴더. 나머지는 읽기 전용으로 띄울 수 있다.
+# 결과와 중간 파일을 쓰는 폴더. 이 폴더와 /tmp 말고는 읽기 전용으로 띄울 수 있다.
 RUN install -d -o render -g render out
 
 USER 10001:10001
