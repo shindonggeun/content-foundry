@@ -13,6 +13,7 @@ export const session = (user: Partial<Session['user']> = {}): Session => ({
   user: { userId: 'user-1', loginId: 'operator', admin: true, ...user },
   csrfToken: 'csrf-1',
   expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  mfa: { enrolled: false, pending: false, verifiedAt: null },
 });
 
 export const channel = (slug: string): Channel => ({
