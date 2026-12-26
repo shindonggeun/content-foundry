@@ -14,6 +14,7 @@
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
+| 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
 - 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
@@ -87,6 +88,7 @@
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
+| 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
@@ -162,6 +164,32 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
 - 이 프록시를 지나는 SSE는 30초보다 짧은 간격으로 heartbeat를 보낸다.
 
+### 채널 제작 설정
+
+채널마다 다른 제작 값을 버전으로 저장한다([ADR-039](decisions.md)). 저장할 때마다 `version`이 1 오르고 이전 버전은 바뀌지 않는다. 모든 채널은 `version` 1을 기본값으로 가지며, 운영자가 저장한 적이 없으면 응답의 `usingDefaults`가 `true`다.
+
+| 필드 | 값 | 기본값 | 읽는 곳 |
+| --- | --- | --- | --- |
+| `voiceId` | 등록된 음색의 ID 또는 `null`. 지금 등록된 음색은 가짜 공급사의 `fake-ko`뿐이다 | `null` | 음성(#51) |
+| `captionPresetId` | `workers/render/src/caption-presets.json`의 `id` | `default` | 렌더 타임라인 |
+| `targetDurationSeconds` | 30~60. 대본의 목표 길이(초) | 45 | 대본과 장면 |
+| `targetSceneCount` | 2~20. 장면 하나의 평균이 3~15초여야 한다 | 8 | 대본과 장면 |
+| `productionModePriority` | `IMAGE_CENTRIC`(이미지 중심), `AI_VIDEO_INCLUDED`(AI 영상 포함)를 1~2개, 중복 없이 | `["IMAGE_CENTRIC"]` | 제작 계획(#46) |
+| `discoveryTime` | 소재를 찾는 시각 `HH:mm` 또는 `null` | `null` | 소재 수집(#47) |
+| `dailyTopicCount` | 1~3. 하루에 고르는 소재 수 | 1 | 소재 수집(#47) |
+| `defaultPublishTime` | 공개 시각의 기본값 `HH:mm` 또는 `null` | `null` | 예약 공개(#54) |
+
+- 조회는 멤버면 할 수 있고 `ETag`로 `"<version>"`을 준다. 변경은 `OWNER`만 하며 `If-Match`에 그 값을 그대로 보낸다. 없거나 약한 ETag(`W/`), `*`, 여러 값이면 400이고, 현재 버전과 다르면 아무것도 쓰지 않고 409 `VERSION_CONFLICT`다.
+- 변경은 모든 필드를 보낸다. 현재 값과 같으면 새 버전을 만들지 않는다. `Idempotency-Key`는 받지 않는다. 응답을 받지 못했으면 다시 조회해 보낸 값과 비교한다.
+- 형식과 범위가 틀리면 400이다. 형식은 맞지만 등록되지 않은 `captionPresetId`와 `voiceId`, 평균 장면 길이를 벗어난 `targetSceneCount`는 422이고 `details`의 `path`로 구분한다.
+- 목표 길이와 장면 수는 대본을 만들 때 쓰는 목표다. 실제 길이와 장면은 승인한 대본·장면과 음성 길이가 정한다.
+- `productionModePriority`는 제작 계획이 앞에서부터 시도하는 순서다. 한도에 맞는 첫 방식을 고르고, 목록에 없는 방식이나 다른 공급사로 넘어가지 않는다. 맞는 방식이 없으면 멈춘다.
+- 시각은 `channels.zone_id`의 벽시계 시각이고 응답의 `zoneId`로 함께 준다. 시간대는 설정에서 바꾸지 않는다. 그날 없는 시각은 건너뛴 만큼 뒤로, 두 번 있는 시각은 앞의 것으로 읽는다(`ZonedDateTime.of`와 같다). 하루 실행은 그 시간대의 날짜로 한 번만 센다.
+- `discoveryTime`이 `null`이면 예약 수집을 하지 않는다. 값이 있어도 예약 작업에 동의하지 않았으면 실행하지 않는다(ADR-028). `voiceId`가 `null`이면 음성을 만드는 쪽은 다른 음색으로 대신하지 않고 멈춘다.
+- 상업 이용 가능 여부는 음색이 아니라 음성을 만든 요금제가 정한다. 설정에서는 막지 않고 음성 파일의 `rightsStatus`로 최종 영상 승인에서 막는다.
+- 제작을 기록하는 테이블은 `(channel_id, version)` 복합 FK로 승인할 때의 설정을 가리키고, 그 제작의 작업은 현재 값이 아니라 그 버전을 읽는다. 이 기록은 제작을 시작하는 기능(#53)이 더한다.
+- 기본값은 V8의 컬럼 `DEFAULT`에만 있다. 바꿀 때는 migration으로 `DEFAULT`를 바꾸며, 이미 있는 채널은 그대로다.
+
 ### 채널 역할
 
 역할은 `VIEWER` ⊂ `EDITOR` ⊂ `REVIEWER` ⊂ `OWNER` 순서로 앞의 권한을 포함한다. 관리자(`users.is_admin`)는 채널을 만들 수 있을 뿐이고, 멤버가 아닌 채널은 볼 수 없다.
@@ -178,6 +206,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
 | 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
+| 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 제작 설정 변경 | 404 | 403 | 403 | 403 | 가능 |
 
 편집한 사람이 검수자이면 자기 편집을 승인할 수 있다. 한 사람이 운영하는 것을 전제로 하며, 여러 명이 쓰기 전에 다시 정한다.
 

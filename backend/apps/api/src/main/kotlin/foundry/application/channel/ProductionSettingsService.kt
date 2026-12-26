@@ -1,0 +1,49 @@
+package foundry.application.channel
+
+import foundry.application.UnprocessableRequestException
+import foundry.application.VersionConflictException
+import foundry.application.audit.AuditEvent
+import foundry.application.audit.AuditStore
+import foundry.application.auth.Actor
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.util.UUID
+
+@Service
+class ProductionSettingsService(
+    private val access: ChannelAccess,
+    private val settings: ProductionSettingsStore,
+    private val audit: AuditStore,
+) {
+    fun get(actor: Actor, channelId: UUID): ProductionSettings {
+        access.require(actor, channelId, ChannelAction.VIEW)
+        return checkNotNull(settings.findCurrent(channelId))
+    }
+
+    /**
+     * 새 버전을 저장한다. 현재 값과 같으면 아무것도 쓰지 않는다. 다시 저장했다고 버전이 오르지 않게 한다.
+     * @throws UnprocessableRequestException 저장할 수 없는 값이다
+     * @throws VersionConflictException [expectedVersion] 을 읽은 뒤 다른 저장이 끝났다
+     */
+    @Transactional
+    fun save(
+        actor: Actor,
+        channelId: UUID,
+        expectedVersion: Int,
+        values: ProductionSettingsValues,
+        traceId: String,
+    ): ProductionSettings {
+        access.require(actor, channelId, ChannelAction.MANAGE_SETTINGS)
+        values.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
+        val current = checkNotNull(settings.findCurrent(channelId))
+        if (current.version != expectedVersion) throw VersionConflictException()
+        if (current.values == values) return current
+        val version = expectedVersion + 1
+        // 위에서 읽은 뒤 다른 요청이 먼저 저장했으면 여기서 진다
+        if (!settings.insert(channelId, version, values, actor.userId)) throw VersionConflictException()
+        audit.record(
+            AuditEvent(actor.userId, channelId, "PRODUCTION_SETTINGS_CHANGED", "PRODUCTION_SETTINGS", channelId, traceId),
+        )
+        return checkNotNull(settings.find(channelId, version))
+    }
+}

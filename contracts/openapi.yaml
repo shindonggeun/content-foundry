@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}), ChatGPT 연결(/api/v1/provider-connections/chatgpt)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회(/api/v1/jobs/{jobId}), 파일 가져오기와 미리보기(/api/v1/assets/*), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}), ChatGPT 연결(/api/v1/provider-connections/chatgpt)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -366,6 +366,66 @@ paths:
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: 이미 쓰는 slug 이거나 없는 locale, zoneId. UNPROCESSABLE_REQUEST 이고 details 의 path 로 구분한다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/production-settings:
+    get:
+      operationId: getProductionSettings
+      tags: [channels]
+      summary: 채널 제작 설정 조회. 저장한 적이 없으면 기본값이다
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: 현재 설정
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionSettings' }
+        '304': { description: If-None-Match 가 지금 ETag 와 같음. 본문은 없다 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    put:
+      operationId: updateProductionSettings
+      tags: [channels]
+      summary: 채널 제작 설정 변경. 그 채널의 OWNER 만 할 수 있다
+      description: 본문 전체가 새 설정이 되고 version 이 1 오른다. 현재 값과 같으면 아무것도 쓰지 않고 현재 설정을 돌려준다. 이미 기록된 이전 version 은 바뀌지 않는다. Idempotency-Key 는 받지 않는다. 응답을 받지 못했으면 다시 조회해 비교한다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: If-Match
+          in: header
+          required: true
+          description: 조회가 준 ETag 하나를 그대로 보낸다. 없거나 약한 ETag, 별표, 여러 값이면 400 이다
+          schema: { type: string, pattern: '^"[1-9][0-9]{0,8}"$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductionSettingsValues' }
+      responses:
+        '200':
+          description: 저장한 뒤의 현재 설정
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProductionSettings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: If-Match 의 version 이 현재와 다름. VERSION_CONFLICT. 다시 조회한 뒤 보낸다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 등록되지 않은 captionPresetId 나 voiceId, 목표 길이에 맞지 않는 targetSceneCount. UNPROCESSABLE_REQUEST 이고 details 의 path 로 구분한다
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/channels/{channelId}/discovery-runs:
@@ -984,7 +1044,7 @@ components:
       description: inline 이나 attachment. 파일 이름은 assetId 와 확장자다
       schema: { type: string }
     ETag:
-      description: 따옴표로 감싼 contents.version. 편집 요청의 If-Match 에 그대로 보낸다
+      description: 따옴표로 감싼 version. 변경 요청의 If-Match 에 그대로 보낸다
       schema: { type: string, pattern: '^"[1-9][0-9]*"$' }
 
   parameters:
@@ -1334,6 +1394,64 @@ components:
         locale: { type: string }
         zoneId: { type: string }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    ProductionMode:
+      description: IMAGE_CENTRIC 은 이미지와 움직임 효과로, AI_VIDEO_INCLUDED 는 AI 영상 장면을 섞어 만든다
+      type: string
+      enum:
+        - IMAGE_CENTRIC
+        - AI_VIDEO_INCLUDED
+    ProductionSettingsValues:
+      description: 운영자가 정하는 값. 변경 요청은 모든 필드를 보낸다
+      type: object
+      additionalProperties: false
+      required:
+        - voiceId
+        - captionPresetId
+        - targetDurationSeconds
+        - targetSceneCount
+        - productionModePriority
+        - discoveryTime
+        - dailyTopicCount
+        - defaultPublishTime
+      properties:
+        voiceId:
+          description: 등록된 음색의 ID. 고르지 않았으면 null 이고, 음성을 만드는 쪽은 다른 음색으로 대신하지 않는다
+          type: [string, 'null']
+          maxLength: 64
+          pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+        captionPresetId:
+          description: 렌더 워커에 등록된 자막 프리셋의 ID
+          type: string
+          maxLength: 64
+          pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+        targetDurationSeconds: { description: 대본의 목표 길이(초). 실제 길이는 음성이 정한다, type: integer, minimum: 30, maximum: 60 }
+        targetSceneCount: { description: 목표 장면 수. 장면 하나의 평균이 3~15초가 되어야 한다, type: integer, minimum: 2, maximum: 20 }
+        productionModePriority:
+          description: 제작 계획이 앞에서부터 시도하는 방식. 여기 없는 방식은 쓰지 않는다
+          type: array
+          minItems: 1
+          maxItems: 2
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/ProductionMode' }
+        discoveryTime:
+          description: 소재를 찾는 시각. 채널 시간대의 HH:mm 이다. null 이면 예약 수집을 하지 않는다
+          type: [string, 'null']
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+        dailyTopicCount: { description: 하루에 고르는 소재 수, type: integer, minimum: 1, maximum: 3 }
+        defaultPublishTime:
+          description: 공개 시각의 기본값. 채널 시간대의 HH:mm 이다. null 이면 2차 확인에서 직접 고른다
+          type: [string, 'null']
+          pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+    ProductionSettings:
+      type: object
+      required: [channelId, version, usingDefaults, updatedAt, zoneId, settings]
+      properties:
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        version: { description: 저장할 때마다 1씩 오른다. ETag 와 같은 값이다, type: integer, minimum: 1 }
+        usingDefaults: { description: 운영자가 저장한 적이 없어 기본값을 쓰고 있으면 true, type: boolean }
+        updatedAt: { $ref: '#/components/schemas/UtcInstant' }
+        zoneId: { description: 시각을 해석하는 채널 시간대. 여기서는 바꿀 수 없다, type: string }
+        settings: { $ref: '#/components/schemas/ProductionSettingsValues' }
     ChannelPage:
       type: object
       required: [items, nextCursor]
