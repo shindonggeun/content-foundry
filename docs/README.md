@@ -22,6 +22,7 @@
 | 에셋 · 렌더 · 발행 설계 | [미디어 제작과 발행](media-and-publication.md) | 어댑터, 안전한 import, 파일 QC, 비공개 업로드 |
 | 자동 제작과 비용 한도 | [크레딧과 무료 한도 안의 자동 제작](free-tier-automation.md) | 단계별 한도, 확인 두 번, 멈추는 조건 |
 | 음성 선택 | [무료 한국어 음성 후보](voice-options.md) | 상업 이용 조건, 한도, 청취 시험 |
+| ChatGPT 연결 운영 | [ChatGPT 연결](chatgpt-connection.md) | 로그인·해제 명령, 토큰 폴더, 재로그인 조건 |
 | ChatGPT 구독 연결 시험 | [시험과 문의 초안](chatgpt-plan-spike.md) | 시험 항목별 성공·실패·미확인, 사용 방식 확정 |
 | 공유 자원 연결 검토 | [인프라 통합](infra-integration.md) | 환경별 경계와 운영 서비스 보호 |
 | 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |
