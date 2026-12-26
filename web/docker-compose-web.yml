@@ -1,0 +1,52 @@
+# 관리 화면 실행 구성. 비밀값은 없다. API 를 먼저 띄운다.
+#   docker compose --env-file <env 파일> -f docker-compose-web.yml up -d --wait
+# 절차와 값의 뜻은 docs/infra-integration.md 의 "API 와 웹 dev 배포" 에 있다.
+name: content-foundry-web
+
+services:
+  content-foundry-web:
+    # 커밋 SHA 태그나 다이제스트. latest 는 되돌릴 수 없어 쓰지 않는다
+    image: ${WEB_IMAGE:?}
+    environment:
+      API_ORIGIN: http://content-foundry-api:18080
+      # 127.0.0.1 은 아래 healthcheck 와 공개 전 SSH 터널 확인에 쓴다
+      WEB_ALLOWED_HOSTS: 127.0.0.1,${WEB_PUBLIC_HOST:?}
+    ports:
+      # 기본은 서버 안에서만 열린다. nginx 가 다른 서버에 있으면 내부망 주소를 넣고 nginx 만 닿게 막는다
+      - ${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-3000}:3000
+    networks:
+      - content-foundry
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/', { signal: AbortSignal.timeout(4000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    # API 의 요청 한도(10초)보다 길게 기다린다. 열린 스트리밍 연결은 이때 끊긴다
+    stop_grace_period: 15s
+    # 아래 한도는 측정 전의 가정이다. 배포 전에 대상 서버에서 확인한다
+    mem_limit: 384m
+    memswap_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+networks:
+  # API 와 함께 쓴다. 한쪽을 내려도 남도록 미리 만들어 둔다
+  content-foundry:
+    external: true

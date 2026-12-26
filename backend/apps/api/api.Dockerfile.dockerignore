@@ -1,0 +1,10 @@
+# 적은 것만 빌드에 보낸다. .env 나 로컬 빌드 결과가 섞이지 않는다.
+# jar 에 contracts/ 의 파일을 넣게 되면 여기와 api.Dockerfile 에도 더한다. Gradle 은 없는 폴더를 오류 없이 건너뛴다.
+*
+!backend/gradlew
+!backend/gradle
+!backend/*.gradle.kts
+!backend/gradle.properties
+!backend/**/build.gradle.kts
+!backend/**/gradle.lockfile
+!backend/**/src/main
