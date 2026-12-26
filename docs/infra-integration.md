@@ -32,6 +32,51 @@ Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 �
 
 DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). Dev 배포 자격증명은 prod 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
 
+## 렌더 이미지
+
+`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 317MB, 푼 크기는 1.27GB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 렌더 작업을 받는 Kotlin worker와 Compose 구성은 #20 뒤에 추가한다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다.
+
+```bash
+docker build -f workers/render/render.Dockerfile -t content-foundry-render .
+docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --cpuset-cpus 0-3 --memory 4g --memory-swap 4g --pids-limit 512 --tmpfs /tmp:size=256m \
+  -v render-out:/app/workers/render/out content-foundry-render
+```
+
+실행할 때 지킬 것은 다음과 같다.
+
+- 작업 폴더를 `/app/workers/render`로 둔다. Remotion은 작업 폴더를 기준으로 Chromium을 찾으므로 다른 곳에서 실행하면 내려받으려다 실패한다.
+- 쓰기는 `out`과 `/tmp`에만 필요하다. `out`에 호스트 폴더를 연결하면 UID 10001이 쓸 수 있어야 한다.
+- 컨테이너를 강제로 끝내면 `out`에 `.build-*` 폴더가 남는다. 작업마다 새 볼륨을 쓰거나 시작할 때 지운다.
+- 읽기 전용으로 띄우면 번들 캐시를 쓰지 못한다는 경고가 나오지만 결과에는 영향이 없다.
+- Remotion은 Chromium을 `--no-sandbox`로 실행한다. 컨테이너가 유일한 격리이므로 위의 네트워크 차단과 권한 제한을 함께 쓴다.
+
+### 권장 한도
+
+렌더 하나를 기준으로 한 시작값이다. 실제 서버에서 다시 잰 뒤 정한다.
+
+| 자원 | 권장 | 근거 |
+| --- | --- | --- |
+| CPU | 4코어, `cpuset`으로 지정 | 45초 영상에 4코어 60초대, 2코어 90초 안팎. Remotion은 보이는 코어 수만큼 탭을 연다. cgroup v1 호스트에서 `--cpus 2`를 줘도 4코어로 인식했고 `--cpuset-cpus`는 인식했다. cgroup v2는 확인하지 않음 |
+| 메모리 | 4GiB | 탭 4개에서 최대 2.3GiB. 3GiB는 성공, 2GiB는 메모리 초과로 실패. 남는 부분은 아직 없는 Kotlin worker와 큰 입력의 몫이다. 코어를 늘리면 탭도 늘어 다시 재야 한다 |
+| `out` 임시 디스크 | 4GiB | 시험 영상은 최대 75MiB. 입력을 번들 폴더에 복사하므로 입력 크기의 두 배에 결과와 여유를 더한다. 입력 영상 하나의 상한은 512MiB다 |
+| `/tmp` | 256MiB | 최대 38MiB. tmpfs라 메모리 한도에 포함된다 |
+| 프로세스 | 512 | 최대 163개 |
+| 종료 대기 | 10초 | 렌더 중 SIGTERM을 보내면 0.2초 안에 Chromium과 FFmpeg까지 끝나고 종료 코드는 143이다. 작업을 마무리하는 시간은 Kotlin worker를 넣을 때 다시 정한다 |
+
+측정 환경은 Linux x86_64 4코어, 메모리 15GiB, Docker 29.10.2이고, 이미지 5장과 15초 영상을 섞은 1080×1920 45초 영상(`scenes-5-images-video`)을 썼다. 메모리는 페이지 캐시를 뺀 값을 0.3초 간격으로 잰 최댓값이라 짧은 순간의 값은 빠졌을 수 있다.
+
+### 아키텍처
+
+같은 Dockerfile로 x86_64와 ARM64를 모두 빌드한다. 베이스 이미지, Chromium, Remotion이 두 아키텍처를 모두 제공한다.
+
+| 아키텍처 | 확인한 것 | 판단 |
+| --- | --- | --- |
+| x86_64 | 네트워크 없이 5초와 45초 영상을 렌더 | 렌더 서버의 기본값. 위의 한도는 여기에서 쟀다 |
+| ARM64 | QEMU 에뮬레이션에서 빌드하고 네트워크 없이 5초 영상을 렌더. 30번째 프레임이 x86_64와 픽셀까지 같음 | 동작은 하지만 실제 ARM64 장비의 속도와 메모리는 재지 않았다. 쓰기 전에 그 서버에서 45초 영상으로 다시 잰다 |
+
+두 아키텍처의 MP4 해시는 서로 다르다. 한 작업의 결과를 해시로 비교하려면 같은 아키텍처에서 렌더한다. 렌더는 CPU를 오래 쓰므로 다른 앱이 없는 x86_64 서버를 먼저 검토한다.
+
 ## 공유 환경 연결의 종료 조건
 
 1. **관찰** — 기존 서비스 health와 p95 응답, Kafka lag·ISR·broker 디스크, PostgreSQL 연결·잠금·I/O, MinIO 지연·용량, 호스트 CPU/RSS와 디스크 여유를 승인된 읽기 경로에서 기록한다. 피크 구간과 평상시를 구분한다.
