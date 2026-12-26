@@ -96,6 +96,35 @@ fun newChannel(port: Int, session: TestSession): UUID {
 fun startDiscovery(port: Int, session: TestSession, channel: Any, key: String = randomKey()): HttpResponse<String> =
     request(port, "POST", "/api/v1/channels/$channel/discovery-runs", *session.headers, "Idempotency-Key", key)
 
+fun createTopic(
+    port: Int,
+    session: TestSession,
+    channel: Any,
+    key: String = randomKey(),
+    title: String = "인터넷은 어떻게 바다를 건너갈까?",
+    brief: String? = null,
+): HttpResponse<String> = request(
+    port, "POST", "/api/v1/channels/$channel/topics", *session.headers, "Idempotency-Key", key,
+    body = Contracts.json.writeValueAsString(mapOf("title" to title, "brief" to brief)),
+)
+
+/** 만든 주제의 ID. */
+fun newTopic(port: Int, session: TestSession, channel: UUID): UUID {
+    val response = createTopic(port, session, channel)
+    assertEquals(201, response.statusCode(), response.body())
+    return UUID.fromString(Contracts.json.readTree(response.body())["topicId"].asString())
+}
+
+fun createContent(port: Int, session: TestSession, topic: Any, key: String = randomKey()): HttpResponse<String> =
+    request(port, "POST", "/api/v1/topics/$topic/contents", *session.headers, "Idempotency-Key", key)
+
+/** 만든 콘텐츠의 ID. */
+fun newContent(port: Int, session: TestSession, topic: UUID): UUID {
+    val response = createContent(port, session, topic)
+    assertEquals(201, response.statusCode(), response.body())
+    return UUID.fromString(Contracts.json.readTree(response.body())["contentId"].asString())
+}
+
 /** [action] 을 스레드 [count] 개에서 동시에 시작하고 번호 순서대로 결과를 돌려준다. */
 fun <T> concurrently(count: Int, action: (Int) -> T): List<T> {
     val barrier = CyclicBarrier(count)

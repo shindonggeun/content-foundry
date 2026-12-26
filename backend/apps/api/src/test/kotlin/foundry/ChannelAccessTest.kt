@@ -33,6 +33,10 @@ class ChannelAccessTest {
         "EDITOR, IMPORT_ASSET, true",
         "REVIEWER, IMPORT_ASSET, true",
         "OWNER, IMPORT_ASSET, true",
+        "VIEWER, EDIT_CONTENT, false",
+        "EDITOR, EDIT_CONTENT, true",
+        "REVIEWER, EDIT_CONTENT, true",
+        "OWNER, EDIT_CONTENT, true",
     )
     fun `role decides the action`(role: ChannelRole, action: ChannelAction, allowed: Boolean) {
         val result = runCatching { access(role).require(actor(), channelId, action) }

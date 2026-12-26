@@ -19,6 +19,8 @@
 - 발굴 실행은 범위와 커서가 생기기 전(P2)에는 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
+- `contents.version`은 콘텐츠 행을 바꿀 때마다 1씩 오르고 `If-Match`와 `VERSION_CONFLICT`가 비교하는 값이다. `revision_no`는 내용의 순번이고 승인과 작업의 `subject_version`이 된다. 승인처럼 내용을 바꾸지 않는 변경은 `version`만 올린다([ADR-036](decisions.md)).
+- `content_revisions`와 `scenes`는 추가만 한다. revision을 만든 트랜잭션이 장면을 1부터 `scene_count`까지 모두 넣어야 커밋된다. 두 테이블에 컬럼을 더하는 migration은 기존 행을 `DEFAULT`로만 채울 수 있다. `UPDATE`는 트리거가 막는다.
 - `RETRY_WAIT` due 시각, `RUNNING` lease, 미전송 outbox를 인덱싱한다. Inbox와 이벤트 tombstone은 허용 재생 기간과 복구 여유를 기준으로 보존한다.
 - 예산은 필요한 한도 행을 정해진 순서로 잠그고 예약·원장·공급사 요청을 한 트랜잭션에 커밋한 뒤, 트랜잭션 밖에서 제출한다. 제출하지 않은 것이 확인된 예약만 해제하고, 결과를 모르는 요청은 `NEEDS_RECONCILIATION`으로 두고 예약을 유지한다. 서로 다른 단위의 한도는 합산하지 않는다.
 - Flyway가 스키마를 소유한다. P0에서 빈 DB 마이그레이션과 재시작을 검사한다. 기존 데이터가 생기면 이전 버전 DB의 복제본을 대상으로 마이그레이션과 구버전 호환을 검증한다.
@@ -31,12 +33,52 @@
 - 멱등 기록은 업무 쓰기보다 먼저 같은 트랜잭션에 넣는다. 같은 키의 요청은 앞의 트랜잭션이 끝날 때까지 기다렸다가 저장된 응답이나 409를 받고, 앞의 트랜잭션이 롤백되면 첫 요청이 된다. 10초 안에 끝나지 않으면 롤백하고 500이며, 같은 키로 다시 보낼 수 있다.
 - 성공한 응답의 상태, `Location`, 본문만 저장하고 재요청에 그대로 돌려준다. 오류는 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다. 응답을 받지 못한 요청은 같은 키로 다시 보내 결과를 확인한다.
 
+### 콘텐츠 내용 해시
+
+`content_revisions.content_hash`는 저장한 글자 그대로 만든 `content-v1` 해시다. 요청 해시와 같은 `길이:값` 모양의 SHA-256이고, 아래 값을 이 순서로 넣는다.
+
+1. `content-v1`, `title`, 제목, `scenes`, 장면 수
+2. 장면마다 순서대로 `durationMs`, 목표 길이, `narration`, 내레이션, `caption`, 자막
+3. 값이 있을 때만 `imagePrompt`와 그 값, `videoPrompt`와 그 값
+
+- ID, `revision_no`, 시각, 작성자, 출처는 넣지 않는다. 다른 콘텐츠라도 내용이 같으면 해시가 같고, 장면 하나나 장면 순서만 바뀌어도 달라진다.
+- 값을 정규화하지 않는다. 대신 NFC가 아니거나 공백만 있는 값, 제어 문자(줄바꿈 제외, 제목은 줄바꿈도)를 거절한다.
+- 선택 필드를 더할 때는 값이 있을 때만 뒤에 넣어 기존 해시를 유지한다. 필수 필드를 더하거나 순서를 바꾸면 `content-v2`로 올린다.
+- 승인의 `subjectHash`는 이 해시와 근거 묶음 등을 묶은 다른 값이고 #22가 정한다.
+
+### 콘텐츠 상태
+
+| 현재 | 다음 | 새 revision을 저장하면 |
+| --- | --- | --- |
+| `DRAFT` | `RESEARCH_READY` | 그대로 |
+| `RESEARCH_READY` | `CLAIMS_VERIFIED` | 그대로 |
+| `CLAIMS_VERIFIED` | `SCRIPT_READY` | 그대로 |
+| `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW` | 그대로 |
+| `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING` | `SCRIPT_READY` |
+| `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` |
+| `RENDER_READY` | `RENDERING` | `SCRIPT_READY` |
+| `RENDERING` | `REVIEW_REQUIRED` | `SCRIPT_READY` |
+| `REVIEW_REQUIRED` | `APPROVED` | `SCRIPT_READY` |
+| `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` |
+| `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 |
+| `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 |
+| `PUBLISH_APPROVAL_REQUIRED` | `SCHEDULED`, `PUBLISHED` | 저장할 수 없음 |
+| `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 |
+| `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 |
+
+표에 없는 전이는 허용하지 않는다. 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`)과 새 revision 저장뿐이다.
+
+콘텐츠에 속한 것을 바꾸는 트랜잭션은 `contents` 행을 먼저 잠근다. 검수 요청 뒤에 내용이 바뀌면 상태가 되돌아가지만, 이전 승인의 무효 여부는 상태가 아니라 승인에 묶인 버전과 해시로 판단한다.
+
+직접 등록한 주제는 `TRIAGED`로 시작한다. 주제 승인은 1차 확인에서 따로 기록한다(ADR-027). `HOLD`와 `REJECTED`인 주제에는 콘텐츠를 만들 수 없다(422).
+
 ## REST / SSE
 
 | 작업 | v1 진입점 | 확인할 응답과 효과 |
 | --- | --- | --- |
 | 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401 |
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
+| 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
@@ -110,6 +152,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | --- | --- | --- | --- | --- | --- |
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 콘텐츠와 revision 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 파일 조회·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |

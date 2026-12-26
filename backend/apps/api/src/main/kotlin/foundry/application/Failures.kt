@@ -12,3 +12,6 @@ class IdempotencyConflictException : RuntimeException("같은 멱등 키를 다�
 /** 형식은 맞지만 업무 규칙상 처리할 수 없다. [reasons] 는 입력 이름별 이유다. */
 class UnprocessableRequestException(val reasons: Map<String, String>) :
     RuntimeException("처리할 수 없는 입력입니다: ${reasons.keys}")
+
+/** 호출자가 읽은 뒤 대상이 바뀌었다. */
+class VersionConflictException : RuntimeException("그 사이 버전이 바뀌었습니다")

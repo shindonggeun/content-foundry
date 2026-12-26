@@ -1,6 +1,8 @@
 package foundry
 
+import foundry.application.content.ContentState
 import foundry.application.stableHash
+import foundry.application.topic.TopicStatus
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestUser
@@ -17,23 +19,31 @@ import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val flyway: Flyway,
+    transactions: PlatformTransactionManager,
 ) {
     private class Json(val text: String)
 
+    private val transaction = TransactionTemplate(transactions)
+
     @Test
     fun `migrations apply once to an empty database`() {
-        assertEquals("3", flyway.info().current().version.version)
+        val info = flyway.info()
+        // 번호를 적지 않는다. migration 을 더할 때마다 고치지 않게 한다
+        assertEquals(emptyList<String>(), info.all().filterNot { it.state.isApplied }.map { it.script })
+        assertEquals(info.all().maxOf { it.version }, info.current().version)
         assertEquals(0, flyway.migrate().migrationsExecuted)
     }
 
@@ -213,6 +223,111 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     @Test
+    fun `topics and contents are checked`() {
+        val channel = channel()
+        assertRejected("topics_status") { insert("topics", topicRow(channel) + ("status" to "DRAFT")) }
+        listOf("title", "brief").forEach { column ->
+            listOf("", " \n").forEach {
+                assertRejected("topics_text_not_blank") { insert("topics", topicRow(channel) + (column to it)) }
+            }
+        }
+        val topic = topic(channel)
+        val content = contentRow(channel, topic)
+        assertRejected("contents_state") { insert("contents", content + ("state" to "TRIAGED")) }
+        assertRejected("contents_version") { insert("contents", content + ("version" to 0)) }
+        // 한 주제에 콘텐츠가 여러 개일 수 있다
+        repeat(2) { insert("contents", contentRow(channel, topic)) }
+    }
+
+    @Test
+    fun `code knows every topic and content state the database allows`() {
+        val names = mapOf("topics_status" to TopicStatus.entries, "contents_state" to ContentState.entries)
+        names.forEach { (constraint, entries) ->
+            val check = jdbc.sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = ?")
+                .param(constraint).query(String::class.java).single()
+            val states = Regex("'([A-Z_]+)'").findAll(check).map { it.groupValues[1] }.toSet()
+            assertEquals(entries.map { it.name }.toSet(), states)
+        }
+    }
+
+    @Test
+    fun `revisions and scenes are checked`() {
+        val channel = channel()
+        val content = content(channel)
+        val revision = revisionRow(channel, content)
+        fun rejectedRevision(constraint: String, change: Pair<String, Any?>) =
+            assertRejected(constraint) { insertRevision(revision + change) }
+        rejectedRevision("content_revisions_revision_no", "revision_no" to 0)
+        rejectedRevision("content_revisions_title_not_blank", "title" to " ")
+        rejectedRevision("content_revisions_scene_count", "scene_count" to 0)
+        rejectedRevision("content_revisions_scene_count", "scene_count" to 61)
+        rejectedRevision("content_revisions_hash_format", "content_hash" to "A".repeat(64))
+
+        fun rejectedScene(constraint: String, change: Pair<String, Any?>) =
+            assertRejected(constraint) { insertRevision(revision) { it + change } }
+        rejectedScene("scenes_seq", "seq" to 0)
+        rejectedScene("scenes_duration", "duration_ms" to 0)
+        rejectedScene("scenes_duration", "duration_ms" to 60_001)
+        listOf("narration", "caption", "image_prompt", "video_prompt").forEach {
+            rejectedScene("scenes_text_not_blank", it to " ")
+        }
+
+        insertRevision(revision)
+        val again = revision + ("id" to UUID.randomUUID())
+        assertRejected("content_revisions_content_revision_no_key") { insertRevision(again) }
+        insertRevision(again + ("revision_no" to 2))
+    }
+
+    /** 커밋된 revision 에는 빈 자리도 남는 자리도 없다. 있으면 저장된 해시와 내용이 어긋난다. */
+    @Test
+    fun `scenes fill exactly the places of their revision`() {
+        val channel = channel()
+        val revision = revisionRow(channel, content(channel)) + ("scene_count" to 2)
+        // 장면 없이 자동 커밋하거나 하나만 넣고 커밋한다
+        assertRejected("content_revisions_scenes_complete") { insert("content_revisions", revision) }
+        assertRejected("content_revisions_scenes_complete") { insertRevision(revision, seqs = listOf(2)) }
+        assertRejected("scenes_seq_within_revision") { insertRevision(revision, seqs = listOf(1, 3)) }
+        assertRejected("scenes_revision_seq_key") { insertRevision(revision, seqs = listOf(1, 1)) }
+
+        insertRevision(revision, seqs = listOf(2, 1))
+        val id = revision["id"] as UUID
+        assertRejected("scenes_seq_within_revision") { insert("scenes", sceneRow(channel, id, seq = 3)) }
+        assertRejected("scenes_revision_seq_key") { insert("scenes", sceneRow(channel, id, seq = 2)) }
+    }
+
+    @Test
+    fun `content rows cannot point at another channel or another content`() {
+        val (channel, other) = List(2) { channel() }
+        assertRejected("contents_topic_fk") { insert("contents", contentRow(channel, topic(other))) }
+        val (content, sibling, foreign) = listOf(content(channel), content(channel), content(other))
+        assertRejected("content_revisions_content_fk") { insertRevision(revisionRow(channel, foreign)) }
+        assertRejected("scenes_revision_fk") {
+            insertRevision(revisionRow(channel, content)) { it + ("channel_id" to other) }
+        }
+
+        val point = "UPDATE contents SET current_revision_id = ? WHERE id = ?"
+        listOf(revision(channel, sibling), revision(other, foreign), UUID.randomUUID()).forEach {
+            assertRejected("contents_current_revision_fk") { jdbc.sql(point).params(it, content).update() }
+        }
+        assertEquals(1, jdbc.sql(point).params(revision(channel, content), content).update())
+    }
+
+    @Test
+    fun `revisions and scenes are append only`() {
+        val channel = channel()
+        revision(channel, content(channel))
+        mapOf("content_revisions" to "title", "scenes" to "narration").forEach { (table, column) ->
+            val change = "UPDATE $table SET $column = 'changed' WHERE channel_id = ?"
+            assertRejected("append-only table: $table") { jdbc.sql(change).param(channel).update() }
+            val removal = "DELETE FROM $table WHERE channel_id = ?"
+            assertRejected("append-only table: $table") { jdbc.sql(removal).param(channel).update() }
+        }
+        assertRejected("append-only table: scenes") { jdbc.sql("TRUNCATE scenes").update() }
+        // 가리키는 테이블이 있어 CASCADE 없이는 다른 오류가 먼저 난다
+        assertRejected("append-only table: ") { jdbc.sql("TRUNCATE content_revisions CASCADE").update() }
+    }
+
+    @Test
     fun `recovery scans use partial indexes`() {
         val conditions = mapOf(
             "jobs_retry_due_idx" to "RETRY_WAIT",
@@ -316,6 +431,40 @@ class PostgresMigrationTest @Autowired constructor(
     private fun channel(slug: String = randomSlug()): UUID = UUID.randomUUID().also {
         insert("channels", mapOf("id" to it, "slug" to slug, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
     }
+
+    private fun topicRow(channel: UUID) =
+        mapOf("id" to UUID.randomUUID(), "channel_id" to channel, "title" to "주제", "status" to "TRIAGED")
+
+    private fun topic(channel: UUID): UUID = topicRow(channel).let { insert("topics", it); it["id"] as UUID }
+
+    private fun contentRow(channel: UUID, topic: UUID) =
+        mapOf("id" to UUID.randomUUID(), "channel_id" to channel, "topic_id" to topic, "state" to "DRAFT")
+
+    private fun content(channel: UUID): UUID =
+        contentRow(channel, topic(channel)).let { insert("contents", it); it["id"] as UUID }
+
+    private fun revisionRow(channel: UUID, content: UUID) = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "content_id" to content, "revision_no" to 1,
+        "title" to "제목", "scene_count" to 1, "content_hash" to stableHash("a"),
+    )
+
+    private fun sceneRow(channel: UUID, revision: UUID, seq: Int) = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "revision_id" to revision, "seq" to seq,
+        "duration_ms" to 5000, "narration" to "내레이션", "caption" to "자막",
+    )
+
+    /** 장면은 revision 과 같은 트랜잭션에서 넣어야 커밋된다. [seqs] 마다 장면 하나를 [change] 로 바꿔 넣는다. */
+    private fun insertRevision(
+        revision: Map<String, Any?>,
+        seqs: List<Int> = listOf(1),
+        change: (Map<String, Any?>) -> Map<String, Any?> = { it },
+    ) = transaction.executeWithoutResult {
+        insert("content_revisions", revision)
+        seqs.forEach { insert("scenes", change(sceneRow(revision["channel_id"] as UUID, revision["id"] as UUID, it))) }
+    }
+
+    private fun revision(channel: UUID, content: UUID): UUID =
+        revisionRow(channel, content).let { insertRevision(it); it["id"] as UUID }
 
     private fun job(channel: UUID, id: UUID = UUID.randomUUID()) = mapOf(
         "id" to id, "channel_id" to channel, "subject_type" to "CHANNEL", "subject_id" to channel,
