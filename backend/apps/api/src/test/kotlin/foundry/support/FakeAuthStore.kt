@@ -91,10 +91,6 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
         }
     }
 
-    override fun revoke(tokenHash: String) {
-        sessions.remove(tokenHash)
-    }
-
     override fun listActive(userId: UUID): List<DeviceSession> = sessions.values
         .filter { it.user.id == userId }
         .sortedByDescending { it.createdAt }
@@ -111,15 +107,12 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
         sessions.values.removeIf { it.user.id == userId && it.id != keep }
     }
 
+    override fun isActive(sessionId: UUID): Boolean = sessions.values.any { it.id == sessionId }
+
     override fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean {
         val session = sessions.remove(oldHash) ?: return false
         sessions[newHash] = session.verifiedAt(now)
         return true
-    }
-
-    override fun markVerified(sessionId: UUID): Boolean {
-        val tokenHash = sessions.entries.firstOrNull { it.value.id == sessionId }?.key ?: return false
-        return sessions.computeIfPresent(tokenHash) { _, session -> session.verifiedAt(now) } != null
     }
 
     override fun clearVerified(userId: UUID) =
@@ -130,7 +123,7 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
     }
 
     override fun lock(userId: UUID) = LockedMfa(
-        now, mfa[userId]?.run { MfaRecord(enabled, isFresh(), keyId, sealedSecret, lastUsedStep) },
+        now, mfa[userId]?.run { MfaRecord(enabled, updatedAt, keyId, sealedSecret, lastUsedStep) },
     )
 
     override fun savePending(userId: UUID, keyId: String, sealedSecret: ByteArray): Boolean {
@@ -139,14 +132,12 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
     }
 
     override fun enable(userId: UUID, step: Long): Boolean =
-        change(userId, { !it.enabled && it.isFresh() }) { StoredMfa(it.keyId, it.sealedSecret, now, true, step) }
+        change(userId, { !it.enabled }) { StoredMfa(it.keyId, it.sealedSecret, now, true, step) }
 
     override fun advanceStep(userId: UUID, step: Long): Boolean =
         change(userId, { it.enabled && it.lastUsedStep < step }) {
             StoredMfa(it.keyId, it.sealedSecret, now, true, step)
         }
-
-    private fun StoredMfa.isFresh() = updatedAt.isAfter(now.minus(Duration.ofMinutes(10)))
 
     private fun change(userId: UUID, condition: (StoredMfa) -> Boolean, update: (StoredMfa) -> StoredMfa): Boolean {
         var changed = false

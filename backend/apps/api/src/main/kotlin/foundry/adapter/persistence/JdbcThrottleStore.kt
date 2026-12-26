@@ -60,11 +60,12 @@ class JdbcThrottleStore(private val jdbc: JdbcClient) : ThrottleStore {
             .update()
     }
 
+    /** 여기서는 `now()` 를 쓴다. `clock_timestamp()` 는 인덱스 조건이 되지 못한다. */
     override fun purge(): Int = jdbc
         .sql(
             """
             DELETE FROM auth_throttles
-            WHERE window_started_at <= clock_timestamp() - $WINDOW AND blocked_until <= clock_timestamp()
+            WHERE window_started_at <= now() - $WINDOW AND blocked_until <= now()
             """,
         )
         .update()

@@ -3,8 +3,8 @@ package foundry.api.auth
 import foundry.api.TextField
 import foundry.api.readTextFields
 import foundry.api.traceId
-import foundry.application.auth.MfaResult
 import foundry.application.auth.MfaService
+import foundry.application.auth.OpenedSession
 import foundry.application.auth.Session
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
@@ -38,8 +38,8 @@ class MfaController(
 ) {
     @PostMapping("$PATH/verify", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun verify(@AuthenticationPrincipal session: Session, request: HttpServletRequest): ResponseEntity<SessionInfo> {
-        val result = mfa.verify(session, request.code(CODE), request.traceId)
-        return result.toResponse(result.session.toInfo())
+        val opened = mfa.verify(session, request.code(CODE), request.traceId)
+        return opened.toResponse(opened.session.toInfo())
     }
 
     @PostMapping("$PATH/totp", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -55,8 +55,8 @@ class MfaController(
         @AuthenticationPrincipal session: Session,
         request: HttpServletRequest,
     ): ResponseEntity<TotpConfirmation> {
-        val (result, recoveryCodes) = mfa.confirmEnrollment(session, request.code(APP_CODE), request.traceId)
-        return result.toResponse(TotpConfirmation(result.session.toInfo(), recoveryCodes))
+        val (opened, recoveryCodes) = mfa.confirmEnrollment(session, request.code(APP_CODE), request.traceId)
+        return opened.toResponse(TotpConfirmation(opened.session.toInfo(), recoveryCodes))
     }
 
     @PostMapping("$PATH/totp/disable", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -70,12 +70,11 @@ class MfaController(
     private fun HttpServletRequest.code(field: TextField) = readTextFields(field).getValue(field.name)
 
     /** 토큰을 바꿔도 세션의 만료 시각은 그대로라 남은 시간만큼만 쿠키를 둔다. 둘 다 DB 시각이다. */
-    private fun <T : Any> MfaResult.toResponse(body: T): ResponseEntity<T> {
-        val response = ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-        rotatedToken?.let {
-            val remaining = Duration.between(session.mfa.verifiedAt, session.expiresAt)
-            response.header(HttpHeaders.SET_COOKIE, properties.sessionCookie(it, remaining))
-        }
-        return response.body(body)
+    private fun <T : Any> OpenedSession.toResponse(body: T): ResponseEntity<T> {
+        val remaining = Duration.between(session.mfa.verifiedAt, session.expiresAt)
+        return ResponseEntity.ok()
+            .header(HttpHeaders.SET_COOKIE, properties.sessionCookie(token, remaining))
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(body)
     }
 }

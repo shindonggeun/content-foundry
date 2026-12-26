@@ -1,5 +1,7 @@
 -- 2단계 인증(TOTP, 복구 코드), 로그인 시도 제한, 기기 목록 (ADR-037).
 -- 이미 있는 세션은 mfa_verified_at 이 NULL 이다. 필수 설정이거나 TOTP 를 켠 사용자의 세션은 확인 전까지 대기다.
+-- 긴 조회를 기다리는 동안 뒤의 세션 조회가 모두 줄을 서지 않게, 5초 안에 잠그지 못하면 실패한다. 다시 기동하면 된다
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE user_sessions
     ADD COLUMN mfa_verified_at TIMESTAMPTZ,
     ADD COLUMN user_agent VARCHAR(200),

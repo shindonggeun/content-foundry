@@ -50,8 +50,6 @@ interface SessionStore {
     /** 끝난 세션, 비활성 사용자의 세션은 null. */
     fun findActive(tokenHash: String): ActiveSession?
 
-    fun revoke(tokenHash: String)
-
     /** 최근에 로그인한 50개. */
     fun listActive(userId: UUID): List<DeviceSession>
 
@@ -60,11 +58,10 @@ interface SessionStore {
 
     fun revokeOthers(userId: UUID, keep: UUID)
 
-    /** 토큰을 바꾸면서 2단계 인증을 확인한 세션으로 만든다. 끝났거나 토큰이 이미 바뀐 세션은 false. */
-    fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean
+    fun isActive(sessionId: UUID): Boolean
 
-    /** 확인한 시각을 새로 적는다. 끝난 세션은 false. */
-    fun markVerified(sessionId: UUID): Boolean
+    /** 토큰을 바꾸면서 지금 2단계 인증을 확인한 세션으로 만든다. 끝났거나 토큰이 이미 바뀐 세션은 false. */
+    fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean
 
     fun clearVerified(userId: UUID)
 
@@ -72,10 +69,10 @@ interface SessionStore {
     fun verifiedWithin(sessionId: UUID, window: Duration): Boolean
 }
 
-/** [enabled] 가 false 면 등록 대기이고, [fresh] 일 때만 확인할 수 있다. */
+/** [enabled] 가 false 면 등록 대기이고, 그때 [updatedAt] 은 등록을 시작한 시각이다. */
 class MfaRecord(
     val enabled: Boolean,
-    val fresh: Boolean,
+    val updatedAt: Instant,
     val keyId: String,
     val sealedSecret: ByteArray,
     val lastUsedStep: Long,
@@ -92,7 +89,7 @@ interface MfaStore {
     /** 등록 대기로 저장한다. 앞의 대기는 덮어쓰고, 이미 켜져 있으면 false. */
     fun savePending(userId: UUID, keyId: String, sealedSecret: ByteArray): Boolean
 
-    /** 시작한 지 10분이 지났거나 이미 켜져 있으면 false. */
+    /** 이미 켜져 있으면 false. */
     fun enable(userId: UUID, step: Long): Boolean
 
     /** 이미 받은 단계이거나 그 앞이면 false. */

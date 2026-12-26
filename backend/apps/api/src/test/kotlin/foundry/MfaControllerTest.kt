@@ -67,9 +67,10 @@ class MfaControllerTest @Autowired constructor(
         val confirmed = confirmTotp(port, session, totpCode(secret, store.now))
         assertBody("TotpConfirmation", confirmed)
         assertEquals(10, recoveryCodes(confirmed).toSet().size)
-        assertEquals(emptyList<String>(), confirmed.headers().allValues("Set-Cookie"), "대기가 아니면 쿠키를 바꾸지 않는다")
-        assertEquals(session.csrfToken, session.after(confirmed, "/session").csrfToken)
-        val mfa = session.mfa()
+        val verified = session.after(confirmed, "/session")
+        // 켜기 전에 심거나 훔친 쿠키가 확인된 세션이 되지 않는다
+        assertError(401, "AUTHENTICATION_REQUIRED", request(port, "GET", "/api/v1/auth/session", *session.headers))
+        val mfa = verified.mfa()
         assertEquals(listOf(true, false), listOf(mfa["enrolled"].asBoolean(), mfa["pending"].asBoolean()))
         assertEquals(store.now.toString(), mfa["verifiedAt"].asString())
         assertError(401, "AUTHENTICATION_REQUIRED", request(port, "GET", "/api/v1/auth/session", *other.headers))
@@ -125,10 +126,10 @@ class MfaControllerTest @Autowired constructor(
         val enrolled = enroll()
         assertWrongCode(verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now)))
         store.now = store.now.plusSeconds(60)
-        assertEquals(200, verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now)).statusCode())
-        assertWrongCode(verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now)))
-        assertWrongCode(verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now, steps = -1)))
-        assertEquals(200, verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now, steps = 1)).statusCode())
+        val session = enrolled.session.after(verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now)))
+        assertWrongCode(verifyMfa(port, session, totpCode(enrolled.secret, store.now)))
+        assertWrongCode(verifyMfa(port, session, totpCode(enrolled.secret, store.now, steps = -1)))
+        assertEquals(200, verifyMfa(port, session, totpCode(enrolled.secret, store.now, steps = 1)).statusCode())
     }
 
     @Test
@@ -146,7 +147,7 @@ class MfaControllerTest @Autowired constructor(
     }
 
     @Test
-    fun `verifying again keeps the cookie and renews recent authentication`() {
+    fun `verifying again changes the cookie and renews recent authentication`() {
         val enrolled = enroll()
         val sessionId = enrolled.session.id()
         recentMfa.require(sessionId)
@@ -155,8 +156,9 @@ class MfaControllerTest @Autowired constructor(
 
         val response = verifyMfa(port, enrolled.session, totpCode(enrolled.secret, store.now))
         assertBody("SessionInfo", response)
-        assertEquals(emptyList<String>(), response.headers().allValues("Set-Cookie"))
-        assertEquals(enrolled.session.csrfToken, enrolled.session.after(response).csrfToken)
+        val renewed = enrolled.session.after(response)
+        assertEquals(sessionId, renewed.id())
+        assertError(401, "AUTHENTICATION_REQUIRED", request(port, "GET", "/api/v1/auth/session", *enrolled.session.headers))
         recentMfa.require(sessionId)
     }
 

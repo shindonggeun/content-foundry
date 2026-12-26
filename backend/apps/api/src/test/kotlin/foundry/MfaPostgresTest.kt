@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.application.auth.AuthService
 import foundry.application.auth.MfaStore
 import foundry.application.auth.PasswordHasher
 import foundry.application.auth.RecentMfa
@@ -54,13 +55,15 @@ class MfaPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
+    private val auth: AuthService,
     private val recentMfa: RecentMfa,
     private val mfaStore: MfaStore,
     private val throttleStore: ThrottleStore,
     private val tx: TransactionOperations,
 ) {
     private val user = jdbc.addUser(passwords)
-    private val session = user.openSession(port)
+    /** TOTP 를 켜면 새 쿠키로 바뀐다. */
+    private var session = user.openSession(port)
 
     /** [session] 으로 TOTP 를 켠 뒤의 비밀값과 복구 코드. */
     private class Enrollment(val secret: String, val codes: List<String>)
@@ -101,8 +104,9 @@ class MfaPostgresTest @Autowired constructor(
         assertEquals(listOf(200, 409), responses.map { it.statusCode() }.sorted())
         assertEquals(10, jdbc.count("mfa_recovery_codes WHERE user_id = ?", user.id))
         assertEquals(1, audits("MFA_ENABLED"))
-        val codes = recoveryCodes(responses.single { it.statusCode() == 200 })
-        assertEquals(200, verifyMfa(port, session, codes.first()).statusCode())
+        val confirmed = responses.single { it.statusCode() == 200 }
+        val verified = session.after(confirmed, "/session")
+        assertEquals(200, verifyMfa(port, verified, recoveryCodes(confirmed).first()).statusCode())
     }
 
     /** 잠금을 기다린 뒤에 다시 읽지 않으면, 앞의 비밀값으로 확인하고 확인하지 않은 비밀값을 켜게 된다. */
@@ -142,6 +146,29 @@ class MfaPostgresTest @Autowired constructor(
         assertError(401, "AUTHENTICATION_REQUIRED", response)
         assertEquals(0, jdbc.count("mfa_recovery_codes WHERE user_id = ? AND used_at IS NOT NULL", user.id))
         assertEquals(0, audits("MFA_RECOVERY_CODE_USED"))
+    }
+
+    @Test
+    fun `a session ended while waiting cannot turn the second step off`() {
+        val enrollment = enroll()
+        val ended = session
+        val survivor = user.openSession(port)
+        val response = afterWaiting("UPDATE user_sessions SET revoked_at = now() WHERE user_id = ? AND id = '${ended.id()}'") {
+            postAuth(port, ended, "mfa/totp/disable", "code", enrollment.codes.first())
+        }
+        assertError(401, "AUTHENTICATION_REQUIRED", response)
+        assertEquals(1, jdbc.count("user_mfa WHERE user_id = ? AND enabled_at IS NOT NULL", user.id))
+        assertEquals(200, verifyMfa(port, survivor, enrollment.codes.first()).statusCode())
+    }
+
+    /** 다른 탭의 확인이 토큰을 바꾸기 직전에 로그아웃을 누른 경우. */
+    @Test
+    fun `logout ends the session even when its token changes meanwhile`() {
+        val enrollment = enroll()
+        val before = auth.findSession(session.cookie.substringAfter('='))!!
+        val renewed = session.after(verifyMfa(port, session, enrollment.codes.first()))
+        auth.logout(before)
+        assertRefused(renewed)
     }
 
     @Test
@@ -203,6 +230,41 @@ class MfaPostgresTest @Autowired constructor(
         }
     }
 
+    /** 키를 잃었을 때의 복구 절차(recovery-runbook). */
+    @Test
+    fun `recovery codes work without the encryption key`() {
+        val enrollment = enroll()
+        jdbc.sql("UPDATE user_mfa SET key_id = '0000000000000000' WHERE user_id = ?").param(user.id).update()
+        assertError(500, "INTERNAL_ERROR", verifyMfa(port, session, jdbc.freshTotpCode(user, enrollment.secret)))
+        val verified = session.after(verifyMfa(port, session, enrollment.codes[0]))
+        assertEquals(200, postAuth(port, verified, "mfa/totp/disable", "code", enrollment.codes[1]).statusCode())
+    }
+
+    @Test
+    fun `failed audit keeps the session that was being ended`() {
+        val other = user.openSession(port)
+        val otherId = other.id()
+        jdbc.whileFailing("INSERT", "audit_log", "NEW.actor_id = '${user.id}'") {
+            assertError(500, "INTERNAL_ERROR", end(otherId))
+        }
+        assertEquals(otherId, other.id())
+    }
+
+    @Test
+    fun `only the latest fifty sessions are listed`() {
+        jdbc.sql(
+            """
+            INSERT INTO user_sessions (id, user_id, token_hash, created_at, expires_at)
+            SELECT gen_random_uuid(), ?, md5(n || ?) || md5(?), now() - n * INTERVAL '1 minute', now() + INTERVAL '1 hour'
+            FROM generate_series(1, 50) n
+            """,
+        ).params(user.id, user.loginId, user.loginId).update()
+        val list = request(port, "GET", "/api/v1/auth/sessions", *session.headers)
+        val items = Contracts.json.readTree(list.body())["items"].values()
+        assertEquals(50, items.size)
+        assertEquals(true, items.first()["current"].asBoolean())
+    }
+
     @Test
     fun `only live sessions of the user are listed and ended`() {
         val (ended, expired) = List(2) { user.openSession(port) }
@@ -260,7 +322,9 @@ class MfaPostgresTest @Autowired constructor(
 
     private fun enroll(): Enrollment {
         val secret = user.startTotp(port, session)
-        return Enrollment(secret, recoveryCodes(confirmTotp(port, session, jdbc.freshTotpCode(user, secret))))
+        val confirmed = confirmTotp(port, session, jdbc.freshTotpCode(user, secret))
+        session = session.after(confirmed, "/session")
+        return Enrollment(secret, recoveryCodes(confirmed))
     }
 
     private fun storedSecret(): String =

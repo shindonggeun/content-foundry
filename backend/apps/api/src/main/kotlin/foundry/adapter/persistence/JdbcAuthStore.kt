@@ -81,12 +81,6 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         }
         .optional().getOrNull()
 
-    override fun revoke(tokenHash: String) {
-        jdbc.sql("UPDATE user_sessions SET revoked_at = now() WHERE token_hash = :tokenHash AND revoked_at IS NULL")
-            .param("tokenHash", tokenHash)
-            .update()
-    }
-
     override fun listActive(userId: UUID): List<DeviceSession> = jdbc
         .sql(
             """
@@ -122,11 +116,22 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         .update() == 1
 
     override fun revokeOthers(userId: UUID, keep: UUID) {
-        jdbc.sql("UPDATE user_sessions SET revoked_at = now() WHERE user_id = :userId AND id <> :keep AND revoked_at IS NULL")
+        jdbc.sql(
+            """
+            UPDATE user_sessions SET revoked_at = now()
+            WHERE user_id = :userId AND id <> :keep AND revoked_at IS NULL AND expires_at > now()
+            """,
+        )
             .param("userId", userId)
             .param("keep", keep)
             .update()
     }
+
+    override fun isActive(sessionId: UUID): Boolean = jdbc
+        .sql("SELECT count(*) FROM user_sessions WHERE id = :id AND revoked_at IS NULL AND expires_at > now()")
+        .param("id", sessionId)
+        .query(Int::class.java)
+        .single() == 1
 
     override fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean = jdbc
         .sql(
@@ -140,18 +145,13 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         .param("newHash", newHash)
         .update() == 1
 
-    override fun markVerified(sessionId: UUID): Boolean = jdbc
-        .sql(
+    override fun clearVerified(userId: UUID) {
+        jdbc.sql(
             """
-            UPDATE user_sessions SET mfa_verified_at = now()
-            WHERE id = :id AND revoked_at IS NULL AND expires_at > now()
+            UPDATE user_sessions SET mfa_verified_at = NULL
+            WHERE user_id = :userId AND mfa_verified_at IS NOT NULL AND revoked_at IS NULL AND expires_at > now()
             """,
         )
-        .param("id", sessionId)
-        .update() == 1
-
-    override fun clearVerified(userId: UUID) {
-        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = NULL WHERE user_id = :userId AND mfa_verified_at IS NOT NULL")
             .param("userId", userId)
             .update()
     }

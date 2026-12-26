@@ -6,7 +6,8 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicLong
 
 /** 시도가 많아 잠시 막혔다. 계정이 있는지, 값이 맞는지는 알려 주지 않는다. */
-class TooManyAttemptsException(val retryAfter: Duration) : RuntimeException("시도가 많아 잠시 막혔습니다")
+class TooManyAttemptsException(val scope: ThrottleScope, val retryAfter: Duration) :
+    RuntimeException("시도가 많아 잠시 막혔습니다")
 
 /**
  * 로그인과 코드 확인의 시도 제한. 확인하기 전에 [reserve] 로 세고 성공하면 되돌린다.
@@ -18,7 +19,8 @@ class AttemptThrottle(private val store: ThrottleStore) {
 
     fun reserve(scope: ThrottleScope, key: String) {
         purgeSometimes()
-        store.reserve(scope, keyHash(scope, key), DELAYS.getValue(scope))?.let { throw TooManyAttemptsException(it) }
+        store.reserve(scope, keyHash(scope, key), DELAYS.getValue(scope))
+            ?.let { throw TooManyAttemptsException(scope, it) }
     }
 
     fun reset(scope: ThrottleScope, key: String) = quietly { store.reset(scope, keyHash(scope, key)) }

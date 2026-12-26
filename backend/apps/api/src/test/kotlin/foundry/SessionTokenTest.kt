@@ -20,7 +20,7 @@ class SessionTokenTest {
     private val store = FakeAuthStore()
     private val auth = AuthService(
         store, store, passwords, AttemptThrottle(store), FakeAuditStore(), TransactionOperations.withoutTransaction(),
-        AuthSettings(Duration.ofHours(12), mfaRequired = false, "Content Foundry", Duration.ofMinutes(10)),
+        AuthSettings(Duration.ofHours(12), mfaRequired = false, "Content Foundry"),
     )
     private val client = ClientInfo("192.0.2.1", userAgent = null)
     private val user = store.addUser(passwords)
