@@ -7,6 +7,7 @@
 | 범위 | 테이블과 규칙 |
 | --- | --- |
 | 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
+| 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
@@ -83,6 +84,7 @@
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
+| ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
@@ -101,7 +103,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `MFA_REQUIRED` | 401 | 세션은 유효하지만 2단계 인증을 아직 확인하지 않음 |
 | `CSRF_TOKEN_INVALID` | 403 | 세션은 유효하지만 변경 요청에 그 세션의 `X-CSRF-Token`이 없음 |
 | `RECENT_MFA_REQUIRED` | 403 | 최근 10분 안에 2단계 인증을 확인하지 않고 민감한 작업을 요청함. TOTP를 켜지 않은 사용자 포함 |
-| `CHANNEL_ACCESS_DENIED` | 403 | 채널 멤버지만 그 행동의 권한이 없음. 채널 등록은 관리자가 아님 |
+| `CHANNEL_ACCESS_DENIED` | 403 | 채널 멤버지만 그 행동의 권한이 없음. 채널 등록과 ChatGPT 연결은 관리자가 아님. 예약 작업 동의는 연결한 본인이 아님 |
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
@@ -178,6 +180,23 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 
 편집한 사람이 검수자이면 자기 편집을 승인할 수 있다. 한 사람이 운영하는 것을 전제로 하며, 여러 명이 쓰기 전에 다시 정한다.
+
+### ChatGPT 연결
+
+운영자의 ChatGPT 구독을 쓰기 위한 연결이다([ADR-038](decisions.md)). 명령과 홈서버 절차는 [ChatGPT 연결](chatgpt-connection.md)에 있다.
+
+| 상태 | 뜻 | 다음 |
+| --- | --- | --- |
+| `DISCONNECTED` | 연결한 적이 없거나 해제함 | 로그인하면 `CONNECTED` |
+| `CONNECTED` | 저장한 토큰을 쓸 수 있음 | 갱신 결과를 모르거나 토큰이 폐기되면 `RELOGIN_REQUIRED`, 해제하면 `DISCONNECTED` |
+| `RELOGIN_REQUIRED` | 다시 로그인해야 함. 인증 서버에 더 요청하지 않음 | 로그인하면 `CONNECTED`, 해제하면 `DISCONNECTED` |
+
+- 네 경로 모두 관리자만 쓰고 아니면 403이다. 로그인은 명령으로만 하며 토큰을 올리는 경로는 없다. 응답, 로그, 감사 기록, DB에 토큰, `client_id`, 계정 정보를 넣지 않는다.
+- 조회는 DB의 상태와 토큰 파일을 함께 본다. DB가 `CONNECTED`여도 파일에 같은 연결의 토큰이 없으면 `RELOGIN_REQUIRED`로 답한다. 인증 서버는 부르지 않는다.
+- 해제는 인증 서버에 해지를 요청하고, 결과와 상관없이 토큰을 지운다. `remoteRevocation`이 `UNCONFIRMED`이면 ChatGPT 설정에서 앱 연결을 직접 끊어야 한다. 이미 해제된 연결에 다시 보내면 같은 상태를 돌려준다.
+- 예약 작업 동의(`scheduledUseConsentedAt`)는 기본이 꺼짐이고 연결한 본인만 켠다. 끄기는 관리자면 할 수 있다. 다시 켜도 처음 시각을 유지한다. 해제, 재로그인 필요, 새 로그인에서 꺼진다. 연결되지 않은 상태에서 켜면 422다.
+- 구독을 쓰는 코드는 `ChatGptAccess`에서만 access token을 받는다. 요청한 사용자와 예약 작업 여부를 넘기며, 연결한 본인이 아니거나 동의가 없으면 받지 못한다. DB 트랜잭션 안에서는 부르지 않는다. 받은 토큰은 저장하거나 이벤트에 넣지 않는다.
+- `PUT`과 `DELETE`는 여러 번 보내도 결과가 같아 `Idempotency-Key`를 받지 않는다.
 
 ## Kafka envelope
 
