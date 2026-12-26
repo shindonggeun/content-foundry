@@ -1,4 +1,5 @@
-# 프로세스 역할은 프로필로 고른다: api(기본), orchestrator, worker. api,orchestrator 만 함께 켤 수 있다(RoleGuard)
+# 프로세스 역할은 프로필로 고른다: api(기본), orchestrator, worker, cli. api,orchestrator 만 함께 켤 수 있다(RoleGuard)
+# cli 는 chatgpt 명령이 켜므로 직접 적지 않는다
 spring:
   application:
     name: content-foundry

@@ -2,8 +2,8 @@ package foundry.support
 
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.Endpoints
-import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
 import java.nio.file.Files
 import java.nio.file.Path
@@ -17,8 +17,11 @@ class TestTokenDir : AutoCloseable {
     }
 }
 
-/** 실제 인증 서버와 개발자의 토큰 폴더 대신 가짜 서버와 임시 폴더를 쓴다. */
-@TestConfiguration(proxyBeanMethods = false)
+/**
+ * 실제 인증 서버와 개발자의 토큰 폴더 대신 가짜 서버와 임시 폴더를 쓴다.
+ * 앱과 같은 패키지라 컴포넌트 스캔이 찾는다. 테스트가 띄우는 모든 컨텍스트에 적용되므로 따로 import 하지 않는다.
+ */
+@Configuration(proxyBeanMethods = false)
 class ChatGptTestBeans {
     @Bean
     fun fakeAuthServer() = FakeAuthServer()

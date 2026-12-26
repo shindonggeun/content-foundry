@@ -3,7 +3,6 @@ package foundry
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.application.auth.PasswordHasher
 import foundry.support.ApiServerTest
-import foundry.support.ChatGptTestBeans
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
 import foundry.support.FakeAuthStore
@@ -40,7 +39,7 @@ import java.util.UUID
 
 /** 네 경로의 권한과 응답 모양. 저장과 감사의 SQL 은 [ProviderConnectionPostgresTest] 가 본다. */
 @ApiServerTest
-@Import(ChatGptTestBeans::class, ProviderConnectionControllerTest.Stores::class)
+@Import(ProviderConnectionControllerTest.Stores::class)
 @ExtendWith(OutputCaptureExtension::class)
 class ProviderConnectionControllerTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,

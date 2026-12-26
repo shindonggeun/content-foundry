@@ -10,6 +10,8 @@ class AuditEvent(
     val entityType: String,
     val entityId: UUID,
     val traceId: String,
+    /** 화면에 그대로 보여도 되는 값만 넣는다. */
+    val details: Map<String, String> = emptyMap(),
 )
 
 /** 감사 기록은 추가만 한다. 기록하는 변경과 같은 트랜잭션에서 부른다. */

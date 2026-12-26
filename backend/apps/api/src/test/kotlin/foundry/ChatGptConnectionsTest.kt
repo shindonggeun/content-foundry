@@ -4,7 +4,10 @@ import foundry.adapter.chatgpt.OAuthClient
 import foundry.application.ActionNotAllowedException
 import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Actor
+import foundry.application.connection.AccessRefusal
+import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.AuthServer
+import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ConnectionException
 import foundry.application.connection.ConnectionState
@@ -14,9 +17,9 @@ import foundry.application.connection.ConnectionStatus.RELOGIN_REQUIRED
 import foundry.application.connection.RemoteRevocation.CONFIRMED
 import foundry.application.connection.RemoteRevocation.UNCONFIRMED
 import foundry.application.connection.TokenFile
+import foundry.application.connection.UsePurpose
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
-import foundry.support.FakeAuthStore
 import foundry.support.store
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -96,6 +99,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
             listOf(otherAdmin.userId, null, "PROVIDER_DISCONNECTED", "PROVIDER_CONNECTION", connectionId, "trace"),
             listOf(event.actorId, event.channelId, event.action, event.entityType, event.entityId, event.traceId),
         )
+        assertEquals(mapOf("remoteRevocation" to "CONFIRMED"), event.details)
 
         assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
         assertEquals(1, server.revokeRequests.size)
@@ -123,39 +127,90 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         store.requireRelogin(connectionId)
         assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
         assertEquals(0, server.requests.get())
-        assertEquals(listOf("PROVIDER_DISCONNECTED"), audit.actions)
+        assertEquals(listOf(connectionId to "UNCONFIRMED"), disconnected())
     }
 
     @Test
-    fun `token of a login that never finished is revoked too`() {
-        // 행이 없다
-        file.store(UUID.randomUUID(), server, clock.now)
+    fun `interrupted refresh cannot confirm the revocation`() {
+        // 해지한 것은 옛 토큰이고, 서버가 새로 발급했을 토큰은 모른다
+        val connectionId = connect(refreshStartedAt = clock.now)
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertEquals(1, server.revokeRequests.size)
+        assertEquals(listOf(connectionId to "UNCONFIRMED"), disconnected())
+    }
+
+    @Test
+    fun `token of a login that never finished is revoked and recorded`() {
+        val first = UUID.randomUUID()
+        file.store(first, server, clock.now)
         assertState(DISCONNECTED, null, connections.disconnect(owner, "trace"))
         assertNull(tokens)
         server.revokeStatus = 500
-        file.store(UUID.randomUUID(), server, clock.now)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
-        assertEquals(emptyList<String>(), audit.actions)
-
-        // 다른 연결의 행이 있다. 남은 토큰을 해지해도 그 연결의 해지를 확인한 것은 아니다
-        store.connect(UUID.randomUUID(), owner.userId)
-        server.revokeStatus = 200
-        file.store(UUID.randomUUID(), server, clock.now)
+        val second = UUID.randomUUID()
+        file.store(second, server, clock.now)
         assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
         assertNull(tokens)
-        assertEquals(3, server.revokeRequests.size)
+        assertEquals(listOf(first to "CONFIRMED", second to "UNCONFIRMED"), disconnected())
+
+        // 남은 토큰이 없으면 아무것도 남기지 않는다
+        assertState(DISCONNECTED, null, connections.disconnect(owner, "trace"))
+        assertEquals(2, audit.events.size)
     }
 
     @Test
-    fun `tokens that cannot be deleted leave the connection as it is`() {
-        connect()
-        val stuck = object : TokenFile by file {
-            override fun clearTokens() = throw ConnectionException("지울 수 없습니다")
-        }
-        val failure = assertThrows(ConnectionException::class.java) { connections(file = stuck).disconnect(owner, "trace") }
-        assertNoSecret(failure)
-        assertEquals(CONNECTED, store.find()!!.status)
-        assertEquals(emptyList<String>(), audit.actions)
+    fun `token of another connection does not decide the revocation of this one`() {
+        val current = UUID.randomUUID()
+        store.connect(current, owner.userId)
+        val other = UUID.randomUUID()
+        file.store(other, server, clock.now)
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertNull(tokens)
+        assertEquals(setOf(other to "CONFIRMED", current to "UNCONFIRMED"), disconnected().toSet())
+        assertEquals(2, audit.events.size)
+    }
+
+    @Test
+    fun `finished disconnect keeps its result`() {
+        val done = connect()
+        connections.disconnect(owner, "trace")
+        audit.events.clear()
+
+        server.revokeStatus = 500
+        val other = UUID.randomUUID()
+        file.store(other, server, clock.now)
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertNull(tokens)
+        assertEquals(listOf(other to "UNCONFIRMED"), disconnected())
+        store.find()!!.let { assertEquals(listOf(done, CONFIRMED), listOf(it.connectionId, it.remoteRevocation)) }
+    }
+
+    @Test
+    fun `tokens that cannot be deleted still end the connection`() {
+        val connectionId = connect()
+        val failure = assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnect(owner, "trace") }
+        assertEquals("지울 수 없습니다", failure.message)
+        // 원격에서 해지된 토큰을 내주지 않는다
+        store.find()!!.let { assertEquals(listOf(DISCONNECTED, CONFIRMED), listOf(it.status, it.remoteRevocation)) }
+        val access = ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock)
+        val refused = assertThrows(AccessRefusedException::class.java) { access.accessToken(owner.userId, UsePurpose.USER_REQUEST) }
+        assertEquals(AccessRefusal.NOT_CONNECTED, refused.refusal)
+
+        // 다음 해제가 남은 토큰을 지운다. 이미 확인한 해지는 다시 실패해도 그대로다
+        assertNotNull(tokens)
+        server.revokeStatus = 500
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
+        assertNull(tokens)
+        assertEquals(listOf(connectionId to "CONFIRMED", connectionId to "UNCONFIRMED"), disconnected())
+    }
+
+    @Test
+    fun `later disconnect can confirm the revocation`() {
+        val connectionId = connect()
+        server.revokeStatus = 500
+        assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnect(owner, "trace") }
+        server.revokeStatus = 200
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
+        assertEquals(listOf(connectionId to "UNCONFIRMED", connectionId to "CONFIRMED"), disconnected())
     }
 
     @Test
@@ -226,9 +281,19 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     private fun connections(
         file: TokenFile = this.file,
         auth: AuthServer = OAuthClient(server.endpoints, clock),
-    ) = ChatGptConnections(store, file, auth, FakeAuthStore(), audit, TransactionOperations.withoutTransaction(), clock)
+    ) = ChatGptConnections(store, file, auth, audit, TransactionOperations.withoutTransaction(), clock)
 
     private fun status() = connections.status(owner).status
+
+    private fun undeletable() = object : TokenFile by file {
+        override fun clearTokens() = throw ConnectionException("지울 수 없습니다")
+    }
+
+    /** 해제로 남긴 연결 ID 와 해지 결과. */
+    private fun disconnected() = audit.events.map {
+        assertEquals("PROVIDER_DISCONNECTED", it.action)
+        it.entityId to it.details["remoteRevocation"]
+    }
 
     private fun assertState(status: Any, revocation: Any?, state: ConnectionState) =
         assertEquals(listOf(status, revocation), listOf(state.status, state.remoteRevocation))

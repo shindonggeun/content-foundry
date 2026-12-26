@@ -13,12 +13,13 @@ import java.time.Duration
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 127.0.0.1 에서 로그인 결과를 한 번만 받는다. [port] 를 주면 그 포트만 쓴다. SSH 터널은 포트가 바뀌면 닿지 않는다.
  *
  * 로그인 주소에 식별자가 들어가므로 화면에는 [startUri] 만 알리고, 거기서 실제 로그인 화면으로 보낸다.
- * [startUri] 는 매번 달라 같은 서버의 다른 사용자가 state 를 읽어 갈 수 없다.
+ * [startUri] 는 매번 다르고 한 번만 열린다. 같은 서버의 다른 사용자가 주소를 알아내 먼저 열면 운영자가 알아챌 수 있다.
  */
 internal class CallbackServer(port: Int?, private val state: String) : AutoCloseable {
     private val result = CompletableFuture<Map<String, String>>()
@@ -26,6 +27,7 @@ internal class CallbackServer(port: Int?, private val state: String) : AutoClose
     private val origin = "http://127.0.0.1:${server.address.port}"
     val redirectUri = "$origin/auth/callback"
     val startUri = URI("$origin/auth/start/${randomValue()}")
+    private val opened = AtomicBoolean()
 
     fun start(authorizeUri: URI) {
         server.createContext("/") { exchange -> exchange.use { handle(it, authorizeUri) } }
@@ -48,6 +50,9 @@ internal class CallbackServer(port: Int?, private val state: String) : AutoClose
             return exchange.respond(404, "없는 주소입니다.")
         }
         if (path == startUri.path) {
+            if (opened.getAndSet(true)) {
+                return exchange.respond(404, "이미 열린 주소입니다. 직접 열지 않았다면 터미널의 login 을 중단하고 다시 실행하세요.")
+            }
             exchange.responseHeaders.add("Location", authorizeUri.toString())
             return exchange.sendResponseHeaders(302, -1)
         }

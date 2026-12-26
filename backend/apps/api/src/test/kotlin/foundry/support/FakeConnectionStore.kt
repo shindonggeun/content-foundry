@@ -44,10 +44,12 @@ class FakeConnectionStore : ConnectionStore {
         }
     }
 
-    override fun disconnect(connectionId: UUID, revocation: RemoteRevocation) {
-        change("disconnect", connectionId, { true }) {
-            it.copy(status = ConnectionStatus.DISCONNECTED, scheduledUseConsentedAt = null, remoteRevocation = revocation)
-        }
+    override fun disconnect(connectionId: UUID, revocation: RemoteRevocation): Boolean {
+        val confirmed = revocation == RemoteRevocation.CONFIRMED
+        return change(
+            "disconnect", connectionId,
+            { it.status != ConnectionStatus.DISCONNECTED || (confirmed && it.remoteRevocation == RemoteRevocation.UNCONFIRMED) },
+        ) { it.copy(status = ConnectionStatus.DISCONNECTED, scheduledUseConsentedAt = null, remoteRevocation = revocation) }
     }
 
     override fun consentToScheduledUse(connectionId: UUID): Boolean =

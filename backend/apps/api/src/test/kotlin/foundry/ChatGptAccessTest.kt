@@ -16,6 +16,7 @@ import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
 import foundry.support.reply
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -28,6 +29,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -99,7 +101,7 @@ class ChatGptAccessTest : ChatGptFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["lost", "timeout", "truncated", "text", "array", "no access", "no lifetime", "long lifetime", "mac", "too large", "no plan"])
+    @ValueSource(strings = ["lost", "timeout", "truncated", "text", "array", "no access", "no lifetime", "short lifetime", "long lifetime", "mac", "too large", "no plan"])
     fun `unknown refresh result needs a new login`(case: String) {
         connect(expiresIn = Duration.ofMinutes(1))
         val stop = CountDownLatch(1)
@@ -117,12 +119,13 @@ class ChatGptAccessTest : ChatGptFixture() {
             "array" -> { exchange -> exchange.reply(200, """["canary"]""") }
             "no access" -> tokensWith { it -= "access_token" }
             "no lifetime" -> tokensWith { it -= "expires_in" }
+            "short lifetime" -> tokensWith { it["expires_in"] = 59 }
             "long lifetime" -> tokensWith { it["expires_in"] = Long.MAX_VALUE }
             "mac" -> tokensWith { it["token_type"] = "mac" }
             "too large" -> tokensWith { it["extra"] = "a".repeat(1024 * 1024) }
             else -> tokensWith { it["scope"] = "openid profile" }
         }
-        val quick = OAuthClient(server.endpoints, clock, requestTimeout = Duration.ofMillis(if (case == "timeout") 300 else 30_000))
+        val quick = OAuthClient(server.endpoints, clock, requestTimeout = Duration.ofSeconds(if (case == "timeout") 3 else 30))
         try {
             assertNeedsRelogin(ChatGptAccess(store, file, quick, clock))
         } finally {
@@ -152,6 +155,41 @@ class ChatGptAccessTest : ChatGptFixture() {
         assertEquals("access-canary-2", access())
         assertEquals("refresh-canary-1", server.tokenRequests.last()["refresh_token"])
         assertNull(tokens!!.retryAt)
+    }
+
+    /** 상태를 받았으면 거절이라는 답은 온 것이다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["cut", "late"])
+    fun `refusal with a broken body keeps the tokens`(case: String) {
+        connect(expiresIn = Duration.ofMinutes(4))
+        val stop = CountDownLatch(1)
+        server.onRefresh = {
+            it.sendResponseHeaders(503, 1000)
+            it.responseBody.write("canary".toByteArray())
+            it.responseBody.flush()
+            if (case == "late") stop.await()
+        }
+        try {
+            assertEquals("access-canary-1", access(auth = OAuthClient(server.endpoints, clock, requestTimeout = Duration.ofSeconds(3))))
+        } finally {
+            stop.countDown()
+        }
+        assertEquals(1, server.tokenRequests.size)
+        assertEquals("refresh-canary-1", tokens!!.issued.refresh)
+        assertNotNull(tokens!!.retryAt)
+    }
+
+    @ParameterizedTest
+    @CsvSource("60, 30", "299, 149", "600, 300", "3600, 3300")
+    fun `new token is used for at least half of its life`(lifetime: Int, usable: Long) {
+        connect(expiresIn = Duration.ZERO)
+        server.onRefresh = { with(server) { it.replyTokens { body -> body["expires_in"] = lifetime } } }
+        assertEquals("access-canary-2", access())
+        clock.advance(Duration.ofSeconds(usable))
+        assertEquals("access-canary-2", access(file = CredentialFile { dir }), "파일에 적힌 값으로 정한다")
+        assertEquals(1, server.tokenRequests.size)
+        clock.advance(Duration.ofSeconds(1))
+        assertEquals("access-canary-3", access())
     }
 
     @Test
@@ -240,7 +278,7 @@ class ChatGptAccessTest : ChatGptFixture() {
         assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access() }
         // 토큰은 이미 지웠다. 다음 호출이 DB 를 맞춘다
         store.failing = null
-        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        assertRefused(AccessRefusal.RELOGIN_REQUIRED) { access() }
         assertEquals(ConnectionStatus.RELOGIN_REQUIRED, store.find()!!.status)
         assertEquals(2, server.tokenRequests.size)
     }
@@ -253,6 +291,57 @@ class ChatGptAccessTest : ChatGptFixture() {
         assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status, "로그인이 끝나는 중일 수 있어 바꾸지 않는다")
         assertNotNull(tokens)
         assertEquals(0, server.requests.get())
+    }
+
+    @Test
+    fun `missing or damaged token file does not change the database`() {
+        val connectionId = connect(expiresIn = Duration.ZERO)
+        store.consentToScheduledUse(connectionId)
+        // 볼륨이 빠졌거나 폴더를 잘못 적었다
+        val unmounted = home.resolve("unmounted/chatgpt")
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access(file = CredentialFile { unmounted }) }
+        assertFalse(Files.exists(unmounted), "빈 폴더를 만들지 않는다")
+        val path = dir.resolve("credentials.json")
+        val saved = Files.readString(path)
+        Files.writeString(path, saved.dropLast(5))
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access() }
+        // 잠금을 기다리는 동안 없어졌다
+        Files.writeString(path, saved)
+        val vanishing = object : TokenFile by file {
+            override fun <T> locked(wait: Duration, action: () -> T): T {
+                Files.delete(path)
+                return file.locked(wait, action)
+            }
+        }
+        assertRefused(AccessRefusal.NOT_CONNECTED) { access(file = vanishing) }
+
+        store.find()!!.let { assertEquals(ConnectionStatus.CONNECTED, it.status) }
+        assertNotNull(store.find()!!.scheduledUseConsentedAt)
+        assertEquals(0, server.requests.get())
+        Files.writeString(path, saved)
+        assertEquals("access-canary-2", access(purpose = UsePurpose.SCHEDULED_JOB))
+    }
+
+    /** 갱신을 기다리는 동안 바뀐 권한. */
+    @ParameterizedTest
+    @CsvSource("consent, CONSENT_REQUIRED", "owner, OWNER_INACTIVE", "disconnected, NOT_CONNECTED", "replaced, NOT_CONNECTED")
+    fun `permission is checked again after the refresh`(change: String, expected: AccessRefusal) {
+        val connectionId = connect(expiresIn = Duration.ZERO)
+        store.consentToScheduledUse(connectionId)
+        server.onRefresh = {
+            when (change) {
+                "consent" -> store.withdrawScheduledUse(connectionId)
+                "owner" -> store.ownerActive = false
+                "disconnected" -> store.disconnect(connectionId, RemoteRevocation.UNCONFIRMED)
+                else -> UUID.randomUUID().let { next ->
+                    store.connect(next, owner.userId)
+                    store.consentToScheduledUse(next)
+                }
+            }
+            with(server) { it.replyTokens() }
+        }
+        assertRefused(expected) { access(purpose = UsePurpose.SCHEDULED_JOB) }
+        assertEquals("refresh-canary-2", tokens!!.issued.refresh, "갱신한 토큰은 잃지 않는다")
     }
 
     @Test

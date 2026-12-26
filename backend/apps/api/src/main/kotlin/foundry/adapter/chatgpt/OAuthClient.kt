@@ -3,6 +3,7 @@ package foundry.adapter.chatgpt
 import foundry.application.connection.AuthServer
 import foundry.application.connection.ConnectionException
 import foundry.application.connection.IssuedTokens
+import foundry.application.connection.REFRESH_TIMEOUT
 import foundry.application.connection.RefreshResult
 import tools.jackson.databind.JsonNode
 import java.net.URI
@@ -18,7 +19,7 @@ internal class Discovered(val jwks: URI, val revocation: URI)
 class OAuthClient(
     private val endpoints: Endpoints,
     private val clock: Clock = Clock.systemUTC(),
-    private val requestTimeout: Duration = Duration.ofSeconds(30),
+    private val requestTimeout: Duration = REFRESH_TIMEOUT,
     /** discovery 를 포함한 시간. 해제 요청이 오래 기다리지 않게 한다. */
     private val revokeTimeout: Duration = Duration.ofSeconds(10),
 ) : AuthServer {
@@ -84,7 +85,8 @@ class OAuthClient(
         val lifetime = response.get("expires_in")?.takeIf { it.isIntegralNumber && it.canConvertToLong() }?.longValue()
         val bearer = response.text("token_type").equals("bearer", ignoreCase = true)
         if (access.isNullOrBlank() || refresh.isNullOrBlank() || !bearer || lifetime !in LIFETIME_SECONDS) return null
-        return IssuedTokens(access, refresh, clock.instant().plusSeconds(lifetime!!))
+        val now = clock.instant()
+        return IssuedTokens(access, refresh, issuedAt = now, expiresAt = now.plusSeconds(lifetime!!))
     }
 
     /** 응답에 scope 가 없으면 null. */
@@ -94,7 +96,7 @@ class OAuthClient(
         if (reply.status != 200) {
             throw ConnectionException("인증 서버가 요청을 거절했습니다(${reply.status}, ${reply.errorCode() ?: "code 없음"}).")
         }
-        return reply.json() ?: throw ConnectionException("인증 서버의 응답을 읽을 수 없습니다.")
+        return reply.json() ?: throw LostResponseException("unreadable_response")
     }
 
     private fun JsonNode.trustedUri(field: String): URI =
@@ -107,6 +109,7 @@ class OAuthClient(
             "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
             "refresh_token_invalidated", "refresh_token_reused",
         )
-        val LIFETIME_SECONDS = 0L..Duration.ofDays(366).toSeconds()
+        /** 1분도 못 쓰는 토큰은 계속 갱신하게 되므로 잘못된 응답으로 본다. */
+        val LIFETIME_SECONDS = 60L..Duration.ofDays(366).toSeconds()
     }
 }

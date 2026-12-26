@@ -3,6 +3,7 @@ package foundry.cli
 import foundry.ContentFoundryApplication
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ChatGptLogin
+import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.ConnectionException
 import foundry.application.connection.ConnectionState
 import foundry.application.connection.ConnectionStatus
@@ -34,10 +35,14 @@ private sealed interface Command {
 
 /** 명령을 실행하고 프로세스를 끝낸다. 결과는 표준 출력에, 로그는 표준 오류에 쓴다. */
 fun chatGptMain(args: List<String>): Nothing {
-    val out = System.out
+    val out = System.out.forKorean()
     System.setOut(System.err)
     exitProcess(runChatGpt(args, System.getenv(), out))
 }
+
+/** LANG 이 없는 컨테이너의 표준 출력은 ASCII 라 한글이 모두 `?` 로 나온다. */
+internal fun PrintStream.forKorean(): PrintStream =
+    if (charset().newEncoder().canEncode('가')) this else PrintStream(this, true, Charsets.UTF_8)
 
 /** 종료 코드: 0 성공, 1 실패, 2 잘못된 인자, 3 CI. 인자와 CI 를 확인한 뒤에만 [start] 를 부른다. */
 fun runChatGpt(
@@ -95,25 +100,28 @@ private fun execute(
     out: PrintStream,
     openBrowser: (URI) -> Unit,
 ): Int {
-    val connections = context.getBean(ChatGptConnections::class.java)
+    val operator = context.getBean(ChatGptOperator::class.java)
     val traceId = UUID.randomUUID().toString()
     return when (command) {
         is Command.Login -> {
-            val operator = connections.operator(command.loginId)
-            context.getBean(ChatGptLogin::class.java).login(operator, command.port, traceId) { uri ->
+            context.getBean(ChatGptLogin::class.java).login(operator.actor(command.loginId), command.port, traceId) { uri ->
                 out.println("5분 안에 브라우저에서 로그인하세요. 창이 열리지 않으면 아래 주소를 여세요.")
                 out.println(uri)
+                out.println("주소는 한 번만 열립니다. 직접 열지 않았는데 열리지 않으면 Ctrl+C 로 중단하고 다시 실행하세요.")
                 openBrowser(uri)
             }
             out.println("연결했습니다. 예약 작업에 구독을 쓰려면 따로 동의해야 합니다.")
             0
         }
         Command.Status -> {
-            out.printStatus(connections.statusForCommand())
+            out.printStatus(operator.status())
+            if (operator.hasLeftoverTokens()) {
+                out.println("이 DB 의 연결이 쓰지 않는 토큰이 토큰 폴더에 남아 있습니다. 폴더가 맞으면 chatgpt logout 으로 지우세요.")
+            }
             0
         }
         is Command.Logout -> {
-            val state = connections.disconnect(connections.operator(command.loginId), traceId)
+            val state = context.getBean(ChatGptConnections::class.java).disconnect(operator.actor(command.loginId), traceId)
             out.println("연결을 해제했습니다. 이 서버에 저장된 토큰은 없습니다.")
             if (state.remoteRevocation != RemoteRevocation.UNCONFIRMED) return 0
             out.println("원격 해지를 확인하지 못했습니다. ChatGPT 설정에서 이 앱의 연결을 끊으세요.")

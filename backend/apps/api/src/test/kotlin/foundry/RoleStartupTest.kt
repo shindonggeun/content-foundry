@@ -1,5 +1,7 @@
 package foundry
 
+import foundry.adapter.chatgpt.CredentialFile
+import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
@@ -8,8 +10,11 @@ import foundry.application.asset.TempUploadSweeper
 import foundry.application.auth.RecentMfa
 import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ChatGptLogin
+import foundry.application.connection.ChatGptOperator
+import foundry.application.connection.TokenFile
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
+import foundry.support.TestTokenDir
 import foundry.support.randomMfaKey
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,6 +36,7 @@ import org.springframework.security.web.SecurityFilterChain
 import org.springframework.web.context.WebApplicationContext
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 
@@ -85,21 +91,38 @@ class RoleStartupTest {
     }
 
     @Test
-    fun `cli runs commands without http, migration or a provider`(@TempDir home: Path) {
+    fun `cli starts without http, migration, a provider or a token folder`(@TempDir home: Path) {
         val tokenDir = home.resolve("chatgpt")
         start("cli", "--CHATGPT_TOKEN_DIR=$tokenDir").use { context ->
             assertBackground(context)
             assertEquals(0, context.count<ProviderPort>())
             assertEquals(1, context.count<ChatGptLogin>())
+            assertEquals(1, context.count<ChatGptOperator>())
+            // 테스트는 임시 폴더를 쓰는 빈으로 바꿔 두므로 앱의 빈을 이름으로 꺼낸다
+            val file = context.getBean("credentialFile", CredentialFile::class.java)
+            assertEquals(false, Files.exists(tokenDir), "명령을 실행하기 전에는 폴더를 만들지 않는다")
+            file.locked(Duration.ofSeconds(5)) {}
+            assertTrue(Files.exists(tokenDir))
         }
-        assertEquals(false, Files.exists(tokenDir), "명령을 실행하기 전에는 폴더를 만들지 않는다")
     }
 
-    @Test
-    fun `only the cli can log in`() = start("api", "--spring.flyway.enabled=false").use { context ->
-        assertEquals(0, context.count<ChatGptLogin>())
-        assertEquals(1, context.count<ChatGptAccess>())
-    }
+    @ParameterizedTest
+    @ValueSource(strings = ["api", "orchestrator", "worker"])
+    fun `other roles cannot log in or skip the admin check`(role: String) =
+        start(role, "--spring.flyway.enabled=false", "--PROVIDER_MODE=fake").use { context ->
+            assertEquals(0, context.count<ChatGptLogin>())
+            assertEquals(0, context.count<ChatGptOperator>())
+            assertEquals(1, context.count<ChatGptAccess>())
+        }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["api", "orchestrator", "worker", "cli"])
+    fun `tests never use the real auth server or token folder`(role: String) =
+        start(role, "--spring.flyway.enabled=false", "--PROVIDER_MODE=fake").use { context ->
+            assertEquals("127.0.0.1", context.getBean(Endpoints::class.java).token.host)
+            context.getBean(TokenFile::class.java).locked(Duration.ofSeconds(5)) {}
+            assertTrue(Files.exists(context.getBean(TestTokenDir::class.java).path.resolve("credentials.lock")))
+        }
 
     @Test
     fun `worker does not start with an unknown provider`() {

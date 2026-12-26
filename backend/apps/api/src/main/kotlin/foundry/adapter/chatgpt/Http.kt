@@ -20,6 +20,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
 
 internal val json: JsonMapper = JsonMapper.builder().build()
@@ -27,9 +28,9 @@ internal val json: JsonMapper = JsonMapper.builder().build()
 /** 연결하지 못해 요청을 보내지 않은 것이 확실하다. */
 class NotSentException(val reason: String) : ConnectionException("인증 서버에 연결하지 못했습니다($reason).")
 
-/** 서버가 처리했는지 알 수 없다. */
+/** 응답을 잃었거나 읽을 수 없어 서버가 무엇을 처리했는지 알 수 없다. */
 class LostResponseException(val reason: String) :
-    ConnectionException("인증 서버의 응답을 받지 못했습니다($reason). 자동으로 다시 보내지 않습니다.")
+    ConnectionException("인증 서버의 응답을 확인하지 못했습니다($reason). 자동으로 다시 보내지 않습니다.")
 
 class Reply(val status: Int, private val body: ByteArray) {
     /** 성공한 응답의 JSON 객체. 읽을 수 없으면 null. */
@@ -60,14 +61,20 @@ internal class Http(connectTimeout: Duration) {
     private fun request(uri: URI) = HttpRequest.newBuilder(uri).header("User-Agent", "content-foundry")
 
     private fun send(request: HttpRequest, timeout: Duration): Reply {
-        val call = client.sendAsync(request) { LimitedBody() }
-        try {
+        val status = AtomicInteger()
+        val call = client.sendAsync(request) { head ->
+            status.set(head.statusCode())
+            LimitedBody()
+        }
+        // 거절이라는 답은 이미 받았으므로 본문이 끊기거나 늦어도 유실이 아니다
+        fun refused() = status.get().takeIf { it != 0 && it != 200 }?.let { Reply(it, ByteArray(0)) }
+        return try {
             val response = call.get(timeout.toNanos(), NANOSECONDS)
-            return Reply(response.statusCode(), response.body())
+            Reply(response.statusCode(), response.body())
         } catch (_: TimeoutException) {
-            throw LostResponseException("timeout")
+            refused() ?: throw LostResponseException("timeout")
         } catch (e: ExecutionException) {
-            throw failure(e)
+            refused() ?: throw failure(e)
         } finally {
             call.cancel(true)
         }

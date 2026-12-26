@@ -15,7 +15,6 @@ import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.ConnectionStore
 import foundry.application.connection.RemoteRevocation
 import foundry.application.connection.UsePurpose
-import foundry.support.ChatGptTestBeans
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
 import foundry.support.PostgresApiTest
@@ -38,7 +37,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
-import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionOperations
 import tools.jackson.databind.JsonNode
@@ -48,7 +46,6 @@ import java.util.UUID
 
 /** 실제 PostgreSQL 에서 연결 상태의 조건부 갱신, 감사와의 원자성, API 흐름을 본다. 행과 토큰 파일이 하나뿐이라 테스트마다 지운다. */
 @PostgresApiTest
-@Import(ChatGptTestBeans::class)
 class ProviderConnectionPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
@@ -86,7 +83,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         val stale = UUID.randomUUID()
         store.markRefreshed(stale)
         store.requireRelogin(stale)
-        store.disconnect(stale, RemoteRevocation.CONFIRMED)
+        assertFalse(store.disconnect(stale, RemoteRevocation.CONFIRMED))
         assertFalse(store.consentToScheduledUse(stale))
         store.find()!!.let {
             assertEquals(listOf(id, ConnectionStatus.CONNECTED, admin.id, true), listOf(it.connectionId, it.status, it.connectedBy, it.ownerActive))
@@ -110,9 +107,14 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         store.markRefreshed(id)
         assertEquals(refreshedAt, store.find()!!.lastRefreshedAt)
 
-        store.disconnect(id, RemoteRevocation.UNCONFIRMED)
+        assertTrue(store.disconnect(id, RemoteRevocation.UNCONFIRMED))
+        assertFalse(store.disconnect(id, RemoteRevocation.UNCONFIRMED))
         store.requireRelogin(id)
         store.find()!!.let { assertEquals(listOf(ConnectionStatus.DISCONNECTED, RemoteRevocation.UNCONFIRMED), listOf(it.status, it.remoteRevocation)) }
+        // 나중에 확인한 해지는 적고, 확인한 해지는 되돌리지 않는다
+        assertTrue(store.disconnect(id, RemoteRevocation.CONFIRMED))
+        assertFalse(store.disconnect(id, RemoteRevocation.UNCONFIRMED))
+        assertEquals(RemoteRevocation.CONFIRMED, store.find()!!.remoteRevocation)
     }
 
     @Test
@@ -195,6 +197,9 @@ class ProviderConnectionPostgresTest @Autowired constructor(
             ),
             actions,
         )
+        val details = jdbc.sql("SELECT safe_details::text FROM audit_log WHERE actor_id = ? AND action = 'PROVIDER_DISCONNECTED'")
+            .param(admin.id).query(String::class.java).list()
+        assertEquals(listOf("""{"remoteRevocation": "CONFIRMED"}"""), details)
     }
 
     @Test

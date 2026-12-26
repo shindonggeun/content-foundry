@@ -59,18 +59,18 @@ class JdbcConnectionStore(private val jdbc: JdbcClient) : ConnectionStore {
         change("status = 'RELOGIN_REQUIRED', scheduled_use_consented_at = NULL", "status = 'CONNECTED'", connectionId)
     }
 
-    override fun disconnect(connectionId: UUID, revocation: RemoteRevocation) {
-        jdbc.sql(
+    override fun disconnect(connectionId: UUID, revocation: RemoteRevocation): Boolean = jdbc
+        .sql(
             """
             UPDATE provider_connections
             SET status = 'DISCONNECTED', scheduled_use_consented_at = NULL, remote_revocation = :revocation, updated_at = now()
             WHERE connection_id = :connectionId
+              AND (status <> 'DISCONNECTED' OR (remote_revocation = 'UNCONFIRMED' AND :revocation = 'CONFIRMED'))
             """,
         )
-            .param("connectionId", connectionId)
-            .param("revocation", revocation.name)
-            .update()
-    }
+        .param("connectionId", connectionId)
+        .param("revocation", revocation.name)
+        .update() == 1
 
     override fun consentToScheduledUse(connectionId: UUID): Boolean = change(
         "scheduled_use_consented_at = now()", "status = 'CONNECTED' AND scheduled_use_consented_at IS NULL", connectionId,

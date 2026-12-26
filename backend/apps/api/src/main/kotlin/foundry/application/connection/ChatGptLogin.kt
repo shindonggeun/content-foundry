@@ -4,15 +4,11 @@ import foundry.application.ActionNotAllowedException
 import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import org.slf4j.LoggerFactory
-import org.springframework.context.annotation.Profile
-import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.net.URI
 import java.util.UUID
 
-/** 브라우저 로그인으로 새로 연결한다. 명령에서만 쓰고 웹 서버에는 이 경로가 없다. */
-@Service
-@Profile("cli")
+/** 브라우저 로그인으로 새로 연결한다. `cli` 역할에만 등록하므로 웹 서버에는 이 경로가 없다. */
 class ChatGptLogin(
     private val connections: ConnectionStore,
     private val file: TokenFile,
@@ -28,7 +24,15 @@ class ChatGptLogin(
         requireNoTransaction()
         if (!operator.admin) throw ActionNotAllowedException()
         val saved = file.locked(LOCK_WAIT) {
+            val previous = connections.find()
+            val missing = file.read()?.tokens == null
             removeLeftover()
+            if (previous?.status == ConnectionStatus.CONNECTED && missing) {
+                log.warn("DB 에는 연결되어 있지만 이 토큰 폴더에 토큰이 없습니다. CHATGPT_TOKEN_DIR 이 API 와 같은 폴더인지 확인하세요.")
+            }
+            if (previous?.status == ConnectionStatus.RELOGIN_REQUIRED) {
+                log.warn("앞 연결이 원격에 남아 있을 수 있습니다. 필요하면 ChatGPT 설정에서 이 앱의 앞 연결을 끊으세요.")
+            }
             file.read() ?: Credentials("urn:uuid:${UUID.randomUUID()}", clientId = null, tokens = null).also(file::write)
         }
         browser.signIn(saved, port, announce) { clientId, tokens ->
@@ -53,15 +57,24 @@ class ChatGptLogin(
         }
     }
 
-    /** 쓸 수 있는 연결이면 멈춘다. 중간에 끝난 로그인이나 갱신이 남긴 토큰은 한 번 해지해 보고 지운다. */
+    /** 쓸 수 있는 연결이거나 DB 에 없는 연결의 토큰이면 멈춘다. 같은 연결이 남긴 토큰은 한 번 해지해 보고 지운다. */
     private fun removeLeftover() {
         val connection = connections.find()
         val saved = file.read()
         val tokens = saved?.tokens ?: return
-        val usable = connection?.status == ConnectionStatus.CONNECTED &&
-            connection.connectionId == tokens.connectionId && tokens.refreshStartedAt == null
-        if (usable) throw ConnectionException("이미 연결되어 있습니다. 다시 로그인하려면 먼저 chatgpt logout 을 실행하세요.")
-        if (!auth.revoke(checkNotNull(saved.clientId), tokens.issued.refresh)) {
+        if (connection?.connectionId != tokens.connectionId) {
+            // 같은 OS 사용자가 다른 환경에서 쓰는 토큰일 수 있다
+            throw ConnectionException(
+                "토큰 폴더에 이 DB 의 연결이 아닌 토큰이 있습니다. 토큰 폴더(CHATGPT_TOKEN_DIR)와 DB 가 같은 환경의 것인지 확인하세요. " +
+                    "맞으면 chatgpt logout 을 실행한 뒤 다시 로그인하세요.",
+            )
+        }
+        val interrupted = tokens.refreshStartedAt != null
+        if (connection.status == ConnectionStatus.CONNECTED && !interrupted) {
+            throw ConnectionException("이미 연결되어 있습니다. 다시 로그인하려면 먼저 chatgpt logout 을 실행하세요.")
+        }
+        // 갱신이 중간에 끝났으면 서버가 새로 발급한 토큰은 해지하지 못했을 수 있다
+        if (!auth.revoke(checkNotNull(saved.clientId), tokens.issued.refresh) || interrupted) {
             log.warn("앞서 남은 토큰의 원격 해지를 확인하지 못했습니다. 필요하면 ChatGPT 설정에서 이 앱의 연결을 끊으세요.")
         }
         file.clearTokens()
