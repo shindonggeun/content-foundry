@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.cli.chatGptMain
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 
@@ -7,5 +8,6 @@ import org.springframework.boot.runApplication
 class ContentFoundryApplication
 
 fun main(args: Array<String>) {
+    if (args.firstOrNull() == "chatgpt") chatGptMain(args.drop(1))
     runApplication<ContentFoundryApplication>(*args)
 }
