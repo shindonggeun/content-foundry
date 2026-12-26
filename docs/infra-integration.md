@@ -1,5 +1,7 @@
 # 기존 인프라 재사용과 격리
 
+API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에 있다. 나머지는 배치 후보와 자원 경계다.
+
 설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행하며 공유 dev와 prod 도입은 승인 이후 계획한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
 
 ## 배치 후보
@@ -20,7 +22,7 @@
 
 | 경계 | Local · CI | 공유 Dev 제안 | Prod 제안 |
 | --- | --- | --- | --- |
-| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | `content-foundry-dev` Compose, 내부 앱망 | `content-foundry-prod` Compose, 별도 host 및 배포 프로필 |
+| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | 모듈별 Compose(`content-foundry-api`, `content-foundry-web`), 전용 네트워크 `content-foundry` | `content-foundry-prod` Compose, 별도 host 및 배포 프로필 |
 | Kafka | `content-foundry.local.` 또는 테스트별 격리 prefix, RF1 | `content-foundry.dev.`, 전용 SCRAM·topic/group ACL | `content-foundry.prod.`, 별도 인증·토픽·그룹 |
 | PostgreSQL | 테스트별 격리 DB/볼륨 | `content_foundry_dev`, migration/runtime 별도 role | 전용 PostgreSQL, `content_foundry_prod` 사용자와 backup |
 | MinIO | fixture 및 결과 전용 테스트 bucket | `content-foundry-dev`의 private object만 허용 | `content-foundry-prod`, 독립 정책·보존 |
@@ -37,3 +39,267 @@ DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 �
 3. **격리 검증** — 신규 dev 주체가 다른 환경의 DB·버킷·Kafka 토픽/그룹·Vault 경로에 접근할 수 없는지 승인된 테스트 자원에서 확인한다. 기존 토픽의 offset, DNS/라우팅, Jenkins 잡과 공유 설정을 보존한다.
 4. **한정 배포** — 외부 공급사를 끈 채 신규 dev API와 worker를 제한된 부하로 시작한다. 기존 SLO·자원 예산 이탈 시 Content Foundry의 신규 요청·consumer부터 멈추고 직전 앱 이미지 및 설정으로 복귀한다. 스키마 되돌리기는 승인된 복원 절차와 호환성 검토를 거친다.
 5. **증거 보관** — 작업 시간, 적용 자원, 기능 테스트와 기존 서비스 지표 비교, 부하 기준과 롤백 결과를 기록한다. 운영 DB·복구 훈련 완료 이후 prod 계획을 별도 검토한다.
+
+## API와 웹 dev 배포
+
+폰에서 관리 화면을 쓰기 위해 API와 웹만 먼저 올리는 구성이다(#41, [ADR-041](decisions.md)). 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker, 렌더는 #77에서 다룬다.
+
+```text
+폰 ─HTTPS─> nginx(기존 인그레스) ─내부망 HTTP─> 화면 서버:3000 ─content-foundry 네트워크─> API:18080 ──> PostgreSQL
+```
+
+### 외부 공개 조건
+
+**아래를 모두 확인하기 전에는 DNS와 nginx 경로를 열지 않는다.** 그 전에는 SSH 터널로만 쓴다.
+
+1. #64(PR #83)가 머지됐고, 그 코드가 든 API 이미지를 쓴다. 이전 이미지는 `AUTH_MFA_REQUIRED=true`를 오류 없이 무시하므로 설정만 보고 판단하지 않는다.
+2. 비밀번호로만 로그인한 세션이 `GET /api/v1/channels`에서 401 `MFA_REQUIRED`를 받는다.
+3. 운영자의 TOTP 등록을 터널 안에서 마쳤다. 첫 등록은 비밀번호로만 보호되므로 공개한 뒤에 하지 않는다.
+4. 화면에서 인증 코드를 넣을 수 있다. 이 화면은 #74 범위이고, 없으면 폰에서 로그인을 마칠 수 없다.
+5. nginx 서버가 아닌 내부망 기기에서 화면 서버 포트에 접속하지 못한다.
+
+공개한 뒤에는 #64 이전 이미지를 서버에서 지워 자동 복귀로도 뜨지 않게 한다.
+
+### 파일과 이미지
+
+| 파일 | 내용 |
+| --- | --- |
+| `backend/apps/api/api.Dockerfile`, `web/web.Dockerfile` | 저장소 루트에서 빌드한다. 기반 이미지는 버전과 다이제스트로 고정했다 |
+| `*.Dockerfile.dockerignore` | 빌드에 보낼 파일만 적는다. `.env`는 들어가지 않는다 |
+| `backend/apps/api/docker-compose-api.yml`, `web/docker-compose-web.yml` | 실행 구성. 비밀값 없이 환경 변수 이름만 둔다 |
+
+두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. JVM과 Node.js의 실행 결과물은 CPU 구조와 상관없어서, x86_64에서 에뮬레이터 없이 ARM64 이미지를 만든다.
+
+커밋하지 않은 변경이 섞이지 않게 `git status --short`가 비어 있는 곳에서 빌드한다.
+
+```bash
+sha=$(git rev-parse --short=12 HEAD)
+docker buildx build --platform linux/arm64 -f backend/apps/api/api.Dockerfile -t content-foundry-api:$sha --load .
+docker buildx build --platform linux/arm64 -f web/web.Dockerfile -t content-foundry-web:$sha --load .
+```
+
+이미지를 서버로 옮기는 방법(레지스트리 또는 `docker save`와 `docker load`)은 Infra 레포에서 정한다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.
+
+### 환경 변수
+
+Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계정만 읽게(0600) 하고 저장소에 두지 않는다. **값은 작은따옴표로 감싼다.** 감싸지 않으면 비밀번호의 `$` 뒤가 경고만 남기고 잘린다.
+
+| 이름 | 비밀 | 내용 |
+| --- | --- | --- |
+| `API_IMAGE`, `WEB_IMAGE` | | 커밋 SHA 태그까지 적은 이미지 이름 |
+| `DB_URL` | | 전용 DB의 JDBC 주소. DB가 다른 서버에 있으므로 TLS와 `sslmode=verify-full`을 권한다. `require`는 서버 인증서를 확인하지 않는다 |
+| `DB_USERNAME`, `DB_PASSWORD` | O | 앱이 평소 쓰는 계정. 테이블을 만들거나 지울 수 없다 |
+| `SPRING_FLYWAY_USER`, `SPRING_FLYWAY_PASSWORD` | O | 기동할 때 migration만 하는 계정 |
+| `AUTH_MFA_ENCRYPTION_KEY` | O | `openssl rand -base64 32`로 만든다. 잃으면 등록한 TOTP를 쓸 수 없고, DB 백업과 함께 새면 암호화한 의미가 없으므로 백업과 따로 보관한다 |
+| `AUTH_TRUSTED_PROXIES` | | `content-foundry` 네트워크의 대역(CIDR). 비우면 모든 사용자의 로그인 시도를 한 주소로 센다 |
+| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
+| `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
+| `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
+
+`AUTH_MFA_*`와 `AUTH_TRUSTED_PROXIES`는 PR #83의 이름이다. `AUTH_MFA_REQUIRED=true`, `api,prod` 프로필, `API_ALLOWED_HOSTS`는 Compose에 고정했다. ChatGPT 연결(#34)의 변수와 전용 볼륨은 그 기능을 켤 때 Compose에 더한다. 볼륨은 UID 10001이 쓸 수 있어야 한다.
+
+### Infra 레포에 등록할 작업
+
+| 대상 | 요청할 내용 |
+| --- | --- |
+| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. API의 연결 풀은 4개이고 기동할 때 migration 연결이 잠깐 더해진다 |
+| Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. dev 배포용 AppRole은 이 경로만 읽는다 |
+| Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
+| 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
+| nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
+| fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
+| 배포 작업 | env 파일 생성, `docker compose up`, 실패 시 직전 이미지로 복귀(#64 이전 이미지는 제외). 동시에 하나만 실행 |
+
+화면 서버 포트를 nginx 밖에서 부를 수 있으면 `X-Forwarded-For`를 지어내 주소별 시도 제한을 피할 수 있다. nginx와 화면 서버 사이는 암호화하지 않은 내부망이다. 이 구간을 믿을 수 없으면 VPN이나 TLS를 더한다.
+
+```bash
+# 이 체인에서는 목적지 포트가 이미 컨테이너 포트로 바뀌어 있다. --dport <WEB_PORT> 로는 막히지 않는다
+iptables -I DOCKER-USER -i <내부망 인터페이스> -p tcp -m conntrack --ctorigdstport <WEB_PORT> --ctdir ORIGINAL \
+  ! -s <nginx 서버 주소> -j DROP
+```
+
+DB는 관리자 계정의 `psql`에서 만든다. `\password`는 입력을 숨기고 해시만 보내므로 비밀번호가 셸 기록이나 DB 로그에 남지 않는다.
+
+```sql
+CREATE ROLE content_foundry_migrator LOGIN;
+CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 10;
+\password content_foundry_migrator
+\password content_foundry_app
+CREATE DATABASE content_foundry_dev OWNER content_foundry_migrator;
+REVOKE ALL ON DATABASE content_foundry_dev FROM PUBLIC;
+GRANT CONNECT ON DATABASE content_foundry_dev TO content_foundry_app;
+\connect content_foundry_dev
+GRANT USAGE ON SCHEMA public TO content_foundry_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE content_foundry_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO content_foundry_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE content_foundry_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO content_foundry_app;
+```
+
+API가 처음 뜬 뒤 `REVOKE ALL ON flyway_schema_history FROM content_foundry_app`을 한 번 실행한다. 앱 계정이 migration 기록을 고치지 못하게 한다.
+
+### nginx와 스트리밍
+
+```nginx
+# 로그인 실패를 세는 로그. $uri 는 쿼리를 빼고 인코딩을 푼 경로라 주소를 바꿔 적어도 같은 줄이 된다
+log_format cf_auth '$remote_addr [$time_local] $request_method $uri $status';
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name <WEB_PUBLIC_HOST>;
+    ssl_certificate     <인증서>;
+    ssl_certificate_key <개인 키>;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    access_log /var/log/nginx/content-foundry.access.log combined;
+    access_log /var/log/nginx/content-foundry.auth.log cf_auth;
+
+    location / {
+        proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        # 더하지 않고 덮어쓴다. 클라이언트가 적은 주소를 전달하지 않는다
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # API 의 내부 주소가 든 응답 헤더다
+        proxy_hide_header X-Middleware-Rewrite;
+        # 스트리밍 응답을 모으지 않는다
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 60s;
+        # 화면 서버는 10MB 를 넘는 본문을 잘라서 넘긴다. 그 전에 413 으로 거절한다
+        client_max_body_size 10m;
+    }
+}
+```
+
+- `http2 on`은 nginx 1.25.1부터 쓴다. 그 전 버전은 `listen 443 ssl http2`로 적는다.
+- API로 바로 가는 location을 만들지 않는다. 화면 서버가 `/api/v1/*`만 넘기므로 `/actuator`는 밖에서 404다.
+- 화면 서버는 30초 동안 조용한 연결을 끊는다(ADR-030). SSE(#22)는 그보다 자주 heartbeat를 보내고, `proxy_read_timeout`은 30초보다 길게 둔다.
+- **지금은 화면 서버를 거쳐 10MB가 넘는 파일을 올릴 수 없다.** Next.js가 본문을 10MB에서 자르고, 30초 안에 응답이 시작되지 않는 요청도 500으로 끝낸다. 큰 파일의 확정(`complete`)이 여기에 걸릴 수 있다. 파일을 올리는 화면을 만들 때 `web/next.config.ts`의 `experimental.proxyClientMaxBodySize`, `proxyTimeout`과 nginx의 한도를 함께 정한다.
+- 앞에 다른 프록시나 CDN을 더 두면 `$remote_addr`가 그 서버의 주소가 된다. `real_ip` 설정을 먼저 맞춘다.
+- 이름이 맞지 않는 요청은 기본 server 블록에서 거절한다. 같은 nginx의 다른 서비스에 영향이 없게 `nginx -t`로 확인하고 reload만 한다.
+
+```ini
+# filter.d/content-foundry-login.conf
+[Definition]
+failregex = ^<HOST> \[[^\]]*\] POST /api/v1/auth/(?:login|mfa/verify) (?:401|422|429)$
+
+# jail.d/content-foundry.conf
+[content-foundry-login]
+enabled  = true
+port     = http,https
+logpath  = /var/log/nginx/content-foundry.auth.log
+findtime = 10m
+maxretry = 10
+bantime  = 1h
+```
+
+차단은 짧게 둔다. 이동통신망은 여러 사람이 한 주소를 쓰고 운영자도 막힐 수 있다. 앱의 시도 제한(PR #83)이 기본이고 fail2ban은 그 앞에서 요청 수를 줄인다.
+
+### 배포 전 확인
+
+- [ ] 앱 서버의 여유 메모리, CPU, 디스크와 기존 서비스의 상태를 기록한다. 아래 한도를 더해도 여유가 남는지 본다
+- [ ] 쓰려는 포트와 네트워크 대역이 비어 있다
+- [ ] 이미지의 커밋 SHA가 `main`의 CI 통과 커밋이고, 직전 이미지가 서버에 남아 있다
+- [ ] DB를 백업했고, 최근 백업을 한 번 복원해 봤다
+- [ ] 새 migration 번호가 DB에 적용된 번호보다 모두 크다. 작은 번호가 나중에 들어오면 기동하지 않는다. 적용된 번호는 `SELECT max(version::int) FROM flyway_schema_history`로 본다
+- [ ] 외부에 연 상태면 [공개 조건](#외부-공개-조건)을 새 이미지에서도 만족한다
+
+| 항목 | API | 화면 서버 | 근거와 확인 방법 |
+| --- | --- | --- | --- |
+| 메모리 | 768MiB, heap은 그 절반 | 384MiB | **가정.** `docker stats`로 하루 이상 보고, 최댓값이 한도의 70%를 넘으면 늘린다. 512MiB 파일 왕복은 heap 512MB에서만 확인했으므로(#42) 큰 파일을 쓰기 전에 다시 본다 |
+| CPU | 1.0 | 0.5 | **가정.** 로그인의 비밀번호 비교와 기동 시간을 대상 서버에서 잰다 |
+| 기동 대기 | 120초 | 30초 | **가정.** 대상 서버에서 `up --wait` 시간을 잰다 |
+| 종료 대기 | 45초 | 15초 | API는 처리 중인 요청을 최대 30초 기다린다. 화면 서버에 스트리밍 연결이 있으면 15초 뒤 강제로 끝난다 |
+| 로그 | 10MB 3개 | 10MB 3개 | 기존 수집기가 컨테이너 로그를 읽는지 확인한다 |
+
+### 배포
+
+```bash
+# compose 파일과 env 파일이 있는 폴더에서 실행한다
+docker compose --env-file api.env -f docker-compose-api.yml up -d --wait
+docker compose --env-file web.env -f docker-compose-web.yml up -d --wait
+```
+
+API를 먼저 올리고 healthy가 된 뒤 화면을 올린다. 컨테이너를 바꾸는 동안 잠시 끊긴다. API는 한 개만 띄운다.
+
+**첫 관리자**는 처음 한 번, 외부에 열기 전에 만든다. `prod` 프로필은 관리자 생성을 거절하므로 이때만 `dev` 프로필로 따로 띄운다. 이 컨테이너는 포트와 서비스 이름이 없어 화면 서버도 닿지 못한다. "로컬 관리자를 만들었습니다"가 나오면 Ctrl+C로 끝낸다. 이미 있는 로그인 ID의 비밀번호는 바꾸지 않으며, 비밀번호를 바꾸는 기능은 아직 없다.
+
+```bash
+read -r BOOTSTRAP_ADMIN_LOGIN_ID; read -rs BOOTSTRAP_ADMIN_PASSWORD
+export BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
+docker compose --env-file api.env -f docker-compose-api.yml run --rm \
+  -e SPRING_PROFILES_ACTIVE=api,dev -e BOOTSTRAP_ADMIN_LOGIN_ID -e BOOTSTRAP_ADMIN_PASSWORD content-foundry-api
+unset BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
+```
+
+공개 전 확인은 `ssh -L 3000:<WEB_BIND_ADDRESS>:<WEB_PORT> <앱 서버>`로 연결하고 Chrome에서 `http://127.0.0.1:3000`을 연다.
+
+배포 뒤에는 다음을 확인하고 기록한다.
+
+| 확인 | 기대 결과 |
+| --- | --- |
+| 로그인하지 않고 `/api/v1/channels` | 401 |
+| 비밀번호만으로 로그인한 뒤 같은 요청 | 401 `MFA_REQUIRED` |
+| 폰의 이동통신망에서 로그인하고 채널 목록 조회 | 정상 표시 |
+| 외부와 내부망의 다른 기기에서 API, DB, Vault, 화면 서버 포트 접속 | 연결 실패 |
+| 다른 Host 이름으로 요청 | nginx가 거절하거나 400 |
+| 로그인 기록(`user_sessions.client_address`) | 폰의 공인 주소. 화면 서버나 nginx 주소면 `AUTH_TRUSTED_PROXIES`나 nginx 헤더가 틀린 것이다 |
+| 스트리밍 응답(#22 이후) | 폰에 나뉘어 도착 |
+| 기존 서비스의 상태와 자원 | 배포 전 기록과 차이 없음 |
+
+### DB 백업과 복원
+
+매일 한 번과 배포 직전에 백업한다. 주기와 보관 기간은 DB 운영자와 정한다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고, DB 서버가 아닌 곳에 둔다. 복호화 키와 `AUTH_MFA_ENCRYPTION_KEY`는 덤프와 다른 곳에 둔다. 아래 `psql`, `pg_dump`, `pg_restore`는 DB 서버에서 관리자 계정으로 실행하고, 접속 옵션은 서버 구성에 맞춘다.
+
+```bash
+# DB 서버
+pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump.age
+```
+
+복원은 새 DB에 먼저 하고 확인한 뒤 이름을 바꾼다. 기존 DB를 지우거나 덮어쓰지 않는다.
+
+1. **nginx 경로를 닫는다.** 오래된 백업에는 TOTP 등록이 없을 수 있고, 그러면 비밀번호를 아는 사람이 먼저 등록할 수 있다.
+2. DB 서버에서 새 DB에 복원하고 행 수와 `flyway_schema_history`를 대조한다.
+
+   ```bash
+   psql -v ON_ERROR_STOP=1 <<'SQL'
+   CREATE DATABASE content_foundry_dev_restore OWNER content_foundry_migrator;
+   REVOKE ALL ON DATABASE content_foundry_dev_restore FROM PUBLIC;
+   GRANT CONNECT ON DATABASE content_foundry_dev_restore TO content_foundry_app;
+   SQL
+   age -d -i <개인 키 파일> content_foundry_dev.dump.age \
+     | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_dev_restore
+   ```
+
+3. 앱 서버에서 API를 멈춘다. 연결이 남아 있으면 이름을 바꿀 수 없다.
+
+   ```bash
+   docker compose --env-file api.env -f docker-compose-api.yml stop
+   ```
+
+4. DB 서버에서 이름을 바꾸고 되살아난 세션을 모두 끝낸다.
+
+   ```bash
+   psql -v ON_ERROR_STOP=1 -c 'ALTER DATABASE content_foundry_dev RENAME TO content_foundry_dev_old' \
+     -c 'ALTER DATABASE content_foundry_dev_restore RENAME TO content_foundry_dev'
+   psql -d content_foundry_dev -c 'UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL'
+   ```
+
+5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다.
+6. [공개 조건](#외부-공개-조건)을 다시 확인하고 nginx 경로를 연다.
+
+파일과 Kafka까지 쓰기 시작하면 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)의 대조도 함께 한다.
+
+### 되돌리기
+
+1. **외부 노출부터 판단한다.** 되돌릴 이미지가 #64(PR #83) 이전이면 nginx 경로를 먼저 닫는다. 이전 버전은 2단계 인증을 검사하지 않아, 인증 코드를 넣지 않은 세션도 바로 업무 API를 쓸 수 있다.
+2. env 파일의 `API_IMAGE`나 `WEB_IMAGE`를 직전 SHA로 바꾸고 `up -d --wait`를 다시 실행한다.
+3. DB는 그대로 둔다. 이전 버전은 더 높은 번호의 migration이 적용된 DB에서도 뜬다. 다만 컬럼을 지우거나 뜻을 바꾼 migration이면 이전 버전이 동작하지 않을 수 있으므로 그 PR의 호환성 절을 확인한다.
+4. 데이터가 잘못됐을 때만 [백업에서 복원](#db-백업과-복원)한다. 백업 뒤에 쌓인 데이터는 사라진다.
+5. 확인 표를 다시 돌리고 원인, 시각, 결과를 기록한다.
+
+서비스를 내릴 때는 nginx 경로를 닫고 화면, API 순서로 `docker compose down`을 실행한다. DB와 네트워크는 남는다.
