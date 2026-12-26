@@ -5,6 +5,8 @@ export type Session = Schemas['SessionInfo'];
 export type LoginRequest = Schemas['LoginRequest'];
 export type Channel = Schemas['Channel'];
 export type ChannelCreate = Schemas['ChannelCreate'];
+export type Asset = Schemas['Asset'];
+export type AssetUploadCreate = Schemas['AssetUploadCreate'];
 type ChannelPage = Schemas['ChannelPage'];
 type ErrorBody = Schemas['Error'];
 export type ErrorCode = ErrorBody['code'];
@@ -37,6 +39,8 @@ function isErrorBody(body: unknown): body is ErrorBody {
   return [code, message, traceId].every((value) => typeof value === 'string') && Array.isArray(details);
 }
 
+const errorFrom = (status: number, body: unknown) => new ApiError(status, isErrorBody(body) ? body : null);
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   let status: number | null = null;
   try {
@@ -45,12 +49,16 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     if (status === 204) return undefined as T;
     const body: unknown = await response.json();
     if (response.ok) return body as T;
-    throw new ApiError(status, isErrorBody(body) ? body : null);
+    throw errorFrom(status, body);
   } catch (error) {
     // 연결 실패, 중간에 끊긴 본문, JSON 이 아닌 본문(API 가 꺼졌을 때 프록시가 주는 텍스트 500)
     throw error instanceof ApiError ? error : new ApiError(status, null);
   }
 }
+
+/** 접수 요청의 Idempotency-Key. crypto.randomUUID 는 HTTPS 나 localhost 가 아니면 없다. */
+export const newKey = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 function postJson(body: unknown, headers: Record<string, string> = {}): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
@@ -71,3 +79,65 @@ export const createChannel = (body: ChannelCreate, csrfToken: string, idempotenc
     '/api/v1/channels',
     postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
   );
+
+export const createAssetUpload = (body: AssetUploadCreate, csrfToken: string, idempotencyKey: string, signal: AbortSignal) =>
+  request<Asset>('/api/v1/assets/uploads', {
+    ...postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+    signal,
+  });
+
+export const getAsset = (assetId: string, signal: AbortSignal) => request<Asset>(`/api/v1/assets/${assetId}`, { signal });
+
+/** 같은 파일의 확정은 몇 번을 보내도 같은 요청이라 키가 하나다. */
+export const completeAssetUpload = (assetId: string, csrfToken: string, signal: AbortSignal) =>
+  request<Asset>(`/api/v1/assets/${assetId}/complete`, {
+    method: 'POST',
+    headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': assetId },
+    signal,
+  });
+
+/** 응답의 uploadUrl, contentUrl 과 같은 경로다. 만들어 쓰면 다른 주소로 토큰이나 파일을 보낼 일이 없다. */
+export const assetContentPath = (assetId: string) => `/api/v1/assets/${assetId}/content`;
+
+/** 미디어 요소는 실패한 이유를 알려 주지 않는다. 한 바이트만 청해 볼 수 있는지 먼저 확인한다. */
+export async function checkAssetContent(assetId: string, signal: AbortSignal): Promise<true> {
+  try {
+    const response = await fetch(assetContentPath(assetId), { headers: { Range: 'bytes=0-0' }, signal });
+    if (!response.ok) throw errorFrom(response.status, await response.json().catch(() => null));
+    // Range 를 무시하고 전체를 보내더라도 받지 않는다
+    void response.body?.cancel();
+    return true;
+  } catch (error) {
+    throw error instanceof ApiError ? error : new ApiError(null, null);
+  }
+}
+
+/** 파일을 그대로 올린다. fetch 는 얼마나 올렸는지 알려 주지 않는다. */
+export function putAssetContent(
+  assetId: string,
+  file: File,
+  csrfToken: string,
+  onProgress: (sentBytes: number) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', assetContentPath(assetId));
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+    xhr.upload.onprogress = ({ loaded }) => onProgress(loaded);
+    xhr.onload = () => {
+      if (xhr.status === 204) return resolve();
+      let body: unknown = null;
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        // 프록시가 주는 텍스트 500
+      }
+      reject(errorFrom(xhr.status, body));
+    };
+    xhr.onerror = xhr.onabort = () => reject(new ApiError(null, null));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}

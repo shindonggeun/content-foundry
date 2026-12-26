@@ -7,6 +7,7 @@ import { ErrorNotice } from '@/components/error-notice';
 import { Header } from '@/components/header';
 import { LoginForm } from '@/components/login-form';
 import { button, page } from '@/components/styles';
+import { ImportsProvider } from '@/files/imports';
 import { dropUserData, sessionQuery } from './session';
 
 const SessionContext = createContext<Session | null>(null);
@@ -47,7 +48,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return (
     <SessionContext key={userId} value={session}>
       <Header />
-      <main className={page}>{children}</main>
+      <main className={page}>
+        <ImportsProvider>{children}</ImportsProvider>
+      </main>
     </SessionContext>
   );
 }

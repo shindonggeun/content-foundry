@@ -141,6 +141,31 @@ test('이미 쓰는 slug 의 이유와 traceId 를 보이고, 모든 화면이 3
   await expect(notice(page)).toContainText(/traceId [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/);
   await expect(page.getByLabel('slug')).toHaveAttribute('aria-invalid', 'true');
   await expectFits();
+
+  await page.goto('/files');
+  await expect(page.getByRole('option', { name: slug })).toBeAttached();
+  await page.getByLabel('파일', { exact: true }).setInputFiles({ name: `${'x'.repeat(120)}.mov`, mimeType: '', buffer: Buffer.from('a') });
+  await expect(page.getByText(/받지 않는 형식입니다/)).toBeVisible();
+  await expectFits();
+
+  await page.goto(`/files/view?id=${randomUUID()}`);
+  await expect(notice(page)).toContainText('HTTP 404 · RESOURCE_NOT_FOUND');
+  await expectFits();
+});
+
+// CI 의 API 는 저장소가 꺼져 있다. 켜진 흐름은 files.spec.ts 가 본다
+test('저장소가 꺼져 있으면 가져오기를 완료로 보이지 않고 안내한다', async ({ page }) => {
+  await logIn(page);
+  const slug = newSlug();
+  await createChannel(page, slug);
+  await page.goto('/files');
+  await page.getByLabel('채널', { exact: true }).selectOption(slug);
+  await page.getByLabel('파일', { exact: true }).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('a') });
+  await page.getByLabel('출처 메모').fill('시험 파일');
+  await page.getByRole('button', { name: '가져오기' }).click();
+  await expect(notice(page)).toContainText('HTTP 503 · STORAGE_UNAVAILABLE');
+  await expect(notice(page)).toContainText('저장소 설정을 확인하세요');
+  await expect(page.getByText('가져왔습니다')).toHaveCount(0);
 });
 
 test('HTML, 브라우저 저장소, 콘솔에 세션 값을 남기지 않는다', async ({ page, context }) => {
@@ -154,7 +179,7 @@ test('HTML, 브라우저 저장소, 콘솔에 세션 값을 남기지 않는다'
   expect(cookie?.httpOnly).toBe(true);
 
   const pages = await Promise.all(
-    ['/', '/channels', '/channels/new'].map(async (path) => (await page.request.get(path)).text()),
+    ['/', '/channels', '/channels/new', '/files', '/files/view'].map(async (path) => (await page.request.get(path)).text()),
   );
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   expect(stored).toBe('[{},{}]');
@@ -175,7 +200,8 @@ test('허용하지 않은 Host 는 화면, API, 정적 파일 모두 400 이다'
         resolve(response.statusCode);
       }).on('error', reject);
     });
-  for (const path of ['/', '/api/v1/auth/login', '/manifest.webmanifest', script!]) {
+  const asset = `/api/v1/assets/${randomUUID()}`;
+  for (const path of ['/', '/api/v1/auth/login', `${asset}/content`, `${asset}/complete`, '/manifest.webmanifest', script!]) {
     expect(await statusFor(path, 'attacker.example:3000'), path).toBe(400);
   }
   expect(await statusFor(script!, 'localhost:3000')).toBe(200);

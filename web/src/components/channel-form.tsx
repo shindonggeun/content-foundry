@@ -4,15 +4,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, type FormEvent } from 'react';
-import { createChannel, type ChannelCreate } from '@/api/client';
+import { createChannel, newKey, type ChannelCreate } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { ErrorNotice } from './error-notice';
 import { button, heading, primaryButton } from './styles';
 import { TextField } from './text-field';
-
-/** crypto.randomUUID 는 HTTPS 나 localhost 가 아니면 없다. */
-const newKey = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 export function ChannelForm() {
   const client = useQueryClient();

@@ -1,27 +1,16 @@
 'use client';
 
-import { useInfiniteQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { listChannels, type Channel } from '@/api/client';
+import type { Channel } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { ErrorNotice } from './error-notice';
+import { localTime } from './file-parts';
 import { button, heading, primaryButton } from './styles';
-
-function localTime(instant: string): string {
-  const date = new Date(instant);
-  return Number.isNaN(date.getTime())
-    ? instant
-    : date.toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
-}
+import { useChannels } from './use-channels';
 
 export function ChannelList() {
   const { user } = useSession();
-  const channels = useInfiniteQuery({
-    queryKey: ['channels', user.userId],
-    queryFn: ({ pageParam, signal }) => listChannels(pageParam, signal),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.nextCursor,
-  });
+  const channels = useChannels();
   const items = channels.data?.pages.flatMap((loaded) => loaded.items);
 
   return (

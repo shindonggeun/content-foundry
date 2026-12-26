@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, expect, vi } from 'vitest';
-import type { Channel, ErrorCode, Session } from '@/api/client';
+import type { Asset, Channel, ErrorCode, Session } from '@/api/client';
 import { AuthGate } from '@/session/auth-gate';
 import { createQueryClient } from '@/session/session';
 
@@ -22,6 +22,29 @@ export const channel = (slug: string): Channel => ({
   locale: 'ko-KR',
   zoneId: 'Asia/Seoul',
   createdAt: '2026-10-01T03:04:05.123456Z',
+});
+
+export const ASSET_ID = '7d3c1a52-9b1e-4c6a-8f10-2b3c4d5e6f70';
+
+export const asset = (values: Partial<Asset> = {}): Asset => ({
+  assetId: ASSET_ID,
+  channelId: 'id-history',
+  kind: 'IMAGE',
+  mediaType: 'image/png',
+  sizeBytes: 3,
+  sha256: 'a'.repeat(64),
+  durationMs: null,
+  sourceMode: 'MANUAL_IMPORT',
+  rightsStatus: 'REVIEW_REQUIRED',
+  sourceNote: '직접 그림',
+  status: 'READY',
+  uploaded: true,
+  createdAt: '2026-10-01T03:04:05.123456Z',
+  expiresAt: '2026-10-02T03:04:05.123456Z',
+  readyAt: '2026-10-01T03:05:05.123456Z',
+  uploadUrl: null,
+  contentUrl: `/api/v1/assets/${ASSET_ID}/content`,
+  ...values,
 });
 
 export const reply = (status: number, body?: unknown) =>
