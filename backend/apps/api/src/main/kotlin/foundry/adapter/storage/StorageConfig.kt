@@ -14,14 +14,14 @@ import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
-import software.amazon.awssdk.http.urlconnection.ProxyConfiguration
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient
 import software.amazon.awssdk.profiles.ProfileFile
 import software.amazon.awssdk.regions.Region
 import software.amazon.awssdk.retries.DefaultRetryStrategy
 import software.amazon.awssdk.services.s3.S3Client
+import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URI
-import java.time.Duration
 
 /** 키가 로그에 찍히지 않게 data class 로 두지 않는다. */
 @ConfigurationProperties("foundry.storage")
@@ -55,7 +55,7 @@ class StorageConfig {
 }
 
 /**
- * 적어 준 접속 정보만 쓴다. AWS 환경변수의 자격, `~/.aws`, 인스턴스 메타데이터, 환경의 HTTP 프록시는 찾지 않는다.
+ * 적어 준 접속 정보만 쓴다. AWS 환경변수의 자격, `~/.aws`, 인스턴스 메타데이터, 환경변수와 JVM 속성의 HTTP 프록시는 찾지 않는다.
  *
  * 재시도하지 않는다. 받은 본문은 다시 보낼 수 없고, 다시 하는 일은 요청 멱등과 다음 정리 주기가 맡는다.
  */
@@ -67,23 +67,19 @@ internal fun s3Client(properties: StorageProperties): S3Client = S3Client.builde
         StaticCredentialsProvider.create(AwsBasicCredentials.create(properties.accessKey, properties.secretKey)),
     )
     .httpClient(
-        AbortingHttpClient(
-            UrlConnectionHttpClient.builder()
-                .connectionTimeout(Duration.ofSeconds(3))
-                .socketTimeout(Duration.ofSeconds(30))
-                .proxyConfiguration(
-                    ProxyConfiguration.builder()
-                        .useSystemPropertyValues(false)
-                        .useEnvironmentVariablesValues(false)
-                        .build(),
-                )
-                .build(),
-        ),
+        AbortingHttpClient(UrlConnectionHttpClient.create(::openDirectly)),
     )
     .overrideConfiguration {
         it.retryStrategy(DefaultRetryStrategy.doNotRetry()).defaultProfileFile(ProfileFile.aggregator().build())
     }
     .build()
+
+/** 빌더의 프록시 설정으로는 JDK 가 `http.proxyHost` 를 다시 읽는 것을 막지 못해 연결을 직접 연다. */
+private fun openDirectly(uri: URI): HttpURLConnection =
+    (uri.toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
+        connectTimeout = 3_000
+        readTimeout = 30_000
+    }
 
 /** 일부만 적은 설정이면 DB 에 연결하기 전에 기동을 멈춘다. 메시지에 값을 적지 않는다. */
 @Component

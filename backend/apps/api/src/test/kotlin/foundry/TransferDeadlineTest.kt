@@ -20,6 +20,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.simple.JdbcClient
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -92,12 +93,15 @@ class TransferDeadlineTest @Autowired constructor(
         val id = api.imported(channel, file)
         connect(id, "GET").use { socket ->
             Thread.sleep(SHORT.toMillis() + 500)
-            val received = try {
-                socket.getInputStream().readAllBytes().size
+            val received = ByteArrayOutputStream()
+            try {
+                socket.getInputStream().transferTo(received)
             } catch (_: IOException) {
-                0
+                // 남은 데이터를 버리고 끊으면 읽기가 실패한다
             }
-            assertTrue(received < SIZE, "$received 바이트를 받았다")
+            val status = received.toString(Charsets.ISO_8859_1).lineSequence().first()
+            assertTrue(status.startsWith("HTTP/1.1 200"), status)
+            assertTrue(received.size() in 10_000 until SIZE, "${received.size()} 바이트를 받았다")
         }
     }
 
