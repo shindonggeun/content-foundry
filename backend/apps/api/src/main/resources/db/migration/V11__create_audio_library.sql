@@ -80,10 +80,12 @@ CREATE TABLE audio_track_rights (
     CONSTRAINT audio_track_rights_expiry CHECK (expires_at > confirmed_at)
 );
 
+-- 시험용(MOCK) 이미지는 증빙이 아니다
 CREATE FUNCTION reject_rights_evidence() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.evidence_asset_id IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM assets WHERE id = NEW.evidence_asset_id AND kind = 'IMAGE' AND status = 'READY') THEN
+        SELECT 1 FROM assets WHERE id = NEW.evidence_asset_id AND kind = 'IMAGE' AND status = 'READY'
+            AND source_mode <> 'MOCK') THEN
         RAISE EXCEPTION 'audio_track_rights_evidence_ready_image: asset % is not a READY IMAGE file',
             NEW.evidence_asset_id USING ERRCODE = 'check_violation';
     END IF;
@@ -94,7 +96,7 @@ CREATE TRIGGER audio_track_rights_evidence_ready_image BEFORE INSERT ON audio_tr
     FOR EACH ROW EXECUTE FUNCTION reject_rights_evidence();
 
 -- 콘텐츠의 소리 계획. plan_no 는 콘텐츠 안의 순번이고 contents 행을 잠근 트랜잭션이 매긴다.
--- 항목이 없는 계획은 "음악과 효과음 없이 만든다"는 기록이다
+-- item_count 가 0 인 계획은 "음악과 효과음 없이 만든다"는 기록이다
 CREATE TABLE sound_plans (
     id UUID PRIMARY KEY,
     channel_id UUID NOT NULL,
@@ -102,6 +104,7 @@ CREATE TABLE sound_plans (
     revision_id UUID NOT NULL,
     plan_no INTEGER NOT NULL,
     input_hash VARCHAR(64) NOT NULL,
+    item_count SMALLINT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT sound_plans_content_fk FOREIGN KEY (channel_id, content_id) REFERENCES contents (channel_id, id),
     CONSTRAINT sound_plans_revision_fk FOREIGN KEY (content_id, revision_id)
@@ -109,6 +112,7 @@ CREATE TABLE sound_plans (
     CONSTRAINT sound_plans_content_plan_no_key UNIQUE (content_id, plan_no),
     CONSTRAINT sound_plans_channel_id_id_key UNIQUE (channel_id, id),
     CONSTRAINT sound_plans_plan_no CHECK (plan_no >= 1),
+    CONSTRAINT sound_plans_item_count CHECK (item_count BETWEEN 0 AND 120),
     CONSTRAINT sound_plans_hash_format CHECK (input_hash ~ '^[0-9a-f]{64}$')
 );
 -- 다른 콘텐츠들의 마지막 계획(최근 사용 이력)과 revision 의 마지막 계획
@@ -134,6 +138,32 @@ CREATE TABLE sound_plan_items (
     CONSTRAINT sound_plan_items_start CHECK (start_ms BETWEEN 0 AND 60000 AND (role <> 'MUSIC' OR start_ms = 0)),
     CONSTRAINT sound_plan_items_gain CHECK (gain_db BETWEEN -40 AND 0)
 );
+
+-- 승인 해시가 계획 ID 를 담으므로 커밋된 계획에는 항목을 더 넣을 수 없다. 커밋할 때 item_count 가 다 차고, 찬 뒤에는 거절한다
+CREATE FUNCTION reject_item_past_plan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM sound_plan_items WHERE plan_id = NEW.plan_id)
+        >= (SELECT item_count FROM sound_plans WHERE id = NEW.plan_id) THEN
+        RAISE EXCEPTION 'sound_plan_items_within_plan: plan % already has all its items', NEW.plan_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER sound_plan_items_within_plan BEFORE INSERT ON sound_plan_items
+    FOR EACH ROW EXECUTE FUNCTION reject_item_past_plan();
+
+CREATE FUNCTION reject_incomplete_plan() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT count(*) FROM sound_plan_items WHERE plan_id = NEW.id) <> NEW.item_count THEN
+        RAISE EXCEPTION 'sound_plans_items_complete: plan % needs % items', NEW.id, NEW.item_count
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER sound_plans_items_complete AFTER INSERT ON sound_plans
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_incomplete_plan();
 
 -- V2 의 reject_row_change() 를 그대로 쓴다. 행 잠금(FOR NO KEY UPDATE)은 이 트리거에 걸리지 않는다
 CREATE TRIGGER audio_tracks_append_only BEFORE UPDATE OR DELETE ON audio_tracks

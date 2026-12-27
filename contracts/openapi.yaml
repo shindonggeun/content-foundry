@@ -953,7 +953,7 @@ paths:
           description: 같은 요청 키를 다른 본문에 씀. IDEMPOTENCY_CONFLICT
         '422':
           $ref: '#/components/responses/Unprocessable'
-          description: 판정에 맞지 않는 필드, NFC 가 아닌 표시 문구, 이 채널의 확정한 이미지가 아닌 증빙(없는 파일과 다른 채널의 파일은 같은 본문), 이미 지난 만료 시각, MOCK 파일의 CLEARED. UNPROCESSABLE_REQUEST
+          description: 판정에 맞지 않는 필드, NFC 가 아닌 표시 문구, 이 채널의 확정한 실제 이미지가 아닌 증빙(없는 파일, 다른 채널의 파일, MOCK 파일은 같은 본문), 이미 지난 만료 시각, MOCK 파일의 CLEARED. UNPROCESSABLE_REQUEST
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/topic-candidates/{candidateId}/decisions:
@@ -2070,7 +2070,7 @@ components:
         source: { description: '받은 곳의 주소나 이름. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 500, pattern: '\S' }
         attributionText: { description: '설명란에 적어야 하는 문구. NFC 한 줄이고, 표시 의무가 없으면 적지 않는다', type: [string, 'null'], minLength: 1, maxLength: 300, pattern: '\S' }
         evidenceAssetId:
-          description: 이용 조건을 찍은 확정한(READY) IMAGE 파일. CLEARED 는 필수
+          description: 이용 조건을 찍은 확정한(READY) IMAGE 파일. MOCK 파일은 받지 않는다. CLEARED 는 필수
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'

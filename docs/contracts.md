@@ -10,7 +10,7 @@
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
-| 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
+| 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
@@ -155,16 +155,16 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 영상에 넣을 음악과 효과음을 이용 권리와 함께 등록하고, 콘텐츠마다 쓸 소리를 고르는 규칙이다([ADR-044](decisions.md)).
 
-1. **등록** 파일을 먼저 `AUDIO`로 가져와 확정한 뒤 등록한다. 음악(`MUSIC`)은 분위기(`mood`)와 통합 음량(`loudnessLufs`)이 필요하고 빠르기(`bpm`)는 선택이다. 효과음(`EFFECT`)은 쓰는 자리(`effectPurpose`: `TRANSITION`, `EMPHASIS`)가 필요하고 5초까지다. 길이는 파일의 `durationMs`를 쓴다. 등록한 값은 고칠 수 없다. 틀렸으면 파일을 새로 가져와 다시 등록한다.
-2. **권리 확인** `REVIEWER` 이상이 기록한다. `CLEARED`에는 라이선스 이름, 출처, 증빙 이미지가 필요하고 만료 시각과 표시 문구는 선택이다. 기록은 추가만 하며 마지막 기록이 유효하다. 되돌리려면 `NOT_PUBLISHABLE`을 기록한다.
+1. **등록** 파일을 먼저 `AUDIO`로 가져와 확정한 뒤 등록한다. 음악(`MUSIC`)은 분위기(`mood`)와 통합 음량(`loudnessLufs`)이 필요하고 빠르기(`bpm`)는 선택이다. 음량은 `npm --prefix workers/render run measure-audio -- <파일>`로 잰다. 효과음(`EFFECT`)은 쓰는 자리(`effectPurpose`: `TRANSITION`, `EMPHASIS`)가 필요하고 5초까지다. 길이는 파일의 `durationMs`를 쓴다. 등록한 값은 고칠 수 없다. 틀렸으면 파일을 새로 가져와 다시 등록하고, 옛 등록에는 `NOT_PUBLISHABLE`을 기록해야 계획이 더 고르지 않는다. 그러면 옛 등록을 쓴 영상도 공개할 수 없다.
+2. **권리 확인** `REVIEWER` 이상이 기록한다. `CLEARED`에는 라이선스 이름, 출처, 증빙 이미지가 필요하고(시험용 `MOCK` 이미지는 받지 않는다) 만료 시각과 표시 문구는 선택이다. 기록은 추가만 하며 마지막 기록이 유효하다. 되돌리려면 `NOT_PUBLISHABLE`을 기록한다.
 3. **유효한 권리** 마지막 기록이 `CLEARED`이고 만료 시각이 없거나 아직 오지 않은 것이다. 만료 시각과 같아지는 순간부터 만료다. 응답의 `rightsStatus`는 이 기준이라 만료되면 `REVIEW_REQUIRED`로 보인다.
 4. **소리 계획** 분위기, 영상 길이, 내레이션 음량, 전환과 강조 시각을 받아 음악 하나와 효과음을 고르고 revision에 기록한다(`SoundPlanService.plan`). REST는 없고 타임라인을 만드는 작업이 부른다. 고를 음악이 없으면 음악 없는 계획을 남긴다.
-5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구도 여기서 받는다.
+5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 바로 공개하면 시각을 비운다. 이미 지난 시각이면 지금을 기준으로 본다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구와 최종 영상 승인 해시에 넣을 권리 기록 ID도 여기서 받는다.
 
 - `assets.rights_status`에는 마지막 판정만 옮겨 적고 만료는 반영하지 않는다. 음악과 효과음은 이 컬럼이나 파일 API의 `rightsStatus`만 보고 공개해도 된다고 판단하지 않는다.
-- 음악은 분위기가 같고 영상보다 짧지 않은 것 중에서 고른다. 그 콘텐츠가 직전에 쓴 음악이 아직 유효하면 유지하고, 아니면 채널의 다른 콘텐츠가 쓴 적 없는 것, 쓴 지 오래된 것, 등록 ID 순서로 고른다. 사용 이력은 콘텐츠마다 마지막 계획만 센다.
-- 같은 revision에 같은 입력을 다시 넣으면 저장한 계획을 그대로 돌려준다. 들어간 권리가 그 사이 무효가 됐거나, 음악 없는 계획이었는데 쓸 음악이 생겼으면 새 계획을 만든다.
-- 음악의 `gainDb`는 내레이션보다 15 LU 작게 정한다. 효과음은 -12dB다. 앞 효과음과 겹치거나 영상 끝까지 100ms가 남지 않는 자리의 효과음은 넣지 않고, 같은 시각이면 강조를 먼저 넣는다.
+- 음악은 분위기가 같고 영상보다 짧지 않은 것 중에서 고른다. 그 콘텐츠가 마지막으로 쓴 음악이 아직 유효하면 유지하고, 아니면 채널의 다른 콘텐츠가 쓴 적 없는 것, 쓴 지 오래된 것, 등록 ID 순서로 고른다. 사용 이력은 콘텐츠마다 마지막 계획만 센다.
+- 같은 revision에 같은 입력을 다시 넣으면 저장한 계획을 그대로 돌려준다. 들어간 소리의 권리가 그 사이 무효가 됐거나 비어 있던 자리에 쓸 소리가 생겼으면, 나머지 소리는 유지하고 새 계획을 만든다.
+- 음악의 `gainDb`는 내레이션보다 15 LU 작게 정한다. 효과음은 자리마다 가장 먼저 등록한 것을 쓰고 -12dB다. 앞 효과음과 겹치거나 영상 끝까지 100ms가 남지 않는 자리의 효과음은 넣지 않고, 같은 시각이면 강조를 먼저 넣는다.
 
 ### 인증
 
@@ -329,7 +329,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 ### 렌더 타임라인의 장면 · 음성 · 음악
 
-모두 v1에 더한 선택 필드다. `tracks.scenes`가 없는 기존 입력은 전과 같이 자막 확인용 화면(`render-spike`)으로 렌더한다. 실제 제작에 쓰는 `renderTimeline`은 `scenes`를 요구한다. `assets`, `voiceAssetId`, `music`, `soundEffects`는 `scenes`와 함께만 쓴다. 음성이나 음악이 하나는 있어야 한다.
+모두 v1에 더한 선택 필드다. `tracks.scenes`가 없는 기존 입력은 전과 같이 자막 확인용 화면(`render-spike`)으로 렌더한다. 실제 제작에 쓰는 `renderTimeline`은 `scenes`를 요구한다. `assets`, `voiceAssetId`, `music`, `soundEffects`는 `scenes`와 함께만 쓴다. 음성이나 음악이 하나는 있어야 하고, 효과음만으로는 안 된다.
 
 | 필드 | 의미 | 렌더 전에 거절하는 경우 |
 | --- | --- | --- |
@@ -352,9 +352,9 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 5. 음성 음량은 저장하기 전에 맞춘다. 음성과 음악을 더한 트루 피크가 -1dBTP를 넘으면 렌더한 뒤에 거절하므로 음성만으로는 -3dBTP 이하로 둔다. 렌더는 음량을 자동으로 맞추지 않으며, 모노 파일은 스테레오로 바뀌면서 음성과 음악 모두 3dB 작아진다.
 6. `text`는 승인된 화면 문구다. 읽는 문구와 발음 사전, 음색, 요금제는 #51이 따로 저장하고 타임라인에 넣지 않는다. 상업 이용이 안 되는 음성은 `rightsStatus`를 `NOT_PUBLISHABLE`로 적는다.
 
-음악과 음성이 함께 있으면 렌더하기 전에 음량(LUFS)을 잰다. 음성마다 그 음성이 나오는 동안의 음악에 `gainDb`를 더한 값보다 12 LU 이상 커야 한다. 모자라면 음성과 필요한 `gainDb`를 모두 적고 거절한다. 0.4초보다 짧은 음성은 잴 수 없어 건너뛰지만, 잴 수 있는 음성이 하나도 없으면 거절한다. 가장 작은 차이는 결과 기록의 `checks.voiceOverMusicLu`에 남는다.
+음악과 음성이 함께 있으면 렌더하기 전에 음량(LUFS)을 잰다. 음성마다 그 음성이 나오는 동안의 음악에 `gainDb`를 더한 값보다 12 LU 이상 커야 한다. 모자라면 음성과 필요한 `gainDb`를 모두 적고 거절한다. 0.4초보다 짧은 음성은 잴 수 없어 건너뛰지만, 잴 수 있는 음성이 하나도 없으면 거절한다. 가장 작은 차이는 결과 기록의 `checks.voiceOverMusicLu`에 남는다. 음악이나 음성이 없거나 음성이 나오는 동안 음악이 무음이면 `null`이다.
 
-음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. #51은 저장한 음성의 통합 음량을 계획의 `narrationLufs`로 넘긴다.
+음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. #51은 0.4초 이상인 음성의 통합 음량 중 가장 작은 값을 내림해 계획의 `narrationLufs`로 넘긴다. 렌더가 음성마다 비교하므로 평균을 넘기면 작은 음성에서 거절될 수 있다.
 
 `rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과에 입력마다 `rightsStatus`와 SHA-256이 남으므로, 최종 영상 승인에서 `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 이 검사는 승인을 만드는 백엔드 작업이 맡는다.
 

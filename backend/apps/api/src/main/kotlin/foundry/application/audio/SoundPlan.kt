@@ -50,18 +50,25 @@ class RightsBlocker(
     val expiredAt: Instant?,
 )
 
+/** 계획에 든 소리 하나와 그 트랙의 마지막 권리 기록. */
+class SoundRights(val trackId: UUID, val assetId: UUID, val title: String, val rights: RightsRecord?)
+
 /**
- * [blockers] 는 트랙마다 하나다. [attributions] 는 설명란에 적을 문구이고 음악, 효과음 시작 순서다.
- * 같은 문구는 처음 것만 남긴다. [blockers] 가 비어 있을 때만 쓴다.
+ * [blockers] 는 트랙마다 하나다. 나머지는 [blockers] 가 비어 있을 때만 쓰고, 음악, 효과음 시작 순서이며 겹치면 처음 것만 남긴다.
+ * [attributions] 는 설명란에 적을 문구, [rightsRecordIds] 는 최종 영상 승인 해시에 넣을 권리 기록이다.
  */
-class SoundPlanCheck(val blockers: List<RightsBlocker>, val attributions: List<String>)
+class SoundPlanCheck(
+    val blockers: List<RightsBlocker>,
+    val attributions: List<String>,
+    val rightsRecordIds: List<UUID>,
+)
 
 interface SoundPlanStore {
     fun revisionBelongs(contentId: UUID, revisionId: UUID): Boolean
 
     fun findLatest(revisionId: UUID): SoundPlan?
 
-    /** 콘텐츠의 마지막 계획이 쓴 음악. revision 은 가리지 않는다. */
+    /** 콘텐츠의 계획 중 음악이 있는 마지막 것이 쓴 음악. revision 은 가리지 않는다. */
     fun latestMusicOf(contentId: UUID): UUID?
 
     /** [exceptContentId] 를 뺀 콘텐츠마다 마지막 계획만 센, 음악별로 마지막에 쓴 시각. */
@@ -70,6 +77,8 @@ interface SoundPlanStore {
     /** 콘텐츠의 다음 계획으로 넣는다. 콘텐츠를 잠근 트랜잭션에서만 부른다. */
     fun insert(plan: NewSoundPlan): SoundPlan
 
-    /** [at] 에 공개할 수 있는지 본다. [at] 이 null 이면 DB 시각이다. 이 채널의 계획이 아니면 null. */
-    fun check(channelId: UUID, planId: UUID, at: Instant?): SoundPlanCheck?
+    /**
+     * 계획에 든 소리를 순서대로. 만료는 [at] 과 DB 시각 중 늦은 쪽으로 본다. 이 채널의 계획이 아니면 null.
+     */
+    fun findRights(channelId: UUID, planId: UUID, at: Instant?): List<SoundRights>?
 }

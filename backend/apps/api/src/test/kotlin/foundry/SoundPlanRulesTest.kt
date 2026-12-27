@@ -70,6 +70,9 @@ class SoundPlanRulesTest {
         assertEquals(null, selectEffect(listOf(late, early), EffectPurpose.TRANSITION))
         val same = listOf(high, low).map { track(it, purpose = EffectPurpose.TRANSITION) }
         assertEquals(low, selectEffect(same, EffectPurpose.TRANSITION)?.id)
+        // 쓰던 것이 있으면 유지한다. 다른 자리에 쓰던 것은 상관없다
+        assertEquals(late, selectEffect(listOf(late, early), EffectPurpose.EMPHASIS, setOf(late.id, transition.id)))
+        assertEquals(early, selectEffect(listOf(late, early), EffectPurpose.EMPHASIS, setOf(transition.id)))
     }
 
     @Test

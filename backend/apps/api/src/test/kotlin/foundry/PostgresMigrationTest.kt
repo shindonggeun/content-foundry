@@ -684,7 +684,10 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("audio_track_rights_track_fk", "track_id" to track(other))
         rejected("audio_track_rights_evidence_fk", "evidence_asset_id" to readyAsset(other, "IMAGE"))
         val pending = asset(channel).let { insert("assets", it + IMAGE); it["id"] }
-        listOf(pending, readyAsset(channel, "AUDIO")).forEach {
+        val mock = asset(channel) + IMAGE +
+            mapOf("status" to "READY", "ready_at" to EPOCH, "source_mode" to "MOCK", "rights_status" to "NOT_PUBLISHABLE")
+        insert("assets", mock)
+        listOf(pending, readyAsset(channel, "AUDIO"), mock["id"]).forEach {
             rejected("audio_track_rights_evidence_ready_image", "evidence_asset_id" to it)
         }
 
@@ -704,12 +707,11 @@ class PostgresMigrationTest @Autowired constructor(
         rejectedPlan("sound_plans_hash_format", "input_hash" to "A".repeat(64))
         rejectedPlan("sound_plans_content_fk", "channel_id" to other)
         rejectedPlan("sound_plans_revision_fk", "revision_id" to content(channel).let { revision(channel, it) })
-        insert("sound_plans", plan)
-        rejectedPlan("sound_plans_content_plan_no_key", "id" to UUID.randomUUID())
+        listOf(-1, 121).forEach { rejectedPlan("sound_plans_item_count", "item_count" to it) }
 
         val music = itemRow(channel, plan["id"], track(channel))
         fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
-            assertRejected(constraint) { insert("sound_plan_items", music + changes) }
+            assertRejected(constraint) { insertPlan(plan, music + changes) }
         rejected("sound_plan_items_role", "role" to "VOICE", "seq" to 1)
         listOf(listOf("seq" to 1), listOf("seq" to -1), listOf("role" to "EFFECT")).forEach {
             rejected("sound_plan_items_seq", *it.toTypedArray())
@@ -721,8 +723,30 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("sound_plan_items_track_fk", "track_id" to track(other))
         // 음악을 효과음 자리에 넣는다
         rejected("sound_plan_items_track_fk", "role" to "EFFECT", "seq" to 1)
-        insert("sound_plan_items", music)
-        rejected("sound_plan_items_pkey")
+        assertRejected("sound_plan_items_pkey") { insertPlan(plan + ("item_count" to 2), music, music) }
+        insertPlan(plan, music)
+        rejectedPlan("sound_plans_content_plan_no_key", "id" to UUID.randomUUID())
+    }
+
+    /** 승인이 계획 ID 에 묶이므로 커밋된 계획의 항목은 늘지도 빠지지도 않는다. */
+    @Test
+    fun `sound plan is committed with all its items`() {
+        val channel = channel()
+        val content = content(channel)
+        val plan = planRow(channel, content, revision(channel, content))
+        val music = itemRow(channel, plan["id"], track(channel))
+        val effect = trackRow(channel) + mapOf("kind" to "EFFECT", "effect_purpose" to "EMPHASIS", "mood" to null, "loudness_lufs" to null)
+        insert("audio_tracks", effect)
+        val item = music + mapOf("role" to "EFFECT", "seq" to 1, "track_id" to effect["id"])
+        assertRejected("sound_plans_items_complete") { insertPlan(plan) }
+        assertRejected("sound_plans_items_complete") { insertPlan(plan + ("item_count" to 2), music) }
+        assertRejected("sound_plan_items_within_plan") { insertPlan(plan, music, item) }
+
+        insertPlan(plan, music)
+        assertRejected("sound_plan_items_within_plan") { insert("sound_plan_items", item) }
+        val silent = plan + mapOf("id" to UUID.randomUUID(), "plan_no" to 2, "item_count" to 0)
+        insertPlan(silent)
+        assertRejected("sound_plan_items_within_plan") { insert("sound_plan_items", item + ("plan_id" to silent["id"])) }
     }
 
     @Test
@@ -731,8 +755,7 @@ class PostgresMigrationTest @Autowired constructor(
         val (track, content) = track(channel) to content(channel)
         insert("audio_track_rights", rightsRow(channel, track))
         val plan = planRow(channel, content, revision(channel, content))
-        insert("sound_plans", plan)
-        insert("sound_plan_items", itemRow(channel, plan["id"], track))
+        insertPlan(plan, itemRow(channel, plan["id"], track))
         val columns = mapOf(
             "audio_tracks" to "title = 'changed'", "audio_track_rights" to "note = 'changed'",
             "sound_plans" to "plan_no = 2", "sound_plan_items" to "gain_db = 0",
@@ -854,8 +877,13 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun planRow(channel: UUID, content: UUID, revision: UUID): Map<String, Any?> = mapOf(
         "id" to UUID.randomUUID(), "channel_id" to channel, "content_id" to content, "revision_id" to revision,
-        "plan_no" to 1, "input_hash" to stableHash("a"),
+        "plan_no" to 1, "input_hash" to stableHash("a"), "item_count" to 1,
     )
+
+    private fun insertPlan(plan: Map<String, Any?>, vararg items: Map<String, Any?>) = transaction.executeWithoutResult {
+        insert("sound_plans", plan)
+        items.forEach { insert("sound_plan_items", it) }
+    }
 
     private fun itemRow(channel: UUID, plan: Any?, track: UUID): Map<String, Any?> = mapOf(
         "plan_id" to plan, "channel_id" to channel, "seq" to 0, "role" to "MUSIC", "track_id" to track,

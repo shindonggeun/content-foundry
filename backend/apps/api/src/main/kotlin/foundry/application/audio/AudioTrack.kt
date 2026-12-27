@@ -32,10 +32,10 @@ class AudioTrack(
 ) {
     /** `assets.rights_status` 와 달리 만료를 반영한다. */
     val rightsStatus: RightsStatus
-        get() = when {
-            rights == null || rights.expired -> RightsStatus.REVIEW_REQUIRED
-            rights.decision == RightsDecision.CLEARED -> RightsStatus.CLEARED
-            else -> RightsStatus.NOT_PUBLISHABLE
+        get() = when (rights.blockReason()) {
+            null -> RightsStatus.CLEARED
+            RightsBlockReason.NOT_PUBLISHABLE -> RightsStatus.NOT_PUBLISHABLE
+            RightsBlockReason.UNCONFIRMED, RightsBlockReason.EXPIRED -> RightsStatus.REVIEW_REQUIRED
         }
 }
 
@@ -54,7 +54,7 @@ class RightsRecord(
     val note: String?,
     val confirmedBy: UUID,
     val confirmedAt: Instant,
-    /** 읽은 때의 DB 시각으로 만료됐다. */
+    /** 읽은 때의 DB 시각이나, 조회가 받은 더 늦은 시각으로 만료됐다. */
     val expired: Boolean,
 )
 
@@ -97,11 +97,11 @@ interface AudioTrackStore {
     /** 트랙의 파일을 트랜잭션이 끝날 때까지 잠그고 읽는다. 이 채널의 트랙이 아니면 null. */
     fun lock(channelId: UUID, trackId: UUID): AudioTrack?
 
-    fun isReadyImage(channelId: UUID, assetId: UUID): Boolean
+    /** 이 채널의 확정한 이미지이고 시험용(MOCK) 이 아니면 true. */
+    fun isEvidence(channelId: UUID, assetId: UUID): Boolean
 
     /**
-     * 다음 권리 기록을 넣고 `assets.rights_status` 를 같은 판정으로 바꾼다. [lock] 으로 읽은 [track] 만 받는다.
-     * 이미 지난 만료 시각이면 아무것도 쓰지 않고 null.
+     * 다음 권리 기록을 넣는다. [lock] 으로 읽은 [track] 만 받는다. 이미 지난 만료 시각이면 아무것도 쓰지 않고 null.
      */
     fun appendRights(track: AudioTrack, rights: NewRights, actorId: UUID): AudioTrack?
 

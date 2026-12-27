@@ -2,6 +2,8 @@ package foundry.application.audio
 
 import foundry.application.ResourceNotFoundException
 import foundry.application.UnprocessableRequestException
+import foundry.application.asset.AssetStore
+import foundry.application.asset.RightsStatus
 import foundry.application.audit.AuditEvent
 import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
@@ -24,6 +26,7 @@ class AudioTrackService(
     private val access: ChannelAccess,
     private val requests: IdempotentRequests,
     private val tracks: AudioTrackStore,
+    private val assets: AssetStore,
     private val audit: AuditStore,
 ) {
     /** 확정한 음성 파일을 음악이나 효과음으로 등록한다. 권리를 확인하기 전에는 계획이 고르지 않는다. */
@@ -81,11 +84,13 @@ class AudioTrackService(
             if (track.sourceMode == SourceMode.MOCK && rights.decision == RightsDecision.CLEARED) {
                 unprocessable("decision", "MOCK 파일은 공개할 수 없습니다")
             }
-            if (rights.evidenceAssetId?.let { tracks.isReadyImage(channelId, it) } == false) {
-                unprocessable("evidenceAssetId", "이 채널의 확정한 이미지가 아닙니다")
+            if (rights.evidenceAssetId?.let { tracks.isEvidence(channelId, it) } == false) {
+                unprocessable("evidenceAssetId", "이 채널의 확정한 실제 이미지가 아닙니다")
             }
             val updated = tracks.appendRights(track, rights, actor.userId)
                 ?: unprocessable("expiresAt", "지금보다 뒤여야 합니다")
+            // 렌더 입력이 파일의 권리 상태를 읽는다
+            assets.recordRights(track.assetId, RightsStatus.valueOf(rights.decision.name))
             val recordId = checkNotNull(updated.rights).id
             audit.record(
                 AuditEvent(actor.userId, channelId, "AUDIO_TRACK_RIGHTS_RECORDED", "AUDIO_TRACK_RIGHTS", recordId, traceId),

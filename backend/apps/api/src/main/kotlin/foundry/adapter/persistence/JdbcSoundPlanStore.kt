@@ -3,17 +3,15 @@ package foundry.adapter.persistence
 import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.NewSoundPlan
 import foundry.application.audio.PlannedSound
-import foundry.application.audio.RightsBlockReason
-import foundry.application.audio.RightsBlocker
-import foundry.application.audio.RightsDecision
 import foundry.application.audio.SoundPlan
-import foundry.application.audio.SoundPlanCheck
 import foundry.application.audio.SoundPlanStore
+import foundry.application.audio.SoundRights
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Optional
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
@@ -64,12 +62,13 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
         )
     }
 
+    /** 음악은 `seq` 0 이고, 이 조건이면 항목의 PK 를 쓴다. */
     override fun latestMusicOf(contentId: UUID): UUID? = jdbc
         .sql(
             """
             SELECT i.track_id
-            FROM (SELECT id FROM sound_plans WHERE content_id = :contentId ORDER BY plan_no DESC LIMIT 1) p
-            JOIN sound_plan_items i ON i.plan_id = p.id AND i.role = 'MUSIC'
+            FROM sound_plans p JOIN sound_plan_items i ON i.plan_id = p.id AND i.seq = 0
+            WHERE p.content_id = :contentId ORDER BY p.plan_no DESC LIMIT 1
             """,
         )
         .param("contentId", contentId)
@@ -85,7 +84,7 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
                 WHERE channel_id = :channelId AND content_id <> :exceptContentId
                 ORDER BY content_id, plan_no DESC
             ) p
-            JOIN sound_plan_items i ON i.plan_id = p.id AND i.role = 'MUSIC'
+            JOIN sound_plan_items i ON i.plan_id = p.id AND i.seq = 0
             GROUP BY i.track_id
             """,
         )
@@ -99,8 +98,9 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
         val planNo = jdbc
             .sql(
                 """
-                INSERT INTO sound_plans (id, channel_id, content_id, revision_id, plan_no, input_hash)
-                SELECT :id, :channelId, :contentId, :revisionId, COALESCE(max(plan_no), 0) + 1, :inputHash
+                INSERT INTO sound_plans (id, channel_id, content_id, revision_id, plan_no, input_hash, item_count)
+                SELECT :id, :channelId, :contentId, :revisionId, COALESCE(max(plan_no), 0) + 1, :inputHash,
+                       CAST(:itemCount AS smallint)
                 FROM sound_plans WHERE content_id = :contentId
                 RETURNING plan_no
                 """,
@@ -110,6 +110,7 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
             .param("contentId", plan.contentId)
             .param("revisionId", plan.revisionId)
             .param("inputHash", plan.inputHash)
+            .param("itemCount", listOfNotNull(plan.music).size + plan.effects.size)
             .query(Int::class.java)
             .single()
         insertItems(plan, id)
@@ -129,44 +130,31 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
             .params(values).update()
     }
 
-    override fun check(channelId: UUID, planId: UUID, at: Instant?): SoundPlanCheck? {
-        val rows = jdbc
-            .sql(
-                """
-                SELECT t.id AS track_id, t.asset_id, t.title, r.decision, r.attribution_text, r.expires_at,
-                    r.expires_at <= COALESCE(CAST(:at AS timestamptz), now()) AS expired
-                FROM sound_plans p
-                LEFT JOIN sound_plan_items i ON i.plan_id = p.id
-                LEFT JOIN audio_tracks t ON t.id = i.track_id
-                $LATEST_RIGHTS
-                WHERE p.id = :planId AND p.channel_id = :channelId
-                ORDER BY i.seq
-                """,
-            )
-            .param("planId", planId)
-            .param("channelId", channelId)
-            .param("at", at?.atOffset(ZoneOffset.UTC))
-            .query { rs, _ -> rs.toBlocker() to rs.getString("attribution_text") }
-            .list()
-        if (rows.isEmpty()) return null
-        return SoundPlanCheck(
-            blockers = rows.mapNotNull { it.first }.distinctBy { it.trackId },
-            attributions = rows.mapNotNull { it.second }.distinct(),
+    /** `GREATEST` 는 NULL 을 무시한다. 항목이 없는 계획은 LEFT JOIN 이 트랙 없는 행 하나를 만든다. */
+    override fun findRights(channelId: UUID, planId: UUID, at: Instant?): List<SoundRights>? = jdbc
+        .sql(
+            """
+            SELECT t.id AS track_id, t.asset_id, t.title, $RIGHTS_COLUMNS,
+                r.expires_at <= GREATEST(CAST(:at AS timestamptz), now()) AS expired
+            FROM sound_plans p
+            LEFT JOIN sound_plan_items i ON i.plan_id = p.id
+            LEFT JOIN audio_tracks t ON t.id = i.track_id
+            $LATEST_RIGHTS
+            WHERE p.id = :planId AND p.channel_id = :channelId
+            ORDER BY i.seq
+            """,
         )
-    }
+        .param("planId", planId)
+        .param("channelId", channelId)
+        .param("at", at?.atOffset(ZoneOffset.UTC))
+        .query { rs, _ -> Optional.ofNullable(rs.toSoundRights()) }
+        .list()
+        .takeIf { it.isNotEmpty() }
+        ?.mapNotNull { it.getOrNull() }
 
-    private fun ResultSet.toBlocker(): RightsBlocker? {
-        val decision = getString("decision")
-        val reason = when {
-            // 항목이 없는 계획은 LEFT JOIN 이 트랙 없는 행 하나를 만든다
-            getObject("track_id") == null -> return null
-            decision == null -> RightsBlockReason.UNCONFIRMED
-            decision != RightsDecision.CLEARED.name -> RightsBlockReason.NOT_PUBLISHABLE
-            getBoolean("expired") -> RightsBlockReason.EXPIRED
-            else -> return null
-        }
-        // 만료 시각은 CLEARED 기록에만 있다
-        return RightsBlocker(uuid("track_id"), uuid("asset_id"), getString("title"), reason, instantOrNull("expires_at"))
+    private fun ResultSet.toSoundRights(): SoundRights? {
+        if (getObject("track_id") == null) return null
+        return SoundRights(uuid("track_id"), uuid("asset_id"), getString("title"), toRightsOrNull())
     }
 
     private fun ResultSet.toSound() = PlannedSound(
