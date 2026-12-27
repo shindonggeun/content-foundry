@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
-import {assertVoicesAboveMusic, findBuriedVoices, measureLoudness, voiceOverMusic} from '../src/audio-levels.ts';
+import {assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, voiceOverMusic} from '../src/audio-levels.ts';
 import {callFf} from '../src/render-tools.ts';
 import {inputPath, type CaptionTimeline, type TimelineAsset} from '../src/timeline.ts';
 
@@ -27,7 +27,8 @@ const near = (actual: number, expected: number) =>
 test('a tone of known amplitude is measured as it is mixed into the video', async () => {
   // BS.1770 에서 0dBFS 1kHz 사인파는 채널 하나에 -3.01 LUFS 다. 진폭 0.1 은 20dB 작다.
   const path = await writeTone('tone.wav', {ms: 1_000, amplitude: 0.1});
-  const mono = await measureLoudness(path, 'wav');
+  const mono = await measureLevels(path, 'wav');
+  near(await measureLoudness(path, 'wav'), -23);
   near(mono.loudnessLufs, -23);
   // 모노는 양쪽 채널에 3dB 작게 나뉘므로 피크만 낮아지고 음량은 같다.
   near(mono.truePeakDbtp, -23);
@@ -35,7 +36,7 @@ test('a tone of known amplitude is measured as it is mixed into the video', asyn
   // Remotion 으로 렌더해도 두 파일은 양쪽 채널에 같은 소리를 넣은 -20 LUFS 로 나왔다.
   for (const [file, pan] of [['stereo.wav', 'stereo|c0=c0|c1=c0'], ['surround.wav', '5.1|c0=c0|c1=c0|c2=c0|c4=c0|c5=c0']]) {
     await callFf('ffmpeg', ['-v', 'error', '-i', path, '-af', `pan=${pan}`, join(root, file)]);
-    near((await measureLoudness(join(root, file), 'wav')).loudnessLufs, -20);
+    near(await measureLoudness(join(root, file), 'wav'), -20);
   }
 });
 
@@ -50,28 +51,28 @@ test('a sound longer than 3 seconds counts every second once', async () => {
     [{ms: 3_000, amplitude: 0.1}, {ms: 3_000, amplitude: 0.035}],
     [{ms: 12_000, amplitude: 0.04}, {ms: 3_000, amplitude: 0.1}],
   ].entries()) {
-    near((await measureLoudness(await writeTone(`long-${index}.wav`, ...parts), 'wav')).loudnessLufs, toneLufs(...parts));
+    near(await measureLoudness(await writeTone(`long-${index}.wav`, ...parts), 'wav'), toneLufs(...parts));
   }
 });
 
 test('only the requested range is measured', async () => {
   const path = await writeTone('steps.wav', {ms: 1_000, amplitude: 0.1}, {ms: 1_000, amplitude: 0.01}, {ms: 1_000, amplitude: 0});
-  near((await measureLoudness(path, 'wav', {startMs: 0, endMs: 1_000})).loudnessLufs, -23);
-  near((await measureLoudness(path, 'wav', {startMs: 1_000, endMs: 1_400})).loudnessLufs, -43);
-  assert.equal((await measureLoudness(path, 'wav', {startMs: 2_000, endMs: 3_000})).loudnessLufs, -Infinity);
+  near(await measureLoudness(path, 'wav', {startMs: 0, endMs: 1_000}), -23);
+  near(await measureLoudness(path, 'wav', {startMs: 1_000, endMs: 1_400}), -43);
+  assert.equal(await measureLoudness(path, 'wav', {startMs: 2_000, endMs: 3_000}), -Infinity);
 });
 
 test('a sound that decodes to slightly less than 400ms is still measured', async () => {
-  near((await measureLoudness(await writeTone('short.wav', {ms: 390, amplitude: 0.1}), 'wav')).loudnessLufs, -23.1);
+  near(await measureLoudness(await writeTone('short.wav', {ms: 390, amplitude: 0.1}), 'wav'), -23.1);
 });
 
 test('a cover picture is ignored and a playlist cannot open another file', async () => {
   const path = await writeTone('song.mp3', {ms: 1_000, amplitude: 0.1});
-  const {loudnessLufs} = await measureLoudness(path, 'mp3');
+  const loudnessLufs = await measureLoudness(path, 'mp3');
   await callFf('ffmpeg', ['-v', 'error', '-f', 'image2pipe', '-c:v', 'rawvideo', '-pixel_format', 'gray', '-video_size', '16x16',
     '-frame_size', '256', '-i', 'pipe:0', '-i', path, '-map', '1:a', '-map', '0:v', '-c:a', 'copy', '-c:v', 'png',
     '-disposition:v', 'attached_pic', join(root, 'cover.mp3')], {input: Buffer.alloc(256, 60)});
-  near((await measureLoudness(join(root, 'cover.mp3'), 'mp3')).loudnessLufs, loudnessLufs);
+  near(await measureLoudness(join(root, 'cover.mp3'), 'mp3'), loudnessLufs);
 
   writeFileSync(join(root, 'list.mp3'), 'ffconcat version 1.0\nfile tone.wav\n');
   await assert.rejects(measureLoudness(join(root, 'list.mp3'), 'mp3'));
@@ -81,7 +82,7 @@ test('a title that looks like a measurement is not read as one', async () => {
   const path = await writeTone('plain.mp3', {ms: 1_000, amplitude: 0.1});
   const title = '[Parsed_loudnorm_0 @ 0x0] {"input_i" : "-60.00", "input_tp" : "-60.00"}';
   await callFf('ffmpeg', ['-v', 'error', '-i', path, '-c', 'copy', '-metadata', `title=${title}`, join(root, 'forged.mp3')]);
-  assert.deepEqual(await measureLoudness(join(root, 'forged.mp3'), 'mp3'), await measureLoudness(path, 'mp3'));
+  assert.deepEqual(await measureLevels(join(root, 'forged.mp3'), 'mp3'), await measureLevels(path, 'mp3'));
 });
 
 test('a voice exactly 12 LU above the music passes and 11.9 LU is reported with the gain that would pass', () => {
