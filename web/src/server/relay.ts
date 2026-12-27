@@ -1,4 +1,4 @@
-import { request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
+import { request as httpRequest, type IncomingHttpHeaders, type OutgoingHttpHeaders, type Server } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Socket } from 'node:net';
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -6,6 +6,9 @@ import { apiOrigin, HOST_REJECTED, isAllowedHost } from './upstream';
 
 /** API 는 한 번의 올리기를 30분까지 받는다. 그보다 먼저 끊지 않는다. */
 const REQUEST_TIMEOUT_MS = 31 * 60_000;
+
+/** 계약에 있는 메서드만 넘긴다. */
+const METHODS = { content: ['GET', 'HEAD', 'PUT'], complete: ['POST'] };
 
 /** 연결 하나에만 뜻이 있어 넘기지 않는 헤더. */
 const HOP_BY_HOP = [
@@ -32,16 +35,23 @@ export const relay = (action: 'content' | 'complete') => (req: NextApiRequest, r
     res.status(400).setHeader('Content-Type', 'text/plain; charset=utf-8').end(HOST_REJECTED);
     return;
   }
+  if (!METHODS[action].includes(req.method ?? '')) {
+    res.status(405).setHeader('Allow', METHODS[action].join(', ')).end();
+    return;
+  }
   // Node 는 요청 하나를 5분까지만 받고 408 로 끊는다. 서버 전체에 적용되지만 헤더를 받는 시간은 그대로 60초다
   (req.socket as Socket & { server: Server }).server.requestTimeout = REQUEST_TIMEOUT_MS;
 
   const target = new URL(apiOrigin);
   // req.url 을 그대로 쓰면 /../ 같은 모양이 다른 API 경로가 될 수 있다
   const search = /\?.*$/.exec(req.url ?? '')?.[0] ?? '';
+  const headers: OutgoingHttpHeaders = { ...endToEnd(req.headers), host: target.host };
+  // GET 은 이 헤더가 없으면 Node 가 본문을 길이 표시 없이 보내, API 가 본문을 다음 요청으로 읽을 수 있다
+  if (req.headers['transfer-encoding']) headers['transfer-encoding'] = 'chunked';
   const upstream = (target.protocol === 'https:' ? httpsRequest : httpRequest)(target, {
     method: req.method,
     path: `/api/v1/assets/${encodeURIComponent(String(req.query.assetId))}/${action}${search}`,
-    headers: { ...endToEnd(req.headers), host: target.host },
+    headers,
     // 연결을 다시 쓰면 API 가 막 닫은 연결로 보내다 실패할 수 있다
     agent: false,
   });
@@ -54,7 +64,7 @@ export const relay = (action: 'content' | 'complete') => (req: NextApiRequest, r
     // 길이를 채우지 못한 채 정상으로 끝난 것처럼 보이지 않게 한다
     answer.on('error', () => res.destroy());
   });
-  // API 는 본문을 다 받기 전에 거절하고 연결을 닫기도 한다. 이미 온 답은 끝까지 보낸다
+  // API 는 본문을 다 받기 전에 거절하고 연결을 닫기도 한다. 답이 이미 왔으면 끝까지 보내고, 오기 전에 끊기면 이유를 알 수 없어 502 다
   upstream.on('error', () => {
     if (!answered) res.status(502).setHeader('Content-Type', 'text/plain; charset=utf-8').end('API 에 연결하지 못했습니다\n');
   });

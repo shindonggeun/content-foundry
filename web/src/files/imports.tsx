@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { ApiError, newKey } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
-import { recheckSession } from '@/session/session';
+import { recheckSession, reloadSession } from '@/session/session';
 import { importFile, type ImportItem } from './import-file';
 
 type Update = Parameters<typeof importFile>[2];
@@ -43,6 +43,8 @@ export function ImportsProvider({ children }: { children: ReactNode }) {
   const blocked = items.some(stopsQueue);
   const current = items.find(isRunning) ?? (blocked ? undefined : items.find(isWaiting));
   const currentId = current?.id;
+  // 멈춰 있어도 새로고침하면 기다리던 목록이 사라진다
+  const unfinished = items.some((item) => isRunning(item) || isWaiting(item));
 
   // 시작할 때의 항목과 토큰을 쓴다. 의존성에 넣으면 진행률이 바뀔 때마다 처음부터 다시 한다
   const start = useEffectEvent((update: Update, signal: AbortSignal) =>
@@ -59,17 +61,18 @@ export function ImportsProvider({ children }: { children: ReactNode }) {
       if (signal.aborted) return;
       const error = failure instanceof ApiError ? failure : null;
       update({ failed: true, error });
-      if (error) void recheckSession(client, error);
+      // 올리는 중에 API 가 거절하고 끊으면 이유를 잃기도 한다. 토큰이 바뀐 것이었으면 새 토큰을 받아 둔다
+      if (error) void (error.outcomeUnknown ? reloadSession(client) : recheckSession(client, error));
     });
     return () => controller.abort();
   }, [client, currentId]);
 
   useEffect(() => {
-    if (!currentId) return;
+    if (!unfinished) return;
     const confirmLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', confirmLeave);
     return () => window.removeEventListener('beforeunload', confirmLeave);
-  }, [currentId]);
+  }, [unfinished]);
 
   const imports: Imports = {
     items,

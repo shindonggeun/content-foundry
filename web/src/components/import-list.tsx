@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useId, useRef } from 'react';
 import type { ImportItem, Step } from '@/files/import-file';
 import { useImports } from '@/files/imports';
 import { ErrorNotice } from './error-notice';
@@ -23,9 +24,10 @@ const progressBar =
 
 export function ImportList() {
   const { items } = useImports();
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold">이번에 가져온 파일</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">이번에 가져온 파일</h2>
       <p className="text-sm text-muted">
         보관함 전체가 아닙니다. 새로고침하면 이 목록은 사라지지만, 가져온 파일은 서버에 남아 있어 파일 주소로 다시 열
         수 있습니다.
@@ -35,7 +37,7 @@ export function ImportList() {
       ) : (
         <ul className="flex flex-col gap-3">
           {items.map((item) => (
-            <Item key={item.id} item={item} />
+            <Item key={item.id} item={item} onRemoved={() => heading.current?.focus()} />
           ))}
         </ul>
       )}
@@ -43,7 +45,9 @@ export function ImportList() {
   );
 }
 
-function Item({ item }: { item: ImportItem }) {
+function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => void }) {
+  const nameId = useId();
+  const name = useRef<HTMLParagraphElement>(null);
   const { blocked, retry, remove } = useImports();
   const { id, file, channel, step, failed, error, doneBytes, asset } = item;
   const measured = !failed && (step === 'hashing' || (step === 'uploading' && doneBytes < file.size));
@@ -58,7 +62,9 @@ function Item({ item }: { item: ImportItem }) {
 
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <p className="font-semibold break-all">{file.name}</p>
+      <p ref={name} id={nameId} tabIndex={-1} className="font-semibold break-all">
+        {file.name}
+      </p>
       <p className="text-sm break-all text-muted">
         {channel.slug} · {fileSize(file.size)}
       </p>
@@ -91,18 +97,35 @@ function Item({ item }: { item: ImportItem }) {
       )}
       <div className="flex flex-wrap gap-2">
         {step === 'done' && asset && (
-          <Link href={`/files/view?id=${asset.assetId}`} className={button}>
+          <Link href={`/files/view?id=${asset.assetId}`} className={button} aria-describedby={nameId}>
             열기
           </Link>
         )}
         {failed && !rejected && (
-          <button type="button" className={button} onClick={() => retry(id)}>
+          <button
+            type="button"
+            className={button}
+            aria-describedby={nameId}
+            onClick={() => {
+              retry(id);
+              // 누른 버튼이 사라지므로 초점을 남길 곳으로 옮긴다
+              name.current?.focus();
+            }}
+          >
             다시 시도
           </button>
         )}
         {/* 확정하는 중에는 빼도 서버가 확정할 수 있어 결과를 볼 때까지 둔다 */}
         {(failed || step !== 'completing') && (
-          <button type="button" className={button} onClick={() => remove(id)}>
+          <button
+            type="button"
+            className={button}
+            aria-describedby={nameId}
+            onClick={() => {
+              remove(id);
+              onRemoved();
+            }}
+          >
             {removeLabel(item)}
           </button>
         )}

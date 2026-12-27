@@ -11,7 +11,7 @@ import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
 import { button, heading } from './styles';
 
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 const STATUSES: Record<Asset['status'], string> = {
   PENDING: '확정 전',
