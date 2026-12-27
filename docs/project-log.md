@@ -209,6 +209,7 @@
 | 응답 유실과 강제 종료 | 갱신 응답을 잃거나 요청 뒤 프로세스를 강제로 끝내면 다시 보내지 않고 재로그인 필요로 바뀜 |
 | PostgreSQL | 저장소 밖 사본에서 컨테이너 대신 임시 PostgreSQL 16에 연결해 `*Postgres*` 66건 통과. 17.9는 `backend-ci` 결과를 따른다 |
 | 명령 | 빌드한 jar의 `status`와 `logout`, 종료 코드 0·1·2·3, `LANG`이 없는 셸의 한글 출력 확인. `login`은 실제 서버로 가므로 jar로 실행하지 않음 |
+| rebase 뒤 확인 | V3·V5·V6이 들어온 main에 맞추고, 해제와 예약 작업 동의 켜기에 최근 2단계 인증을 요구. `./gradlew test bootJar --rerun-tasks`에서 API 955건 중 771건 통과, 실패 0건, 건너뜀 184건(Docker 필요). 임시 PostgreSQL 16에서 연결·migration·2단계 인증 55건 통과. 빌드한 jar의 `chatgpt status`가 `AUTH_*` 설정 없이 실행됨 |
 | 미실행 | 실제 로그인·갱신·해지, Windows의 폴더 권한과 파일 교체, 컨테이너와 홈서버의 로그인, 전원 차단 |
 
 ## 남은 작업

@@ -918,7 +918,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           $ref: '#/components/responses/Forbidden'
-          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/provider-connections/chatgpt/scheduled-use-consent:
@@ -934,7 +934,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           $ref: '#/components/responses/Forbidden'
-          description: 관리자가 아니거나 연결한 본인이 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+          description: 관리자가 아니거나 연결한 본인이 아님. CHANNEL_ACCESS_DENIED. 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: 연결된 상태가 아님. UNPROCESSABLE_REQUEST 이고 details 의 path 는 /connection 이다
@@ -943,7 +943,7 @@ paths:
       operationId: withdrawChatGptScheduledUse
       tags: [provider-connections]
       summary: 예약 작업 동의 철회. 관리자면 할 수 있다
-      description: 이미 꺼져 있으면 그대로 200 이다.
+      description: 멈추는 일이 늦어지지 않게 최근 2단계 인증을 요구하지 않는다. 이미 꺼져 있으면 그대로 200 이다.
       x-phase: P2
       security: [{ sessionCookie: [], csrfToken: [] }]
       responses:

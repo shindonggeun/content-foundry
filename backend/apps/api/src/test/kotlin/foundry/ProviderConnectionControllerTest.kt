@@ -7,13 +7,19 @@ import foundry.support.Contracts
 import foundry.support.FakeAuthServer
 import foundry.support.FakeAuthStore
 import foundry.support.FakeConnectionStore
-import foundry.support.RecordedAudit
+import foundry.support.FakeAuditStore
 import foundry.support.TestSession
 import foundry.support.TestTokenDir
 import foundry.support.TestUser
+import foundry.support.after
 import foundry.support.assertError
+import foundry.support.confirmTotp
+import foundry.support.randomMfaKey
 import foundry.support.request
+import foundry.support.startTotp
 import foundry.support.store
+import foundry.support.totpCode
+import foundry.support.verifyMfa
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,9 +37,12 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import tools.jackson.databind.JsonNode
 import java.net.http.HttpResponse
 import java.nio.file.Files
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -49,17 +58,13 @@ class ProviderConnectionControllerTest @Autowired constructor(
     private val file: CredentialFile,
     private val dir: TestTokenDir,
     private val store: FakeConnectionStore,
-    private val audit: RecordedAudit,
+    private val audit: FakeAuditStore,
 ) {
     @TestConfiguration(proxyBeanMethods = false)
     class Stores {
         @Bean
         @Primary
         fun fakeConnectionStore() = FakeConnectionStore()
-
-        @Bean
-        @Primary
-        fun recordedAudit() = RecordedAudit()
     }
 
     private val admin: TestUser = users.addUser(passwords, admin = true)
@@ -85,12 +90,12 @@ class ProviderConnectionControllerTest @Autowired constructor(
         }
         assertEquals(before, server.requests.get())
         assertEquals("CONNECTED", state(call(admin.openSession(port), "GET"))["status"].asString())
-        assertEquals(emptyList<String>(), audit.actions)
+        assertEquals(emptyList<String>(), connectionEvents().map { it.action })
     }
 
     @Test
     fun `connection is shown, consented and disconnected without secrets`() {
-        val session = admin.openSession(port)
+        val (session) = admin.verifiedSession()
         val empty = state(call(session, "GET"))
         assertEquals("DISCONNECTED", empty["status"].asString())
         assertTrue((FIELDS - "status").all { empty[it].isNull })
@@ -102,7 +107,7 @@ class ProviderConnectionControllerTest @Autowired constructor(
 
         val consented = state(call(session, "PUT", CONSENT))["scheduledUseConsentedAt"].asString()
         assertEquals(consented, state(call(session, "PUT", CONSENT))["scheduledUseConsentedAt"].asString())
-        val other = users.addUser(passwords, admin = true).openSession(port)
+        val other = users.addUser(passwords, admin = true).verifiedSession().first
         assertError(403, "CHANNEL_ACCESS_DENIED", call(other, "PUT", CONSENT))
         assertTrue(state(call(other, "DELETE", CONSENT))["scheduledUseConsentedAt"].isNull)
 
@@ -112,9 +117,33 @@ class ProviderConnectionControllerTest @Autowired constructor(
         assertEquals(gone, state(call(session, "DELETE")))
         assertError(422, "UNPROCESSABLE_REQUEST", call(session, "PUT", CONSENT), "/connection")
         assertEquals(
-            listOf("SCHEDULED_USE_CONSENTED", "SCHEDULED_USE_CONSENT_WITHDRAWN", "PROVIDER_DISCONNECTED"), audit.actions,
+            listOf("SCHEDULED_USE_CONSENTED", "SCHEDULED_USE_CONSENT_WITHDRAWN", "PROVIDER_DISCONNECTED"),
+            connectionEvents().map { it.action },
         )
-        assertEquals(setOf(connectionId), audit.events.map { it.entityId }.toSet())
+        assertEquals(setOf(connectionId), connectionEvents().map { it.entityId }.toSet())
+    }
+
+    @Test
+    fun `old or missing second factor stops everything but looking and turning off`() {
+        connect()
+        val before = server.requests.get()
+        val plain = admin.openSession(port)
+        listOf("" to "DELETE", CONSENT to "PUT").forEach { (path, method) ->
+            assertError(403, "RECENT_MFA_REQUIRED", call(plain, method, path))
+        }
+
+        val (session, secret) = admin.verifiedSession()
+        state(call(session, "PUT", CONSENT))
+        users.now += Duration.ofMinutes(10)
+        listOf("" to "DELETE", CONSENT to "PUT").forEach { (path, method) ->
+            assertError(403, "RECENT_MFA_REQUIRED", call(session, method, path))
+        }
+        assertEquals(before, server.requests.get())
+        assertEquals("CONNECTED", state(call(session, "GET"))["status"].asString())
+        assertTrue(state(call(session, "DELETE", CONSENT))["scheduledUseConsentedAt"].isNull)
+
+        val again = session.after(verifyMfa(port, session, totpCode(secret, users.now)))
+        assertEquals("DISCONNECTED", state(call(again, "DELETE"))["status"].asString())
     }
 
     @Test
@@ -137,6 +166,15 @@ class ProviderConnectionControllerTest @Autowired constructor(
         store.connect(it, admin.id)
     }
 
+    /** TOTP 를 켜고 방금 확인한 세션과 그 비밀값. */
+    private fun TestUser.verifiedSession(): Pair<TestSession, String> {
+        val session = openSession(port)
+        val secret = startTotp(port, session)
+        return session.after(confirmTotp(port, session, totpCode(secret, users.now)), "/session") to secret
+    }
+
+    private fun connectionEvents() = audit.events.filter { it.entityType == "PROVIDER_CONNECTION" }
+
     private fun call(session: TestSession, method: String, suffix: String = "") = request(port, method, PATH + suffix, *session.headers)
 
     private fun state(response: HttpResponse<String>): JsonNode {
@@ -148,9 +186,16 @@ class ProviderConnectionControllerTest @Autowired constructor(
         return body
     }
 
-    private companion object {
-        const val PATH = "/api/v1/provider-connections/chatgpt"
-        const val CONSENT = "/scheduled-use-consent"
-        val FIELDS = setOf("status", "connectedAt", "lastRefreshedAt", "scheduledUseConsentedAt", "remoteRevocation")
+    companion object {
+        private const val PATH = "/api/v1/provider-connections/chatgpt"
+        private const val CONSENT = "/scheduled-use-consent"
+        private val FIELDS = setOf("status", "connectedAt", "lastRefreshedAt", "scheduledUseConsentedAt", "remoteRevocation")
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun mfaKey(registry: DynamicPropertyRegistry) {
+            val key = randomMfaKey()
+            registry.add("AUTH_MFA_ENCRYPTION_KEY") { key }
+        }
     }
 }

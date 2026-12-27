@@ -124,6 +124,13 @@ class RoleStartupTest {
             assertTrue(Files.exists(context.getBean(TestTokenDir::class.java).path.resolve("credentials.lock")))
         }
 
+    /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */
+    @Test
+    fun `cli does not need the login settings of the api`(@TempDir home: Path) =
+        start("cli,prod", "--AUTH_MFA_REQUIRED=true", "--CHATGPT_TOKEN_DIR=${home.resolve("chatgpt")}").use { context ->
+            assertEquals(1, context.count<ChatGptOperator>())
+        }
+
     @Test
     fun `worker does not start with an unknown provider`() {
         assertThrows(Exception::class.java) { start("worker", "--PROVIDER_MODE=openai").close() }
