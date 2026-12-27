@@ -44,7 +44,7 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 
 | 증상 | 확인 및 조치 |
 | --- | --- |
-| 알림함에도 없음 | 요청이 `outbox_events`에서 `SENT`인지, `notification-v1` 그룹의 lag가 줄어드는지, `orchestrator`가 떠 있는지 확인한다. 토픽이나 그룹 권한이 없으면 Infra 레포에서 더한다 |
+| 알림함에도 없음 | 요청이 `outbox_events`에서 `SENT`인지, `notification-v1` 그룹의 lag가 줄어드는지, `orchestrator`가 떠 있는지 확인한다. 토픽이나 그룹 권한이 없으면 Infra 레포에서 더한다. relay를 작업 명령과 함께 쓰므로 이 상태로 요청이 쌓이면 작업 명령까지 멈출 수 있다 |
 | lag는 없는데 알림이 없음 | `SELECT reason, count(*) FROM inbox_events WHERE consumer_role = 'notification-v1' AND outcome = 'IGNORED' GROUP BY reason`으로 이유를 본다. 뜻은 [알림 요청](workflow-design.md#알림-요청)에 있다. 넘긴 요청은 다시 처리하지 않으므로 원인을 고친 뒤 새 `eventId`로 요청한다 |
 | lag가 줄지 않음 | `알림 요청을 처리하지 못해 다시 시도합니다` 로그의 원인을 고친다. 보통 DB 연결이다. offset은 옮기지 않는다 |
 | 알림함에는 있는데 푸시가 없음 | `SELECT status, last_error, count(*) FROM push_deliveries GROUP BY status, last_error`로 본다. 행이 없으면 등록된 기기가 없거나 알림 뒤에 등록한 것이다 |
@@ -55,6 +55,8 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 | `SENT`인데 기기에 보이지 않음 | 기기의 알림 권한과 방해 금지를 확인한다. iOS는 홈 화면에 설치한 앱인지 본다 |
 
 `push_subscriptions`의 `endpoint`, `p256dh`, `auth`는 그 기기로 푸시를 보낼 수 있는 값이라 기록이나 이슈에 붙이지 않는다. 기기는 구독 ID로 가리킨다.
+
+알림을 보내는 기능은 Infra 레포에서 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 만든 뒤에 배포한다.
 
 ### VAPID 키 만들기와 교체
 
@@ -67,16 +69,16 @@ openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 -w0 | tr '+/
 openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '='
 ```
 
-비밀값 저장소에 옮긴 뒤 `vapid.pem`을 지운다. 환경마다 다른 키를 쓴다. 키를 바꾸면 등록된 기기가 모두 다시 구독해야 하므로 개인 키가 샜을 때만 바꾼다.
+비밀값 저장소에 옮긴 뒤 `vapid.pem`을 지운다. `api`에는 공개 키만, `orchestrator`에는 `PUSH_VAPID_SUBJECT`까지 셋을 넣는다. 환경마다 다른 키를 쓴다. 키를 바꾸면 등록된 기기가 모두 다시 구독해야 하므로 개인 키가 샜을 때만 바꾼다.
 
-1. 새 키 셋을 넣고 `api`와 `orchestrator`를 함께 재시작한다. 두 역할의 공개 키가 다르면 새로 등록한 기기도 `VAPID_KEY_MISMATCH`가 된다.
+1. 새 키를 위와 같이 나눠 넣고 `api`와 `orchestrator`를 함께 재시작한다. 두 역할의 공개 키가 다르면 새로 등록한 기기도 `VAPID_KEY_MISMATCH`가 된다.
 2. 기기마다 화면을 열어 다시 등록한다.
 3. 기기 목록에 `stale`로 남은 옛 구독을 지운다.
 
 ## 백업 후 복원 리허설
 
 1. 복원 시각, PostgreSQL 백업 식별자, 대응 object 버전·해시, Kafka topic·partition별 offset 참고값을 함께 기록한다.
-2. 새로운 DB 및 bucket에 복원하고 호환 앱 버전으로 schema와 참조 무결성을 확인한다. publisher와 유료 공급사는 비활성 상태로 시작한다.
+2. 새로운 DB 및 bucket에 복원하고 호환 앱 버전으로 schema와 참조 무결성을 확인한다. publisher와 유료 공급사는 비활성 상태로 시작한다. `PUSH_VAPID_*`도 비운다. 넣고 시작하면 남은 `PENDING` 푸시가 실제 기기로 나간다.
 3. 백업 시점 이후 outbox/inbox·lease 및 Kafka committed offset 차이를 대조한다. DB보다 offset이 앞서 있으면 replay 가능 범위와 중복 효과를 검토한다. 공유 group 오프셋 변경 없이 격리된 복구 그룹 또는 기존 기록 기반 재배정으로 먼저 검증한다.
 4. 결과 파일과 승인 해시, 외부 요청 및 업로드 상태를 대조한다. sample job의 유실, 중복 결과, scope 누출 여부를 확인한다.
 5. 읽기 경로 → relay/로컬 worker → 승인된 외부 역할 순으로 재개한다. 재개 뒤 backlog, 오류율, 기존 서비스 영향과 대조 결과를 기록한다.
