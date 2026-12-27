@@ -1,9 +1,12 @@
 package foundry
 
+import foundry.adapter.kafka.readWorkflowEvent
 import foundry.application.job.EventEnvelope
 import foundry.application.job.Job
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
+import foundry.application.job.WorkflowEvent
+import foundry.application.job.WorkflowEvents
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readTopicManifest
@@ -18,7 +21,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 import java.util.UUID
 
-/** 실행 명령의 봉투가 `contracts/` 의 스키마를 따른다. outbox 가 쓰는 앱의 JsonMapper 로 확인한다. */
+/** 실행 명령과 결과 이벤트의 봉투가 `contracts/` 의 스키마를 따른다. outbox 가 쓰는 앱의 JsonMapper 로 확인한다. */
 @ApiServerTest
 class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) {
     private val schema = Contracts.read("kafka/event-envelope-v1.schema.json")
@@ -46,6 +49,32 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
     }
 
     @ParameterizedTest
+    @EnumSource(JobType::class)
+    fun `result of every job type matches the schema`(type: JobType) {
+        val job = job(type, updatedAt = Instant.parse("2026-12-25T04:05:06.123456Z"))
+        val causationId = UUID.randomUUID()
+        val succeeded = EventEnvelope.succeeded(job, causationId)
+        val envelope = Contracts.json.readTree(json.writeValueAsString(succeeded))
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), envelope))
+        assertEquals(schema["required"].values().map { it.asString() }.toSet(), envelope.propertyNames().toSet())
+
+        val expected = mapOf(
+            "eventType" to "JOB_SUCCEEDED",
+            "occurredAt" to "2026-12-25T04:05:06.123456Z",
+            "traceId" to job.traceId,
+            "aggregateType" to "CHANNEL",
+            "aggregateId" to job.channelId.toString(),
+            "jobId" to job.id.toString(),
+            "causationId" to "$causationId",
+        )
+        assertEquals(expected, expected.mapValues { (name, _) -> envelope[name].asString() })
+        assertEquals(listOf(4, 2), listOf(envelope["subjectVersion"].asInt(), envelope["dispatchGeneration"].asInt()))
+        // orchestrator 가 읽는 값과 같다
+        val event = WorkflowEvent(succeeded.eventId, "JOB_SUCCEEDED", job.traceId, job.channelId, job.id)
+        assertEquals(event, json.readWorkflowEvent("$envelope"))
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["2026-12-25T01:02:00Z", "2026-12-25T01:02:03.100Z", "2026-12-25T01:02:03.123456Z"])
     fun `time keeps the contract format`(time: String) {
         val envelope = EventEnvelope.requested(job(JobType.DISCOVERY_RUN), Instant.parse(time))
@@ -63,9 +92,14 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
             assertTrue(Regex("[a-z][a-z0-9-]*-v[0-9]+").matches(type.consumerRole), type.consumerRole)
         }
         assertEquals(JobType.entries.size, JobType.entries.map { it.consumerRole }.toSet().size)
+        assertTrue(WorkflowEvents.TOPIC_SUFFIX in topics)
     }
 
-    private fun job(type: JobType, createdAt: Instant = Instant.parse("2026-12-25T01:02:03Z")) = Job(
+    private fun job(
+        type: JobType,
+        createdAt: Instant = Instant.parse("2026-12-25T01:02:03Z"),
+        updatedAt: Instant = createdAt,
+    ) = Job(
         id = UUID.randomUUID(),
         channelId = UUID.randomUUID(),
         subjectVersion = 4,
@@ -76,6 +110,6 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         lastErrorCode = null,
         traceId = UUID.randomUUID().toString(),
         createdAt = createdAt,
-        updatedAt = createdAt,
+        updatedAt = updatedAt,
     )
 }
