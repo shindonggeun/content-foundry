@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "render-spike": "node scripts/render-spike.mjs && npm run render-scenes",
-    "render-scenes": "node scripts/render-scenes.mjs"
+    "render-scenes": "node scripts/render-scenes.mjs",
+    "measure-audio": "node scripts/measure-audio.mjs"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.551",

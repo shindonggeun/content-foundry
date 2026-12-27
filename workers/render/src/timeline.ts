@@ -33,6 +33,12 @@ export interface Scene {
   readonly transition?: SceneTransition;
 }
 
+export interface SoundEffect {
+  readonly startMs: number;
+  readonly assetId: string;
+  readonly gainDb: number;
+}
+
 export interface RenderTarget {
   readonly width: number;
   readonly height: number;
@@ -49,6 +55,7 @@ export interface CaptionTimeline {
   readonly tracks: {
     readonly scenes?: readonly Scene[];
     readonly music?: {readonly assetId: string; readonly gainDb: number};
+    readonly soundEffects?: readonly SoundEffect[];
     readonly captions: readonly CaptionCue[];
   };
 }
@@ -102,9 +109,9 @@ export function validateTimeline(timeline: CaptionTimeline): void {
   validateScenes(timeline);
 }
 
-function validateScenes({target, assets, tracks: {scenes, music, captions}}: CaptionTimeline): void {
+function validateScenes({target, assets, tracks: {scenes, music, soundEffects, captions}}: CaptionTimeline): void {
   if (!scenes) {
-    if (assets || music || captions.some((cue) => cue.voiceAssetId)) {
+    if (assets || music || soundEffects || captions.some((cue) => cue.voiceAssetId)) {
       throw new Error('Assets, voices and music need tracks.scenes');
     }
     return;
@@ -165,6 +172,13 @@ function validateScenes({target, assets, tracks: {scenes, music, captions}}: Cap
     throw new Error(`Scenes end at ${previousEnd}ms, but the video is ${durationMs}ms`);
   }
 
+  // 재생은 프레임에 맞춰 최대 1프레임 늦게 시작하므로 영상 끝에서 잘릴 수 있다.
+  const assertPlaysToEnd = (sound: string, startMs: number, soundMs: number) => {
+    if (frameAt(startMs, fps) + soundMs * fps / 1_000 > frameAt(durationMs, fps)) {
+      const playedEnd = Math.ceil(frameAt(startMs, fps) * 1_000 / fps + soundMs);
+      throw new Error(`${sound} plays until ${playedEnd}ms, after the video ends at ${durationMs}ms`);
+    }
+  };
   const voices = captions.flatMap(({startMs, endMs, voiceAssetId}, index) => {
     if (!voiceAssetId) return [];
     const label = `Caption ${index + 1} at ${startMs}ms`;
@@ -180,11 +194,7 @@ function validateScenes({target, assets, tracks: {scenes, music, captions}}: Cap
         `but scene ${sceneIndex + 1} ends at ${scenes[sceneIndex].endMs}ms`,
       );
     }
-    // 재생은 프레임에 맞춰 최대 1프레임 늦게 시작하므로 영상 끝에서 잘릴 수 있다.
-    if (frameAt(startMs, fps) + voiceMs * fps / 1_000 > frameAt(durationMs, fps)) {
-      const playedEnd = Math.ceil(frameAt(startMs, fps) * 1_000 / fps + voiceMs);
-      throw new Error(`${label} has a voice that plays until ${playedEnd}ms, after the video ends at ${durationMs}ms`);
-    }
+    assertPlaysToEnd(`${label} has a voice that`, startMs, voiceMs);
     return [{sceneIndex, startMs, endMs: voiceEnd}];
   });
   const assertSpoken = (label: string, range: {startMs: number; endMs: number}, spoken: typeof voices) => {
@@ -217,9 +227,22 @@ function validateScenes({target, assets, tracks: {scenes, music, captions}}: Cap
       throw new Error(`Music asset "${asset.id}" is ${asset.durationMs}ms, but the video is ${durationMs}ms`);
     }
   }
+  let effectEnd = 0;
+  soundEffects?.forEach(({startMs, assetId}, index) => {
+    const label = `Sound effect ${index + 1} at ${startMs}ms`;
+    const asset = assetFor(label, assetId, 'AUDIO');
+    if (asset.rightsStatus !== 'CLEARED') {
+      throw new Error(`Sound effect asset "${asset.id}" is ${asset.rightsStatus}, but sound effects must be CLEARED`);
+    }
+    if (startMs < effectEnd) {
+      throw new Error(`${label} starts before sound effect ${index} ends at ${effectEnd}ms`);
+    }
+    effectEnd = startMs + asset.durationMs;
+    assertPlaysToEnd(label, startMs, asset.durationMs);
+  });
   // 결과 기록에 남는 입력이 실제로 영상에 쓰인 파일과 같게 한다.
   const unused = registered.find((asset) => !used.has(asset));
-  if (unused) throw new Error(`Asset "${unused.id}" is not used by any scene, voice or music`);
+  if (unused) throw new Error(`Asset "${unused.id}" is not used by any scene, voice, music or sound effect`);
 }
 
 /** 해시를 확인한 입력 파일을 두는 publicDir 안의 경로. */

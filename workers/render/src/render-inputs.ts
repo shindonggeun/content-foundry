@@ -22,7 +22,7 @@ const DURATION_TOLERANCE_MS = 2;
 const MAX_SIDE_PX = 8_192;
 
 // 형식을 확장자로 정해 두면 내용만 바꾼 재생 목록이 다른 파일이나 주소를 열 수 없다.
-const demuxers: Record<string, string> = {
+export const demuxers: Record<string, string> = {
   '.png': 'image2', '.jpg': 'image2', '.jpeg': 'image2',
   '.mp4': 'mov', '.m4a': 'mov', '.wav': 'wav', '.mp3': 'mp3',
 };

@@ -6,6 +6,7 @@ import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderMedia, renderStill, selectComposition} from '@remotion/renderer';
 import {VERSION} from 'remotion/version';
+import {assertVoicesAboveMusic} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
 import {parseTimeline} from './parse-timeline.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
@@ -54,11 +55,12 @@ async function prepareTimeline({publicDir, shared}: RenderSession, timelineJson:
   if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
   const style = resolveCaptionStyle(timeline);
   const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+  const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
   await writeFile(join(publicDir, fontFile(style.font)), style.bytes);
   const inputProps: SceneVideoProps = captionProps(timeline, style);
   const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps});
   const {captionBoxes} = composition.props as SceneVideoProps;
-  return {timeline, style, inputs, inputProps, composition, captionBoxes: captionBoxes!};
+  return {timeline, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes: captionBoxes!};
 }
 
 export interface RenderRequest {
@@ -73,7 +75,7 @@ export interface RenderRequest {
 export async function renderTimeline(session: RenderSession, {timelineJson, inputDir, name}: RenderRequest) {
   assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/, 'Render name must be a plain file name');
   const started = performance.now();
-  const {timeline, style, inputs, inputProps, composition, captionBoxes} =
+  const {timeline, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes} =
     await prepareTimeline(session, timelineJson, inputDir);
   const inputMilliseconds = Math.round(performance.now() - started);
 
@@ -103,7 +105,7 @@ export async function renderTimeline(session: RenderSession, {timelineJson, inpu
     remotionVersion: VERSION,
     durationSeconds: measured.durationMs / 1_000,
     videoCodec: measured.videoCodec, audioCodec: measured.audioCodec, audioSampleRate: measured.audioSampleRate,
-    checks: {loudnessLufs, truePeakDbtp, longestSilenceMs, longestBlackMs, captionBoxes},
+    checks: {voiceOverMusicLu, loudnessLufs, truePeakDbtp, longestSilenceMs, longestBlackMs, captionBoxes},
     sha256: createHash('sha256').update(video).digest('hex'),
     inputMilliseconds, encodeMilliseconds, checkMilliseconds,
     totalMilliseconds: Math.round(performance.now() - started),
