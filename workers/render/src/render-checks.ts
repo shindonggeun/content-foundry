@@ -36,10 +36,11 @@ export interface RenderMeasurements {
 /**
  * loudnorm 의 기본(dynamic) 모드는 3초가 넘는 소리의 마지막 3초를 한 번 더 세어 음량이 1 LU 넘게 틀린다.
  * linear 모드는 받은 대로 한 번만 센다. measured_* 는 linear 모드가 켜지는 값일 뿐 결과에 쓰이지 않는다.
- * 트루 피크를 재려면 dynamic 모드처럼 192kHz 로 올려야 한다.
  */
 export const LOUDNESS_FILTER =
-  'aresample=192000,loudnorm=print_format=json:linear=true:measured_I=-24:measured_LRA=1:measured_TP=-30:measured_thresh=-34';
+  'loudnorm=print_format=json:linear=true:measured_I=-24:measured_LRA=1:measured_TP=-30:measured_thresh=-34';
+/** 트루 피크도 재려면 dynamic 모드처럼 192kHz 로 올려야 한다. 음량만 잴 때보다 두 배쯤 걸린다. */
+export const TRUE_PEAK_FILTER = `aresample=192000,${LOUDNESS_FILTER}`;
 
 export async function measureRender(
   path: string, timeline: CaptionTimeline, captionBoxes: readonly CaptionBox[],
@@ -51,7 +52,7 @@ export async function measureRender(
   const {stdout, stderr} = await callFf('ffmpeg', [
     '-hide_banner', '-nostats', '-i', resolve(path),
     '-map', '0:v', '-fps_mode', 'passthrough', '-vf', `scale=${GRAY_WIDTH}:${GRAY_HEIGHT},format=gray`, '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1',
-    '-map', '0:a', '-af', `silencedetect=noise=${SILENCE_NOISE_DB}dB:d=0.1,${LOUDNESS_FILTER}`, '-f', 'null', '-',
+    '-map', '0:a', '-af', `silencedetect=noise=${SILENCE_NOISE_DB}dB:d=0.1,${TRUE_PEAK_FILTER}`, '-f', 'null', '-',
   ], {encoding: 'latin1', stripFinalNewline: false});
   const gray = Buffer.from(stdout, 'latin1');
   return {
