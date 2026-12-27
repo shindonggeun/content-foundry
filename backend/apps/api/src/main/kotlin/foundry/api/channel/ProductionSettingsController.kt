@@ -1,6 +1,5 @@
 package foundry.api.channel
 
-import foundry.api.BodyField
 import foundry.api.IntegerField
 import foundry.api.TextField
 import foundry.api.invalid
@@ -32,16 +31,17 @@ private val ETAG = Regex("\"([1-9][0-9]{0,8})\"")
 private val ID = Regex("[a-z0-9]+(-[a-z0-9]+)*")
 private val TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
-private val CHECKS: Map<String, (JsonNode?) -> String?> = mapOf(
-    nullable(TextField("voiceId", 1..64, ID)),
-    required(TextField("captionPresetId", 1..64, ID)),
-    required(IntegerField("targetDurationSeconds", 30L..60)),
-    required(IntegerField("targetSceneCount", 2L..20)),
-    "productionModePriority" to ::modesProblem,
-    nullable(TextField("discoveryTime", 5..5, TIME)),
-    required(IntegerField("dailyTopicCount", 1L..3)),
-    nullable(TextField("defaultPublishTime", 5..5, TIME)),
+private val FIELDS = listOf(
+    TextField("voiceId", 1..64, ID, nullable = true),
+    TextField("captionPresetId", 1..64, ID),
+    IntegerField("targetDurationSeconds", 30L..60),
+    IntegerField("targetSceneCount", 2L..20),
+    TextField("discoveryTime", 5..5, TIME, nullable = true),
+    IntegerField("dailyTopicCount", 1L..3),
+    TextField("defaultPublishTime", 5..5, TIME, nullable = true),
 )
+private val CHECKS: Map<String, (JsonNode?) -> String?> =
+    FIELDS.associate { it.name to it::problem } + ("productionModePriority" to ::modesProblem)
 
 class ProductionSettingsResponse(
     val channelId: UUID,
@@ -108,12 +108,6 @@ class ProductionSettingsController(private val settings: ProductionSettingsServi
             .body(ProductionSettingsResponse(channelId, version, usingDefaults, updatedAt, zoneId, body))
     }
 }
-
-private fun required(field: BodyField): Pair<String, (JsonNode?) -> String?> = field.name to field::problem
-
-/** 키는 있어야 하고 값은 null 이어도 된다. */
-private fun nullable(field: BodyField): Pair<String, (JsonNode?) -> String?> =
-    field.name to { value -> if (value?.isNull == true) null else field.problem(value) }
 
 private fun modesProblem(value: JsonNode?): String? = when {
     value == null || value.isNull -> "필수입니다"

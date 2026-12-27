@@ -47,13 +47,14 @@ class IntegerField(name: String, private val range: LongRange, required: Boolean
     override fun text(value: JsonNode) = value.longValue().toString()
 }
 
-/** 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. */
+/** 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. 필수여도 [nullable] 이면 null 은 받는다. */
 class TextField(
     name: String,
     private val length: IntRange,
     private val pattern: Regex? = null,
     required: Boolean = true,
-) : BodyField(name, required, nullable = !required) {
+    nullable: Boolean = !required,
+) : BodyField(name, required, nullable) {
     override fun valueProblem(value: JsonNode): String? =
         if (value.isString) problem(value.stringValue()) else "문자열이어야 합니다"
 
