@@ -70,10 +70,10 @@ test('audio levels are read from the FFmpeg log', () => {
   const log = [
     '[silencedetect @ 0x1] silence_end: 0.5 | silence_duration: 0.5', '[silencedetect @ 0x1] silence_start: 1',
     '[silencedetect @ 0x1] silence_end: 2.7 | silence_duration: 1.700313',
-    '{', '\t"input_i" : "-22.60",', '\t"input_tp" : "-17.73",', '}',
+    '[Parsed_loudnorm_2 @ 0x2] ', '{', '\t"input_i" : "-22.60",', '\t"input_tp" : "-17.73",', '}',
   ].join('\n');
   assert.deepEqual(parseAudioLog(log), {loudnessLufs: -22.6, truePeakDbtp: -17.73, longestSilenceMs: 1_700});
-  assert.deepEqual(parseAudioLog('"input_i" : "-inf",\n"input_tp" : "-inf",'),
+  assert.deepEqual(parseAudioLog('[Parsed_loudnorm_0 @ 0x1]\n"input_i" : "-inf",\n"input_tp" : "-inf",'),
     {loudnessLufs: -Infinity, truePeakDbtp: -Infinity, longestSilenceMs: 0});
   assert(Number.isNaN(parseAudioLog('').truePeakDbtp));
 });
