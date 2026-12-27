@@ -35,9 +35,9 @@ class PushLogTest {
     fun close() = server.close()
 
     @Test
-    fun `failures leave only the subscription id and a code`(output: CapturedOutput) {
+    fun `failures leave only the ids and a code`(output: CapturedOutput) {
         val leaking = """{"reason":"$endpoint","endpoint":"$endpoint","auth":"${device.auth}"}"""
-        val subscriptions = buildList {
+        val stores = buildList {
             server.answer = { it.answer(401, leaking) }
             add(fail())
             server.answer = { it.answer(429, leaking) }
@@ -58,7 +58,8 @@ class PushLogTest {
             listOf("HTTP_401", "HTTP_429", null, "NO_RESPONSE", "NO_RESPONSE", "ENCRYPTION_FAILED", "CONNECT_FAILED"),
             errors,
         )
-        subscriptions.forEach { assertTrue("subscription=$it" in output.all, "$it") }
+        stores.map { "notification=${it.notificationId} subscription=${it.subscriptionId}" }
+            .forEach { assertTrue(it in output.all, it) }
         assertTrue(output.all.lines().any { " ERROR " in it && "code=HTTP_401" in it }, "서버 인증 거절은 운영자가 고친다")
 
         val tokens = server.received.mapNotNull { it.header("Authorization") }.flatMap { it.split(' ', ',', '=') }
@@ -83,11 +84,10 @@ class PushLogTest {
     private fun fail(
         target: PushTarget = device.target(endpoint),
         requestTimeout: Duration = Duration.ofSeconds(10),
-    ) = MemoryPushStore(target, signer.keyId).let { store ->
+    ) = MemoryPushStore(target, signer.keyId).also { store ->
         val gateway = WebPushGateway(signer, requestTimeout, server::owns)
         assertTrue(PushDispatcher(store, gateway, signer.keyId, Duration.ofSeconds(60)).dispatchNext())
         assertTrue(store.status != DeliveryStatus.SENT)
         errors += store.lastError
-        store.subscriptionId
     }
 }

@@ -25,7 +25,7 @@ class NotificationIntake(private val notifications: NotificationStore, private v
     }
 
     /**
-     * Kafka 를 거치지 않는 요청. 계정 단위 알림이 쓴다. 알릴 일을 만든 변경과 같은 트랜잭션에서 부른다.
+     * Kafka 를 거치지 않는 요청. 다른 기능은 [NotificationRequests.requestAccountWide] 를 부른다.
      * 같은 `eventId` 의 알림이 이미 있으면 false.
      */
     @Transactional(propagation = Propagation.MANDATORY)

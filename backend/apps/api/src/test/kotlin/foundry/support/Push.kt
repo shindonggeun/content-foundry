@@ -201,13 +201,14 @@ class MemoryPushStore(
         return true
     }
 
+    override fun lockUser(userId: UUID): Unit = unused()
     override fun findByEndpointForUpdate(endpointHash: String): SubscriptionOwner = unused()
     override fun countByUser(userId: UUID): Int = unused()
     override fun insert(id: UUID, userId: UUID, subscription: NewSubscription): Boolean = unused()
     override fun refresh(id: UUID, subscription: NewSubscription): Unit = unused()
     override fun deleteOwned(userId: UUID, id: UUID): Boolean = unused()
     override fun listByUser(userId: UUID): List<SubscriptionView> = unused()
-    override fun fanOut(notificationId: UUID, ttl: Duration): Int = unused()
+    override fun fanOut(notificationId: UUID, ttl: Duration): Unit = unused()
 
     private fun unused(): Nothing = error("전송은 이 메서드를 쓰지 않습니다")
 }

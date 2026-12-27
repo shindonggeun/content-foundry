@@ -68,7 +68,8 @@ class ClaimedDelivery(
     val attempt: Int,
     val now: Instant,
     val expiresAt: Instant,
-    val kind: NotificationKind,
+    /** 이 코드가 모르는 종류면 null. 종류를 더한 버전에서 되돌렸거나 두 버전이 함께 돌 때 생긴다. */
+    val kind: NotificationKind?,
     val target: PushTarget,
     val vapidKeyId: String,
     val userEnabled: Boolean,
@@ -80,6 +81,9 @@ class ClaimedDelivery(
 
 /** 기기 구독과, 구독마다 하나씩 나가는 전송. */
 interface PushStore {
+    /** 같은 사용자의 등록을 한 줄로 세운다. 기기 수를 세기 전에 부른다. */
+    fun lockUser(userId: UUID)
+
     /** 행을 잠근다. 등록 트랜잭션 안에서 부른다. */
     fun findByEndpointForUpdate(endpointHash: String): SubscriptionOwner?
 
@@ -99,13 +103,13 @@ interface PushStore {
     /** 최근에 등록한 것부터. */
     fun listByUser(userId: UUID): List<SubscriptionView>
 
-    /** 받을 사람의 구독마다 전송 행을 만든다. [ttl] 이 지나면 보내지 않는다. */
-    fun fanOut(notificationId: UUID, ttl: Duration): Int
+    /** 받을 사람의 구독마다 전송 행을 만든다. 일이 생긴 지 [ttl] 이 지나면 보내지 않는다. */
+    fun fanOut(notificationId: UUID, ttl: Duration)
 
     /** 보낼 때가 된 전송 하나를 [ttl] 동안 [token] 으로 잡고 시도 횟수를 올린다. 다른 프로세스가 잡은 행은 건너뛴다. */
     fun claimNext(token: UUID, ttl: Duration): ClaimedDelivery?
 
-    // 아래 넷은 그 사이 다른 프로세스가 행을 다시 잡았으면 아무것도 바꾸지 않고 false 다
+    // 아래 넷은 그 사이 다른 프로세스가 행을 다시 잡았거나 행이 지워졌으면 아무것도 바꾸지 않고 false 다
 
     fun markSent(claim: ClaimedDelivery): Boolean
 

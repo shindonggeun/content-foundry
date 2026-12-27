@@ -1,21 +1,32 @@
 package foundry
 
 import foundry.adapter.persistence.CLAIM_DELIVERY_SQL
+import foundry.adapter.push.VapidSigner
+import foundry.adapter.push.WebPushGateway
 import foundry.application.auth.PasswordHasher
 import foundry.application.notification.ClaimedDelivery
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NotificationIntake
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationRequest
+import foundry.application.notification.NotificationRetention
 import foundry.application.notification.NotificationStore
+import foundry.application.notification.PushDispatcher
+import foundry.application.notification.PushGateway
+import foundry.application.notification.PushOutcome
 import foundry.application.notification.PushStore
+import foundry.application.notification.PushTarget
 import foundry.application.notification.QuietHours
+import foundry.support.FakePushServer
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
 import foundry.support.TestUser
+import foundry.support.TestVapid
 import foundry.support.addChannel
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.allowingFutureKind
+import foundry.support.answer
 import foundry.support.clearNotifications
 import foundry.support.concurrently
 import foundry.support.contentReady
@@ -25,20 +36,24 @@ import foundry.support.reloginRequired
 import foundry.support.subscribe
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
 
 private val CLAIM_TTL = Duration.ofSeconds(60)
 
-/** P3-08, P3-10: 전송 행을 잡고 결과를 적는다. 보내는 부분은 [PushDispatcherTest] 가 본다. */
+/** P3-08, P3-10: 전송 행을 잡고 결과를 적는다. 응답마다의 처리는 [PushDispatcherTest] 가 본다. */
 @PostgresApiTest
 class PushDeliveryPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -70,8 +85,68 @@ class PushDeliveryPostgresTest @Autowired constructor(
         assertEquals(listOf(true, true, false), listOf(claim.userEnabled, claim.permitted, claim.muted))
         assertNull(claim.quietHours)
         assertEquals("0123456789abcdef", claim.vapidKeyId)
-        val left = Duration.between(claim.now, claim.expiresAt)
-        assertTrue(left > Duration.ofHours(23) && left <= Duration.ofHours(24), "$left")
+    }
+
+    /** 늦게 도착한 알림을 새 일처럼 보내지 않는다. 보내는 쪽 시계가 앞서도 24시간을 넘기지 않는다. */
+    @ParameterizedTest
+    @CsvSource("PT0S, PT24H", "PT-23H, PT1H", "PT-25H, PT-1H", "PT1H, PT24H")
+    fun `a push expires a day after the event`(occurred: Duration, expected: Duration) {
+        push.subscribe(member)
+        notify(contentReady(channel, occurredAt = Instant.now().plus(occurred)))
+        val left = claim()!!.run { Duration.between(now, expiresAt) }
+        assertTrue(left <= expected.plusSeconds(5) && left > expected.minusMinutes(1), "$left")
+        assertTrue(left <= Duration.ofHours(24), "$left")
+    }
+
+    /** 종류를 더한 버전에서 되돌렸다. */
+    @Test
+    fun `a kind this version does not know ends without blocking the next push`() {
+        push.subscribe(member)
+        jdbc.allowingFutureKind("notifications") {
+            val (future, known) = List(2) { notify(contentReady(channel)) }
+            jdbc.sql("UPDATE notifications SET kind = 'FUTURE_KIND' WHERE id = ?").param(future).update()
+            assertTrue(dispatcher { _, _, _ -> PushOutcome.Delivered }.dispatchNext())
+            assertEquals("SKIPPED 1 UNKNOWN_KIND", row(future))
+            assertTrue(dispatcher { _, _, _ -> PushOutcome.Delivered }.dispatchNext())
+            assertEquals("SENT 1 null", row(known))
+        }
+    }
+
+    /** 실제 저장소, 전송, 게이트웨이를 잇는다. DB 가 http 주소를 받지 않으므로 보낼 때만 가짜 서버로 돌린다. */
+    @Test
+    fun `stored pushes go out one by one and a broken one does not hold the rest`() = FakePushServer().use { server ->
+        val vapid = TestVapid()
+        val signer = VapidSigner(vapid.publicKey, vapid.privateKey, vapid.subject)
+        val (broken, ended, working) = List(3) { push.subscribe(member, signer.keyId) }
+        val notification = notify(contentReady(channel))
+        val pushes = "push_deliveries WHERE notification_id = ? AND subscription_id = ? AND status = ?"
+        // 만든 순서대로 나가게 한다
+        listOf(broken, ended, working).forEachIndexed { index, subscription ->
+            jdbc.sql("UPDATE push_deliveries SET available_at = available_at - ? * INTERVAL '1 s' WHERE subscription_id = ?")
+                .params(10 - index, subscription).update()
+        }
+        server.answer = { it.answer(if (it.requestURI.path.endsWith("$ended")) 410 else 201) }
+        val gateway = WebPushGateway(signer, Duration.ofSeconds(10), server::owns)
+        var failing = true
+        val dispatcher = dispatcher(signer.keyId) { target, message, ttl ->
+            check(!failing || !target.endpoint.endsWith("$broken")) { "보내다 실패했다" }
+            val endpoint = "${server.origin}/${target.endpoint.substringAfterLast('/')}"
+            gateway.send(PushTarget(endpoint, target.p256dh, target.auth), message, ttl)
+        }
+
+        assertThrows(IllegalStateException::class.java) { dispatcher.dispatchNext() }
+        assertEquals(listOf(true, true, false), List(3) { dispatcher.dispatchNext() })
+        assertEquals(listOf("/$ended", "/$working"), server.received.map { it.path })
+        assertEquals(0, jdbc.count("push_subscriptions WHERE id = ?", ended))
+        assertEquals(1, jdbc.count(pushes, notification, working, "SENT"))
+        assertEquals(1, jdbc.count(pushes, notification, broken, "PENDING"))
+        assertEquals(1, jdbc.count("notifications"))
+
+        // claim 이 만료되면 실패한 것도 다시 나간다
+        failing = false
+        expireClaims()
+        assertTrue(dispatcher.dispatchNext())
+        assertEquals(1, jdbc.count(pushes, notification, broken, "SENT"))
     }
 
     /** 요청을 받은 뒤에 바뀐 권한과 설정도 보내기 직전에 본다. */
@@ -214,11 +289,9 @@ class PushDeliveryPostgresTest @Autowired constructor(
             jdbc.sql("UPDATE notifications SET created_at = CURRENT_TIMESTAMP - ? * INTERVAL '1 day' WHERE id = ?")
                 .params(days, id).update()
         }
-        val age = Duration.ofDays(90)
-        assertEquals(2, notifications.purgeOlderThan(age, 2))
+        assertEquals(2, notifications.purgeOlderThan(Duration.ofDays(90), 2))
         assertEquals(ids.drop(2).toSet(), jdbc.sql("SELECT id FROM notifications").query(UUID::class.java).set())
-        assertEquals(1, notifications.purgeOlderThan(age, 2))
-        assertEquals(0, notifications.purgeOlderThan(age, 2))
+        repeat(2) { NotificationRetention(notifications).purge() }
         assertEquals(listOf(ids.last()), jdbc.sql("SELECT id FROM notifications").query(UUID::class.java).list())
         listOf("notification_reads", "push_deliveries").forEach {
             assertEquals(listOf(ids.last()), jdbc.sql("SELECT notification_id FROM $it").query(UUID::class.java).list(), it)
@@ -252,6 +325,9 @@ class PushDeliveryPostgresTest @Autowired constructor(
         transaction.execute { assertTrue(intake.accept(request)) }
         return jdbc.notificationId(request.eventId)
     }
+
+    private fun dispatcher(keyId: String = "0123456789abcdef", gateway: PushGateway) =
+        PushDispatcher(push, gateway, keyId, CLAIM_TTL)
 
     private fun claim(): ClaimedDelivery? = push.claimNext(UUID.randomUUID(), CLAIM_TTL)
 

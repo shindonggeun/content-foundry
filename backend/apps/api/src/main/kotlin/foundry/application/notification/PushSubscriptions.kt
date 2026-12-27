@@ -40,6 +40,8 @@ class PushSubscriptions(private val push: PushStore, private val pushKeys: PushK
     fun register(actor: Actor, request: SubscriptionRequest, traceId: String): RegisteredDevice {
         val keyId = requireSendable(request)
         val subscription = with(request) { NewSubscription(endpoint, p256dh, auth, keyId, userAgent) }
+        // 구독 행보다 먼저 잠근다. 순서가 엇갈리면 같은 기기를 두고 서로 기다린다
+        push.lockUser(actor.userId)
         // 같은 기기를 동시에 등록하면 진 쪽이 이긴 쪽의 행을 다시 읽는다
         val id = save(actor, subscription, traceId) ?: save(actor, subscription, traceId)
         checkNotNull(id) { "같은 기기의 등록이 계속 겹칩니다" }
@@ -61,7 +63,11 @@ class PushSubscriptions(private val push: PushStore, private val pushKeys: PushK
             return owner.id
         }
         if (push.countByUser(actor.userId) >= MAX_DEVICES) unprocessable("endpoint", "기기는 ${MAX_DEVICES}대까지 등록할 수 있습니다")
-        if (owner != null) push.delete(owner.id)
+        if (owner != null) {
+            push.delete(owner.id)
+            // 앞 사용자는 이 구독 ID 의 등록 기록에 있다
+            record(actor, "PUSH_SUBSCRIPTION_REMOVED", owner.id, traceId)
+        }
         val id = UUID.randomUUID()
         if (!push.insert(id, actor.userId, subscription)) return null
         record(actor, "PUSH_SUBSCRIPTION_REGISTERED", id, traceId)

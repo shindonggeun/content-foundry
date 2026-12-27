@@ -25,13 +25,17 @@ internal const val NOTIFICATION_PERMITTED = """
           ELSE EXISTS (SELECT 1 FROM channel_members m WHERE m.channel_id = n.channel_id AND m.user_id = u.id) END)
 """
 
+/** 이 코드가 모르는 종류의 알림은 없는 것으로 다룬다. 종류를 더한 버전에서 되돌렸거나 두 버전이 함께 돌 때 생긴다. */
+private const val KIND_KNOWN = "n.kind IN (:kinds)"
+private val KINDS = NotificationKind.entries.map { it.name }
+
 /** 뒤에 정렬이나 조건을 더 붙인다. */
 private const val SELECT_VISIBLE = """
     SELECT n.id, n.channel_id, n.kind, n.subject_type, n.subject_id, n.occurred_at, n.created_at, r.read_at
     FROM notifications n
     JOIN users u ON u.id = :userId
     LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = u.id
-    WHERE $NOTIFICATION_PERMITTED
+    WHERE $NOTIFICATION_PERMITTED AND $KIND_KNOWN
 """
 
 /** 모든 알림보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
@@ -84,24 +88,30 @@ class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
             """,
         )
         .param("userId", viewer.userId)
+        .param("kinds", KINDS)
         .param("beforeCreatedAt", (before ?: START).createdAt.atOffset(ZoneOffset.UTC))
         .param("beforeId", (before ?: START).id)
         .param("limit", limit)
         .query { rs, _ -> rs.toView() }
         .list()
 
-    /** 한 문장으로 쓰고 읽으면 동시에 읽은 다른 기기의 행이 보이지 않아 읽은 시각이 비어 나간다. */
+    /**
+     * 한 문장으로 쓰고 읽으면 동시에 읽은 다른 기기의 행이 보이지 않아 읽은 시각이 비어 나간다.
+     * 알림 행을 잠그지 않으면 그 사이 정리된 알림이 404 가 아니라 FK 오류가 된다.
+     */
     override fun markRead(viewer: Actor, id: UUID): NotificationView? {
         jdbc.sql(
             """
             INSERT INTO notification_reads (notification_id, user_id)
             SELECT n.id, u.id FROM notifications n JOIN users u ON u.id = :userId
-            WHERE $NOTIFICATION_PERMITTED AND n.id = :id
+            WHERE $NOTIFICATION_PERMITTED AND $KIND_KNOWN AND n.id = :id
+            FOR KEY SHARE OF n
             ON CONFLICT (notification_id, user_id) DO NOTHING
             """,
-        ).param("userId", viewer.userId).param("id", id).update()
+        ).param("userId", viewer.userId).param("kinds", KINDS).param("id", id).update()
         return jdbc.sql("$SELECT_VISIBLE AND n.id = :id")
             .param("userId", viewer.userId)
+            .param("kinds", KINDS)
             .param("id", id)
             .query { rs, _ -> rs.toView() }
             .optional().getOrNull()
@@ -109,7 +119,7 @@ class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
 
     override fun mutedKinds(userId: UUID): Set<NotificationKind> =
         jdbc.sql("SELECT kind FROM notification_mutes WHERE user_id = :userId").param("userId", userId)
-            .query { rs, _ -> NotificationKind.valueOf(rs.getString("kind")) }.set()
+            .query(String::class.java).list().mapNotNull(::kindOrNull).toSet()
 
     override fun mute(userId: UUID, kind: NotificationKind) {
         jdbc.sql(
@@ -177,6 +187,9 @@ class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
         readAt = instantOrNull("read_at"),
     )
 }
+
+/** 이 코드가 모르는 종류면 null. */
+internal fun kindOrNull(name: String?): NotificationKind? = NotificationKind.entries.find { it.name == name }
 
 /** 설정하지 않은 사용자는 LEFT JOIN 이 모든 컬럼을 NULL 로 채운다. */
 internal fun ResultSet.quietHoursOrNull(): QuietHours? =

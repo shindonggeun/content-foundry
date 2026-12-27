@@ -28,7 +28,10 @@ class QuietHours(val startMinute: Int, val endMinute: Int, val zoneId: String) {
         val quiet = if (overnight) minute >= startMinute || minute < endMinute else minute in startMinute until endMinute
         if (!quiet) return null
         val endDay = local.toLocalDate().plusDays(if (overnight && minute >= startMinute) 1 else 0)
-        val end = endDay.atTime(LocalTime.ofSecondOfDay(endMinute * 60L)).atZone(local.zone).toInstant()
+        val wall = endDay.atTime(LocalTime.ofSecondOfDay(endMinute * 60L))
+        // 시계가 끝 시각을 건너뛰는 날에는 건너뛰는 순간 끝난다. atZone 은 건너뛴 만큼 늦춘다
+        val gap = local.zone.rules.getTransition(wall)?.takeIf { it.isGap }
+        val end = gap?.instant ?: wall.atZone(local.zone).toInstant()
         // 시계를 되돌리는 날에는 겹친 시각의 앞쪽이 골라져 끝이 이미 지났을 수 있다
         return if (end > now) end else now.plus(Duration.ofMinutes(1))
     }
