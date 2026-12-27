@@ -112,7 +112,7 @@ export function validateTimeline(timeline: CaptionTimeline): void {
 function validateScenes({target, assets, tracks: {scenes, music, soundEffects, captions}}: CaptionTimeline): void {
   if (!scenes) {
     if (assets || music || soundEffects || captions.some((cue) => cue.voiceAssetId)) {
-      throw new Error('Assets, voices and music need tracks.scenes');
+      throw new Error('Assets, voices, music and sound effects need tracks.scenes');
     }
     return;
   }

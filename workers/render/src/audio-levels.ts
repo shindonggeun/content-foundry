@@ -1,5 +1,5 @@
 import {extname, join, resolve} from 'node:path';
-import {parseAudioLog} from './render-checks.ts';
+import {LOUDNESS_FILTER, parseAudioLog} from './render-checks.ts';
 import {demuxers} from './render-inputs.ts';
 import {callFf} from './render-tools.ts';
 import {inputPath, type CaptionTimeline, type TimelineAsset} from './timeline.ts';
@@ -8,6 +8,8 @@ import {inputPath, type CaptionTimeline, type TimelineAsset} from './timeline.ts
 export const MIN_VOICE_OVER_MUSIC_LU = 12;
 /** loudnorm 은 이보다 짧은 소리의 음량을 재지 못한다. */
 export const MIN_MEASURABLE_MS = 400;
+/** 타임라인이 받는 가장 작은 gainDb. */
+const MIN_GAIN_DB = -40;
 
 /** 파일 전체나 고른 구간을 영상에 섞이는 크기로 잰다. 무음이면 -Infinity 다. */
 export async function measureLoudness(path: string, format: string, range?: {startMs: number; endMs: number}) {
@@ -17,7 +19,7 @@ export async function measureLoudness(path: string, format: string, range?: {sta
     'aformat=sample_fmts=s16:channel_layouts=stereo',
     // MP3 는 적힌 길이보다 짧게 풀려 400ms 에 조금 못 미칠 수 있다.
     `apad=whole_dur=${MIN_MEASURABLE_MS}ms`,
-    'loudnorm=print_format=json',
+    LOUDNESS_FILTER,
   ];
   const {stderr} = await callFf('ffmpeg', [
     '-hide_banner', '-nostats', '-f', format, '-i', resolve(path), '-vn', '-af', filters.join(','), '-f', 'null', '-',
@@ -47,10 +49,15 @@ export function findBuriedVoices(levels: readonly VoiceLevel[], gainDb: number):
     // 측정하지 못한 값(NaN)은 통과하지 않는다.
     if (marginLu >= MIN_VOICE_OVER_MUSIC_LU) return [];
     const {label, voiceLufs, musicLufs} = level;
+    if (voiceLufs === -Infinity) return [`${label} has a silent voice`];
+    if (Number.isNaN(marginLu)) return [`${label} has a voice or music whose loudness could not be measured`];
     const maxGainDb = Math.floor(round(gainDb + marginLu - MIN_VOICE_OVER_MUSIC_LU) * 10) / 10;
+    const fix = maxGainDb < MIN_GAIN_DB
+      ? `Music gainDb cannot go below ${MIN_GAIN_DB}, so use a louder voice or quieter music`
+      : `Music gainDb must be ${maxGainDb} or less`;
     return [
       `${label} has a voice at ${round(voiceLufs)} LUFS over music at ${round(musicLufs)} LUFS, ` +
-      `which is ${marginLu} LU, but it needs ${MIN_VOICE_OVER_MUSIC_LU} LU. Music gainDb must be ${maxGainDb} or less`,
+      `which is ${marginLu} LU, but it needs ${MIN_VOICE_OVER_MUSIC_LU} LU. ${fix}`,
     ];
   });
 }
