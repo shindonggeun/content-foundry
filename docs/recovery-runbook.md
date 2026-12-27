@@ -38,6 +38,41 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 | 백업에서 복원함 | 백업 뒤에 쓴 복구 코드와 끝낸 세션이 되살아난다. `user_sessions`를 모두 폐기하고 복구 코드를 다시 발급한다 |
 | 앱을 2단계 인증 이전 버전으로 되돌림 | 이전 버전은 2단계 인증을 검사하지 않는다. 외부 노출을 먼저 닫는다 |
 
+## 알림과 푸시
+
+알림이 오지 않으면 위에서부터 확인한다. 알림함에 있으면 푸시 문제이고, 없으면 요청이 처리되지 않은 것이다.
+
+| 증상 | 확인 및 조치 |
+| --- | --- |
+| 알림함에도 없음 | 요청이 `outbox_events`에서 `SENT`인지, `notification-v1` 그룹의 lag가 줄어드는지, `orchestrator`가 떠 있는지 확인한다. 토픽이나 그룹 권한이 없으면 Infra 레포에서 더한다 |
+| lag는 없는데 알림이 없음 | `SELECT reason, count(*) FROM inbox_events WHERE consumer_role = 'notification-v1' AND outcome = 'IGNORED' GROUP BY reason`으로 이유를 본다. 뜻은 [알림 요청](workflow-design.md#알림-요청)에 있다. 넘긴 요청은 다시 처리하지 않으므로 원인을 고친 뒤 새 `eventId`로 요청한다 |
+| lag가 줄지 않음 | `알림 요청을 처리하지 못해 다시 시도합니다` 로그의 원인을 고친다. 보통 DB 연결이다. offset은 옮기지 않는다 |
+| 알림함에는 있는데 푸시가 없음 | `SELECT status, last_error, count(*) FROM push_deliveries GROUP BY status, last_error`로 본다. 행이 없으면 등록된 기기가 없거나 알림 뒤에 등록한 것이다 |
+| `PENDING`이 줄지 않음 | `orchestrator` 로그에 `PUSH_VAPID_* 가 비어 있어`가 있으면 키를 넣고 재시작한다. 조용한 시간이면 끝난 뒤 나간다 |
+| `FAILED`이고 `HTTP_401`이나 `HTTP_403`으로 시작 | 서버 키나 `PUSH_VAPID_SUBJECT`가 잘못됐다. 고치고 재시작한다. 지난 푸시는 다시 보내지 않는다 |
+| `FAILED` `CONNECT_FAILED`, `NO_RESPONSE` | 홈서버에서 푸시 서비스의 443 포트로 나갈 수 있는지 확인한다 |
+| `SKIPPED` `VAPID_KEY_MISMATCH` | 키를 바꾼 뒤 다시 등록하지 않은 기기다. 그 기기에서 화면을 연다 |
+| `SENT`인데 기기에 보이지 않음 | 기기의 알림 권한과 방해 금지를 확인한다. iOS는 홈 화면에 설치한 앱인지 본다 |
+
+`push_subscriptions`의 `endpoint`, `p256dh`, `auth`는 그 기기로 푸시를 보낼 수 있는 값이라 기록이나 이슈에 붙이지 않는다. 기기는 구독 ID로 가리킨다.
+
+### VAPID 키 만들기와 교체
+
+```bash
+umask 077
+openssl ecparam -genkey -name prime256v1 -noout -out vapid.pem
+# PUSH_VAPID_PUBLIC_KEY, 87자
+openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 -w0 | tr '+/' '-_' | tr -d '='
+# PUSH_VAPID_PRIVATE_KEY, 43자
+openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '='
+```
+
+비밀값 저장소에 옮긴 뒤 `vapid.pem`을 지운다. 환경마다 다른 키를 쓴다. 키를 바꾸면 등록된 기기가 모두 다시 구독해야 하므로 개인 키가 샜을 때만 바꾼다.
+
+1. 새 키 셋을 넣고 `api`와 `orchestrator`를 함께 재시작한다. 두 역할의 공개 키가 다르면 새로 등록한 기기도 `VAPID_KEY_MISMATCH`가 된다.
+2. 기기마다 화면을 열어 다시 등록한다.
+3. 기기 목록에 `stale`로 남은 옛 구독을 지운다.
+
 ## 백업 후 복원 리허설
 
 1. 복원 시각, PostgreSQL 백업 식별자, 대응 object 버전·해시, Kafka topic·partition별 offset 참고값을 함께 기록한다.

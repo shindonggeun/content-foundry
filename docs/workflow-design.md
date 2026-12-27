@@ -1,6 +1,6 @@
 # Kafka 기반 비동기 워크플로 설계
 
-전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구로 한정한다.
+전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구, 푸시 전송, 오래된 알림 정리로 한정한다.
 
 ## 토픽과 병렬 실행
 
@@ -9,6 +9,7 @@
 | suffix | partition key | group suffix |
 | --- | --- | --- |
 | `workflow.events.v1` | `aggregateId` | `orchestrator-v1` |
+| `workflow.notifications.v1` | `channelId` | `notification-v1` |
 | `job.discovery.v1` / `job.research.v1` / `job.verify.v1` | `jobId` | `discovery-v1` / `research-v1` / `verify-v1` |
 | `job.text.v1` / `job.asset.v1` / `job.speech.v1` / `job.render.v1` | `jobId` | `text-v1` / `asset-v1` / `speech-v1` / `render-v1` |
 | `job.caption.v1` / `job.visual-qa.v1` | `jobId` | `caption-v1` / `visual-qa-v1` |
@@ -101,8 +102,42 @@ DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat
 - 형제의 완료와 결과 이벤트는 한 트랜잭션이라, 나중에 끝난 형제의 이벤트를 처리할 때는 둘 다 끝난 것이 보인다. 동시에 처리하면 뒤의 것은 후속 작업의 행 잠금을 기다린 뒤 상태를 다시 보고 지나간다. 후속 작업이 여럿이면 ID 순서로 먼저 잠가 교착을 막는다.
 - 모르는 종류를 넘기므로 새 이벤트 종류는 그것을 처리하는 `orchestrator`를 먼저 배포한다. 뒤늦게 배포하면 이미 넘긴 이벤트는 다시 처리되지 않는다.
 
+### 알림 요청
+
+`orchestrator`가 `workflow.notifications.v1`을 읽어 알림과 기기별 전송 행을 만든다. 작업 명령과 달리 결함이 있는 레코드에서 멈추지 않는다. 알림은 상태를 바꾸지 않고, 멈추면 멈췄다고 알릴 수단이 사라지기 때문이다([ADR-043](decisions.md)). 위에서부터 처음 맞는 줄을 적용한다.
+
+| 조건 | 처리 |
+| --- | --- |
+| JSON 객체가 아니거나 `eventType`이 없음 | 기록 없이 넘기고 WARN 로그에 레코드 위치를 남김 |
+| `eventType`이 `NOTIFICATION_REQUESTED`가 아님 | 기록 없이 넘김 |
+| `eventId`가 UUID가 아님 | 기록 없이 넘기고 ERROR 로그에 레코드 위치를 남김 |
+| `schemaVersion`이 1이 아님 | `IGNORED` `UNSUPPORTED_VERSION` |
+| `channelId`나 `occurredAt`의 형식이 틀림 | `IGNORED` `ENVELOPE_INVALID` |
+| `kind`가 없거나, 대상의 형식이 틀리거나, 그 종류에 쓸 수 없는 대상임 | `IGNORED` `PAYLOAD_INVALID` |
+| 모르는 `kind`. 보내는 쪽을 먼저 배포했을 때 생긴다 | `IGNORED` `UNKNOWN_KIND`, ERROR 로그 |
+| 채널이 없음 | `IGNORED` `CHANNEL_NOT_FOUND` |
+| 같은 `eventId`의 inbox가 이미 있음 | 아무것도 쓰지 않음 |
+| DB 제약에 걸림. 코드가 DB의 규칙을 모를 때 생긴다 | 롤백하고 새 트랜잭션에 `IGNORED` `STORE_REJECTED`, ERROR 로그 |
+| DB에 닿지 못하는 등 그 밖의 오류 | offset을 확정하지 않고 5초 간격으로 계속 재시도 |
+| 그 밖 | `ACCEPTED`. 알림 1행과, 볼 수 있는 사용자의 기기마다 전송 1행 |
+
+DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다음 레코드로 간다. 중복은 `notifications.event_id`의 유일 제약이 막는다. 알림은 90일 뒤 지우므로 그보다 오래된 이벤트를 다시 보내면 알림이 새로 생긴다.
+
+푸시는 스레드 하나가 2초마다 보낼 행을 한 건씩 claim해 트랜잭션 밖에서 보낸다. claim은 60초 뒤 만료되고, 결과는 claim이 그대로일 때만 적는다. 푸시가 실패해도 알림함과 작업은 영향을 받지 않는다.
+
+| 상태 | 뜻 |
+| --- | --- |
+| `PENDING` | 보낼 차례이거나 다시 보내기를 기다림. 조용한 시간이면 끝나는 시각까지 미룸 |
+| `SENT` | 푸시 서비스가 받음. 기기에 보였다는 뜻은 아님 |
+| `FAILED` | 4번 실패했거나 푸시 서비스가 거절함. 이유는 `last_error` |
+| `SKIPPED` | 보내기 직전에 확인하니 비활성 사용자, 볼 수 없는 알림, 꺼 둔 종류, 이전 서버 키의 구독임 |
+| `EXPIRED` | 만든 지 24시간이 지났거나 조용한 시간이 그 뒤에 끝남 |
+
+429, 5xx, 연결 실패, 응답 없음은 30초, 2분, 10분 뒤에 다시 보내고 `Retry-After`가 더 길면 1시간까지 따른다. 404와 410은 끝난 구독이라 구독과 그 전송 행을 지운다.
+
 ### 지금 구현된 범위
 
+- 알림을 요청하는 기능은 아직 없다. 종류와 받는 쪽만 있고, 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 운영 handler가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 가짜 작업은 테스트에만 있다. 후속 작업을 만드는 운영 fan-out도 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. `orchestrator`도 결과 이벤트의 봉투 결함에 같은 방식으로 멈추며 relay는 계속 돈다. DLT는 #21이 더한다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.

@@ -253,6 +253,17 @@
 | 검토 | DB, 보안, 계층, 전체 diff 검토에서 CRITICAL, HIGH, MEDIUM 0건. LOW 중 CHECK를 빠져나가던 `24:00`과 첫 자리가 1이 아닌 배열, 설명 문구를 고침 |
 | 남은 조건 | 제작이 쓴 설정 버전의 기록은 제작 시작(#53)이, 실제 음색 등록은 #51이, 시각과 하루 건수의 반영은 #47과 #54가 확인 |
 | 남은 위험 | 자막 프리셋만 바꾸는 PR에서는 `backend-ci`가 돌지 않아 백엔드 목록과의 어긋남이 다음 백엔드 변경에서 드러남 |
+## 2026-12-27 · 알림함과 푸시 알림 (#65)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | V10 migration, 알림 요청의 수락과 알림함, 푸시 구독, 종류 끄기와 조용한 시간, 웹 푸시 전송([ADR-043](decisions.md)). 계약은 [알림과 푸시](contracts.md#알림과-푸시). 알림을 요청하는 기능과 화면(#55)은 뒤 이슈 |
+| 로컬 실행 | Linux, Docker 없음. `./gradlew test`에서 1119건 중 899건 통과, 실패 0건, 건너뜀 220건(PostgreSQL·Kafka·MinIO). 건너뛴 테스트의 `backend-ci` 결과는 PR에 기록 |
+| PostgreSQL과 Kafka | 컨테이너 대신 로컬 PostgreSQL 16.16과 Kafka 4.1.2에 연결하도록 바꾼 임시 사본에서 205건 모두 통과. 저장소의 테스트가 쓰는 PostgreSQL 17.9와 Kafka 4.3.1은 `backend-ci`가 확인 |
+| P3-07~12 | 위의 실행에서 통과. 푸시는 `127.0.0.1`의 가짜 서버로만 보냄 |
+| 테스트가 결함을 잡는지 | 사본에서 저장하기 전에 offset을 확정하거나 보내기 직전의 권한 확인을 빼면 해당 테스트 5건이 실패 |
+| 기동 | `backend-startup.sh`를 `PUSH_VAPID_*` 없이 로컬 PostgreSQL의 새 DB에서 실행해 통과. 복구 절차의 명령으로 만든 키로 `api`와 `orchestrator`가 뜨고, 하나를 빼면 `orchestrator`가 이름만 알리고 멈춤 |
+| 남은 위험 | 실제 푸시 서비스와 기기(특히 홈 화면에 설치한 iPhone)는 확인하지 않음. V10이 적용된 DB에 V7~V9가 나중에 들어오면 기동하지 않으므로 V10을 마지막에 머지. Infra 레포에 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 더해야 함. 알림 소비자의 Kafka 설정은 `WorkerConfig`와 겹쳐 뒤에 합칠 것 |
 
 ## 남은 작업
 
