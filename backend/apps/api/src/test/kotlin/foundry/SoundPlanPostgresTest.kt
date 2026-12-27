@@ -129,6 +129,22 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertEquals(emptySet<UUID>(), plan.trackIds().toSet() intersect invalid.toSet())
     }
 
+    /** 음악 없이 저장된 계획이 같은 입력을 음악 없이 굳히지 않는다. */
+    @Test
+    fun `silent plan is replaced once music can be used`() {
+        val music = newTrack()
+        val silent = plan()
+        assertEquals(null, silent.music)
+        assertEquals(silent, plan())
+        assertSaved(1)
+
+        clear(music)
+        val plan = plan()
+        assertEquals(music to 2, plan.music?.trackId to plan.planNo)
+        assertEquals(plan, plan())
+        assertSaved(2)
+    }
+
     /** 한 트랜잭션에서는 DB 시각이 멈춰 있어 경계를 정확히 볼 수 있다. */
     @Test
     fun `rights end at the moment they expire`() {

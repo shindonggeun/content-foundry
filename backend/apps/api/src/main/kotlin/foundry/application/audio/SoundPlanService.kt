@@ -22,7 +22,7 @@ class SoundPlanService(
      * 음악과 효과음을 고르고 음량을 정해 저장한다. 권한과 멱등은 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
      *
      * 이 revision 의 마지막 계획이 같은 입력으로 만든 것이고 권리가 모두 유효하면 쓰지 않고 그대로 돌려준다.
-     * 쓸 수 있는 음악이 없으면 음악 없는 계획이다.
+     * 쓸 수 있는 음악이 없으면 음악 없는 계획이고, 그 뒤에 쓸 수 있는 음악이 생기면 다시 고른다.
      * @throws UnprocessableRequestException 계획할 수 없는 입력이다
      * @throws ResourceNotFoundException 이 채널의 콘텐츠나 그 콘텐츠의 revision 이 아니다
      */
@@ -38,12 +38,13 @@ class SoundPlanService(
         request.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
         contents.lock(channelId, contentId) ?: throw ResourceNotFoundException()
         if (!plans.revisionBelongs(contentId, revisionId)) throw ResourceNotFoundException()
-        val inputHash = soundPlanInputHash(request)
-        val latest = plans.findLatest(revisionId)?.takeIf { it.inputHash == inputHash }
-        if (latest != null && checkPublishable(channelId, latest.id).blockers.isEmpty()) return latest
-
         val candidates = tracks.findUsable(channelId, AudioTrackKind.MUSIC)
             .filter { it.mood == request.mood && it.durationMs >= request.durationMs }
+        val inputHash = soundPlanInputHash(request)
+        val latest = plans.findLatest(revisionId)
+            ?.takeIf { it.inputHash == inputHash && (it.music != null || candidates.isEmpty()) }
+        if (latest != null && checkPublishable(channelId, latest.id).blockers.isEmpty()) return latest
+
         val music = selectMusic(candidates, plans.latestMusicOf(contentId), plans.lastMusicUse(channelId, contentId))
         val effects = tracks.findUsable(channelId, AudioTrackKind.EFFECT)
         val plan = plans.insert(
