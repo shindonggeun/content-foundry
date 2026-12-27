@@ -209,13 +209,16 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `jobId`, `dispatchGeneration`, `causationId` | 작업 이벤트에서 식별과 stale 거절. 최초 사건의 causation 표현은 스키마로 고정 |
 | `payload` | 이벤트 유형별 JSON Schema. 파일은 object reference와 무결성 값으로 참조 |
 
-작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다.
+작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다. 의존이 풀려 나가는 명령의 `occurredAt`은 풀린 시각이고 `causationId`는 마지막으로 푼 결과 이벤트의 `eventId`다.
+
+작업이 끝나면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다.
 
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
+| `JOB_SUCCEEDED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
 
-`inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 [수락 판정](workflow-design.md#수락-판정)에 있다.
+`inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), orchestrator는 [완료 결합](workflow-design.md#완료-결합)에 있다. orchestrator의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
 
 재배정 명령(#21)의 `occurredAt`은 재배정한 시각이다. 접수 시각을 다시 쓰지 않는다.
 
