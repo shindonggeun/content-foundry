@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content Foundry push message v1",
+  "description": "서버가 암호화해 기기로 보내고 service worker 가 푸는 본문. 제목과 본문은 고정 문구이고 콘텐츠 제목, 대본, 토큰, 파일 주소를 넣지 않는다. service worker 는 모르는 kind 여도 title 과 body 를 그대로 띄운다(docs/contracts.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "id", "kind", "title", "body", "url", "tag"],
+  "properties": {
+    "v": { "const": 1 },
+    "id": { "description": "알림 ID", "$ref": "#/$defs/uuid" },
+    "kind": { "description": "NotificationKind. 종류가 늘어도 v 는 그대로다", "type": "string", "pattern": "^[A-Z]+(_[A-Z]+)*$", "maxLength": 32 },
+    "title": { "const": "Content Foundry" },
+    "body": { "description": "종류마다 정한 문구", "type": "string", "minLength": 1, "maxLength": 100 },
+    "url": {
+      "description": "눌렀을 때 열 화면 경로. id 가 같다",
+      "type": "string",
+      "pattern": "^/notifications/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "tag": { "description": "같은 알림이 두 번 오면 기기에서 겹치게 한다. id 와 같다", "$ref": "#/$defs/uuid" }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  }
+}

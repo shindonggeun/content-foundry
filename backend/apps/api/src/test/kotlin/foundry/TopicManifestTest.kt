@@ -12,7 +12,7 @@ class TopicManifestTest {
             "caption", "visual-qa", "render", "publish", "analytics",
         ).map { "job.$it.v1" }
         val topics = readTopicManifest()
-        assertEquals((jobs + "workflow.events.v1").toSet(), topics.keys)
+        assertEquals((jobs + listOf("workflow.events.v1", "workflow.notifications.v1")).toSet(), topics.keys)
         assertEquals(setOf(604_800_000L), topics.values.toSet())
     }
 }

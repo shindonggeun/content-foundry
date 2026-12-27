@@ -1,6 +1,10 @@
 package foundry
 
 import foundry.application.content.ContentState
+import foundry.application.notification.DeliveryStatus
+import foundry.application.notification.NotificationKind
+import foundry.application.notification.SubjectType
+import foundry.application.sha256Hex
 import foundry.application.stableHash
 import foundry.application.topic.TopicStatus
 import foundry.support.Contracts
@@ -28,7 +32,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -460,6 +464,7 @@ class PostgresMigrationTest @Autowired constructor(
             "outbox_events_pending_idx" to "PENDING",
             "assets_pending_expiry_idx" to "PENDING",
             "assets_unpurged_idx" to "PENDING",
+            "push_deliveries_due_idx" to "PENDING",
         )
         conditions.forEach { (index, status) ->
             val definition = jdbc.sql("SELECT indexdef FROM pg_indexes WHERE indexname = ?")
@@ -534,6 +539,85 @@ class PostgresMigrationTest @Autowired constructor(
         assertEquals(1, update("temp_purged_at = now(), rights_status = 'CLEARED'"))
     }
 
+    @Test
+    fun `notification rows are checked`() {
+        val row = notification(channel())
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("notifications", row + changes) }
+
+        rejected("notifications_kind", "kind" to "NEWS")
+        rejected("notifications_scope", "channel_id" to null)
+        // 계정 단위 알림은 채널의 자원을 가리키지 않는다
+        rejected("notifications_subject", "channel_id" to null, "kind" to "RELOGIN_REQUIRED")
+        rejected("notifications_subject", "subject_type" to "NONE")
+        rejected("notifications_subject", "subject_id" to null)
+        rejected("notifications_subject", "subject_type" to "RENDER")
+        insert("notifications", row)
+        rejected("notifications_event_id_key", "id" to UUID.randomUUID())
+
+        val user = user()
+        assertRejected("notification_mutes_kind") { insert("notification_mutes", mapOf("user_id" to user, "kind" to "NEWS")) }
+        val hours = mapOf("user_id" to user, "start_minute" to 0, "end_minute" to 1439, "zone_id" to "Asia/Seoul")
+        listOf("start_minute" to -1, "end_minute" to 1440).forEach {
+            assertRejected("notification_quiet_hours_minutes") { insert("notification_quiet_hours", hours + it) }
+        }
+        assertRejected("notification_quiet_hours_range") { insert("notification_quiet_hours", hours + ("end_minute" to 0)) }
+        insert("notification_quiet_hours", hours)
+    }
+
+    @Test
+    fun `push subscriptions and deliveries are checked`() {
+        val subscription = subscription(user())
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("push_subscriptions", subscription + changes) }
+
+        rejected("push_subscriptions_endpoint_format", "endpoint" to "http://fcm.googleapis.com/x")
+        rejected("push_subscriptions_endpoint_hash_format", "endpoint_hash" to "x")
+        rejected("push_subscriptions_p256dh_format", "p256dh" to "x")
+        rejected("push_subscriptions_auth_format", "auth" to "x")
+        rejected("push_subscriptions_vapid_key_id_format", "vapid_key_id" to "x")
+        insert("push_subscriptions", subscription)
+        rejected("push_subscriptions_endpoint_hash_key", "id" to UUID.randomUUID())
+
+        val notification = notification(channel()).also { insert("notifications", it) }
+        val delivery = mapOf("notification_id" to notification["id"], "subscription_id" to subscription["id"], "expires_at" to EPOCH)
+        fun rejectedDelivery(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("push_deliveries", delivery + changes) }
+
+        rejectedDelivery("push_deliveries_status", "status" to "UNKNOWN", "finished_at" to EPOCH)
+        rejectedDelivery("push_deliveries_attempt", "attempt" to -1)
+        rejectedDelivery("push_deliveries_finished", "status" to "SENT")
+        rejectedDelivery("push_deliveries_finished", "finished_at" to EPOCH)
+        rejectedDelivery("push_deliveries_claim", "claim_token" to UUID.randomUUID())
+        rejectedDelivery(
+            "push_deliveries_claim",
+            "status" to "SENT", "finished_at" to EPOCH, "claim_token" to UUID.randomUUID(), "claim_until" to EPOCH,
+        )
+        // 오류 코드만 적는다. 주소나 응답 본문은 형식에 맞지 않는다
+        listOf("https://fcm.googleapis.com/x", "bad jwt").forEach {
+            rejectedDelivery("push_deliveries_error_format", "last_error" to it)
+        }
+        insert("push_deliveries", delivery)
+        rejectedDelivery("push_deliveries_pkey")
+    }
+
+    @Test
+    fun `code knows every notification value the database allows`() {
+        val kinds = NotificationKind.entries.map { it.name }
+        val expected = mapOf(
+            "notifications_kind" to kinds,
+            "notification_mutes_kind" to kinds,
+            "notifications_scope" to NotificationKind.entries.filter { it.accountWide }.map { it.name },
+            "notifications_subject" to SubjectType.entries.map { it.name },
+            "push_deliveries_status" to DeliveryStatus.entries.map { it.name },
+        )
+        expected.forEach { (constraint, names) ->
+            val definition = jdbc.sql("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = ?")
+                .param(constraint).query(String::class.java).single()
+            assertEquals(names.toSet(), Regex("'(\\w+)'").findAll(definition).map { it.groupValues[1] }.toSet(), constraint)
+        }
+    }
+
     /** 의도한 제약이 거절했는지 이름으로 확인한다. */
     private fun assertRejected(constraint: String, change: () -> Any?) {
         val failure = assertThrows(DataIntegrityViolationException::class.java) { change() }
@@ -590,6 +674,19 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun revision(channel: UUID, content: UUID): UUID =
         revisionRow(channel, content).let { insertRevision(it); it["id"] as UUID }
+
+    private fun notification(channel: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "event_id" to UUID.randomUUID(), "channel_id" to channel, "kind" to "PUBLISHED",
+        "subject_type" to "CONTENT", "subject_id" to UUID.randomUUID(), "occurred_at" to EPOCH,
+    )
+
+    private fun subscription(user: UUID): Map<String, Any?> = UUID.randomUUID().let {
+        val endpoint = "https://fcm.googleapis.com/fcm/send/$it"
+        mapOf(
+            "id" to it, "user_id" to user, "endpoint" to endpoint, "endpoint_hash" to sha256Hex(endpoint.toByteArray()),
+            "p256dh" to "A".repeat(87), "auth" to "A".repeat(22), "vapid_key_id" to "0123456789abcdef",
+        )
+    }
 
     private fun job(channel: UUID, id: UUID = UUID.randomUUID()) = mapOf(
         "id" to id, "channel_id" to channel, "subject_type" to "CHANNEL", "subject_id" to channel,

@@ -25,6 +25,7 @@ class ContractFixtureTest {
         "claim-pack" to "claim-pack.schema.json",
         "asset-ref" to "asset-ref.schema.json",
         "usage-receipt" to "usage-receipt.schema.json",
+        "push-message-v1" to "push-message-v1.schema.json",
     )
 
     @Test

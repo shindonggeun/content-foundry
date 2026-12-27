@@ -27,6 +27,9 @@ import org.springframework.test.context.ActiveProfiles
         "AUTH_MFA_REQUIRED=false",
         "AUTH_MFA_ENCRYPTION_KEY=",
         "AUTH_TRUSTED_PROXIES=",
+        "PUSH_VAPID_PUBLIC_KEY=",
+        "PUSH_VAPID_PRIVATE_KEY=",
+        "PUSH_VAPID_SUBJECT=",
         "spring.flyway.enabled=false",
     ],
 )

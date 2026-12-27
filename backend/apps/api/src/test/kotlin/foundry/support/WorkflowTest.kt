@@ -255,7 +255,8 @@ fun startRole(env: KafkaEnv, role: String, vararg args: String, handler: JobHand
         .run(
             *WorkflowSettings.database.map { "--$it" }.toTypedArray(),
             "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}",
-            "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}", *args,
+            "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
+            "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=", *args,
         )
 
 /** 재시도 간격 5초를 두 번 넘겨 기다린다. */
