@@ -13,6 +13,7 @@
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
+| 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
@@ -93,6 +94,9 @@
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
+| 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
+| 알림 설정 | `GET /api/v1/notification-settings`, `PUT/DELETE .../muted-kinds/{kind}`, `PUT/DELETE .../quiet-hours` | 푸시로 받지 않을 종류와 조용한 시간. 알림함에는 그대로 쌓임 |
+| 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
 | 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 예약·실사용·추정·불명을 구분하고 비밀 값은 제외. 정책 변경은 `If-Match`와 감사 기록, 정산은 영수증 기준으로 멱등 처리 |
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
@@ -202,6 +206,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 파일 조회·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
 | 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
@@ -228,6 +233,33 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - 예약 작업 동의(`scheduledUseConsentedAt`)는 기본이 꺼짐이고 연결한 본인만 켠다. 끄기는 관리자면 할 수 있다. 다시 켜도 처음 시각을 유지한다. 해제, 재로그인 필요, 새 로그인에서 꺼진다. 연결되지 않은 상태에서 켜면 422다.
 - 구독을 쓰는 코드는 `ChatGptAccess`에서만 access token을 받는다. 요청한 사용자와 예약 작업 여부를 넘기며, 연결한 본인이 아니거나 동의가 없으면 받지 못한다. DB 트랜잭션 안에서는 부르지 않는다. 받은 토큰은 저장하거나 이벤트에 넣지 않는다.
 - `PUT`과 `DELETE`는 여러 번 보내도 결과가 같아 `Idempotency-Key`를 받지 않는다.
+### 알림과 푸시
+
+알림은 알림함에 먼저 저장하고 푸시는 그 사실만 알린다. 푸시가 실패하거나 꺼져 있어도 알림함은 쌓인다([ADR-043](decisions.md)).
+
+| 종류 | 문구 | 대상 |
+| --- | --- | --- |
+| `FIRST_REVIEW_READY` | 1차 확인을 기다리는 콘텐츠가 있습니다 | `CONTENT` |
+| `SECOND_REVIEW_READY` | 2차 확인을 기다리는 콘텐츠가 있습니다 | `CONTENT` |
+| `PRODUCTION_STOPPED` | 제작이 멈췄습니다. 확인이 필요합니다 | `NONE`, `CONTENT`, `JOB` |
+| `RELOGIN_REQUIRED` | 외부 서비스에 다시 로그인해야 합니다 | `NONE` |
+| `QUOTA_OR_CREDIT` | 한도나 크레딧이 끝났습니다 | `NONE` |
+| `PUBLISHED` | 공개가 끝났습니다 | `CONTENT` |
+
+- 채널 알림은 그 채널의 멤버만 받고 본다. `RELOGIN_REQUIRED`와 `QUOTA_OR_CREDIT`은 채널 없이 만들 수 있고, 그런 알림은 관리자(`users.is_admin`)만 받고 본다. 권한은 알림을 만들 때, 보내기 직전, 조회할 때마다 다시 확인한다.
+- 다른 기능은 알릴 일을 저장하는 트랜잭션에서 `NotificationRequests.request`를 부른다. 채널이 없는 알림은 Kafka를 거치지 않고 `NotificationIntake.accept`를 부른다. 이때 `eventId`는 같은 일을 다시 처리해도 같은 값이어야 한다.
+- 알림의 `subjectId`는 화면이 링크를 만들 때 쓰는 참조다. 대상이 실제로 있는지는 확인하지 않는다.
+- 끈 종류와 조용한 시간은 푸시에만 적용한다. 조용한 시간은 사용자마다 하나이고 `HH:mm` 두 개와 시간대로 정하며 자정을 넘길 수 있다. 그동안의 푸시는 끝나는 시각으로 미룬다.
+- 등록은 브라우저의 `PushSubscription` 값(`endpoint`, `p256dh`, `auth`)과 구독할 때 쓴 `applicationServerKey`를 보낸다. 같은 주소를 다시 보내면 갱신이고 `subscriptionId`가 유지된다. 다른 사용자가 같은 기기를 등록하면 이전 구독을 지우고 새 ID를 준다. 한 사용자는 10대까지 등록하고, 등록과 삭제는 감사 기록에 남는다.
+- 허용하지 않는 푸시 서비스, 10대 초과, 곡선 위에 없는 키, 서버와 다른 `applicationServerKey`, 꺼진 푸시는 422다.
+
+푸시 본문은 `contracts/push-message-v1.schema.json`이고 기기의 키로 암호화한다. 콘텐츠 제목, 대본, 토큰, 파일 주소를 넣지 않는다. 화면(#55)은 아래를 지킨다.
+
+1. 푸시를 받으면 바로 `showNotification(title, { body, tag, data: { url } })`을 부른다. 모르는 `kind`여도 띄운다. iOS는 받고도 띄우지 않으면 권한을 거둔다. 같은 알림이 두 번 올 수 있으므로 `tag`를 꼭 넣고 `renotify`는 쓰지 않는다.
+2. `GET /api/v1/push-subscriptions`의 `applicationServerKey`가 null이면 서버의 푸시가 꺼진 것이므로 등록 버튼을 보이지 않는다.
+3. 등록하고 받은 `subscriptionId`를 기기에 보관하고, 로그아웃하기 전에 그 ID로 `DELETE`를 부른다. 로그아웃만으로는 구독이 지워지지 않는다.
+4. 화면을 열 때 `applicationServerKey`를 브라우저 구독의 키와 비교해, 다르면 다시 구독해 등록하고 옛 ID를 지운다. 목록에서 `stale`이 `true`인 기기는 다시 등록할 때까지 받지 못한다.
+5. iOS는 16.4 이상에서 홈 화면에 설치한 앱만 받는다. manifest의 `display`는 `standalone`이나 `fullscreen`이어야 하고, 권한 요청은 사용자가 버튼을 누른 직후에만 한다.
 
 ## Kafka envelope
 
@@ -247,8 +279,11 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
 | `JOB_SUCCEEDED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
+| `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 
-`inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), orchestrator는 [완료 결합](workflow-design.md#완료-결합)에 있다. orchestrator의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
+알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다.
+
+`inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), 결과 이벤트는 [완료 결합](workflow-design.md#완료-결합), 알림은 [알림 요청](workflow-design.md#알림-요청)에 있다. 결과 이벤트의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
 
 재배정 명령(#21)의 `occurredAt`은 재배정한 시각이다. 접수 시각을 다시 쓰지 않는다.
 
@@ -264,6 +299,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `claim-pack.schema.json` | 정의하지 않은 필드, 개수와 길이 초과, 사용자 정보나 공백이 든 URL, 지지 근거 없는 `SUPPORTED`·`PARTIAL`, 반박 근거 없는 `CONTRADICTED` | 출처 버전이 실제로 있고 같은 채널인지, 주장 ID 중복, 근거가 주장을 뒷받침하는지(사람 검수), URL 접근 제한 |
 | `asset-ref.schema.json` | 정해진 모양이 아닌 `objectKey`, `kind`에 맞지 않는 `mediaType`, 길이 없는 영상·음성, 공개 가능으로 표시한 모의 결과 | `objectKey`의 채널·에셋 ID가 본문과 같은지, 실제 파일의 해시·크기·유형이 적힌 값과 같은지 |
 | `usage-receipt.schema.json` | 숫자형·음수·지수·뒤 0이 붙은 금액, 모르는 단위, 사용량 없는 `SETTLED`, 사용량이나 현금을 적은 `UNKNOWN`(모의 요청의 현금 0은 예외), 사용량이나 현금이 있는 `RELEASED`, 현금이 나간 모의 요청 | 같은 요청의 중복 정산, 예약한 단위·한도와의 대조, 예상 최대치 초과 |
+| `push-message-v1.schema.json` | 정해진 필드 말고 다른 값, 고정한 제목이 아님, `/notifications/<uuid>`가 아닌 경로 | 서버만 만들고 테스트가 맞춤. `kind`는 형식만 검사하므로 종류가 늘어도 `v`는 1이다 |
 | `timeline.schema.json` | 렌더 입력의 형식. 자막 프리셋은 선택 필드 `captionPresetId`로 고르고, 없으면 `default`. 장면·음성·음악은 선택 필드이고 파일은 이름만 받아 경로와 URL을 막음 | `workers/render`가 이미 검사: 시간 순서와 NFC, 장면·음성·음악 규칙(`validateTimeline`), 등록된 프리셋과 폰트인지, 폰트 해시, 자막 글자의 글리프, 안전 영역, 입력 파일의 해시·종류·실제 길이 |
 
 봉투만 모르는 필드를 허용한다. 나머지는 닫힌 스키마라 필드를 더할 때 읽는 쪽을 먼저 배포한다. 달력에 없는 날짜(2월 31일 등)는 패턴으로 막지 못하므로 코드가 시각으로 바꿀 때 거절한다.
