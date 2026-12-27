@@ -38,6 +38,10 @@ class ChannelAccessTest {
         "EDITOR, EDIT_CONTENT, true",
         "REVIEWER, EDIT_CONTENT, true",
         "OWNER, EDIT_CONTENT, true",
+        "VIEWER, CONFIRM_RIGHTS, false",
+        "EDITOR, CONFIRM_RIGHTS, false",
+        "REVIEWER, CONFIRM_RIGHTS, true",
+        "OWNER, CONFIRM_RIGHTS, true",
     )
     fun `role decides the action`(role: ChannelRole, action: ChannelAction, allowed: Boolean) {
         val result = runCatching { channelAccess(role).require(actor(), channelId, action) }
