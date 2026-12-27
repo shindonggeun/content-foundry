@@ -1116,7 +1116,7 @@ paths:
       operationId: setQuietHours
       tags: [notifications]
       summary: 조용한 시간을 정함
-      description: 이 시간의 푸시는 끝날 때로 미룬다. 미룬 시각이 알림을 만든 지 24시간을 넘으면 보내지 않는다.
+      description: 이 시간의 푸시는 끝날 때로 미룬다. 미룬 시각이 일이 생긴 지 24시간을 넘으면 보내지 않는다.
       x-phase: P3
       security: [{ sessionCookie: [], csrfToken: [] }]
       requestBody:

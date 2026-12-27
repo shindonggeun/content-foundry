@@ -247,10 +247,11 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `PUBLISHED` | 공개가 끝났습니다 | `CONTENT` |
 
 - 채널 알림은 그 채널의 멤버만 받고 본다. `RELOGIN_REQUIRED`와 `QUOTA_OR_CREDIT`은 채널 없이 만들 수 있고, 그런 알림은 관리자(`users.is_admin`)만 받고 본다. 권한은 알림을 만들 때, 보내기 직전, 조회할 때마다 다시 확인한다.
-- 다른 기능은 알릴 일을 저장하는 트랜잭션에서 `NotificationRequests.request`를 부른다. 채널이 없는 알림은 Kafka를 거치지 않고 `NotificationIntake.accept`를 부른다. 이때 `eventId`는 같은 일을 다시 처리해도 같은 값이어야 한다.
-- 알림의 `subjectId`는 화면이 링크를 만들 때 쓰는 참조다. 대상이 실제로 있는지는 확인하지 않는다.
-- 끈 종류와 조용한 시간은 푸시에만 적용한다. 조용한 시간은 사용자마다 하나이고 `HH:mm` 두 개와 시간대로 정하며 자정을 넘길 수 있다. 그동안의 푸시는 끝나는 시각으로 미룬다.
-- 등록은 브라우저의 `PushSubscription` 값(`endpoint`, `p256dh`, `auth`)과 구독할 때 쓴 `applicationServerKey`를 보낸다. 같은 주소를 다시 보내면 갱신이고 `subscriptionId`가 유지된다. 다른 사용자가 같은 기기를 등록하면 이전 구독을 지우고 새 ID를 준다. 한 사용자는 10대까지 등록하고, 등록과 삭제는 감사 기록에 남는다.
+- 다른 기능은 알릴 일을 저장하는 트랜잭션에서 `NotificationRequests`를 부른다. 채널 알림은 `request`, 채널이 없는 알림은 `requestAccountWide`다. `requestAccountWide`에는 같은 일이면 같은 `eventId`를 넘긴다. 다르면 알림이 또 생긴다.
+- 알림의 `subjectId`는 화면이 링크를 만들 때 쓰는 참조다. 대상이 실제로 있는지, 그 채널 것인지는 확인하지 않는다. 화면이 대상을 열 때 권한을 다시 검사한다.
+- 끈 종류와 조용한 시간은 푸시에만 적용한다. 조용한 시간은 사용자마다 하나이고 `HH:mm` 두 개와 시간대로 정하며 자정을 넘길 수 있다. 그동안의 푸시는 끝나는 시각으로 미룬다. 조용한 시간을 바꾸거나 없애도 이미 미룬 푸시는 전에 정한 끝 시각에 나간다. 그때도 조용한 시간이면 다시 미룬다.
+- 등록은 브라우저의 `PushSubscription` 값(`endpoint`, `p256dh`, `auth`)과 구독할 때 쓴 `applicationServerKey`를 보낸다. 같은 주소를 다시 보내면 갱신이고 `subscriptionId`가 유지된다. 다른 사용자가 같은 기기를 등록하면 이전 구독을 지우고 새 ID를 준다. 한 사용자는 10대까지 등록한다.
+- 등록과 삭제는 감사 기록에 남는다. 기기를 넘겨받으면 이전 구독의 삭제도 넘겨받은 사용자의 이름으로 남고, 이전 사용자는 같은 구독 ID의 등록 기록에서 찾는다. 푸시 서비스가 끝낸 구독(404·410)은 감사가 아니라 로그에만 남는다.
 - 허용하지 않는 푸시 서비스, 10대 초과, 곡선 위에 없는 키, 서버와 다른 `applicationServerKey`, 꺼진 푸시는 422다.
 
 푸시 본문은 `contracts/push-message-v1.schema.json`이고 기기의 키로 암호화한다. 콘텐츠 제목, 대본, 토큰, 파일 주소를 넣지 않는다. 화면(#55)은 아래를 지킨다.
@@ -281,7 +282,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `JOB_SUCCEEDED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 
-알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다.
+알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다. 종류를 더한 버전에서 되돌리면 그 종류는 목록과 설정에서 빠지고 푸시로 나가지 않는다.
 
 `inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), 결과 이벤트는 [완료 결합](workflow-design.md#완료-결합), 알림은 [알림 요청](workflow-design.md#알림-요청)에 있다. 결과 이벤트의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
 
