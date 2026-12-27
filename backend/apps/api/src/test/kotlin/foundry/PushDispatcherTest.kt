@@ -5,6 +5,8 @@ import foundry.adapter.push.WebPushGateway
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.PushDispatcher
+import foundry.application.notification.PushGateway
+import foundry.application.notification.PushOutcome
 import foundry.application.notification.QuietHours
 import foundry.support.FakePushServer
 import foundry.support.MemoryPushStore
@@ -17,15 +19,21 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 
 private val CLAIM_TTL = Duration.ofSeconds(60)
 
 /** P3-08: 실제 게이트웨이와 가짜 푸시 서비스로 한 건씩 보낸다. DB 의 claim 은 [PushDeliveryPostgresTest] 가 본다. */
+@ExtendWith(OutputCaptureExtension::class)
 class PushDispatcherTest {
     private val server = FakePushServer()
     private val device = TestDevice.random()
@@ -69,7 +77,7 @@ class PushDispatcherTest {
     @Test
     fun `an unavailable service is tried four times`() {
         server.answer = { it.answer(503) }
-        for (wait in listOf(Duration.ofSeconds(30), Duration.ofMinutes(2), Duration.ofMinutes(10))) {
+        for (wait in listOf(Duration.ofSeconds(30), Duration.ofMinutes(10), Duration.ofHours(1))) {
             assertTrue(store.dispatch())
             assertEquals(DeliveryStatus.PENDING to "HTTP_503", store.status to store.lastError)
             assertEquals(store.now.plus(wait), store.availableAt)
@@ -137,6 +145,27 @@ class PushDispatcherTest {
         assertTrue(store.dispatch())
         assertEquals(DeliveryStatus.EXPIRED to "TTL_PASSED", store.status to store.lastError)
         assertEquals(0, server.received.size)
+    }
+
+    /** 보내는 사이 claim 이 만료돼 다른 프로세스가 다시 잡았다. 결과는 그쪽이 적는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["2xx", "HTTP_403", "HTTP_503"])
+    fun `a result that comes after the claim was lost is only reported`(result: String, output: CapturedOutput) {
+        val gateway = PushGateway { _, _, _ ->
+            store.now = store.now.plus(CLAIM_TTL).plusSeconds(1)
+            checkNotNull(store.claimNext(UUID.randomUUID(), CLAIM_TTL))
+            when (result) {
+                "2xx" -> PushOutcome.Delivered
+                "HTTP_403" -> PushOutcome.Rejected(result)
+                else -> PushOutcome.Retry(result, after = null)
+            }
+        }
+        assertTrue(PushDispatcher(store, gateway, signer.keyId, CLAIM_TTL).dispatchNext())
+        assertEquals(DeliveryStatus.PENDING to null, store.status to store.lastError)
+        val warnings = output.all.lines().filter { "${store.subscriptionId}" in it }
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue(" WARN " in warnings.single() && "적지 못했습니다" in warnings.single(), "$warnings")
+        assertTrue("notification=${store.notificationId}" in warnings.single(), "$warnings")
     }
 
     private fun quiet(hours: QuietHours) =

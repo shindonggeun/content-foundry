@@ -1,5 +1,8 @@
 -- 알림함, 웹 푸시 구독과 전송, 사용자별 알림 설정 (ADR-043).
 -- V1, V2 의 테이블만 가리킨다. subject_id 가 가리키는 콘텐츠·작업에는 FK 를 걸지 않는다.
+-- FK 를 만들 때 users 와 channels 를 잠근다. 긴 트랜잭션을 기다리는 동안 뒤의 사용자·채널 변경이 줄을 서지 않게,
+-- 5초 안에 잠그지 못하면 실패한다. 다시 기동하면 된다
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE notifications (
     id UUID PRIMARY KEY,
@@ -20,7 +23,7 @@ CREATE TABLE notifications (
         'RELOGIN_REQUIRED', 'QUOTA_OR_CREDIT', 'PUBLISHED')),
     -- 채널 없이 보낼 수 있는 종류는 둘뿐이다
     CONSTRAINT notifications_scope CHECK (channel_id IS NOT NULL OR kind IN ('RELOGIN_REQUIRED', 'QUOTA_OR_CREDIT')),
-    -- 계정 단위 알림은 채널의 자원을 가리키지 않는다
+    -- 계정 단위 알림은 채널의 자원을 가리키지 않는다. 종류마다 쓸 수 있는 대상은 코드가 검사한다(NotificationKind.subjects)
     CONSTRAINT notifications_subject CHECK (
         subject_type IN ('NONE', 'CONTENT', 'JOB')
         AND (subject_type = 'NONE') = (subject_id IS NULL)

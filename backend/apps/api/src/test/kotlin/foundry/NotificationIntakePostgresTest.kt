@@ -21,8 +21,8 @@ import foundry.support.concurrently
 import foundry.support.contentReady
 import foundry.support.count
 import foundry.support.notificationId
-import foundry.support.reloginRequired
 import foundry.support.subscribe
+import foundry.support.whileDeleting
 import foundry.support.whileFailing
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -113,11 +113,28 @@ class NotificationIntakePostgresTest @Autowired constructor(
         val device = push.subscribe(jdbc.addUser(passwords, admin = true))
         push.subscribe(member)
         push.subscribe(jdbc.addUser(passwords, admin = true, enabled = false))
-        val request = reloginRequired()
-        assertEquals(listOf(true, false), List(2) { transaction.execute { intake.accept(request) } })
-        assertStored(request.eventId, inbox = null, deliveries = listOf(device))
+        val eventId = UUID.randomUUID()
+        fun request(kind: NotificationKind) = requests.requestAccountWide(eventId, kind)
         // 알릴 일을 만든 변경이 되돌려지면 알림도 없어야 한다
-        assertThrows(IllegalTransactionStateException::class.java) { intake.accept(reloginRequired()) }
+        assertThrows(IllegalTransactionStateException::class.java) { request(NotificationKind.RELOGIN_REQUIRED) }
+        assertThrows(IllegalArgumentException::class.java) {
+            transaction.execute { request(NotificationKind.PUBLISHED) }
+        }
+        val answers = List(2) { transaction.execute { request(NotificationKind.RELOGIN_REQUIRED) } }
+        assertEquals(listOf(true, false), answers)
+        assertStored(eventId, inbox = null, deliveries = listOf(device))
+    }
+
+    /** 끝난 구독을 지우는 일과 겹쳐도 나머지 사람의 알림이 사라지지 않는다. */
+    @Test
+    fun `a device removed meanwhile does not take the notification with it`() {
+        val (removed, kept) = List(2) { push.subscribe(member) }
+        val request = contentReady(channel)
+        val ignored = whileDeleting("push_subscriptions", removed) {
+            intake.acceptEvent(request.eventId, request, null)
+        }
+        assertEquals(null, ignored)
+        assertStored(request.eventId, "ACCEPTED", deliveries = listOf(kept))
     }
 
     @ParameterizedTest

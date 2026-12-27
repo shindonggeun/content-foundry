@@ -2,6 +2,7 @@ package foundry
 
 import com.sun.net.httpserver.HttpExchange
 import foundry.adapter.push.P256
+import foundry.adapter.push.VapidPublicKey
 import foundry.adapter.push.VapidSigner
 import foundry.adapter.push.WebPushGateway
 import foundry.adapter.push.webPushGateway
@@ -98,6 +99,13 @@ class WebPushGatewayTest {
             verify(P256.bytes(signature))
         }
         assertTrue(verified)
+    }
+
+    /** API 가 구독에 저장한 지문과 보내는 쪽의 지문이 다르면 모든 푸시가 `VAPID_KEY_MISMATCH` 로 끝난다. */
+    @Test
+    fun `api and orchestrator name the same key alike`() {
+        assertEquals(signer.keyId, VapidPublicKey(vapid.publicKey).serverKeyId)
+        assertNotEquals(signer.keyId, VapidPublicKey(TestVapid().publicKey).serverKeyId)
     }
 
     /** Apple 은 한 시간에 한 번보다 자주 만든 토큰을 거절한다. */

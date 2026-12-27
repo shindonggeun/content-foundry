@@ -1,6 +1,6 @@
 package foundry.adapter.push
 
-import foundry.application.notification.NotificationStore
+import foundry.application.notification.NotificationRetention
 import foundry.application.notification.PushDispatcher
 import foundry.application.notification.PushKeys
 import foundry.application.notification.PushStore
@@ -19,9 +19,7 @@ import org.springframework.core.env.Profiles
 import org.springframework.stereotype.Component
 import java.time.Duration
 
-/** Kafka 가 같은 이벤트를 다시 줄 수 있는 7일보다 충분히 길다. */
-private val RETENTION = Duration.ofDays(90)
-private const val PURGE_BATCH = 1_000
+private const val PUBLIC_KEY = "foundry.push.vapid.public-key"
 
 /** 키가 로그에 찍히지 않게 data class 로 두지 않는다. */
 @ConfigurationProperties("foundry.push.vapid")
@@ -52,7 +50,7 @@ class PushConfig {
     @Bean
     fun pushLoop(
         push: PushStore,
-        notifications: NotificationStore,
+        retention: NotificationRetention,
         vapid: VapidProperties,
         settings: PushSettings,
     ): PushLoop {
@@ -60,7 +58,7 @@ class PushConfig {
             val signer = VapidSigner(it.publicKey, it.privateKey, it.subject)
             PushDispatcher(push, webPushGateway(signer, settings.requestTimeout), signer.keyId, settings.claimTtl)
         }
-        return PushLoop(dispatcher, settings.pollInterval) { notifications.purgeOlderThan(RETENTION, PURGE_BATCH) }
+        return PushLoop(dispatcher, settings.pollInterval, retention::purge)
     }
 }
 
@@ -69,7 +67,7 @@ class PushConfig {
 @Profile("api")
 class PushKeyConfig {
     @Bean
-    fun pushKeys(@Value("\${foundry.push.vapid.public-key}") publicKey: String): PushKeys = VapidPublicKey(publicKey)
+    fun pushKeys(@Value("\${$PUBLIC_KEY}") publicKey: String): PushKeys = VapidPublicKey(publicKey)
 }
 
 /** 일부만 적었거나 틀린 키면 DB 에 연결하기 전에 기동을 멈춘다. 메시지에 값을 적지 않는다. 푸시를 다루지 않는 worker 는 보지 않는다. */
@@ -83,14 +81,14 @@ class PushSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
     }
 
     override fun postProcessBeanFactory(beanFactory: ConfigurableListableBeanFactory) {
-        val vapid = Binder.get(environment).bind("foundry.push.vapid", VapidProperties::class.java).get()
         try {
             if (environment.acceptsProfiles(Profiles.of("orchestrator"))) {
+                val vapid = Binder.get(environment).bind("foundry.push.vapid", VapidProperties::class.java).get()
                 val missing = vapid.missing
                 check(missing.size in setOf(0, 3)) { "PUSH_VAPID_* 세 개는 모두 적거나 모두 비웁니다. 빠진 이름: $missing" }
                 if (vapid.enabled) VapidSigner(vapid.publicKey, vapid.privateKey, vapid.subject)
             } else {
-                VapidPublicKey(vapid.publicKey)
+                VapidPublicKey(environment.getRequiredProperty(PUBLIC_KEY))
             }
         } catch (invalid: IllegalArgumentException) {
             throw IllegalStateException(invalid.message)

@@ -18,6 +18,7 @@ import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
 import foundry.application.notification.NotificationRequests
+import foundry.application.notification.PushKeys
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.TestTokenDir
@@ -26,6 +27,7 @@ import foundry.support.offCurve
 import foundry.support.randomMfaKey
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -284,11 +286,19 @@ class RoleStartupTest {
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "claim-ttl" in it.message.orEmpty() }, "$failure")
     }
 
-    @Test
-    fun `api and worker do not read the private key`() {
-        start("api", "--spring.flyway.enabled=false", "--PUSH_VAPID_PRIVATE_KEY=broken").use {
+    /** 자기를 가리키는 값은 읽기만 해도 실패한다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["broken", "\${PUSH_VAPID_PRIVATE_KEY}"])
+    fun `api does not read the private key`(privateKey: String) {
+        val vapid = listOf("--PUSH_VAPID_PUBLIC_KEY=${TestVapid().publicKey}", "--PUSH_VAPID_PRIVATE_KEY=$privateKey")
+        start("api", "--spring.flyway.enabled=false", *vapid.toTypedArray()).use {
             assertEquals(0, it.count<PushLoop>())
+            assertNotNull(it.getBean(PushKeys::class.java).serverKey)
         }
+    }
+
+    @Test
+    fun `worker does not read push keys`() {
         val broken = listOf("--PUSH_VAPID_PUBLIC_KEY=broken", "--PUSH_VAPID_PRIVATE_KEY=broken")
         start("worker", "--PROVIDER_MODE=fake", *broken.toTypedArray()).use { assertEquals(0, it.count<PushLoop>()) }
     }

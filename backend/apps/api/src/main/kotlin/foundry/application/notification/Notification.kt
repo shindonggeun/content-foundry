@@ -11,7 +11,7 @@ const val NOTIFICATION_TOPIC = "workflow.notifications.v1"
 const val NOTIFICATION_ROLE = "notification-v1"
 const val NOTIFICATION_EVENT = "NOTIFICATION_REQUESTED"
 
-/** 이 시간이 지나면 푸시로 보내지 않는다. 알림함에는 남는다. */
+/** 일이 생긴 지 이 시간이 지나면 푸시로 보내지 않는다. 알림함에는 남는다. */
 val PUSH_TTL: Duration = Duration.ofHours(24)
 
 /** 눌렀을 때 열 대상의 종류. */

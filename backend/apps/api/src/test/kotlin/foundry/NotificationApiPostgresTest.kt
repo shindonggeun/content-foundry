@@ -17,6 +17,7 @@ import foundry.support.TestVapid
 import foundry.support.addChannel
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.allowingFutureKind
 import foundry.support.assertError
 import foundry.support.clearNotifications
 import foundry.support.concurrently
@@ -27,6 +28,7 @@ import foundry.support.notificationId
 import foundry.support.reloginRequired
 import foundry.support.request
 import foundry.support.startApi
+import foundry.support.whileDeleting
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -101,6 +103,24 @@ class NotificationApiPostgresTest @Autowired constructor(
         assertEquals(1, jdbc.count("notification_reads WHERE notification_id = ?", id))
     }
 
+    @Test
+    fun `reading a notification that is being cleaned up finds nothing`() {
+        val id = notify(contentReady(channel))
+        val response = whileDeleting("notifications", id) { markRead(session, id) }
+        assertError(404, "RESOURCE_NOT_FOUND", response)
+    }
+
+    /** 종류를 더한 버전에서 되돌렸다. 쪽을 나눈 목록도 끊기지 않는다. */
+    @Test
+    fun `kinds this version does not know are left out`() = jdbc.allowingFutureKind("notifications") {
+        val ids = List(4) { notify(contentReady(channel)) }
+        jdbc.sql("UPDATE notifications SET kind = 'FUTURE_KIND' WHERE id IN (?, ?)").params(ids[1], ids[2]).update()
+        assertEquals(listOf(ids[3], ids[0]).map { "$it" }, inbox(session).map { it["notificationId"].asString() })
+        assertTrue(page(session, "limit=2")["nextCursor"].isNull)
+        assertHidden(session, ids[1])
+        assertEquals(0, jdbc.count("notification_reads"))
+    }
+
     /** 볼 수 없는 알림과 없는 알림의 응답은 같다. */
     @Test
     fun `losing the channel hides its notifications at once`() {
@@ -172,6 +192,10 @@ class NotificationApiPostgresTest @Autowired constructor(
         assertEquals(listOf("FIRST_REVIEW_READY"), mutedKinds())
         assertError(400, "VALIDATION_FAILED", put(session, "$SETTINGS/muted-kinds/NEWS"), "kind")
         assertError(400, "VALIDATION_FAILED", delete(session, "$SETTINGS/muted-kinds/published"), "kind")
+        jdbc.allowingFutureKind("notification_mutes") {
+            jdbc.sql("INSERT INTO notification_mutes (user_id, kind) VALUES (?, 'FUTURE_KIND')").param(member.id).update()
+            assertEquals(listOf("FIRST_REVIEW_READY"), mutedKinds())
+        }
     }
 
     /** P3-12 */
@@ -240,6 +264,9 @@ class NotificationApiPostgresTest @Autowired constructor(
         assertEquals(0, jdbc.count("push_deliveries"), "앞 사용자에게 갈 푸시가 이 기기로 나가지 않는다")
         assertEquals(0, get(session, DEVICES).ok("PushSubscriptionList")["items"].size())
         assertAudited(after, next, "PUSH_SUBSCRIPTION_REGISTERED")
+        // 앞 사용자는 같은 구독 ID 의 등록 기록으로 찾는다
+        assertAudited(before, member, "PUSH_SUBSCRIPTION_REGISTERED")
+        assertAudited(before, next, "PUSH_SUBSCRIPTION_REMOVED")
         assertError(404, "RESOURCE_NOT_FOUND", delete(session, "$DEVICES/$after"))
     }
 
@@ -249,6 +276,14 @@ class NotificationApiPostgresTest @Autowired constructor(
         endpoints.forEach { register(session, it).ok("PushSubscription") }
         assertError(422, "UNPROCESSABLE_REQUEST", register(session, endpoint()), "/endpoint")
         register(session, endpoints.first()).ok("PushSubscription")
+        assertEquals(10, jdbc.count("push_subscriptions WHERE user_id = ?", member.id))
+    }
+
+    @Test
+    fun `simultaneous registrations stop at ten devices`() {
+        repeat(8) { register(session, endpoint()).ok("PushSubscription") }
+        val responses = concurrently(6) { register(session, endpoint()) }
+        assertEquals(mapOf(200 to 2, 422 to 4), responses.groupingBy { it.statusCode() }.eachCount())
         assertEquals(10, jdbc.count("push_subscriptions WHERE user_id = ?", member.id))
     }
 

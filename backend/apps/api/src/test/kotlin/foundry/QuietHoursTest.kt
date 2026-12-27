@@ -38,13 +38,15 @@ class QuietHoursTest {
         // 22:00 ~ 07:00. 밤이 한 시간 짧거나 길다
         "1320, 420, 2026-03-08T03:00:00Z, 2026-03-08T11:00:00Z",
         "1320, 420, 2026-11-01T02:00:00Z, 2026-11-01T12:00:00Z",
-        // 끝나는 02:30 이 없는 날은 03:30 에 끝난다
-        "60, 150, 2026-03-08T06:10:00Z, 2026-03-08T07:30:00Z",
+        // 끝나는 02:30 이 없는 날은 02:00 이 03:00 으로 바뀌는 순간 끝난다
+        "60, 150, 2026-03-08T06:10:00Z, 2026-03-08T07:00:00Z",
+        "60, 150, 2026-03-08T06:59:59Z, 2026-03-08T07:00:00Z",
+        "60, 150, 2026-03-08T07:00:00Z,",
         // 01:30 이 두 번 온다. 두 번째 01:10 에는 첫 01:30 이 이미 지났으므로 1분 뒤에 다시 본다
         "1380, 90, 2026-11-01T05:10:00Z, 2026-11-01T05:30:00Z",
         "1380, 90, 2026-11-01T06:10:00Z, 2026-11-01T06:11:00Z",
     )
-    fun `daylight saving changes keep the wall clock`(start: Int, end: Int, now: Instant, expected: Instant) =
+    fun `daylight saving changes keep the wall clock`(start: Int, end: Int, now: Instant, expected: Instant?) =
         assertEquals(expected, QuietHours(start, end, "America/New_York").endOfQuiet(now))
 
     @Test

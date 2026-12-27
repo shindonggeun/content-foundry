@@ -8,12 +8,10 @@ import org.springframework.transaction.annotation.Transactional
 import java.time.Instant
 import java.util.UUID
 
-/**
- * 채널의 알림을 요청한다. 계정 단위 알림은 봉투에 채널이 없어 [NotificationIntake.accept] 를 직접 부른다.
- */
+/** 다른 기능이 알림을 요청하는 입구. 알릴 일을 만든 변경과 같은 트랜잭션에서 부른다. */
 @Service
-class NotificationRequests(private val outbox: OutboxStore) {
-    /** 알릴 일을 만든 변경과 같은 트랜잭션에서 부른다. 돌려준 eventId 가 알림의 중복 키다. */
+class NotificationRequests(private val outbox: OutboxStore, private val intake: NotificationIntake) {
+    /** 채널의 멤버에게 알린다. 돌려준 eventId 가 알림의 중복 키다. */
     @Transactional(propagation = Propagation.MANDATORY)
     fun request(
         channelId: UUID,
@@ -26,6 +24,17 @@ class NotificationRequests(private val outbox: OutboxStore) {
         outbox.append(NOTIFICATION_TOPIC, channelId.toString(), notificationEnvelope(channelId, request, traceId))
         return request.eventId
     }
+
+    /**
+     * 채널에 속하지 않는 일을 관리자에게 알린다. 봉투에는 채널이 있어야 하므로 Kafka 를 거치지 않는다.
+     *
+     * 같은 일이면 같은 [eventId] 를 넘긴다. 다시 부를 때마다 새로 만들면 알림도 그만큼 생긴다.
+     * 이미 알린 일이면 false.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun requestAccountWide(eventId: UUID, kind: NotificationKind): Boolean = intake.accept(
+        NotificationRequest(eventId, channelId = null, kind, SubjectType.NONE, subjectId = null, Instant.now()),
+    )
 }
 
 /** 작업 ID 는 봉투가 아니라 payload 에만 적는다. 봉투에 적으면 outbox 가 작업의 실행 이벤트로 보고 세대와 유일성을 검사한다. */

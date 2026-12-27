@@ -3,7 +3,6 @@ package foundry.adapter.persistence
 import foundry.application.notification.ClaimedDelivery
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NewSubscription
-import foundry.application.notification.NotificationKind
 import foundry.application.notification.PushStore
 import foundry.application.notification.PushTarget
 import foundry.application.notification.SubscriptionOwner
@@ -42,6 +41,11 @@ internal const val CLAIM_DELIVERY_SQL = """
 /** `push_subscriptions`, `push_deliveries` */
 @Repository
 class JdbcPushStore(private val jdbc: JdbcClient) : PushStore {
+    override fun lockUser(userId: UUID) {
+        jdbc.sql("SELECT id FROM users WHERE id = :userId FOR NO KEY UPDATE").param("userId", userId)
+            .query { rs, _ -> rs.uuid("id") }.single()
+    }
+
     override fun findByEndpointForUpdate(endpointHash: String): SubscriptionOwner? = jdbc
         .sql("SELECT id, user_id FROM push_subscriptions WHERE endpoint_hash = :hash FOR UPDATE")
         .param("hash", endpointHash)
@@ -112,19 +116,22 @@ class JdbcPushStore(private val jdbc: JdbcClient) : PushStore {
         }
         .list()
 
-    override fun fanOut(notificationId: UUID, ttl: Duration): Int = jdbc
-        .sql(
+    /** 잠그지 않으면 그 사이 지워진 구독 하나가 FK 에 걸려 알림까지 되돌린다. */
+    override fun fanOut(notificationId: UUID, ttl: Duration) {
+        jdbc.sql(
             """
             INSERT INTO push_deliveries (notification_id, subscription_id, expires_at)
-            SELECT n.id, s.id, CURRENT_TIMESTAMP + :ttlSeconds * INTERVAL '1 second'
+            SELECT n.id, s.id, LEAST(n.occurred_at, CURRENT_TIMESTAMP) + :ttlSeconds * INTERVAL '1 second'
             FROM notifications n CROSS JOIN users u JOIN push_subscriptions s ON s.user_id = u.id
             WHERE n.id = :id AND u.enabled AND $NOTIFICATION_PERMITTED
+            FOR KEY SHARE OF s
             ON CONFLICT (notification_id, subscription_id) DO NOTHING
             """,
         )
-        .param("id", notificationId)
-        .param("ttlSeconds", ttl.toSeconds())
-        .update()
+            .param("id", notificationId)
+            .param("ttlSeconds", ttl.toSeconds())
+            .update()
+    }
 
     override fun claimNext(token: UUID, ttl: Duration): ClaimedDelivery? = jdbc
         .sql(CLAIM_DELIVERY_SQL)
@@ -138,7 +145,7 @@ class JdbcPushStore(private val jdbc: JdbcClient) : PushStore {
                 attempt = rs.getInt("attempt"),
                 now = rs.instant("now"),
                 expiresAt = rs.instant("expires_at"),
-                kind = NotificationKind.valueOf(rs.getString("kind")),
+                kind = kindOrNull(rs.getString("kind")),
                 target = PushTarget(rs.getString("endpoint"), rs.getString("p256dh"), rs.getString("auth")),
                 vapidKeyId = rs.getString("vapid_key_id"),
                 userEnabled = rs.getBoolean("user_enabled"),

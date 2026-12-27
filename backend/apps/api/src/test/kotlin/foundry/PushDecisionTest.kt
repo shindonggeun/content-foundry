@@ -5,9 +5,9 @@ import foundry.application.notification.DeliveryStatus.EXPIRED
 import foundry.application.notification.DeliveryStatus.FAILED
 import foundry.application.notification.DeliveryStatus.SKIPPED
 import foundry.application.notification.NotificationKind
-import foundry.application.notification.PushDecision
 import foundry.application.notification.PushDecision.Defer
 import foundry.application.notification.PushDecision.Finish
+import foundry.application.notification.PushDecision.Send
 import foundry.application.notification.PushTarget
 import foundry.application.notification.decide
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,9 +23,10 @@ class PushDecisionTest {
 
     @Test
     fun `push is sent when nothing stands in the way`() {
-        assertEquals(PushDecision.Send, decide(claim(), KEY, null))
-        assertEquals(PushDecision.Send, decide(claim(attempt = 4), KEY, null), "네 번째까지 보낸다")
-        assertEquals(PushDecision.Send, decide(claim(now = expiresAt.minusMillis(1)), KEY, null))
+        val send = Send(NotificationKind.PUBLISHED)
+        assertEquals(send, decide(claim(), KEY, null))
+        assertEquals(send, decide(claim(attempt = 4), KEY, null), "네 번째까지 보낸다")
+        assertEquals(send, decide(claim(now = expiresAt.minusMillis(1)), KEY, null))
     }
 
     @Test
@@ -47,11 +48,13 @@ class PushDecisionTest {
             muted: Boolean = false,
             key: String = KEY,
             attempt: Int = 1,
-        ) = decide(claim(now, enabled, permitted, muted, key, attempt), KEY, quietUntil)
+            kind: NotificationKind? = NotificationKind.PUBLISHED,
+        ) = decide(claim(now, enabled, permitted, muted, key, attempt, kind), KEY, quietUntil)
 
-        assertEquals(Finish(EXPIRED, "TTL_PASSED"), decided(expiresAt, false, false, true, OLD_KEY, 5))
-        assertEquals(Finish(SKIPPED, "USER_DISABLED"), decided(now, false, false, true, OLD_KEY, 5))
-        assertEquals(Finish(SKIPPED, "NOT_PERMITTED"), decided(now, true, false, true, OLD_KEY, 5))
+        assertEquals(Finish(EXPIRED, "TTL_PASSED"), decided(expiresAt, false, false, true, OLD_KEY, 5, null))
+        assertEquals(Finish(SKIPPED, "USER_DISABLED"), decided(now, false, false, true, OLD_KEY, 5, null))
+        assertEquals(Finish(SKIPPED, "NOT_PERMITTED"), decided(now, true, false, true, OLD_KEY, 5, null))
+        assertEquals(Finish(SKIPPED, "UNKNOWN_KIND"), decided(now, true, true, true, OLD_KEY, 5, null))
         assertEquals(Finish(SKIPPED, "KIND_MUTED"), decided(now, true, true, true, OLD_KEY, 5))
         assertEquals(Finish(SKIPPED, "VAPID_KEY_MISMATCH"), decided(now, true, true, false, OLD_KEY, 5))
         assertEquals(Finish(FAILED, "ATTEMPTS_EXHAUSTED"), decided(now, true, true, false, KEY, 5))
@@ -65,8 +68,9 @@ class PushDecisionTest {
         muted: Boolean = false,
         key: String = KEY,
         attempt: Int = 1,
+        kind: NotificationKind? = NotificationKind.PUBLISHED,
     ) = ClaimedDelivery(
-        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), attempt, now, expiresAt, NotificationKind.PUBLISHED,
+        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), attempt, now, expiresAt, kind,
         PushTarget("https://push.example.invalid/a", "", ""), key, enabled, permitted, muted, quietHours = null,
     )
 
