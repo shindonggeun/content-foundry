@@ -48,7 +48,8 @@ class JobSaturationKafkaTest @Autowired constructor(
 ) {
     private val env = KafkaEnv(TOPIC)
     private val runner = JobRunner(
-        completion::heartbeat, completion::succeed, Duration.ofSeconds(15), Duration.ofSeconds(10), heartbeatThreads = 2,
+        completion::heartbeat, completion::succeed, leaseTtl = Duration.ofSeconds(60), heartbeatInterval = Duration.ofSeconds(15),
+        shutdownGrace = Duration.ofSeconds(10), heartbeatThreads = 2,
     )
     private lateinit var consumer: TestConsumer
 
@@ -74,10 +75,13 @@ class JobSaturationKafkaTest @Autowired constructor(
             finish.getValue(job.id).await()
             running.decrementAndGet()
         }
-        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(2), acceptance::accept) { job, slot ->
-            runner.start(job, handler, slot)
+        fun consumer(): TestConsumer {
+            val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(2), acceptance::accept) { job, slot ->
+                runner.start(job, handler, slot)
+            }
+            return TestConsumer(jobCommandContainer(env.settings, listener))
         }
-        consumer = TestConsumer(jobCommandContainer(env.settings, listener))
+        consumer = consumer()
         env.send(TOPIC, 0, listOf(a, b).map(workflow::envelope))
         consumer.container.start()
         eventually { running.get() == 2 && consumer.container.isContainerPaused }
@@ -97,7 +101,12 @@ class JobSaturationKafkaTest @Autowired constructor(
 
         finish.values.forEach { it.countDown() }
         eventually { jobs.all { workflow.status(it) == "SUCCEEDED" } }
-        assertEquals(listOf(4L, 1L), env.committed(ROLE))
+        assertFalse("다시 시도합니다" in output.all)
+        // 재개가 다음 확정을 삼킬 수 있다. 건너뛴 것이 아니므로 다시 받으면 실행 없이 끝까지 확정된다
+        consumer.container.stop()
+        assertCommittedAreRecorded(env, TOPIC, ROLE, workflow)
+        consumer = consumer().also { it.container.start() }
+        eventually { env.committed(ROLE) == listOf(4L, 1L) }
         assertEquals(jobs.associate { workflow.eventId(it) to "ACCEPTED" }, workflow.inbox())
         assertEquals(List(5) { 1 }, jobs.map(workflow::attempts))
         assertEquals(2, most.get())
@@ -107,7 +116,6 @@ class JobSaturationKafkaTest @Autowired constructor(
         // 자리가 비기 전에는 아무것도 수락하지 않았다
         val freed = minOf(ended(a), ended(b))
         listOf(c, d, e).forEach { assertTrue(started(it) > freed, "$it") }
-        assertFalse("다시 시도합니다" in output.all)
     }
 
     private fun started(job: Job): Instant = time(job, "started_at")

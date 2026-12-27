@@ -31,7 +31,7 @@ import kotlin.concurrent.thread
 private const val COMMANDS = "job.discovery.v1"
 private const val EVENTS = "workflow.events.v1"
 
-/** 앱이 만드는 구독, 실행기, relay, 결합을 여러 프로세스로 띄워 잇는다. P1-01 */
+/** 앱이 만드는 구독, 실행기, relay, 결합을 한 JVM 의 여러 앱 컨텍스트로 띄워 잇는다. P1-01 */
 @WorkflowTest
 class ParallelJobsKafkaTest @Autowired constructor(private val workflow: Workflow) {
     private val env = KafkaEnv(COMMANDS, EVENTS)

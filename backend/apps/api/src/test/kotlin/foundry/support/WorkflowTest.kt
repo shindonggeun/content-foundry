@@ -97,11 +97,16 @@ class Workflow(
         return accepted
     }
 
-    /** 형제 [a], [b] 와, 둘이 모두 끝나야 열리는 [next]. */
-    class Dag(val a: Job, val b: Job, val next: Job)
+    /** 형제 [a], [b] 와, 둘이 모두 끝나야 열리는 [waiting]. */
+    class Dag(val a: Job, val b: Job, val waiting: List<Job>) {
+        val next get() = waiting.first()
+    }
 
-    /** 운영의 fan-out 이 생기기 전(P2)이라 테스트가 만든다. [Dag.a] 의 명령은 파티션 0, [Dag.b] 는 1 로 간다. */
-    fun startDag(): Dag = checkNotNull(
+    /**
+     * 운영의 fan-out 이 생기기 전(P2)이라 테스트가 만든다. [Dag.a] 의 명령은 파티션 0, [Dag.b] 는 1 로 간다.
+     * [Dag.waiting] 은 id 가 큰 것부터 넣는다. PostgreSQL 이 찾는 순서가 id 순서와 달라진다.
+     */
+    fun startDag(waiting: Int = 1): Dag = checkNotNull(
         transactions.execute {
             val siblings = List(2) { partition ->
                 val id = generateSequence(UUID::randomUUID).first { partitionOf(it) == partition }
@@ -109,11 +114,12 @@ class Workflow(
                     outbox.append(it.type.topicSuffix, it.id.toString(), EventEnvelope.requested(it, it.createdAt))
                 }
             }
-            val next = insertReady(UUID.randomUUID())
-            jdbc.sql("UPDATE jobs SET status = 'WAITING_DEPENDENCY' WHERE id = ?").param(next.id).update()
-            siblings.forEach {
+            // UUID.compareTo 는 부호를 따져 PostgreSQL 의 순서와 다르다
+            val next = List(waiting) { UUID.randomUUID() }.sortedByDescending { "$it" }.map(::insertReady)
+            next.forEach { jdbc.sql("UPDATE jobs SET status = 'WAITING_DEPENDENCY' WHERE id = ?").param(it.id).update() }
+            siblings.flatMap { sibling -> next.map { it to sibling } }.forEach { (job, dependency) ->
                 jdbc.sql("INSERT INTO job_dependencies (channel_id, job_id, depends_on_job_id) VALUES (?, ?, ?)")
-                    .params(channel, next.id, it.id).update()
+                    .params(channel, job.id, dependency.id).update()
             }
             Dag(siblings[0], siblings[1], next)
         },
@@ -150,22 +156,24 @@ class Workflow(
         return next
     }
 
-    /** [job] 의 행을 잠그고 [block] 을 부른 뒤 커밋한다. 앱의 연결 풀은 기다리는 쪽이 다 쓸 수 있어 따로 연결한다. */
-    fun <T> whileLocked(job: UUID, block: (Connection) -> T): T {
+    /** [job] 의 행을 [strength] 로 잠그고 [block] 을 부른 뒤 커밋한다. 앱의 연결 풀은 기다리는 쪽이 다 쓸 수 있어 따로 연결한다. */
+    fun <T> whileLocked(job: UUID, strength: String = "UPDATE", block: (Connection) -> T): T {
         val (url, user, password) = WorkflowSettings.database.map { it.substringAfter('=') }
         return DriverManager.getConnection(url, user, password).use { connection ->
             connection.autoCommit = false
-            connection.createStatement().use { it.executeQuery("SELECT 1 FROM jobs WHERE id = '$job' FOR UPDATE") }
+            connection.createStatement().use { it.executeQuery("SELECT 1 FROM jobs WHERE id = '$job' FOR $strength") }
             block(connection).also { connection.commit() }
         }
     }
 
-    /** 잠금을 기다리는 트랜잭션이 [count] 개가 될 때까지 [holder] 로 확인한다. */
+    /**
+     * 잠금을 기다리는 연결이 [count] 개가 될 때까지 [holder] 로 확인한다.
+     * pg_stat_activity 는 트랜잭션 안에서 처음 읽은 값이 유지돼 쓰지 않는다.
+     */
     fun awaitBlocked(holder: Connection, count: Int) = holder.createStatement().use { statement ->
         eventually {
-            statement.executeQuery(
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-            ).use { it.next() && it.getInt(1) == count }
+            statement.executeQuery("SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted")
+                .use { it.next() && it.getInt(1) == count }
         }
     }
 

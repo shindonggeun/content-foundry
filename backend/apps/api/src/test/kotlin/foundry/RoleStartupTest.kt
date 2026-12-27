@@ -1,5 +1,6 @@
 package foundry
 
+import com.zaxxer.hikari.HikariDataSource
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.kafka.JobCommandContainers
@@ -100,6 +101,17 @@ class RoleStartupTest {
             context.getBeansOfType(ProviderPort::class.java).values.map { it::class },
         )
     }
+
+    /** 같은 연결로 Flyway 를 돌리는 api 에는 소켓 제한을 두지 않는다. */
+    @ParameterizedTest
+    @CsvSource("orchestrator, 15", "worker, 15", "api,", "'api,orchestrator',")
+    fun `only roles without a migration limit how long a connection waits`(profiles: String, seconds: String?) =
+        start(profiles, "--PROVIDER_MODE=fake", "--spring.flyway.enabled=false").use { context ->
+            val database = context.getBean(HikariDataSource::class.java)
+            assertEquals(seconds, database.dataSourceProperties["socketTimeout"]?.toString())
+            assertEquals(seconds?.let { "true" }, database.dataSourceProperties["tcpKeepAlive"]?.toString())
+            database.connection.close()
+        }
 
     @Test
     fun `cli starts without http, migration, a provider or a token folder`(@TempDir home: Path) {

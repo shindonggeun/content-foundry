@@ -26,6 +26,7 @@ import java.time.OffsetDateTime
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.sql.DataSource
 
 /** lease 를 가진 실행만 heartbeat 와 완료를 쓴다. P1-08 */
 @WorkflowTest
@@ -33,6 +34,7 @@ class JobCompletionPostgresTest @Autowired constructor(
     private val workflow: Workflow,
     private val acceptance: JobAcceptance,
     private val completion: JobCompletion,
+    private val dataSource: DataSource,
 ) {
     @BeforeEach
     fun reset() = workflow.reset()
@@ -82,6 +84,19 @@ class JobCompletionPostgresTest @Autowired constructor(
         val rest = "jobs WHERE id = ? AND lease_until - clock_timestamp() BETWEEN INTERVAL '30 seconds' AND INTERVAL '60 seconds'"
         assertEquals(1, workflow.jdbc.count(rest, job.id))
     }
+
+    /** 산출물처럼 작업을 참조하는 행을 넣는 트랜잭션은 외래 키 검사로 이 잠금을 잡는다. */
+    @Test
+    fun `heartbeat does not wait for a transaction that only refers to the job`() {
+        val job = workflow.startRun()
+        val running = accept(job)
+        assertTrue(workflow.whileLocked(job.id, "KEY SHARE") { completion.heartbeat(running) })
+    }
+
+    /** 서버가 응답 없이 멈추면 쿼리 제한은 듣지 않고 소켓 제한만 남는다. */
+    @Test
+    fun `connections do not wait forever for a silent database`() =
+        assertEquals(15_000, dataSource.connection.use { it.networkTimeout })
 
     /** P1-08 */
     @Test

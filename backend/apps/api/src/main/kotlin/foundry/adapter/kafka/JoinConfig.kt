@@ -4,6 +4,7 @@ import foundry.application.job.InboxStore
 import foundry.application.job.JobJoin
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
@@ -12,6 +13,7 @@ import tools.jackson.databind.json.JsonMapper
 /** 결과 이벤트 구독. 시작과 정지는 Spring 이 맡는다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("orchestrator")
+@EnableConfigurationProperties(KafkaSettings::class)
 class JoinConfig {
     @Bean
     fun jobJoin(jobs: JobStore, inbox: InboxStore, outbox: OutboxStore) = JobJoin(jobs, inbox, outbox)

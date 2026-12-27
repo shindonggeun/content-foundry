@@ -55,7 +55,11 @@ class WorkerConfig {
     /** Spring 은 구독을 멈춘 뒤에 이 빈을 닫는다. */
     @Bean
     fun jobRunner(completion: JobCompletion, settings: WorkerSettings, handlers: ObjectProvider<JobHandler>) = JobRunner(
-        completion::heartbeat, completion::succeed, settings.heartbeatInterval, settings.shutdownGrace,
+        heartbeat = completion::heartbeat,
+        succeed = completion::succeed,
+        leaseTtl = settings.leaseTtl,
+        heartbeatInterval = settings.heartbeatInterval,
+        shutdownGrace = settings.shutdownGrace,
         heartbeatThreads = settings.slots * handlers.count(),
     )
 
