@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createServer, request, type IncomingMessage, type RequestListener, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from 'node:net';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { unstable_doesMiddlewareMatch as matches } from 'next/experimental/testing/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,14 +8,14 @@ import { config } from '@/proxy';
 
 const ID = '7d3c1a52-9b1e-4c6a-8f10-2b3c4d5e6f70';
 const CONTENT = `/api/v1/assets/${ID}/content`;
-const servers: Server[] = [];
+const servers: (Server | TcpServer)[] = [];
 
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
   for (const server of servers.splice(0)) {
     server.close();
-    server.closeAllConnections();
+    if ('closeAllConnections' in server) server.closeAllConnections();
   }
 });
 
@@ -28,7 +28,10 @@ async function listen(listener: RequestListener) {
 
 /** 받은 요청을 [api] 로 넘기는 화면 서버. Next 가 붙여 주는 query 와 status 만 흉내 낸다. */
 async function web(api: RequestListener) {
-  const { port } = await listen(api);
+  return webFor((await listen(api)).port);
+}
+
+async function webFor(port: number) {
   vi.stubEnv('API_ORIGIN', `http://127.0.0.1:${port}`);
   const { relay } = await import('@/server/relay');
   const front = await listen((req, res) => {
@@ -45,10 +48,10 @@ const text = async (message: IncomingMessage) => {
   return all;
 };
 
-function send(port: number, headers: Record<string, string | number>, body = '', path = CONTENT) {
-  const sent = request({ host: '127.0.0.1', port, method: 'PUT', path, headers: { host: 'localhost:3000', ...headers } });
+function send(port: number, headers: Record<string, string | number>, body = '', path = CONTENT, method = 'PUT') {
+  const sent = request({ host: '127.0.0.1', port, method, path, headers: { host: 'localhost:3000', ...headers } });
   const response = new Promise<IncomingMessage>((resolve, reject) => sent.on('response', resolve).on('error', reject));
-  sent.write(body);
+  if (body) sent.write(body);
   return { sent, response };
 }
 
@@ -82,6 +85,37 @@ describe('relay', () => {
     sent.end();
     expect((await response).statusCode).toBe(400);
     expect(api).not.toHaveBeenCalled();
+  });
+
+  it('계약에 없는 메서드는 API 에 보내지 않고 405 다', async () => {
+    const api = vi.fn<RequestListener>((_, res) => void res.end());
+    const { port } = await web(api);
+    const { sent, response } = send(port, {}, '', CONTENT, 'DELETE');
+    sent.end();
+    const answer = await response;
+    expect([answer.statusCode, answer.headers.allow]).toEqual([405, 'GET, HEAD, PUT']);
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it('GET 에 붙은 본문도 길이를 알 수 있게 넘겨 다음 요청으로 읽히지 않는다', async () => {
+    let raw = '';
+    const api = createTcpServer((socket) =>
+      socket.on('error', () => {}).on('data', (data) => {
+        raw += data;
+        if (raw.endsWith('0\r\n\r\n') || raw.endsWith('x: y\r\n\r\n')) {
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        }
+      }),
+    );
+    servers.push(api);
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
+    const { port } = await webFor((api.address() as AddressInfo).port);
+    const inner = 'GET /actuator HTTP/1.1\r\nx: y\r\n\r\n';
+    const { sent, response } = send(port, { 'transfer-encoding': 'chunked' }, inner, CONTENT, 'GET');
+    sent.end();
+    expect((await response).statusCode).toBe(200);
+    expect(raw.toLowerCase()).toContain('transfer-encoding: chunked');
+    expect(raw).toContain(`\r\n\r\n${inner.length.toString(16)}\r\n${inner}`);
   });
 
   it('본문과 헤더를 그대로 넘기고 Host 와 연결용 헤더만 바꾼다', async () => {

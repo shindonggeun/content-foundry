@@ -128,7 +128,11 @@ export function ImportForm() {
               <p className="break-all">
                 {file.name} <span className="text-sm text-muted">{fileSize(file.size)}</span>
               </p>
-              {rejection && <p className="text-sm text-danger">가져오지 않습니다. {rejection}</p>}
+              {rejection && (
+                <p role="alert" className="text-sm text-danger">
+                  가져오지 않습니다. {rejection}
+                </p>
+              )}
               {durationMs === null && (
                 <TextField
                   label={`${file.name} 길이(초)`}

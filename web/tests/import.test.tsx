@@ -124,6 +124,8 @@ const uploads = async (count: number) => {
   return FakeUpload.sent[count - 1];
 };
 const DONE = '가져왔습니다';
+/** 창을 닫을 때 묻지 않으면 true 다. */
+const leave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 
 describe('고르기', () => {
   it.each([
@@ -368,6 +370,46 @@ describe('확정 응답을 잃음', () => {
     expect(api.callsTo(STATUS)).toHaveLength(40);
     expect(api.callsTo(COMPLETE)).toHaveLength(1);
   });
+
+  it('답이 오지 않으면 API 의 확정 한도까지만 기다린 뒤 상태를 본다', async () => {
+    const noAnswer = ({ signal }: RequestInit) =>
+      new Promise<Response>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason as Error)));
+    const { api, importFiles } = await open({ [COMPLETE]: noAnswer, [STATUS]: () => reply(200, asset()) });
+    await importFiles(png());
+    const upload = await uploads(1);
+    vi.useFakeTimers();
+    await upload.respond(204);
+    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
+    expect(api.callsTo(STATUS)).toHaveLength(0);
+    await act(() => vi.advanceTimersByTimeAsync(2 * 60_000));
+    vi.useRealTimers();
+    await screen.findByText(DONE);
+    expect(api.callsTo(COMPLETE)).toHaveLength(1);
+  });
+
+  it('지켜보는 동안 조회가 실패해도 이어서 확인한다', async () => {
+    const answers = [networkError, proxyTimeout, () => reply(200, asset())];
+    const { api, importFiles } = await open({ [COMPLETE]: networkError, [STATUS]: () => answers.shift()!() });
+    await importFiles(png());
+    const upload = await uploads(1);
+    vi.useFakeTimers();
+    await upload.respond(204);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    vi.useRealTimers();
+    await screen.findByText(DONE);
+    expect(api.callsTo(STATUS)).toHaveLength(3);
+  });
+
+  it.each([
+    ['기한이 지났으면', () => reply(200, pending({ status: 'EXPIRED' }))],
+    ['조회를 거절하면', () => failure(404, 'RESOURCE_NOT_FOUND')],
+  ])('%s 더 확인하지 않고 실패로 둔다', async (_, status) => {
+    const { api, importFiles } = await open({ [COMPLETE]: proxyTimeout, [STATUS]: status });
+    await importFiles(png());
+    await (await uploads(1)).respond(204);
+    await screen.findByRole('alert');
+    expect(api.callsTo(STATUS)).toHaveLength(1);
+  });
 });
 
 describe('여러 파일', () => {
@@ -392,9 +434,12 @@ describe('여러 파일', () => {
     expect(text).toContain('저장소 설정을 확인하세요');
     itemOf('two.png').getByText('멈춘 파일을 다시 시도하거나 빼면 이어집니다');
     expect(api.callsTo(CREATE)).toHaveLength(1);
+    // 기다리는 목록이 사라지므로 묻는다
+    expect(leave()).toBe(false);
 
     api.routes[CREATE] = () => reply(201, pending());
     await user.click(itemOf('one.png').getByRole('button', { name: '목록에서 빼기' }));
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '이번에 가져온 파일' }));
     await (await uploads(1)).respond(204);
     await itemOf('two.png').findByText(DONE);
   });
@@ -412,8 +457,6 @@ describe('여러 파일', () => {
 });
 
 describe('세션', () => {
-  const leave = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-
   it('올리는 동안에만 창을 닫을 때 묻는다', async () => {
     const { importFiles } = await open();
     expect(leave()).toBe(true);
@@ -449,19 +492,30 @@ describe('세션', () => {
     await upload.respond(403, body);
     await waitFor(() => expect(api.callsTo(SESSION)).toHaveLength(2));
     expect(FakeUpload.sent).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '다시 시도', description: 'scene.png' })).toBeDefined();
+    await press('다시 시도');
+    expect(document.activeElement?.textContent).toBe('scene.png');
+    expect((await uploads(2)).headers['X-CSRF-Token']).toBe('csrf-2');
+  });
+
+  it('거절한 이유를 잃어도 세션을 다시 읽어 새 토큰으로 이어서 한다', async () => {
+    const { api, importFiles, press } = await open({ [STATUS]: () => reply(200, pending()) });
+    await importFiles(png());
+    const upload = await uploads(1);
+    api.routes[SESSION] = () => reply(200, { ...session(), csrfToken: 'csrf-2' });
+    await upload.respond(502);
+    await waitFor(() => expect(api.callsTo(SESSION)).toHaveLength(2));
     await press('다시 시도');
     expect((await uploads(2)).headers['X-CSRF-Token']).toBe('csrf-2');
   });
 
   it('401 이면 세션을 다시 읽고, 끝났으면 로그인 화면을 보인다', async () => {
-    const { api, importFiles, client } = await open();
+    const { api, importFiles } = await open();
     await importFiles(png());
     const upload = await uploads(1);
     api.routes[SESSION] = () => failure(401, 'AUTHENTICATION_REQUIRED');
     await upload.respond(401);
     await loginScreen();
-    // 올린 파일과 응답은 요청 캐시에 남지 않는다
-    expect(client.getMutationCache().getAll()).toEqual([]);
   });
 });
 

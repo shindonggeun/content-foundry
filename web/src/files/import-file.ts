@@ -31,6 +31,8 @@ export type ImportItem = {
   idempotencyKey: string;
 };
 
+/** API 는 확정에 10분까지 쓴다. */
+const COMPLETE_TIMEOUT_MS = 11 * 60_000;
 const CHECK_INTERVAL_MS = 3000;
 const CHECK_LIMIT = 40;
 
@@ -83,20 +85,38 @@ export async function importFile(
 
 /** READY 를 확인해야만 돌아온다. */
 async function complete(assetId: string, csrfToken: string, signal: AbortSignal): Promise<Asset> {
-  let lost: ApiError;
+  let lost = new ApiError(null, null);
+  // AbortSignal.any 는 Safari 17.4 부터 있다
+  const request = new AbortController();
+  const stop = () => request.abort();
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, COMPLETE_TIMEOUT_MS);
   try {
-    const asset = await completeAssetUpload(assetId, csrfToken, signal);
+    const asset = await completeAssetUpload(assetId, csrfToken, request.signal);
     if (asset.status === 'READY') return asset;
-    lost = new ApiError(200, null);
   } catch (error) {
-    if (!(error instanceof ApiError) || !error.outcomeUnknown) throw error;
-    lost = error;
+    lost = unknownOutcome(error);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
   }
   // 응답만 잃었고 API 는 확정을 계속하고 있을 수 있다. 다시 보내지 않고 잠시 지켜본다
-  for (let count = 0; count < CHECK_LIMIT; count++) {
+  for (let count = 0; count < CHECK_LIMIT && !signal.aborted; count++) {
     if (count > 0) await new Promise((resolve) => setTimeout(resolve, CHECK_INTERVAL_MS));
-    const asset = await getAsset(assetId, signal);
-    if (asset.status === 'READY') return asset;
+    try {
+      const asset = await getAsset(assetId, signal);
+      if (asset.status === 'READY') return asset;
+      if (asset.status === 'EXPIRED') break;
+    } catch (error) {
+      // API 가 다시 뜨는 중일 수 있다
+      lost = unknownOutcome(error);
+    }
   }
   throw lost;
+}
+
+/** 서버가 이유를 밝혀 거절했으면 그대로 던진다. */
+function unknownOutcome(error: unknown): ApiError {
+  if (error instanceof ApiError && error.outcomeUnknown) return error;
+  throw error;
 }
