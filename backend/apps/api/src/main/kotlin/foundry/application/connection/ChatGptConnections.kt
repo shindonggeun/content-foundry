@@ -5,18 +5,21 @@ import foundry.application.UnprocessableRequestException
 import foundry.application.audit.AuditEvent
 import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
+import foundry.application.auth.RecentMfa
+import foundry.application.auth.Session
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 
-/** 상태 조회, 해제, 예약 작업 동의. 모두 관리자만 쓴다. */
+/** 상태 조회, 해제, 예약 작업 동의. 모두 관리자만 쓰고, 해제와 동의는 최근 2단계 인증도 요구한다. */
 @Service
 class ChatGptConnections(
     private val connections: ConnectionStore,
     private val file: TokenFile,
     private val auth: AuthServer,
+    private val recentMfa: RecentMfa,
     private val audit: AuditStore,
     private val transactions: TransactionOperations,
     private val clock: Clock = Clock.systemUTC(),
@@ -26,11 +29,19 @@ class ChatGptConnections(
         return stateOf(connections.find())
     }
 
+    fun disconnect(session: Session, traceId: String): ConnectionState {
+        requireAdmin(session.actor)
+        recentMfa.require(session.sessionId)
+        return disconnectByCommand(session.actor, traceId)
+    }
+
     /**
      * 인증 서버에 해지를 요청하고, 결과와 상관없이 토큰을 지운다. DB 의 연결과 다른 토큰도 지운다.
      * 토큰을 지우지 못해도 이미 해지했을 수 있으므로 해제한 상태로 저장한 뒤 실패한다. 다시 해제하면 남은 토큰을 지운다.
+     *
+     * 명령에는 세션이 없어 2단계 인증을 확인하지 않는다. API 는 [disconnect] 를 부른다.
      */
-    fun disconnect(actor: Actor, traceId: String): ConnectionState {
+    fun disconnectByCommand(actor: Actor, traceId: String): ConnectionState {
         requireNoTransaction()
         requireAdmin(actor)
         return file.locked(DISCONNECT_WAIT) {
@@ -70,10 +81,12 @@ class ChatGptConnections(
     }
 
     /** 연결한 본인만 켠다. 이미 켜져 있으면 처음 동의한 시각을 그대로 둔다. */
-    fun consentToScheduledUse(actor: Actor, traceId: String): ConnectionState {
+    fun consentToScheduledUse(session: Session, traceId: String): ConnectionState {
+        val actor = session.actor
         requireAdmin(actor)
         val connection = connections.find()
         if (connection != null && connection.connectedBy != actor.userId) throw ActionNotAllowedException()
+        recentMfa.require(session.sessionId)
         requireConnected(connection)
         val connectionId = checkNotNull(connection).connectionId
         transactions.executeWithoutResult {
@@ -85,6 +98,7 @@ class ChatGptConnections(
         return requireConnected(connections.find())
     }
 
+    /** 멈추는 일은 늦어지지 않게 최근 2단계 인증을 요구하지 않는다. */
     fun withdrawScheduledUse(actor: Actor, traceId: String): ConnectionState {
         requireAdmin(actor)
         val connectionId = connections.find()?.connectionId ?: return stateOf(null)

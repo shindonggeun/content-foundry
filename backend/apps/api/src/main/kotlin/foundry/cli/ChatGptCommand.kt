@@ -121,7 +121,7 @@ private fun execute(
             0
         }
         is Command.Logout -> {
-            val state = context.getBean(ChatGptConnections::class.java).disconnect(operator.actor(command.loginId), traceId)
+            val state = context.getBean(ChatGptConnections::class.java).disconnectByCommand(operator.actor(command.loginId), traceId)
             out.println("연결을 해제했습니다. 이 서버에 저장된 토큰은 없습니다.")
             if (state.remoteRevocation != RemoteRevocation.UNCONFIRMED) return 0
             out.println("원격 해지를 확인하지 못했습니다. ChatGPT 설정에서 이 앱의 연결을 끊으세요.")

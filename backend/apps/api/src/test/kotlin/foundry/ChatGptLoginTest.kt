@@ -3,6 +3,7 @@ package foundry
 import foundry.adapter.chatgpt.OAuthClient
 import foundry.adapter.chatgpt.OAuthSignIn
 import foundry.adapter.security.BcryptPasswordHasher
+import foundry.application.auth.RecentMfa
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
@@ -491,7 +492,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         val transactions = TransactionOperations.withoutTransaction()
         val context = GenericApplicationContext()
         context.beanFactory.registerSingleton("operator", ChatGptOperator(users, store, file, clock))
-        context.beanFactory.registerSingleton("connections", ChatGptConnections(store, file, client, audit, transactions, clock))
+        context.beanFactory.registerSingleton("connections", ChatGptConnections(store, file, client, RecentMfa(FakeAuthStore()), audit, transactions, clock))
         context.beanFactory.registerSingleton("login", ChatGptLogin(store, file, client, signIn, audit, transactions))
         context.refresh()
         return runChatGpt(args.toList(), emptyMap(), PrintStream(captured, true, Charsets.UTF_8), browser) { context }

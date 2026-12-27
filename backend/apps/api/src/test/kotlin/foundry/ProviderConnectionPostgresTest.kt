@@ -59,6 +59,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
     private val transactions: TransactionOperations,
 ) {
     private val admin: TestUser = jdbc.addUser(passwords, admin = true)
+    private val session = admin.openSession(port).also { verifyMfa() }
 
     @BeforeEach
     fun clear() {
@@ -154,7 +155,6 @@ class ProviderConnectionPostgresTest @Autowired constructor(
 
     @Test
     fun `connection lives from login to disconnect`() {
-        val session = admin.openSession(port)
         login()
         assertEquals("CONNECTED", state("GET", "")["status"].asString())
         val id = store.find()!!.connectionId
@@ -216,7 +216,6 @@ class ProviderConnectionPostgresTest @Autowired constructor(
     @Test
     fun `disconnect without its audit record is not recorded but the tokens are gone`() {
         connect(expiresAt = Instant.now().plusSeconds(3600))
-        val session = admin.openSession(port)
         jdbc.whileFailing("INSERT", "audit_log", "NEW.actor_id = '${admin.id}'") {
             assertError(500, "INTERNAL_ERROR", request(port, "DELETE", PATH, *session.headers))
         }
@@ -224,6 +223,27 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         assertEquals("RELOGIN_REQUIRED", state("GET", "")["status"].asString())
         // 앞의 해지 결과를 저장하지 못했으므로 확인하지 못한 것으로 남긴다
         assertEquals("UNCONFIRMED", state("DELETE", "")["remoteRevocation"].asString())
+    }
+
+    @Test
+    fun `second factor older than ten minutes changes nothing`() {
+        connect(expiresAt = Instant.now().plusSeconds(3600))
+        val revoked = server.revokeRequests.size
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() - INTERVAL '10 minutes' WHERE user_id = ?").param(admin.id).update()
+        listOf("DELETE" to PATH, "PUT" to PATH + CONSENT).forEach { (method, path) ->
+            assertError(403, "RECENT_MFA_REQUIRED", request(port, method, path, *session.headers))
+        }
+        assertEquals(revoked, server.revokeRequests.size)
+        assertNotNull(file.read()!!.tokens)
+        store.find()!!.let { assertEquals(listOf(ConnectionStatus.CONNECTED, null), listOf(it.status, it.scheduledUseConsentedAt)) }
+        state("DELETE", CONSENT)
+    }
+
+    /** 이 사용자의 TOTP 를 켜고 세션을 방금 확인한 것으로 만든다. 등록과 확인은 [MfaPostgresTest] 가 본다. */
+    private fun verifyMfa() {
+        jdbc.sql("INSERT INTO user_mfa (user_id, key_id, secret_ciphertext, enabled_at) VALUES (?, '0123456789abcdef', ?, now())")
+            .params(admin.id, ByteArray(48)).update()
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() WHERE user_id = ?").param(admin.id).update()
     }
 
     private fun connect(expiresAt: Instant) {
@@ -237,7 +257,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         .login(Actor(admin.id, admin.loginId, admin = true), port = null, "trace", FakeAuthServer::signIn)
 
     private fun state(method: String, suffix: String): JsonNode {
-        val response = request(port, method, PATH + suffix, *admin.openSession(port).headers)
+        val response = request(port, method, PATH + suffix, *session.headers)
         assertEquals(200, response.statusCode(), response.body())
         assertFalse("canary" in response.body())
         return Contracts.json.readTree(response.body())

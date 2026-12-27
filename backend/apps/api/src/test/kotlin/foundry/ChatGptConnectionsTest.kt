@@ -4,6 +4,11 @@ import foundry.adapter.chatgpt.OAuthClient
 import foundry.application.ActionNotAllowedException
 import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Actor
+import foundry.application.auth.MfaStatus
+import foundry.application.auth.RecentMfa
+import foundry.application.auth.RecentMfaRequiredException
+import foundry.application.auth.Session
+import foundry.application.auth.SessionStore
 import foundry.application.connection.AccessRefusal
 import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.AuthServer
@@ -20,6 +25,7 @@ import foundry.application.connection.TokenFile
 import foundry.application.connection.UsePurpose
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
+import foundry.support.FakeAuthStore
 import foundry.support.store
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -36,6 +42,11 @@ import java.util.UUID
 
 /** 상태 판정, 해제, 예약 작업 동의. */
 class ChatGptConnectionsTest : ChatGptFixture() {
+    /** 확인한 세션의 ID. */
+    private val verified = mutableSetOf<UUID>()
+    private val sessions = object : SessionStore by FakeAuthStore() {
+        override fun verifiedWithin(sessionId: UUID, window: Duration) = sessionId in verified
+    }
     private val connections = connections()
     private val otherAdmin = Actor(UUID.randomUUID(), "other", admin = true)
     private val member = Actor(UUID.randomUUID(), "member", admin = false)
@@ -85,7 +96,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     fun `disconnect revokes, deletes and records once`() {
         val connectionId = connect()
         store.consentToScheduledUse(connectionId)
-        val state = connections.disconnect(otherAdmin, "trace")
+        val state = connections.disconnectByCommand(otherAdmin, "trace")
 
         assertState(DISCONNECTED, CONFIRMED, state)
         assertNull(state.scheduledUseConsentedAt)
@@ -101,7 +112,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         )
         assertEquals(mapOf("remoteRevocation" to "CONFIRMED"), event.details)
 
-        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertEquals(1, server.revokeRequests.size)
         assertEquals(1, audit.events.size)
     }
@@ -110,13 +121,13 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     fun `failed revocation still deletes the tokens`() {
         connect()
         server.revokeStatus = 500
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
 
         connect()
         // 응답하지 않는 서버를 오래 기다리지 않는다
         val silent = OAuthClient(server.endpoints, clock, revokeTimeout = Duration.ZERO)
-        assertState(DISCONNECTED, UNCONFIRMED, connections(auth = silent).disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections(auth = silent).disconnectByCommand(owner, "trace"))
         assertNull(tokens)
     }
 
@@ -125,7 +136,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         val connectionId = connect()
         file.locked(Duration.ofSeconds(5)) { file.clearTokens() }
         store.requireRelogin(connectionId)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertEquals(0, server.requests.get())
         assertEquals(listOf(connectionId to "UNCONFIRMED"), disconnected())
     }
@@ -134,7 +145,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     fun `interrupted refresh cannot confirm the revocation`() {
         // 해지한 것은 옛 토큰이고, 서버가 새로 발급했을 토큰은 모른다
         val connectionId = connect(refreshStartedAt = clock.now)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertEquals(1, server.revokeRequests.size)
         assertEquals(listOf(connectionId to "UNCONFIRMED"), disconnected())
     }
@@ -143,17 +154,17 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     fun `token of a login that never finished is revoked and recorded`() {
         val first = UUID.randomUUID()
         file.store(first, server, clock.now)
-        assertState(DISCONNECTED, null, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, null, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
         server.revokeStatus = 500
         val second = UUID.randomUUID()
         file.store(second, server, clock.now)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
         assertEquals(listOf(first to "CONFIRMED", second to "UNCONFIRMED"), disconnected())
 
         // 남은 토큰이 없으면 아무것도 남기지 않는다
-        assertState(DISCONNECTED, null, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, null, connections.disconnectByCommand(owner, "trace"))
         assertEquals(2, audit.events.size)
     }
 
@@ -163,7 +174,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         store.connect(current, owner.userId)
         val other = UUID.randomUUID()
         file.store(other, server, clock.now)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
         assertEquals(setOf(other to "CONFIRMED", current to "UNCONFIRMED"), disconnected().toSet())
         assertEquals(2, audit.events.size)
@@ -172,13 +183,13 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     @Test
     fun `finished disconnect keeps its result`() {
         val done = connect()
-        connections.disconnect(owner, "trace")
+        connections.disconnectByCommand(owner, "trace")
         audit.events.clear()
 
         server.revokeStatus = 500
         val other = UUID.randomUUID()
         file.store(other, server, clock.now)
-        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, UNCONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
         assertEquals(listOf(other to "UNCONFIRMED"), disconnected())
         store.find()!!.let { assertEquals(listOf(done, CONFIRMED), listOf(it.connectionId, it.remoteRevocation)) }
@@ -187,7 +198,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     @Test
     fun `tokens that cannot be deleted still end the connection`() {
         val connectionId = connect()
-        val failure = assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnect(owner, "trace") }
+        val failure = assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnectByCommand(owner, "trace") }
         assertEquals("지울 수 없습니다", failure.message)
         // 원격에서 해지된 토큰을 내주지 않는다
         store.find()!!.let { assertEquals(listOf(DISCONNECTED, CONFIRMED), listOf(it.status, it.remoteRevocation)) }
@@ -198,7 +209,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         // 다음 해제가 남은 토큰을 지운다. 이미 확인한 해지는 다시 실패해도 그대로다
         assertNotNull(tokens)
         server.revokeStatus = 500
-        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertNull(tokens)
         assertEquals(listOf(connectionId to "CONFIRMED", connectionId to "UNCONFIRMED"), disconnected())
     }
@@ -207,9 +218,9 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     fun `later disconnect can confirm the revocation`() {
         val connectionId = connect()
         server.revokeStatus = 500
-        assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnect(owner, "trace") }
+        assertThrows(ConnectionException::class.java) { connections(file = undeletable()).disconnectByCommand(owner, "trace") }
         server.revokeStatus = 200
-        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(owner, "trace"))
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnectByCommand(owner, "trace"))
         assertEquals(listOf(connectionId to "UNCONFIRMED", connectionId to "CONFIRMED"), disconnected())
     }
 
@@ -222,21 +233,21 @@ class ChatGptConnectionsTest : ChatGptFixture() {
                 throw ConnectionException("다른 작업이 쓰고 있습니다")
             }
         }
-        assertThrows(ConnectionException::class.java) { connections(file = busy).disconnect(owner, "trace") }
+        assertThrows(ConnectionException::class.java) { connections(file = busy).disconnectByCommand(owner, "trace") }
         assertEquals(CONNECTED, status())
         assertEquals(0, server.requests.get())
     }
 
     @Test
     fun `consent is given once by the owner`() {
-        assertNotConnected { connections.consentToScheduledUse(owner, "trace") }
+        assertNotConnected { connections.consentToScheduledUse(session(owner), "trace") }
         connect()
-        assertThrows(ActionNotAllowedException::class.java) { connections.consentToScheduledUse(otherAdmin, "trace") }
+        assertThrows(ActionNotAllowedException::class.java) { connections.consentToScheduledUse(session(otherAdmin), "trace") }
         assertNull(connections.status(owner).scheduledUseConsentedAt)
 
-        val first = connections.consentToScheduledUse(owner, "trace").scheduledUseConsentedAt
+        val first = connections.consentToScheduledUse(session(owner), "trace").scheduledUseConsentedAt
         assertNotNull(first)
-        assertEquals(first, connections.consentToScheduledUse(owner, "trace").scheduledUseConsentedAt)
+        assertEquals(first, connections.consentToScheduledUse(session(owner), "trace").scheduledUseConsentedAt)
         assertEquals(listOf("SCHEDULED_USE_CONSENTED"), audit.actions)
 
         repeat(2) { assertNull(connections.withdrawScheduledUse(otherAdmin, "trace").scheduledUseConsentedAt) }
@@ -246,10 +257,10 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     @Test
     fun `consent needs usable tokens`() {
         connect(refreshStartedAt = clock.now.minusSeconds(61))
-        assertNotConnected { connections.consentToScheduledUse(owner, "trace") }
+        assertNotConnected { connections.consentToScheduledUse(session(owner), "trace") }
         assertNull(store.find()!!.scheduledUseConsentedAt)
-        assertEquals(DISCONNECTED, connections.disconnect(owner, "trace").status)
-        assertNotConnected { connections.consentToScheduledUse(owner, "trace") }
+        assertEquals(DISCONNECTED, connections.disconnectByCommand(owner, "trace").status)
+        assertNotConnected { connections.consentToScheduledUse(session(owner), "trace") }
         assertEquals(DISCONNECTED, connections.withdrawScheduledUse(owner, "trace").status)
     }
 
@@ -258,8 +269,9 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         connect()
         listOf<(Actor) -> Any>(
             { connections.status(it) },
-            { connections.disconnect(it, "trace") },
-            { connections.consentToScheduledUse(it, "trace") },
+            { connections.disconnect(session(it), "trace") },
+            { connections.disconnectByCommand(it, "trace") },
+            { connections.consentToScheduledUse(session(it), "trace") },
             { connections.withdrawScheduledUse(it, "trace") },
         ).forEach { call -> assertThrows(ActionNotAllowedException::class.java) { call(member) } }
         assertEquals(0, server.requests.get())
@@ -267,11 +279,27 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     }
 
     @Test
+    fun `turning on or disconnecting needs a recent second factor but turning off does not`() {
+        val connectionId = connect()
+        val stale = session(owner, recent = false)
+        assertThrows(RecentMfaRequiredException::class.java) { connections.disconnect(stale, "trace") }
+        assertThrows(RecentMfaRequiredException::class.java) { connections.consentToScheduledUse(stale, "trace") }
+        assertEquals(0, server.requests.get())
+        assertNotNull(tokens)
+        assertNull(store.find()!!.scheduledUseConsentedAt)
+        assertEquals(0, audit.events.size)
+
+        store.consentToScheduledUse(connectionId)
+        assertNull(connections.withdrawScheduledUse(owner, "trace").scheduledUseConsentedAt)
+        assertState(DISCONNECTED, CONFIRMED, connections.disconnect(session(owner), "trace"))
+    }
+
+    @Test
     fun `disconnect inside a transaction is a bug`() {
         connect()
         TransactionSynchronizationManager.setActualTransactionActive(true)
         try {
-            assertThrows(IllegalStateException::class.java) { connections.disconnect(owner, "trace") }
+            assertThrows(IllegalStateException::class.java) { connections.disconnectByCommand(owner, "trace") }
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false)
         }
@@ -281,7 +309,13 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     private fun connections(
         file: TokenFile = this.file,
         auth: AuthServer = OAuthClient(server.endpoints, clock),
-    ) = ChatGptConnections(store, file, auth, audit, TransactionOperations.withoutTransaction(), clock)
+    ) = ChatGptConnections(store, file, auth, RecentMfa(sessions), audit, TransactionOperations.withoutTransaction(), clock)
+
+    private fun session(actor: Actor, recent: Boolean = true): Session {
+        val id = UUID.randomUUID()
+        if (recent) verified += id
+        return Session(id, actor, "hash", "csrf", clock.now, MfaStatus(enrolled = true, pending = false, verifiedAt = null))
+    }
 
     private fun status() = connections.status(owner).status
 

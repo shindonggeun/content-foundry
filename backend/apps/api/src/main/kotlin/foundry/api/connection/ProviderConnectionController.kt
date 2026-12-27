@@ -26,7 +26,7 @@ class ProviderConnectionResponse(
     val remoteRevocation: RemoteRevocation?,
 )
 
-/** 관리자 확인은 [ChatGptConnections] 가 한다. 로그인은 명령으로만 하고 토큰을 받는 경로는 없다. */
+/** 관리자와 최근 2단계 인증 확인은 [ChatGptConnections] 가 한다. 로그인은 명령으로만 하고 토큰을 받는 경로는 없다. */
 @RestController
 @Profile("api")
 class ProviderConnectionController(private val connections: ChatGptConnections) {
@@ -35,11 +35,11 @@ class ProviderConnectionController(private val connections: ChatGptConnections) 
 
     @DeleteMapping(PATH)
     fun disconnect(@AuthenticationPrincipal session: Session, request: HttpServletRequest) =
-        connections.disconnect(session.actor, request.traceId).toResponse()
+        connections.disconnect(session, request.traceId).toResponse()
 
     @PutMapping(CONSENT_PATH)
     fun consent(@AuthenticationPrincipal session: Session, request: HttpServletRequest) =
-        connections.consentToScheduledUse(session.actor, request.traceId).toResponse()
+        connections.consentToScheduledUse(session, request.traceId).toResponse()
 
     @DeleteMapping(CONSENT_PATH)
     fun withdrawConsent(@AuthenticationPrincipal session: Session, request: HttpServletRequest) =

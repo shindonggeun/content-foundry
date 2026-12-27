@@ -1,8 +1,6 @@
 package foundry.support
 
 import foundry.adapter.chatgpt.CredentialFile
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.connection.Credentials
 import foundry.application.connection.StoredTokens
@@ -20,22 +18,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
-
-class RecordedAudit : AuditStore {
-    val events = CopyOnWriteArrayList<AuditEvent>()
-
-    /** 이 행동을 적을 때 실패한다. */
-    @Volatile
-    var failing: String? = null
-
-    override fun record(event: AuditEvent) {
-        check(event.action != failing) { "테스트 장애" }
-        events += event
-    }
-
-    val actions get() = events.map { it.action }
-}
 
 class MovableClock(@Volatile var now: Instant = Instant.parse("2026-12-26T00:00:00Z")) : Clock() {
     override fun instant() = now
@@ -60,7 +42,7 @@ abstract class ChatGptFixture {
 
     protected val server = FakeAuthServer()
     protected val store = FakeConnectionStore()
-    protected val audit = RecordedAudit()
+    protected val audit = FakeAuditStore()
     protected val clock = MovableClock()
     protected val owner = Actor(UUID.randomUUID(), "owner", admin = true)
     protected val dir: Path by lazy { home.resolve("content-foundry/chatgpt") }
