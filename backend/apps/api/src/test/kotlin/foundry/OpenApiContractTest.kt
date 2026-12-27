@@ -6,6 +6,9 @@ import foundry.api.SESSION_COOKIE
 import foundry.application.asset.AssetKind
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.RightsStatus
+import foundry.application.audio.AudioTrackKind
+import foundry.application.audio.EffectPurpose
+import foundry.application.audio.RightsDecision
 import foundry.application.content.ContentState
 import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
@@ -65,6 +68,10 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(AssetStatus.entries.map { it.name }, values("Asset/properties/status"))
         assertEquals(SourceMode.entries.map { it.name }, values("Asset/properties/sourceMode"))
         assertEquals(RightsStatus.entries.map { it.name }, values("Asset/properties/rightsStatus"))
+        assertEquals(RightsStatus.entries.map { it.name }, values("AudioTrack/properties/rightsStatus"))
+        assertEquals(AudioTrackKind.entries.map { it.name }, values("AudioTrackKind"))
+        assertEquals(EffectPurpose.entries.map { it.name }, values("EffectPurpose"))
+        assertEquals(RightsDecision.entries.map { it.name }, values("RightsDecision"))
     }
 
     @Test

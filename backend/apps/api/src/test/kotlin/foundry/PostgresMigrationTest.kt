@@ -32,7 +32,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -621,6 +621,134 @@ class PostgresMigrationTest @Autowired constructor(
         }
     }
 
+    @Test
+    fun `audio track rows describe one music or one effect`() {
+        val channel = channel()
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("audio_tracks", trackRow(channel) + changes) }
+        rejected("audio_tracks_kind", "kind" to "VOICE")
+        rejected("audio_tracks_title_not_blank", "title" to " ")
+        listOf("", "Calm", "calm-", "calm music").forEach { rejected("audio_tracks_mood_format", "mood" to it) }
+        listOf(19, 301).forEach { rejected("audio_tracks_bpm", "bpm" to it) }
+        listOf(-71, 1).forEach { rejected("audio_tracks_loudness", "loudness_lufs" to it) }
+        rejected("audio_tracks_effect_purpose", "effect_purpose" to "INTRO")
+        listOf("mood" to null, "loudness_lufs" to null, "effect_purpose" to "EMPHASIS", "kind" to "EFFECT").forEach {
+            rejected("audio_tracks_kind_fields", it)
+        }
+        val effect = arrayOf("kind" to "EFFECT", "effect_purpose" to "TRANSITION", "mood" to null, "loudness_lufs" to null)
+        listOf("mood" to "calm", "bpm" to 90, "loudness_lufs" to -17, "effect_purpose" to null).forEach {
+            rejected("audio_tracks_kind_fields", *effect, it)
+        }
+        insert("audio_tracks", trackRow(channel) + effect)
+
+        val row = trackRow(channel)
+        insert("audio_tracks", row)
+        assertRejected("audio_tracks_asset_id_key") { insert("audio_tracks", row + ("id" to UUID.randomUUID())) }
+    }
+
+    @Test
+    fun `only a finished audio file of the channel becomes a track`() {
+        val (channel, other) = List(2) { channel() }
+        assertRejected("audio_tracks_asset_fk") { insert("audio_tracks", trackRow(channel, readyAsset(other, "AUDIO"))) }
+        listOf(
+            readyAsset(channel, "IMAGE"),
+            asset(channel).let { insert("assets", it + AUDIO); it["id"] as UUID },
+            UUID.randomUUID(),
+        ).forEach {
+            assertRejected("audio_tracks_asset_ready_audio") { insert("audio_tracks", trackRow(channel, it)) }
+        }
+    }
+
+    @Test
+    fun `rights records are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val track = track(channel)
+        val row = rightsRow(channel, track)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("audio_track_rights", row + changes) }
+        rejected("audio_track_rights_decision", "decision" to "REVIEW_REQUIRED")
+        rejected("audio_track_rights_seq", "seq" to 0)
+        listOf("license_name", "source", "attribution_text", "note").forEach {
+            rejected("audio_track_rights_text_not_blank", it to " ")
+        }
+        val required = listOf("license_name", "source", "evidence_asset_id")
+        required.forEach { rejected("audio_track_rights_decision_fields", it to null) }
+        val refused = mapOf("decision" to "NOT_PUBLISHABLE") + required.associateWith { null }
+        val leftovers = required.map { it to row[it] } +
+            listOf("attribution_text" to "문구", "expires_at" to OffsetDateTime.now().plusDays(1))
+        leftovers.forEach { (column, value) ->
+            rejected("audio_track_rights_decision_fields", *(refused + (column to value)).toList().toTypedArray())
+        }
+        rejected("audio_track_rights_expiry", "expires_at" to EPOCH, "confirmed_at" to EPOCH)
+        rejected("audio_track_rights_confirmed_by_fkey", "confirmed_by" to UUID.randomUUID())
+        rejected("audio_track_rights_track_fk", "track_id" to track(other))
+        rejected("audio_track_rights_evidence_fk", "evidence_asset_id" to readyAsset(other, "IMAGE"))
+        val pending = asset(channel).let { insert("assets", it + IMAGE); it["id"] }
+        listOf(pending, readyAsset(channel, "AUDIO")).forEach {
+            rejected("audio_track_rights_evidence_ready_image", "evidence_asset_id" to it)
+        }
+
+        insert("audio_track_rights", row)
+        rejected("audio_track_rights_track_seq_key", "id" to UUID.randomUUID())
+        insert("audio_track_rights", row + refused + mapOf("id" to UUID.randomUUID(), "seq" to 2))
+    }
+
+    @Test
+    fun `sound plans belong to one content and use its own sounds`() {
+        val (channel, other) = List(2) { channel() }
+        val content = content(channel)
+        val plan = planRow(channel, content, revision(channel, content))
+        fun rejectedPlan(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("sound_plans", plan + changes) }
+        rejectedPlan("sound_plans_plan_no", "plan_no" to 0)
+        rejectedPlan("sound_plans_hash_format", "input_hash" to "A".repeat(64))
+        rejectedPlan("sound_plans_content_fk", "channel_id" to other)
+        rejectedPlan("sound_plans_revision_fk", "revision_id" to content(channel).let { revision(channel, it) })
+        insert("sound_plans", plan)
+        rejectedPlan("sound_plans_content_plan_no_key", "id" to UUID.randomUUID())
+
+        val music = itemRow(channel, plan["id"], track(channel))
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("sound_plan_items", music + changes) }
+        rejected("sound_plan_items_role", "role" to "VOICE", "seq" to 1)
+        listOf(listOf("seq" to 1), listOf("seq" to -1), listOf("role" to "EFFECT")).forEach {
+            rejected("sound_plan_items_seq", *it.toTypedArray())
+        }
+        rejected("sound_plan_items_start", "start_ms" to 1)
+        listOf(-1, 60_001).forEach { rejected("sound_plan_items_start", "role" to "EFFECT", "seq" to 1, "start_ms" to it) }
+        listOf(-41, 1).forEach { rejected("sound_plan_items_gain", "gain_db" to it) }
+        rejected("sound_plan_items_plan_fk", "channel_id" to other, "track_id" to track(other))
+        rejected("sound_plan_items_track_fk", "track_id" to track(other))
+        // 음악을 효과음 자리에 넣는다
+        rejected("sound_plan_items_track_fk", "role" to "EFFECT", "seq" to 1)
+        insert("sound_plan_items", music)
+        rejected("sound_plan_items_pkey")
+    }
+
+    @Test
+    fun `audio library is append only`() {
+        val channel = channel()
+        val (track, content) = track(channel) to content(channel)
+        insert("audio_track_rights", rightsRow(channel, track))
+        val plan = planRow(channel, content, revision(channel, content))
+        insert("sound_plans", plan)
+        insert("sound_plan_items", itemRow(channel, plan["id"], track))
+        val columns = mapOf(
+            "audio_tracks" to "title = 'changed'", "audio_track_rights" to "note = 'changed'",
+            "sound_plans" to "plan_no = 2", "sound_plan_items" to "gain_db = 0",
+        )
+        columns.forEach { (table, change) ->
+            assertRejected("append-only table: $table") {
+                jdbc.sql("UPDATE $table SET $change WHERE channel_id = ?").param(channel).update()
+            }
+            assertRejected("append-only table: $table") {
+                jdbc.sql("DELETE FROM $table WHERE channel_id = ?").param(channel).update()
+            }
+            // 가리키는 테이블이 있으면 CASCADE 없이는 다른 오류가 먼저 난다
+            assertRejected("append-only table: ") { jdbc.sql("TRUNCATE $table CASCADE").update() }
+        }
+    }
+
     /** 의도한 제약이 거절했는지 이름으로 확인한다. */
     private fun assertRejected(constraint: String, change: () -> Any?) {
         val failure = assertThrows(DataIntegrityViolationException::class.java) { change() }
@@ -706,6 +834,34 @@ class PostgresMigrationTest @Autowired constructor(
         "status" to "PENDING", "expires_at" to OffsetDateTime.now().plusDays(1),
     )
 
+    private fun readyAsset(channel: UUID, kind: String): UUID = asset(channel).let {
+        insert("assets", it + (if (kind == "AUDIO") AUDIO else IMAGE) + mapOf("status" to "READY", "ready_at" to EPOCH))
+        it["id"] as UUID
+    }
+
+    private fun trackRow(channel: UUID, asset: UUID = readyAsset(channel, "AUDIO")): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "asset_id" to asset, "kind" to "MUSIC", "title" to "음악",
+        "mood" to "calm", "loudness_lufs" to -17,
+    )
+
+    private fun track(channel: UUID): UUID = trackRow(channel).let { insert("audio_tracks", it); it["id"] as UUID }
+
+    private fun rightsRow(channel: UUID, track: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "track_id" to track, "seq" to 1, "decision" to "CLEARED",
+        "license_name" to "CC0", "source" to "직접 녹음", "evidence_asset_id" to readyAsset(channel, "IMAGE"),
+        "confirmed_by" to user(),
+    )
+
+    private fun planRow(channel: UUID, content: UUID, revision: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "content_id" to content, "revision_id" to revision,
+        "plan_no" to 1, "input_hash" to stableHash("a"),
+    )
+
+    private fun itemRow(channel: UUID, plan: Any?, track: UUID): Map<String, Any?> = mapOf(
+        "plan_id" to plan, "channel_id" to channel, "seq" to 0, "role" to "MUSIC", "track_id" to track,
+        "start_ms" to 0, "gain_db" to -14,
+    )
+
     private fun attempt(channel: UUID, job: UUID) = mapOf(
         "id" to UUID.randomUUID(), "channel_id" to channel, "job_id" to job, "attempt_no" to 1,
         "dispatch_generation" to 1, "worker_id" to "worker-1", "trace_id" to "trace",
@@ -727,5 +883,9 @@ class PostgresMigrationTest @Autowired constructor(
     private companion object {
         const val PRODUCTION_SETTINGS = "channel_production_settings"
         val EPOCH: OffsetDateTime = Instant.EPOCH.atOffset(ZoneOffset.UTC)
+
+        /** [asset] 의 종류를 바꾼다. */
+        val AUDIO = mapOf("kind" to "AUDIO", "media_type" to "audio/mpeg")
+        val IMAGE = mapOf("kind" to "IMAGE", "media_type" to "image/png", "duration_ms" to null)
     }
 }

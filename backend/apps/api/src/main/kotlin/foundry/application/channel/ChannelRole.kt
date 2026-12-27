@@ -19,4 +19,7 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
 
     /** 주제 등록, 콘텐츠 생성 */
     EDIT_CONTENT(ChannelRole.EDITOR),
+
+    /** 음악과 효과음의 이용 권리 확인 */
+    CONFIRM_RIGHTS(ChannelRole.REVIEWER),
 }
