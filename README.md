@@ -28,7 +28,7 @@ PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리
 - API를 실행하려면 `backend/.env.example`을 `backend/.env`로 복사하고 이 프로젝트 전용 DB의 접속 정보를 채웁니다. 시작할 때 DB migration이 적용됩니다. `.env`는 커밋하지 않습니다.
 - API가 뜨면 `http://127.0.0.1:18080/actuator/health`가 `UP`을 반환합니다. `Ctrl+C`로 종료합니다.
 - 로그인하려면 아래 [로컬 관리자와 로그인](#로컬-관리자와-로그인)을 따릅니다. 상태 확인과 로그인 외의 경로는 세션이 없으면 401입니다.
-- `orchestrator`는 접수된 작업 명령을 Kafka로 보내고, `worker`는 명령을 받아 작업을 수락합니다. 둘 다 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`가 있어야 뜨고 `Ctrl+C`로 종료합니다. 등록된 작업 실행기가 아직 없어 `worker`는 아무 토픽도 구독하지 않습니다. 역할을 고르는 방법은 `backend/.env.example`에 있습니다.
+- `orchestrator`는 작업 명령을 Kafka로 보내고 끝난 작업의 결과를 받아 기다리던 작업을 엽니다. `worker`는 명령을 받아 작업을 실행합니다. 둘 다 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`가 있어야 뜨고 `Ctrl+C`로 종료합니다. 실행할 작업의 코드가 아직 없어 `worker`는 아무 토픽도 구독하지 않습니다. 역할을 고르는 방법은 `backend/.env.example`에 있습니다.
 
 ### 로컬 관리자와 로그인
 

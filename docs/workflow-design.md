@@ -43,10 +43,10 @@ sequenceDiagram
 
 1. API 또는 Orchestrator가 대상 버전·승인·권한을 확인하고 job과 outbox를 한 번에 커밋한다. API는 커밋 뒤 `202`와 job 식별자를 반환한다.
 2. Relay는 `FOR UPDATE SKIP LOCKED`로 짧게 claim하고 트랜잭션을 종료한 뒤 전송한다. Broker ACK 후 현재 relay claim과 일치할 때 `SENT`로 갱신한다. 전송 전 중단은 다시 claim하고, ACK 이후 `SENT` 이전 중단은 같은 `eventId`를 다시 발행한다. 자세한 규칙은 아래 [Relay](#relay)에 있다.
-3. Listener는 envelope와 payload를 검증하고 executor slot을 확보한다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·승인 버전을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다. 판정 순서는 아래 [수락 판정](#수락-판정)에 있다.
-4. Consumer thread에서 트랜잭션 반환 이후 offset ACK를 호출한다. 초기 설계값은 record listener, `enable.auto.commit=false`, `MANUAL_IMMEDIATE`, `asyncAcks=false`, `syncCommits=true`다. 이전의 미처리 레코드를 건너뛰도록 같은 partition의 후속 offset을 커밋하지 않게 테스트한다. 포화 시 pause/resume과 제한된 poll 배치로 소비를 조절한다.
-5. 예약 슬롯에서 업무를 실행한다. lease heartbeat·완료는 `jobId + generation + leaseToken + RUNNING + 유효 임대` 조건을 검사한다. 처리 시간은 DB 서버 시각을 기준으로 판단한다. 결과 행과 outbox는 한 트랜잭션으로 반영하고 슬롯을 반환한다. ACK 또는 submit에서 스레드가 종료되더라도 기록된 lease가 복구 근거다.
-6. Orchestrator는 결과의 전달 순서와 무관하게 DB에 있는 필수 dependency 성공, 현재 revision과 승인 상태를 읽는다. 병렬 결과 경쟁은 업무 유일 키와 상태 CAS로 해결하고, 후속 job과 outbox를 한 번만 생성한다.
+3. Listener는 envelope와 payload를 검증하고 수락 트랜잭션 전에 실행 자리를 잡는다. ACK한 작업에는 반드시 자리가 있어야 하기 때문이다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·승인 버전을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다. 판정 순서는 아래 [수락 판정](#수락-판정)에 있다.
+4. Consumer thread에서 트랜잭션 반환 이후 offset ACK를 호출한다. 초기 설계값은 record listener, `enable.auto.commit=false`, `MANUAL_IMMEDIATE`, `asyncAcks=false`, `syncCommits=true`다. 이전의 미처리 레코드를 건너뛰도록 같은 partition의 후속 offset을 커밋하지 않게 테스트한다. 포화 시 pause/resume과 제한된 poll 배치로 소비를 조절한다. 자세한 규칙은 아래 [실행과 완료](#실행과-완료)에 있다.
+5. 잡아 둔 자리에서 업무를 실행한다. 실행 직전에 heartbeat를 한 번 보내 lease가 살아 있는지 먼저 확인한다. lease heartbeat·완료는 `jobId + generation + leaseToken + RUNNING + 유효 임대` 조건을 검사한다. 처리 시간은 DB 서버 시각을 기준으로 판단한다. 결과 행과 outbox는 한 트랜잭션으로 반영하고 자리를 반납한다. ACK 또는 submit에서 스레드가 종료되더라도 기록된 lease가 복구 근거다.
+6. Orchestrator는 결과의 전달 순서와 무관하게 DB에 있는 필수 dependency 성공, 현재 revision과 승인 상태를 읽는다. 후속 job은 `WAITING_DEPENDENCY`로 미리 만들어 두고, 병렬 결과 경쟁은 상태 CAS와 outbox 유일 키로 해결해 `READY` 전이와 명령을 한 번만 만든다. 자세한 규칙은 아래 [완료 결합](#완료-결합)에 있다.
 
 ### Relay
 
@@ -73,15 +73,45 @@ sequenceDiagram
 
 같은 role과 `eventId`의 inbox가 이미 있으면 아무것도 쓰지 않고 offset만 확정한다. 작업 입력은 `jobs.input`에서 읽는다.
 
+### 실행과 완료
+
+작업 종류마다 handler 하나가 업무를 맡고, 스레드, heartbeat, 완료는 공통 실행기가 맡는다. handler는 정상으로 돌아오면 성공, 예외를 던지면 실패다.
+
+- **자리**: 작업 종류마다 `foundry.worker.slots`(기본 1)개다. 마지막 자리를 내주면 구독을 멈추고, 꽉 찼다가 비면 재개한다. 멈춘 동안에도 poll은 계속하므로 파티션을 잃지 않는다. 자리 수와 멈춤 요청은 한 잠금에서 바꿔 재개 신호를 잃지 않는다. 봉투 결함은 자리를 잡기 전에 걸러진다.
+- **heartbeat**: 실행 직전에 한 번, 그 뒤 15초마다 lease를 지금부터 60초로 늘린다. 시작 heartbeat가 거절되거나 실패하면 실행하지 않는다. 실행 중의 일시 실패는 다음 주기에 다시 보낸다. 한 번을 연결 대기 5초와 트랜잭션 10초로 제한해, 한 번 막혀도 다음 시도가 만료 전에 시작된다.
+- **lease 상실**: heartbeat가 거절되면 handler에 알리고(`lease.lost`) 스레드를 interrupt한다. 그 뒤의 결과는 버린다.
+- **완료**: 작업 `SUCCEEDED`, 시도 마감, `JOB_SUCCEEDED` 이벤트를 함께 커밋한다. 결과 값은 `jobs`에 두지 않는다. 산출물은 그 테이블을 만드는 기능이 같은 트랜잭션에 더한다.
+- **조건**: heartbeat와 완료는 작업 행을 먼저 잠근 뒤 generation, token, `RUNNING`, 만료 전을 `clock_timestamp()`로 검사한다. 잠금과 검사를 한 `UPDATE`로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때 PostgreSQL이 조건을 다시 검사하지 않아 기다리는 동안 지난 만료를 놓친다.
+- **예외**: 작업을 `RUNNING`으로 두고 heartbeat만 멈춘다. worker가 죽은 것과 같은 상태라 lease 회수(#21) 하나로 복구한다. 분류하지 않은 예외는 결과를 모르는 것이므로 `FAILED`로 닫지 않는다.
+- **종료**: 구독을 멈추고(최대 10초) 실행 중인 작업을 20초까지 기다린다. 그동안 heartbeat는 계속 보낸다. 끝나지 않은 작업은 interrupt하고 `RUNNING`으로 남긴다.
+
+DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다. 자리나 종류를 늘리면 `maximum-pool-size`(4)도 올린다.
+
+### 완료 결합
+
+후속 작업과 의존 행(`job_dependencies`)은 fan-out할 때 형제와 한 트랜잭션에 만든다. `orchestrator`는 결과 이벤트를 받을 때마다 끝난 작업을 기다리던 작업을 다시 확인하고, 필요한 작업이 모두 `SUCCEEDED`면 `READY`로 바꾸며 실행 명령을 넣는다. 의존이 이미 모두 끝난 작업은 열어 줄 이벤트가 오지 않으므로 처음부터 `READY`로 만든다.
+
+| 이벤트 | inbox 기록(`orchestrator-v1`) |
+| --- | --- |
+| `JOB_SUCCEEDED` | `ACCEPTED`. 열 작업이 없어도 같다 |
+| 모르는 종류 | `IGNORED` `UNKNOWN_EVENT_TYPE`. offset을 확정하고 넘긴다 |
+| 이미 처리한 `eventId` | 쓰지 않고 offset만 확정 |
+
+- 이벤트는 다시 확인하라는 신호로만 쓰고 판정은 DB 상태로 한다. 그래서 형제가 어떤 순서로 끝나도 결과가 같다.
+- 형제의 완료와 결과 이벤트는 한 트랜잭션이라, 나중에 끝난 형제의 이벤트를 처리할 때는 둘 다 끝난 것이 보인다. 동시에 처리하면 뒤의 것은 후속 작업의 행 잠금을 기다린 뒤 상태를 다시 보고 지나간다.
+- 모르는 종류를 넘기므로 새 이벤트 종류는 그것을 처리하는 `orchestrator`를 먼저 배포한다. 뒤늦게 배포하면 이미 넘긴 이벤트는 다시 처리되지 않는다.
+
 ### 지금 구현된 범위
 
-- worker는 실행기가 등록된 작업 종류의 토픽만 구독한다. 등록된 실행기가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
-- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. DLT는 #21이 더한다.
+- worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 운영 handler가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 가짜 작업은 테스트에만 있다. 후속 작업을 만드는 운영 fan-out도 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
+- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. `orchestrator`도 결과 이벤트의 봉투 결함에 같은 방식으로 멈추며 relay는 계속 돈다. DLT는 #21이 더한다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
-- 만료된 lease를 회수하지 않는다. 실행기를 넣은 뒤(#20) #21 전에 worker가 죽으면 작업이 `RUNNING`으로 남는다.
+- 만료된 lease를 회수하지 않는다. worker가 죽거나, 업무가 예외로 끝나거나, 완료를 커밋하지 못하면 작업이 `RUNNING`으로 남고 기다리던 후속 작업도 `WAITING_DEPENDENCY`로 남는다(#21).
 - offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수(#21)가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
-- 이벤트별 `payload` 검사와 executor slot 확보는 아직 없다. slot은 #20이 더한다.
-- `CURRENT_TIMESTAMP`는 트랜잭션을 시작한 시각이라 잠금을 기다린 만큼 lease가 짧아진다. 잠금을 기다린 뒤 lease가 유효한지 검사하는 코드(#20, #21)는 `clock_timestamp()`를 쓴다.
+- 이벤트별 `payload` 검사는 아직 없다.
+- 구독 재개가 진행 중인 poll과 겹치면 다음 레코드의 offset 확정이 한 번 조용히 빠질 수 있다(spring-kafka가 poll을 깨우는 신호를 확정 중에 받으면 무시한다). 같은 파티션의 뒤 레코드가 함께 확정하고, 그 전에 다시 받아도 inbox가 중복으로 거른다. 앞 레코드를 건너뛰지는 않는다.
+- 돌아오지 않는 handler는 자리를 계속 잡는다. 최대 실행 시간은 아직 없다.
+- 수락은 `CURRENT_TIMESTAMP`를 쓴다. 트랜잭션을 시작한 시각이라 잠금을 기다린 만큼 lease가 짧지만, 시작 heartbeat가 실제 시각으로 다시 잡는다. 잠금을 기다린 뒤 lease를 검사하는 코드는 `clock_timestamp()`를 쓴다.
 
 ## Lease · 실패 분류
 
@@ -98,7 +128,7 @@ sequenceDiagram
 
 업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. `attempt`는 되돌리지 않으며, 재처리와 실패가 아닌 중단 뒤의 재개는 `max_attempts`를 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
 
-초기 heartbeat 15~20초, lease 60초는 조정 가능한 시작값이다. P1에서 DB 지연과 executor 포화를 재현해 허용 지연을 정한다. worker 또는 relay가 생긴 효과를 잃지 않도록 파일은 attempt별 임시 경로에 쓴 뒤 checksum을 검사하고, 유효 token이 확보한 결과만 참조한다.
+heartbeat 15초, lease 60초로 시작한다. heartbeat 주기는 lease의 1/3을 넘지 못하고, 넘으면 worker가 뜨지 않는다. worker 또는 relay가 생긴 효과를 잃지 않도록 파일은 attempt별 임시 경로에 쓴 뒤 checksum을 검사하고, 유효 token이 확보한 결과만 참조한다.
 
 ## 관측
 

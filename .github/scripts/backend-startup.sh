@@ -41,7 +41,8 @@ for round in 1 2; do
   expect "api $round 회차 종료 코드(SIGTERM)" 143 "$code"
 done
 
-# HTTP 가 없는 역할은 로그로 기동을 확인한다. 보낼 명령이 없어 브로커에는 접속하지 않고, relay 의 DB 조회만 확인한다
+# HTTP 가 없는 역할은 로그로 기동을 확인한다. 브로커는 없다. orchestrator 의 결과 이벤트 구독은 연결 실패 경고를 남기며
+# 계속 다시 연결하고, relay 는 보낼 명령이 없어 DB 조회만 확인한다
 for role in orchestrator worker; do
   SPRING_PROFILES_ACTIVE=$role PROVIDER_MODE=fake KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:9 KAFKA_ENV=ci \
     java -jar "$jar" > "$logs/$role.log" 2>&1 &
