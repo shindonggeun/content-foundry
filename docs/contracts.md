@@ -170,7 +170,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 | 필드 | 값 | 기본값 | 읽는 곳 |
 | --- | --- | --- | --- |
-| `voiceId` | 등록된 음색의 ID 또는 `null`. 지금 등록된 음색은 가짜 공급사의 `fake-ko`뿐이다 | `null` | 음성(#51) |
+| `voiceId` | 등록된 음색의 ID 또는 `null`. 지금은 #51이 만들 가짜 음성 공급사의 `fake-ko`만 등록했다 | `null` | 음성(#51) |
 | `captionPresetId` | `workers/render/src/caption-presets.json`의 `id` | `default` | 렌더 타임라인 |
 | `targetDurationSeconds` | 30~60. 대본의 목표 길이(초) | 45 | 대본과 장면 |
 | `targetSceneCount` | 2~20. 장면 하나의 평균이 3~15초여야 한다 | 8 | 대본과 장면 |

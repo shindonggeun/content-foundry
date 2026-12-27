@@ -116,6 +116,17 @@ class PostgresMigrationTest @Autowired constructor(
         val (image, video) = "IMAGE_CENTRIC" to "AI_VIDEO_INCLUDED"
         listOf(emptyArray(), arrayOf("MANUAL"), arrayOf(image, null), arrayOf(image, image), arrayOf(image, video, image))
             .forEach { rejected("modes", "production_mode_priority" to it) }
+        // Java 값으로는 넣을 수 없는 것들. 24:00 은 다른 시각으로 읽히고, 첫 자리가 1 이 아닌 배열은 중복 비교를 빠져나간다
+        listOf(
+            Triple("minutes", "discovery_time", "24:00"),
+            Triple("minutes", "default_publish_time", "24:00"),
+            Triple("modes", "production_mode_priority", "[0:1]={$image,$image}"),
+        ).forEach { (constraint, column, value) ->
+            assertRejected("${PRODUCTION_SETTINGS}_$constraint") {
+                jdbc.sql("INSERT INTO $PRODUCTION_SETTINGS (channel_id, version, $column) VALUES (?, 2, '$value')")
+                    .param(channel).update()
+            }
+        }
 
         insert(PRODUCTION_SETTINGS, settings + ("production_mode_priority" to arrayOf(video, image)))
         listOf("UPDATE $PRODUCTION_SETTINGS SET voice_id = 'a'", "DELETE FROM $PRODUCTION_SETTINGS").forEach {
@@ -132,7 +143,10 @@ class PostgresMigrationTest @Autowired constructor(
             .schemas(schema).createSchemas(true).target(target).load().migrate()
         // 물음표를 붙이면 그 번호의 파일이 없어도 그 앞까지 적용한다
         migrate("7?")
-        val channel = channel(table = "$schema.channels")
+        // 뒤에 더해진 컬럼이 아직 없는 schema 라 channel() 을 쓰지 않는다
+        val channel = UUID.randomUUID()
+        jdbc.sql("INSERT INTO $schema.channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')")
+            .params(channel, randomSlug()).update()
         migrate("8")
         val versions = jdbc.sql("SELECT version FROM $schema.$PRODUCTION_SETTINGS WHERE channel_id = ? AND created_by IS NULL")
             .param(channel).query(Int::class.java).list()
@@ -539,8 +553,8 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun user(): UUID = userRow().let { insert("users", it); it["id"] as UUID }
 
-    private fun channel(slug: String = randomSlug(), table: String = "channels"): UUID = UUID.randomUUID().also {
-        insert(table, mapOf("id" to it, "slug" to slug, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
+    private fun channel(slug: String = randomSlug()): UUID = UUID.randomUUID().also {
+        insert("channels", mapOf("id" to it, "slug" to slug, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
     }
 
     private fun topicRow(channel: UUID) =

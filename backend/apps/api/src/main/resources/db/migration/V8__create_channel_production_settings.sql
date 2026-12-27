@@ -32,15 +32,16 @@ CREATE TABLE channel_production_settings (
         target_duration_seconds BETWEEN target_scene_count * 3 AND target_scene_count * 15),
     -- <@ 는 NULL 원소와 모르는 값을 거절한다. 방식이 둘이라 중복은 두 원소만 비교한다
     CONSTRAINT channel_production_settings_modes CHECK (
-        array_ndims(production_mode_priority) = 1
+        array_ndims(production_mode_priority) = 1 AND array_lower(production_mode_priority, 1) = 1
         AND cardinality(production_mode_priority) BETWEEN 1 AND 2
         AND production_mode_priority <@ ARRAY['IMAGE_CENTRIC', 'AI_VIDEO_INCLUDED']
         AND (cardinality(production_mode_priority) = 1
             OR production_mode_priority[1] <> production_mode_priority[2])),
     CONSTRAINT channel_production_settings_daily_count CHECK (daily_topic_count BETWEEN 1 AND 3),
-    -- 분 단위만 받는다
+    -- 분 단위만 받는다. TIME 은 24:00 도 저장하지만 HH:mm 으로 읽히지 않는다
     CONSTRAINT channel_production_settings_minutes CHECK (
-        EXTRACT(SECOND FROM discovery_time) = 0 AND EXTRACT(SECOND FROM default_publish_time) = 0)
+        EXTRACT(SECOND FROM discovery_time) = 0 AND discovery_time < '24:00'
+        AND EXTRACT(SECOND FROM default_publish_time) = 0 AND default_publish_time < '24:00')
 );
 
 -- V2 의 reject_row_change() 를 그대로 쓴다. 행 트리거는 TRUNCATE 에 실행되지 않으므로 따로 막는다
