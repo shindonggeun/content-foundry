@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.kafka.RejectedEnvelopeException
 import foundry.adapter.kafka.readWorkflowEvent
 import foundry.application.job.EventEnvelope
 import foundry.application.job.Job
@@ -11,6 +12,7 @@ import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readTopicManifest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -72,6 +74,18 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         // orchestrator 가 읽는 값과 같다
         val event = WorkflowEvent(succeeded.eventId, "JOB_SUCCEEDED", job.traceId, job.channelId, job.id)
         assertEquals(event, json.readWorkflowEvent("$envelope"))
+    }
+
+    /** 형식은 스키마, 길이는 `outbox_events.event_type` 과 같다. */
+    @Test
+    fun `an event type outside the contract is rejected by name`() {
+        val succeeded = EventEnvelope.succeeded(job(JobType.DISCOVERY_RUN), UUID.randomUUID())
+        fun read(type: String) =
+            json.readWorkflowEvent(json.writeValueAsString(succeeded).replace("\"JOB_SUCCEEDED\"", "\"$type\"")).eventType
+        listOf("JOB_ARCHIVED", "A".repeat(64)).forEach { assertEquals(it, read(it)) }
+        listOf("", "A", "job_succeeded", "_JOB", "JOB SUCCEEDED", "JOB\\nFAKE", "A".repeat(65)).forEach {
+            assertEquals("eventType", assertThrows(RejectedEnvelopeException::class.java) { read(it) }.field, it)
+        }
     }
 
     @ParameterizedTest

@@ -25,6 +25,10 @@ private const val HOLDS_LEASE =
     "j.id = :jobId AND j.status = 'RUNNING' AND j.dispatch_generation = :generation " +
         "AND j.lease_token = :leaseToken AND j.lease_until > clock_timestamp()"
 
+private const val WAITS_FOR =
+    "j.status = 'WAITING_DEPENDENCY' AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
+        "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
+
 /** `jobs`, `job_attempts`, `job_dependencies` */
 @Repository
 class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) : JobStore {
@@ -97,7 +101,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 """
                 UPDATE jobs
                 SET status = 'RUNNING', attempt = attempt + 1, worker_id = :workerId, lease_token = :leaseToken,
-                    lease_until = CURRENT_TIMESTAMP + :leaseSeconds * INTERVAL '1 second',
+                    lease_until = CURRENT_TIMESTAMP + :leaseMillis * INTERVAL '1 millisecond',
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = :jobId AND status = 'READY' AND dispatch_generation = :generation
                 RETURNING id, channel_id, type, dispatch_generation, attempt, lease_token, trace_id, input::text AS input
@@ -105,7 +109,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             )
             .param("workerId", workerId)
             .param("leaseToken", UUID.randomUUID())
-            .param("leaseSeconds", leaseTtl.toSeconds())
+            .param("leaseMillis", leaseTtl.toMillis())
             .param("jobId", jobId)
             .param("generation", generation)
             .query { rs, _ ->
@@ -140,21 +144,22 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     }
 
     override fun extendLease(job: AcceptedJob, leaseTtl: Duration): Boolean {
-        lock(job.id)
+        // 이 작업을 참조하는 행을 넣는 트랜잭션과 서로 막지 않는다
+        lock(job.id, "NO KEY UPDATE")
         return jdbc
             .sql(
                 """
-                UPDATE jobs AS j SET lease_until = clock_timestamp() + :leaseSeconds * INTERVAL '1 second'
+                UPDATE jobs AS j SET lease_until = clock_timestamp() + :leaseMillis * INTERVAL '1 millisecond'
                 WHERE $HOLDS_LEASE
                 """,
             )
             .holder(job)
-            .param("leaseSeconds", leaseTtl.toSeconds())
+            .param("leaseMillis", leaseTtl.toMillis())
             .update() == 1
     }
 
     override fun succeed(job: AcceptedJob): Job? {
-        lock(job.id)
+        lock(job.id, "UPDATE")
         val done = jdbc
             .sql(
                 """
@@ -183,29 +188,34 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     }
 
     /** 같은 작업을 두 이벤트가 함께 열어도, 뒤의 것은 잠금을 기다린 뒤 상태를 다시 보고 지나간다. */
-    override fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job> = jdbc
-        .sql(
-            """
-            UPDATE jobs AS j SET status = 'READY', updated_at = CURRENT_TIMESTAMP
-            WHERE j.status = 'WAITING_DEPENDENCY'
-              AND j.id IN (SELECT d.job_id FROM job_dependencies d
-                           WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)
-              AND NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
-                              WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')
-            RETURNING $JOB_COLUMNS
-            """,
-        )
-        .param("completedJobId", completedJobId)
-        .param("channelId", channelId)
-        .query { rs, _ -> rs.toJob() }
-        .list()
+    override fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job> {
+        // UPDATE 가 잠그는 순서는 실행 계획에 달려 있어, 후속이 여럿이면 두 결합이 서로를 기다릴 수 있다
+        jdbc.sql("SELECT 1 FROM jobs j WHERE $WAITS_FOR ORDER BY j.id FOR UPDATE")
+            .param("completedJobId", completedJobId)
+            .param("channelId", channelId)
+            .query().listOfRows()
+        return jdbc
+            .sql(
+                """
+                UPDATE jobs AS j SET status = 'READY', updated_at = CURRENT_TIMESTAMP
+                WHERE $WAITS_FOR
+                  AND NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
+                                  WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')
+                RETURNING $JOB_COLUMNS
+                """,
+            )
+            .param("completedJobId", completedJobId)
+            .param("channelId", channelId)
+            .query { rs, _ -> rs.toJob() }
+            .list()
+    }
 
     /**
      * lease 를 검사하기 전에 따로 잠근다. UPDATE 하나로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때
      * 기다리기 전에 검사한 만료 시각을 다시 보지 않는다.
      */
-    private fun lock(jobId: UUID) {
-        jdbc.sql("SELECT 1 FROM jobs WHERE id = :jobId FOR UPDATE").param("jobId", jobId).query().listOfRows()
+    private fun lock(jobId: UUID, strength: String) {
+        jdbc.sql("SELECT 1 FROM jobs WHERE id = :jobId FOR $strength").param("jobId", jobId).query().listOfRows()
     }
 
     private fun JdbcClient.StatementSpec.holder(job: AcceptedJob) =

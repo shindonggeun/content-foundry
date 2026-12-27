@@ -77,11 +77,15 @@ class WorkflowEventKafkaTest @Autowired constructor(
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["body", "jobId"])
+    @ValueSource(strings = ["body", "jobId", "eventType"])
     fun `a broken event stops the container and keeps its offset`(field: String, output: CapturedOutput) {
         val dag = workflow.startDag()
         val (a, b) = listOf(finish(dag.a), finish(dag.b))
-        val broken = if (field == "body") """{"payload":"PRIVATE-BODY""" else b.replace("\"jobId\": \"${dag.b.id}\"", "\"jobId\": null")
+        val broken = when (field) {
+            "body" -> """{"payload":"PRIVATE-BODY"""
+            "jobId" -> b.replace("\"jobId\": \"${dag.b.id}\"", "\"jobId\": null")
+            else -> b.replace("JOB_SUCCEEDED", "PRIVATE-BODY")
+        }
         assertFalse(broken == b)
         env.send(TOPIC, 0, listOf(a, broken, b))
         repeat(2) {

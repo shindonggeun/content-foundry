@@ -12,6 +12,7 @@ class RejectedEnvelopeException(val field: String) : RuntimeException("이벤트
 
 private val UUID_FORMAT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val TRACE_ID_FORMAT = Regex("[!-~]{1,128}")
+private val EVENT_TYPE_FORMAT = Regex("[A-Z][A-Z0-9_]{1,63}")
 
 /** 봉투에서 판정에 쓰는 필드만 확인하며 읽는다. 모르는 필드는 무시한다. */
 internal class EnvelopeReader(json: JsonMapper, value: String?) {
@@ -27,7 +28,7 @@ internal class EnvelopeReader(json: JsonMapper, value: String?) {
     }
 
     val eventId = uuid("eventId")
-    val eventType = text("eventType")
+    val eventType = text("eventType", EVENT_TYPE_FORMAT)
     val traceId = text("traceId", TRACE_ID_FORMAT)
     val channelId = uuid("channelId")
 

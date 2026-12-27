@@ -61,7 +61,7 @@ class JobJoinPostgresTest @Autowired constructor(
         assertEquals(AcceptResult.Accepted::class, acceptance.accept(workflow.command(dag.next))::class)
     }
 
-    /** 두 형제의 이벤트와 그 중복이 모두 후속 작업의 잠금 앞에서 만난다. */
+    /** 두 형제의 이벤트는 후속 작업의 잠금을, 그 중복은 먼저 온 이벤트가 넣은 inbox 키를 기다린다. */
     @Test
     fun `events handled at once open the waiting job once`() {
         val dag = workflow.startDag()
@@ -77,6 +77,27 @@ class JobJoinPostgresTest @Autowired constructor(
         assertEquals("READY", workflow.status(dag.next))
         assertEquals(listOf("DISCOVERY_RUN_REQUESTED"), workflow.outbox(dag.next))
         assertEquals(events.associate { it.eventId to "ACCEPTED" }, workflow.inbox(ROLE))
+    }
+
+    /**
+     * 함께 열리는 작업은 id 순으로 잠근다. 두 결합의 순서가 다르면 하나씩 잡고 서로를 기다린다.
+     * 두 결합의 순서는 실행 계획에 달려 있어, 한쪽은 id 순으로 잠그는 연결로 대신한다.
+     */
+    @Test
+    fun `jobs that open together are locked in one order`() {
+        val dag = workflow.startDag(waiting = 2)
+        val event = listOf(finish(dag.b), finish(dag.a)).last()
+        val (second, first) = dag.waiting.map { it.id }
+        val result = Executors.newSingleThreadExecutor().use { executor ->
+            workflow.whileLocked(first) { holder ->
+                executor.submit(Callable { join.handle(event) }).also {
+                    workflow.awaitBlocked(holder, 1)
+                    holder.createStatement().use { it.executeQuery("SELECT 1 FROM jobs WHERE id = '$second' FOR UPDATE") }
+                }
+            }.get(20, TimeUnit.SECONDS)
+        }
+        assertEquals(setOf(first, second), (result as JoinResult.Released).jobIds.toSet())
+        assertEquals(List(2) { listOf("DISCOVERY_RUN_REQUESTED") }, dag.waiting.map(workflow::outbox))
     }
 
     /** 이벤트는 신호일 뿐이고 판정은 DB 상태로 한다. */

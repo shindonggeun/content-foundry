@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class JobRunner(
     private val heartbeat: (AcceptedJob) -> Boolean,
     private val succeed: (AcceptedJob) -> Boolean,
+    private val leaseTtl: Duration,
     private val heartbeatInterval: Duration,
     private val shutdownGrace: Duration,
     heartbeatThreads: Int,
@@ -30,8 +31,14 @@ class JobRunner(
 
     /** 동시 실행 수는 자리가 제한한다. 고정 풀은 자리를 반납한 스레드가 끝나기 전에 온 다음 작업을 줄 세운다. */
     private val executions = Executors.newCachedThreadPool(threads("job"))
-    private val heartbeats = ScheduledThreadPoolExecutor(heartbeatThreads, threads("job-heartbeat"))
-        .apply { removeOnCancelPolicy = true }
+    private val heartbeats = scheduler(heartbeatThreads, "job-heartbeat")
+
+    /** DB 를 부르지 않는다. 끝난 실행의 heartbeat 까지 막혀 [heartbeats] 의 스레드가 모두 찰 수 있어 따로 둔다. */
+    private val expiries = scheduler(1, "job-lease-expiry")
+
+    /** 이 뒤에 돌아온 실행은 interrupt 때문에 일을 마치지 못하고 돌아왔을 수 있다. */
+    @Volatile
+    private var closing = false
 
     /**
      * 바로 돌아온다. 실행이 끝나면 [slot] 을 반납한다.
@@ -49,8 +56,10 @@ class JobRunner(
                 log.warn("종료 전에 끝나지 않은 실행을 중단합니다. 작업은 RUNNING 으로 남습니다")
             }
         } finally {
+            closing = true
             executions.shutdownNow()
             heartbeats.shutdownNow()
+            expiries.shutdownNow()
         }
     }
 
@@ -62,18 +71,26 @@ class JobRunner(
         private val lease = Lease()
         private lateinit var thread: Thread
 
-        /** 완료와 heartbeat 가 겹치지 않게 이 객체의 잠금으로 지킨다. true 면 heartbeat 의 결과를 버린다. */
-        private var finished = false
+        /**
+         * true 면 뒤늦게 온 heartbeat 결과와 만료를 버린다. 스레드가 완료를 커밋하거나 다음 작업을 하고 있다.
+         * [Lease.lost], [expiry], interrupt 와 함께 이 객체의 잠금으로 지킨다. DB 를 부르는 동안에는 잡지 않는다.
+         */
+        private var ended = false
+        private var expiry: ScheduledFuture<*>? = null
+
+        @Volatile
+        private var extendedAt = 0L
 
         override fun run() {
-            MDC.putCloseable("traceId", job.traceId).use {
+            traced {
                 thread = Thread.currentThread()
                 var beats: ScheduledFuture<*>? = null
                 try {
                     // ACK 가 늦어 만료된 lease 로 시작하지 않는다
-                    if (heartbeat(job)) {
+                    if (extend()) {
                         val interval = heartbeatInterval.toMillis()
                         beats = heartbeats.scheduleWithFixedDelay(::beat, interval, interval, TimeUnit.MILLISECONDS)
+                        watchExpiry()
                         handler.run(job, lease)
                         complete()
                     } else {
@@ -82,7 +99,10 @@ class JobRunner(
                 } catch (failure: Throwable) {
                     log.error("작업을 끝내지 못했습니다. RUNNING 으로 남습니다 jobId={} cause={}", job.id, failure.kinds())
                 } finally {
-                    synchronized(this) { finished = true }
+                    synchronized(this) {
+                        ended = true
+                        expiry?.cancel(false)
+                    }
                     beats?.cancel(false)
                     // lease 를 잃었을 때 건 interrupt 를 스레드에 남기지 않는다
                     Thread.interrupted()
@@ -91,34 +111,65 @@ class JobRunner(
             }
         }
 
-        private fun complete() = synchronized(this) {
-            finished = true
+        private fun complete() {
+            val valid = synchronized(this) {
+                ended = true
+                !lease.lost && !closing
+            }
             when {
-                lease.lost -> log.warn("lease 를 잃은 실행의 결과를 버립니다 jobId={}", job.id)
+                !valid -> log.warn("lease 를 잃었거나 종료 중이라 실행의 결과를 버립니다 jobId={}", job.id)
                 succeed(job) -> log.info("작업을 끝냈습니다 jobId={}", job.id)
                 else -> log.warn("끝내기 전에 lease 를 잃어 결과를 버립니다 jobId={}", job.id)
             }
         }
 
+        /** 부르기 전의 시각을 남긴다. DB 는 그 뒤의 시각부터 lease 를 세므로 여기서 먼저 만료된다. */
+        private fun extend(): Boolean {
+            val calledAt = System.nanoTime()
+            return heartbeat(job).also { if (it) extendedAt = calledAt }
+        }
+
         private fun beat() {
-            MDC.putCloseable("traceId", job.traceId).use {
-                synchronized(this) {
-                    if (finished || lease.lost) return
-                    try {
-                        if (heartbeat(job)) return
-                        log.warn("lease 를 잃어 실행을 중단합니다 jobId={}", job.id)
-                        lease.lost = true
-                        thread.interrupt()
-                    } catch (failure: Throwable) {
-                        // 늘어났는지 모를 뿐 잃은 것은 아니다. 밖으로 던지면 다음 주기가 없다
-                        log.warn("heartbeat 를 보내지 못했습니다. 다음 주기에 다시 합니다 jobId={} cause={}", job.id, failure.kinds())
-                    }
+            traced {
+                if (synchronized(this) { ended || lease.lost }) return
+                try {
+                    if (!extend()) lose("heartbeat 가 거절됐습니다")
+                } catch (failure: Throwable) {
+                    // 늘어났는지 모를 뿐 잃은 것은 아니다. 밖으로 던지면 다음 주기가 없다
+                    log.warn("heartbeat 를 보내지 못했습니다. 다음 주기에 다시 합니다 jobId={} cause={}", job.id, failure.kinds())
                 }
             }
         }
+
+        /** heartbeat 가 계속 실패하거나 DB 에서 막히면 거절이 오지 않아, 만료된 것을 시각으로만 알 수 있다. */
+        private fun watchExpiry() {
+            synchronized(this) {
+                if (!ended && !lease.lost) expiry = expiries.schedule(::checkExpiry, untilExpiry(), TimeUnit.NANOSECONDS)
+            }
+        }
+
+        private fun checkExpiry() {
+            traced { if (untilExpiry() > 0) watchExpiry() else lose("heartbeat 를 보내지 못한 채 만료됐습니다") }
+        }
+
+        private fun untilExpiry() = leaseTtl.toNanos() - (System.nanoTime() - extendedAt)
+
+        private fun lose(reason: String) {
+            synchronized(this) {
+                if (ended || lease.lost) return
+                log.warn("lease 를 잃어 실행을 중단합니다. {} jobId={}", reason, job.id)
+                lease.lost = true
+                thread.interrupt()
+            }
+        }
+
+        private inline fun traced(work: () -> Unit) = MDC.putCloseable("traceId", job.traceId).use { work() }
     }
 
     private companion object {
+        fun scheduler(size: Int, name: String) =
+            ScheduledThreadPoolExecutor(size, threads(name)).apply { removeOnCancelPolicy = true }
+
         fun threads(name: String): (Runnable) -> Thread {
             val count = AtomicInteger()
             return { Thread(it, "$name-${count.incrementAndGet()}") }

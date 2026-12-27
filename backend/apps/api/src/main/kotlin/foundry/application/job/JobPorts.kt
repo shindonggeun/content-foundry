@@ -76,7 +76,8 @@ interface JobHandler {
     /**
      * 트랜잭션 밖의 실행 스레드에서 부른다. 정상 반환이 성공이므로 끝내지 못했으면 예외를 던진다.
      *
-     * lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 그 뒤의 반환과 예외는 버린다.
+     * lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 종료 유예가 지났을 때는 interrupt 만 걸린다.
+     * 어느 쪽이든 그 뒤의 반환과 예외는 버리고 작업은 RUNNING 으로 남는다.
      */
     fun run(job: AcceptedJob, lease: Lease)
 }

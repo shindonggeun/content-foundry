@@ -4,6 +4,7 @@ import foundry.application.job.AcceptedJob
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobRunner
 import foundry.application.job.JobType
+import foundry.application.job.Lease
 import foundry.support.RecordingHandler
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,9 +16,11 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -135,29 +138,144 @@ class JobRunnerTest {
         assertEquals(1, completions.get())
     }
 
-    /** 겹치면 끝난 작업의 heartbeat 가 거절돼, 완료를 커밋하는 스레드를 interrupt 한다. */
-    @Test
-    fun `no heartbeat is sent while the job is being completed`() {
-        val beating = CountDownLatch(2)
-        lateinit var beatThread: Thread
-        var completing = false
-        var overlapped = false
+    /** 거절이 오지 않아도 만료를 안다. 하나뿐인 heartbeat 스레드가 막혀 있어도 같다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a lease that was not extended in time is lost`(stuck: Boolean) {
+        val answer = CountDownLatch(1)
         runner = runner(
             heartbeat = {
-                beatThread = Thread.currentThread()
-                if (completing) overlapped = true
-                beating.countDown()
+                if (beats.incrementAndGet() > 1) if (stuck) answer.await() else error("database is down")
                 true
             },
+            ttl = 200,
+        )
+        var lost = false
+        run(
+            RecordingHandler { _, lease ->
+                assertThrows(InterruptedException::class.java) { CountDownLatch(1).await() }
+                lost = lease.lost
+            },
+        )
+        assertTrue(lost)
+        assertEquals(0, completions.get())
+        answer.countDown()
+    }
+
+    @Test
+    fun `a lease that keeps being extended does not expire`() {
+        runner = runner(ttl = 1_500)
+        var lost = true
+        run(
+            RecordingHandler { _, lease ->
+                val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_000)
+                while (!lease.lost && System.nanoTime() < end) Thread.onSpinWait()
+                lost = lease.lost
+            },
+        )
+        assertFalse(lost)
+        assertEquals(1, completions.get())
+    }
+
+    /** DB 는 응답이 오기 전부터 lease 를 센다. 응답을 받은 때부터 세면 여기서는 만료되지 않는다. */
+    @Test
+    fun `the time a heartbeat takes counts against the lease`() {
+        runner = runner(
+            heartbeat = {
+                val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(100)
+                while (System.nanoTime() < end) Thread.onSpinWait()
+                true
+            },
+            interval = 10,
+            ttl = 130,
+        )
+        run(RecordingHandler { _, _ -> assertThrows(InterruptedException::class.java) { CountDownLatch(1).await() } })
+        assertEquals(0, completions.get())
+    }
+
+    /** 완료가 먼저 커밋되면 뒤의 heartbeat 는 거절된다. 커밋하는 스레드를 interrupt 하면 안 된다. */
+    @Test
+    fun `a heartbeat refused while the job is being completed changes nothing`() {
+        val beating = CountDownLatch(1)
+        val completing = AtomicBoolean()
+        lateinit var beatThread: Thread
+        lateinit var given: Lease
+        var interrupted = true
+        runner = runner(
+            heartbeat = {
+                beats.incrementAndGet() == 1 || refuseWhen(completing) { beatThread = Thread.currentThread(); beating.countDown() }
+            },
             succeed = {
-                completing = true
-                // 다음 heartbeat 가 완료를 기다리며 멈출 때까지 커밋하지 않는다
-                while (!overlapped && beatThread.state != Thread.State.BLOCKED) Thread.onSpinWait()
+                completing.set(true)
+                awaitIdle(beatThread)
+                interrupted = Thread.currentThread().isInterrupted
+                completions.incrementAndGet()
                 true
             },
         )
-        run(RecordingHandler { _, _ -> beating.await() })
-        assertFalse(overlapped)
+        run(RecordingHandler { _, lease -> given = lease; beating.await() })
+        assertFalse(interrupted)
+        assertFalse(given.lost)
+        assertEquals(1, completions.get())
+    }
+
+    /** 막힌 heartbeat 는 완료와 자리 반납을 막지 않고, 뒤늦게 거절돼도 같은 스레드의 다음 작업을 건드리지 않는다. */
+    @Test
+    fun `a stuck heartbeat holds up neither the completion nor the next job`() {
+        val stuck = CountDownLatch(1)
+        val answered = AtomicBoolean()
+        lateinit var beatThread: Thread
+        lateinit var worker: Thread
+        runner = runner(
+            heartbeat = {
+                it !== job || beats.incrementAndGet() == 1 ||
+                    refuseWhen(answered) { beatThread = Thread.currentThread(); stuck.countDown() }
+            },
+            heartbeatThreads = 2,
+        )
+        run(RecordingHandler { _, _ -> worker = Thread.currentThread(); stuck.await() })
+        assertEquals(1, completions.get())
+
+        awaitIdle(worker)
+        val done = CountDownLatch(1)
+        var reused = false
+        var interrupted = true
+        val next = RecordingHandler { _, _ ->
+            reused = Thread.currentThread() === worker
+            answered.set(true)
+            awaitIdle(beatThread)
+            interrupted = Thread.currentThread().isInterrupted
+            done.countDown()
+        }
+        runner.start(accepted(), next, checkNotNull(slots.tryReserve()))
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        assertTrue(reused)
+        assertFalse(interrupted)
+    }
+
+    /** 끝난 작업의 heartbeat 가 스레드를 잡고 있으면 막힌 heartbeat 는 실행 중인 작업보다 많아진다. */
+    @Test
+    fun `expiry is noticed while heartbeats of finished jobs are stuck`() {
+        val stuck = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val started = ConcurrentHashMap.newKeySet<UUID>()
+        runner = runner(
+            heartbeat = {
+                if (!started.add(it.id)) { stuck.countDown(); answer.await() }
+                true
+            },
+            ttl = 1_000,
+            heartbeatThreads = 2,
+        )
+        run(RecordingHandler { _, _ -> stuck.await() })
+        val interrupted = CountDownLatch(1)
+        val next = RecordingHandler { _, _ ->
+            assertThrows(InterruptedException::class.java) { CountDownLatch(1).await() }
+            interrupted.countDown()
+        }
+        runner.start(accepted(), next, checkNotNull(slots.tryReserve()))
+        assertTrue(interrupted.await(10, TimeUnit.SECONDS))
+        answer.countDown()
     }
 
     @Test
@@ -185,11 +303,20 @@ class JobRunnerTest {
         awaitReleased()
     }
 
-    @Test
-    fun `closing interrupts a job that does not finish in time`() {
+    /** interrupt 를 삼키고 정상으로 돌아와도 일을 마친 것이 아니다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `closing interrupts a job that does not finish in time and drops its result`(swallowed: Boolean) {
         runner = runner(grace = 50)
         val running = CountDownLatch(1)
-        val handler = RecordingHandler { _, _ -> running.countDown(); CountDownLatch(1).await() }
+        val handler = RecordingHandler { _, _ ->
+            running.countDown()
+            try {
+                CountDownLatch(1).await()
+            } catch (interrupted: InterruptedException) {
+                if (!swallowed) throw interrupted
+            }
+        }
         runner.start(job, handler, checkNotNull(slots.tryReserve()))
         assertTrue(running.await(10, TimeUnit.SECONDS))
         runner.close()
@@ -205,8 +332,25 @@ class JobRunnerTest {
         heartbeat: (AcceptedJob) -> Boolean = { if (it === job) beats.incrementAndGet() else otherBeat(); true },
         succeed: (AcceptedJob) -> Boolean = { if (it === job) completions.incrementAndGet(); true },
         interval: Long = 20,
+        ttl: Long = 60_000,
         grace: Long = 10_000,
-    ) = JobRunner(heartbeat, succeed, Duration.ofMillis(interval), Duration.ofMillis(grace), heartbeatThreads = 1)
+        heartbeatThreads: Int = 1,
+    ) = JobRunner(
+        heartbeat, succeed, leaseTtl = Duration.ofMillis(ttl), heartbeatInterval = Duration.ofMillis(interval),
+        shutdownGrace = Duration.ofMillis(grace), heartbeatThreads = heartbeatThreads,
+    )
+
+    /** DB 에서 막힌 heartbeat. [answered] 가 true 가 되면 거절한다. 기다리는 동안 [awaitIdle] 이 보는 상태는 RUNNABLE 이다. */
+    private fun refuseWhen(answered: AtomicBoolean, blocked: () -> Unit): Boolean {
+        blocked()
+        while (!answered.get()) Thread.onSpinWait()
+        return false
+    }
+
+    /** 스레드 풀의 [thread] 가 하던 일을 마치고 다음 일을 기다린다. */
+    private fun awaitIdle(thread: Thread) {
+        while (thread.state != Thread.State.WAITING && thread.state != Thread.State.TIMED_WAITING) Thread.onSpinWait()
+    }
 
     private fun run(handler: RecordingHandler) {
         runner.start(job, handler, checkNotNull(slots.tryReserve()))
