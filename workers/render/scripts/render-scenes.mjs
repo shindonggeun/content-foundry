@@ -6,7 +6,7 @@ import {performance} from 'node:perf_hooks';
 import {renderFrames, renderTimeline, withRenderSession} from '../src/render-timeline.ts';
 import {callFf, workerDir} from '../src/render-tools.ts';
 import {frameAt} from '../src/timeline.ts';
-import {chordMusic, shapePicture, speechLikeVoice, sunriseClip} from './sample-media.mjs';
+import {chimeEffect, chordMusic, shapePicture, speechLikeVoice, sunriseClip, whooshEffect} from './sample-media.mjs';
 
 const output = join(workerDir, 'out');
 const target = {width: 1080, height: 1920, fps: 30, durationMs: 45_000};
@@ -24,7 +24,7 @@ const sentences = [
 const crossfade = {type: 'crossfade', durationMs: 500};
 const slideLeft = {type: 'slide-left', durationMs: 400};
 const clipMs = 15_000;
-/** cues 는 장면에 넣을 문장 수, captures 는 결과 영상에서 뽑을 시각이다. */
+/** cues 는 장면에 넣을 문장 수, emphasis 는 강조할 자막의 순서, captures 는 결과 영상에서 뽑을 시각이다. */
 const compositions = [
   {
     name: 'scenes-8-images',
@@ -38,6 +38,7 @@ const compositions = [
       {durationMs: 5_600, cues: 2, assetId: 'picture-7', motion: 'pan-down', transition: crossfade},
       {durationMs: 5_600, cues: 2, assetId: 'picture-8', motion: 'zoom-out', transition: slideLeft},
     ],
+    emphasis: [4, 13],
     captures: {'zoom-start': 0, 'zoom-end': 5_500, crossfade: 5_850, 'slide-left': 11_400},
   },
   {
@@ -50,6 +51,7 @@ const compositions = [
       {durationMs: 6_000, cues: 2, assetId: 'picture-4', transition: crossfade},
       {durationMs: 6_000, cues: 2, assetId: 'picture-5', motion: 'zoom-out'},
     ],
+    emphasis: [6],
     captures: {'video-start': 12_250, 'video-end': 26_900, 'slide-over-video': 27_200},
   },
 ];
@@ -59,8 +61,8 @@ const only = process.argv[2];
 const selected = compositions.filter(({name}) => !only || name === only);
 assert(selected.length, `Unknown composition "${only}". Use one of: ${compositions.map(({name}) => name).join(', ')}`);
 
-/** 음성 사이 간격이 같도록 장면마다 자막을 놓고, 자막은 다음 음성이 시작할 때까지 둔다. */
-function buildTimeline({scenes}, assets) {
+/** 음성 사이 간격이 같도록 장면마다 자막을 놓고, 자막은 다음 음성이 시작할 때까지 둔다. 효과음은 전환과 강조할 자막에 맞춘다. */
+function buildTimeline({scenes, emphasis}, assets) {
   const assetOf = (assetId) => assets.find(({id}) => id === assetId);
   const captions = [];
   let sceneStart = 0;
@@ -78,10 +80,14 @@ function buildTimeline({scenes}, assets) {
     sceneStart += durationMs;
     return {startMs: sceneStart - durationMs, endMs: sceneStart, ...scene};
   });
-  const used = new Set(['music', ...placed.map(({assetId}) => assetId), ...captions.map(({voiceAssetId}) => voiceAssetId)]);
+  const soundEffects = [
+    ...placed.filter(({transition}) => transition).map(({startMs}) => ({startMs, assetId: 'whoosh', gainDb: -12})),
+    ...emphasis.map((index) => ({startMs: captions[index].startMs, assetId: 'chime', gainDb: -12})),
+  ].sort((first, second) => first.startMs - second.startMs);
+  const used = new Set(['music', ...[...placed, ...soundEffects].map(({assetId}) => assetId), ...captions.map(({voiceAssetId}) => voiceAssetId)]);
   return {
     schemaVersion: 1, target, assets: assets.filter(({id}) => used.has(id)),
-    tracks: {scenes: placed, music: {assetId: 'music', gainDb: -14}, captions},
+    tracks: {scenes: placed, music: {assetId: 'music', gainDb: -16}, soundEffects, captions},
   };
 }
 
@@ -104,6 +110,8 @@ async function createAssets(inputDir) {
     await add(`voice-${index + 1}`, 'AUDIO', 'wav', wav, {durationMs});
   }
   await add('music', 'AUDIO', 'wav', chordMusic(target.durationMs), {durationMs: target.durationMs, rightsStatus: 'CLEARED'});
+  await add('whoosh', 'AUDIO', 'wav', whooshEffect(400), {durationMs: 400, rightsStatus: 'CLEARED'});
+  await add('chime', 'AUDIO', 'wav', chimeEffect(500), {durationMs: 500, rightsStatus: 'CLEARED'});
   // 다음 장면의 전환이 덮는 동안에도 영상이 이어지도록 그만큼 길게 만든다.
   const durationMs = clipMs + slideLeft.durationMs;
   await sunriseClip(join(inputDir, 'clip.mp4'), durationMs);
@@ -122,6 +130,12 @@ await withRenderSession(output, async (session) => {
   const sampleMilliseconds = since(assetsStarted);
 
   const timelines = selected.map((composition) => JSON.stringify(buildTimeline(composition, assets), null, 2));
+  // 음악을 줄이지 않은 입력은 인코딩하기 전에 거절돼야 한다.
+  const loud = JSON.parse(timelines.at(-1));
+  loud.tracks.music.gainDb = 0;
+  await assert.rejects(renderFrames(session, {timelineJson: JSON.stringify(loud), inputDir}, []),
+    /Music is too loud for the voices:\n- Caption 1 at \d+ms has a voice at/);
+
   const repeatStarted = performance.now();
   // 마지막 캡처는 전환 중인 프레임이다.
   const repeatFrame = frameAt(Object.values(selected.at(-1).captures).at(-1), target.fps);

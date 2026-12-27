@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Content Foundry render timeline v1",
-  "description": "형식만 검사한다. 자막과 장면의 순서와 길이, 음성 길이, 파일 종류와 음악 권리, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역, 실제 파일의 해시와 길이는 렌더 워커가 렌더 전에 검사한다.",
+  "description": "형식만 검사한다. 자막과 장면의 순서와 길이, 음성 길이, 파일 종류와 음악·효과음 권리, 효과음 겹침, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역, 실제 파일의 해시와 길이, 음악 대비 음성 음량은 렌더 워커가 렌더 전에 검사한다.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "target", "tracks"],
@@ -25,7 +25,7 @@
       }
     },
     "assets": {
-      "description": "장면, 음성, 음악이 쓰는 로컬 파일. tracks.scenes 와 함께만 쓴다.",
+      "description": "장면, 음성, 음악, 효과음이 쓰는 로컬 파일. tracks.scenes 와 함께만 쓴다.",
       "type": "array",
       "minItems": 1,
       "maxItems": 200,
@@ -48,7 +48,7 @@
             "minimum": 1
           },
           "rightsStatus": {
-            "description": "asset-ref 의 값을 그대로 옮긴다. 음악은 CLEARED 만 받는다.",
+            "description": "asset-ref 의 값을 그대로 옮긴다. 음악과 효과음은 CLEARED 만 받는다.",
             "enum": ["REVIEW_REQUIRED", "CLEARED", "NOT_PUBLISHABLE"]
           }
         },
@@ -118,6 +118,22 @@
               "type": "number",
               "minimum": -40,
               "maximum": 0
+            }
+          }
+        },
+        "soundEffects": {
+          "description": "장면 전환과 강조 지점에 한 번씩 재생하는 효과음. tracks.scenes 와 함께만 쓴다. 시작 순서로 적고 서로 겹치지 않는다.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 120,
+          "items": {
+            "type": "object",
+            "required": ["startMs", "assetId", "gainDb"],
+            "additionalProperties": false,
+            "properties": {
+              "startMs": { "type": "integer", "minimum": 0, "maximum": 60000 },
+              "assetId": { "$ref": "#/$defs/assetId" },
+              "gainDb": { "description": "원본 대비 음량.", "type": "number", "minimum": -40, "maximum": 0 }
             }
           }
         },

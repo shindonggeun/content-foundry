@@ -37,6 +37,7 @@ export type SceneVideoProps = {
   readonly captionBoxes?: readonly CaptionBox[];
 };
 
+const volumeOf = (gainDb: number) => 10 ** (gainDb / 20);
 const cover = {width: '100%', height: '100%', objectFit: 'cover'} as const;
 
 function SceneLayer({placement, asset}: {readonly placement: SceneFrames; readonly asset: TimelineAsset}) {
@@ -61,7 +62,7 @@ function SceneLayer({placement, asset}: {readonly placement: SceneFrames; readon
 }
 
 export function SceneVideo({timeline, preset, font}: SceneVideoProps) {
-  const {target: {fps}, tracks: {music, captions}} = timeline;
+  const {target: {fps}, tracks: {music, soundEffects, captions}} = timeline;
   const cue = captionAt(timeline, useCurrentFrame());
   const {delayRender, continueRender, cancelRender} = useDelayRender();
   const [fontHandle] = useState(() => delayRender('Load registered caption font'));
@@ -88,7 +89,17 @@ export function SceneVideo({timeline, preset, font}: SceneVideoProps) {
           </Sequence>
         );
       })}
-      {music && <Html5Audio src={staticFile(inputPath(assetOf(music.assetId)))} volume={10 ** (music.gainDb / 20)} />}
+      {music && <Html5Audio src={staticFile(inputPath(assetOf(music.assetId)))} volume={volumeOf(music.gainDb)} />}
+      {soundEffects?.map(({startMs, assetId, gainDb}, index) => {
+        const effect = assetOf(assetId);
+        return (
+          <Sequence
+            key={`effect-${index}`} from={frameAt(startMs, fps)} durationInFrames={frameAt(effect.durationMs!, fps)}
+          >
+            <Html5Audio src={staticFile(inputPath(effect))} volume={volumeOf(gainDb)} />
+          </Sequence>
+        );
+      })}
     </AbsoluteFill>
   );
 }

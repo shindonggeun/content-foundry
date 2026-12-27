@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {parseTimeline} from '../src/parse-timeline.ts';
-import type {CaptionCue, CaptionTimeline, Scene, TimelineAsset} from '../src/timeline.ts';
+import type {CaptionCue, CaptionTimeline, Scene, SoundEffect, TimelineAsset} from '../src/timeline.ts';
 
 const asset = (id: string, change: Partial<TimelineAsset> = {}): TimelineAsset => ({
   id, kind: 'IMAGE', file: `${id}.png`, sha256: '0'.repeat(64), rightsStatus: 'NOT_PUBLISHABLE', ...change,
@@ -74,6 +74,7 @@ test('assets, voices and music need scenes', () => {
     {...base, tracks: {captions: [plain]}},
     {...base, assets: undefined, tracks: {captions: [plain], music}},
     {...base, assets: undefined, tracks: {captions: [captions[0]]}},
+    {...base, assets: undefined, tracks: {captions: [plain], soundEffects: [{startMs: 0, assetId: 'whoosh', gainDb: -12}]}},
   ]) rejects(JSON.parse(JSON.stringify(input)), /need tracks\.scenes/);
 });
 
@@ -160,4 +161,46 @@ test('music must be cleared and long enough without looping', () => {
     rejects(withAsset(5, {rightsStatus}), new RegExp(`Music asset "song" is ${rightsStatus}, but music must be CLEARED`));
   }
   rejects(withAsset(5, {durationMs: 11_999}), /Music asset "song" is 11999ms, but the video is 12000ms/);
+});
+
+const withEffects = (effects: readonly SoundEffect[], change: Partial<TimelineAsset> = {}): CaptionTimeline => ({
+  ...withTracks({soundEffects: effects}),
+  assets: [...assets, audio('whoosh', 400, {rightsStatus: 'CLEARED', ...change})],
+});
+const effectAt = (startMs: number, change: Partial<SoundEffect> = {}): SoundEffect =>
+  ({startMs, assetId: 'whoosh', gainDb: -12, ...change});
+
+test('sound effects may touch each other and the end of the video', () => {
+  parseTimeline(withEffects([effectAt(0), effectAt(400), effectAt(11_600)]));
+  rejects(withEffects([effectAt(4_000), effectAt(4_399)]),
+    /Sound effect 2 at 4399ms starts before sound effect 1 ends at 4400ms/);
+  rejects(withEffects([effectAt(9_000), effectAt(4_000)]),
+    /Sound effect 2 at 4000ms starts before sound effect 1 ends at 9400ms/);
+  rejects(withEffects([effectAt(11_601)]), /Sound effect 1 at 11601ms plays until 12034ms, after the video ends at 12000ms/);
+});
+
+test('sound effects need a cleared sound that is in assets', () => {
+  for (const rightsStatus of ['REVIEW_REQUIRED', 'NOT_PUBLISHABLE'] as const) {
+    rejects(withEffects([effectAt(0)], {rightsStatus}),
+      new RegExp(`Sound effect asset "whoosh" is ${rightsStatus}, but sound effects must be CLEARED`));
+  }
+  rejects(withEffects([effectAt(0, {assetId: 'missing'})]), /Sound effect 1 at 0ms uses asset "missing", which is not in assets/);
+  rejects(withEffects([effectAt(0, {assetId: 'picture'})]), /Sound effect 1 at 0ms needs AUDIO, but asset "picture" is IMAGE/);
+  rejects({...withEffects([]), tracks: base.tracks}, /Asset "whoosh" is not used by any scene, voice, music or sound effect/);
+});
+
+test('sound effect format rules come from the schema', () => {
+  for (const change of [{gainDb: 0.1}, {gainDb: -41}, {startMs: -1}, {startMs: 0.5}, {assetId: 'A'}, {volume: 1}]) {
+    rejects(withEffects([effectAt(0, change)]), /schema: \/tracks\/soundEffects\/0/);
+  }
+  rejects(withEffects([]), /schema: \/tracks\/soundEffects /);
+});
+
+test('sound effects do not fill the time without a voice or music', () => {
+  const whoosh = audio('whoosh', 400, {rightsStatus: 'CLEARED'});
+  const soundEffects = [effectAt(3_500)];
+  rejects({...base, assets: [...assets.slice(0, 3), whoosh], tracks: {scenes, captions: [], soundEffects}},
+    /Scenes need at least one voice or music/);
+  rejects({...base, assets: [...assets.slice(0, 5), whoosh], tracks: {scenes, captions, soundEffects}},
+    /Video without music has no voice for 2500ms from 2500ms to 5000ms/);
 });

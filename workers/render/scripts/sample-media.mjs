@@ -59,6 +59,27 @@ export function chordMusic(durationMs) {
   });
 }
 
+/** 장면이 바뀔 때 스쳐 가는 바람 소리. */
+export function whooshEffect(durationMs) {
+  let seed = 1;
+  let filtered = 0;
+  return synthesize(durationMs, (seconds) => {
+    // 난수 대신 정해진 수열을 써서 만들 때마다 같은 파일이 나온다.
+    seed = seed * 48_271 % 2_147_483_647;
+    const swell = Math.sin(Math.PI * seconds * 1_000 / durationMs) ** 2;
+    filtered += (0.02 + 0.3 * swell) * (seed / 1_073_741_824 - 1 - filtered);
+    return swell * filtered;
+  });
+}
+
+/** 강조할 때 한 번 울리는 종소리. */
+export function chimeEffect(durationMs) {
+  return synthesize(durationMs, (seconds) => {
+    const envelope = Math.min(1, seconds * 200) * Math.exp(-9 * seconds) * Math.min(1, (durationMs / 1_000 - seconds) * 50);
+    return envelope * (0.5 * wave(1_320, seconds) + 0.25 * wave(2_640, seconds));
+  });
+}
+
 // 가운데가 0, 화면을 채웠을 때 보이는 가로 끝이 ±1 인 좌표로 도형 안쪽인지 답한다.
 const shapes = [
   (x, y) => Math.hypot(x, y) < 0.6,
