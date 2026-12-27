@@ -17,6 +17,7 @@ import foundry.application.connection.TokenFile
 import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
+import foundry.application.notification.NotificationRequests
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.TestTokenDir
@@ -104,6 +105,7 @@ class RoleStartupTest {
         assertEquals(0, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
         assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "handler 가 없으면 구독하지 않는다")
         assertEquals(0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>())
+        assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
         assertEquals(
             listOf(FakeProvider::class),
             context.getBeansOfType(ProviderPort::class.java).values.map { it::class },

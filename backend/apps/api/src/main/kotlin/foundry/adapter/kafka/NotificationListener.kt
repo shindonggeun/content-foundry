@@ -93,9 +93,11 @@ private fun JsonNode.readEvent(eventId: UUID): NotificationRecord.Event {
     val kindName = payload.text("kind") ?: return ignored(IntakeIgnore.PAYLOAD_INVALID)
     val subject = payload.text("subjectType") ?: return ignored(IntakeIgnore.PAYLOAD_INVALID)
     val subjectId = payload.uuid("subjectId")
-    // 없는 subjectId 는 null 로 보고, 형식이 틀린 값은 null 로 넘기지 않는다
-    if (subjectId == null && !payload.path("subjectId").run { isNull || isMissingNode }) return ignored(IntakeIgnore.PAYLOAD_INVALID)
-    if ((subject == SubjectType.NONE.name) != (subjectId == null)) return ignored(IntakeIgnore.PAYLOAD_INVALID)
+    // 형식이 틀린 subjectId 를 없는 값으로 넘기지 않는다
+    val hasSubject = !payload.path("subjectId").run { isNull || isMissingNode }
+    if (hasSubject != (subjectId != null) || hasSubject == (subject == SubjectType.NONE.name)) {
+        return ignored(IntakeIgnore.PAYLOAD_INVALID)
+    }
 
     val kind = NotificationKind.entries.find { it.name == kindName } ?: return ignored(IntakeIgnore.UNKNOWN_KIND)
     val subjectType = kind.subjects.find { it.name == subject } ?: return ignored(IntakeIgnore.PAYLOAD_INVALID)

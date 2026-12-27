@@ -556,7 +556,8 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("notifications_event_id_key", "id" to UUID.randomUUID())
 
         val user = user()
-        assertRejected("notification_mutes_kind") { insert("notification_mutes", mapOf("user_id" to user, "kind" to "NEWS")) }
+        val mute = mapOf("user_id" to user, "kind" to "NEWS")
+        assertRejected("notification_mutes_kind") { insert("notification_mutes", mute) }
         val hours = mapOf("user_id" to user, "start_minute" to 0, "end_minute" to 1439, "zone_id" to "Asia/Seoul")
         listOf("start_minute" to -1, "end_minute" to 1440).forEach {
             assertRejected("notification_quiet_hours_minutes") { insert("notification_quiet_hours", hours + it) }
@@ -580,7 +581,9 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("push_subscriptions_endpoint_hash_key", "id" to UUID.randomUUID())
 
         val notification = notification(channel()).also { insert("notifications", it) }
-        val delivery = mapOf("notification_id" to notification["id"], "subscription_id" to subscription["id"], "expires_at" to EPOCH)
+        val delivery = mapOf(
+            "notification_id" to notification["id"], "subscription_id" to subscription["id"], "expires_at" to EPOCH,
+        )
         fun rejectedDelivery(constraint: String, vararg changes: Pair<String, Any?>) =
             assertRejected(constraint) { insert("push_deliveries", delivery + changes) }
 

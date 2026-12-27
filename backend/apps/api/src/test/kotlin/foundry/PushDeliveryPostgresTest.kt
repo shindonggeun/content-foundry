@@ -20,6 +20,7 @@ import foundry.support.clearNotifications
 import foundry.support.concurrently
 import foundry.support.contentReady
 import foundry.support.count
+import foundry.support.notificationId
 import foundry.support.reloginRequired
 import foundry.support.subscribe
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -105,7 +106,8 @@ class PushDeliveryPostgresTest @Autowired constructor(
     fun `concurrent loops never claim the same push`() {
         repeat(3) { push.subscribe(member) }
         repeat(10) { notify(contentReady(channel)) }
-        val claimed = concurrently(4) { generateSequence { claim() }.map { it.notificationId to it.subscriptionId }.toList() }.flatten()
+        val claimed = concurrently(4) { generateSequence { claim() }.toList() }.flatten()
+            .map { it.notificationId to it.subscriptionId }
         assertEquals(30, claimed.size)
         assertEquals(30, claimed.toSet().size)
     }
@@ -169,15 +171,17 @@ class PushDeliveryPostgresTest @Autowired constructor(
         val until = deferred.now.plus(Duration.ofHours(8))
         assertEquals(true, push.deferUntil(deferred, until))
         assertEquals("PENDING 1 HTTP_503", row(notification))
-        val available = jdbc.sql("SELECT available_at FROM push_deliveries").query(OffsetDateTime::class.java).single().toInstant()
-        assertEquals(until, available)
+        val available = jdbc.sql("SELECT available_at FROM push_deliveries").query(OffsetDateTime::class.java).single()
+        assertEquals(until, available.toInstant())
     }
 
     @Test
     fun `finished pushes keep their reason`() {
         push.subscribe(member)
         val reasons = mapOf(
-            DeliveryStatus.FAILED to "HTTP_403_BadJwtToken", DeliveryStatus.SKIPPED to "KIND_MUTED", DeliveryStatus.EXPIRED to "QUIET_HOURS",
+            DeliveryStatus.FAILED to "HTTP_403_BadJwtToken",
+            DeliveryStatus.SKIPPED to "KIND_MUTED",
+            DeliveryStatus.EXPIRED to "QUIET_HOURS",
         )
         reasons.forEach { (status, reason) ->
             val notification = notify(contentReady(channel))
@@ -202,20 +206,23 @@ class PushDeliveryPostgresTest @Autowired constructor(
         push.subscribe(member)
         val ids = List(4) { notify(contentReady(channel)) }
         ids.forEach {
-            jdbc.sql("INSERT INTO notification_reads (notification_id, user_id) VALUES (?, ?)").params(it, member.id).update()
+            jdbc.sql("INSERT INTO notification_reads (notification_id, user_id) VALUES (?, ?)")
+                .params(it, member.id).update()
         }
         // 차례로 200, 100, 91, 89일 전
         ids.zip(listOf(200, 100, 91, 89)).forEach { (id, days) ->
-            jdbc.sql("UPDATE notifications SET created_at = CURRENT_TIMESTAMP - ? * INTERVAL '1 day' WHERE id = ?").params(days, id).update()
+            jdbc.sql("UPDATE notifications SET created_at = CURRENT_TIMESTAMP - ? * INTERVAL '1 day' WHERE id = ?")
+                .params(days, id).update()
         }
         val age = Duration.ofDays(90)
         assertEquals(2, notifications.purgeOlderThan(age, 2))
         assertEquals(ids.drop(2).toSet(), jdbc.sql("SELECT id FROM notifications").query(UUID::class.java).set())
         assertEquals(1, notifications.purgeOlderThan(age, 2))
         assertEquals(0, notifications.purgeOlderThan(age, 2))
-        listOf("notifications WHERE id = ?", "notification_reads WHERE notification_id = ?", "push_deliveries WHERE notification_id = ?")
-            .forEach { assertEquals(1, jdbc.count(it, ids.last()), it) }
-        assertEquals(listOf(1, 1), listOf(jdbc.count("notification_reads"), jdbc.count("push_deliveries")))
+        assertEquals(listOf(ids.last()), jdbc.sql("SELECT id FROM notifications").query(UUID::class.java).list())
+        listOf("notification_reads", "push_deliveries").forEach {
+            assertEquals(listOf(ids.last()), jdbc.sql("SELECT notification_id FROM $it").query(UUID::class.java).list(), it)
+        }
     }
 
     /** 끝난 행이 쌓여도 PENDING 만 순서대로 읽는다. */
@@ -243,7 +250,7 @@ class PushDeliveryPostgresTest @Autowired constructor(
 
     private fun notify(request: NotificationRequest): UUID {
         transaction.execute { assertTrue(intake.accept(request)) }
-        return jdbc.sql("SELECT id FROM notifications WHERE event_id = ?").param(request.eventId).query(UUID::class.java).single()
+        return jdbc.notificationId(request.eventId)
     }
 
     private fun claim(): ClaimedDelivery? = push.claimNext(UUID.randomUUID(), CLAIM_TTL)
@@ -256,7 +263,11 @@ class PushDeliveryPostgresTest @Autowired constructor(
 
     /** 기다리지 않고 만료를 만든다. */
     private fun expireClaims() {
-        jdbc.sql("UPDATE push_deliveries SET claim_until = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE claim_token IS NOT NULL").update()
+        jdbc.sql(
+            """
+            UPDATE push_deliveries SET claim_until = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE claim_token IS NOT NULL
+            """,
+        ).update()
     }
 
     private fun due() {
@@ -264,6 +275,6 @@ class PushDeliveryPostgresTest @Autowired constructor(
     }
 
     private fun row(notification: UUID): String = jdbc
-        .sql("SELECT concat_ws(' ', status, attempt, COALESCE(last_error, 'null')) FROM push_deliveries WHERE notification_id = ?")
+        .sql("SELECT status || ' ' || attempt || ' ' || COALESCE(last_error, 'null') FROM push_deliveries WHERE notification_id = ?")
         .param(notification).query(String::class.java).single()
 }

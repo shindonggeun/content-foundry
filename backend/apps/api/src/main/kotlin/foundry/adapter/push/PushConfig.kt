@@ -50,7 +50,12 @@ class PushSettings(val pollInterval: Duration, val claimTtl: Duration, val reque
 @EnableConfigurationProperties(VapidProperties::class, PushSettings::class)
 class PushConfig {
     @Bean
-    fun pushLoop(push: PushStore, notifications: NotificationStore, vapid: VapidProperties, settings: PushSettings): PushLoop {
+    fun pushLoop(
+        push: PushStore,
+        notifications: NotificationStore,
+        vapid: VapidProperties,
+        settings: PushSettings,
+    ): PushLoop {
         val dispatcher = vapid.takeIf { it.enabled }?.let {
             val signer = VapidSigner(it.publicKey, it.privateKey, it.subject)
             PushDispatcher(push, webPushGateway(signer, settings.requestTimeout), signer.keyId, settings.claimTtl)
