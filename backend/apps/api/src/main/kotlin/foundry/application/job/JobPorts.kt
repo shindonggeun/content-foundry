@@ -25,7 +25,18 @@ interface JobStore {
     fun lockForAcceptance(jobId: UUID): JobForAcceptance?
 
     /** 잠근 READY 작업을 RUNNING 으로 바꾸고 새 lease 와 시도를 기록한다. */
-    fun startAttempt(jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration): AcceptedJob
+    fun startAttempt(
+        jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration, commandEventId: UUID,
+    ): AcceptedJob
+
+    /** [job] 이 lease 를 아직 갖고 있으면 지금부터 [leaseTtl] 까지 늘린다. 잃었으면 아무것도 바꾸지 않고 false. */
+    fun extendLease(job: AcceptedJob, leaseTtl: Duration): Boolean
+
+    /** [job] 이 lease 를 아직 갖고 있으면 작업과 시도를 성공으로 닫는다. 잃었으면 아무것도 바꾸지 않고 null. */
+    fun succeed(job: AcceptedJob): Job?
+
+    /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. */
+    fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job>
 }
 
 /** relay 가 잡은 outbox 행. [envelope] 은 저장된 JSON 이고, relay 가 모르는 필드도 그대로 보낸다. */
@@ -54,14 +65,24 @@ fun interface EventPublisher {
 }
 
 interface InboxStore {
-    /** [ignored] 가 null 이면 수락으로 적는다. [role] 이 이미 처리한 이벤트면 아무것도 바꾸지 않고 false. */
-    fun record(role: String, eventId: UUID, ignored: IgnoreReason?): Boolean
+    /** [ignoredReason] 이 null 이면 수락으로 적는다. [role] 이 이미 처리한 이벤트면 아무것도 바꾸지 않고 false. */
+    fun record(role: String, eventId: UUID, ignoredReason: String?): Boolean
 }
 
 /** worker 는 구현이 있는 [type] 의 토픽만 구독한다. */
-interface JobExecutor {
+interface JobHandler {
     val type: JobType
 
-    /** 수락 커밋과 offset 확정 뒤 consumer thread 에서 부른다. 바로 돌아와야 한다. */
-    fun submit(job: AcceptedJob)
+    /**
+     * 트랜잭션 밖의 실행 스레드에서 부른다. 정상 반환이 성공이므로 끝내지 못했으면 예외를 던진다.
+     *
+     * lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 그 뒤의 반환과 예외는 버린다.
+     */
+    fun run(job: AcceptedJob, lease: Lease)
+}
+
+class Lease {
+    @Volatile
+    var lost = false
+        internal set
 }

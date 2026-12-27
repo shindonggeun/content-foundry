@@ -35,6 +35,8 @@ class AcceptedJob(
     val leaseToken: UUID,
     val traceId: String,
     val input: Map<String, String>,
+    /** 결과 이벤트의 `causationId` 가 된다. DB 에는 저장하지 않는다. */
+    val commandEventId: UUID,
 )
 
 sealed interface AcceptResult {

@@ -22,6 +22,3 @@ class KafkaSettings(val bootstrapServers: String, private val env: String) {
         val ENV = Regex("[a-z][a-z0-9-]{0,31}")
     }
 }
-
-/** 로그에 남길 예외 종류. 메시지에는 행이나 본문의 값이 섞일 수 있어 적지 않는다. */
-internal fun Throwable.kinds(): String = generateSequence(this) { it.cause }.joinToString(" <- ") { it.javaClass.simpleName }

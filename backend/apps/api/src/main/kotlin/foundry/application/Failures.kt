@@ -15,3 +15,6 @@ class UnprocessableRequestException(val reasons: Map<String, String>) :
 
 /** 호출자가 읽은 뒤 대상이 바뀌었다. */
 class VersionConflictException : RuntimeException("그 사이 버전이 바뀌었습니다")
+
+/** 로그에 남길 예외 종류. 메시지에는 행이나 본문의 값이 섞일 수 있어 적지 않는다. */
+internal fun Throwable.kinds(): String = generateSequence(this) { it.cause }.joinToString(" <- ") { it.javaClass.simpleName }
