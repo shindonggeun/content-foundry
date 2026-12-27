@@ -10,6 +10,7 @@
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
+| 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
@@ -93,6 +94,7 @@
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
+| 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
 | 알림 설정 | `GET /api/v1/notification-settings`, `PUT/DELETE .../muted-kinds/{kind}`, `PUT/DELETE .../quiet-hours` | 푸시로 받지 않을 종류와 조용한 시간. 알림함에는 그대로 쌓임 |
@@ -148,6 +150,21 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - API 프로세스 하나가 동시에 옮기는 파일은 올리기 2개, 확정 1개, 내려받기 16개다. 넘으면 503이고 내려받기만 2초까지 기다린다. 한 번의 올리기와 내려받기는 30분, 확정은 10분까지다. 내려받다가 넘으면 연결이 끊기므로 받지 못한 구간을 `Range`로 다시 요청한다.
 - 저장소 연결은 3초, 응답은 30초까지 기다리고 저장소 요청을 스스로 재시도하지 않는다. `STORAGE_*`를 비워 두면 파일을 옮기는 요청만 503이고 나머지 API는 동작한다.
 - `durationMs`는 올린 쪽이 적은 값이다. 렌더 전에 실제 길이와 대조한다.
+
+### 음악과 효과음
+
+영상에 넣을 음악과 효과음을 이용 권리와 함께 등록하고, 콘텐츠마다 쓸 소리를 고르는 규칙이다([ADR-044](decisions.md)).
+
+1. **등록** 파일을 먼저 `AUDIO`로 가져와 확정한 뒤 등록한다. 음악(`MUSIC`)은 분위기(`mood`)와 통합 음량(`loudnessLufs`)이 필요하고 빠르기(`bpm`)는 선택이다. 효과음(`EFFECT`)은 쓰는 자리(`effectPurpose`: `TRANSITION`, `EMPHASIS`)가 필요하고 5초까지다. 길이는 파일의 `durationMs`를 쓴다. 등록한 값은 고칠 수 없다. 틀렸으면 파일을 새로 가져와 다시 등록한다.
+2. **권리 확인** `REVIEWER` 이상이 기록한다. `CLEARED`에는 라이선스 이름, 출처, 증빙 이미지가 필요하고 만료 시각과 표시 문구는 선택이다. 기록은 추가만 하며 마지막 기록이 유효하다. 되돌리려면 `NOT_PUBLISHABLE`을 기록한다.
+3. **유효한 권리** 마지막 기록이 `CLEARED`이고 만료 시각이 없거나 아직 오지 않은 것이다. 만료 시각과 같아지는 순간부터 만료다. 응답의 `rightsStatus`는 이 기준이라 만료되면 `REVIEW_REQUIRED`로 보인다.
+4. **소리 계획** 분위기, 영상 길이, 내레이션 음량, 전환과 강조 시각을 받아 음악 하나와 효과음을 고르고 revision에 기록한다(`SoundPlanService.plan`). REST는 없고 타임라인을 만드는 작업이 부른다. 고를 음악이 없으면 음악 없는 계획을 남긴다.
+5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구도 여기서 받는다.
+
+- `assets.rights_status`에는 마지막 판정만 옮겨 적고 만료는 반영하지 않는다. 음악과 효과음은 이 컬럼이나 파일 API의 `rightsStatus`만 보고 공개해도 된다고 판단하지 않는다.
+- 음악은 분위기가 같고 영상보다 짧지 않은 것 중에서 고른다. 그 콘텐츠가 직전에 쓴 음악이 아직 유효하면 유지하고, 아니면 채널의 다른 콘텐츠가 쓴 적 없는 것, 쓴 지 오래된 것, 등록 ID 순서로 고른다. 사용 이력은 콘텐츠마다 마지막 계획만 센다.
+- 같은 revision에 같은 입력을 다시 넣으면 저장한 계획을 그대로 돌려준다. 들어간 권리가 그 사이 무효가 됐으면 새 계획을 만든다.
+- 음악의 `gainDb`는 내레이션보다 15 LU 작게 정한다. 효과음은 -12dB다. 앞 효과음과 겹치거나 영상 끝까지 100ms가 남지 않는 자리의 효과음은 넣지 않고, 같은 시각이면 강조를 먼저 넣는다.
 
 ### 인증
 
@@ -208,6 +225,9 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 파일 조회·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
+| 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 음악·효과음 등록 | 404 | 403 | 가능 | 가능 | 가능 |
+| 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |
 | 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
 | 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
@@ -309,7 +329,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 ### 렌더 타임라인의 장면 · 음성 · 음악
 
-모두 v1에 더한 선택 필드다. `tracks.scenes`가 없는 기존 입력은 전과 같이 자막 확인용 화면(`render-spike`)으로 렌더한다. 실제 제작에 쓰는 `renderTimeline`은 `scenes`를 요구한다. `assets`, `voiceAssetId`, `music`은 `scenes`와 함께만 쓴다. 음성이나 음악이 하나는 있어야 한다.
+모두 v1에 더한 선택 필드다. `tracks.scenes`가 없는 기존 입력은 전과 같이 자막 확인용 화면(`render-spike`)으로 렌더한다. 실제 제작에 쓰는 `renderTimeline`은 `scenes`를 요구한다. `assets`, `voiceAssetId`, `music`, `soundEffects`는 `scenes`와 함께만 쓴다. 음성이나 음악이 하나는 있어야 한다.
 
 | 필드 | 의미 | 렌더 전에 거절하는 경우 |
 | --- | --- | --- |
@@ -318,7 +338,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `scenes[].motion` | 이미지 움직임. `zoom-in`, `zoom-out`, `pan-left`, `pan-right`, `pan-up`, `pan-down`. `pan-right`는 시선이 오른쪽으로 가므로 그림은 왼쪽으로 흐른다. 없으면 멈춘 화면 | 영상 장면에 지정 |
 | `scenes[].transition` | 앞 장면에서 넘어오는 효과. `crossfade`, `slide-left`. `startMs`부터 `durationMs` 동안 앞 장면 위에 나타난다. 없으면 바로 바뀐다 | 첫 장면에 지정, 장면보다 긴 전환 |
 | `captions[].voiceAssetId` | 그 자막을 읽은 음성. 자막의 `startMs`에 재생을 시작한다 | 음성이 자막, 그 장면, 영상보다 늦게 끝남. 음성이 있는 장면에 음성 없는 구간이 2초를 넘음. 음악이 없으면 영상 전체에서 2초를 넘음 |
-| `tracks.music` | 처음부터 끝까지 까는 음악 하나. `gainDb`는 원본 대비 음량으로 -40~0 | `rightsStatus`가 `CLEARED`가 아님, 영상보다 짧음 |
+| `tracks.music` | 처음부터 끝까지 까는 음악 하나. `gainDb`는 원본 대비 음량으로 -40~0 | `rightsStatus`가 `CLEARED`가 아님, 영상보다 짧음, 음성보다 12 LU 이상 작지 않음(아래 참고) |
+| `tracks.soundEffects[]` | 전환과 강조 지점에 한 번씩 재생하는 효과음. 시작 순서로 적는다. `gainDb`는 음악과 같다 | `rightsStatus`가 `CLEARED`가 아님, 앞 효과음이 끝나기 전에 시작, 영상보다 늦게 끝남 |
 
 `asset-ref`가 허용하는 형식 중 SVG와 WebP 이미지는 렌더 입력으로 받지 않는다. SVG는 외부 파일을 부를 수 있고, Remotion에 든 FFmpeg는 WebP를 읽지 못해 내용을 확인할 수 없다. 저장할 때 PNG나 JPEG로 바꾼다.
 
@@ -330,6 +351,10 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 4. 한 줄을 고치면 그 자막의 `voiceAssetId`와 파일만 바꾸고, 길이가 달라졌으면 뒤 자막과 장면의 시각을 다시 계산한다.
 5. 음성 음량은 저장하기 전에 맞춘다. 음성과 음악을 더한 트루 피크가 -1dBTP를 넘으면 렌더한 뒤에 거절하므로 음성만으로는 -3dBTP 이하로 둔다. 렌더는 음량을 자동으로 맞추지 않으며, 모노 파일은 스테레오로 바뀌면서 음성과 음악 모두 3dB 작아진다.
 6. `text`는 승인된 화면 문구다. 읽는 문구와 발음 사전, 음색, 요금제는 #51이 따로 저장하고 타임라인에 넣지 않는다. 상업 이용이 안 되는 음성은 `rightsStatus`를 `NOT_PUBLISHABLE`로 적는다.
+
+음악과 음성이 함께 있으면 렌더하기 전에 음량(LUFS)을 잰다. 음성마다 그 음성이 나오는 동안의 음악에 `gainDb`를 더한 값보다 12 LU 이상 커야 한다. 모자라면 음성과 필요한 `gainDb`를 모두 적고 거절한다. 0.4초보다 짧은 음성은 잴 수 없어 건너뛰지만, 잴 수 있는 음성이 하나도 없으면 거절한다. 가장 작은 차이는 결과 기록의 `checks.voiceOverMusicLu`에 남는다.
+
+음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. #51은 저장한 음성의 통합 음량을 계획의 `narrationLufs`로 넘긴다.
 
 `rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과에 입력마다 `rightsStatus`와 SHA-256이 남으므로, 최종 영상 승인에서 `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 이 검사는 승인을 만드는 백엔드 작업이 맡는다.
 
