@@ -68,15 +68,16 @@ export async function assertVoicesAboveMusic(
 ): Promise<number | null> {
   if (!music || !captions.some((cue) => cue.voiceAssetId)) return null;
   const assetOf = (assetId: string) => assets!.find(({id}) => id === assetId)!;
-  const measure = (asset: TimelineAsset, range?: {startMs: number; endMs: number}) =>
-    measureLoudness(join(publicDir, inputPath(asset)), demuxers[extname(asset.file)], range);
+  // 헤더에 적힌 길이보다 긴 파일이 있어도 영상에 쓰는 만큼만 푼다.
+  const measure = (asset: TimelineAsset, startMs: number, durationMs: number) =>
+    measureLoudness(join(publicDir, inputPath(asset)), demuxers[extname(asset.file)], {startMs, endMs: startMs + durationMs});
 
   const levels: VoiceLevel[] = [];
   for (const [index, {startMs, voiceAssetId}] of captions.entries()) {
     const voice = voiceAssetId ? assetOf(voiceAssetId) : undefined;
     if (!voice || voice.durationMs! < MIN_MEASURABLE_MS) continue;
     const [spoken, played] = await Promise.all([
-      measure(voice), measure(assetOf(music.assetId), {startMs, endMs: startMs + voice.durationMs!}),
+      measure(voice, 0, voice.durationMs!), measure(assetOf(music.assetId), startMs, voice.durationMs!),
     ]);
     levels.push({
       label: `Caption ${index + 1} at ${startMs}ms`,

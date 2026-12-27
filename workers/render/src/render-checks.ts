@@ -71,8 +71,10 @@ export async function measureRender(
 export function parseAudioLog(
   log: string,
 ): Pick<RenderMeasurements, 'loudnessLufs' | 'truePeakDbtp' | 'longestSilenceMs'> {
+  // FFmpeg 는 입력 파일의 제목 같은 태그도 먼저 찍는다. 태그에 적은 값을 측정값으로 읽지 않게 마지막 결과만 본다.
+  const result = log.slice(log.lastIndexOf('[Parsed_loudnorm'));
   const level = (name: string) => {
-    const value = log.match(new RegExp(`"${name}" : "([^"]+)"`))?.[1];
+    const value = result.match(new RegExp(`"${name}" : "([^"]+)"`))?.[1];
     return value === '-inf' ? -Infinity : Number(value);
   };
   const silences = [...log.matchAll(/silence_duration: ([\d.]+)/g)].map(([, seconds]) => Number(seconds) * 1_000);

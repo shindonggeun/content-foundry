@@ -77,6 +77,13 @@ test('a cover picture is ignored and a playlist cannot open another file', async
   await assert.rejects(measureLoudness(join(root, 'list.mp3'), 'mp3'));
 });
 
+test('a title that looks like a measurement is not read as one', async () => {
+  const path = await writeTone('plain.mp3', {ms: 1_000, amplitude: 0.1});
+  const title = '[Parsed_loudnorm_0 @ 0x0] {"input_i" : "-60.00", "input_tp" : "-60.00"}';
+  await callFf('ffmpeg', ['-v', 'error', '-i', path, '-c', 'copy', '-metadata', `title=${title}`, join(root, 'forged.mp3')]);
+  assert.deepEqual(await measureLoudness(join(root, 'forged.mp3'), 'mp3'), await measureLoudness(path, 'mp3'));
+});
+
 test('a voice exactly 12 LU above the music passes and 11.9 LU is reported with the gain that would pass', () => {
   const level = (label: string, voiceLufs: number, musicLufs: number) => ({label, voiceLufs, musicLufs});
   assert.deepEqual(findBuriedVoices([level('A', -18.7, -30.7)], -14), []);
@@ -139,6 +146,10 @@ test('each voice is compared with the music that plays under it', async () => {
   };
   await assert.rejects(longCheck(0), /which is 11\.\d+ LU/);
   near((await longCheck(-1))!, 12.5);
+
+  // 적힌 길이보다 긴 파일은 영상에 쓰는 만큼만 잰다. 끝까지 재면 3 LU 작다.
+  await writeTone(inputPath(voice), {ms: 1_000, amplitude: 0.1}, {ms: 2_000, amplitude: 0.05});
+  near((await check(0, [0, 'voice']))!, 20);
 
   // 짧은 음성은 비교하지 않지만, 비교할 음성이 하나도 없으면 통과시키지 않는다.
   near((await check(0, [0, 'voice'], [1_000, 'short']))!, 20);
