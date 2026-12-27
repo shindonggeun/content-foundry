@@ -1,13 +1,14 @@
 package foundry
 
 import foundry.adapter.kafka.JobCommandListener
-import foundry.adapter.kafka.RejectedCommandException
+import foundry.adapter.kafka.NoExecutionSlotException
+import foundry.adapter.kafka.RejectedEnvelopeException
 import foundry.adapter.kafka.readJobCommand
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
+import foundry.application.job.ExecutionSlots
 import foundry.application.job.IgnoreReason
 import foundry.application.job.JobCommand
-import foundry.application.job.JobExecutor
 import foundry.application.job.JobForAcceptance
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
@@ -23,8 +24,9 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import java.util.UUID
+import java.util.concurrent.RejectedExecutionException
 
-/** Docker 없이 보는 명령 처리 규칙: 봉투 읽기, 판정 순서, 커밋과 ACK 와 실행의 순서. */
+/** Docker 없이 보는 명령 처리 규칙: 봉투 읽기, 판정 순서, 자리와 커밋과 ACK 와 실행의 순서. */
 class JobCommandListenerTest {
     private val channel = "00000000-0000-4000-8000-000000000001"
     private val envelope = """
@@ -45,7 +47,14 @@ class JobCommandListenerTest {
         command.channelId, command.type, subjectVersion = 0, JobStatus.READY, generation = 1, attempt = 0, maxAttempts = 3,
         due = true,
     )
+    private val job = AcceptedJob(
+        command.jobId, command.channelId, command.type, generation = 1, attempt = 1, UUID.randomUUID(), "trace-1", emptyMap(),
+        command.eventId,
+    )
     private val steps = mutableListOf<String>()
+
+    /** 자리가 하나라 잡으면 reserve, 반납하면 release 가 남는다. */
+    private val slots = ExecutionSlots(1).apply { attach({ steps += "reserve" }, { steps += "release" }) }
 
     @Test
     fun `only the fields used for the decision are read`() = assertEquals(command, read(envelope))
@@ -104,16 +113,37 @@ class JobCommandListenerTest {
         assertEquals(if (status == JobStatus.READY) null else IgnoreReason.JOB_NOT_READY, decide(command, row.copy(status = status)))
 
     @Test
-    fun `offset is acknowledged after the commit and before the job runs`() {
-        val job = AcceptedJob(
-            command.jobId, command.channelId, command.type, generation = 1, attempt = 1, UUID.randomUUID(), "trace-1", emptyMap(),
-        )
+    fun `a slot is held before the commit and the job starts after the ack`() {
         receive(AcceptResult.Accepted(job))
-        assertEquals(listOf("commit", "ack", "submit"), steps)
-        // 확정하지 못했으면 실행하지 않는다
-        steps.clear()
+        assertEquals(listOf("reserve", "commit", "ack", "start"), steps, "실행이 끝날 때까지 자리를 갖고 있다")
+    }
+
+    @Test
+    fun `a job whose offset was not acknowledged does not start`() {
         assertThrows(IllegalStateException::class.java) { receive(AcceptResult.Accepted(job)) { error("commit failed") } }
-        assertEquals(listOf("commit"), steps)
+        assertEquals(listOf("reserve", "commit", "release"), steps)
+    }
+
+    /** 이미 확정한 명령이라 던지면 안 된다. */
+    @Test
+    fun `a job that cannot start gives its slot back`() {
+        receive(AcceptResult.Accepted(job), start = { throw RejectedExecutionException() })
+        assertEquals(listOf("reserve", "commit", "ack", "release"), steps)
+    }
+
+    @Test
+    fun `a command without a slot is not accepted`() {
+        slots.tryReserve()
+        steps.clear()
+        assertThrows(NoExecutionSlotException::class.java) { receive(AcceptResult.Accepted(job)) }
+        assertEquals(emptyList<String>(), steps)
+    }
+
+    @Test
+    fun `a broken envelope does not take a slot`() {
+        val listener = listener { _ -> error("수락하면 안 된다") }
+        assertThrows(RejectedEnvelopeException::class.java) { listener.onMessage(record("{}")) { steps += "ack" } }
+        assertEquals(emptyList<String>(), steps)
     }
 
     @Test
@@ -121,7 +151,7 @@ class JobCommandListenerTest {
         listOf(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), AcceptResult.Duplicate).forEach {
             steps.clear()
             receive(it)
-            assertEquals(listOf("commit", "ack"), steps)
+            assertEquals(listOf("reserve", "commit", "ack", "release"), steps)
         }
     }
 
@@ -129,30 +159,21 @@ class JobCommandListenerTest {
     fun `a failed commit is not acknowledged`() {
         val listener = listener { _ -> error("rolled back") }
         assertThrows(IllegalStateException::class.java) { listener.onMessage(record()) { steps += "ack" } }
-        assertEquals(emptyList<String>(), steps)
+        assertEquals(listOf("reserve", "release"), steps)
     }
 
-    private fun receive(result: AcceptResult, ack: () -> Unit = { steps += "ack" }) =
-        listener { _ -> steps += "commit"; result }.onMessage(record(), ack)
+    private fun receive(result: AcceptResult, start: () -> Unit = { steps += "start" }, ack: () -> Unit = { steps += "ack" }) =
+        listener(start) { _ -> steps += "commit"; result }.onMessage(record(), ack)
 
-    private fun listener(accept: (JobCommand) -> AcceptResult) = JobCommandListener(
-        object : JobExecutor {
-            override val type = JobType.DISCOVERY_RUN
+    private fun listener(start: () -> Unit = {}, accept: (JobCommand) -> AcceptResult) =
+        JobCommandListener(JobType.DISCOVERY_RUN, Contracts.json, slots, accept) { _, _ -> start() }
 
-            override fun submit(job: AcceptedJob) {
-                steps += "submit"
-            }
-        },
-        Contracts.json,
-        accept,
-    )
-
-    private fun record() = ConsumerRecord("topic", 0, 0L, "key", envelope)
+    private fun record(body: String = envelope) = ConsumerRecord("topic", 0, 0L, "key", body)
 
     private fun read(body: String?) = Contracts.json.readJobCommand(body, JobType.DISCOVERY_RUN)
 
     private fun assertRejected(field: String, body: String?) {
-        val rejected = assertThrows(RejectedCommandException::class.java) { read(body) }
+        val rejected = assertThrows(RejectedEnvelopeException::class.java) { read(body) }
         assertEquals(field, rejected.field)
         assertEquals(null, rejected.cause)
         assertFalse("PRIVATE" in rejected.message.orEmpty())

@@ -10,9 +10,14 @@ import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.springframework.kafka.event.ConsumerStoppedEvent
+import org.springframework.kafka.listener.KafkaMessageListenerContainer
 import org.testcontainers.kafka.KafkaContainer
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** 처음 쓸 때 시작하고 JVM 이 끝나면 지워진다. */
@@ -68,4 +73,22 @@ class KafkaEnv(vararg topics: String) {
             .entries.associate { (partition, offset) -> partition.partition() to offset?.offset() }
         List(2) { offsets[it] ?: 0L }
     }
+}
+
+/** 앱이 만드는 구독을 테스트가 직접 시작하고 멈춘다. */
+class TestConsumer(val container: KafkaMessageListenerContainer<String, String>) {
+    private val stopped = CountDownLatch(1)
+
+    /** 컨테이너가 알린 이벤트. 순서대로다. */
+    val events = CopyOnWriteArrayList<Any>()
+
+    init {
+        container.setApplicationEventPublisher {
+            events += it
+            if (it is ConsumerStoppedEvent) stopped.countDown()
+        }
+    }
+
+    /** 연결을 닫을 때까지 기다린다. 그 뒤에는 offset 이 더 바뀌지 않는다. */
+    fun awaitStopped() = assertTrue(stopped.await(10, TimeUnit.SECONDS))
 }

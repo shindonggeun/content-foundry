@@ -6,12 +6,13 @@ import foundry.adapter.kafka.jobCommandContainer
 import foundry.adapter.persistence.CLAIM_DUE_SQL
 import foundry.application.job.ClaimedEvent
 import foundry.application.job.EventPublisher
+import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobAcceptance
+import foundry.application.job.JobType
 import foundry.application.job.OutboxRelay
 import foundry.application.job.OutboxStore
 import foundry.support.Contracts
 import foundry.support.KafkaEnv
-import foundry.support.RecordingExecutor
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.concurrently
@@ -29,6 +30,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 private const val TOPIC = "job.discovery.v1"
 private val CLAIM_TTL = Duration.ofSeconds(60)
@@ -93,8 +95,12 @@ class OutboxRelayKafkaTest @Autowired constructor(
         val records = env.records(TOPIC)
         assertEquals(listOf("$eventId", "$eventId"), records.map { eventId(it.value()) })
 
-        val executor = RecordingExecutor()
-        val container = jobCommandContainer(env.settings, JobCommandListener(executor, json, acceptance::accept))
+        val started = CopyOnWriteArrayList<UUID>()
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), acceptance::accept) { accepted, slot ->
+            started += accepted.id
+            slot.release()
+        }
+        val container = jobCommandContainer(env.settings, listener)
         container.start()
         try {
             eventually { env.committed("discovery-v1").sum() == 2L }
@@ -102,7 +108,7 @@ class OutboxRelayKafkaTest @Autowired constructor(
             container.stop()
         }
         assertEquals(mapOf(eventId to "ACCEPTED"), workflow.inbox())
-        assertEquals(listOf(job.id), executor.submitted.map { it.id })
+        assertEquals(listOf(job.id), started)
         assertEquals(1, workflow.jobRow(job)["attempt"].asInt())
         assertEquals(1, workflow.attempts(job))
     }

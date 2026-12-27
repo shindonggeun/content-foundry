@@ -12,6 +12,9 @@ import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.TokenFile
+import foundry.application.job.JobHandler
+import foundry.application.job.JobJoin
+import foundry.application.job.JobRunner
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.TestTokenDir
@@ -30,6 +33,7 @@ import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.kafka.listener.KafkaMessageListenerContainer
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
 import org.springframework.security.core.userdetails.UserDetailsService
 import org.springframework.security.web.SecurityFilterChain
@@ -76,6 +80,11 @@ class RoleStartupTest {
         assertBackground(context)
         assertEquals(0, context.count<ProviderPort>())
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
+        val events = context.getBean(KafkaMessageListenerContainer::class.java)
+        assertTrue(events.isRunning && events.isInExpectedState)
+        assertEquals(listOf("content-foundry.test.workflow.events.v1"), events.containerProperties.topics?.toList())
+        assertEquals("content-foundry.test.orchestrator-v1", events.groupId)
+        assertEquals(0, context.count<JobRunner>())
         assertEquals(1, context.count<RecentMfa>(), "모든 역할의 유스케이스가 주입받을 수 있어야 한다")
     }
 
@@ -83,7 +92,9 @@ class RoleStartupTest {
     fun `worker has only the fake provider`() = start("worker", "--PROVIDER_MODE=fake").use { context ->
         assertBackground(context)
         assertEquals(0, context.count<OutboxRelayLoop>())
-        assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "실행기가 없으면 구독하지 않는다")
+        assertEquals(0, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
+        assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "handler 가 없으면 구독하지 않는다")
+        assertEquals(0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>())
         assertEquals(
             listOf(FakeProvider::class),
             context.getBeansOfType(ProviderPort::class.java).values.map { it::class },
@@ -134,6 +145,15 @@ class RoleStartupTest {
     @Test
     fun `worker does not start with an unknown provider`() {
         assertThrows(Exception::class.java) { start("worker", "--PROVIDER_MODE=openai").close() }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["slots=0", "heartbeat-interval=21s", "heartbeat-interval=0s", "lease-ttl=44s"])
+    fun `worker does not start with settings that lose leases or commands`(setting: String) {
+        val failure = assertThrows(Exception::class.java) {
+            start("worker", "--PROVIDER_MODE=fake", "--foundry.worker.$setting").close()
+        }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.worker." in it.message.orEmpty() }, "$failure")
     }
 
     @ParameterizedTest
