@@ -145,6 +145,41 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertSaved(2)
     }
 
+    /** 효과음의 권리를 늦게 확인해도 빈 자리에 들어가고, 쓰던 소리는 바뀌지 않는다. */
+    @Test
+    fun `empty places are filled later and the chosen sounds stay`() {
+        val (early, late) = List(2) { newTrack(effect("TRANSITION")) }
+        val music = usable()
+        assertEquals(listOf(music), plan().trackIds())
+
+        clear(late)
+        assertEquals(listOf(music, late, late), plan().trackIds())
+        val emphasis = usable(effect("EMPHASIS"))
+        val full = plan()
+        assertEquals(listOf(music, late, emphasis, late), full.trackIds())
+        // 먼저 등록한 효과음과 새 음악을 쓸 수 있게 돼도 같은 입력이면 그대로다
+        clear(early)
+        usable()
+        assertEquals(full, plan())
+        assertSaved(3)
+    }
+
+    /** 음악 없는 계획이 끼어도 콘텐츠의 음악을 잊지 않는다. 잊으면 쓴 적이 없는 다른 음악을 고른다. */
+    @Test
+    fun `music returns after a silent plan`() {
+        val music = usable()
+        plan()
+        confirmRights(port, session, music).audioTrack(201)
+        assertEquals(null, plan().music)
+
+        clear(music)
+        // 다른 콘텐츠가 music 을 쓴 뒤라 기억하지 못하면 spare 가 앞이다
+        assertEquals(music, plan(target = newDraft()).music?.trackId)
+        val spare = usable()
+        assertEquals(music, plan().music?.trackId)
+        assertEquals(spare, plan(target = newDraft()).music?.trackId)
+    }
+
     /** 한 트랜잭션에서는 DB 시각이 멈춰 있어 경계를 정확히 볼 수 있다. */
     @Test
     fun `rights end at the moment they expire`() {
@@ -208,19 +243,36 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertEquals(expiresAt, check.blockers.single().expiredAt)
     }
 
+    /** 예약 시각이 지나 실행된 공개는 지금을 기준으로 본다. */
+    @Test
+    fun `late publishing is checked now`() {
+        val music = usable()
+        val plan = plan()
+        jdbc.addClearedUntil(music, evidence, owner, "now() - interval '30 minutes'")
+        assertCheck(plan, music to RightsBlockReason.EXPIRED, at = Instant.now().minus(1, ChronoUnit.HOURS))
+    }
+
     /** 앱은 권리가 유효한 것만 넣지만, 기록이 없는 트랙이 든 계획도 통과시키지 않는다. */
     @Test
     fun `sound without any record blocks publishing`() {
-        usable()
-        val plan = plan()
         val unconfirmed = newTrack(effect("TRANSITION"))
-        jdbc.sql(
-            """
-            INSERT INTO sound_plan_items (plan_id, channel_id, seq, role, track_id, start_ms, gain_db)
-            VALUES (?, ?, 1, 'EFFECT', ?, 0, -12)
-            """,
-        ).params(plan.id, channel, unconfirmed).update()
-        assertCheck(plan, unconfirmed to RightsBlockReason.UNCONFIRMED)
+        val planId = UUID.randomUUID()
+        transaction.executeWithoutResult {
+            jdbc.sql(
+                """
+                INSERT INTO sound_plans (id, channel_id, content_id, revision_id, plan_no, input_hash, item_count)
+                VALUES (?, ?, ?, ?, 1, repeat('a', 64), 1)
+                """,
+            ).params(planId, channel, draft.content, draft.revision).update()
+            jdbc.sql(
+                """
+                INSERT INTO sound_plan_items (plan_id, channel_id, seq, role, track_id, start_ms, gain_db)
+                VALUES (?, ?, 1, 'EFFECT', ?, 0, -12)
+                """,
+            ).params(planId, channel, unconfirmed).update()
+        }
+        val blocker = plans.checkPublishable(channel, planId).blockers.single()
+        assertEquals(unconfirmed to RightsBlockReason.UNCONFIRMED, blocker.trackId to blocker.reason)
     }
 
     @Test
@@ -232,10 +284,13 @@ class SoundPlanPostgresTest @Autowired constructor(
         val early = plan(request.copy(emphasisStartsMs = listOf(1000)))
         assertEquals(listOf(music, emphasis, transition, transition), early.trackIds())
         assertEquals(listOf("음악: 나", "효과음: 가"), assertCheck(early).attributions)
+        // 승인 해시에 넣을 권리 기록은 트랙마다 마지막 것 하나다
+        assertEquals(listOf(music, emphasis, transition).map(::lastRecordOf), assertCheck(early).rightsRecordIds)
 
         // 문구는 마지막 기록의 것이다
         clear(emphasis, "attributionText" to "효과음: 다")
         assertEquals(listOf("음악: 나", "효과음: 다", "효과음: 가"), assertCheck(early).attributions)
+        assertEquals(listOf(music, emphasis, transition).map(::lastRecordOf), assertCheck(early).rightsRecordIds)
         clear(music)
         assertEquals(listOf("효과음: 다", "효과음: 가"), assertCheck(early).attributions)
     }
@@ -379,6 +434,10 @@ class SoundPlanPostgresTest @Autowired constructor(
 
     private fun assetOf(track: UUID): UUID =
         jdbc.sql("SELECT asset_id FROM audio_tracks WHERE id = ?").param(track).query(UUID::class.java).single()
+
+    private fun lastRecordOf(track: UUID): UUID =
+        jdbc.sql("SELECT id FROM audio_track_rights WHERE track_id = ? ORDER BY seq DESC LIMIT 1")
+            .param(track).query(UUID::class.java).single()
 
     private fun expiryOf(track: UUID): Instant =
         jdbc.sql("SELECT expires_at FROM audio_track_rights WHERE track_id = ? ORDER BY seq DESC LIMIT 1")

@@ -62,9 +62,10 @@ fun selectMusic(candidates: List<AudioTrack>, previous: UUID?, lastUsed: Map<UUI
     candidates.find { it.id == previous }
         ?: candidates.minWithOrNull(compareBy<AudioTrack, Instant?>(nullsFirst()) { lastUsed[it.id] }.thenBy { "${it.id}" })
 
-/** 가장 먼저 등록한 효과음. */
-fun selectEffect(candidates: List<AudioTrack>, purpose: EffectPurpose): AudioTrack? =
-    candidates.filter { it.effectPurpose == purpose }.minWithOrNull(compareBy({ it.createdAt }, { "${it.id}" }))
+/** 같은 입력의 앞 계획이 쓰던 [previous] 를 유지하고, 없으면 가장 먼저 등록한 것을 고른다. */
+fun selectEffect(candidates: List<AudioTrack>, purpose: EffectPurpose, previous: Set<UUID> = emptySet()): AudioTrack? =
+    candidates.filter { it.effectPurpose == purpose }
+        .minWithOrNull(compareBy({ it.id !in previous }, { it.createdAt }, { "${it.id}" }))
 
 /** 시작 순서로 놓는다. 앞 효과음과 겹치거나 영상이 끝나기 전에 끝나지 않는 것은 버린다. 같은 시각이면 강조가 남는다. */
 fun placeEffects(request: SoundPlanRequest, transition: AudioTrack?, emphasis: AudioTrack?): List<PlannedSound> {
@@ -80,3 +81,22 @@ fun placeEffects(request: SoundPlanRequest, transition: AudioTrack?, emphasis: A
     }
     return placed
 }
+
+/** 쓸 수 없는 이유. 쓸 수 있으면 null. */
+fun RightsRecord?.blockReason(): RightsBlockReason? = when {
+    this == null -> RightsBlockReason.UNCONFIRMED
+    decision != RightsDecision.CLEARED -> RightsBlockReason.NOT_PUBLISHABLE
+    expired -> RightsBlockReason.EXPIRED
+    else -> null
+}
+
+fun checkRights(sounds: List<SoundRights>) = SoundPlanCheck(
+    blockers = sounds.distinctBy { it.trackId }.mapNotNull { sound ->
+        sound.rights.blockReason()?.let {
+            // 만료 시각은 CLEARED 기록에만 있다
+            RightsBlocker(sound.trackId, sound.assetId, sound.title, it, sound.rights?.expiresAt)
+        }
+    },
+    attributions = sounds.mapNotNull { it.rights?.attributionText }.distinct(),
+    rightsRecordIds = sounds.mapNotNull { it.rights?.id }.distinct(),
+)

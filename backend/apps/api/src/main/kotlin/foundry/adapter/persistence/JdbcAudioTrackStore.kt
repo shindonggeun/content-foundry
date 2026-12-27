@@ -22,11 +22,14 @@ import kotlin.jvm.optionals.getOrNull
 internal const val LATEST_RIGHTS =
     "LEFT JOIN LATERAL (SELECT * FROM audio_track_rights WHERE track_id = t.id ORDER BY seq DESC LIMIT 1) r ON TRUE"
 
+/** [toRightsOrNull] 이 읽는 컬럼. 만료를 볼 시각은 조회마다 달라 `expired` 는 따로 더한다. */
+internal const val RIGHTS_COLUMNS =
+    "r.id AS rights_id, r.seq, r.decision, r.license_name, r.source, r.attribution_text, r.evidence_asset_id, " +
+        "r.expires_at, r.note, r.confirmed_by, r.confirmed_at"
+
 private const val TRACK_COLUMNS =
     "t.id, t.channel_id, t.asset_id, t.kind, t.title, t.mood, t.bpm, t.loudness_lufs, t.effect_purpose, t.created_at, " +
-        "a.duration_ms, a.source_mode, r.id AS rights_id, r.seq, r.decision, r.license_name, r.source, " +
-        "r.attribution_text, r.evidence_asset_id, r.expires_at, r.note, r.confirmed_by, r.confirmed_at, " +
-        "r.expires_at <= now() AS expired"
+        "a.duration_ms, a.source_mode, $RIGHTS_COLUMNS, r.expires_at <= now() AS expired"
 
 /** `audio_tracks` 나, 방금 쓴 행을 담은 CTE 를 `t` 로 두고 붙인다. */
 private const val TRACK_JOINS = "JOIN assets a ON a.id = t.asset_id $LATEST_RIGHTS"
@@ -34,7 +37,7 @@ private const val TRACK_JOINS = "JOIN assets a ON a.id = t.asset_id $LATEST_RIGH
 /** 모든 트랙보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = TrackPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
-/** `audio_tracks`, `audio_track_rights`, `assets.rights_status` */
+/** `audio_tracks`, `audio_track_rights` */
 @Repository
 class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
     override fun insert(id: UUID, channelId: UUID, track: NewAudioTrack): AudioTrack? = jdbc
@@ -105,7 +108,7 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
         .list()
 
     /**
-     * 권리 판정을 옮겨 적는 `assets` 행을 잠근 뒤 새 문장으로 읽는다. 조인에 잠금을 바로 붙이면 앞 트랜잭션을 기다린 경우
+     * 부르는 쪽이 권리 판정을 옮겨 적을 `assets` 행을 잠근 뒤 새 문장으로 읽는다. 조인에 잠금을 바로 붙이면 앞 트랜잭션을 기다린 경우
      * 권리 기록이 기다리기 전의 것이라 같은 `seq` 를 매긴다.
      */
     override fun lock(channelId: UUID, trackId: UUID): AudioTrack? {
@@ -123,21 +126,24 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
         return find(trackId)
     }
 
-    override fun isReadyImage(channelId: UUID, assetId: UUID): Boolean = exists(
-        "SELECT 1 FROM assets WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY'",
+    override fun isEvidence(channelId: UUID, assetId: UUID): Boolean = exists(
+        "SELECT 1 FROM assets " +
+            "WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY' AND source_mode <> 'MOCK'",
         channelId, assetId,
     )
 
+    /** 앞 트랜잭션을 기다렸으면 `now()` 는 앞 기록보다 이르다. 만료와 기록 시각은 잠근 뒤의 시각 하나로 정한다. */
     override fun appendRights(track: AudioTrack, rights: NewRights, actorId: UUID): AudioTrack? {
         val inserted = jdbc
             .sql(
                 """
+                WITH clock AS MATERIALIZED (SELECT clock_timestamp() AS at)
                 INSERT INTO audio_track_rights
                     (id, channel_id, track_id, seq, decision, license_name, source, attribution_text,
-                     evidence_asset_id, expires_at, note, confirmed_by)
+                     evidence_asset_id, expires_at, note, confirmed_by, confirmed_at)
                 SELECT :id, :channelId, :trackId, :seq, :decision, :licenseName, :source, :attributionText,
-                       :evidenceAssetId, CAST(:expiresAt AS timestamptz), :note, :actorId
-                WHERE CAST(:expiresAt AS timestamptz) IS NULL OR CAST(:expiresAt AS timestamptz) > now()
+                       :evidenceAssetId, CAST(:expiresAt AS timestamptz), :note, :actorId, at
+                FROM clock WHERE CAST(:expiresAt AS timestamptz) IS NULL OR CAST(:expiresAt AS timestamptz) > at
                 """,
             )
             .param("id", UUID.randomUUID())
@@ -153,12 +159,7 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
             .param("note", rights.note)
             .param("actorId", actorId)
             .update()
-        if (inserted == 0) return null
-        jdbc.sql("UPDATE assets SET rights_status = :decision, updated_at = now() WHERE id = :assetId")
-            .param("decision", rights.decision.name)
-            .param("assetId", track.assetId)
-            .update()
-        return find(track.id)
+        return if (inserted == 0) null else find(track.id)
     }
 
     override fun findUsable(channelId: UUID, kind: AudioTrackKind): List<AudioTrack> = jdbc
@@ -196,10 +197,14 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
         durationMs = getInt("duration_ms"),
         sourceMode = SourceMode.valueOf(getString("source_mode")),
         createdAt = instant("created_at"),
-        rights = if (getObject("rights_id") == null) null else toRights(),
+        rights = toRightsOrNull(),
     )
+}
 
-    private fun ResultSet.toRights() = RightsRecord(
+/** [RIGHTS_COLUMNS] 와 `expired` 를 읽는다. 권리 기록이 없으면 null. */
+internal fun ResultSet.toRightsOrNull(): RightsRecord? {
+    if (getObject("rights_id") == null) return null
+    return RightsRecord(
         id = uuid("rights_id"),
         seq = getInt("seq"),
         decision = RightsDecision.valueOf(getString("decision")),

@@ -86,6 +86,13 @@ class JdbcAssetStore(private val jdbc: JdbcClient) : AssetStore {
         .param("assetId", assetId)
         .update() == 1
 
+    override fun recordRights(assetId: UUID, status: RightsStatus) {
+        jdbc.sql("UPDATE assets SET rights_status = :status, updated_at = now() WHERE id = :assetId")
+            .param("status", status.name)
+            .param("assetId", assetId)
+            .update()
+    }
+
     override fun expireOverdue(grace: Duration): Int = jdbc
         .sql(
             """

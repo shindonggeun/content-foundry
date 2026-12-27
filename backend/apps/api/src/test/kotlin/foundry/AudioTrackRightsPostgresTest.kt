@@ -111,6 +111,10 @@ class AudioTrackRightsPostgresTest @Autowired constructor(
             .param(track).query { rs, _ -> rs.getString("decision") }.list()
         assertRecorded(8, decisions.last())
         assertEquals(decisions.last(), current()["rightsStatus"].asString())
+        // 잠금을 기다린 기록도 앞 기록보다 이른 시각으로 남지 않는다
+        val swapped = "audio_track_rights a JOIN audio_track_rights b ON b.track_id = a.track_id AND b.seq = a.seq + 1 " +
+            "WHERE a.track_id = ? AND b.confirmed_at < a.confirmed_at"
+        assertEquals(0, jdbc.count(swapped, track))
     }
 
     /** 기록과 파일의 판정이 한쪽만 바뀌면 렌더와 공개 검사가 어긋난다. */
@@ -167,6 +171,7 @@ class AudioTrackRightsPostgresTest @Autowired constructor(
             UUID.randomUUID(),
             jdbc.addAsset(newChannel(port, session), kind = "IMAGE"),
             jdbc.addAsset(channel, kind = "IMAGE", status = "PENDING"),
+            jdbc.addAsset(channel, kind = "IMAGE", sourceMode = "MOCK"),
             file,
         ).map { confirmRights(port, session, track, cleared(it)) }
         refused.forEach { assertError(422, "UNPROCESSABLE_REQUEST", it, "/evidenceAssetId") }

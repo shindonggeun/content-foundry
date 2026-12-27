@@ -75,6 +75,9 @@ interface AssetStore {
     /** PENDING 이 아니면 아무것도 바꾸지 않고 false. */
     fun markReady(assetId: UUID): Boolean
 
+    /** 권리 판정을 옮겨 적는다. 판정의 원본은 부르는 쪽에 있고 만료는 반영하지 않는다(ADR-044). */
+    fun recordRights(assetId: UUID, status: RightsStatus)
+
     /** 마감에서 [grace] 가 지난 PENDING 을 EXPIRED 로 바꾸고 그 수를 돌려준다. */
     fun expireOverdue(grace: Duration): Int
 

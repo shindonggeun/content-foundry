@@ -21,8 +21,8 @@ class SoundPlanService(
     /**
      * 음악과 효과음을 고르고 음량을 정해 저장한다. 권한과 멱등은 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
      *
-     * 이 revision 의 마지막 계획이 같은 입력으로 만든 것이고 권리가 모두 유효하면 쓰지 않고 그대로 돌려준다.
-     * 쓸 수 있는 음악이 없으면 음악 없는 계획이고, 그 뒤에 쓸 수 있는 음악이 생기면 다시 고른다.
+     * 쓸 수 있는 소리가 없는 자리는 비운다. 이 revision 의 마지막 계획이 같은 입력으로 만든 것이면 그 계획의 소리를 유지하고,
+     * 바뀐 것이 없으면 쓰지 않고 그 계획을 돌려준다. 유지하던 소리를 못 쓰게 됐거나 빈 자리에 쓸 소리가 생기면 새 계획이다.
      * @throws UnprocessableRequestException 계획할 수 없는 입력이다
      * @throws ResourceNotFoundException 이 채널의 콘텐츠나 그 콘텐츠의 revision 이 아니다
      */
@@ -38,43 +38,37 @@ class SoundPlanService(
         request.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
         contents.lock(channelId, contentId) ?: throw ResourceNotFoundException()
         if (!plans.revisionBelongs(contentId, revisionId)) throw ResourceNotFoundException()
+        val inputHash = soundPlanInputHash(request)
+        val latest = plans.findLatest(revisionId)?.takeIf { it.inputHash == inputHash }
+
         val candidates = tracks.findUsable(channelId, AudioTrackKind.MUSIC)
             .filter { it.mood == request.mood && it.durationMs >= request.durationMs }
-        val inputHash = soundPlanInputHash(request)
-        val latest = plans.findLatest(revisionId)
-            ?.takeIf { it.inputHash == inputHash && (it.music != null || candidates.isEmpty()) }
-        if (latest != null && checkPublishable(channelId, latest.id).blockers.isEmpty()) return latest
-
-        val music = selectMusic(candidates, plans.latestMusicOf(contentId), plans.lastMusicUse(channelId, contentId))
-        val effects = tracks.findUsable(channelId, AudioTrackKind.EFFECT)
-        val plan = plans.insert(
-            NewSoundPlan(
-                channelId = channelId,
-                contentId = contentId,
-                revisionId = revisionId,
-                inputHash = inputHash,
-                music = music?.let {
-                    val gainDb = musicGainDb(request.narrationLufs, checkNotNull(it.loudnessLufs))
-                    PlannedSound(it.id, it.assetId, startMs = 0, it.durationMs, gainDb)
-                },
-                effects = placeEffects(
-                    request,
-                    transition = selectEffect(effects, EffectPurpose.TRANSITION),
-                    emphasis = selectEffect(effects, EffectPurpose.EMPHASIS),
-                ),
-            ),
+        val previous = latest?.music?.trackId ?: plans.latestMusicOf(contentId)
+        val music = selectMusic(candidates, previous, plans.lastMusicUse(channelId, contentId))?.let {
+            val gainDb = musicGainDb(request.narrationLufs, checkNotNull(it.loudnessLufs))
+            PlannedSound(it.id, it.assetId, startMs = 0, it.durationMs, gainDb)
+        }
+        val usable = tracks.findUsable(channelId, AudioTrackKind.EFFECT)
+        val kept = latest?.effects.orEmpty().map { it.trackId }.toSet()
+        val effects = placeEffects(
+            request,
+            transition = selectEffect(usable, EffectPurpose.TRANSITION, kept),
+            emphasis = selectEffect(usable, EffectPurpose.EMPHASIS, kept),
         )
+        if (latest != null && latest.music == music && latest.effects == effects) return latest
+
+        val plan = plans.insert(NewSoundPlan(channelId, contentId, revisionId, inputHash, music, effects))
         audit.record(AuditEvent(actorId, channelId, "SOUND_PLAN_RECORDED", "SOUND_PLAN", plan.id, traceId))
         return plan
     }
 
     /**
-     * 공개 전 검사. 계획한 뒤 철회되거나 [at] 에 만료되는 트랙을 찾는다. 예약할 때는 공개할 시각을 넘기고,
-     * 실제로 공개하기 직전에는 null 로 지금 유효한지 다시 묻는다.
+     * 공개 전 검사. 계획한 뒤 철회됐거나 [at] 까지 만료되는 트랙을 찾는다. [at] 은 공개할 시각이고, 바로 공개하면 null 이다.
+     * 이미 지난 시각이면 지금으로 본다. 늦게 실행된 예약 공개가 그 사이 만료된 소리를 내보내지 않게 한다.
      *
      * 영상을 만든 계획의 ID 로 묻는다. revision 의 마지막 계획으로 물으면 다시 렌더하지 않은 영상이 통과한다.
      * @throws ResourceNotFoundException 이 채널의 계획이 아니다
      */
     fun checkPublishable(channelId: UUID, planId: UUID, at: Instant? = null): SoundPlanCheck =
-        plans.check(channelId, planId, at) ?: throw ResourceNotFoundException()
+        checkRights(plans.findRights(channelId, planId, at) ?: throw ResourceNotFoundException())
 }
