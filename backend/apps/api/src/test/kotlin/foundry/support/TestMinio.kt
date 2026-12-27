@@ -41,7 +41,10 @@ import java.util.concurrent.atomic.AtomicInteger
 @Import(StorageProbeConfig::class)
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["BOOTSTRAP_ADMIN_LOGIN_ID=", "BOOTSTRAP_ADMIN_PASSWORD=", "AUTH_COOKIE_SECURE=true"],
+    properties = [
+        "BOOTSTRAP_ADMIN_LOGIN_ID=", "BOOTSTRAP_ADMIN_PASSWORD=", "AUTH_COOKIE_SECURE=true",
+        "PUSH_VAPID_PUBLIC_KEY=", "PUSH_VAPID_PRIVATE_KEY=", "PUSH_VAPID_SUBJECT=",
+    ],
 )
 annotation class StorageApiTest
 

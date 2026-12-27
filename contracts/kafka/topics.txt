@@ -2,6 +2,7 @@
 # 실제 생성과 권한은 Infra 레포가 맡는다. 토픽마다 <이름>.dlt 를 함께 만들고 보존 기간은 두 배(14일)로 둔다.
 # key 와 consumer group 은 docs/workflow-design.md 를 따른다.
 workflow.events.v1 604800000
+workflow.notifications.v1 604800000
 job.discovery.v1 604800000
 job.research.v1 604800000
 job.verify.v1 604800000

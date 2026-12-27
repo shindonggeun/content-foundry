@@ -1,0 +1,80 @@
+[
+  {
+    "name": "모르는 버전",
+    "expectedPath": "/v",
+    "instance": {
+      "v": 2,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "Content Foundry",
+      "body": "1차 확인을 기다리는 콘텐츠가 있습니다",
+      "url": "/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041"
+    }
+  },
+  {
+    "name": "본문 누락",
+    "expectedPath": "/body",
+    "instance": {
+      "v": 1,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "Content Foundry",
+      "url": "/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041"
+    }
+  },
+  {
+    "name": "고정되지 않은 제목",
+    "expectedPath": "/title",
+    "instance": {
+      "v": 1,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "콘텐츠 제목",
+      "body": "1차 확인을 기다리는 콘텐츠가 있습니다",
+      "url": "/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041"
+    }
+  },
+  {
+    "name": "긴 본문",
+    "expectedPath": "/body",
+    "instance": {
+      "v": 1,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "Content Foundry",
+      "body": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가",
+      "url": "/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041"
+    }
+  },
+  {
+    "name": "다른 사이트로 가는 주소",
+    "expectedPath": "/url",
+    "instance": {
+      "v": 1,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "Content Foundry",
+      "body": "1차 확인을 기다리는 콘텐츠가 있습니다",
+      "url": "https://example.com/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041"
+    }
+  },
+  {
+    "name": "모르는 필드",
+    "expectedPath": "/objectKey",
+    "instance": {
+      "v": 1,
+      "id": "00000000-0000-4000-8000-000000000041",
+      "kind": "FIRST_REVIEW_READY",
+      "title": "Content Foundry",
+      "body": "1차 확인을 기다리는 콘텐츠가 있습니다",
+      "url": "/notifications/00000000-0000-4000-8000-000000000041",
+      "tag": "00000000-0000-4000-8000-000000000041",
+      "objectKey": "channels/1/assets/1/original.png"
+    }
+  }
+]

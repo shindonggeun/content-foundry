@@ -73,5 +73,27 @@
     "causationId": null,
     "payload": {},
     "futureOptionalField": "v1 소비자는 모르는 필드를 무시한다"
+  },
+  {
+    "schemaVersion": 1,
+    "eventId": "00000000-0000-4000-8000-000000000105",
+    "eventType": "NOTIFICATION_REQUESTED",
+    "occurredAt": "2026-12-23T01:00:00Z",
+    "traceId": "00000000-0000-4000-8000-000000000901",
+    "channelId": "00000000-0000-4000-8000-000000000001",
+    "aggregateType": "CHANNEL",
+    "aggregateId": "00000000-0000-4000-8000-000000000001",
+    "subjectVersion": 0,
+    "topicId": null,
+    "contentId": null,
+    "revisionId": null,
+    "jobId": null,
+    "dispatchGeneration": null,
+    "causationId": null,
+    "payload": {
+      "kind": "FIRST_REVIEW_READY",
+      "subjectType": "CONTENT",
+      "subjectId": "00000000-0000-4000-8000-000000000003"
+    }
   }
 ]

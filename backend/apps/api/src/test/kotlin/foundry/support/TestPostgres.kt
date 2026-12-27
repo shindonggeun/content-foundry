@@ -40,6 +40,9 @@ import java.util.UUID
         "AUTH_MFA_REQUIRED=false",
         "AUTH_MFA_ENCRYPTION_KEY=",
         "AUTH_TRUSTED_PROXIES=",
+        "PUSH_VAPID_PUBLIC_KEY=",
+        "PUSH_VAPID_PRIVATE_KEY=",
+        "PUSH_VAPID_SUBJECT=",
     ],
 )
 annotation class PostgresApiTest
@@ -85,6 +88,9 @@ fun <T> startApi(vararg settings: String, check: (ConfigurableApplicationContext
         "AUTH_MFA_REQUIRED=false",
         "AUTH_MFA_ENCRYPTION_KEY=",
         "AUTH_TRUSTED_PROXIES=",
+        "PUSH_VAPID_PUBLIC_KEY=",
+        "PUSH_VAPID_PRIVATE_KEY=",
+        "PUSH_VAPID_SUBJECT=",
     )
     // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
     val merged = (defaults + settings).associateBy { it.substringBefore('=') }.values

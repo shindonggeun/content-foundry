@@ -80,6 +80,13 @@ foundry:
   chatgpt:
     # 토큰 파일을 둘 절대 경로. 비어 있으면 OS 사용자별 기본 폴더다(CredentialFile)
     token-dir: ${CHATGPT_TOKEN_DIR:}
+  push:
+    # 웹 푸시의 서버 키(base64url). 셋이 모두 비어 있으면 푸시만 꺼지고 알림함은 쌓인다. 일부만 있으면 orchestrator 가
+    # 기동하지 않는다. 보내는 것은 orchestrator 이고, API 는 공개 키만 읽는다
+    vapid:
+      public-key: ${PUSH_VAPID_PUBLIC_KEY:}
+      private-key: ${PUSH_VAPID_PRIVATE_KEY:}
+      subject: ${PUSH_VAPID_SUBJECT:}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:
@@ -133,6 +140,12 @@ foundry:
     batch-size: 20
     # 줄이면 발행 중인 행을 다른 relay 가 다시 잡아 중복 발행된다. 근거는 OutboxRelay 에 있다
     claim-ttl: 60s
+  push:
+    poll-interval: 2s
+    # request-timeout 의 3배 이상이어야 한다. 짧으면 보내는 중인 푸시를 다른 프로세스가 다시 잡는다
+    claim-ttl: 60s
+    # 요청 하나가 응답 본문까지 끝나야 하는 시간
+    request-timeout: 10s
 ---
 spring:
   config:

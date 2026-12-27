@@ -6,6 +6,7 @@ import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
+import foundry.adapter.push.PushLoop
 import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
 import foundry.application.auth.RecentMfa
@@ -19,6 +20,8 @@ import foundry.application.job.JobRunner
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.support.TestTokenDir
+import foundry.support.TestVapid
+import foundry.support.offCurve
 import foundry.support.randomMfaKey
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -81,10 +84,15 @@ class RoleStartupTest {
         assertBackground(context)
         assertEquals(0, context.count<ProviderPort>())
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
-        val events = context.getBean(KafkaMessageListenerContainer::class.java)
-        assertTrue(events.isRunning && events.isInExpectedState)
-        assertEquals(listOf("content-foundry.test.workflow.events.v1"), events.containerProperties.topics?.toList())
-        assertEquals("content-foundry.test.orchestrator-v1", events.groupId)
+        val containers = context.getBeansOfType(KafkaMessageListenerContainer::class.java).values
+        assertTrue(containers.all { it.isRunning && it.isInExpectedState })
+        assertEquals(
+            mapOf(
+                "content-foundry.test.orchestrator-v1" to listOf("content-foundry.test.workflow.events.v1"),
+                "content-foundry.test.notification-v1" to listOf("content-foundry.test.workflow.notifications.v1"),
+            ),
+            containers.associate { it.groupId to it.containerProperties.topics?.toList() },
+        )
         assertEquals(0, context.count<JobRunner>())
         assertEquals(1, context.count<RecentMfa>(), "모든 역할의 유스케이스가 주입받을 수 있어야 한다")
     }
@@ -122,6 +130,7 @@ class RoleStartupTest {
             val packages = context.beanDefinitionNames.mapNotNull { context.getType(it)?.packageName }
             assertEquals(emptyList<String>(), packages.filter { "kafka" in it }, "발행, 구독, 작업 실행을 켜지 않는다")
             assertEquals(0, context.count<JobRunner>() + context.count<JobJoin>())
+            assertEquals(0, context.count<PushLoop>(), "푸시를 보내지 않는다")
             assertEquals(1, context.count<ChatGptLogin>())
             assertEquals(1, context.count<ChatGptOperator>())
             // 테스트는 임시 폴더를 쓰는 빈으로 바꿔 두므로 앱의 빈을 이름으로 꺼낸다
@@ -234,6 +243,55 @@ class RoleStartupTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = ["orchestrator", "api,orchestrator"])
+    fun `push starts only with a complete key`(profiles: String) {
+        start(profiles, "--spring.flyway.enabled=false").use { context ->
+            assertTrue(context.getBean(PushLoop::class.java).isRunning, "푸시가 꺼져 있어도 정리는 돈다")
+        }
+        val vapid = TestVapid().settings.map { "--$it" }
+        start(profiles, "--spring.flyway.enabled=false", *vapid.toTypedArray()).close()
+        vapid.forEach { one ->
+            val name = one.substringBefore('=').removePrefix("--")
+            assertStops("빠진 이름: [$name]", profiles, *(vapid - one).toTypedArray())
+            val rest = (vapid - one).map { it.substringBefore('=').removePrefix("--") }
+            assertStops("빠진 이름: $rest", profiles, one)
+        }
+    }
+
+    @Test
+    fun `broken push keys stop before the database`() {
+        val (vapid, other) = List(2) { TestVapid() }
+        fun assertPushStops(reason: String, publicKey: String, privateKey: String, subject: String) = assertStops(
+            reason, "orchestrator",
+            "--PUSH_VAPID_PUBLIC_KEY=$publicKey", "--PUSH_VAPID_PRIVATE_KEY=$privateKey", "--PUSH_VAPID_SUBJECT=$subject",
+        )
+        assertPushStops("한 쌍이 아닙니다", vapid.publicKey, other.privateKey, vapid.subject)
+        assertPushStops("PUSH_VAPID_PUBLIC_KEY 는", vapid.publicKey.dropLast(1), vapid.privateKey, vapid.subject)
+        assertPushStops("PUSH_VAPID_PUBLIC_KEY 는", offCurve(vapid.publicKey), vapid.privateKey, vapid.subject)
+        assertPushStops("PUSH_VAPID_PRIVATE_KEY 는", vapid.publicKey, "A".repeat(43), vapid.subject)
+        assertPushStops("PUSH_VAPID_PRIVATE_KEY 는", vapid.publicKey, vapid.privateKey + "=", vapid.subject)
+        assertPushStops("PUSH_VAPID_SUBJECT 는", vapid.publicKey, vapid.privateKey, "ops@example.invalid")
+        // API 는 공개 키만 읽는다
+        assertStops("PUSH_VAPID_PUBLIC_KEY 는", "api", "--PUSH_VAPID_PUBLIC_KEY=${offCurve(vapid.publicKey)}")
+    }
+
+    /** 전송이 겹치지 않게 하는 값이다. */
+    @Test
+    fun `push claim must outlast the request`() {
+        val failure = assertThrows(Exception::class.java) { start("orchestrator", "--foundry.push.claim-ttl=29s").close() }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "claim-ttl" in it.message.orEmpty() }, "$failure")
+    }
+
+    @Test
+    fun `api and worker do not read the private key`() {
+        start("api", "--spring.flyway.enabled=false", "--PUSH_VAPID_PRIVATE_KEY=broken").use {
+            assertEquals(0, it.count<PushLoop>())
+        }
+        val broken = listOf("--PUSH_VAPID_PUBLIC_KEY=broken", "--PUSH_VAPID_PRIVATE_KEY=broken")
+        start("worker", "--PROVIDER_MODE=fake", *broken.toTypedArray()).use { assertEquals(0, it.count<PushLoop>()) }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = ["api,prod", "api,dev,prod"])
     fun `prod needs two step login`(profiles: String) = assertStops("AUTH_MFA_REQUIRED", profiles)
 
@@ -321,6 +379,11 @@ class RoleStartupTest {
             "--AUTH_MFA_REQUIRED=false",
             "--AUTH_MFA_ENCRYPTION_KEY=",
             "--AUTH_TRUSTED_PROXIES=",
+            "--PUSH_VAPID_PUBLIC_KEY=",
+            "--PUSH_VAPID_PRIVATE_KEY=",
+            "--PUSH_VAPID_SUBJECT=",
+            // H2 에는 테이블이 없다. 푸시도 첫 주기를 기다리는 동안 끝난다
+            "--foundry.push.poll-interval=1h",
         )
         // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
         val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
