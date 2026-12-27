@@ -17,9 +17,11 @@ class JobAcceptance(
         val ignored = decide(command, job)
         // 무시로 기록하면 때가 돼도 실행되지 않는다
         check(ignored != null || job?.due == true) { "next_run_at 보다 먼저 온 명령입니다" }
-        if (!inbox.record(command.type.consumerRole, command.eventId, ignored)) return AcceptResult.Duplicate
+        if (!inbox.record(command.type.consumerRole, command.eventId, ignored?.name)) return AcceptResult.Duplicate
         if (ignored != null) return AcceptResult.Ignored(ignored)
-        return AcceptResult.Accepted(jobs.startAttempt(command.jobId, command.generation, workerId, leaseTtl))
+        return AcceptResult.Accepted(
+            jobs.startAttempt(command.jobId, command.generation, workerId, leaseTtl, command.eventId),
+        )
     }
 }
 

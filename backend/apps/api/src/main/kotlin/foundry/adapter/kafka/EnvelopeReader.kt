@@ -1,0 +1,61 @@
+package foundry.adapter.kafka
+
+import org.apache.kafka.clients.consumer.ConsumerRecord
+import org.slf4j.Logger
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.util.UUID
+
+/** 다시 읽어도 같은 결과인 봉투 결함. 메시지에는 [field] 이름만 적고 받은 값은 적지 않는다. */
+class RejectedEnvelopeException(val field: String) : RuntimeException("이벤트의 봉투가 올바르지 않습니다: $field")
+
+private val UUID_FORMAT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+private val TRACE_ID_FORMAT = Regex("[!-~]{1,128}")
+
+/** 봉투에서 판정에 쓰는 필드만 확인하며 읽는다. 모르는 필드는 무시한다. */
+internal class EnvelopeReader(json: JsonMapper, value: String?) {
+    private val envelope: JsonNode = try {
+        json.readTree(value ?: throw RejectedEnvelopeException("body"))
+    } catch (_: JacksonException) {
+        // 원인 예외의 메시지에는 본문 일부가 들어간다
+        throw RejectedEnvelopeException("body")
+    }
+
+    init {
+        if (int("schemaVersion", 1) != 1) throw RejectedEnvelopeException("schemaVersion")
+    }
+
+    val eventId = uuid("eventId")
+    val eventType = text("eventType")
+    val traceId = text("traceId", TRACE_ID_FORMAT)
+    val channelId = uuid("channelId")
+
+    init {
+        val aggregateId = uuid("aggregateId")
+        if (text("aggregateType") == "CHANNEL" && aggregateId != channelId) throw RejectedEnvelopeException("aggregateId")
+    }
+
+    fun text(name: String, format: Regex? = null): String = envelope.path(name)
+        .takeIf { it.isString }?.asString()?.takeIf { format == null || format.matches(it) }
+        ?: throw RejectedEnvelopeException(name)
+
+    fun uuid(name: String): UUID = UUID.fromString(text(name, UUID_FORMAT))
+
+    fun uuidOrNull(name: String): UUID? = if (envelope.path(name).isNull) null else uuid(name)
+
+    fun int(name: String, min: Int): Int = envelope.path(name)
+        .takeIf { it.isInt }?.asInt()?.takeIf { it >= min }
+        ?: throw RejectedEnvelopeException(name)
+}
+
+/** 결함이 있으면 레코드의 위치를 남기고 던진다. 컨테이너는 이 예외에 구독을 멈춘다. */
+internal fun <T> ConsumerRecord<String, String>.read(log: Logger, parse: (String?) -> T): T = try {
+    parse(value())
+} catch (rejected: RejectedEnvelopeException) {
+    log.error(
+        "봉투 결함으로 구독을 멈춥니다. offset 은 그대로 둡니다 record={}-{}@{} field={}",
+        topic(), partition(), offset(), rejected.field,
+    )
+    throw rejected
+}
