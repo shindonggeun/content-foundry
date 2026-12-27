@@ -8,6 +8,8 @@ import foundry.application.asset.AssetStatus
 import foundry.application.asset.RightsStatus
 import foundry.application.content.ContentState
 import foundry.application.job.JobStatus
+import foundry.application.notification.NotificationKind
+import foundry.application.notification.SubjectType
 import foundry.application.provider.SourceMode
 import foundry.application.topic.TopicStatus
 import foundry.support.ApiServerTest
@@ -63,6 +65,13 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(AssetStatus.entries.map { it.name }, values("Asset/properties/status"))
         assertEquals(SourceMode.entries.map { it.name }, values("Asset/properties/sourceMode"))
         assertEquals(RightsStatus.entries.map { it.name }, values("Asset/properties/rightsStatus"))
+    }
+
+    @Test
+    fun `notification values match the code`() {
+        fun values(pointer: String) = document.at("/components/schemas/$pointer/enum").values().map { it.asString() }
+        assertEquals(NotificationKind.entries.map { it.name }, values("NotificationKind"))
+        assertEquals(SubjectType.entries.map { it.name }, values("Notification/properties/subjectType"))
     }
 
     /** 보안 필터가 비동기 디스패치를 인증하지 않아, 비동기 응답은 보내던 파일이 401 로 끝난다(ADR-033). */
