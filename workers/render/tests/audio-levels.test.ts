@@ -39,6 +39,21 @@ test('a tone of known amplitude is measured as it is mixed into the video', asyn
   }
 });
 
+/** BS.1770 의 묶음 크기보다 충분히 긴 구간들의 음량. 게이트에 걸릴 만큼 작은 구간은 없어야 한다. */
+const toneLufs = (...parts: {ms: number; amplitude: number}[]) => {
+  const total = parts.reduce((sum, {ms}) => sum + ms, 0);
+  return -3 + 10 * Math.log10(parts.reduce((sum, {ms, amplitude}) => sum + ms * amplitude ** 2, 0) / total);
+};
+
+test('a sound longer than 3 seconds counts every second once', async () => {
+  for (const [index, parts] of [
+    [{ms: 3_000, amplitude: 0.1}, {ms: 3_000, amplitude: 0.035}],
+    [{ms: 12_000, amplitude: 0.04}, {ms: 3_000, amplitude: 0.1}],
+  ].entries()) {
+    near((await measureLoudness(await writeTone(`long-${index}.wav`, ...parts), 'wav')).loudnessLufs, toneLufs(...parts));
+  }
+});
+
 test('only the requested range is measured', async () => {
   const path = await writeTone('steps.wav', {ms: 1_000, amplitude: 0.1}, {ms: 1_000, amplitude: 0.01}, {ms: 1_000, amplitude: 0});
   near((await measureLoudness(path, 'wav', {startMs: 0, endMs: 1_000})).loudnessLufs, -23);
@@ -71,8 +86,13 @@ test('a voice exactly 12 LU above the music passes and 11.9 LU is reported with 
     'A has a voice at -18.7 LUFS over music at -30.6 LUFS, which is 11.9 LU, but it needs 12 LU. Music gainDb must be -14.1 or less',
     'C has a voice at -20.05 LUFS over music at -19 LUFS, which is -1.05 LU, but it needs 12 LU. Music gainDb must be -27.1 or less',
   ]);
-  // 무음이거나 재지 못한 음성은 통과하지 않는다.
-  assert.equal(findBuriedVoices([level('A', -Infinity, -30), level('B', NaN, -30), level('C', -18, NaN)], -14).length, 3);
+  // 무음이거나 재지 못한 음성은 통과하지 않고, 음악의 gainDb 를 고치라고 하지도 않는다.
+  const unmeasured = 'has a voice or music whose loudness could not be measured';
+  assert.deepEqual(findBuriedVoices([level('A', -Infinity, -30), level('B', NaN, -30), level('C', -18, NaN)], -14),
+    ['A has a silent voice', `B ${unmeasured}`, `C ${unmeasured}`]);
+  // gainDb 의 하한 -40 까지는 값을 알려 주고, 그보다 작아야 하면 다른 방법을 알려 준다.
+  assert.match(findBuriedVoices([level('A', -45, -24)], -7)[0], /Music gainDb must be -40 or less$/);
+  assert.match(findBuriedVoices([level('A', -45, -24)], -7.1)[0], /cannot go below -40, so use a louder voice or quieter music$/);
   assert.equal(voiceOverMusic(level('A', -18, -Infinity)), Infinity);
 });
 
@@ -105,6 +125,20 @@ test('each voice is compared with the music that plays under it', async () => {
     /^Error: Music is too loud for the voices:\n- Caption 2 at 2000ms has a voice at -23\S* LUFS over music at -23\S* LUFS[^\n]+$/);
   near((await check(-12.5, [1_000, 'voice'], [2_000, 'voice']))!, 12.5);
   await assert.rejects(check(0, [0, 'quiet'], [2_000, 'quiet']), /- Caption 1 at 0ms .*\n- Caption 2 at 2000ms /);
+
+  // 뒤가 작아지는 음악에서 실제 차이는 11.5 LU 다. 끝을 두 번 세면 12.8 LU 로 통과한다.
+  const long = asset('long', 6_000);
+  const fading = asset('fading', 6_000);
+  await writeTone(inputPath(long), {ms: 6_000, amplitude: 0.28});
+  await writeTone(inputPath(fading), {ms: 3_000, amplitude: 0.1}, {ms: 3_000, amplitude: 0.035});
+  const longCheck = (gainDb: number) => {
+    const timeline = timelineOf(gainDb, [0, 'long']);
+    return assertVoicesAboveMusic({
+      ...timeline, assets: [long, fading], tracks: {...timeline.tracks, music: {assetId: 'fading', gainDb}},
+    }, root);
+  };
+  await assert.rejects(longCheck(0), /which is 11\.\d+ LU/);
+  near((await longCheck(-1))!, 12.5);
 
   // 짧은 음성은 비교하지 않지만, 비교할 음성이 하나도 없으면 통과시키지 않는다.
   near((await check(0, [0, 'voice'], [1_000, 'short']))!, 20);
