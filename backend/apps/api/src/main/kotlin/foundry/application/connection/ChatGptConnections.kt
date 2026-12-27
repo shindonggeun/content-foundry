@@ -86,10 +86,10 @@ class ChatGptConnections(
         requireAdmin(actor)
         val connection = connections.find()
         if (connection != null && connection.connectedBy != actor.userId) throw ActionNotAllowedException()
-        recentMfa.require(session.sessionId)
         requireConnected(connection)
         val connectionId = checkNotNull(connection).connectionId
         transactions.executeWithoutResult {
+            recentMfa.require(session.sessionId)
             if (connections.consentToScheduledUse(connectionId)) {
                 audit.record(connectionEvent(actor, "SCHEDULED_USE_CONSENTED", connectionId, traceId))
             }
