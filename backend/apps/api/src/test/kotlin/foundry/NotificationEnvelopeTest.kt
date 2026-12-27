@@ -44,8 +44,9 @@ class NotificationEnvelopeTest @Autowired constructor(private val json: JsonMapp
         assertEquals(schema["required"].values().map { it.asString() }.toSet(), envelope.propertyNames().toSet())
         // 작업 참조가 있으면 outbox 가 작업의 실행 이벤트로 본다
         assertTrue(listOf("jobId", "dispatchGeneration").all { envelope[it].isNull })
-        val payload = Contracts.read("fixtures/event-envelope-v1.valid.json").single { it["eventType"] == envelope["eventType"] }
-        assertEquals(payload["payload"].propertyNames().toSet(), envelope["payload"].propertyNames().toSet())
+        val example = Contracts.read("fixtures/event-envelope-v1.valid.json")
+            .single { it["eventType"] == envelope["eventType"] }
+        assertEquals(example["payload"].propertyNames().toSet(), envelope["payload"].propertyNames().toSet())
 
         val read = read(envelope) as NotificationRecord.Event
         val request = checkNotNull(read.request)

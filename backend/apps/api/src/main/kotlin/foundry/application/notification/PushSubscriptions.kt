@@ -10,8 +10,15 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-/** 형식을 확인한 등록 요청. [serverKey] 는 브라우저가 구독할 때 쓴 서버 공개 키다. 로그에 찍히지 않게 data class 로 두지 않는다. */
-class SubscriptionRequest(val endpoint: String, val p256dh: String, val auth: String, val serverKey: String, val userAgent: String?)
+/** 형식을 확인한 등록 요청. 로그에 찍히지 않게 data class 로 두지 않는다. */
+class SubscriptionRequest(
+    val endpoint: String,
+    val p256dh: String,
+    val auth: String,
+    /** 브라우저가 구독할 때 쓴 서버 공개 키. */
+    val serverKey: String,
+    val userAgent: String?,
+)
 
 /** [stale] 이면 지금 서버 키로 만든 구독이 아니라 푸시를 보내지 않는다. 기기에서 다시 구독해야 한다. */
 class RegisteredDevice(val subscription: SubscriptionView, val stale: Boolean)

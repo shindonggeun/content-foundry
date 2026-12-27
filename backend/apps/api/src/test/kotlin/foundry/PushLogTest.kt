@@ -63,7 +63,8 @@ class PushLogTest {
 
         val tokens = server.received.mapNotNull { it.header("Authorization") }.flatMap { it.split(' ', ',', '=') }
         val secrets = listOf(
-            endpoint, endpoint.substringAfterLast('/'), device.p256dh, device.auth, vapid.publicKey, vapid.privateKey, "vapid t=",
+            endpoint, endpoint.substringAfterLast('/'), device.p256dh, device.auth,
+            vapid.publicKey, vapid.privateKey, "vapid t=",
         ) + tokens.filter { it.length > 40 }
         assertTrue(tokens.any { it.length > 40 })
         secrets.forEach { assertTrue(it !in output.all, "로그에 ${it.take(12)} 이(가) 남았다") }

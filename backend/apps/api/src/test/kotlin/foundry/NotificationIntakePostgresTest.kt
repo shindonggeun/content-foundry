@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.kafka.NotificationListener
 import foundry.application.auth.PasswordHasher
 import foundry.application.notification.IntakeIgnore
 import foundry.application.notification.NotificationIntake
@@ -8,7 +9,9 @@ import foundry.application.notification.NotificationRequest
 import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushStore
 import foundry.application.notification.SubjectType
+import foundry.application.notification.notificationEnvelope
 import foundry.support.PostgresApiTest
+import foundry.support.TestPostgres
 import foundry.support.TestUser
 import foundry.support.addChannel
 import foundry.support.addMember
@@ -17,34 +20,45 @@ import foundry.support.clearNotifications
 import foundry.support.concurrently
 import foundry.support.contentReady
 import foundry.support.count
+import foundry.support.notificationId
 import foundry.support.reloginRequired
 import foundry.support.subscribe
 import foundry.support.whileFailing
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
 
 /** P3-07: 요청 하나로 알림 하나와 구독마다 전송 하나를 만든다. Kafka 를 거치는 경로는 [NotificationKafkaTest] 가 본다. */
 @PostgresApiTest
+@ExtendWith(OutputCaptureExtension::class)
 class NotificationIntakePostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val intake: NotificationIntake,
     private val requests: NotificationRequests,
     private val push: PushStore,
+    private val json: JsonMapper,
     transactions: PlatformTransactionManager,
 ) {
+    private val listener = NotificationListener(intake, json)
     private val transaction = TransactionTemplate(transactions)
     private lateinit var channel: UUID
     private lateinit var member: TestUser
@@ -157,9 +171,62 @@ class NotificationIntakePostgresTest @Autowired constructor(
         assertEquals(events.associateWith { "workflow.notifications.v1 $channel NOTIFICATION_REQUESTED" }, rows)
     }
 
+    /** 확정한 뒤에 커밋하면 그 사이 종료된 프로세스의 알림이 사라진다. */
+    @Test
+    fun `the offset is acknowledged after the commit`() {
+        val request = contentReady(channel)
+        listener.onMessage(record(envelope(request))) {
+            TestPostgres.connect().use { connection ->
+                val query = "SELECT 1 FROM notifications WHERE event_id = '${request.eventId}'"
+                assertTrue(connection.createStatement().executeQuery(query).next())
+            }
+        }
+        assertEquals("ACCEPTED", inbox(request.eventId))
+    }
+
+    @Test
+    fun `an event the database cannot take now is not acknowledged`() {
+        val request = contentReady(channel)
+        jdbc.whileFailing("INSERT", "notifications", "NEW.event_id = '${request.eventId}'") {
+            assertThrows(DataAccessException::class.java) { receive(envelope(request)) }
+        }
+        assertEquals(null, inbox(request.eventId))
+        assertTrue(receive(envelope(request)))
+        assertEquals("ACCEPTED", inbox(request.eventId))
+    }
+
+    /** 코드가 모르는 DB 규칙에 걸린 이벤트. 넘기지 않으면 소비자가 같은 레코드에 갇힌다. */
+    @Test
+    fun `an event the database will never take is recorded and passed`(output: CapturedOutput) {
+        val request = contentReady(channel)
+        jdbc.sql("ALTER TABLE notifications ADD CONSTRAINT unknown_rule CHECK (kind <> 'FIRST_REVIEW_READY')").update()
+        try {
+            assertTrue(receive(envelope(request)))
+        } finally {
+            jdbc.sql("ALTER TABLE notifications DROP CONSTRAINT unknown_rule").update()
+        }
+        assertEquals("STORE_REJECTED", inbox(request.eventId))
+        assertEquals(0, jdbc.count("notifications"))
+        val error = output.all.lines().single { " ERROR " in it && "${request.eventId}" in it }
+        assertTrue("reason=STORE_REJECTED" in error, error)
+        assertFalse("${request.subjectId}" in output.all, "넣으려던 값을 로그에 남기지 않는다")
+    }
+
+    private fun envelope(request: NotificationRequest) =
+        json.writeValueAsString(notificationEnvelope(channel, request, "trace"))
+
+    private fun record(value: String) = ConsumerRecord("topic", 0, 0L, "key", value)
+
+    /** offset 을 확정했으면 true. */
+    private fun receive(value: String): Boolean {
+        var acknowledged = false
+        listener.onMessage(record(value)) { acknowledged = true }
+        return acknowledged
+    }
+
     private fun assertStored(eventId: UUID, inbox: String?, deliveries: List<UUID>) {
         assertEquals(inbox, inbox(eventId))
-        val id = jdbc.sql("SELECT id FROM notifications WHERE event_id = ?").param(eventId).query(UUID::class.java).single()
+        val id = jdbc.notificationId(eventId)
         val rows = jdbc.sql("SELECT subscription_id FROM push_deliveries WHERE notification_id = ? AND status = 'PENDING'")
             .param(id).query(UUID::class.java).list()
         assertEquals(deliveries.toSet(), rows.toSet())

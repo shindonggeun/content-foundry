@@ -58,7 +58,8 @@ class PushSubscriptionApiTest @Autowired constructor(
         assertError(400, "VALIDATION_FAILED", register("expirationTime" to "0"), "/expirationTime")
         val missing = request(port, "PUT", PATH, *session.headers, body = "{}")
         assertError(400, "VALIDATION_FAILED", missing, "/endpoint", "/p256dh", "/auth", "/applicationServerKey")
-        assertError(400, "VALIDATION_FAILED", register("endpoint" to "https://fcm.googleapis.com/${"a".repeat(2048)}"), "/endpoint")
+        val long = register("endpoint" to "https://fcm.googleapis.com/${"a".repeat(2048)}")
+        assertError(400, "VALIDATION_FAILED", long, "/endpoint")
     }
 
     @ParameterizedTest

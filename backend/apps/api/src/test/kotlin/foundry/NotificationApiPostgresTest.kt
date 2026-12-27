@@ -23,6 +23,7 @@ import foundry.support.concurrently
 import foundry.support.contentReady
 import foundry.support.count
 import foundry.support.errorWithoutTraceId
+import foundry.support.notificationId
 import foundry.support.reloginRequired
 import foundry.support.request
 import foundry.support.startApi
@@ -184,7 +185,8 @@ class NotificationApiPostgresTest @Autowired constructor(
         }
         val kept = settings()
         assertError(422, "UNPROCESSABLE_REQUEST", put(session, path, hours("07:00", "07:00")), "/end")
-        assertError(422, "UNPROCESSABLE_REQUEST", put(session, path, hours("07:00", "07:00", "Mars/Olympus")), "/end", "/zoneId")
+        val unknownZone = put(session, path, hours("07:00", "07:00", "Mars/Olympus"))
+        assertError(422, "UNPROCESSABLE_REQUEST", unknownZone, "/end", "/zoneId")
         assertError(400, "VALIDATION_FAILED", put(session, path, hours("24:00", "7:00")), "/start", "/end")
         assertEquals(kept, settings())
 
@@ -287,14 +289,17 @@ class NotificationApiPostgresTest @Autowired constructor(
     )
     fun `changes need the csrf token`(method: String, path: String) {
         val id = notify(contentReady(channel))
-        val response = request(port, method, path.replace("{id}", "$id"), "Cookie", session.cookie, body = hours("23:00", "07:00"))
+        val body = hours("23:00", "07:00")
+        val response = request(port, method, path.replace("{id}", "$id"), "Cookie", session.cookie, body = body)
         assertError(403, "CSRF_TOKEN_INVALID", response)
-        assertEquals(0, jdbc.count("notification_reads") + jdbc.count("notification_mutes") + jdbc.count("notification_quiet_hours"))
+        listOf("notification_reads", "notification_mutes", "notification_quiet_hours").forEach {
+            assertEquals(0, jdbc.count(it), it)
+        }
     }
 
     private fun notify(request: NotificationRequest): UUID {
         transaction.execute { assertTrue(intake.accept(request)) }
-        return jdbc.sql("SELECT id FROM notifications WHERE event_id = ?").param(request.eventId).query(UUID::class.java).single()
+        return jdbc.notificationId(request.eventId)
     }
 
     private fun assertHidden(session: TestSession, id: UUID) {
@@ -307,7 +312,8 @@ class NotificationApiPostgresTest @Autowired constructor(
         val rows = jdbc.sql(
             """
             SELECT action FROM audit_log
-            WHERE entity_type = 'PUSH_SUBSCRIPTION' AND entity_id = ? AND actor_id = ? AND channel_id IS NULL ORDER BY created_at
+            WHERE entity_type = 'PUSH_SUBSCRIPTION' AND entity_id = ? AND actor_id = ? AND channel_id IS NULL
+            ORDER BY created_at
             """,
         ).params(UUID.fromString(subscription), actor.id).query(String::class.java).list()
         assertEquals(actions.toList(), rows)

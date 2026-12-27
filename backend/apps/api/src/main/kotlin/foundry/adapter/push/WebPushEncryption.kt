@@ -25,8 +25,10 @@ internal object WebPushEncryption {
      * [p256dh] 와 [auth] 는 브라우저 구독의 base64url 값이다. 메시지마다 새 키와 salt 를 쓴다.
      * @throws IllegalArgumentException 구독의 키가 잘못됐다
      */
-    fun encrypt(plaintext: ByteArray, p256dh: String, auth: String): ByteArray =
-        encrypt(plaintext, P256.bytes(p256dh), P256.bytes(auth), P256.generate(), ByteArray(SALT_BYTES).also(random::nextBytes))
+    fun encrypt(plaintext: ByteArray, p256dh: String, auth: String): ByteArray {
+        val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
+        return encrypt(plaintext, P256.bytes(p256dh), P256.bytes(auth), P256.generate(), salt)
+    }
 
     fun encrypt(plaintext: ByteArray, device: ByteArray, auth: ByteArray, sender: KeyPair, salt: ByteArray): ByteArray {
         val senderPublic = P256.raw(sender.public as ECPublicKey)

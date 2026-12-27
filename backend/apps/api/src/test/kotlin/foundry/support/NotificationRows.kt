@@ -15,8 +15,12 @@ fun JdbcClient.clearNotifications() {
 }
 
 fun JdbcClient.addChannel(): UUID = UUID.randomUUID().also {
-    sql("INSERT INTO channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')").params(it, randomSlug()).update()
+    sql("INSERT INTO channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')")
+        .params(it, randomSlug()).update()
 }
+
+fun JdbcClient.notificationId(eventId: UUID): UUID =
+    sql("SELECT id FROM notifications WHERE event_id = ?").param(eventId).query(UUID::class.java).single()
 
 fun contentReady(channelId: UUID, eventId: UUID = UUID.randomUUID()) = NotificationRequest(
     eventId, channelId, NotificationKind.FIRST_REVIEW_READY, SubjectType.CONTENT, UUID.randomUUID(), Instant.now(),
@@ -28,6 +32,7 @@ fun reloginRequired(eventId: UUID = UUID.randomUUID()) =
 
 /** 새 기기의 구독 ID. */
 fun PushStore.subscribe(user: TestUser, vapidKeyId: String = "0123456789abcdef"): UUID = UUID.randomUUID().also {
-    val device = TestDevice.random()
-    check(insert(it, user.id, NewSubscription("https://fcm.googleapis.com/fcm/send/$it", device.p256dh, device.auth, vapidKeyId, null)))
+    val endpoint = "https://fcm.googleapis.com/fcm/send/$it"
+    val subscription = with(TestDevice.random()) { NewSubscription(endpoint, p256dh, auth, vapidKeyId, userAgent = null) }
+    check(insert(it, user.id, subscription))
 }

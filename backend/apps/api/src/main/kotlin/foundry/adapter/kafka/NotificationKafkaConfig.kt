@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory
+import org.springframework.kafka.listener.AcknowledgingMessageListener
 import org.springframework.kafka.listener.CommonErrorHandler
 import org.springframework.kafka.listener.ContainerProperties
 import org.springframework.kafka.listener.DefaultErrorHandler
@@ -32,7 +33,7 @@ class NotificationKafkaConfig {
 /** 설정의 이유는 `listenerContainer` 와 같다. */
 internal fun notificationContainer(
     kafka: KafkaSettings,
-    listener: NotificationListener,
+    listener: AcknowledgingMessageListener<String, String>,
 ): KafkaMessageListenerContainer<String, String> {
     val consumers = DefaultKafkaConsumerFactory(
         mapOf<String, Any>(

@@ -112,7 +112,8 @@ class NotificationController(private val notifications: NotificationService) {
     private fun NotificationView.toResponse() =
         NotificationResponse(id, kind, channelId, subjectType, subjectId, kind.text, occurredAt, readAt)
 
-    private fun NotificationSettings.toResponse() = NotificationSettingsResponse(mutedKinds.sorted(), quietHours?.toResponse())
+    private fun NotificationSettings.toResponse() =
+        NotificationSettingsResponse(mutedKinds.sorted(), quietHours?.toResponse())
 
     private fun QuietHours.toResponse() = QuietHoursResponse(timeOf(startMinute), timeOf(endMinute), zoneId)
 
