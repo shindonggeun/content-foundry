@@ -140,6 +140,45 @@ test('저장소가 꺼져 있으면 가져오기를 완료로 보이지 않고 �
   await expect(page.getByText('가져왔습니다')).toHaveCount(0);
 });
 
+// CI 의 API 에는 2단계 인증 암호화 키와 ChatGPT 연결이 없다. 켜고 해제하는 흐름은 security.spec.ts 가 본다
+test('다른 기기를 로그아웃하면 그 기기는 끝나고 이 기기는 남는다', async ({ page, browser, baseURL }) => {
+  // 실패한 앞 실행의 세션과 섞이지 않게 이 실행만의 이름을 쓴다
+  const userAgent = `e2e-other-${randomUUID()}`;
+  const other = await browser.newContext({ baseURL, userAgent });
+  try {
+    const otherPage = await other.newPage();
+    await logIn(otherPage);
+    await logIn(page);
+    await page.goto('/security');
+    const device = page.getByRole('listitem').filter({ hasText: userAgent });
+    await device.getByRole('button', { name: /로그아웃$/ }).click();
+    await device.getByRole('group').getByRole('button', { name: /로그아웃$/ }).click();
+    await expect(device).toHaveCount(0);
+    await expect(page.getByText('지금 이 기기', { exact: true })).toBeVisible();
+    expect((await otherPage.request.get('/api/v1/auth/session')).status()).toBe(401);
+    expect((await page.request.get('/api/v1/auth/session')).status()).toBe(200);
+  } finally {
+    await other.close();
+  }
+});
+
+test('연결한 적이 없으면 서버 명령을 안내하고, 보안과 연결 화면이 360px 안에 들어간다', async ({ page }) => {
+  await logIn(page, '/connections');
+  await expect(page.getByText('연결한 적이 없습니다')).toBeVisible();
+  await expect(page.getByText(/chatgpt login --login-id/)).toBeVisible();
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(await overflow()).toBeLessThanOrEqual(0);
+
+  await page.getByRole('link', { name: '보안', exact: true }).click();
+  await expect(page.getByText('지금 이 기기', { exact: true })).toBeVisible();
+  expect(await overflow()).toBeLessThanOrEqual(0);
+  await page.getByRole('button', { name: '2단계 인증 켜기' }).click();
+  await page.getByLabel('비밀번호').fill(password);
+  await page.getByRole('button', { name: '등록 시작' }).click();
+  await expect(notice(page)).toContainText('HTTP 409 · MFA_STATE_CONFLICT');
+  expect(await overflow()).toBeLessThanOrEqual(0);
+});
+
 test('HTML, 브라우저 저장소, 콘솔에 세션 값을 남기지 않는다', async ({ page, context }) => {
   const printed: string[] = [];
   page.on('console', (message) => printed.push(message.text()));
@@ -151,7 +190,7 @@ test('HTML, 브라우저 저장소, 콘솔에 세션 값을 남기지 않는다'
   expect(cookie?.httpOnly).toBe(true);
 
   const pages = await Promise.all(
-    ['/', '/channels', '/channels/new', '/files', '/files/view'].map(async (path) => (await page.request.get(path)).text()),
+    ['/', '/channels', '/channels/new', '/files', '/files/view', '/security', '/connections'].map(async (path) => (await page.request.get(path)).text()),
   );
   const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
   expect(stored).toBe('[{},{}]');

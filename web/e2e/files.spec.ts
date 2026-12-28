@@ -10,6 +10,7 @@ const session = {
   user: { userId: randomUUID(), loginId: 'fake', admin: false },
   csrfToken: 'fake-csrf',
   expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+  mfa: { enrolled: false, pending: false, verifiedAt: null },
 };
 
 type Stored = { fields: Record<string, unknown>; body: Buffer | null; ready: boolean };

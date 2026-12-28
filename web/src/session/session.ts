@@ -30,10 +30,13 @@ export const sessionQuery = queryOptions({
   },
 });
 
+/** 쿠키를 바꾸는 요청의 결과를 기다리는 중. 그동안의 401 은 옛 쿠키로 보낸 조회일 수 있어 세션을 끝내지 않는다. */
+const rotating = new WeakSet<QueryClient>();
+
 async function loadSession({ client, signal }: QueryFunctionContext): Promise<SessionState> {
   return getSession(signal).catch((error: ApiError) => {
     // 만료 시각이 지났는데 API 에 닿지 못했다. 앞 세션으로 화면을 계속 보여 주지 않는다
-    if (error.status === 401 || hasExpired(client)) return endedState(client);
+    if (!rotating.has(client) && (error.status === 401 || hasExpired(client))) return endedState(client);
     throw error;
   });
 }
@@ -51,6 +54,37 @@ export function replaceSession(client: QueryClient, next: SessionState) {
   client.setQueryData(sessionQuery.queryKey, next);
 }
 
+const reloadViews = (client: QueryClient) =>
+  client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionQuery.queryKey[0] });
+
+/**
+ * 2단계 인증을 확인하거나 켜거나 끄는 요청을 보내고 받은 세션으로 바꾼다. 옛 쿠키로 보낸 조회는 끊고, 끊긴 화면이
+ * "불러오는 중" 에 멈추지 않게 다시 읽는다
+ */
+export async function rotateSession<T>(
+  client: QueryClient,
+  send: () => Promise<T>,
+  sessionOf: (result: T) => Session,
+): Promise<T> {
+  rotating.add(client);
+  try {
+    const result = await send();
+    rotating.delete(client);
+    replaceSession(client, sessionOf(result));
+    void reloadViews(client);
+    return result;
+  } catch (failure) {
+    rotating.delete(client);
+    // 응답만 잃고 쿠키는 이미 바뀌었을 수 있다. 다시 보내지 않고 실제 세션을 읽는다
+    if ((failure as ApiError).outcomeUnknown) {
+      void client.cancelQueries();
+      void reloadViews(client);
+      await reloadSession(client);
+    }
+    throw failure;
+  }
+}
+
 /** 화면에서 쓰지 않는 조회만 지운다. 떠 있는 목록의 캐시를 지우면 목록이 곧바로 다시 요청한다. */
 export function dropUserData(client: QueryClient) {
   client.removeQueries({ type: 'inactive' });
@@ -61,17 +95,21 @@ export const reloadSession = (client: QueryClient) => client.invalidateQueries({
 
 /**
  * 401 은 다시 로그인하기 전에 보낸 요청의 늦은 응답일 수 있어 지금 세션을 확인한다. CSRF 는 다른 탭에서 다시
- * 로그인해 토큰이 바뀐 경우다. 자동으로 다시 보내지 않고 새 토큰만 받아 사람이 다시 누르게 한다
+ * 로그인해 토큰이 바뀐 경우다. 자동으로 다시 보내지 않고 새 토큰만 받아 사람이 다시 누르게 한다. MFA 상태 충돌은
+ * 화면이 아는 2단계 인증 상태가 실제와 다르다는 뜻이다
  */
 export function recheckSession(client: QueryClient, error: ApiError) {
-  if (error.status === 401 || error.code === 'CSRF_TOKEN_INVALID') return reloadSession(client);
+  if (error.status === 401 || error.code === 'CSRF_TOKEN_INVALID' || error.code === 'MFA_STATE_CONFLICT') return reloadSession(client);
 }
 
 export function createQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
     queryCache: new QueryCache({
       onError: (error) => {
-        if (error.status === 401) replaceSession(client, endedState(client));
+        if (error.status !== 401 || rotating.has(client)) return;
+        // 세션은 살아 있다. 끝난 것으로 보면 로그인과 이 오류가 되풀이된다
+        if (error.code === 'MFA_REQUIRED') void reloadSession(client);
+        else replaceSession(client, endedState(client));
       },
     }),
     mutationCache: new MutationCache({ onError: (error) => recheckSession(client, error) }),

@@ -12,7 +12,7 @@ const navLink = 'inline-flex min-h-11 min-w-11 items-center justify-center px-2 
 
 export function Header() {
   const client = useQueryClient();
-  const { user, csrfToken } = useSession();
+  const { user, csrfToken, mfa } = useSession();
   const signOut = useMutation({
     mutationFn: () => logout(csrfToken),
     onSuccess: () => replaceSession(client, null),
@@ -24,19 +24,33 @@ export function Header() {
     <header className="border-b border-line bg-panel">
       <div className="mx-auto flex max-w-2xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2">
         <div className="min-w-0 flex-1">
-          <Link href="/channels" className="inline-flex min-h-11 items-center font-semibold">
-            Content Foundry
-          </Link>
+          {mfa.pending ? (
+            <p className="flex min-h-11 items-center font-semibold">Content Foundry</p>
+          ) : (
+            <Link href="/channels" className="inline-flex min-h-11 items-center font-semibold">
+              Content Foundry
+            </Link>
+          )}
           <p className="text-sm break-all text-muted">{user.loginId}</p>
         </div>
-        <nav className="flex gap-1">
-          <Link href="/channels" className={navLink}>
-            채널
-          </Link>
-          <Link href="/files" className={navLink}>
-            파일
-          </Link>
-        </nav>
+        {!mfa.pending && (
+          <nav className="order-last flex w-full flex-wrap gap-1 sm:order-none sm:w-auto">
+            <Link href="/channels" className={navLink}>
+              채널
+            </Link>
+            <Link href="/files" className={navLink}>
+              파일
+            </Link>
+            {user.admin && (
+              <Link href="/connections" className={navLink}>
+                연결
+              </Link>
+            )}
+            <Link href="/security" className={navLink}>
+              보안
+            </Link>
+          </nav>
+        )}
         <button type="button" className={button} disabled={signOut.isPending} onClick={() => signOut.mutate()}>
           로그아웃
         </button>

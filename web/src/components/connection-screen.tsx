@@ -1,0 +1,164 @@
+'use client';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { disconnectChatGpt, getChatGpt, setScheduledUse, type ApiError, type ProviderConnection } from '@/api/client';
+import { useSession } from '@/session/auth-gate';
+import { ConfirmedAction } from './confirmed-action';
+import { ErrorNotice } from './error-notice';
+import { localTime } from './file-parts';
+import { button, heading } from './styles';
+
+const LOGIN_COMMAND = 'java -jar api.jar chatgpt login --login-id <관리자 로그인 ID>';
+
+export function ConnectionScreen() {
+  const { user } = useSession();
+  return (
+    <>
+      <h1 className={heading}>계정 연결</h1>
+      {/* 화면 안내일 뿐이다. 권한은 서버가 403 으로 판단한다 */}
+      {user.admin ? <ChatGpt userId={user.userId} /> : <p>관리자만 계정 연결을 볼 수 있습니다</p>}
+    </>
+  );
+}
+
+function ChatGpt({ userId }: { userId: string }) {
+  const queryKey = ['chatgpt', userId];
+  const client = useQueryClient();
+  const connection = useQuery({ queryKey, queryFn: ({ signal }) => getChatGpt(signal) });
+
+  const save = (next: ProviderConnection) => {
+    // 바꾸기 전에 보낸 조회의 늦은 응답이 새 상태를 덮지 않게 한다
+    void client.cancelQueries({ queryKey });
+    client.setQueryData(queryKey, next);
+  };
+  const reload = () => void client.invalidateQueries({ queryKey });
+
+  return (
+    <section aria-labelledby="chatgpt" className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4">
+      <h2 id="chatgpt" className="font-semibold">
+        ChatGPT
+      </h2>
+      {connection.isPending && <p role="status">연결 상태를 불러오는 중입니다</p>}
+      {connection.data && <ChatGptState connection={connection.data} save={save} reload={reload} />}
+      {connection.error && (
+        <ErrorNotice error={connection.error}>
+          <button type="button" className={button} onClick={() => void connection.refetch()}>
+            다시 시도
+          </button>
+        </ErrorNotice>
+      )}
+    </section>
+  );
+}
+
+type StateProps = { connection: ProviderConnection; save: (next: ProviderConnection) => void; reload: () => void };
+
+function ChatGptState({ connection, save, reload }: StateProps) {
+  // 저장된 연결의 것이 아닌 토큰을 해지하지 못한 것은 해제한 응답에만 있고 다시 읽으면 사라진다
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const { status, connectedAt, lastRefreshedAt, scheduledUseConsentedAt: consentedAt } = connection;
+  const disconnected = status === 'DISCONNECTED';
+
+  const labels: Record<ProviderConnection['status'], string> = {
+    CONNECTED: '연결됨',
+    RELOGIN_REQUIRED: '다시 로그인해야 합니다. 그때까지 구독을 쓰는 작업은 멈춥니다',
+    DISCONNECTED: connectedAt ? '연결을 해제했습니다' : '연결한 적이 없습니다',
+  };
+
+  return (
+    <>
+      <p role="status" className="font-semibold">
+        {labels[status]}
+      </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        <dt className="text-muted">마지막 로그인</dt>
+        <dd>{connectedAt ? localTime(connectedAt) : '없음'}</dd>
+        <dt className="text-muted">마지막 토큰 갱신</dt>
+        <dd>{lastRefreshedAt ? localTime(lastRefreshedAt) : '없음'}</dd>
+      </dl>
+      {disconnected && (unconfirmed || connection.remoteRevocation === 'UNCONFIRMED') && (
+        <p role="alert" className="rounded-lg border border-danger p-4">
+          ChatGPT 쪽의 해지를 확인하지 못했습니다. ChatGPT 설정에서 이 앱의 연결을 직접 끊으세요.
+        </p>
+      )}
+
+      {status !== 'CONNECTED' && (
+        <div className="flex flex-col gap-2">
+          <h3 className="font-semibold">서버에서 로그인</h3>
+          <p>이 화면에서는 로그인할 수 없습니다. API 가 있는 서버에서 아래 명령을 실행하세요.</p>
+          <code className="rounded border border-line p-3 break-all select-all">{LOGIN_COMMAND}</code>
+          <p className="text-sm text-muted">SSH 터널과 컨테이너 절차는 저장소의 docs/chatgpt-connection.md 에 있습니다.</p>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <h3 className="font-semibold">예약 작업에 구독 사용</h3>
+        <p role="status">{consentedAt ? `켜짐 (${localTime(consentedAt)}에 동의)` : '꺼짐'}</p>
+        {consentedAt ? (
+          <ConfirmedAction
+            key="off"
+            label="예약 작업 동의 끄기"
+            send={(csrfToken) => setScheduledUse('DELETE', csrfToken)}
+            onSuccess={save}
+            onError={reload}
+          >
+            <p>예약 작업이 더는 이 구독을 쓰지 못합니다. 직접 시작한 작업에는 영향이 없습니다. 다시 켜려면 2단계 인증이 필요합니다.</p>
+          </ConfirmedAction>
+        ) : (
+          <>
+            {status !== 'CONNECTED' && <p>연결된 상태에서만 켤 수 있습니다.</p>}
+            <ConfirmedAction
+              key="on"
+              label="예약 작업 동의 켜기"
+              available={status === 'CONNECTED'}
+              send={(csrfToken) => setScheduledUse('PUT', csrfToken)}
+              onSuccess={save}
+              onError={reload}
+              hint={consentHint}
+            >
+              <p>
+                사람이 누르지 않아도 정해진 시각에 시작하는 작업이 연결한 사람의 ChatGPT 구독 사용량을 씁니다. 연결한
+                본인만 켤 수 있고, 해제하거나 다시 로그인하면 꺼집니다.
+              </p>
+            </ConfirmedAction>
+          </>
+        )}
+      </div>
+
+      {/* 해제한 뒤에도 같은 자리에 두어, 토큰을 지우지 못한 이유가 화면에 남는다 */}
+      <ConfirmedAction
+        label={disconnected ? '남은 토큰 지우기' : 'ChatGPT 연결 해제'}
+        available={!disconnected || connectedAt !== null}
+        send={disconnectChatGpt}
+        onSuccess={(next) => {
+          setUnconfirmed(next.remoteRevocation === 'UNCONFIRMED');
+          save(next);
+        }}
+        onError={reload}
+        hint={(error) =>
+          error.outcomeUnknown && (
+            <p>연결이 해제됐더라도 서버에 토큰이 남았을 수 있습니다. 다시 해제하면 남은 토큰을 지웁니다.</p>
+          )
+        }
+      >
+        {disconnected ? (
+          <p>연결은 이미 해제됐습니다. 서버에 지우지 못한 토큰이 남아 있으면 해지를 요청하고 지웁니다.</p>
+        ) : (
+          <ul className="list-disc pl-5">
+            <li>구독을 쓰는 작업이 토큰을 받지 못해 멈춥니다.</li>
+            <li>예약 작업 동의가 꺼집니다.</li>
+            <li>서버에 저장한 토큰을 지웁니다.</li>
+            <li>다시 쓰려면 서버에서 로그인해야 합니다.</li>
+          </ul>
+        )}
+      </ConfirmedAction>
+    </>
+  );
+}
+
+function consentHint({ code }: ApiError) {
+  if (code === 'CHANNEL_ACCESS_DENIED') return <p>서버에서 로그인해 연결한 본인만 켤 수 있습니다.</p>;
+  if (code === 'UNPROCESSABLE_REQUEST') return <p>그사이 연결이 끊겨 상태를 다시 읽었습니다.</p>;
+  return null;
+}
