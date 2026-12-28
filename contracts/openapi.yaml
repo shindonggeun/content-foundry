@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회와 재시도·취소·대조(/api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 발굴 접수(/api/v1/channels/{channelId}/discovery-runs), 작업 조회와 재시도·취소·대조(/api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -635,6 +635,30 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Revision' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/contents/{contentId}/history:
+    get:
+      operationId: listContentHistory
+      tags: [contents]
+      summary: 콘텐츠의 제작 과정. 오래된 것부터
+      description: |
+        지금은 콘텐츠 생성(CONTENT_CREATED)과 revision 저장(CONTENT_REVISION_CREATED)을 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
+        제목, 대본, 프롬프트, 행위자는 담지 않는다. 기록이 없으면 빈 목록이다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 한 쪽
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentHistoryPage' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -2497,6 +2521,28 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Content' }
+        nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
+    ContentHistoryEvent:
+      type: object
+      required: [eventId, occurredAt, type, traceId, revisionNo]
+      properties:
+        eventId: { $ref: '#/components/schemas/Uuid' }
+        occurredAt: { $ref: '#/components/schemas/UtcInstant' }
+        type:
+          description: 닫힌 목록이 아니다. 모르는 값도 받는다
+          type: string
+          maxLength: 64
+          pattern: '^[A-Z][A-Z0-9_]+$'
+          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED]
+        traceId: { description: 이 기록을 남긴 요청이나 작업의 추적 ID, type: string, minLength: 1, maxLength: 128 }
+        revisionNo: { description: revision 의 기록이 아니면 null, type: [integer, 'null'], minimum: 1 }
+    ContentHistoryPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ContentHistoryEvent' }
         nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
 
     ConversationCreate:

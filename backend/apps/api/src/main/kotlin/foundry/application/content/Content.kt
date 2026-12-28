@@ -41,7 +41,7 @@ data class SceneDraft(
     val videoPrompt: String? = null,
 )
 
-/** 목록에서의 자리. 최근에 만든 것이 앞이고, 같은 시각은 ID 로 가른다. */
+/** 쪽을 나눈 자리. 만든 시각 순서이고 같은 시각은 ID 로 가른다. 방향은 조회마다 다르다. */
 class ContentPosition(val createdAt: Instant, val id: UUID)
 
 interface ContentStore {

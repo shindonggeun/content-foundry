@@ -1,0 +1,59 @@
+package foundry.adapter.persistence
+
+import foundry.application.content.ContentHistoryEvent
+import foundry.application.content.ContentHistoryStore
+import foundry.application.content.ContentPosition
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
+/** revision 의 감사 기록은 revision ID 를 가리키므로 `content_revisions` 를 거쳐 찾는다. */
+internal const val FIND_CONTENT_HISTORY_SQL = """
+    SELECT e.id, e.created_at, e.action, e.trace_id, e.revision_no FROM (
+        SELECT a.id, a.created_at, a.action, a.trace_id, CAST(NULL AS integer) AS revision_no
+        FROM audit_log a
+        WHERE a.entity_type = 'CONTENT' AND a.entity_id = :contentId AND a.channel_id = :channelId
+          AND (a.created_at, a.id) > (:afterCreatedAt, :afterId)
+        UNION ALL
+        SELECT a.id, a.created_at, a.action, a.trace_id, r.revision_no
+        FROM content_revisions r
+        JOIN audit_log a
+          ON a.entity_type = 'CONTENT_REVISION' AND a.entity_id = r.id AND a.channel_id = r.channel_id
+        WHERE r.content_id = :contentId AND r.channel_id = :channelId
+          AND (a.created_at, a.id) > (:afterCreatedAt, :afterId)
+    ) e
+    ORDER BY e.created_at, e.id
+    LIMIT :limit
+"""
+
+/** 모든 기록보다 앞. */
+private val START = ContentPosition(Instant.EPOCH, UUID(0, 0))
+
+/** `audit_log` 의 콘텐츠 기록 */
+@Repository
+class JdbcContentHistoryStore(private val jdbc: JdbcClient) : ContentHistoryStore {
+    override fun find(
+        channelId: UUID,
+        contentId: UUID,
+        after: ContentPosition?,
+        limit: Int,
+    ): List<ContentHistoryEvent> = jdbc.sql(FIND_CONTENT_HISTORY_SQL)
+        .param("channelId", channelId)
+        .param("contentId", contentId)
+        .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", (after ?: START).id)
+        .param("limit", limit)
+        .query { rs, _ -> rs.toEvent() }
+        .list()
+
+    private fun ResultSet.toEvent() = ContentHistoryEvent(
+        id = uuid("id"),
+        occurredAt = instant("created_at"),
+        type = getString("action"),
+        traceId = getString("trace_id"),
+        revisionNo = getObject("revision_no", Int::class.javaObjectType),
+    )
+}
