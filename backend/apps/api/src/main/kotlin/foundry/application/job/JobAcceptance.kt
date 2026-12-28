@@ -13,7 +13,7 @@ class JobAcceptance(
 ) {
     /** 예외가 나면 아무것도 남지 않으므로 같은 명령을 다시 처리한다. */
     fun accept(command: JobCommand): AcceptResult {
-        val job = jobs.lockForAcceptance(command.jobId)
+        val job = jobs.lock(command.jobId)
         val ignored = decide(command, job)
         // 무시로 기록하면 때가 돼도 실행되지 않는다
         check(ignored != null || job?.due == true) { "next_run_at 보다 먼저 온 명령입니다" }
@@ -26,7 +26,7 @@ class JobAcceptance(
 }
 
 /** 수락할 수 있으면 null. 앞의 이유가 우선한다. */
-internal fun decide(command: JobCommand, job: JobForAcceptance?): IgnoreReason? = when {
+internal fun decide(command: JobCommand, job: LockedJob?): IgnoreReason? = when {
     job == null -> IgnoreReason.JOB_NOT_FOUND
     job.channelId != command.channelId || job.type != command.type || job.subjectVersion != command.subjectVersion ->
         IgnoreReason.ENVELOPE_MISMATCH

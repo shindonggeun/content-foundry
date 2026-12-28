@@ -14,7 +14,7 @@ data class JobCommand(
 )
 
 /** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. */
-data class JobForAcceptance(
+data class LockedJob(
     val channelId: UUID,
     val type: JobType,
     val subjectVersion: Int,

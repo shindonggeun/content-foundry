@@ -2,12 +2,13 @@ package foundry.adapter.persistence
 
 import foundry.application.job.AcceptedJob
 import foundry.application.job.AttemptEnd
+import foundry.application.job.AttemptOutcome
 import foundry.application.job.Job
 import foundry.application.job.JobAttempt
-import foundry.application.job.JobForAcceptance
 import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
+import foundry.application.job.LockedJob
 import foundry.application.job.NewJob
 import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -133,7 +134,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         return rows.firstOrNull()?.first?.copy(attempts = rows.mapNotNull { it.second })
     }
 
-    override fun lockForAcceptance(jobId: UUID): JobForAcceptance? = jdbc
+    override fun lock(jobId: UUID): LockedJob? = jdbc
         .sql(
             """
             SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
@@ -143,7 +144,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         )
         .param("jobId", jobId)
         .query { rs, _ ->
-            JobForAcceptance(
+            LockedJob(
                 channelId = rs.uuid("channel_id"),
                 type = JobType.valueOf(rs.getString("type")),
                 subjectVersion = rs.getInt("subject_version"),
@@ -251,13 +252,53 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 WHERE job_id = :jobId AND attempt_no = :attempt AND ended_at IS NULL
                 """,
             )
-            .param("outcome", end.outcome)
+            .param("outcome", end.outcome.name)
             .param("errorCode", end.errorCode)
             .param("jobId", job.id)
             .param("attempt", job.attempt)
             .update()
         check(closed == 1) { "열린 시도가 없습니다: ${job.id} ${job.attempt}" }
         return ended
+    }
+
+    override fun redispatch(jobId: UUID): Job = jdbc
+        .sql(
+            """
+            UPDATE jobs AS j
+            SET status = 'READY', dispatch_generation = j.dispatch_generation + 1,
+                max_attempts = GREATEST(j.max_attempts, j.attempt + 1),
+                next_run_at = clock_timestamp(), updated_at = clock_timestamp()
+            WHERE j.id = :jobId
+            RETURNING $JOB_COLUMNS
+            """,
+        )
+        .param("jobId", jobId)
+        .query { rs, _ -> rs.toJob() }
+        .single()
+
+    override fun stop(jobId: UUID, status: JobStatus, errorCode: String?): Job {
+        val stopped = jdbc
+            .sql(
+                """
+                UPDATE jobs AS j
+                SET status = :status, last_error_code = COALESCE(CAST(:errorCode AS text), j.last_error_code),
+                    lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
+                WHERE j.id = :jobId
+                RETURNING $JOB_COLUMNS
+                """,
+            )
+            .param("status", status.name)
+            .param("errorCode", errorCode)
+            .param("jobId", jobId)
+            .query { rs, _ -> rs.toJob() }
+            .single()
+        jdbc.sql(
+            """
+            UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = :outcome
+            WHERE job_id = :jobId AND ended_at IS NULL
+            """,
+        ).param("outcome", AttemptOutcome.CANCELLED.name).param("jobId", jobId).update()
+        return stopped
     }
 
     /** 같은 작업을 두 이벤트가 함께 열어도, 뒤의 것은 잠금을 기다린 뒤 상태를 다시 보고 지나간다. */
@@ -303,11 +344,12 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .sql(
                 """
                 UPDATE job_attempts
-                SET ended_at = clock_timestamp(), outcome = 'LEASE_EXPIRED', error_code = 'LEASE_EXPIRED'
+                SET ended_at = clock_timestamp(), outcome = :outcome, error_code = 'LEASE_EXPIRED'
                 WHERE job_id IN (:jobIds) AND ended_at IS NULL
                 RETURNING job_id
                 """,
             )
+            .param("outcome", AttemptOutcome.LEASE_EXPIRED.name)
             .param("jobIds", reclaimed.map { it.id })
             .query { rs, _ -> rs.uuid("job_id") }
             .list()

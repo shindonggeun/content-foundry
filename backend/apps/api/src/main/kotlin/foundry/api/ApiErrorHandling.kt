@@ -15,6 +15,7 @@ import foundry.application.auth.SessionEndedException
 import foundry.application.auth.TooManyAttemptsException
 import foundry.application.conversation.AnswerInProgressException
 import foundry.application.conversation.ProviderPausedException
+import foundry.application.job.JobStateConflictException
 import foundry.application.storage.StorageUnavailableException
 import jakarta.servlet.RequestDispatcher
 import jakarta.servlet.http.HttpServletRequest
@@ -121,6 +122,7 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                     },
                 )
             }
+            is JobStateConflictException -> errors.write(request, response, ErrorCode.JOB_STATE_CONFLICT)
             is AssetStateConflictException ->
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
             is AnswerInProgressException ->

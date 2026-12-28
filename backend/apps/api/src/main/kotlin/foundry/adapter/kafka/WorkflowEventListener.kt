@@ -11,15 +11,21 @@ import org.springframework.kafka.listener.KafkaMessageListenerContainer
 import org.springframework.kafka.support.Acknowledgment
 import tools.jackson.databind.json.JsonMapper
 
-/** 결과 이벤트로 기다리던 작업을 연다. [handle] 은 돌아오기 전에 커밋한다. 예외는 모두 컨테이너로 던져 offset 을 그대로 둔다. */
+/**
+ * 결과 이벤트로 기다리던 작업을 연다. [handle] 은 돌아오기 전에 커밋한다. 예외는 모두 컨테이너로 던져 offset 을 그대로 둔다.
+ * 봉투에 결함이 있는 레코드는 [deadLetter] 로 넘긴다.
+ */
 class WorkflowEventListener(
     private val json: JsonMapper,
+    private val deadLetter: DeadLetter,
     private val handle: (WorkflowEvent) -> JoinResult,
 ) : AcknowledgingMessageListener<String, String> {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun onMessage(record: ConsumerRecord<String, String>, acknowledgment: Acknowledgment?) {
-        val event = record.read(log, json::readWorkflowEvent)
+        val event = record.readOrDeadLetter(
+            acknowledgment, WorkflowEvents.CONSUMER_ROLE, deadLetter, log, json::readWorkflowEvent,
+        ) ?: return
         MDC.putCloseable("traceId", event.traceId).use {
             val result = handle(event)
             checkNotNull(acknowledgment).acknowledge()

@@ -1,7 +1,10 @@
 package foundry.api.job
 
+import foundry.api.IntegerField
+import foundry.api.TextField
 import foundry.api.idempotencyKey
 import foundry.api.parseUuid
+import foundry.api.readTextFields
 import foundry.api.toResponseEntity
 import foundry.api.traceId
 import foundry.application.auth.Session
@@ -11,9 +14,11 @@ import foundry.application.idempotency.requestHash
 import foundry.application.job.Job
 import foundry.application.job.JobService
 import foundry.application.job.JobStatus
+import foundry.application.job.Resolution
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
@@ -24,6 +29,9 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
 import java.util.UUID
 
+private val RESOLUTION = TextField("resolution", 1..16, Regex(Resolution.entries.joinToString("|")))
+private val DISPATCH_GENERATION = IntegerField("dispatchGeneration", 1L..Int.MAX_VALUE)
+
 class JobAcceptedResponse(val jobId: UUID, val status: JobStatus, val statusUrl: String)
 
 class JobResponse(
@@ -32,6 +40,7 @@ class JobResponse(
     val type: String,
     val status: JobStatus,
     val attempts: List<JobAttemptResponse>,
+    val dispatchGeneration: Int,
     val lastErrorCode: String?,
     val nextRunAt: Instant?,
     val createdAt: Instant,
@@ -64,6 +73,49 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
     fun get(@AuthenticationPrincipal session: Session, @PathVariable jobId: String): JobResponse =
         jobs.get(session.actor, parseUuid("jobId", jobId)).toResponse()
 
+    /** 요청 본문은 없다. 보내도 읽지 않는다. */
+    @PostMapping("/api/v1/jobs/{jobId}/retry")
+    fun retry(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable jobId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val job = parseUuid("jobId", jobId)
+        val retry = IdempotentRequest("retryJob", request.idempotencyKey(), requestHash("POST", "/api/v1/jobs/$job/retry"))
+        return jobs.retry(session.actor, job, retry, request.traceId) { accepted(it) }.toResponseEntity()
+    }
+
+    /** 요청 본문은 없다. 보내도 읽지 않는다. */
+    @PostMapping("/api/v1/jobs/{jobId}/cancel")
+    fun cancel(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable jobId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val job = parseUuid("jobId", jobId)
+        val cancel = IdempotentRequest("cancelJob", request.idempotencyKey(), requestHash("POST", "/api/v1/jobs/$job/cancel"))
+        return jobs.cancel(session.actor, job, cancel, request.traceId) { accepted(it) }.toResponseEntity()
+    }
+
+    @PostMapping("/api/v1/jobs/{jobId}/reconcile", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun reconcile(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable jobId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val job = parseUuid("jobId", jobId)
+        val key = request.idempotencyKey()
+        val body = request.readTextFields(RESOLUTION, DISPATCH_GENERATION)
+        return jobs.reconcile(
+            session.actor,
+            job,
+            Resolution.valueOf(body.getValue("resolution")),
+            body.getValue("dispatchGeneration").toInt(),
+            IdempotentRequest("reconcileJob", key, requestHash("POST", "/api/v1/jobs/$job/reconcile", body)),
+            request.traceId,
+        ) { accepted(it) }.toResponseEntity()
+    }
+
     private fun accepted(job: Job): StoredResponse {
         val url = "/api/v1/jobs/${job.id}"
         val body = json.writeValueAsString(JobAcceptedResponse(job.id, job.status, url))
@@ -76,6 +128,7 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         type = type.name,
         status = status,
         attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome) },
+        dispatchGeneration = dispatchGeneration,
         lastErrorCode = lastErrorCode,
         // 다른 상태의 next_run_at 은 지난 예정 시각이라 보내지 않는다
         nextRunAt = nextRunAt.takeIf { status == JobStatus.RETRY_WAIT },

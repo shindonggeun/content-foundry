@@ -26,7 +26,7 @@ interface JobStore {
     fun findByMember(jobId: UUID, userId: UUID): Job?
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
-    fun lockForAcceptance(jobId: UUID): JobForAcceptance?
+    fun lock(jobId: UUID): LockedJob?
 
     /** 잠근 READY 작업을 RUNNING 으로 바꾸고 새 lease 와 시도를 기록한다. */
     fun startAttempt(
@@ -38,6 +38,15 @@ interface JobStore {
 
     /** [job] 이 lease 를 아직 갖고 있으면 작업과 시도를 [end] 로 닫는다. 잃었으면 아무것도 바꾸지 않고 null. */
     fun finish(job: AcceptedJob, end: AttemptEnd): Job?
+
+    /** [lock] 으로 잠근 작업을 새 generation 의 READY 로 바꾼다. 남은 시도가 없으면 하나 늘린다. */
+    fun redispatch(jobId: UUID): Job
+
+    /**
+     * [lock] 으로 잠근 작업을 실행하지 않는 [status] 로 바꾸고, 실행 중이었으면 lease 와 열린 시도도 닫는다.
+     * [errorCode] 가 null 이면 앞의 오류를 그대로 둔다.
+     */
+    fun stop(jobId: UUID, status: JobStatus, errorCode: String? = null): Job
 
     /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. */
     fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job>
@@ -95,11 +104,12 @@ interface JobHandler {
      *
      * 외부 효과가 있는 종류는 작업 하나에 요청 하나만 제출한다. 요청의 키에는 generation 을 넣는다
      * (`"$jobId:$generation"`). 이런 종류의 generation 은 자동 경로에서는 앞의 요청이 접수되지 않은 것이 확실할 때만
-     * 오르므로, 키마다 한 번만 보내면 중복 요청이 없다.
+     * 오르고, 그 밖에는 사람이 외부 상태를 확인한 뒤에만 올린다([JobService.reconcile]). 그래서 키마다 한 번만 보내면
+     * 모르는 사이에 같은 요청이 되풀이되지 않는다.
      *
-     * lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 종료 유예가 지났을 때는 interrupt 만 걸린다.
-     * 어느 쪽이든 그 뒤의 반환과 예외는 버린다. 작업은 이미 회수됐거나 lease 가 만료되면 회수된다([JobRecovery]).
-     * 바로 돌아와야 한다. 돌아올 때까지 자리를 잡고 있어 구독이 멈춘다.
+     * 작업이 취소되거나 lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 종료 유예가 지났을 때는
+     * interrupt 만 걸린다. 어느 쪽이든 그 뒤의 반환과 예외는 버린다. 작업은 이미 취소나 회수로 바뀌었거나 lease 가
+     * 만료되면 회수된다([JobRecovery]). 바로 돌아와야 한다. 돌아올 때까지 자리를 잡고 있어 구독이 멈춘다.
      */
     fun run(job: AcceptedJob, lease: Lease)
 }

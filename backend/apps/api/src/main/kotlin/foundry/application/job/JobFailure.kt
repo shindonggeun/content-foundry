@@ -34,26 +34,26 @@ class PermanentJobException(val errorCode: String, cause: Throwable? = null) : R
 /** 시도 하나가 끝난 뒤의 작업 상태와 `job_attempts` 에 남길 값. [retryDelay] 는 RETRY_WAIT 일 때만 쓴다. */
 data class AttemptEnd(
     val status: JobStatus,
-    val outcome: String,
+    val outcome: AttemptOutcome,
     val errorCode: String? = null,
     val retryDelay: Duration = Duration.ZERO,
 ) {
     companion object {
-        val SUCCEEDED = AttemptEnd(JobStatus.SUCCEEDED, "SUCCEEDED")
+        val SUCCEEDED = AttemptEnd(JobStatus.SUCCEEDED, AttemptOutcome.SUCCEEDED)
     }
 }
 
 /** 분류하지 않은 예외는 결과를 모르는 것이다. 외부 효과가 있을 수 있으면 사람이 대조할 때까지 다시 실행하지 않는다. */
 internal fun attemptEnd(failure: Throwable, externalEffect: Boolean, attempt: Int, maxAttempts: Int): AttemptEnd {
     fun retry(errorCode: String, retryAfter: Duration = Duration.ZERO) =
-        if (attempt >= maxAttempts) AttemptEnd(JobStatus.FAILED, "RETRYABLE_ERROR", errorCode)
-        else AttemptEnd(JobStatus.RETRY_WAIT, "RETRYABLE_ERROR", errorCode, maxOf(backoff(attempt), retryAfter))
+        if (attempt >= maxAttempts) AttemptEnd(JobStatus.FAILED, AttemptOutcome.RETRYABLE_ERROR, errorCode)
+        else AttemptEnd(JobStatus.RETRY_WAIT, AttemptOutcome.RETRYABLE_ERROR, errorCode, maxOf(backoff(attempt), retryAfter))
 
     return when {
         failure is RetryableJobException ->
             retry(failure.errorCode, minOf(failure.retryAfter ?: Duration.ZERO, MAX_RETRY_AFTER))
-        failure is PermanentJobException -> AttemptEnd(JobStatus.FAILED, "PERMANENT_ERROR", failure.errorCode)
-        externalEffect -> AttemptEnd(JobStatus.NEEDS_RECONCILIATION, "OUTCOME_UNKNOWN", UNCLASSIFIED_ERROR)
+        failure is PermanentJobException -> AttemptEnd(JobStatus.FAILED, AttemptOutcome.PERMANENT_ERROR, failure.errorCode)
+        externalEffect -> AttemptEnd(JobStatus.NEEDS_RECONCILIATION, AttemptOutcome.OUTCOME_UNKNOWN, UNCLASSIFIED_ERROR)
         else -> retry(UNCLASSIFIED_ERROR)
     }
 }

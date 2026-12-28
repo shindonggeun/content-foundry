@@ -19,6 +19,6 @@ class JoinConfig {
     fun jobJoin(jobs: JobStore, inbox: InboxStore, outbox: OutboxStore) = JobJoin(jobs, inbox, outbox)
 
     @Bean
-    fun workflowEventContainer(kafka: KafkaSettings, json: JsonMapper, join: JobJoin) =
-        workflowEventContainer(kafka, WorkflowEventListener(json, join::handle))
+    fun workflowEventContainer(kafka: KafkaSettings, json: JsonMapper, join: JobJoin, deadLetters: DeadLetterPublisher) =
+        workflowEventContainer(kafka, WorkflowEventListener(json, deadLetters::publish, join::handle))
 }

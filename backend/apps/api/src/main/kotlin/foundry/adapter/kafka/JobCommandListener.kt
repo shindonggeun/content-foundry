@@ -18,6 +18,7 @@ class NoExecutionSlotException : RuntimeException("실행 자리가 없는데 �
 
 /**
  * 자리를 잡고 명령을 수락한 뒤 실행을 시작한다. 수락과 ACK 의 예외는 컨테이너로 던져 offset 을 그대로 둔다.
+ * 봉투에 결함이 있는 레코드는 자리를 잡지 않고 [deadLetter] 로 넘긴다.
  *
  * @param accept 돌아오기 전에 커밋한다
  * @param start 바로 돌아온다. 실행이 끝나면 자리를 반납한다
@@ -26,13 +27,16 @@ class JobCommandListener(
     val type: JobType,
     private val json: JsonMapper,
     val slots: ExecutionSlots,
+    private val deadLetter: DeadLetter,
     private val accept: (JobCommand) -> AcceptResult,
     private val start: (AcceptedJob, ExecutionSlots.Slot) -> Unit,
 ) : AcknowledgingMessageListener<String, String> {
     private val log = LoggerFactory.getLogger(javaClass)
 
     override fun onMessage(record: ConsumerRecord<String, String>, acknowledgment: Acknowledgment?) {
-        val command = record.read(log) { json.readJobCommand(it, type) }
+        val command = record.readOrDeadLetter(acknowledgment, type.consumerRole, deadLetter, log) {
+            json.readJobCommand(it, type)
+        } ?: return
         MDC.putCloseable("traceId", command.traceId).use {
             // ACK 한 명령에는 반드시 자리가 있어야 하므로 수락보다 먼저 잡는다
             val slot = slots.tryReserve() ?: throw NoExecutionSlotException()

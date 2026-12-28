@@ -70,6 +70,7 @@ class WorkerConfig {
         kafka: KafkaSettings,
         acceptance: JobAcceptance,
         runner: JobRunner,
+        deadLetters: DeadLetterPublisher,
         json: JsonMapper,
         settings: WorkerSettings,
         handlers: ObjectProvider<JobHandler>,
@@ -78,7 +79,9 @@ class WorkerConfig {
             val slots = ExecutionSlots(settings.slots)
             jobCommandContainer(
                 kafka,
-                JobCommandListener(handler.type, json, slots, acceptance::accept) { job, slot -> runner.start(job, handler, slot) },
+                JobCommandListener(handler.type, json, slots, deadLetters::publish, acceptance::accept) { job, slot ->
+                    runner.start(job, handler, slot)
+                },
             )
         },
     )
