@@ -192,6 +192,17 @@ describe('목록', () => {
     expect(screen.queryByText('콘텐츠가 없습니다')).toBeNull();
   });
 
+  it('보던 사이 볼 수 없게 되면 목록을 지운다', async () => {
+    const { api } = open({ [LIST]: () => contents([content('한글')], 'next') });
+    await screen.findByText('한글');
+    api.routes[LIST] = () => failure(404, 'RESOURCE_NOT_FOUND');
+    fireEvent(window, new Event('visibilitychange'));
+    await screen.findByText('찾을 수 없습니다');
+    expect(screen.queryByText('한글')).toBeNull();
+    expect(screen.queryByText('콘텐츠가 없습니다')).toBeNull();
+    expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
+  });
+
   it('채널 ID 가 아니면 요청하지 않는다', async () => {
     visit('id=history');
     const { requests } = open();

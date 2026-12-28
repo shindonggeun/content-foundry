@@ -63,6 +63,11 @@ export function currentCsrfToken(client: QueryClient): string {
   return session && session !== 'expired' ? session.csrfToken : '';
 }
 
+export function currentUserId(client: QueryClient): string | null {
+  const session = client.getQueryData(sessionQuery.queryKey);
+  return session && session !== 'expired' ? session.user.userId : null;
+}
+
 const reloadViews = (client: QueryClient) =>
   client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionQuery.queryKey[0] });
 

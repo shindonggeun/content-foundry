@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { newKey, type ApiError } from '@/api/client';
 import { createContent, createTopic } from '@/api/contents';
 import type { Content } from '@/api/conversations';
-import { currentCsrfToken, recheckSession } from '@/session/session';
+import { currentCsrfToken, currentUserId, recheckSession } from '@/session/session';
 import { tidy } from '@/sounds/track';
 
 type Field = 'title' | 'brief';
@@ -28,6 +28,8 @@ type Store = {
   subscribe: (listener: () => void) => () => void;
   /** 만들어지면 상세를 열 화면. 떠나면 없다. */
   viewers: Map<string, (content: Content) => void>;
+  /** 화면을 떠난 사이 만들어진 것. 알리지 않으면 돌아와 빈 폼을 보고 같은 글을 또 보낸다. */
+  missed: Map<string, Content>;
 };
 
 const stores = new WeakMap<QueryClient, Store>();
@@ -44,7 +46,7 @@ function storeOf(client: QueryClient): Store {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     };
-    stores.set(client, (store = { attempts: new Map(), listeners, subscribe, viewers: new Map() }));
+    stores.set(client, (store = { attempts: new Map(), listeners, subscribe, viewers: new Map(), missed: new Map() }));
   }
   return store;
 }
@@ -54,6 +56,12 @@ const idOf = (userId: string, channelId: string) => `${userId}/${channelId}`;
 export function useAttempt(userId: string, channelId: string): Attempt | undefined {
   const { attempts, subscribe } = storeOf(useQueryClient());
   return useSyncExternalStore(subscribe, () => attempts.get(idOf(userId, channelId)), () => undefined);
+}
+
+/** 떠난 사이 만들어진 콘텐츠. 다음 글을 보낼 때까지 남는다. */
+export function useMissed(userId: string, channelId: string): Content | undefined {
+  const { missed, subscribe } = storeOf(useQueryClient());
+  return useSyncExternalStore(subscribe, () => missed.get(idOf(userId, channelId)), () => undefined);
 }
 
 export function editAttempt(client: QueryClient, userId: string, channelId: string, change: Partial<Attempt>) {
@@ -90,12 +98,13 @@ export function whenCreated(client: QueryClient, userId: string, channelId: stri
 
 /** 주제를 등록하고 그 콘텐츠를 만든다. 사람이 누를 때만 부르고, 화면을 떠나도 결과를 적는다. */
 export async function sendAttempt(client: QueryClient, userId: string, channelId: string) {
-  const { attempts, viewers } = storeOf(client);
+  const { attempts, viewers, missed } = storeOf(client);
   const id = idOf(userId, channelId);
   const attempt = attempts.get(id);
   // 화면의 버튼은 다음 렌더에야 바뀌어 연달아 누른 두 번째를 막지 못한다
   if (!attempt || attempt.sending) return;
   const edit = (change: Partial<Attempt>) => editAttempt(client, userId, channelId, change);
+  missed.delete(id);
   edit({ sending: true, error: null });
   let { topicId, unsettled } = attempt;
   try {
@@ -106,11 +115,15 @@ export async function sendAttempt(client: QueryClient, userId: string, channelId
       unsettled = false;
       edit({ topicId, unsettled });
     }
+    // 기다리는 사이 같은 탭에서 다른 사람이 로그인했으면 그 사람 이름으로 만들게 된다. 돌아오면 콘텐츠만 다시 보낸다
+    if (currentUserId(client) !== userId) return edit({ sending: false });
     const content = await createContent(topicId, currentCsrfToken(client), attempt.contentKey);
+    const show = viewers.get(id);
+    if (!show) missed.set(id, content);
     dropAttempt(client, userId, channelId);
     client.setQueryData(['content', userId, content.contentId], content);
     void client.invalidateQueries({ queryKey: ['contents', userId, channelId] });
-    viewers.get(id)?.(content);
+    show?.(content);
   } catch (failure) {
     const error = failure as ApiError;
     const reasons = (name: Field) => error.details.filter(({ path }) => path === `/${name}`).map(({ reason }) => reason);

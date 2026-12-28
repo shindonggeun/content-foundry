@@ -185,6 +185,25 @@ describe('거절', () => {
     await waitFor(() => expect(sent(CONTENT)).toHaveLength(1));
     expect(sent(CONTENT)[0].csrf).toBe('csrf-2');
   });
+
+  it('주제를 기다리는 사이 다른 사람이 로그인하면 그 사람 이름으로 만들지 않는다', async () => {
+    const topics = later();
+    const { client, sent, press } = await open({ [TOPIC]: topics.respond });
+    const signIn = (userId: string) => act(() => client.setQueryData(['session'], session({ userId, admin: false })));
+    type('제목', TITLE);
+    await press('만들기');
+    signIn('user-2');
+    await topics.answer(topicMade());
+    await pause();
+    expect(sent(CONTENT)).toHaveLength(0);
+    expect(box('제목').value).toBe('');
+
+    signIn('user-1');
+    await screen.findByText(/주제는 등록됐고, 콘텐츠는 만들지 못했습니다/);
+    await press(RESEND);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(DETAIL));
+    expect([sent(TOPIC).length, sent(CONTENT).length]).toEqual([1, 1]);
+  });
 });
 
 describe('결과를 모를 때', () => {
@@ -325,9 +344,9 @@ describe('화면을 떠났다 돌아왔을 때', () => {
     expect(sent(TOPIC)[1]).toEqual(sent(TOPIC)[0]);
   });
 
-  it('떠난 뒤 만들어지면 이동하지 않고, 돌아오면 빈 폼이다', async () => {
+  it('떠난 뒤 만들어지면 이동하지 않고, 돌아오면 다음 글을 보낼 때까지 알린다', async () => {
     const contents = later();
-    const { client, press, sent } = await open({ [CONTENT]: contents.respond });
+    const { api, client, press, sent } = await open({ [CONTENT]: contents.respond });
     const listKey = ['contents', 'user-1', CHANNEL_ID, 'list', null];
     client.setQueryData(listKey, { pages: [], pageParams: [] });
     type('제목', TITLE);
@@ -340,6 +359,13 @@ describe('화면을 떠났다 돌아왔을 때', () => {
     await press('화면 전환');
     expect(box('제목').value).toBe('');
     expect(replace).not.toHaveBeenCalled();
+    screen.getByText(/앞에서 보낸 글로 콘텐츠를 만들었습니다/);
+    expect(screen.getByRole('link', { name: `${TITLE} 상세` }).getAttribute('href')).toBe(DETAIL);
+    api.routes[CONTENT] = contentMade;
+    type('제목', '다음 글');
+    await press('만들기');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(DETAIL));
+    expect(screen.queryByText(/앞에서 보낸 글로/)).toBeNull();
   });
 
   it('떠난 뒤 실패하면 돌아왔을 때 알린다', async () => {

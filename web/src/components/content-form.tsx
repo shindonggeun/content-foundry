@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { Content } from '@/api/conversations';
-import { dropAttempt, editAttempt, sendAttempt, useAttempt, whenCreated, type Attempt } from '@/contents/attempts';
+import { dropAttempt, editAttempt, sendAttempt, useAttempt, useMissed, whenCreated, type Attempt } from '@/contents/attempts';
 import { useSession } from '@/session/auth-gate';
 import { textErrors } from '@/sounds/track';
 import { UUID } from './asset-view';
@@ -45,6 +45,7 @@ function Form({ channelId }: { channelId: string }) {
   const { userId } = useSession().user;
   const slug = useSlug(channelId);
   const attempt = useAttempt(userId, channelId);
+  const missed = useMissed(userId, channelId);
   const [created, setCreated] = useState<Content | null>(null);
   const form = useRef<HTMLFormElement>(null);
 
@@ -108,12 +109,21 @@ function Form({ channelId }: { channelId: string }) {
       <p className="text-sm text-muted">
         적은 주제를 등록하고 그 주제의 초안을 만듭니다. 이 채널의 EDITOR 이상만 할 수 있습니다.
       </p>
+      {missed && (
+        <p role="status">
+          앞에서 보낸 글로 콘텐츠를 만들었습니다.{' '}
+          <Link href={`/contents/view?id=${missed.contentId}`} className="break-words underline">
+            {missed.topic.title} 상세
+          </Link>
+        </p>
+      )}
       {attempt && error && (
         <ErrorNotice error={error}>
           <p>{outcome(attempt)}</p>
           {error.code === 'CHANNEL_ACCESS_DENIED' && <p>콘텐츠는 이 채널의 EDITOR 이상만 만들 수 있습니다.</p>}
         </ErrorNotice>
       )}
+      {attempt && !error && locked && !sending && <p role="status">{outcome(attempt)}</p>}
       <form ref={form} method="post" onSubmit={submit} className="flex flex-col gap-4">
         <TextField
           label="제목"
