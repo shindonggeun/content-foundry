@@ -1,6 +1,6 @@
 # 기존 인프라 재사용과 격리
 
-API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에 있다. 나머지는 배치 후보와 자원 경계다.
+API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
 
 설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행하며 공유 dev와 prod 도입은 승인 이후 계획한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
 
@@ -34,7 +34,7 @@ DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 �
 
 ## 렌더 이미지
 
-`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 렌더 작업을 받는 Kotlin worker와 Compose 구성은 #20 뒤에 추가한다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다.
+`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 실행 구성과, 렌더 작업을 받는 Kotlin worker를 붙이는 일은 아직 없다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 아래 태그는 로컬 확인용이고, 배포용 태그는 [다른 이미지](#파일과-이미지)와 같이 커밋 SHA로 쓴다.
 
 ```bash
 docker build -f workers/render/render.Dockerfile -t content-foundry-render .
@@ -72,7 +72,7 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 
 ### 아키텍처
 
-같은 Dockerfile로 x86_64와 ARM64를 모두 빌드한다. 베이스 이미지, Chromium, Remotion이 두 아키텍처를 모두 제공한다.
+같은 Dockerfile로 x86_64와 ARM64를 모두 빌드한다. 베이스 이미지, Chromium, Remotion이 두 아키텍처를 모두 제공한다. API, 화면 이미지와 달리 마지막 단계에서 Debian 패키지를 설치하므로, x86_64에서 ARM64 이미지를 만들려면 QEMU 에뮬레이터가 필요하다.
 
 | 아키텍처 | 확인한 것 | 판단 |
 | --- | --- | --- |
