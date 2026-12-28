@@ -61,9 +61,9 @@ describe('종류별 끄기', () => {
     );
     fireEvent.click(checkbox('공개 완료'));
     fireEvent.click(checkbox('공개 완료'));
-    fireEvent.click(checkbox('한도나 크레딧 소진'));
+    fireEvent.click(checkbox('한도나 크레딧 확인'));
     await settle();
-    expect([checkbox('공개 완료').checked, checkbox('한도나 크레딧 소진').checked]).toEqual([true, false]);
+    expect([checkbox('공개 완료').checked, checkbox('한도나 크레딧 확인').checked]).toEqual([true, false]);
     expect(api.callsTo(unmute('PUBLISHED'))).toHaveLength(0);
     api.routes[SETTINGS] = settings({ mutedKinds: ['QUOTA_OR_CREDIT'] });
     respond(reply(204));
@@ -71,13 +71,13 @@ describe('종류별 끄기', () => {
     expect(api.callsTo(unmute('PUBLISHED'))).toHaveLength(1);
     expect(api.callsTo(mute('QUOTA_OR_CREDIT'))).toHaveLength(1);
     expect(api.callsTo(SETTINGS)).toHaveLength(2);
-    expect([checkbox('공개 완료').checked, checkbox('한도나 크레딧 소진').checked]).toEqual([true, false]);
+    expect([checkbox('공개 완료').checked, checkbox('한도나 크레딧 확인').checked]).toEqual([true, false]);
   });
 
   it('실패하면 서버 값으로 되돌리고, 뒤의 성공이 그 이유를 가리지 않는다', async () => {
     await openSettings({}, { [mute('PUBLISHED')]: () => failure(500, 'INTERNAL_ERROR'), [mute('QUOTA_OR_CREDIT')]: () => reply(204) });
     fireEvent.click(checkbox('공개 완료'));
-    fireEvent.click(checkbox('한도나 크레딧 소진'));
+    fireEvent.click(checkbox('한도나 크레딧 확인'));
     expect((await screen.findByRole('alert')).textContent).toContain('INTERNAL_ERROR');
     await waitFor(() => expect(checkbox('공개 완료').checked).toBe(true));
     await settle();

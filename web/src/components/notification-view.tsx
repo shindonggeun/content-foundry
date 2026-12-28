@@ -17,7 +17,7 @@ export const NOTIFICATION_KINDS: Record<NotificationKind, string> = {
   SECOND_REVIEW_READY: '2차 확인 대기',
   PRODUCTION_STOPPED: '제작 중단',
   RELOGIN_REQUIRED: '외부 서비스 다시 로그인',
-  QUOTA_OR_CREDIT: '한도나 크레딧 소진',
+  QUOTA_OR_CREDIT: '한도나 크레딧 확인',
   PUBLISHED: '공개 완료',
 };
 

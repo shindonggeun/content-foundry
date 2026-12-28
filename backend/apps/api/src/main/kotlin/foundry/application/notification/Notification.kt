@@ -28,7 +28,7 @@ enum class NotificationKind(val text: String, val subjects: Set<SubjectType>, va
     SECOND_REVIEW_READY("2차 확인을 기다리는 콘텐츠가 있습니다", setOf(SubjectType.CONTENT)),
     PRODUCTION_STOPPED("제작이 멈췄습니다. 확인이 필요합니다", SubjectType.entries.toSet()),
     RELOGIN_REQUIRED("외부 서비스에 다시 로그인해야 합니다", setOf(SubjectType.NONE), accountWide = true),
-    QUOTA_OR_CREDIT("한도나 크레딧이 끝났습니다", setOf(SubjectType.NONE), accountWide = true),
+    QUOTA_OR_CREDIT("한도나 크레딧을 확인해야 합니다", setOf(SubjectType.NONE), accountWide = true),
     PUBLISHED("공개가 끝났습니다", setOf(SubjectType.CONTENT)),
 }
 
