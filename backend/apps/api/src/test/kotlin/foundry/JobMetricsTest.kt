@@ -6,7 +6,9 @@ import foundry.application.job.AcceptedJob
 import foundry.application.job.ClaimedEvent
 import foundry.application.job.EventPublisher
 import foundry.application.job.IgnoreReason
+import foundry.application.job.Job
 import foundry.application.job.JobCommand
+import foundry.application.job.JobStatus
 import foundry.application.job.JobType
 import foundry.application.job.Lease
 import foundry.application.withLogContext
@@ -16,6 +18,7 @@ import io.micrometer.core.instrument.Meter
 import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -51,10 +54,15 @@ class JobMetricsTest {
         metrics.running(RecordingHandler())
         metrics.heartbeating { true }
         metrics.completing { true }
+        metrics.failing { _, _ -> null }
+        metrics.retrying { emptyList() }
+        metrics.reclaiming { emptyList() }
+        metrics.deadLettering("discovery-v1") { _, _, _ -> }
         metrics.publishing { _, _ -> emptySet() }
         assertEquals(3 + IgnoreReason.entries.size, meters("foundry.job.commands").size)
         assertEquals(setOf("returned", "threw", "lease_lost"), meters("foundry.job.run").map { it.id.getTag("outcome") }.toSet())
-        assertEquals(6, listOf("foundry.job.heartbeats", "foundry.job.completions").flatMap(::meters).size)
+        assertEquals(listOf(3, 6), listOf("foundry.job.heartbeats", "foundry.job.completions").map { meters(it).size })
+        assertEquals(listOf(1, 3, 4), listOf("retries", "lease.reclaimed").map { meters("foundry.job.$it").size } + meters("foundry.dead.letters").size)
         assertEquals(2, meters("foundry.outbox.published").size)
         assertEquals(1, meters("foundry.job.queue.wait").size)
         assertEquals(emptyMap<String, Double>(), counted())
@@ -132,6 +140,53 @@ class JobMetricsTest {
         assertEquals(setOf("succeeded", "lease_lost", "error"), results("foundry.job.completions"))
     }
 
+    @ParameterizedTest
+    @EnumSource(JobStatus::class, names = ["RETRY_WAIT", "FAILED", "NEEDS_RECONCILIATION"])
+    fun `failures are counted by the status they were recorded with`(status: JobStatus) {
+        val failure = IllegalStateException()
+        val fail = metrics.failing { failed, cause -> status.takeIf { failed === job && cause === failure } }
+        assertTrue(fail(job, failure))
+        assertEquals(setOf(status.name.lowercase()), results("foundry.job.completions"))
+        assertFalse(fail(job, IllegalStateException()), "null 은 lease 를 잃은 것이다")
+        val broken = metrics.failing { _, _ -> throw failure }
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { broken(job, failure) })
+        assertEquals(setOf(status.name.lowercase(), "lease_lost", "error"), results("foundry.job.completions"))
+    }
+
+    @Test
+    fun `released retries and reclaimed leases are counted one by one`() {
+        val ready = recovered(JobStatus.READY)
+        val changed = listOf(ready, ready, recovered(JobStatus.FAILED), recovered(JobStatus.NEEDS_RECONCILIATION))
+        assertEquals(changed, metrics.reclaiming { changed }())
+        assertEquals(listOf(ready, ready), metrics.retrying { listOf(ready, ready) }())
+        assertEquals(
+            mapOf("ready null" to 2.0, "failed null" to 1.0, "needs_reconciliation null" to 1.0, "null null" to 2.0), counted(),
+        )
+        val failure = IllegalStateException()
+        listOf(metrics.reclaiming { throw failure }, metrics.retrying { throw failure }).forEach {
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { it() })
+        }
+        assertEquals(6.0, counted().values.sum(), "되돌아간 묶음은 세지 않는다")
+    }
+
+    /** 확인하지 못했으면 예외를 그대로 넘겨 offset 을 확정하지 못하게 해야 한다. */
+    @Test
+    fun `dead letters are counted by whether the broker confirmed them`() {
+        val record = ConsumerRecord("topic", 0, 0L, "key", "{}")
+        val sent = mutableListOf<List<Any>>()
+        val publish = metrics.deadLettering("discovery-v1") { letter, role, field -> sent += listOf(letter, role, field) }
+        publish(record, "discovery-v1", "schemaVersion")
+        publish(record, "discovery-v1", "body")
+        assertEquals(listOf("schemaVersion", "body").map { listOf(record, "discovery-v1", it) }, sent)
+        assertEquals(mapOf("published unsupported_version" to 1.0, "published envelope_invalid" to 1.0), counted())
+
+        val failure = IllegalStateException()
+        val unconfirmed = metrics.deadLettering("discovery-v1") { _, _, _ -> throw failure }
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { unconfirmed(record, "discovery-v1", "body") })
+        assertEquals(1.0, counted()["unconfirmed envelope_invalid"])
+        assertEquals(setOf("discovery-v1"), meters("foundry.dead.letters").map { it.id.getTag("consumer_role") }.toSet())
+    }
+
     @Test
     fun `events without an acknowledgement are counted as failed`() {
         val events = List(3) { ClaimedEvent(UUID.randomUUID(), "workflow.events.v1", "key", "{}", Instant.EPOCH) }
@@ -162,6 +217,11 @@ class JobMetricsTest {
         assertEquals(listOf(job), handler.received)
         assertTrue("지표를 기록하지 못했습니다" in output.all)
     }
+
+    private fun recovered(status: JobStatus) = Job(
+        job.id, job.channelId, subjectVersion = 0, job.type, status, dispatchGeneration = 2, nextRunAt = Instant.EPOCH,
+        lastErrorCode = null, traceId = job.traceId, createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
+    )
 
     private fun meters(name: String) = registry.meters.filter { it.id.name == name }
 

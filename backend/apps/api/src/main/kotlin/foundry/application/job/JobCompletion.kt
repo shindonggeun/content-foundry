@@ -25,11 +25,15 @@ class JobCompletion(
         return true
     }
 
-    /** [failure] 를 분류해 상태와 시도에 적고, 더 시도하지 않으면 결과 이벤트도 함께 커밋한다. false 는 [succeed] 와 같다. */
-    fun fail(job: AcceptedJob, failure: Throwable): Boolean {
+    /**
+     * [failure] 를 분류해 상태와 시도에 적고, 더 시도하지 않으면 결과 이벤트도 함께 커밋한다.
+     *
+     * 적은 상태를 돌려준다. null 이면 lease 를 잃어 아무것도 쓰지 않았다.
+     */
+    fun fail(job: AcceptedJob, failure: Throwable): JobStatus? {
         val end = attemptEnd(failure, externalEffect(job.type), job.attempt, job.maxAttempts)
-        val ended = jobs.finish(job, end) ?: return false
+        val ended = jobs.finish(job, end) ?: return null
         if (ended.status == JobStatus.FAILED) outbox.appendResult(ended, causationId = job.commandEventId)
-        return true
+        return ended.status
     }
 }

@@ -1,8 +1,10 @@
 package foundry.adapter.recovery
 
+import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.Job
 import foundry.application.job.JobRecovery
 import foundry.application.kinds
+import foundry.application.withLogContext
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration
@@ -11,8 +13,16 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /** 스레드 하나로 멈춘 작업을 찾는다. 프로세스를 여러 개 띄워도 한 작업은 한 번만 바뀐다. */
-class JobRecoveryLoop(private val recovery: JobRecovery, private val settings: RecoverySettings) : SmartLifecycle {
+class JobRecoveryLoop(
+    private val recovery: JobRecovery,
+    private val settings: RecoverySettings,
+    metrics: JobMetrics,
+) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    // 돌아왔으면 커밋된 것이라 되돌아간 묶음은 세지 않는다
+    private val releaseDueRetries = metrics.retrying(recovery::releaseDueRetries)
+    private val reclaimExpired = metrics.reclaiming(recovery::reclaimExpired)
 
     @Volatile
     private var executor: ScheduledExecutorService? = null
@@ -20,8 +30,8 @@ class JobRecoveryLoop(private val recovery: JobRecovery, private val settings: R
     /** 하나가 계속 실패해도 나머지는 돌도록 따로 예약한다. */
     override fun start() {
         executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "job-recovery") }.apply {
-            every(settings.pollInterval, "다시 시도할 작업", recovery::releaseDueRetries)
-            every(settings.pollInterval, "lease 가 만료된 작업", recovery::reclaimExpired)
+            every(settings.pollInterval, "다시 시도할 작업", releaseDueRetries)
+            every(settings.pollInterval, "lease 가 만료된 작업", reclaimExpired)
             every(settings.joinInterval, "열리지 못한 작업", recovery::releaseWaiting)
         }
     }
@@ -44,7 +54,11 @@ class JobRecoveryLoop(private val recovery: JobRecovery, private val settings: R
         try {
             do {
                 val changed = recover()
-                if (changed.isNotEmpty()) log.info("{}을 처리했습니다 {}", target, changed.map { "${it.id}=${it.status}" })
+                changed.forEach { job ->
+                    withLogContext(job.traceId, job.id) {
+                        log.info("{}을 처리했습니다 jobId={} status={} generation={}", target, job.id, job.status, job.dispatchGeneration)
+                    }
+                }
             } while (changed.size == JobRecovery.BATCH_SIZE && executor?.isShutdown == false)
         } catch (failure: Throwable) {
             // 밖으로 던지면 executor 가 다음 주기부터 조용히 돌지 않는다

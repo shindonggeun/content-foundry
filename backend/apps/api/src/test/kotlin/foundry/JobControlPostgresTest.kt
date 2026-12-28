@@ -39,6 +39,8 @@ import foundry.support.randomKey
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -204,7 +206,7 @@ class JobControlPostgresTest @Autowired constructor(
         }
         val slots = ExecutionSlots(1)
         JobRunner(
-            completion::heartbeat, completion::succeed, completion::fail,
+            completion::heartbeat, completion::succeed, { job, failure -> completion.fail(job, failure) != null },
             leaseTtl = Duration.ofSeconds(60), heartbeatInterval = Duration.ofMillis(100),
             shutdownGrace = Duration.ofSeconds(10), heartbeatThreads = 1,
         ).use { runner ->
@@ -222,7 +224,7 @@ class JobControlPostgresTest @Autowired constructor(
     fun `a failed job runs once more with a new command`() {
         val job = workflow.startRun()
         (1..3).forEach { generation ->
-            assertTrue(completion.fail(accept(job, generation), RetryableJobException("SOURCE_UNAVAILABLE")))
+            assertNotNull(completion.fail(accept(job, generation), RetryableJobException("SOURCE_UNAVAILABLE")))
             workflow.makeDue(job)
             recovery.releaseDueRetries()
         }
@@ -247,10 +249,10 @@ class JobControlPostgresTest @Autowired constructor(
     @Test
     fun `a retry keeps the attempts that are left`() {
         val job = workflow.startRun()
-        assertTrue(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
+        assertNotNull(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
         retry(job)
         assertEquals(listOf(1, 3), listOf("attempt", "max_attempts").map { workflow.jobRow(job)[it].asInt() })
-        assertTrue(completion.fail(accept(job, generation = 2), PermanentJobException("INPUT_REJECTED")))
+        assertNotNull(completion.fail(accept(job, generation = 2), PermanentJobException("INPUT_REJECTED")))
         assertEquals(2, workflow.outbox(job).count { it == "JOB_FAILED" }, "실패할 때마다 알린다")
     }
 
@@ -298,7 +300,7 @@ class JobControlPostgresTest @Autowired constructor(
     @ValueSource(strings = ["retry", "reconcile"])
     fun `the same decision at once is applied once`(action: String) {
         val job = workflow.startRun()
-        if (action == "retry") assertTrue(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
+        if (action == "retry") assertNotNull(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
         val results = concurrently(4) {
             runCatching { if (action == "retry") retry(job) else reconcile(job, Resolution.REDISPATCH, READY, 1) }
         }
@@ -379,7 +381,7 @@ class JobControlPostgresTest @Autowired constructor(
                 check(beats.getAndIncrement() == 0) { "DB 에 닿지 못함" }
                 transactions.execute { completion.heartbeat(owner) } == true
             },
-            completion::succeed, completion::fail,
+            completion::succeed, { job, failure -> completion.fail(job, failure) != null },
             leaseTtl = ttl, heartbeatInterval = Duration.ofMillis(200),
             shutdownGrace = Duration.ofSeconds(10), heartbeatThreads = 1,
         ).use { runner ->
@@ -424,7 +426,7 @@ class JobControlPostgresTest @Autowired constructor(
     fun `a failed external request is reopened only by a decision about it`() {
         val job = workflow.startRun()
         workflow.change(job, "max_attempts = 1")
-        assertTrue(completion.fail(accept(job), PermanentJobException("REQUEST_FAILED")))
+        assertNotNull(completion.fail(accept(job), PermanentJobException("REQUEST_FAILED")))
         val before = state(job)
         listOf<(JobService) -> Job>(
             { retry(job, it) },
@@ -451,7 +453,7 @@ class JobControlPostgresTest @Autowired constructor(
         init {
             if (rival == Rival.RECLAIM) workflow.expireLease(job)
             if (rival == Rival.DUE_SCAN) {
-                check(completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE")))
+                checkNotNull(completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE")))
                 workflow.makeDue(job)
             }
             before = workflow.status(job)
@@ -463,8 +465,8 @@ class JobControlPostgresTest @Autowired constructor(
         fun moved(): Boolean = when (rival) {
             Rival.RECLAIM -> recovery.reclaimExpired().isNotEmpty()
             Rival.DUE_SCAN -> recovery.releaseDueRetries().isNotEmpty()
-            Rival.RETRYABLE_FAILURE -> completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE"))
-            Rival.PERMANENT_FAILURE -> completion.fail(running, PermanentJobException("INPUT_REJECTED"))
+            Rival.RETRYABLE_FAILURE -> completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE")) != null
+            Rival.PERMANENT_FAILURE -> completion.fail(running, PermanentJobException("INPUT_REJECTED")) != null
         }
 
         /** 상태와 시도, 명령, 이벤트, 감사가 모두 같은 순서를 가리킨다. */
@@ -535,7 +537,7 @@ class JobControlPostgresTest @Autowired constructor(
         val before = state(job)
         assertFalse(completion.heartbeat(owner))
         assertFalse(completion.succeed(owner))
-        assertFalse(completion.fail(owner, PermanentJobException("STALE_OWNER")))
+        assertNull(completion.fail(owner, PermanentJobException("STALE_OWNER")))
         assertEquals(before, state(job))
     }
 

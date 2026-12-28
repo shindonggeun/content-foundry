@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.metrics.JobMetrics
 import foundry.adapter.recovery.JobRecoveryLoop
 import foundry.adapter.recovery.RecoveryConfig
 import foundry.adapter.recovery.RecoverySettings
@@ -10,14 +11,18 @@ import foundry.application.job.JobStore
 import foundry.application.job.JobType
 import foundry.application.job.OutboxStore
 import foundry.support.eventually
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.io.ClassPathResource
 import java.lang.reflect.Proxy
@@ -33,11 +38,13 @@ private val OFTEN = Duration.ofMillis(10)
 private val NEVER = Duration.ofDays(1)
 
 /** 스캔을 부르는 주기와 순서. 스캔이 바꾸는 것은 JobRecoveryPostgresTest 가 본다. */
+@ExtendWith(OutputCaptureExtension::class)
 class JobRecoveryLoopTest {
     /** 부른 스캔의 이름. 순서대로다. */
     private val calls = CopyOnWriteArrayList<String>()
     private var grace: Duration? = null
     private val outbox = proxy<OutboxStore> { _, _ -> }
+    private val registry = SimpleMeterRegistry()
 
     /** 하나가 계속 실패해도 나머지를 막지 않고, DB 가 끊겼다 돌아와도 계속 돈다. */
     @Test
@@ -69,6 +76,29 @@ class JobRecoveryLoopTest {
         assertEquals(listOf(DUE, DUE, DUE, EXPIRED), calls.take(4))
     }
 
+    /** 스캔이 돌아온 뒤에 세므로 되돌아간 묶음은 들어가지 않는다. 열린 결합은 재시도가 아니다. */
+    @Test
+    fun `retries and reclaimed leases are counted where they are committed`(output: CapturedOutput) {
+        val loop = started(OFTEN, OFTEN) {
+            when (calls.size) {
+                1, 2, 3 -> listOf(job())
+                4, 5, 6 -> error("rolled back")
+                else -> emptyList()
+            }
+        }
+        eventually { calls.size >= 7 }
+        loop.stop()
+        val seen = calls.take(3)
+        assertEquals(seen.count { it == DUE }.toDouble(), registry.get("foundry.job.retries").counter().count())
+        assertEquals(
+            seen.count { it == EXPIRED }.toDouble(),
+            registry.get("foundry.job.lease.reclaimed").tag("result", "ready").counter().count(),
+        )
+        val lines = output.all.lines().filter { "을 처리했습니다" in it }
+        assertEquals(3, lines.size)
+        assertTrue(lines.all { "[traceId=trace jobId=" in it && "status=READY generation=2" in it }, lines.joinToString("\n"))
+    }
+
     @Test
     fun `the application uses the documented intervals`() {
         // 개발자의 backend/.env 가 섞이지 않도록 application.yml 의 값만 꺼내 쓴다
@@ -80,6 +110,7 @@ class JobRecoveryLoopTest {
             .withPropertyValues("spring.profiles.active=orchestrator", *settings.toTypedArray())
             .withBean(JobStore::class.java, { jobs { emptyList() } })
             .withBean(OutboxStore::class.java, { outbox })
+            .withBean(JobMetrics::class.java, { JobMetrics(registry) })
             .run { context ->
                 val used = context.getBean(RecoverySettings::class.java)
                 assertEquals(
@@ -91,9 +122,11 @@ class JobRecoveryLoopTest {
             }
     }
 
-    private fun started(pollInterval: Duration, joinInterval: Duration, scan: () -> List<Job> = { emptyList() }) =
-        JobRecoveryLoop(JobRecovery(jobs(scan), outbox, Duration.ZERO), RecoverySettings(pollInterval, joinInterval, Duration.ZERO))
-            .apply { start() }
+    private fun started(pollInterval: Duration, joinInterval: Duration, scan: () -> List<Job> = { emptyList() }) = JobRecoveryLoop(
+        JobRecovery(jobs(scan), outbox, Duration.ZERO),
+        RecoverySettings(pollInterval, joinInterval, Duration.ZERO),
+        JobMetrics(registry),
+    ).apply { start() }
 
     private fun jobs(scan: () -> List<Job>) = proxy<JobStore> { name, args ->
         calls += name

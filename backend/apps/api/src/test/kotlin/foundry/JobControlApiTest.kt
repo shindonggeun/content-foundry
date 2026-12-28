@@ -290,7 +290,7 @@ class JobControlApiTest @Autowired constructor(
         val prepared = provider.prepare(ProviderRequest("${job.id}:${job.generation}", input, Instant.now()))
         val lost = assertThrows(ProviderResponseLostException::class.java) { provider.submit(prepared) }
         val completion = JobCompletion(jobs, outbox, Duration.ofMinutes(1)) { true }
-        assertEquals(true, transactions.execute { completion.fail(job, lost) })
+        assertEquals(JobStatus.NEEDS_RECONCILIATION, transactions.execute { completion.fail(job, lost) })
     }
 
     private fun accept(job: UUID, generation: Int): AcceptedJob {

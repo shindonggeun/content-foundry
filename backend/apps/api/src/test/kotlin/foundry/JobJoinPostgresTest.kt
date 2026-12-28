@@ -15,6 +15,7 @@ import foundry.support.WorkflowTest
 import foundry.support.concurrently
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -123,7 +124,7 @@ class JobJoinPostgresTest @Autowired constructor(
         val dag = workflow.startDag()
         finish(dag.a)
         val running = acceptance.accept(workflow.command(dag.b)) as AcceptResult.Accepted
-        assertTrue(completion.fail(running.job, PermanentJobException("TEST_ERROR")))
+        assertNotNull(completion.fail(running.job, PermanentJobException("TEST_ERROR")))
         val failed = json.readWorkflowEvent(workflow.envelope(workflow.resultId(dag.b, "JOB_FAILED")))
         val before = workflow.jobRow(dag.next)
         assertEquals(JoinResult.Released(emptyList()), join.handle(failed))

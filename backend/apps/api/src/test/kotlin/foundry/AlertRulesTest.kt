@@ -36,6 +36,10 @@ class AlertRulesTest {
             running(RecordingHandler())
             heartbeating { true }
             completing { true }
+            failing { _, _ -> null }
+            retrying { emptyList() }
+            reclaiming { emptyList() }
+            deadLettering("discovery-v1") { _, _, _ -> }
             publishing { _, _ -> emptySet() }
         }
         val calls = ExternalCallMetrics(this)
@@ -49,7 +53,7 @@ class AlertRulesTest {
     @Test
     fun `every rule has a unique name, a severity and a summary`() {
         val names = rules.map { it["alert"].asString() }
-        assertEquals(10, names.toSet().size)
+        assertEquals(14, names.toSet().size)
         assertEquals(names.size, names.toSet().size)
         rules.forEach { rule ->
             val name = rule["alert"].asString()

@@ -63,7 +63,7 @@ class WorkerConfig {
     ) = JobRunner(
         heartbeat = metrics.heartbeating(completion::heartbeat),
         succeed = metrics.completing(completion::succeed),
-        fail = completion::fail,
+        fail = metrics.failing(completion::fail),
         leaseTtl = settings.leaseTtl,
         heartbeatInterval = settings.heartbeatInterval,
         shutdownGrace = settings.shutdownGrace,
@@ -85,9 +85,10 @@ class WorkerConfig {
         handlers.map(metrics::running).map { handler ->
             val slots = ExecutionSlots(settings.slots)
             val accept = metrics.accepting(acceptance::accept)
+            val deadLetter = metrics.deadLettering(handler.type.consumerRole, deadLetters::publish)
             jobCommandContainer(
                 kafka,
-                JobCommandListener(handler.type, json, slots, deadLetters::publish, accept) { job, slot ->
+                JobCommandListener(handler.type, json, slots, deadLetter, accept) { job, slot ->
                     runner.start(job, handler, slot)
                 },
             )

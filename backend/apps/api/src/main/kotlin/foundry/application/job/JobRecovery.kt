@@ -1,6 +1,7 @@
 package foundry.application.job
 
 import foundry.application.kinds
+import foundry.application.withLogContext
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -37,7 +38,9 @@ class JobRecovery(
             if (job.status == JobStatus.READY) outbox.appendCommand(job)
             if (job.status == JobStatus.FAILED) outbox.appendResult(job)
         } catch (failure: Throwable) {
-            log.error("이벤트를 넣지 못해 묶음을 되돌립니다 jobId={} cause={}", job.id, failure.kinds())
+            withLogContext(job.traceId, job.id) {
+                log.error("이벤트를 넣지 못해 묶음을 되돌립니다 jobId={} cause={}", job.id, failure.kinds())
+            }
             throw failure
         }
     }

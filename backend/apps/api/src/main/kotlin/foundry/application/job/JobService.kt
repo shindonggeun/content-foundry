@@ -149,26 +149,30 @@ class JobService(
 
     private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }
 
-    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any?>) =
+    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any?>) {
         audit.record(
             AuditEvent(
                 actor.userId, job.channelId, action, "JOB", job.id, traceId,
                 details.filter { it.second != null }.associate { (name, value) -> name to "$value" },
             ),
         )
+        logAfterCommit(job) {
+            log.info("사람이 작업을 바꿨습니다 action={} status={} generation={}", action, job.status, job.dispatchGeneration)
+        }
+    }
 
     private fun enqueue(channelId: UUID, type: JobType, input: Map<String, String>, traceId: String): Job {
         val hash = stableHash(*input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
         val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, hash, traceId))
         outbox.appendCommand(job)
-        logAfterCommit(job)
+        logAfterCommit(job) { log.info("작업을 접수했습니다 type={}", job.type) }
         return job
     }
 
-    /** 롤백된 접수를 접수했다고 남기지 않는다. */
-    private fun logAfterCommit(job: Job) = TransactionSynchronizationManager.registerSynchronization(
+    /** 롤백된 변경을 했다고 남기지 않는다. 이 요청이 아니라 작업을 접수한 요청의 traceId 를 붙인다. */
+    private fun logAfterCommit(job: Job, write: () -> Unit) = TransactionSynchronizationManager.registerSynchronization(
         object : TransactionSynchronization {
-            override fun afterCommit() = withLogContext(job.traceId, job.id) { log.info("작업을 접수했습니다 type={}", job.type) }
+            override fun afterCommit() = withLogContext(job.traceId, job.id, write)
         },
     )
 }

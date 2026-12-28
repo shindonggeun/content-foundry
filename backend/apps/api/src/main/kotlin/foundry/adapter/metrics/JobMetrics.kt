@@ -2,15 +2,19 @@ package foundry.adapter.metrics
 
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
+import foundry.application.job.DeadLetterReason
 import foundry.application.job.EventPublisher
 import foundry.application.job.IgnoreReason
+import foundry.application.job.Job
 import foundry.application.job.JobCommand
 import foundry.application.job.JobHandler
+import foundry.application.job.JobStatus
 import foundry.application.job.JobType
 import foundry.application.job.Lease
 import foundry.application.kinds
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
+import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.time.Instant
@@ -80,7 +84,68 @@ class JobMetrics(private val registry: MeterRegistry) {
         counting("foundry.job.heartbeats", "extended", "rejected", heartbeat)
 
     fun completing(succeed: (AcceptedJob) -> Boolean): (AcceptedJob) -> Boolean =
-        counting("foundry.job.completions", "succeeded", "lease_lost", succeed)
+        counting(COMPLETIONS, "succeeded", "lease_lost", succeed)
+
+    /** 실패를 적은 상태로 센다. 작업 실행기는 적었는지만 알면 되므로 false 는 [completing] 과 같다. */
+    fun failing(fail: (AcceptedJob, Throwable) -> JobStatus?): (AcceptedJob, Throwable) -> Boolean {
+        fun counter(type: JobType, result: String) = registry.counter(COMPLETIONS, "job_type", type.label, "result", result)
+        JobType.entries.forEach { type ->
+            listOf(JobStatus.RETRY_WAIT, JobStatus.FAILED, JobStatus.NEEDS_RECONCILIATION).forEach { counter(type, it.label) }
+        }
+        return { job, failure ->
+            var result = "error"
+            try {
+                val recorded = fail(job, failure)
+                result = recorded?.label ?: "lease_lost"
+                if (recorded != null) log.info("작업의 실패를 적었습니다 status={}", recorded)
+                recorded != null
+            } finally {
+                recording { counter(job.type, result).increment() }
+            }
+        }
+    }
+
+    /** 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도는 세지 않는다. */
+    fun retrying(release: () -> List<Job>): () -> List<Job> {
+        fun counter(type: JobType) = registry.counter("foundry.job.retries", "job_type", type.label)
+        JobType.entries.forEach(::counter)
+        return { release().onEach { recording { counter(it.type).increment() } } }
+    }
+
+    /** 만료된 lease 를 회수한 수와 회수한 뒤의 상태. */
+    fun reclaiming(reclaim: () -> List<Job>): () -> List<Job> {
+        fun counter(type: JobType, result: JobStatus) =
+            registry.counter("foundry.job.lease.reclaimed", "job_type", type.label, "result", result.label)
+        JobType.entries.forEach { type ->
+            listOf(JobStatus.READY, JobStatus.FAILED, JobStatus.NEEDS_RECONCILIATION).forEach { counter(type, it) }
+        }
+        return { reclaim().onEach { recording { counter(it.type, it.status).increment() } } }
+    }
+
+    /**
+     * DLT 로 옮긴 수와 옮겼는지 확인하지 못한 수. 확인하지 못한 레코드는 다시 받으므로 여러 번 센다.
+     *
+     * @param consumerRole [publish] 를 쓰는 구독의 역할
+     */
+    fun deadLettering(
+        consumerRole: String,
+        publish: (ConsumerRecord<String, String>, String, String) -> Unit,
+    ): (ConsumerRecord<String, String>, String, String) -> Unit {
+        fun counter(role: String, reason: DeadLetterReason, result: String) =
+            registry.counter("foundry.dead.letters", "consumer_role", role, "reason", reason.label, "result", result)
+        DeadLetterReason.entries.forEach { reason ->
+            listOf("published", "unconfirmed").forEach { counter(consumerRole, reason, it) }
+        }
+        return { record, role, field ->
+            var result = "unconfirmed"
+            try {
+                publish(record, role, field)
+                result = "published"
+            } finally {
+                recording { counter(role, DeadLetterReason.of(field), result).increment() }
+            }
+        }
+    }
 
     /** ACK 받지 못한 이벤트는 다시 나가므로 같은 이벤트를 여러 번 셀 수 있다. */
     fun publishing(publisher: EventPublisher): EventPublisher {
@@ -120,6 +185,7 @@ class JobMetrics(private val registry: MeterRegistry) {
         .tags("job_type", type.label, "outcome", outcome).serviceLevelObjectives(*RUN_BUCKETS).register(registry)
 
     private companion object {
+        const val COMPLETIONS = "foundry.job.completions"
         val WAIT_BUCKETS = seconds(0.1, 0.5, 1.0, 5.0, 15.0, 60.0, 300.0, 900.0)
         val RUN_BUCKETS = seconds(1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0)
     }
