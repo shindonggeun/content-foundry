@@ -24,6 +24,7 @@ import foundry.application.job.WorkflowEvents
 import foundry.application.stableHash
 import org.apache.kafka.common.utils.Utils
 import org.awaitility.Awaitility.await
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
@@ -283,6 +284,21 @@ val noDeadLetters: DeadLetter = { record, _, field -> error("결함이 있는 �
 /** worker 가 맡은 파티션. */
 fun ConfigurableApplicationContext.partitions(): List<Int> =
     getBean(JobCommandContainers::class.java).containers.flatMap { it.assignedPartitions.orEmpty() }.map { it.partition() }
+
+/** 같은 DB 로 API 를 띄운다. 지표는 빈 포트에 연다. */
+fun <T> startWorkflowApi(vararg settings: String, check: (ConfigurableApplicationContext) -> T): T =
+    startApi(*WorkflowSettings.database.toTypedArray(), "METRICS_PORT=0", *settings, check = check)
+
+/** 앱이 연 HTTP 포트. */
+val ConfigurableApplicationContext.apiPort: Int
+    get() = checkNotNull(environment.getProperty("local.server.port", Int::class.java))
+
+/** API 로 접수한 작업의 ID. */
+fun TestSession.startRun(port: Int, channel: UUID): UUID {
+    val response = startDiscovery(port, this, channel)
+    assertEquals(202, response.statusCode(), response.body())
+    return UUID.fromString(Contracts.json.readTree(response.body())["jobId"].asString())
+}
 
 /** 재시도 간격 5초를 두 번 넘겨 기다린다. */
 fun eventually(condition: () -> Boolean) = await().atMost(Duration.ofSeconds(30)).until(condition)

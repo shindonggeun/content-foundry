@@ -72,6 +72,9 @@ class ClaimedEvent(
     val partitionKey: String,
     val envelope: String,
     val createdAt: Instant,
+    /** 로그에만 쓴다. */
+    val traceId: String? = null,
+    val jobId: UUID? = null,
 )
 
 interface OutboxStore {

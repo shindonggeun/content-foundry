@@ -1,5 +1,6 @@
 package foundry.adapter.kafka
 
+import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.InboxStore
 import foundry.application.job.JobAcceptance
@@ -54,9 +55,14 @@ class WorkerConfig {
 
     /** Spring 은 구독을 멈춘 뒤에 이 빈을 닫는다. */
     @Bean
-    fun jobRunner(completion: JobCompletion, settings: WorkerSettings, handlers: ObjectProvider<JobHandler>) = JobRunner(
-        heartbeat = completion::heartbeat,
-        succeed = completion::succeed,
+    fun jobRunner(
+        completion: JobCompletion,
+        settings: WorkerSettings,
+        handlers: ObjectProvider<JobHandler>,
+        metrics: JobMetrics,
+    ) = JobRunner(
+        heartbeat = metrics.heartbeating(completion::heartbeat),
+        succeed = metrics.completing(completion::succeed),
         fail = completion::fail,
         leaseTtl = settings.leaseTtl,
         heartbeatInterval = settings.heartbeatInterval,
@@ -74,12 +80,14 @@ class WorkerConfig {
         json: JsonMapper,
         settings: WorkerSettings,
         handlers: ObjectProvider<JobHandler>,
+        metrics: JobMetrics,
     ) = JobCommandContainers(
-        handlers.map { handler ->
+        handlers.map(metrics::running).map { handler ->
             val slots = ExecutionSlots(settings.slots)
+            val accept = metrics.accepting(acceptance::accept)
             jobCommandContainer(
                 kafka,
-                JobCommandListener(handler.type, json, slots, deadLetters::publish, acceptance::accept) { job, slot ->
+                JobCommandListener(handler.type, json, slots, deadLetters::publish, accept) { job, slot ->
                     runner.start(job, handler, slot)
                 },
             )

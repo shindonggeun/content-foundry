@@ -3,9 +3,9 @@ package foundry.adapter.kafka
 import foundry.application.job.JoinResult
 import foundry.application.job.WorkflowEvent
 import foundry.application.job.WorkflowEvents
+import foundry.application.withLogContext
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
-import org.slf4j.MDC
 import org.springframework.kafka.listener.AcknowledgingMessageListener
 import org.springframework.kafka.listener.KafkaMessageListenerContainer
 import org.springframework.kafka.support.Acknowledgment
@@ -26,7 +26,7 @@ class WorkflowEventListener(
         val event = record.readOrDeadLetter(
             acknowledgment, WorkflowEvents.CONSUMER_ROLE, deadLetter, log, json::readWorkflowEvent,
         ) ?: return
-        MDC.putCloseable("traceId", event.traceId).use {
+        withLogContext(event.traceId, event.jobId) {
             val result = handle(event)
             checkNotNull(acknowledgment).acknowledge()
             when (result) {

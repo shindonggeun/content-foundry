@@ -1,5 +1,7 @@
 package foundry.adapter.storage
 
+import foundry.adapter.metrics.ExternalCallMetrics
+import foundry.adapter.metrics.MeteredObjectStorage
 import foundry.application.storage.ObjectStorage
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -50,8 +52,12 @@ class StorageProperties(
 @EnableConfigurationProperties(StorageProperties::class)
 class StorageConfig {
     @Bean
-    fun objectStorage(properties: StorageProperties): ObjectStorage =
-        if (properties.enabled) S3ObjectStorage(s3Client(properties), properties.bucket) else DisabledObjectStorage
+    fun objectStorage(properties: StorageProperties, calls: ExternalCallMetrics): ObjectStorage =
+        if (properties.enabled) {
+            MeteredObjectStorage(S3ObjectStorage(s3Client(properties), properties.bucket), calls)
+        } else {
+            DisabledObjectStorage
+        }
 }
 
 /**

@@ -20,7 +20,8 @@ internal const val CLAIM_DUE_SQL = """
     UPDATE outbox_events o
     SET relay_token = :token, relay_lease_until = CURRENT_TIMESTAMP + :ttlSeconds * INTERVAL '1 second'
     FROM due WHERE o.event_id = due.event_id
-    RETURNING o.event_id, o.topic_suffix, o.partition_key, o.envelope::text AS envelope, o.created_at
+    RETURNING o.event_id, o.topic_suffix, o.partition_key, o.envelope::text AS envelope, o.created_at,
+        o.envelope ->> 'traceId' AS trace_id, o.job_id
 """
 
 /** `outbox_events`. 컬럼과 봉투의 값이 다르면 DB 가 거절한다. */
@@ -59,6 +60,8 @@ class JdbcOutboxStore(private val jdbc: JdbcClient, private val json: JsonMapper
                 partitionKey = rs.getString("partition_key"),
                 envelope = rs.getString("envelope"),
                 createdAt = rs.instant("created_at"),
+                traceId = rs.getString("trace_id"),
+                jobId = rs.getObject("job_id", UUID::class.java),
             )
         }
         .list()

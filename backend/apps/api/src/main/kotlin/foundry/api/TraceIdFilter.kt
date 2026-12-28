@@ -1,9 +1,9 @@
 package foundry.api
 
+import foundry.application.withLogContext
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
-import org.slf4j.MDC
 import org.springframework.context.annotation.Profile
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
@@ -27,6 +27,6 @@ class TraceIdFilter : OncePerRequestFilter() {
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         if (request.getAttribute(TRACE_ID) == null) request.setAttribute(TRACE_ID, UUID.randomUUID().toString())
-        MDC.putCloseable(TRACE_ID, request.traceId).use { chain.doFilter(request, response) }
+        withLogContext(request.traceId) { chain.doFilter(request, response) }
     }
 }

@@ -27,6 +27,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
+    // 내보내는 형식만 쓴다. 경로는 adapter/metrics 의 별도 포트가 연다
+    implementation("io.micrometer:micrometer-registry-prometheus")
     // 자동 구성은 쓰지 않는다. 역할별 설정은 adapter/kafka 에 있다
     implementation("org.springframework.kafka:spring-kafka")
     // MinIO 저장(S3 API). 동기 스트리밍만 쓰므로 netty 와 apache 클라이언트를 빼고 JDK 연결을 쓴다
@@ -63,6 +65,8 @@ tasks.test {
     inputs.dir(contracts).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("contracts.dir", contracts.path)
     systemProperty("topics.file", contracts.resolve("kafka/topics.txt").path)
+    // backend/.env 의 값으로 여러 컨텍스트가 같은 포트를 열지 않게 한다
+    systemProperty("METRICS_PORT", "")
     // 멈춘 테스트를 2분 안에 실패시키고 어디서 멈췄는지 남긴다
     systemProperty("junit.jupiter.execution.timeout.default", "2m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")

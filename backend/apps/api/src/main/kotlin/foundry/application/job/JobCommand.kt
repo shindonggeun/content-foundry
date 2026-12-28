@@ -1,5 +1,6 @@
 package foundry.application.job
 
+import java.time.Instant
 import java.util.UUID
 
 /** 봉투에서 수락 판정에 쓰는 값. 형식은 Kafka adapter 가 확인했다. */
@@ -11,6 +12,8 @@ data class JobCommand(
     val jobId: UUID,
     val generation: Int,
     val type: JobType,
+    /** 대기 시간을 잴 때만 쓰고 판정에는 쓰지 않는다. 없거나 틀리면 null 이다. */
+    val occurredAt: Instant? = null,
 )
 
 /** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. */

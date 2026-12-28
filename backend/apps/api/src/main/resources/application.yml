@@ -14,6 +14,9 @@ spring:
     password: ${DB_PASSWORD}
     hikari:
       maximum-pool-size: 4
+      data-source-properties:
+        # 제약 위반의 Detail 에는 저장하려던 행의 내용이 그대로 있고, API 는 모르는 예외의 메시지를 로그에 남긴다
+        logServerErrorDetail: false
   jdbc:
     template:
       # 트랜잭션 밖의 문장(시도 제한)도 행 잠금을 끝없이 기다리지 않게 한다. 트랜잭션 안에서는 아래 default-timeout 을 따른다
@@ -45,8 +48,8 @@ management:
         include: health
 logging:
   pattern:
-    # 오류 응답의 traceId 로 로그를 찾는다
-    correlation: "[%X{traceId:-}] "
+    # 오류 응답의 traceId 로 로그를 찾는다. 이름은 LogKeys 와 같다
+    correlation: "[traceId=%X{traceId:-} jobId=%X{jobId:-} contentId=%X{contentId:-}] "
   level:
     # 전체 로그 수준을 낮춰도 저장소 요청의 Authorization 헤더를 찍지 않게 고정한다
     sun.net.www.protocol.http: INFO
@@ -93,6 +96,15 @@ foundry:
     provider: ${TEXT_PROVIDER:fake}
     # chatgpt 일 때 부를 모델. 없으면 기동하지 않는다
     chatgpt-model: ${CHATGPT_MODEL:}
+  # 지표는 앱 포트와 다른 포트에서 GET /metrics 로 낸다(docs/observability.md)
+  metrics:
+    # 비어 있으면 포트를 열지 않고 상태 표본도 읽지 않는다
+    port: ${METRICS_PORT:}
+    # 로그인이 없으므로 사설망 밖으로 열지 않는다
+    bind-address: ${METRICS_BIND_ADDRESS:127.0.0.1}
+    allowed-hosts: ${METRICS_ALLOWED_HOSTS:127.0.0.1,localhost}
+    # orchestrator 가 작업과 outbox 상태를 읽는 간격
+    state-interval: 15s
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

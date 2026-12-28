@@ -11,8 +11,12 @@ import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.RequestScope
 import foundry.application.idempotency.StoredResponse
 import foundry.application.stableHash
+import foundry.application.withLogContext
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionSynchronization
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.UUID
 
 /** 지금 상태나 generation 에서는 할 수 없는 요청이다. */
@@ -37,6 +41,8 @@ class JobService(
     private val audit: AuditStore,
     private val externalEffect: (JobType) -> Boolean = JobType::externalEffect,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     /**
      * 주제 발굴을 접수한다. 작업과 outbox, 감사, 멱등 기록을 함께 커밋하고 Kafka 는 부르지 않는다.
      *
@@ -155,8 +161,16 @@ class JobService(
         val hash = stableHash(*input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
         val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, hash, traceId))
         outbox.appendCommand(job)
+        logAfterCommit(job)
         return job
     }
+
+    /** 롤백된 접수를 접수했다고 남기지 않는다. */
+    private fun logAfterCommit(job: Job) = TransactionSynchronizationManager.registerSynchronization(
+        object : TransactionSynchronization {
+            override fun afterCommit() = withLogContext(job.traceId, job.id) { log.info("작업을 접수했습니다 type={}", job.type) }
+        },
+    )
 }
 
 /**

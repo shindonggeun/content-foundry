@@ -1,5 +1,6 @@
 package foundry.adapter.kafka
 
+import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.EventPublisher
 import foundry.application.job.OutboxRelay
 import foundry.application.job.OutboxStore
@@ -26,6 +27,6 @@ class RelayConfig {
     fun eventPublisher(kafka: KafkaSettings) = KafkaEventPublisher(kafka)
 
     @Bean
-    fun outboxRelayLoop(outbox: OutboxStore, publisher: EventPublisher, settings: RelaySettings) =
-        OutboxRelayLoop(OutboxRelay(outbox, publisher, settings.batchSize, settings.claimTtl), settings)
+    fun outboxRelayLoop(outbox: OutboxStore, publisher: EventPublisher, settings: RelaySettings, metrics: JobMetrics) =
+        OutboxRelayLoop(OutboxRelay(outbox, metrics.publishing(publisher), settings.batchSize, settings.claimTtl), settings)
 }

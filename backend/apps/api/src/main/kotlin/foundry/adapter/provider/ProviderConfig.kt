@@ -1,5 +1,8 @@
 package foundry.adapter.provider
 
+import foundry.adapter.metrics.CallTarget
+import foundry.adapter.metrics.ExternalCallMetrics
+import foundry.adapter.metrics.MeteredProvider
 import foundry.application.provider.ProviderPort
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -19,7 +22,7 @@ data class ProviderProperties(val mode: ProviderMode)
 @EnableConfigurationProperties(ProviderProperties::class)
 class ProviderConfig {
     @Bean
-    fun providerPort(properties: ProviderProperties): ProviderPort = when (properties.mode) {
-        ProviderMode.FAKE -> FakeProvider()
+    fun providerPort(properties: ProviderProperties, calls: ExternalCallMetrics): ProviderPort = when (properties.mode) {
+        ProviderMode.FAKE -> MeteredProvider(FakeProvider(), CallTarget.PROVIDER_FAKE, calls)
     }
 }

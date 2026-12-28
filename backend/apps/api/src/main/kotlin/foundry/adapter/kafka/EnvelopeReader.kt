@@ -6,6 +6,8 @@ import org.springframework.kafka.support.Acknowledgment
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.DateTimeException
+import java.time.Instant
 import java.util.UUID
 
 /** 다시 읽어도 같은 결과인 봉투 결함. 메시지에는 [field] 이름만 적고 받은 값은 적지 않는다. */
@@ -49,6 +51,13 @@ internal class EnvelopeReader(json: JsonMapper, value: String?) {
     fun int(name: String, min: Int): Int = envelope.path(name)
         .takeIf { it.isInt }?.asInt()?.takeIf { it >= min }
         ?: throw RejectedEnvelopeException(name)
+
+    /** 판정에 쓰지 않는 시각. 틀려도 거절하지 않는다. */
+    fun instantOrNull(name: String): Instant? = try {
+        envelope.path(name).takeIf { it.isString }?.let { Instant.parse(it.asString()) }
+    } catch (_: DateTimeException) {
+        null
+    }
 }
 
 /** 레코드와 받은 역할, 결함이 있는 필드. 돌아오면 broker 가 받은 것이다. */
