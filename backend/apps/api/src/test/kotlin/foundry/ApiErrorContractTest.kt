@@ -12,6 +12,8 @@ import foundry.support.createTopic
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.sendHead
+import foundry.support.sendMessage
+import foundry.support.stopAnswer
 import foundry.support.startDiscovery
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -126,7 +128,75 @@ class ApiErrorContractTest @Autowired constructor(
         assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/$id/contents"), "channelId")
         assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id"), "contentId")
         assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id/revisions/1"), "contentId")
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/$id/conversations"), "channelId")
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/conversations/$id"), "conversationId")
+        assertError(400, "VALIDATION_FAILED", sendMessage(port, admin, id), "conversationId")
+        assertError(400, "VALIDATION_FAILED", stopAnswer(port, admin, id, UUID.randomUUID()), "conversationId")
+        assertError(400, "VALIDATION_FAILED", stopAnswer(port, admin, UUID.randomUUID(), id), "messageId")
     }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'[]' | ''""",
+            """'{"text":"질문","x":1}' | '/x'""",
+            """'{}' | '/text'""",
+            """'{"text":null}' | '/text'""",
+            """'{"text":""}' | '/text'""",
+            """'{"text":" \n\t\u3000"}' | '/text'""",
+            // 줄바꿈과 탭 말고는 제어 문자를 받지 않는다
+            """'{"text":"a\rb"}' | '/text'""",
+            """'{"text":"a\u0000b"}' | '/text'""",
+            """'{"text":"a\ud83cb"}' | '/text'""",
+        ],
+    )
+    fun `malformed messages are refused before the conversation is read`(body: String, path: String) {
+        val conversation = UUID.randomUUID()
+        val headers = arrayOf(*admin.headers, "Idempotency-Key", randomKey())
+        val response = request(port, "POST", "/api/v1/conversations/$conversation/messages", *headers, body = body)
+        assertError(400, "VALIDATION_FAILED", response, path)
+    }
+
+    @Test
+    fun `message length counts code points`() {
+        val conversation = UUID.randomUUID()
+        val tooLong = sendMessage(port, admin, conversation, text = "\uD83C\uDFAC".repeat(10_001))
+        assertError(400, "VALIDATION_FAILED", tooLong, "/text")
+        // H2 에는 테이블이 없어서, 형식이 맞으면 조회까지 가서 500 이다
+        assertError(500, "INTERNAL_ERROR", sendMessage(port, admin, conversation, text = "\uD83C\uDFAC".repeat(10_000)))
+        assertError(500, "INTERNAL_ERROR", sendMessage(port, admin, conversation, text = "표\t값\n1\t2"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{"contentId":"1-1-1-1-1"}' | '/contentId'""",
+            """'{"contentId":1,"title":""}' | '/contentId,/title'""",
+            """'{"title":"두\n줄"}' | '/title'""",
+            """'{"title":" "}' | '/title'""",
+            """'{"name":"제목"}' | '/name'""",
+        ],
+    )
+    fun `malformed conversations name every wrong field`(body: String, paths: String) {
+        val headers = arrayOf(*admin.headers, "Idempotency-Key", randomKey())
+        val response = request(port, "POST", "/api/v1/channels/${UUID.randomUUID()}/conversations", *headers, body = body)
+        assertError(400, "VALIDATION_FAILED", response, *paths.split(",").toTypedArray())
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "channels/{id}/conversations?contentId=1, contentId",
+        "channels/{id}/conversations?cursor=1, cursor",
+        "channels/{id}/conversations?limit=0, limit",
+        "conversations/{id}?cursor=0, cursor",
+        "conversations/{id}?cursor=-1, cursor",
+        "conversations/{id}?cursor=1234567890, cursor",
+        "conversations/{id}?limit=101, limit",
+    )
+    fun `conversation list parameters are checked`(path: String, name: String) =
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/${path.replace("{id}", "${UUID.randomUUID()}")}"), name)
 
     /** 정상 본문에서 적은 필드만 바꾼다. 첫 줄은 빈 본문이다. */
     @ParameterizedTest
@@ -182,6 +252,11 @@ class ApiErrorContractTest @Autowired constructor(
         val topics = "/api/v1/channels/${UUID.randomUUID()}/topics"
         val response = request(port, "POST", topics, *admin.headers, body = """{"title":"a"}""")
         assertError(400, "VALIDATION_FAILED", response, "Idempotency-Key")
+        val conversations = "/api/v1/channels/${UUID.randomUUID()}/conversations"
+        val messages = "/api/v1/conversations/${UUID.randomUUID()}/messages"
+        listOf(conversations to "{}", messages to """{"text":"a"}""").forEach { (path, body) ->
+            assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers, body = body), "Idempotency-Key")
+        }
     }
 
     /** 제목과 설명은 사람이 쓴 문구다. DB 가 거절할 값이 여기서 걸리지 않으면 500 이 된다. */

@@ -1,9 +1,11 @@
 package foundry.support
 
+import com.sun.net.httpserver.Headers
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import foundry.adapter.chatgpt.Endpoints
 import foundry.application.connection.IssuedTokens
+import tools.jackson.databind.JsonNode
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -26,7 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
-/** 127.0.0.1 에서만 도는 가짜 인증 서버. 밖으로 나오면 안 되는 값에는 모두 `canary` 를 넣는다. */
+/** 127.0.0.1 에서만 도는 가짜 인증 서버와 API. 밖으로 나오면 안 되는 값에는 모두 `canary` 를 넣는다. */
 class FakeAuthServer : AutoCloseable {
     private val executor = Executors.newCachedThreadPool()
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
@@ -38,6 +40,9 @@ class FakeAuthServer : AutoCloseable {
     val tokenRequests = CopyOnWriteArrayList<Map<String, String>>()
     val revokeRequests = CopyOnWriteArrayList<Map<String, String>>()
     val userAgents = CopyOnWriteArrayList<String>()
+
+    /** `/v1/responses` 가 받은 헤더와 본문. */
+    val responseRequests = CopyOnWriteArrayList<Pair<Headers, JsonNode>>()
 
     /** 받은 요청의 수. 연결을 거절해야 하는 상황에서 0 인지 본다. */
     val requests = AtomicInteger()
@@ -65,6 +70,10 @@ class FakeAuthServer : AutoCloseable {
     /** 갱신 요청을 받은 뒤의 응답. 요청은 이미 [tokenRequests] 에 있다. */
     @Volatile
     var onRefresh: (HttpExchange) -> Unit = { it.replyTokens() }
+
+    /** 답변 요청을 받은 뒤의 응답. 요청은 이미 [responseRequests] 에 있다. */
+    @Volatile
+    var onRespond: (HttpExchange) -> Unit = { it.reply(500, "") }
 
     /** 로그인 교환의 성공 응답을 바꾼다. */
     @Volatile
@@ -100,6 +109,10 @@ class FakeAuthServer : AutoCloseable {
         on("/revoke") { exchange ->
             revokeRequests += decodeForm(exchange.requestBody.readBytes().decodeToString())
             exchange.reply(revokeStatus, "")
+        }
+        on("/v1/responses") { exchange ->
+            responseRequests += exchange.requestHeaders to Contracts.json.readTree(exchange.requestBody.readBytes())
+            onRespond(exchange)
         }
         server.start()
     }
@@ -211,4 +224,14 @@ fun HttpExchange.reply(status: Int, body: String) {
     val bytes = body.toByteArray()
     sendResponseHeaders(status, if (bytes.isEmpty()) -1 else bytes.size.toLong())
     if (bytes.isNotEmpty()) responseBody.use { it.write(bytes) }
+}
+
+/** 사건을 하나씩 내보낸다. 응답을 끝내지 않으므로, 이대로 돌아가면 연결이 중간에 끊긴다. */
+fun HttpExchange.sendEvents(vararg events: String) {
+    responseHeaders.add("Content-Type", "text/event-stream")
+    sendResponseHeaders(200, 0)
+    events.forEach { event ->
+        responseBody.write("event: ignored\r\ndata: $event\r\n\r\n".toByteArray())
+        responseBody.flush()
+    }
 }

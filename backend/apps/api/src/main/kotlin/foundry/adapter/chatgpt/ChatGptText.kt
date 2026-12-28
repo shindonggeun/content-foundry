@@ -1,0 +1,234 @@
+package foundry.adapter.chatgpt
+
+import foundry.application.connection.AccessRefusal
+import foundry.application.connection.AccessRefusedException
+import foundry.application.connection.ChatGptAccess
+import foundry.application.kinds
+import foundry.application.text.LimitKind
+import foundry.application.text.TextEvent
+import foundry.application.text.TextFailure
+import foundry.application.text.TextLimit
+import foundry.application.text.TextPort
+import foundry.application.text.TextProvider
+import foundry.application.text.TextRequest
+import foundry.application.text.TextRole
+import foundry.application.text.TextStream
+import org.slf4j.LoggerFactory
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeUnit.NANOSECONDS
+
+/**
+ * 연결한 사용자의 ChatGPT 구독으로 Responses API 를 부른다. 저장하지 않게 하므로(`store: false`) 결과를 나중에 조회할 수 없다.
+ * 토큰, 대화 글, 공급사의 오류 문장은 로그와 예외에 적지 않는다.
+ *
+ * 요청과 사건의 모양은 #33 의 시험 도구를 따랐고 실제 응답으로 확인하지 않았다(ADR-045).
+ */
+internal class ChatGptText(
+    endpoints: Endpoints,
+    private val access: ChatGptAccess,
+    override val model: String,
+    /** 거절한 응답의 본문을 기다리는 시간. */
+    private val errorBodyWait: Duration = Duration.ofSeconds(10),
+) : TextPort, AutoCloseable {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val http = Http(connectTimeout = Duration.ofSeconds(10))
+    private val uri = URI("${endpoints.api}/responses")
+
+    /** 토큰을 얻고 요청을 보내기까지만 도는 스레드. */
+    private val sending: MutableSet<Thread> = ConcurrentHashMap.newKeySet()
+
+    override val provider = TextProvider.CHATGPT
+
+    /**
+     * 토큰 갱신은 1분까지 걸릴 수 있어 따로 띄운 스레드에서 한다. 요청 스레드는 그동안 heartbeat 를 보낸다.
+     * 실행기에 넣지 않는다. 종료하면서 스레드를 interrupt 하면 갱신 중이던 refresh token 을 잃는다.
+     */
+    override fun start(request: TextRequest): TextStream {
+        val stream = ResponseStream()
+        val thread = Thread.ofVirtual().name("chatgpt-text").unstarted {
+            try {
+                stream.send(request)
+            } finally {
+                sending -= Thread.currentThread()
+            }
+        }
+        sending += thread
+        thread.start()
+        return stream
+    }
+
+    /** 갱신한 토큰을 저장할 때까지 기다린다. DB 와 토큰 파일을 쓰는 빈보다 먼저 닫힌다. */
+    override fun close() {
+        val deadline = System.nanoTime() + SEND_WAIT.toNanos()
+        // 0 은 끝없이 기다리라는 뜻이다
+        sending.forEach { it.join(Duration.ofNanos(deadline - System.nanoTime()).toMillis().coerceAtLeast(1)) }
+    }
+
+    private fun requestBody(request: TextRequest): ByteArray = json.writeValueAsBytes(
+        mapOf(
+            "model" to model,
+            "store" to false,
+            "stream" to true,
+            "instructions" to request.instructions,
+            "input" to request.messages.map {
+                val (role, type) = when (it.role) {
+                    TextRole.USER -> "user" to "input_text"
+                    TextRole.ASSISTANT -> "assistant" to "output_text"
+                }
+                mapOf("role" to role, "content" to listOf(mapOf("type" to type, "text" to it.text)))
+            },
+        ),
+    )
+
+    /** HTTP 스레드는 [signals] 에 넣기만 하고, [next] 를 부르는 스레드가 해석한다. */
+    private inner class ResponseStream : TextStream {
+        private val signals = LinkedBlockingQueue<StreamSignal>()
+        private val lock = Any()
+        private var closed = false
+        private var call: CompletableFuture<*>? = null
+
+        /** 요청을 보내지 못한 이유. [signals] 에 끝을 넣기 전에 적는다. */
+        private var notSent: TextFailure? = null
+
+        // 여기부터는 next 를 부르는 스레드만 쓴다
+        private val events = SseReader(::read)
+        private val ready = ArrayDeque<TextEvent>()
+        private val errorBody = ByteArrayOutputStream()
+        private var head: StreamSignal.Head? = null
+        private var ended = false
+
+        /** 어떤 예외에도 끝을 넣는다. 빠지면 보내지 않은 것이 확실한데도 결과를 모르는 답변이 된다. */
+        fun send(request: TextRequest) {
+            try {
+                val token = access.accessToken(request.requestedBy, request.purpose)
+                val body = requestBody(request)
+                // close 와 같은 잠금이라, 닫힌 뒤에 아무도 읽지 않는 요청이 나가지 않는다
+                synchronized(lock) { if (!closed) call = http.postStream(uri, token, body, signals::put) }
+            } catch (e: Throwable) {
+                if (e !is AccessRefusedException) log.warn("ChatGPT 에 요청을 보내지 못했습니다 cause={}", e.kinds())
+                notSent = if (e is AccessRefusedException) failureOf(e.refusal) else TextFailure.TOKEN_UNAVAILABLE
+                signals.put(StreamSignal.End(failure = null))
+            }
+        }
+
+        override fun next(wait: Duration): TextEvent? {
+            val deadline = System.nanoTime() + wait.toNanos()
+            while (!ended) {
+                val event = ready.removeFirstOrNull()
+                if (event != null) {
+                    ended = event !is TextEvent.Delta
+                    return event
+                }
+                accept(signals.poll(deadline - System.nanoTime(), NANOSECONDS) ?: return null)
+            }
+            return null
+        }
+
+        override fun close(): Unit = synchronized(lock) {
+            closed = true
+            call?.cancel(true)
+        }
+
+        private fun accept(signal: StreamSignal) {
+            val rejected = head?.status?.let { it != 200 } == true
+            when (signal) {
+                is StreamSignal.Head -> {
+                    head = signal
+                    // 거절이라는 답은 이미 받았다. 본문이 늦으면 코드 없이 끝낸다
+                    if (signal.status != 200) {
+                        CompletableFuture.delayedExecutor(errorBodyWait.toMillis(), MILLISECONDS).execute(::close)
+                    }
+                }
+                is StreamSignal.Chunk -> if (rejected) errorBody.write(signal.bytes) else events.feed(signal.bytes)
+                is StreamSignal.TooLarge -> ready += if (rejected) rejection() else TextEvent.Failed(TextFailure.TOO_LONG)
+                is StreamSignal.End -> ready += when {
+                    notSent != null -> TextEvent.Failed(checkNotNull(notSent))
+                    rejected -> rejection()
+                    signal.failure is NotSentException -> {
+                        log.warn("ChatGPT 에 연결하지 못했습니다({})", signal.failure.reason)
+                        TextEvent.Failed(TextFailure.PROVIDER_ERROR)
+                    }
+                    else -> TextEvent.Lost
+                }
+            }
+        }
+
+        private fun rejection(): TextEvent.Failed {
+            val code = parseJson(errorBody.toByteArray())?.errorCode()
+            return failed(checkNotNull(head).status, code)
+        }
+
+        private fun read(data: String) {
+            val event = parseJson(data.toByteArray()) ?: return
+            when (event.text("type")) {
+                "response.output_text.delta" -> event.text("delta")?.let { ready += TextEvent.Delta(it) }
+                "response.refusal.delta", "response.refusal.done" -> ready += TextEvent.Failed(TextFailure.REFUSED)
+                "response.completed" -> ready += TextEvent.Completed
+                "response.incomplete" -> ready += TextEvent.Failed(TextFailure.INCOMPLETE)
+                "response.failed" -> ready += failed(status = null, event.get("response")?.errorCode())
+                "error" -> ready += failed(status = null, event.errorCode() ?: safeErrorCode(event.text("code")))
+            }
+        }
+
+        /** [status] 가 null 이면 이미 시작한 스트림 안에서 온 오류다. */
+        private fun failed(status: Int?, code: String?): TextEvent.Failed {
+            log.warn("ChatGPT 가 오류로 답했습니다. HTTP {} 코드 {}", status ?: 200, code)
+            return when {
+                status == 429 || code in LIMIT_CODES -> {
+                    val kind = if (code == RATE_LIMIT_CODE) LimitKind.RATE_LIMIT else LimitKind.USAGE_LIMIT
+                    // 초 단위만 읽는다. 날짜로 오면 기본 기간을 쓴다
+                    val retryAfter = head?.retryAfter?.toLongOrNull()?.takeIf { it >= 0 }?.let(Duration::ofSeconds)
+                    TextEvent.Failed(TextFailure.LIMIT_REACHED, TextLimit(kind, retryAfter))
+                }
+                code?.endsWith("user_not_eligible") == true -> TextEvent.Failed(TextFailure.NOT_ELIGIBLE)
+                // 연결 상태는 바꾸지 않는다. 토큰이 정말 끊겼는지는 다음 갱신이 확인한다
+                status == 401 -> TextEvent.Failed(TextFailure.RELOGIN_REQUIRED)
+                status in 400..499 -> TextEvent.Failed(TextFailure.REJECTED)
+                else -> TextEvent.Failed(TextFailure.PROVIDER_ERROR)
+            }
+        }
+    }
+
+    private companion object {
+        /** 종료할 때 갱신 중인 토큰을 기다리는 시간. 갱신 요청 하나의 제한 30초보다 길다. */
+        val SEND_WAIT: Duration = Duration.ofSeconds(35)
+        const val RATE_LIMIT_CODE = "rate_limit_exceeded"
+        val LIMIT_CODES = setOf(RATE_LIMIT_CODE, "subscription_sharing_usage_limit_exceeded")
+
+        fun failureOf(refusal: AccessRefusal) = when (refusal) {
+            AccessRefusal.NOT_CONNECTED -> TextFailure.NOT_CONNECTED
+            AccessRefusal.RELOGIN_REQUIRED -> TextFailure.RELOGIN_REQUIRED
+            AccessRefusal.NOT_OWNER -> TextFailure.NOT_OWNER
+            AccessRefusal.OWNER_INACTIVE -> TextFailure.OWNER_INACTIVE
+            AccessRefusal.CONSENT_REQUIRED -> TextFailure.CONSENT_REQUIRED
+            AccessRefusal.TRY_LATER -> TextFailure.TOKEN_UNAVAILABLE
+        }
+    }
+}
+
+/** SSE 의 data 만 사건 단위로 넘긴다. 줄이 끝난 뒤에 디코딩하므로 한글이 조각 경계에서 깨지지 않는다. */
+private class SseReader(private val onData: (String) -> Unit) {
+    private val line = ByteArrayOutputStream()
+    private val data = mutableListOf<String>()
+
+    fun feed(bytes: ByteArray) = bytes.forEach { byte ->
+        if (byte == '\n'.code.toByte()) endLine() else line.write(byte.toInt())
+    }
+
+    private fun endLine() {
+        val text = line.toString(Charsets.UTF_8).removeSuffix("\r")
+        line.reset()
+        if (text.startsWith("data:")) {
+            data += text.removePrefix("data:").removePrefix(" ")
+        } else if (text.isEmpty() && data.isNotEmpty()) {
+            onData(data.joinToString("\n"))
+            data.clear()
+        }
+    }
+}

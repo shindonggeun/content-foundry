@@ -16,9 +16,11 @@ const TITLES: Record<ErrorCode, string> = {
   IDEMPOTENCY_CONFLICT: '앞서 보낸 요청이 이미 처리됐습니다',
   JOB_STATE_CONFLICT: '작업 상태가 맞지 않습니다',
   ASSET_STATE_CONFLICT: '파일 상태가 맞지 않습니다',
+  ANSWER_IN_PROGRESS: '앞 답변이 아직 끝나지 않았습니다',
   RANGE_NOT_SATISFIABLE: '파일에 없는 구간입니다',
   MFA_STATE_CONFLICT: '2단계 인증 상태가 맞지 않습니다',
   TOO_MANY_ATTEMPTS: '시도가 많아 잠시 막혔습니다. 조금 뒤 다시 해 주세요',
+  PROVIDER_LIMIT_REACHED: 'GPT 사용 한도에 닿았습니다',
   INTERNAL_ERROR: '서버가 처리하지 못했습니다',
   STORAGE_UNAVAILABLE: '파일 저장소를 쓸 수 없습니다',
 };

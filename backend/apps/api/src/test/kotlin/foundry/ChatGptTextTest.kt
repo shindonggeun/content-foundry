@@ -1,0 +1,359 @@
+package foundry
+
+import com.sun.net.httpserver.HttpExchange
+import foundry.adapter.chatgpt.ChatGptText
+import foundry.adapter.chatgpt.Endpoints
+import foundry.adapter.chatgpt.OAuthClient
+import foundry.application.connection.ChatGptAccess
+import foundry.application.connection.ConnectionStatus
+import foundry.application.connection.UsePurpose
+import foundry.application.text.LimitKind
+import foundry.application.text.TextEvent
+import foundry.application.text.TextFailure
+import foundry.application.text.TextMessage
+import foundry.application.text.TextRequest
+import foundry.application.text.TextRole
+import foundry.application.text.TextStream
+import foundry.support.ChatGptFixture
+import foundry.support.Contracts
+import foundry.support.FakeAuthServer
+import foundry.support.reply
+import foundry.support.sendEvents
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.test.system.CapturedOutput
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.time.Duration
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
+
+/**
+ * 가짜 서버로 보는 요청의 모양과 응답의 해석. 토큰, 대화 글, 공급사의 오류 문장에는 모두 `canary` 가 들어 있고
+ * [ChatGptFixture] 가 출력에 없는지 본다.
+ */
+class ChatGptTextTest : ChatGptFixture() {
+    private val text by lazy { chatGpt(server.endpoints) }
+
+    @AfterEach
+    fun close() = text.close()
+
+    @Test
+    fun `answer arrives in pieces and ends once`() {
+        connect()
+        respond(CREATED, delta("안녕"), delta("하세요 canary"), COMPLETED)
+        val stream = start()
+        assertEquals(listOf("안녕", "하세요 canary", "completed"), read(stream))
+        assertNull(stream.next(Duration.ofMillis(1)))
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @Test
+    fun `request carries the conversation and asks not to store it`() {
+        connect()
+        respond(COMPLETED)
+        read(start())
+        val (headers, body) = server.responseRequests.single()
+        assertEquals("Bearer access-canary-1", headers.getFirst("Authorization"))
+        assertEquals("application/json", headers.getFirst("Content-Type"))
+        assertEquals("text/event-stream", headers.getFirst("Accept"))
+        val expected = """
+            {"model":"gpt-test-1","store":false,"stream":true,"instructions":"지시 canary","input":[
+              {"role":"user","content":[{"type":"input_text","text":"질문1 canary"}]},
+              {"role":"assistant","content":[{"type":"output_text","text":"답1 canary"}]},
+              {"role":"user","content":[{"type":"input_text","text":"질문2 canary"}]}]}
+        """
+        assertEquals(Contracts.json.readTree(expected), body)
+    }
+
+    @Test
+    fun `characters split between network chunks are not broken`() {
+        connect()
+        server.onRespond = { exchange ->
+            exchange.sendEvents()
+            "data: ${delta("한\uD83C\uDFAC글")}\n\ndata: $COMPLETED\n\n".toByteArray().forEach {
+                exchange.responseBody.write(it.toInt())
+                exchange.responseBody.flush()
+            }
+        }
+        assertEquals(listOf("한\uD83C\uDFAC글", "completed"), read(start()))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "429, subscription_sharing_usage_limit_exceeded, 120, USAGE_LIMIT, PT2M",
+        "429, subscription_sharing_usage_limit_exceeded, , USAGE_LIMIT, PT1H",
+        "429, rate_limit_exceeded, , RATE_LIMIT, PT1M",
+        "429, rate_limit_exceeded, 'Wed, 21 Oct 2026 07:28:00 GMT', RATE_LIMIT, PT1M",
+        "429, Something canary, -5, USAGE_LIMIT, PT1H",
+        "400, rate_limit_exceeded, 90, RATE_LIMIT, PT1M30S",
+    )
+    fun `limit is reported with its pause`(status: Int, code: String, retryAfter: String?, kind: LimitKind, pause: String) {
+        connect()
+        server.onRespond = { exchange ->
+            retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
+            exchange.reply(status, """{"error":{"code":"$code","message":"canary"}}""")
+        }
+        val failed = readFailure(start())
+        assertEquals(TextFailure.LIMIT_REACHED, failed.reason)
+        assertEquals(kind to Duration.parse(pause), failed.limit!!.let { it.kind to it.pause })
+        assertEquals(1, server.responseRequests.size, "다시 보내지 않는다")
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            """{"type":"error","code":"rate_limit_exceeded","message":"canary"}""",
+            """{"type":"error","error":{"code":"rate_limit_exceeded","message":"canary"}}""",
+            """{"type":"response.failed","response":{"error":{"code":"rate_limit_exceeded","message":"canary"}}}""",
+        ],
+    )
+    fun `limit inside the stream is reported after the received text`(event: String) {
+        connect()
+        respond(delta("부분"), event)
+        val stream = start()
+        assertEquals("부분", (stream.next(WAIT) as TextEvent.Delta).text)
+        val failed = stream.next(WAIT) as TextEvent.Failed
+        assertEquals(TextFailure.LIMIT_REACHED, failed.reason)
+        assertEquals(LimitKind.RATE_LIMIT, failed.limit!!.kind)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "401, invalid_api_key, RELOGIN_REQUIRED",
+        "403, subscription_sharing_user_not_eligible, NOT_ELIGIBLE",
+        "403, forbidden, REJECTED",
+        "400, model_not_found, REJECTED",
+        "302, moved, PROVIDER_ERROR",
+        "500, server_error, PROVIDER_ERROR",
+        "503, , PROVIDER_ERROR",
+    )
+    fun `rejected request keeps only its code`(status: Int, code: String?, reason: TextFailure, output: CapturedOutput) {
+        connect()
+        val body = code?.let { """{"error":{"code":"$it","message":"canary"}}""" } ?: "<html>canary"
+        server.onRespond = { it.reply(status, body) }
+        val failed = readFailure(start())
+        assertEquals(reason, failed.reason)
+        assertNull(failed.limit)
+        assertEquals(1, server.responseRequests.size)
+        assertTrue("HTTP $status 코드 $code" in output.all, output.all)
+        assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status, "연결 상태는 바꾸지 않는다")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """{"type":"response.failed","response":{"error":{"code":"server_error","message":"canary"}}} | PROVIDER_ERROR""",
+            """{"type":"response.failed","response":{"error":null}} | PROVIDER_ERROR""",
+            """{"type":"error"} | PROVIDER_ERROR""",
+            """{"type":"response.refusal.delta","delta":"canary"} | REFUSED""",
+            """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}} | INCOMPLETE""",
+        ],
+    )
+    fun `failure inside the stream has a reason`(event: String, reason: TextFailure) {
+        connect()
+        respond(event, COMPLETED)
+        assertEquals(reason, readFailure(start()).reason)
+    }
+
+    @Test
+    fun `connection cut in the middle is a lost response`() {
+        connect()
+        server.onRespond = { it.sendEvents(delta("부분")) }
+        assertEquals(listOf("부분", "lost"), read(start()))
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @Test
+    fun `stream without a completion event is a lost response`() {
+        connect()
+        respond(delta("부분"), "not json canary", "[DONE]")
+        assertEquals(listOf("부분", "lost"), read(start()))
+    }
+
+    @Test
+    fun `connection closed before an answer is a lost response`() {
+        connect()
+        server.onRespond = {}
+        assertEquals(listOf("lost"), read(start()))
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @Test
+    fun `refused connection means nothing was sent`() {
+        connect()
+        val closedPort = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val unreachable = chatGpt(FakeAuthServer.endpoints("http://127.0.0.1:$closedPort"))
+        assertEquals(TextFailure.PROVIDER_ERROR, readFailure(unreachable.start(request())).reason)
+    }
+
+    @Test
+    fun `rejection is not lost when its body never comes`() {
+        connect()
+        val finish = CountDownLatch(1)
+        server.onRespond = { exchange ->
+            exchange.sendResponseHeaders(429, 100)
+            finish.await(20, SECONDS)
+        }
+        val impatient = chatGpt(server.endpoints, errorBodyWait = Duration.ofMillis(100))
+        assertEquals(TextFailure.LIMIT_REACHED, readFailure(impatient.start(request())).reason)
+        finish.countDown()
+    }
+
+    @Test
+    fun `response over eight megabytes is cut`() {
+        connect()
+        val comment = ":${"x".repeat(1024 * 1024 - 2)}\n".toByteArray()
+        server.onRespond = { exchange ->
+            exchange.sendEvents(delta("부분"))
+            ignoreDisconnect { repeat(9) { exchange.responseBody.write(comment) } }
+        }
+        val stream = start()
+        assertEquals("부분", (stream.next(WAIT) as TextEvent.Delta).text)
+        assertEquals(TextFailure.TOO_LONG, (stream.next(WAIT) as TextEvent.Failed).reason)
+    }
+
+    @Test
+    fun `refused access sends nothing`() {
+        assertEquals(TextFailure.NOT_CONNECTED, readFailure(start()).reason)
+        connect()
+        assertEquals(TextFailure.NOT_OWNER, readFailure(start(requestedBy = UUID.randomUUID())).reason)
+        assertEquals(TextFailure.CONSENT_REQUIRED, readFailure(start(UsePurpose.SCHEDULED_JOB)).reason)
+        store.ownerActive = false
+        connect()
+        assertEquals(TextFailure.OWNER_INACTIVE, readFailure(start()).reason)
+        assertEquals(0, server.requests.get())
+    }
+
+    @Test
+    fun `token that cannot be obtained sends nothing`() {
+        connect(expiresIn = Duration.ZERO)
+        server.onRefresh = { it.reply(503, "canary") }
+        assertEquals(TextFailure.TOKEN_UNAVAILABLE, readFailure(start()).reason)
+
+        store.failing = "find"
+        assertEquals(TextFailure.TOKEN_UNAVAILABLE, readFailure(start()).reason, "DB 장애")
+        store.failing = null
+
+        connect(expiresIn = Duration.ZERO)
+        server.onRefresh = { it.reply(400, """{"error":"invalid_grant","error_description":"canary"}""") }
+        assertEquals(TextFailure.RELOGIN_REQUIRED, readFailure(start()).reason)
+        assertEquals(0, server.responseRequests.size)
+    }
+
+    /** 갱신을 중단하면 이미 바뀐 refresh token 을 잃는다. */
+    @Test
+    fun `closing during a refresh keeps the new token and sends nothing`() {
+        connect(expiresIn = Duration.ZERO)
+        val refreshing = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        server.onRefresh = { exchange ->
+            refreshing.countDown()
+            answer.await(10, SECONDS)
+            with(server) { exchange.replyTokens() }
+        }
+        val stream = start()
+        assertTrue(refreshing.await(10, SECONDS))
+        assertNull(stream.next(Duration.ofMillis(1)), "토큰을 기다리는 동안 막지 않는다")
+        stream.close()
+
+        val shutdown = CompletableFuture.runAsync(text::close, Thread::startVirtualThread)
+        assertEquals(false, shutdown.isDone, "갱신이 끝날 때까지 닫지 않는다")
+        answer.countDown()
+        shutdown.get(10, SECONDS)
+        assertEquals("refresh-canary-2", tokens!!.issued.refresh)
+        assertNull(tokens!!.refreshStartedAt)
+
+        // 닫힌 요청이 늦게 나가도 잡히게, 같은 클라이언트로 하나를 더 주고받은 뒤에 센다
+        respond(COMPLETED)
+        assertEquals(listOf("completed"), read(start()))
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @Test
+    fun `closing a running answer cancels only the call`() {
+        connect()
+        val cancelled = CountDownLatch(1)
+        server.onRespond = { exchange ->
+            exchange.sendEvents(delta("부분"))
+            try {
+                // 상대가 끊은 것은 여러 번 써 봐야 안다
+                repeat(1_000) {
+                    exchange.responseBody.write(":\n".toByteArray())
+                    exchange.responseBody.flush()
+                    Thread.sleep(10)
+                }
+            } catch (_: IOException) {
+                cancelled.countDown()
+            }
+        }
+        val stream = start()
+        assertEquals("부분", (stream.next(WAIT) as TextEvent.Delta).text)
+        stream.close()
+        stream.close()
+        assertTrue(cancelled.await(10, SECONDS))
+        assertEquals("access-canary-1", tokens!!.issued.access)
+    }
+
+    private fun chatGpt(endpoints: Endpoints, errorBodyWait: Duration = Duration.ofSeconds(10)) = ChatGptText(
+        endpoints, ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock), "gpt-test-1", errorBodyWait,
+    )
+
+    private fun request(purpose: UsePurpose = UsePurpose.USER_REQUEST, requestedBy: UUID = owner.userId) = TextRequest(
+        requestedBy, purpose, "지시 canary",
+        listOf(
+            TextMessage(TextRole.USER, "질문1 canary"),
+            TextMessage(TextRole.ASSISTANT, "답1 canary"),
+            TextMessage(TextRole.USER, "질문2 canary"),
+        ),
+    )
+
+    private fun start(purpose: UsePurpose = UsePurpose.USER_REQUEST, requestedBy: UUID = owner.userId) =
+        text.start(request(purpose, requestedBy))
+
+    private fun respond(vararg events: String) {
+        server.onRespond = { exchange: HttpExchange ->
+            exchange.sendEvents(*events)
+            exchange.responseBody.close()
+        }
+    }
+
+    /** 끝 사건까지 읽는다. */
+    private fun read(stream: TextStream): List<String> {
+        val seen = mutableListOf<String>()
+        while (true) {
+            when (val event = checkNotNull(stream.next(WAIT)) { "끝나지 않았다. 받은 사건 ${seen.size}개" }) {
+                is TextEvent.Delta -> seen += event.text
+                is TextEvent.Completed -> return seen + "completed"
+                is TextEvent.Failed -> return seen + "failed ${event.reason}"
+                is TextEvent.Lost -> return seen + "lost"
+            }
+        }
+    }
+
+    private fun readFailure(stream: TextStream) = stream.next(WAIT) as TextEvent.Failed
+
+    private fun ignoreDisconnect(write: () -> Unit) = try {
+        write()
+    } catch (_: IOException) {
+    }
+
+    private companion object {
+        val WAIT: Duration = Duration.ofSeconds(10)
+        const val CREATED = """{"type":"response.created","response":{"id":"resp_canary"}}"""
+        const val COMPLETED = """{"type":"response.completed","response":{"status":"completed"}}"""
+
+        fun delta(text: String): String =
+            Contracts.json.writeValueAsString(mapOf("type" to "response.output_text.delta", "delta" to text))
+    }
+}

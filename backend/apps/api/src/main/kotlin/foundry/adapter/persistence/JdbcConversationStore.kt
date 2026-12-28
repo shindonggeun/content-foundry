@@ -1,0 +1,303 @@
+package foundry.adapter.persistence
+
+import foundry.application.conversation.Answer
+import foundry.application.conversation.AnswerReason
+import foundry.application.conversation.AnswerState
+import foundry.application.conversation.Conversation
+import foundry.application.conversation.ConversationPosition
+import foundry.application.conversation.ConversationStore
+import foundry.application.conversation.KeepAlive
+import foundry.application.conversation.Message
+import foundry.application.conversation.Turn
+import foundry.application.kinds
+import foundry.application.text.TextProvider
+import foundry.application.text.TextRole
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlin.jvm.optionals.getOrNull
+
+private const val CONVERSATION_COLUMNS =
+    "c.id, c.channel_id, c.content_id, c.title, c.created_by, c.message_count, c.created_at, c.last_message_at"
+
+private const val MESSAGE_COLUMNS =
+    "id, seq, role, body, created_at, state, reason, provider, model, omitted_messages, stop_requested_at, finished_at"
+
+/** 한 바퀴가 느린 클라이언트에 쓰는 60초와 DB 대기 40초까지 막힐 수 있어 그보다 길다(ADR-045). */
+private const val NEXT_ALIVE_UNTIL = "clock_timestamp() + INTERVAL '120 seconds'"
+
+/** 모든 대화보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
+private val START = ConversationPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+
+/** `conversations`, `conversation_messages` */
+@Repository
+class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
+    override fun insert(
+        id: UUID,
+        channelId: UUID,
+        contentId: UUID?,
+        title: String?,
+        createdBy: UUID,
+    ): Conversation? = jdbc
+        .sql(
+            """
+            INSERT INTO conversations AS c (id, channel_id, content_id, title, created_by)
+            SELECT :id, :channelId, CAST(:contentId AS uuid), CAST(:title AS varchar), :createdBy
+            WHERE CAST(:contentId AS uuid) IS NULL
+               OR EXISTS (SELECT 1 FROM contents WHERE id = :contentId AND channel_id = :channelId)
+            RETURNING $CONVERSATION_COLUMNS
+            """,
+        )
+        .param("id", id)
+        .param("channelId", channelId)
+        .param("contentId", contentId)
+        .param("title", title)
+        .param("createdBy", createdBy)
+        .query { rs, _ -> rs.toConversation() }
+        .optional().getOrNull()
+
+    override fun findByMember(conversationId: UUID, userId: UUID): Conversation? = jdbc
+        .sql(
+            """
+            SELECT $CONVERSATION_COLUMNS FROM conversations c
+            JOIN channel_members m ON m.channel_id = c.channel_id AND m.user_id = :userId
+            WHERE c.id = :conversationId
+            """,
+        )
+        .param("conversationId", conversationId)
+        .param("userId", userId)
+        .query { rs, _ -> rs.toConversation() }
+        .optional().getOrNull()
+
+    override fun findByChannel(
+        channelId: UUID,
+        contentId: UUID?,
+        after: ConversationPosition?,
+        limit: Int,
+    ): List<Conversation> = jdbc
+        .sql(
+            """
+            SELECT $CONVERSATION_COLUMNS FROM conversations c
+            WHERE c.channel_id = :channelId
+              ${if (contentId == null) "" else "AND c.content_id = :contentId"}
+              AND (c.created_at, c.id) < (:afterCreatedAt, :afterId)
+            ORDER BY c.created_at DESC, c.id DESC
+            LIMIT :limit
+            """,
+        )
+        .param("channelId", channelId)
+        .param("contentId", contentId)
+        .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", (after ?: START).id)
+        .param("limit", limit)
+        .query { rs, _ -> rs.toConversation() }
+        .list()
+
+    /** 이 대화를 FK 로 가리키는 행의 INSERT 는 막지 않는다. */
+    override fun lock(conversationId: UUID): Conversation = jdbc
+        .sql("SELECT $CONVERSATION_COLUMNS FROM conversations c WHERE c.id = :conversationId FOR NO KEY UPDATE")
+        .param("conversationId", conversationId)
+        .query { rs, _ -> rs.toConversation() }
+        .single()
+
+    override fun findMessages(conversationId: UUID, before: Int?, limit: Int): List<Message> = jdbc
+        .sql(
+            """
+            SELECT $MESSAGE_COLUMNS FROM conversation_messages
+            WHERE conversation_id = :conversationId AND seq < :before
+            ORDER BY seq DESC
+            LIMIT :limit
+            """,
+        )
+        .param("conversationId", conversationId)
+        .param("before", before ?: Int.MAX_VALUE)
+        .param("limit", limit)
+        .query { rs, _ -> rs.toMessage() }
+        .list()
+
+    override fun findMessage(conversationId: UUID, messageId: UUID): Message? = jdbc
+        .sql("SELECT $MESSAGE_COLUMNS FROM conversation_messages WHERE id = :id AND conversation_id = :conversationId")
+        .param("id", messageId)
+        .param("conversationId", conversationId)
+        .query { rs, _ -> rs.toMessage() }
+        .optional().getOrNull()
+
+    override fun findTurn(conversationId: UUID, answerId: UUID): Turn = jdbc
+        .sql(
+            """
+            SELECT $MESSAGE_COLUMNS FROM conversation_messages
+            WHERE conversation_id = :conversationId
+              AND seq <= (SELECT seq FROM conversation_messages WHERE id = :answerId)
+            ORDER BY seq DESC
+            LIMIT 2
+            """,
+        )
+        .param("conversationId", conversationId)
+        .param("answerId", answerId)
+        .query { rs, _ -> rs.toMessage() }
+        .list()
+        .let { (answer, question) -> Turn(question, answer) }
+
+    override fun hasStreamingAnswer(conversationId: UUID): Boolean = jdbc
+        .sql(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM conversation_messages WHERE conversation_id = :conversationId AND state = 'STREAMING')
+            """,
+        )
+        .param("conversationId", conversationId)
+        .query { rs, _ -> rs.getBoolean(1) }
+        .single()
+
+    override fun appendTurn(
+        conversation: Conversation,
+        text: String,
+        title: String,
+        provider: TextProvider,
+        model: String,
+        omittedMessages: Int,
+    ): Turn {
+        val count = jdbc
+            .sql(
+                """
+                UPDATE conversations
+                SET message_count = message_count + 2, last_message_at = now(), title = COALESCE(title, :title)
+                WHERE id = :id
+                """,
+            )
+            .param("title", title)
+            .param("id", conversation.id)
+        val insert = jdbc
+            .sql(
+                """
+                INSERT INTO conversation_messages
+                    (id, channel_id, conversation_id, seq, role, body, state, provider, model, omitted_messages, alive_until)
+                VALUES
+                    (:questionId, :channelId, :conversationId, :questionSeq, 'USER', :text, NULL, NULL, NULL, NULL, NULL),
+                    (:answerId, :channelId, :conversationId, :answerSeq, 'ASSISTANT', '',
+                     'STREAMING', :provider, :model, :omittedMessages, $NEXT_ALIVE_UNTIL)
+                RETURNING $MESSAGE_COLUMNS
+                """,
+            )
+            .param("questionId", UUID.randomUUID())
+            .param("answerId", UUID.randomUUID())
+            .param("channelId", conversation.channelId)
+            .param("conversationId", conversation.id)
+            .param("questionSeq", conversation.messageCount + 1)
+            .param("answerSeq", conversation.messageCount + 2)
+            .param("text", text)
+            .param("provider", provider.name)
+            .param("model", model)
+            .param("omittedMessages", omittedMessages)
+        val (question, answer) = try {
+            count.update()
+            insert.query { rs, _ -> rs.toMessage() }.list().sortedBy { it.seq }
+        } catch (e: DataIntegrityViolationException) {
+            // PostgreSQL 은 거절한 행을 오류 문장에 적는다. 메시지 글과 글에서 딴 제목이 로그에 남지 않게 원인을 붙이지 않는다
+            throw IllegalStateException("메시지를 저장하지 못했습니다(${e.kinds()})")
+        }
+        return Turn(question, answer)
+    }
+
+    override fun requestStop(conversationId: UUID, messageId: UUID) {
+        jdbc.sql(
+            """
+            UPDATE conversation_messages SET stop_requested_at = COALESCE(stop_requested_at, clock_timestamp())
+            WHERE id = :id AND conversation_id = :conversationId AND state = 'STREAMING'
+            """,
+        )
+            .param("id", messageId)
+            .param("conversationId", conversationId)
+            .update()
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    override fun keepAlive(answerId: UUID, text: String?): KeepAlive {
+        val statement = jdbc
+            .sql(
+                """
+                UPDATE conversation_messages SET body = COALESCE(CAST(:body AS text), body), alive_until = $NEXT_ALIVE_UNTIL
+                WHERE id = :id AND state = 'STREAMING'
+                RETURNING stop_requested_at IS NOT NULL AS stop_requested
+                """,
+            )
+            .param("id", answerId)
+            .param("body", text)
+        val stopRequested = try {
+            statement.query { rs, _ -> rs.getBoolean("stop_requested") }.optional().getOrNull()
+        } catch (_: DataIntegrityViolationException) {
+            null
+        }
+        return when (stopRequested) {
+            null -> KeepAlive.ENDED
+            true -> KeepAlive.STOP_REQUESTED
+            false -> KeepAlive.KEPT
+        }
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    override fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message? = jdbc
+        .sql(
+            """
+            UPDATE conversation_messages
+            SET state = :state, reason = :reason, body = :body, alive_until = NULL, finished_at = clock_timestamp()
+            WHERE id = :id AND state = 'STREAMING'
+            RETURNING $MESSAGE_COLUMNS
+            """,
+        )
+        .param("id", answerId)
+        .param("state", state.name)
+        .param("reason", reason?.name)
+        .param("body", text)
+        .query { rs, _ -> rs.toMessage() }
+        .optional().getOrNull()
+
+    @Transactional(propagation = Propagation.NEVER)
+    override fun expireStale(conversationId: UUID) {
+        jdbc.sql(
+            """
+            UPDATE conversation_messages
+            SET state = 'INTERRUPTED', reason = 'SERVER_STOPPED', alive_until = NULL, finished_at = clock_timestamp()
+            WHERE conversation_id = :conversationId AND state = 'STREAMING' AND alive_until < clock_timestamp()
+            """,
+        )
+            .param("conversationId", conversationId)
+            .update()
+    }
+
+    private fun ResultSet.toConversation() = Conversation(
+        id = uuid("id"),
+        channelId = uuid("channel_id"),
+        contentId = getObject("content_id", UUID::class.java),
+        title = getString("title"),
+        createdBy = uuid("created_by"),
+        messageCount = getInt("message_count"),
+        createdAt = instant("created_at"),
+        lastMessageAt = instantOrNull("last_message_at"),
+    )
+
+    private fun ResultSet.toMessage() = Message(
+        id = uuid("id"),
+        seq = getInt("seq"),
+        role = TextRole.valueOf(getString("role")),
+        text = getString("body"),
+        createdAt = instant("created_at"),
+        answer = getString("state")?.let(AnswerState::valueOf)?.let { state ->
+            Answer(
+                state = state,
+                reason = getString("reason")?.let(AnswerReason::valueOf),
+                provider = TextProvider.valueOf(getString("provider")),
+                model = getString("model"),
+                omittedMessages = getInt("omitted_messages"),
+                stopRequested = instantOrNull("stop_requested_at") != null,
+                finishedAt = instantOrNull("finished_at"),
+            )
+        },
+    )
+}
