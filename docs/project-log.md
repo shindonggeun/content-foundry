@@ -376,6 +376,21 @@
 | 미실행 | 실제 푸시 서비스의 전달, 실제 iPhone과 Android 기기, Safari와 Firefox, 실제로 알림을 누르는 동작 |
 | 남은 조건 | 푸시 본문의 계약 파일만 바뀌면 `web-ci`가 돌지 않아 service worker 테스트를 건너뜀. 알림 목록과 제작 확인 화면은 #55 |
 
+## 2026-12-28 · 재시도와 만료 lease 복구 (#21, 첫 PR)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | 실패 분류와 재시도, 만료 lease 회수, 잃은 결합 복구, `JOB_FAILED` 이벤트([ADR-046](decisions.md)). DLT, 재시도·취소·대조 API는 둘째 PR. migration 없음 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. `./gradlew test`에서 1511건 통과, 건너뜀 0건. `backend-startup.sh` 통과 |
+| P1-06 | ACK 뒤 시작하지 못한 작업이 lease 만료 뒤 새 generation으로 한 번 실행됨. 시도를 다 쓴 작업은 `FAILED`와 `JOB_FAILED` 1건. 이전 소유자의 heartbeat, 완료, 실패 기록은 거절 |
+| P1-07 | 유예 0초 종료와 실행 중 rebalance에서 작업은 한 번 완료되고 확정 offset과 inbox가 맞음 |
+| P1-07 강제 종료 | 저장소 밖에서 한 번. 운영 설정의 `orchestrator`와 `worker`를 따로 띄우고 실행 20초 뒤 `kill -9`. 56초 뒤 회수, 57초 뒤 다른 worker가 완료, 60초 뒤 후속 작업까지 완료. 시도는 `LEASE_EXPIRED`와 `SUCCEEDED` 하나씩 |
+| P1-11 | 시각 전에는 실행하지 않고, 스캔 넷이 겹쳐도 명령 1건. 10초, 30초 뒤 다시 실행하고 세 번째 실패에 `FAILED`. 이전 generation 재처리와 감사는 둘째 PR |
+| P1-17 | 응답을 잃거나 기록 전에 종료된 외부 작업은 `NEEDS_RECONCILIATION`에 머물고 제출은 1회. 관리자 대조는 둘째 PR |
+| P1-28 | 결과 이벤트가 없어도 유예 뒤 후속 작업이 한 번 열림. 뒤늦은 이벤트는 다시 열지 않음 |
+| 보호 장치 확인 | 저장소 밖 복사본에서 lease 조건, 시각 조건, 외부 효과 분기, generation 증가, 스캔 잠금 등 36가지를 하나씩 바꾸면 모두 테스트가 실패 |
+| 남은 위험 | 돌아오지 않는 handler는 회수되지 않음. 명령을 잃은 `READY`는 자동으로 살아나지 않음. 잃은 결합 스캔은 `jobs`를 모두 읽음 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

@@ -334,19 +334,29 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다. 의존이 풀려 나가는 명령의 `occurredAt`은 풀린 시각이고 `causationId`는 마지막으로 푼 결과 이벤트의 `eventId`다.
 
-작업이 끝나면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다.
+작업이 성공하면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를, 더 시도하지 않는 실패로 끝나면 `JOB_FAILED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다. lease 회수가 끝낸 실패는 원인 이벤트가 없어 `causationId`가 null이다. 실패의 이유는 이벤트에 넣지 않고 `jobs.last_error_code`에 둔다. `RETRY_WAIT`와 `NEEDS_RECONCILIATION`은 끝난 것이 아니라 이벤트가 없다.
 
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
-| `JOB_SUCCEEDED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
+| `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 
 알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다. 종류를 더한 버전에서 되돌리면 그 종류는 목록과 설정에서 빠지고 푸시로 나가지 않는다.
 
 `inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), 결과 이벤트는 [완료 결합](workflow-design.md#완료-결합), 알림은 [알림 요청](workflow-design.md#알림-요청)에 있다. 결과 이벤트의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
 
-재배정 명령(#21)의 `occurredAt`은 재배정한 시각이다. 접수 시각을 다시 쓰지 않는다.
+[복구 스캔](workflow-design.md#복구-스캔)이 내는 명령의 `occurredAt`은 작업을 `READY`로 바꾼 시각이고 `causationId`는 null이다. 접수 시각을 다시 쓰지 않는다.
+
+`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`와 `UNCLASSIFIED_ERROR`이고 나머지는 작업 종류가 정한다.
+
+| `outcome` | 뜻 |
+| --- | --- |
+| `SUCCEEDED` | 완료 |
+| `RETRYABLE_ERROR` | 다시 시도할 수 있는 실패. 시도를 다 써서 `FAILED`로 끝난 때도 같다 |
+| `PERMANENT_ERROR` | 다시 해도 같은 실패 |
+| `OUTCOME_UNKNOWN` | 외부 효과가 있는 작업이 분류하지 않은 예외로 끝남 |
+| `LEASE_EXPIRED` | worker가 결과를 적지 못해 회수함 |
 
 기존 consumer가 읽을 수 있는 선택 필드 추가로 v1을 확장한다. 기존 필드의 의미, 키, 필수 여부 또는 데이터 형태가 바뀌는 경우 별도 버전 및 생산자·소비자 전환 계획을 작성한다. 대표 v1 fixture는 `contracts/fixtures/`에 두고 계약 테스트가 읽는다.
 
