@@ -79,7 +79,10 @@ class AssetLibraryPostgresTest @Autowired constructor(
             "kind=CAPTION" to emptyList(),
         )
         expected.forEach { (query, ids) ->
-            val seen = pages("limit=2&$query").flatMap { it.ids() }
+            val pages = pages("limit=2&$query").map { it.ids() }
+            // 나누어떨어져도 빈 쪽이 더 나오지 않는다
+            assertEquals(ids.chunked(2).map { it.size }.ifEmpty { listOf(0) }, pages.map { it.size }, query)
+            val seen = pages.flatten()
             assertEquals(ids.sorted(), seen.sorted(), query)
             assertEquals(seen, list("?$query").ids())
         }
@@ -95,10 +98,12 @@ class AssetLibraryPostgresTest @Autowired constructor(
         jdbc.sql("UPDATE assets SET created_at = '2025-01-01T00:00:00Z' WHERE id = ?").param(waiting).update()
 
         lateinit var added: List<String>
-        val seen = pages("limit=2") {
+        val pages = pages("limit=2") {
             assertTrue(assets.markReady(waiting))
             added = addFiles(1, readyAt = "now()") + "$waiting"
-        }.flatMap { it.ids() }
+        }.map { it.ids() }
+        assertEquals(listOf(2, 2, 1), pages.map { it.size })
+        val seen = pages.flatten()
         // UUID.compareTo 는 부호 있는 비교라 PostgreSQL 의 순서와 다르다
         assertEquals(same.sortedDescending() + older, seen)
         assertEquals(added + seen, list().ids())
