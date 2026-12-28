@@ -5,6 +5,7 @@ import { ImportForm } from '@/components/import-form';
 import { ImportList } from '@/components/import-list';
 import { findFormat, rejectionOf } from '@/files/formats';
 import { sha256Hex } from '@/files/hash';
+import { sessionQuery } from '@/session/session';
 import {
   asset,
   ASSET_ID,
@@ -240,6 +241,16 @@ describe('올리기', () => {
     await screen.findByText(DONE);
     screen.getByText('이용 권리 확인 안 됨');
     expect(screen.getByRole('link', { name: '열기' }).getAttribute('href')).toBe(`/files/view?id=${ASSET_ID}`);
+  });
+
+  it('올리는 사이 2단계 인증으로 토큰이 바뀌어도 새 토큰으로 이어서 확정한다', async () => {
+    const { api, client, importFiles } = await open();
+    await importFiles(png());
+    const upload = await uploads(1);
+    act(() => client.setQueryData(sessionQuery.queryKey, { ...session(), csrfToken: 'csrf-2' }));
+    await upload.respond(204);
+    await screen.findByText(DONE);
+    expect(api.callsTo(COMPLETE).map(({ init }) => (init.headers as Record<string, string>)['X-CSRF-Token'])).toEqual(['csrf-2']);
   });
 
   it('끊긴 올리기는 완료로 보이지 않고, 다시 시도하면 상태를 먼저 확인한다', async () => {

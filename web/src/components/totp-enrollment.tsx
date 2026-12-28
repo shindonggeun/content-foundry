@@ -7,6 +7,7 @@ import { useSession } from '@/session/auth-gate';
 import { rotateSession } from '@/session/session';
 import { useShowRecovery } from '@/session/signed-in';
 import { ErrorNotice } from './error-notice';
+import { StepHeading, useForgetOnLeave } from './focus';
 import { SecretForm } from './secret-form';
 import { button } from './styles';
 
@@ -17,6 +18,8 @@ export function TotpEnrollment({ onCancel }: { onCancel?: () => void }) {
   const showRecovery = useShowRecovery();
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [ended, setEnded] = useState<ApiError | null>(null);
+
+  useForgetOnLeave(() => setEnrollment(null));
 
   async function start(password: string) {
     setEnded(null);
@@ -42,6 +45,7 @@ export function TotpEnrollment({ onCancel }: { onCancel?: () => void }) {
   if (!enrollment) {
     return (
       <>
+        <StepHeading key="password-title">비밀번호 확인</StepHeading>
         {ended && (
           <ErrorNotice error={ended}>
             <p>등록을 시작한 지 10분이 지났거나 이미 켜져 있습니다. 비밀번호부터 다시 시작하세요.</p>
@@ -64,6 +68,7 @@ export function TotpEnrollment({ onCancel }: { onCancel?: () => void }) {
 
   return (
     <>
+      <StepHeading key="secret-title">인증 앱에 등록</StepHeading>
       <p>인증 앱에 아래 비밀값을 직접 입력하세요. 시간 기준, 6자리입니다. 이 화면을 벗어나면 다시 볼 수 없습니다.</p>
       <p className="rounded-lg border border-line bg-panel p-4 font-mono break-words">
         {enrollment.secret.match(/.{1,4}/g)?.join(' ')}
@@ -80,9 +85,11 @@ export function TotpEnrollment({ onCancel }: { onCancel?: () => void }) {
         field="appCode"
         submitLabel="확인하고 켜기"
         send={confirm}
-        lostHint="켜졌는지 알 수 없어 로그인 상태를 다시 읽었습니다. 이 화면이 그대로면 인증 앱의 새 코드로 다시 확인하세요."
+        lostHint="켜졌는지 알 수 없습니다. 이 화면이 그대로면 인증 앱의 새 코드로 다시 확인하세요."
         onCancel={() => {
           setEnrollment(null);
+          // 나중에 다른 탭에서 켜도 이 등록의 응답을 잃었다고 알리지 않는다
+          showRecovery(null);
           onCancel?.();
         }}
       />

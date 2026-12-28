@@ -39,7 +39,8 @@ const CHECK_LIMIT = 40;
 /** 해시, 접수, 올리기, 확정을 차례로 한다. 앞에서 끝낸 단계는 건너뛰므로 다시 시도할 때도 이 함수를 쓴다. */
 export async function importFile(
   item: ImportItem,
-  csrfToken: string,
+  /** 올리는 사이 바뀔 수 있어 요청마다 읽는다. */
+  csrfToken: () => string,
   update: (change: Partial<ImportItem>) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -68,17 +69,17 @@ export async function importFile(
   if (!asset) {
     update({ step: 'creating' });
     const body = { ...upload, channelId: channel.channelId, sizeBytes: file.size, sha256 };
-    asset = await createAssetUpload(body, csrfToken, idempotencyKey, signal);
+    asset = await createAssetUpload(body, csrfToken(), idempotencyKey, signal);
     update({ asset });
   }
 
   if (asset.status !== 'READY') {
     if (!asset.uploaded) {
       update({ step: 'uploading', doneBytes: 0 });
-      await putAssetContent(asset.assetId, file, csrfToken, onProgress, signal);
+      await putAssetContent(asset.assetId, file, csrfToken(), onProgress, signal);
     }
     update({ step: 'completing' });
-    asset = await complete(asset.assetId, csrfToken, signal);
+    asset = await complete(asset.assetId, csrfToken(), signal);
   }
   update({ step: 'done', asset });
 }

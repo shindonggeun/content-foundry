@@ -34,13 +34,15 @@ function ChatGpt({ userId }: { userId: string }) {
   };
   const reload = () => void client.invalidateQueries({ queryKey });
 
+  const readTarget = async () => targetOf(await client.fetchQuery({ queryKey, queryFn: ({ signal }) => getChatGpt(signal) }));
+
   return (
     <section aria-labelledby="chatgpt" className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4">
       <h2 id="chatgpt" className="font-semibold">
         ChatGPT
       </h2>
       {connection.isPending && <p role="status">연결 상태를 불러오는 중입니다</p>}
-      {connection.data && <ChatGptState connection={connection.data} save={save} reload={reload} />}
+      {connection.data && <ChatGptState connection={connection.data} save={save} reload={reload} readTarget={readTarget} />}
       {connection.error && (
         <ErrorNotice error={connection.error}>
           <button type="button" className={button} onClick={() => void connection.refetch()}>
@@ -52,13 +54,24 @@ function ChatGpt({ userId }: { userId: string }) {
   );
 }
 
-type StateProps = { connection: ProviderConnection; save: (next: ProviderConnection) => void; reload: () => void };
+/** 다시 로그인하면 connectedAt 이 바뀐다. 앞 연결에 대한 확인을 새 연결에 쓰지 않는다. */
+const targetOf = ({ status, connectedAt, scheduledUseConsentedAt }: ProviderConnection) =>
+  [status, connectedAt, scheduledUseConsentedAt].join(' ');
 
-function ChatGptState({ connection, save, reload }: StateProps) {
-  // 저장된 연결의 것이 아닌 토큰을 해지하지 못한 것은 해제한 응답에만 있고 다시 읽으면 사라진다
-  const [unconfirmed, setUnconfirmed] = useState(false);
+type StateProps = {
+  connection: ProviderConnection;
+  save: (next: ProviderConnection) => void;
+  reload: () => void;
+  readTarget: () => Promise<string>;
+};
+
+function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
+  // 저장된 연결의 것이 아닌 토큰을 해지하지 못한 것은 해제한 응답에만 있고 다시 읽으면 사라진다. 새로 연결할 때까지 알린다
+  const [unconfirmedFor, setUnconfirmedFor] = useState<string | null>(null);
   const { status, connectedAt, lastRefreshedAt, scheduledUseConsentedAt: consentedAt } = connection;
   const disconnected = status === 'DISCONNECTED';
+  const unconfirmed = connection.remoteRevocation === 'UNCONFIRMED' || (connectedAt !== null && unconfirmedFor === connectedAt);
+  const confirmation = { target: targetOf(connection), readTarget, onError: reload };
 
   const labels: Record<ProviderConnection['status'], string> = {
     CONNECTED: '연결됨',
@@ -77,7 +90,7 @@ function ChatGptState({ connection, save, reload }: StateProps) {
         <dt className="text-muted">마지막 토큰 갱신</dt>
         <dd>{lastRefreshedAt ? localTime(lastRefreshedAt) : '없음'}</dd>
       </dl>
-      {disconnected && (unconfirmed || connection.remoteRevocation === 'UNCONFIRMED') && (
+      {disconnected && unconfirmed && (
         <p role="alert" className="rounded-lg border border-danger p-4">
           ChatGPT 쪽의 해지를 확인하지 못했습니다. ChatGPT 설정에서 이 앱의 연결을 직접 끊으세요.
         </p>
@@ -95,47 +108,36 @@ function ChatGptState({ connection, save, reload }: StateProps) {
       <div className="flex flex-col gap-2">
         <h3 className="font-semibold">예약 작업에 구독 사용</h3>
         <p role="status">{consentedAt ? `켜짐 (${localTime(consentedAt)}에 동의)` : '꺼짐'}</p>
-        {consentedAt ? (
-          <ConfirmedAction
-            key="off"
-            label="예약 작업 동의 끄기"
-            send={(csrfToken) => setScheduledUse('DELETE', csrfToken)}
-            onSuccess={save}
-            onError={reload}
-          >
+        {!consentedAt && status !== 'CONNECTED' && <p>연결된 상태에서만 켤 수 있습니다.</p>}
+        <ConfirmedAction
+          label={consentedAt ? '예약 작업 동의 끄기' : '예약 작업 동의 켜기'}
+          available={consentedAt !== null || status === 'CONNECTED'}
+          {...confirmation}
+          send={(csrfToken) => setScheduledUse(consentedAt ? 'DELETE' : 'PUT', csrfToken)}
+          onSuccess={save}
+          hint={consentHint}
+        >
+          {consentedAt ? (
             <p>예약 작업이 더는 이 구독을 쓰지 못합니다. 직접 시작한 작업에는 영향이 없습니다. 다시 켜려면 2단계 인증이 필요합니다.</p>
-          </ConfirmedAction>
-        ) : (
-          <>
-            {status !== 'CONNECTED' && <p>연결된 상태에서만 켤 수 있습니다.</p>}
-            <ConfirmedAction
-              key="on"
-              label="예약 작업 동의 켜기"
-              available={status === 'CONNECTED'}
-              send={(csrfToken) => setScheduledUse('PUT', csrfToken)}
-              onSuccess={save}
-              onError={reload}
-              hint={consentHint}
-            >
-              <p>
-                사람이 누르지 않아도 정해진 시각에 시작하는 작업이 연결한 사람의 ChatGPT 구독 사용량을 씁니다. 연결한
-                본인만 켤 수 있고, 해제하거나 다시 로그인하면 꺼집니다.
-              </p>
-            </ConfirmedAction>
-          </>
-        )}
+          ) : (
+            <p>
+              사람이 누르지 않아도 정해진 시각에 시작하는 작업이 연결한 사람의 ChatGPT 구독 사용량을 씁니다. 연결한
+              본인만 켤 수 있고, 해제하거나 다시 로그인하면 꺼집니다.
+            </p>
+          )}
+        </ConfirmedAction>
       </div>
 
       {/* 해제한 뒤에도 같은 자리에 두어, 토큰을 지우지 못한 이유가 화면에 남는다 */}
       <ConfirmedAction
         label={disconnected ? '남은 토큰 지우기' : 'ChatGPT 연결 해제'}
         available={!disconnected || connectedAt !== null}
+        {...confirmation}
         send={disconnectChatGpt}
         onSuccess={(next) => {
-          setUnconfirmed(next.remoteRevocation === 'UNCONFIRMED');
+          if (next.remoteRevocation === 'UNCONFIRMED') setUnconfirmedFor(next.connectedAt);
           save(next);
         }}
-        onError={reload}
         hint={(error) =>
           error.outcomeUnknown && (
             <p>연결이 해제됐더라도 서버에 토큰이 남았을 수 있습니다. 다시 해제하면 남은 토큰을 지웁니다.</p>

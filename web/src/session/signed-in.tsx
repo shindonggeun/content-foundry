@@ -28,6 +28,14 @@ export function SignedIn({ children }: { children: ReactNode }) {
   const { mfa } = useSession();
   const [recovery, setRecovery] = useState<Recovery>(null);
 
+  const [enrolled, setEnrolled] = useState(mfa.enrolled);
+
+  // 다른 탭에서 2단계 인증을 껐으면 그 복구 코드는 못 쓴다. 등록 직후에는 새 세션이 코드보다 늦게 그려질 수 있어,
+  // 꺼져 있는지가 아니라 꺼지는 순간을 본다
+  if (enrolled !== mfa.enrolled) {
+    setEnrolled(mfa.enrolled);
+    if (!mfa.enrolled) setRecovery(null);
+  }
   // 다른 탭에서 다시 로그인해 앞 세션이 끝났다. 코드를 확인하기 전인 새 세션에 복구 코드를 보이지 않는다
   if (recovery && mfa.pending && mfa.enrolled) setRecovery(null);
 
