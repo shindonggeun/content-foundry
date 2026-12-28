@@ -27,7 +27,7 @@ class MetricsSettings(val port: Int?, bindAddress: String, allowedHosts: List<St
         require(this.allowedHosts.isNotEmpty() && this.allowedHosts.all(HOST::matches)) {
             "METRICS_ALLOWED_HOSTS 에는 포트와 스킴을 뺀 Host 이름만 적습니다"
         }
-        require(stateInterval >= Duration.ofSeconds(5)) { "foundry.metrics.state-interval 은 5초 이상이어야 합니다" }
+        require(stateInterval >= Duration.ofSeconds(1)) { "foundry.metrics.state-interval 은 1초 이상이어야 합니다" }
     }
 
     private companion object {
