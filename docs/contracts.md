@@ -15,7 +15,7 @@
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
-| 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
+| 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
@@ -28,7 +28,7 @@
 - `contents.version`은 콘텐츠 행을 바꿀 때마다 1씩 오르고 `If-Match`와 `VERSION_CONFLICT`가 비교하는 값이다. `revision_no`는 내용의 순번이고 승인과 작업의 `subject_version`이 된다. 승인처럼 내용을 바꾸지 않는 변경은 `version`만 올린다([ADR-036](decisions.md)).
 - `content_revisions`와 `scenes`는 추가만 한다. revision을 만든 트랜잭션이 장면을 1부터 `scene_count`까지 모두 넣어야 커밋된다. 두 테이블에 컬럼을 더하는 migration은 기존 행을 `DEFAULT`로만 채울 수 있다. `UPDATE`는 트리거가 막는다.
 - `RETRY_WAIT` due 시각, `RUNNING` lease, 미전송 outbox를 인덱싱한다. Inbox와 이벤트 tombstone은 허용 재생 기간과 복구 여유를 기준으로 보존한다.
-- 예산은 필요한 한도 행을 정해진 순서로 잠그고 예약·원장·공급사 요청을 한 트랜잭션에 커밋한 뒤, 트랜잭션 밖에서 제출한다. 제출하지 않은 것이 확인된 예약만 해제하고, 결과를 모르는 요청은 `NEEDS_RECONCILIATION`으로 두고 예약을 유지한다. 서로 다른 단위의 한도는 합산하지 않는다.
+- 예산은 공급사 계정 행을 잠그고 필요한 한도를 모두 확인한 뒤, 예약·원장·공급사 요청을 한 트랜잭션에 커밋한다. 제출 직전에 제출 표시를 따로 커밋하고 트랜잭션 밖에서 보낸다. 제출하지 않은 것이 확인된 예약만 해제하고, 결과를 모르는 요청은 `NEEDS_RECONCILIATION`으로 두고 예약을 유지한다. 서로 다른 단위의 한도는 합산하지 않는다.
 - Flyway가 스키마를 소유한다. P0에서 빈 DB 마이그레이션과 재시작을 검사한다. 기존 데이터가 생기면 이전 버전 DB의 복제본을 대상으로 마이그레이션과 구버전 호환을 검증한다.
 
 ### 요청 멱등 처리
@@ -505,4 +505,4 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | 검은 화면 | 자막 상자를 뺀 화면의 98% 이상이 검은 상태로 0.5초 이상 |
 | 자막 범위 | 렌더 전에 Chromium으로 잰 자막 상자가 안전 영역 안, 자막 시간이 영상 길이 안. 완성된 영상에서 글자를 읽어 확인하지는 않음 |
 
-영수증의 정산 중복 키는 #23에서 정한다. `requestKey`만으로 중복을 막으면 `UNKNOWN` 뒤에 온 `SETTLED`가 이미 처리한 영수증으로 버려져 예약이 풀리지 않는다.
+영수증은 요청과 한도마다 한 번만 원장에 들어간다. 원장의 `event_key`는 예약이 `<요청>:<한도>:RESERVE`, 해제와 정산이 `<요청>:<한도>:CLOSE`다. `UNKNOWN`은 원장에 적지 않고 예약을 유지하므로 뒤에 온 `SETTLED`가 그대로 반영된다. 같은 내용의 정산이 다시 오면 무시하고, 내용이 다른 두 번째 정산은 아무것도 바꾸지 않고 로그에 남긴다. 영수증의 요청 키, 공급사, 방식, 기능, 단위, 예상 최대치가 요청과 하나라도 다르면 받지 않는다.
