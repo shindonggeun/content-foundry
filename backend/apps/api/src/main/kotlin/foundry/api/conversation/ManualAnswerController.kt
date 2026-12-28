@@ -19,6 +19,7 @@ import foundry.application.conversation.importedProblem
 import foundry.application.conversation.normalizeImported
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.requestHash
+import foundry.application.prompt.MAX_PROMPT_CHARS
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
@@ -43,7 +44,7 @@ private const val MAX_CONCURRENT_IMPORTS = 4
 private val READ_TIME = Duration.ofSeconds(60)
 
 private val IMPORTED_FROM = TextField("importedFrom", 1..32, Regex(ImportedFrom.entries.joinToString("|")))
-private val QUESTION = TextField("question", 1..10_000, MULTI_LINE_TEXT_WITH_TABS)
+private val QUESTION = TextField("question", 1..MAX_PROMPT_CHARS, MULTI_LINE_TEXT_WITH_TABS)
 private val ANSWER = CheckedTextField("answer") { importedProblem(normalizeImported(it)) }
 private val FORMAT = TextField("format", 1..4, Regex(AnswerFormat.entries.joinToString("|")), required = false)
 

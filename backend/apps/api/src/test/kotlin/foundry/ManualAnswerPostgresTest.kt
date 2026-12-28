@@ -117,6 +117,34 @@ class ManualAnswerPostgresTest @Autowired constructor(
         assertEquals("""{"importedFrom": "GEMINI"}""", details)
     }
 
+    /** 채운 글만 옮긴다. 가져온 질문은 사람이 고쳤을 수 있어 템플릿 버전을 붙이지 않는다. */
+    @Test
+    fun `question filled from a template is exported as the text that was sent`() {
+        val template = UUID.randomUUID()
+        jdbc.sql("INSERT INTO prompt_templates (id, channel_id) VALUES (?, ?)").params(template, channel).update()
+        jdbc.sql(
+            """
+            INSERT INTO prompt_template_versions (channel_id, template_id, version, name, body)
+            VALUES (?, ?, 1, '이름', '{{주제}} 설명')
+            """,
+        ).params(channel, template).update()
+        text.reset(TextEvent.Failed(TextFailure.NOT_CONNECTED))
+        val message = """{"template":{"templateId":"$template","version":1,"variables":{"주제":"거북선"}}}"""
+        val path = "/api/v1/conversations/$conversation/messages"
+        val sent = request(port, "POST", path, *session.headers, "Idempotency-Key", randomKey(), body = message)
+        assertEquals(200, sent.statusCode(), sent.body())
+
+        val exported = export()
+        assertEquals("거북선 설명", exported["question"].asString())
+        assertTrue(exported["text"].asString().endsWith(" 이번 요청\n거북선 설명"))
+
+        val imported = import(question = exported["question"].asString()).json("ImportedTurn")
+        assertTrue(imported["userMessage"]["template"].isNull)
+        val (failed, _, question) = detail()["messages"].values().toList()
+        assertEquals(template.toString(), failed["template"]["templateId"].asString())
+        assertEquals(failed["text"], question["text"])
+    }
+
     @Test
     fun `limit that stored nothing does not stop an import`() {
         limits.pause(TextProvider.FAKE, LimitKind.USAGE_LIMIT, Duration.ofHours(1))
