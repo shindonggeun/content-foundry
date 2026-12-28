@@ -15,6 +15,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 
@@ -66,22 +67,42 @@ class AnswerStreamer(
     }
 
     private fun receive(turn: Turn, request: TextRequest, text: AnswerText, connection: Connection): Ending? {
+        val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
-        return provider.start(request).use { relay(turn.answer.id, it, text, connection) }
+        return provider.start(request).use { relay(turn.answer.id, it, text, connection, committedAt) }
     }
 
     /** 먼저 본 조건 하나로 끝낸다. 저장할 답변이 없어졌으면 null. */
-    private fun relay(answerId: UUID, stream: TextStream, text: AnswerText, connection: Connection): Ending? {
+    private fun relay(
+        answerId: UUID,
+        stream: TextStream,
+        text: AnswerText,
+        connection: Connection,
+        committedAt: TimeMark,
+    ): Ending? {
         val startedAt = time.markNow()
         var heardAt = startedAt
-        var savedAt = startedAt
+        var savedAt = committedAt
         var saved = ""
         while (true) {
             if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
+            if (savedAt.elapsedNow() >= SAVE_EVERY) {
+                // 받은 글이 없어도 한다. 토큰이나 첫 글자를 기다리는 답변을 다른 요청이 죽은 것으로 보지 않게 한다.
+                // 클라이언트에 한 번 쓸 때마다 여기로 돌아와, 느린 쓰기 둘이 저장 없이 이어지지 않는다
+                val value = text.value
+                when (keepAlive(answerId, value.takeIf { it != saved })) {
+                    KeepAlive.KEPT -> saved = value
+                    KeepAlive.STOP_REQUESTED -> return Ending(AnswerState.STOPPED)
+                    KeepAlive.ENDED -> return null
+                    null -> Unit
+                }
+                savedAt = time.markNow()
+            }
             val wait = (SAVE_EVERY - savedAt.elapsedNow()).coerceAtLeast(Duration.ZERO)
             when (val event = stream.next(wait.toJavaDuration())) {
                 null -> Unit
+                is TextEvent.Progress -> heardAt = time.markNow()
                 is TextEvent.Delta -> {
                     heardAt = time.markNow()
                     val added = text.append(event.text)
@@ -97,17 +118,6 @@ class AnswerStreamer(
                     return Ending(state, AnswerReason.of(event.reason))
                 }
                 is TextEvent.Lost -> return LOST
-            }
-            if (savedAt.elapsedNow() >= SAVE_EVERY) {
-                // 받은 글이 없어도 한다. 토큰이나 첫 글자를 기다리는 답변을 다른 요청이 죽은 것으로 보지 않게 한다
-                val value = text.value
-                when (keepAlive(answerId, value.takeIf { it != saved })) {
-                    KeepAlive.KEPT -> saved = value
-                    KeepAlive.STOP_REQUESTED -> return Ending(AnswerState.STOPPED)
-                    KeepAlive.ENDED -> return null
-                    null -> Unit
-                }
-                savedAt = time.markNow()
             }
             if (heardAt.elapsedNow() >= MAX_SILENCE || startedAt.elapsedNow() >= MAX_TOTAL) return LOST
             if (connection.idle >= HEARTBEAT_AFTER && !connection.send { heartbeat() }) return DISCONNECTED

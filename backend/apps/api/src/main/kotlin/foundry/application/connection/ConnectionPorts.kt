@@ -134,7 +134,7 @@ internal val LOCK_WAIT: Duration = REFRESH_TIMEOUT.plusSeconds(5)
 /** 갱신 표시가 이보다 오래됐으면 중간에 끝난 갱신으로 본다. */
 internal val REFRESH_LIMIT: Duration = REFRESH_TIMEOUT.multipliedBy(2)
 
-/** 파일을 잠그고 외부를 부르는 동안 DB 연결을 잡고 있지 않게 한다. */
+/** 토큰 파일을 잠그거나 외부를 부르는 동안 DB 연결을 잡고 있지 않게 한다. */
 internal fun requireNoTransaction() = check(!TransactionSynchronizationManager.isActualTransactionActive()) {
-    "ChatGPT 연결은 DB 트랜잭션 밖에서 다뤄야 합니다"
+    "토큰과 공급사 호출은 DB 트랜잭션 밖에서 다뤄야 합니다"
 }

@@ -249,7 +249,8 @@ class ConversationPostgresTest @Autowired constructor(
 
             assertError(404, "RESOURCE_NOT_FOUND", stopAnswer(port, session, conversation, question))
             val stopping = stopAnswer(port, session, conversation, answer).json("Message")["answer"]
-            assertEquals("STREAMING", stopping["state"].asString())
+            // 응답을 읽기 전에 스트림이 먼저 끝냈을 수 있다
+            assertTrue(stopping["state"].asString() in setOf("STREAMING", "STOPPED"))
             assertTrue(stopping["stopRequested"].asBoolean())
 
             val (name, last) = running.rest().single()
@@ -315,6 +316,27 @@ class ConversationPostgresTest @Autowired constructor(
         leaveDead(id)
         assertEquals("COMPLETED", ended(sendMessage(port, session, id, text = "새 질문"))["state"].asString())
         assertEquals(listOf("질문", "저장한 부분", "새 질문"), text.requests.single().messages.map { it.text })
+    }
+
+    /** 생존 표시를 미루지 않으면 다른 요청이 살아 있는 답변을 서버 중단으로 끝낸다. */
+    @Test
+    fun `running answer keeps itself alive`() {
+        text.reset(TextEvent.Delta("부분"))
+        openAnswer(port, session, conversation).use { running ->
+            repeat(2) { running.next() }
+            jdbc.sql(
+                "UPDATE conversation_messages SET alive_until = clock_timestamp() + INTERVAL '5 seconds' WHERE conversation_id = ? AND state = 'STREAMING'",
+            ).param(conversation).update()
+            val left = jdbc.sql(
+                "SELECT alive_until > clock_timestamp() + INTERVAL '60 seconds' FROM conversation_messages WHERE conversation_id = ? AND state = 'STREAMING'",
+            ).param(conversation).query(Boolean::class.java)
+            val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos()
+            while (!left.single() && System.nanoTime() < deadline) Thread.sleep(100)
+            assertTrue(left.single())
+            assertEquals("STREAMING", detail(conversation)["messages"].values().last().at("/answer/state").asString())
+            text.awaitCall().emit(TextEvent.Completed)
+            assertEquals("finished", running.rest().last().first)
+        }
     }
 
     /** 다른 요청이 먼저 끝냈으면 스트리밍하던 쪽은 덮어쓰지 않고 물러난다. */

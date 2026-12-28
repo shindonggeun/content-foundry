@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import foundry.adapter.chatgpt.ChatGptText
 import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.chatgpt.OAuthClient
+import foundry.adapter.text.FakeText
 import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.UsePurpose
@@ -24,10 +25,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -52,9 +55,23 @@ class ChatGptTextTest : ChatGptFixture() {
         connect()
         respond(CREATED, delta("안녕"), delta("하세요 canary"), COMPLETED)
         val stream = start()
-        assertEquals(listOf("안녕", "하세요 canary", "completed"), read(stream))
+        assertEquals(listOf("progress", "안녕", "하세요 canary", "completed"), read(stream))
         assertNull(stream.next(Duration.ofMillis(1)))
         assertEquals(1, server.responseRequests.size)
+    }
+
+    /** 토큰을 얻는 스레드에서는 부른 쪽의 트랜잭션이 보이지 않는다. */
+    @Test
+    fun `call inside a transaction is refused before the token is read`() {
+        connect()
+        TransactionSynchronizationManager.setActualTransactionActive(true)
+        try {
+            assertThrows<IllegalStateException> { start() }
+            assertThrows<IllegalStateException> { FakeText().start(request()) }
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false)
+        }
+        assertEquals(0, server.responseRequests.size)
     }
 
     @Test
@@ -334,6 +351,7 @@ class ChatGptTextTest : ChatGptFixture() {
         while (true) {
             when (val event = checkNotNull(stream.next(WAIT)) { "끝나지 않았다. 받은 사건 ${seen.size}개" }) {
                 is TextEvent.Delta -> seen += event.text
+                is TextEvent.Progress -> seen += "progress"
                 is TextEvent.Completed -> return seen + "completed"
                 is TextEvent.Failed -> return seen + "failed ${event.reason}"
                 is TextEvent.Lost -> return seen + "lost"

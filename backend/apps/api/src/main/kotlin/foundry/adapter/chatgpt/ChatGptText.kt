@@ -3,6 +3,7 @@ package foundry.adapter.chatgpt
 import foundry.application.connection.AccessRefusal
 import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.ChatGptAccess
+import foundry.application.connection.requireNoTransaction
 import foundry.application.kinds
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
@@ -50,6 +51,8 @@ internal class ChatGptText(
      * 실행기에 넣지 않는다. 종료하면서 스레드를 interrupt 하면 갱신 중이던 refresh token 을 잃는다.
      */
     override fun start(request: TextRequest): TextStream {
+        // 토큰은 다른 스레드가 얻으므로 ChatGptAccess 의 검사가 부른 쪽의 트랜잭션을 보지 못한다
+        requireNoTransaction()
         val stream = ResponseStream()
         val thread = Thread.ofVirtual().name("chatgpt-text").unstarted {
             try {
@@ -122,7 +125,7 @@ internal class ChatGptText(
             while (!ended) {
                 val event = ready.removeFirstOrNull()
                 if (event != null) {
-                    ended = event !is TextEvent.Delta
+                    ended = event !is TextEvent.Delta && event !is TextEvent.Progress
                     return event
                 }
                 accept(signals.poll(deadline - System.nanoTime(), NANOSECONDS) ?: return null)
@@ -173,6 +176,7 @@ internal class ChatGptText(
                 "response.incomplete" -> ready += TextEvent.Failed(TextFailure.INCOMPLETE)
                 "response.failed" -> ready += failed(status = null, event.get("response")?.errorCode())
                 "error" -> ready += failed(status = null, event.errorCode() ?: safeErrorCode(event.text("code")))
+                else -> ready += TextEvent.Progress
             }
         }
 

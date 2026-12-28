@@ -259,6 +259,19 @@
 | rebase 뒤 확인 | V3·V5·V6이 들어온 main에 맞추고, 해제와 예약 작업 동의 켜기에 최근 2단계 인증을 요구. `./gradlew test bootJar --rerun-tasks`에서 API 955건 중 771건 통과, 실패 0건, 건너뜀 184건(Docker 필요). 임시 PostgreSQL 16에서 연결·migration·2단계 인증 55건 통과. 빌드한 jar의 `chatgpt status`가 `AUTH_*` 설정 없이 실행됨 |
 | 미실행 | 실제 로그인·갱신·해지, Windows의 폴더 권한과 파일 교체, 컨테이너와 홈서버의 로그인, 전원 차단 |
 
+## 2026-12-28 · GPT 대화 저장과 스트리밍 (#35)
+
+실제 ChatGPT 로그인과 OpenAI 호출은 하지 않았다. 구독 어댑터는 `127.0.0.1`의 가짜 서버로 시험했다.
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 로컬 실행 | Linux, Docker 없음. `./gradlew test bootJar` 성공. 1562건 중 1224건 통과, 실패 0건, 건너뜀 338건(Docker 필요) |
+| PostgreSQL | 저장소 밖 사본에서 컨테이너 대신 임시 PostgreSQL 16에 연결. `*PostgresTest`와 `PostgresMigrationTest` 315건 중 294건 통과, 실패 0건, 건너뜀 21건. 검토 지적을 고친 뒤 대화·구독 어댑터·계약·migration 172건을 다시 돌려 모두 통과. 17.9는 `backend-ci` 결과를 따른다 |
+| P2-01~06 | `ConversationPostgresTest`, `AnswerServiceTest`, `AnswerStreamerTest`, `ChatGptTextTest`로 확인 |
+| 화면 서버를 거친 스트리밍 | 빌드한 jar와 `next start`로 확인. 답변이 열 조각으로 나뉘어 옴, 같은 키는 저장된 결과만 옴, 도중에 끊으면 `CLIENT_DISCONNECTED`와 받은 글이 남음. 가짜 API로 보면 10초 heartbeat가 있는 42초 응답은 끝까지 오고, 침묵하면 30초에 끊김. `web`의 프록시는 고치지 않음 |
+| 관리 화면 | 오류 문구 두 개를 더하고 lint, typecheck, vitest 251건, build 통과. e2e는 `web-ci` 결과를 따른다 |
+| 미실행 | 실제 ChatGPT 응답의 형식과 한도 오류, MinIO와 Kafka 테스트, 컨테이너 배포 |
+
 ## 2026-12-27 · 병렬 작업 실행과 완료 결합 (#20)
 
 | 확인 항목 | 결과 |

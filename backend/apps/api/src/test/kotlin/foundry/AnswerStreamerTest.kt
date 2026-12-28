@@ -88,6 +88,14 @@ class AnswerStreamerTest {
         assertEquals(3.minutes, elapsed)
     }
 
+    /** 첫 글자까지 오래 생각하는 모델을 끊지 않는다. */
+    @Test
+    fun `provider that reports progress is not silent`() {
+        run(silence(170), event(TextEvent.Progress), silence(170), text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+        assertEquals(340.seconds, elapsed)
+    }
+
     @Test
     fun `an answer never takes more than ten minutes`() {
         run(*Array(100) { { time += 60.seconds; TextEvent.Delta("$it ") } })
@@ -138,6 +146,18 @@ class AnswerStreamerTest {
     fun `text postpones the heartbeat`() {
         run(*Array(20) { if (it % 2 == 0) silence(8) else text("가") }, event(TextEvent.Completed))
         assertEquals(0, client.events.count { it == "heartbeat" })
+    }
+
+    /** 쓰기마다 60초가 걸려도 저장 없이 두 번 이어 쓰지 않는다. 생존 표시는 120초다. */
+    @Test
+    fun `slow writes are separated by a sign of life`() {
+        client.onWrite = { time += 60.seconds; client.events += "slow" }
+        store.onKeepAlive = { client.events += "kept"; KeepAlive.KEPT }
+        run(text("가"), text("나"), event(TextEvent.Completed))
+        assertEquals(
+            listOf("accepted STREAMING", "slow", "kept", "delta 가", "slow", "kept", "delta 나", "slow", "kept", "finished COMPLETED", "slow"),
+            client.events,
+        )
     }
 
     @Test

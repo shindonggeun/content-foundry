@@ -20,13 +20,17 @@ class TextRequest(
 
 /**
  * 글을 바로 흘려 받는 공급사. 접수와 조회가 나뉜 작업용 [foundry.application.provider.ProviderPort] 와 따로 둔다(ADR-045).
- * 시간 제한은 부르는 쪽이 정하고 [TextStream.close] 로 끊는다.
+ * 시간 제한은 부르는 쪽이 정하고 [TextStream.close] 로 끊는다. 부르기 전에 [TextLimitStore.remainingPause] 를 보고,
+ * [TextEvent.Failed.limit] 를 받으면 [TextLimitStore.pause] 로 남긴다.
  */
 interface TextPort {
     val provider: TextProvider
     val model: String
 
-    /** 바로 돌아오고 예외를 던지지 않는다. 한 번 부르면 공급사 요청은 많아야 한 번 나간다. */
+    /**
+     * 바로 돌아온다. 한 번 부르면 공급사 요청은 많아야 한 번 나가고, 실패는 [TextStream.next] 로 알린다.
+     * DB 트랜잭션 안에서 부르면 예외를 던진다. 답을 받는 동안 연결을 잡고, 롤백하면 부른 기록이 사라진다.
+     */
     fun start(request: TextRequest): TextStream
 }
 
@@ -42,7 +46,11 @@ interface TextStream : AutoCloseable {
 }
 
 sealed interface TextEvent {
+    /** 받은 그대로라 NUL 이나 짝 없는 surrogate 가 있을 수 있다. */
     class Delta(val text: String) : TextEvent
+
+    /** 글은 없지만 공급사가 살아 있다. 첫 글자까지 오래 생각하는 모델이 있다. */
+    data object Progress : TextEvent
 
     data object Completed : TextEvent
 

@@ -28,6 +28,6 @@ interface TextLimitStore {
     /** 멈춘 동안 남은 시간. 멈추지 않았으면 null. */
     fun remainingPause(provider: TextProvider): Duration?
 
-    /** [duration] 동안 멈춘다. 더 늦은 시각까지 이미 멈췄으면 그대로 둔다. */
+    /** [duration] 동안 멈춘다. 더 늦은 시각까지 이미 멈췄으면 그대로 둔다. 롤백에 묻히지 않게 트랜잭션 밖에서 부른다. */
     fun pause(provider: TextProvider, kind: LimitKind, duration: Duration)
 }
