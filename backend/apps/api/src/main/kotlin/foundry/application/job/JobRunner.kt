@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * 수락한 작업을 실행 스레드에서 돌리고 lease 를 유지하다가 완료나 실패를 커밋한다.
  *
- * 둘 다 적지 못하면 heartbeat 가 멈춘 RUNNING 으로 남는다. worker 가 죽은 것과 같아 lease 회수([JobRecovery])가 되살린다.
+ * 둘 다 적지 못하면 heartbeat 가 멈춰 worker 가 죽은 것과 같아진다. lease 가 만료되면 [JobRecovery] 가 회수해
+ * 다시 실행할지, 끝낼지, 사람에게 맡길지 정한다.
  *
  * @param heartbeat false 면 lease 를 잃었다
  * @param succeed false 면 lease 를 잃어 아무것도 쓰지 않았다
@@ -55,7 +56,7 @@ class JobRunner(
         executions.shutdown()
         try {
             if (!executions.awaitTermination(shutdownGrace.toMillis(), TimeUnit.MILLISECONDS)) {
-                log.warn("종료 전에 끝나지 않은 실행을 중단합니다. 작업은 RUNNING 으로 남습니다")
+                log.warn("종료 전에 끝나지 않은 실행을 중단합니다. lease 가 만료되면 회수됩니다")
             }
         } finally {
             closing = true
@@ -87,18 +88,21 @@ class JobRunner(
             traced {
                 thread = Thread.currentThread()
                 var beats: ScheduledFuture<*>? = null
+                var ran = false
                 try {
                     // ACK 가 늦어 만료된 lease 로 시작하지 않는다
                     if (extend()) {
                         val interval = heartbeatInterval.toMillis()
                         beats = heartbeats.scheduleWithFixedDelay(::beat, interval, interval, TimeUnit.MILLISECONDS)
                         watchExpiry()
+                        ran = true
                         finish(runCatching { handler.run(job, lease) }.exceptionOrNull())
                     } else {
                         log.warn("시작하기 전에 lease 를 잃어 실행하지 않습니다 jobId={}", job.id)
                     }
                 } catch (failure: Throwable) {
-                    log.error("결과를 적지 못했습니다. RUNNING 으로 남습니다 jobId={} cause={}", job.id, failure.kinds())
+                    val undone = if (ran) "작업의 결과를 적지 못했습니다" else "작업을 실행하지 못했습니다"
+                    log.error("{}. lease 가 만료되면 회수됩니다 jobId={} cause={}", undone, job.id, failure.kinds())
                 } finally {
                     synchronized(this) {
                         ended = true

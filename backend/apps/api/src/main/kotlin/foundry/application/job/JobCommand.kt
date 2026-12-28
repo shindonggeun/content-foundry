@@ -32,6 +32,7 @@ class AcceptedJob(
     val type: JobType,
     val generation: Int,
     val attempt: Int,
+    val maxAttempts: Int,
     val leaseToken: UUID,
     val traceId: String,
     val input: Map<String, String>,

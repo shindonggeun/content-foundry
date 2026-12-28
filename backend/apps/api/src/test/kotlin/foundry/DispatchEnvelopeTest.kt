@@ -53,9 +53,9 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
     @ParameterizedTest
     @EnumSource(JobType::class)
     fun `result of every job type matches the schema`(type: JobType) {
-        val job = job(type, updatedAt = Instant.parse("2026-12-25T04:05:06.123456Z"))
+        val job = job(type, JobStatus.SUCCEEDED, updatedAt = Instant.parse("2026-12-25T04:05:06.123456Z"))
         val causationId = UUID.randomUUID()
-        val succeeded = EventEnvelope.succeeded(job, causationId)
+        val succeeded = EventEnvelope.result(job, causationId)
         val envelope = Contracts.json.readTree(json.writeValueAsString(succeeded))
         assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), envelope))
         assertEquals(schema["required"].values().map { it.asString() }.toSet(), envelope.propertyNames().toSet())
@@ -79,8 +79,8 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
     /** lease 회수가 끝낸 작업은 원인이 된 이벤트가 없다. */
     @Test
     fun `result of a failed job matches the schema and must name the job`() {
-        val job = job(JobType.DISCOVERY_RUN)
-        val failed = EventEnvelope.failed(job, causationId = null)
+        val job = job(JobType.DISCOVERY_RUN, JobStatus.FAILED)
+        val failed = EventEnvelope.result(job, causationId = null)
         val body = json.writeValueAsString(failed)
         assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), Contracts.json.readTree(body)))
         val event = WorkflowEvent(failed.eventId, "JOB_FAILED", job.traceId, job.channelId, job.id)
@@ -89,10 +89,16 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         assertEquals("jobId", assertThrows(RejectedEnvelopeException::class.java) { json.readWorkflowEvent(unnamed) }.field)
     }
 
+    @ParameterizedTest
+    @EnumSource(JobStatus::class, names = ["SUCCEEDED", "FAILED"], mode = EnumSource.Mode.EXCLUDE)
+    fun `a job that has not ended has no result`(status: JobStatus) {
+        assertThrows(IllegalStateException::class.java) { EventEnvelope.result(job(JobType.DISCOVERY_RUN, status), null) }
+    }
+
     /** 형식은 스키마, 길이는 `outbox_events.event_type` 과 같다. */
     @Test
     fun `an event type outside the contract is rejected by name`() {
-        val succeeded = EventEnvelope.succeeded(job(JobType.DISCOVERY_RUN), UUID.randomUUID())
+        val succeeded = EventEnvelope.result(job(JobType.DISCOVERY_RUN, JobStatus.SUCCEEDED), UUID.randomUUID())
         fun read(type: String) =
             json.readWorkflowEvent(json.writeValueAsString(succeeded).replace("\"JOB_SUCCEEDED\"", "\"$type\"")).eventType
         listOf("JOB_ARCHIVED", "A".repeat(64)).forEach { assertEquals(it, read(it)) }
@@ -124,6 +130,7 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
 
     private fun job(
         type: JobType,
+        status: JobStatus = JobStatus.READY,
         createdAt: Instant = Instant.parse("2026-12-25T01:02:03Z"),
         updatedAt: Instant = createdAt,
     ) = Job(
@@ -131,7 +138,7 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         channelId = UUID.randomUUID(),
         subjectVersion = 4,
         type = type,
-        status = JobStatus.READY,
+        status = status,
         dispatchGeneration = 2,
         nextRunAt = createdAt,
         lastErrorCode = null,

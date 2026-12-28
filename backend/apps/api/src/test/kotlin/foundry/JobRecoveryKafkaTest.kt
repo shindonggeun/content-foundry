@@ -86,7 +86,7 @@ class JobRecoveryKafkaTest @Autowired constructor(
 
     /**
      * P1-07. 두 작업을 실행하는 worker 의 파티션이 하나씩 나뉜다. 하나는 남고 하나는 옮겨 가므로 두 경우를 함께 본다.
-     * 복구를 짧은 주기로 함께 돌려, 살아 있는 실행을 회수하지 않는 것도 확인한다.
+     * 재분배 뒤 lease 보다 오래 기다린다. 재분배로 heartbeat 가 끊기면 그 사이 만료돼 회수된다.
      */
     @Test
     fun `running jobs are not repeated when their partitions move to another worker`() {
@@ -96,14 +96,17 @@ class JobRecoveryKafkaTest @Autowired constructor(
         val finish = CountDownLatch(1)
         val first = RecordingHandler { _, _ -> running.countDown(); finish.await() }
         val second = RecordingHandler()
-        startRole(env, "worker", "--foundry.worker.slots=2", handler = first).use { old ->
+        val lease = arrayOf("--foundry.worker.lease-ttl=5s", "--foundry.worker.heartbeat-interval=500ms")
+        startRole(env, "worker", "--foundry.worker.slots=2", *lease, handler = first).use { old ->
             startRole(env, "orchestrator", *FAST).use {
                 assertTrue(running.await(30, TimeUnit.SECONDS))
                 startRole(env, "worker", handler = second).use { new ->
                     eventually { listOf(old, new).all { it.partitions().size == 1 } }
                     assertEquals(setOf(0, 1), (old.partitions() + new.partitions()).toSet())
-                    assertEquals(setOf("RUNNING"), jobs.map(workflow::status).toSet())
                     assertEquals(listOf(1L, 1L), env.committed(ROLE))
+                    val leases = jobs.map { checkNotNull(workflow.leaseUntil(it)) }
+                    eventually { workflow.now() > leases.max() }
+                    assertEquals(setOf("RUNNING"), jobs.map(workflow::status).toSet())
                     finish.countDown()
                     // 후속 작업까지 새로 나뉜 파티션에서 한 번 실행된다
                     eventually { workflow.status(dag.next) == "SUCCEEDED" }

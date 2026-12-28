@@ -31,18 +31,13 @@ private const val WAITS_FOR =
     "j.status = 'WAITING_DEPENDENCY' AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
         "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
 
-/** 후속 작업을 여는 조건. 결과 이벤트의 결합과 잃은 결합의 복구가 함께 쓴다. */
-private const val DEPENDENCIES_SUCCEEDED =
-    "NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id " +
-        "WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')"
-
 /** 이 빌드가 아는 종류. 종류 목록은 비어 있을 수 있어 쉼표로 이은 값으로 넘긴다. IN 은 빈 목록에서 문법 오류가 난다. */
 private const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
 
 /*
- * 아래 두 문장의 시각은 CURRENT_TIMESTAMP 로 비교한다. clock_timestamp() 는 부를 때마다 달라 부분 인덱스
- * (`jobs_retry_due_idx`, `jobs_lease_expiry_idx`)를 타지 못한다. 트랜잭션을 시작한 시각이라 늦게 잡을 뿐이고,
- * 기다리지 않고 잠근 뒤 PostgreSQL 이 바뀐 행의 조건을 다시 검사한다.
+ * 아래 세 문장의 시각은 CURRENT_TIMESTAMP 로 비교한다. clock_timestamp() 는 부를 때마다 달라 부분 인덱스
+ * (`jobs_retry_due_idx`, `jobs_lease_expiry_idx`)의 범위 조건이 되지 못하고, 그 상태의 행을 모두 읽어 거른다.
+ * 트랜잭션을 시작한 시각이라 늦게 잡을 뿐이고, 기다리지 않고 잠근 뒤 PostgreSQL 이 바뀐 행의 조건을 다시 검사한다.
  */
 internal const val RELEASE_DUE_SQL = """
     WITH due AS (
@@ -72,6 +67,26 @@ internal const val RECLAIM_EXPIRED_SQL = """
         last_error_code = 'LEASE_EXPIRED',
         lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
     FROM expired WHERE j.id = expired.id
+    RETURNING $JOB_COLUMNS
+"""
+
+/**
+ * 의존 행이 없으면 bool_and 가 NULL 이라 열리지 않는다. SUCCEEDED 는 더 바뀌지 않으므로 updated_at 이 끝난 시각이다.
+ * 여는 조건은 `releaseDependents` 에도 있다. 조건을 더할 때는 둘을 함께 고친다.
+ *
+ * 받쳐 줄 인덱스가 없어 jobs 를 한 번 훑는다. ORDER BY id 를 붙이면 기본 키 순서로 테이블 전체를 무작위로 읽을 수 있다.
+ */
+internal const val RELEASE_WAITING_SQL = """
+    WITH open AS (
+        SELECT j.id FROM jobs j
+        WHERE j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE
+          AND (SELECT bool_and(p.status = 'SUCCEEDED'
+                       AND p.updated_at < CURRENT_TIMESTAMP - :graceMillis * INTERVAL '1 millisecond')
+               FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id WHERE d.job_id = j.id)
+        LIMIT :limit FOR UPDATE SKIP LOCKED
+    )
+    UPDATE jobs AS j SET status = 'READY', updated_at = clock_timestamp()
+    FROM open WHERE j.id = open.id
     RETURNING $JOB_COLUMNS
 """
 
@@ -152,7 +167,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                     lease_until = CURRENT_TIMESTAMP + :leaseMillis * INTERVAL '1 millisecond',
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = :jobId AND status = 'READY' AND dispatch_generation = :generation
-                RETURNING id, channel_id, type, dispatch_generation, attempt, lease_token, trace_id, input::text AS input
+                RETURNING id, channel_id, type, dispatch_generation, attempt, max_attempts, lease_token, trace_id,
+                    input::text AS input
                 """,
             )
             .param("workerId", workerId)
@@ -167,6 +183,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                     type = JobType.valueOf(rs.getString("type")),
                     generation = rs.getInt("dispatch_generation"),
                     attempt = rs.getInt("attempt"),
+                    maxAttempts = rs.getInt("max_attempts"),
                     leaseToken = rs.uuid("lease_token"),
                     traceId = rs.getString("trace_id"),
                     input = json.readValue(rs.getString("input"), object : TypeReference<Map<String, String>>() {}),
@@ -212,8 +229,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .sql(
                 """
                 UPDATE jobs AS j
-                SET status = CASE WHEN :status = 'RETRY_WAIT' AND j.attempt >= j.max_attempts THEN 'FAILED' ELSE :status END,
-                    next_run_at = CASE WHEN :status = 'RETRY_WAIT' AND j.attempt < j.max_attempts
+                SET status = :status,
+                    next_run_at = CASE WHEN :status = 'RETRY_WAIT'
                         THEN clock_timestamp() + :delayMillis * INTERVAL '1 millisecond' ELSE j.next_run_at END,
                     last_error_code = :errorCode,
                     lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
@@ -254,7 +271,9 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .sql(
                 """
                 UPDATE jobs AS j SET status = 'READY', updated_at = CURRENT_TIMESTAMP
-                WHERE $WAITS_FOR AND $DEPENDENCIES_SUCCEEDED
+                WHERE $WAITS_FOR
+                  AND NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
+                                  WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')
                 RETURNING $JOB_COLUMNS
                 """,
             )
@@ -298,22 +317,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         return reclaimed
     }
 
-    /** 의존 행이 없으면 max 가 NULL 이라 열리지 않는다. SUCCEEDED 는 더 바뀌지 않으므로 updated_at 이 끝난 시각이다. */
     override fun releaseWaiting(grace: Duration, limit: Int): List<Job> = jdbc
-        .sql(
-            """
-            WITH open AS (
-                SELECT j.id FROM jobs j
-                WHERE j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND $DEPENDENCIES_SUCCEEDED
-                  AND (SELECT max(p.updated_at) FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
-                       WHERE d.job_id = j.id) < CURRENT_TIMESTAMP - :graceMillis * INTERVAL '1 millisecond'
-                ORDER BY j.id LIMIT :limit FOR UPDATE SKIP LOCKED
-            )
-            UPDATE jobs AS j SET status = 'READY', updated_at = clock_timestamp()
-            FROM open WHERE j.id = open.id
-            RETURNING $JOB_COLUMNS
-            """,
-        )
+        .sql(RELEASE_WAITING_SQL)
         .param("types", names(JobType.entries))
         .param("graceMillis", grace.toMillis())
         .param("limit", limit)

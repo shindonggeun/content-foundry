@@ -48,8 +48,8 @@ class JobCommandListenerTest {
         due = true,
     )
     private val job = AcceptedJob(
-        command.jobId, command.channelId, command.type, generation = 1, attempt = 1, UUID.randomUUID(), "trace-1", emptyMap(),
-        command.eventId,
+        command.jobId, command.channelId, command.type, generation = 1, attempt = 1, maxAttempts = 3, UUID.randomUUID(),
+        "trace-1", emptyMap(), command.eventId,
     )
     private val steps = mutableListOf<String>()
 

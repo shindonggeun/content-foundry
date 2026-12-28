@@ -113,7 +113,7 @@ class ParallelJobsKafkaTest @Autowired constructor(private val workflow: Workflo
         val runner = worker.getBean(JobRunner::class.java)
         // 없는 작업이라 시작 heartbeat 가 거절되고 아무것도 하지 않는다
         val unknown = AcceptedJob(
-            UUID.randomUUID(), dag.a.channelId, dag.a.type, 1, 1, UUID.randomUUID(), "trace", emptyMap(), UUID.randomUUID(),
+            UUID.randomUUID(), dag.a.channelId, dag.a.type, 1, 1, 3, UUID.randomUUID(), "trace", emptyMap(), UUID.randomUUID(),
         )
         val slot = checkNotNull(ExecutionSlots(1).tryReserve())
         val closing = thread { worker.close() }

@@ -31,7 +31,7 @@ sealed interface JoinResult {
 @Transactional
 class JobJoin(private val jobs: JobStore, private val inbox: InboxStore, private val outbox: OutboxStore) {
     fun handle(event: WorkflowEvent): JoinResult {
-        // 실패도 같은 길로 처리한다. 성공하지 않은 의존이 있으므로 아무것도 열리지 않는다
+        // 실패도 같은 길로 처리한다. 밀린 사이 다시 실행해 성공했으면 이 이벤트가 연다
         val known = event.eventType in WorkflowEvents.JOB_RESULTS
         val ignoredReason = if (known) null else "UNKNOWN_EVENT_TYPE"
         if (!inbox.record(WorkflowEvents.CONSUMER_ROLE, event.eventId, ignoredReason)) return JoinResult.Duplicate

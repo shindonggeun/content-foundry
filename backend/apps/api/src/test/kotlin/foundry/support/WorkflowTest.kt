@@ -41,6 +41,7 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -141,6 +142,15 @@ class Workflow(
 
     /** 기다리지 않고 lease 만료를 만든다. 실행 중이 아니면 바꾸지 않는다. */
     fun expireLease(job: Job) = change(job, "lease_until = clock_timestamp() - INTERVAL '1 second'", "status = 'RUNNING'")
+
+    /** 실행 중이 아니면 null. */
+    fun leaseUntil(job: Job): Instant? =
+        jdbc.sql("SELECT lease_until FROM jobs WHERE id = ?").param(job.id)
+            .query { rs, _ -> rs.getObject(1, OffsetDateTime::class.java)?.toInstant() }.list().single()
+
+    /** lease 를 재는 DB 의 시각. */
+    fun now(): Instant =
+        jdbc.sql("SELECT clock_timestamp()").query { rs, _ -> rs.getObject(1, OffsetDateTime::class.java).toInstant() }.single()
 
     /** 기다리지 않고 다시 시도할 시각을 만든다. */
     fun makeDue(job: Job) = change(job, "next_run_at = clock_timestamp()", "status = 'RETRY_WAIT'")

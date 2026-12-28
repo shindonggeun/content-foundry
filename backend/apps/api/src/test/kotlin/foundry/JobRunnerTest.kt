@@ -382,7 +382,7 @@ class JobRunnerTest {
     }
 
     private fun accepted() = AcceptedJob(
-        UUID.randomUUID(), UUID.randomUUID(), JobType.DISCOVERY_RUN, generation = 1, attempt = 1, UUID.randomUUID(),
+        UUID.randomUUID(), UUID.randomUUID(), JobType.DISCOVERY_RUN, generation = 1, attempt = 1, maxAttempts = 3, UUID.randomUUID(),
         "trace", emptyMap(), UUID.randomUUID(),
     )
 }
