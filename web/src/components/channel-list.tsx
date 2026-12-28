@@ -66,6 +66,9 @@ function ChannelItem({ channel }: { channel: Channel }) {
         등록 <time dateTime={channel.createdAt}>{localTime(channel.createdAt)}</time>
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
+        <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${channel.slug} 콘텐츠`} className={button}>
+          콘텐츠
+        </Link>
         <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${channel.slug} 제작 설정`} className={button}>
           제작 설정
         </Link>
