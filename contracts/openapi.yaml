@@ -2193,7 +2193,7 @@ components:
             - type: 'null'
         provider: { $ref: '#/components/schemas/TextProvider' }
         model: { type: string }
-        omittedMessages: { description: 길어서 공급사에 보내지 않은 앞 메시지 수, type: integer, minimum: 0 }
+        omittedMessages: { description: 공급사에 보내지 않은 앞 메시지 수. 길이를 넘었거나 답변 글이 없는 질문과 답변이다, type: integer, minimum: 0 }
         stopRequested: { type: boolean }
         finishedAt:
           description: 받는 중이면 null

@@ -131,6 +131,9 @@ class RecordingAnswerClient : AnswerClient {
     /** 이 사건부터 연결이 끊긴다. */
     var disconnectAt: String? = null
 
+    /** 쓰기가 끝날 때마다 부른다. */
+    var onWrite: () -> Unit = {}
+
     override fun accepted(turn: Turn) = write("accepted ${turn.answer.answer?.state}")
 
     override fun delta(text: String) = write("delta $text")
@@ -142,5 +145,6 @@ class RecordingAnswerClient : AnswerClient {
     private fun write(event: String) {
         if (disconnectAt?.let(event::startsWith) == true) throw IOException("Broken pipe")
         events += event
+        onWrite()
     }
 }

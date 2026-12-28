@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
     properties = [
         "BOOTSTRAP_ADMIN_LOGIN_ID=", "BOOTSTRAP_ADMIN_PASSWORD=", "AUTH_COOKIE_SECURE=true",
         "PUSH_VAPID_PUBLIC_KEY=", "PUSH_VAPID_PRIVATE_KEY=", "PUSH_VAPID_SUBJECT=",
+        "TEXT_PROVIDER=fake", "CHATGPT_MODEL=",
     ],
 )
 annotation class StorageApiTest

@@ -29,7 +29,7 @@ class Message(
     val answer: Answer?,
 )
 
-/** [omittedMessages] 는 길어서 공급사에 보내지 않은 앞 메시지 수다. */
+/** [omittedMessages] 는 공급사에 보내지 않은 앞 메시지 수다. 길이를 넘었거나 답변 글이 없는 턴이다. */
 class Answer(
     val state: AnswerState,
     val reason: AnswerReason?,
@@ -145,10 +145,10 @@ interface ConversationStore {
     /** 진행 중인 답변에 중지를 표시한다. 끝내는 것은 스트리밍하는 쪽이 한다. */
     fun requestStop(conversationId: UUID, messageId: UUID)
 
-    /** 받은 글을 저장하고 생존 표시를 120초 뒤로 미룬다. [text] 가 null 이면 글은 그대로 둔다. */
+    /** 받은 글을 저장하고 생존 표시를 120초 뒤로 미룬다. [text] 가 null 이면 글은 그대로 둔다. 트랜잭션 밖에서 부른다. */
     fun keepAlive(answerId: UUID, text: String?): KeepAlive
 
-    /** 진행 중인 답변을 끝내고 돌려준다. 이미 끝났으면 바꾸지 않고 null. */
+    /** 진행 중인 답변을 끝내고 돌려준다. 이미 끝났으면 바꾸지 않고 null. 트랜잭션 밖에서 부른다. */
     fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message?
 
     /** 생존 표시가 만료된 답변을 서버 중단으로 끝낸다. 부르는 쪽의 롤백에 묻히지 않게 트랜잭션 밖에서 부른다. */

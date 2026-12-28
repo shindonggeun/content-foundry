@@ -75,6 +75,15 @@ openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | t
 2. 기기마다 화면을 열어 다시 등록한다.
 3. 기기 목록에 `stale`로 남은 옛 구독을 지운다.
 
+## GPT 대화
+
+| 증상 | 확인 및 조치 |
+| --- | --- |
+| 새 메시지가 계속 429 | `SELECT provider, reason, paused_until FROM text_provider_pauses`로 언제까지 멈췄는지 본다. 계정을 바꿔 바로 써야 하면 그 행을 지운다. 같은 계정이면 다시 한도에 닿는다 |
+| 답변이 `RELOGIN_REQUIRED`로 끝남 | [ChatGPT 연결](chatgpt-connection.md)의 상태를 보고 다시 로그인한다 |
+| `STREAMING`에서 멈춘 답변 | 서버가 갑자기 죽은 것이다. 2분 뒤 대화를 열면 `INTERRUPTED`로 끝난다. 행을 직접 고치지 않는다 |
+| 답변에 `가짜 공급사의 답변입니다`가 나옴 | `TEXT_PROVIDER`가 비어 있거나 `fake`다. `chatgpt`와 `CHATGPT_MODEL`을 적고 다시 띄운다 |
+
 ## 백업 후 복원 리허설
 
 1. 복원 시각, PostgreSQL 백업 식별자, 대응 object 버전·해시, Kafka topic·partition별 offset 참고값을 함께 기록한다.

@@ -1,5 +1,6 @@
 package foundry.adapter.text
 
+import foundry.application.connection.requireNoTransaction
 import foundry.application.text.TextEvent
 import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
@@ -19,6 +20,7 @@ class FakeText(
     override val model = "fake-text-1"
 
     override fun start(request: TextRequest): TextStream {
+        requireNoTransaction()
         val events = ArrayDeque(script(request))
         return object : TextStream {
             /** [script] 에 끝 사건이 없으면 끝까지 침묵한다. */

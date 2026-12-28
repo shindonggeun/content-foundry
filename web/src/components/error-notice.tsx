@@ -16,7 +16,7 @@ const TITLES: Record<ErrorCode, string> = {
   IDEMPOTENCY_CONFLICT: '앞서 보낸 요청이 이미 처리됐습니다',
   JOB_STATE_CONFLICT: '작업 상태가 맞지 않습니다',
   ASSET_STATE_CONFLICT: '파일 상태가 맞지 않습니다',
-  ANSWER_IN_PROGRESS: '앞 답변이 아직 끝나지 않았습니다',
+  ANSWER_IN_PROGRESS: '지금은 새 답변을 만들 수 없습니다',
   RANGE_NOT_SATISFIABLE: '파일에 없는 구간입니다',
   MFA_STATE_CONFLICT: '2단계 인증 상태가 맞지 않습니다',
   TOO_MANY_ATTEMPTS: '시도가 많아 잠시 막혔습니다. 조금 뒤 다시 해 주세요',
