@@ -305,6 +305,22 @@
 | 관리 화면 | 오류 문구 두 개를 더하고 lint, typecheck, vitest 251건, build 통과. e2e는 `web-ci` 결과를 따른다 |
 | 미실행 | 실제 ChatGPT 응답의 형식과 한도 오류, MinIO와 Kafka 테스트, 컨테이너 배포 |
 
+## 2026-12-28 · 프롬프트 내보내기와 답변 가져오기 (#39)
+
+실제 ChatGPT와 Gemini에는 붙여 넣지 않았다. 공급사도 부르지 않았다.
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 전체 테스트 | Linux, Docker 사용. `./gradlew test bootJar` 1876건 통과, 실패 0건, 건너뜀 0건. 새 migration V15까지 적용한 DB로 `backend-startup.sh`의 API, orchestrator, worker 기동 통과 |
+| 관리 화면 | 화면 코드는 바꾸지 않음. lint, typecheck, vitest 429건, build 통과 |
+| P2-11~14 | `ManualAnswerPostgresTest`, `ManualAnswerServiceTest`, `ManualAnswerRequestTest`, `PromptExportTextTest`, `ImportedTextTest`, `JsonSearchTest`로 확인 |
+| V15 | postgres:17.9-alpine에서 V12와 견줌. 가져오지 않은 답변 38,976개 조합의 판정 차이 0건. 메시지 5만 건에서 제약 검사 1.2초. 9초짜리 읽기가 있으면 5초 뒤 실패하고 남는 것이 없음. V14를 먼저 적용해도 성공 |
+| 큰 대화 조회 | heap 384MB에서 이모지 100,000자 답변 50개를 한 쪽으로 느리게 읽는 연결 십여 개에 API가 메모리 부족으로 종료됨. 한 쪽을 400,000자로 자른 뒤 응답이 20MB에서 2.0MB로 줄고 연결 180개에도 정상 |
+| 멈춘 본문 | 빌드한 jar에서 완전히 멈추면 60초, 58초에 한 바이트를 보내고 멈추면 118초에 400. 전에는 500이었음 |
+| 보호 장치 확인 | 저장소 밖 복사본에서 검토 뒤에 고친 25가지를 하나씩 되돌리면 모두 테스트가 실패 |
+| 검토 | 보안, DB, 계층, 전체 diff 검토와 `/publish-guard`에서 CRITICAL, HIGH 0건. MEDIUM 4건과 LOW를 고치고, 고친 부분을 다시 검토해 나온 MEDIUM 1건과 LOW도 고침 |
+| 남은 위험 | 공급사의 모델이 가져온 글의 지시를 따르지 않는다는 보장은 없음. 코드 블록 밖의 `["x", {"a":1}, 2]`는 객체 하나로 봄. 이전 앱으로 되돌리면 가져온 답변이 든 대화는 500 |
+
 ## 2026-12-27 · 병렬 작업 실행과 완료 결합 (#20)
 
 | 확인 항목 | 결과 |
