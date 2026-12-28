@@ -157,9 +157,10 @@ class OpenApiContractTest @Autowired constructor(
         }
     }
 
-    /** 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. */
+    /** 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. 미리보기는 쓰는 것이 없어 다시 보내도 된다. */
     @Test
-    fun `every POST outside auth requires an idempotency key`() {
+    fun `every POST outside auth that writes requires an idempotency key`() {
+        val preview = "/api/v1/prompt-templates/{templateId}/versions/{version}/preview"
         val key = document.at("/components/parameters/IdempotencyKey")
         assertEquals("Idempotency-Key", key["name"].asString())
         assertEquals("header", key["in"].asString())
@@ -167,7 +168,7 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(listOf(8, 128), listOf(key.at("/schema/minLength").asInt(), key.at("/schema/maxLength").asInt()))
         operations.filter { it.method == "POST" && !it.path.startsWith("/api/v1/auth/") }.forEach { operation ->
             val refs = operation.node["parameters"].values().map { it.path("\$ref").asString() }
-            assertTrue("#/components/parameters/IdempotencyKey" in refs, operation.path)
+            assertEquals(operation.path != preview, "#/components/parameters/IdempotencyKey" in refs, operation.path)
         }
     }
 

@@ -32,7 +32,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -139,9 +139,9 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("append-only table") { jdbc.sql("TRUNCATE $PRODUCTION_SETTINGS").update() }
     }
 
-    /** V8 을 적용하기 전에 만든 채널도 기본값을 갖는다. 다른 테스트의 행과 섞이지 않게 schema 를 따로 만든다. */
+    /** V8 과 V14 를 적용하기 전에 만든 채널도 기본값을 갖는다. 다른 테스트의 행과 섞이지 않게 schema 를 따로 만든다. */
     @Test
-    fun `existing channels receive the default settings`() {
+    fun `existing channels receive the default settings and templates`() {
         val schema = "backfill_${UUID.randomUUID().toString().replace("-", "")}"
         fun migrate(target: String) = Flyway.configure().configuration(flyway.configuration)
             .schemas(schema).createSchemas(true).target(target).load().migrate()
@@ -155,7 +155,100 @@ class PostgresMigrationTest @Autowired constructor(
         val versions = jdbc.sql("SELECT version FROM $schema.$PRODUCTION_SETTINGS WHERE channel_id = ? AND created_by IS NULL")
             .param(channel).query(Int::class.java).list()
         assertEquals(listOf(1), versions)
+
+        migrate("14")
+        fun templates(schema: String, channel: UUID) = jdbc
+            .sql(
+                """
+                SELECT name || chr(10) || body FROM $schema.prompt_templates t
+                JOIN $schema.prompt_template_versions v ON v.channel_id = t.channel_id AND v.template_id = t.id
+                WHERE t.channel_id = ? AND t.created_by IS NULL AND v.created_by IS NULL AND v.version = 1
+                ORDER BY t.created_at DESC
+                """,
+            ).param(channel).query(String::class.java).list()
+        val backfilled = templates(schema, channel)
+        assertEquals(5, backfilled.size)
+        assertEquals(templates("public", channel()), backfilled, "새 채널과 같은 순서다")
         jdbc.sql("DROP SCHEMA $schema CASCADE").update()
+    }
+
+    @Test
+    fun `prompt templates and writing styles are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val template = templateRow(channel).also { insert("prompt_templates", it) }
+        val version = versionRow(template)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("prompt_template_versions_$constraint") { insert("prompt_template_versions", version + changes) }
+        rejected("template_fk", "channel_id" to other)
+        rejected("version", "version" to 0)
+        rejected("not_blank", "name" to " ")
+        rejected("not_blank", "body" to " \n")
+        insert("prompt_template_versions", version)
+        rejected("pkey", "body" to "다른 본문")
+
+        val style = mapOf(
+            "channel_id" to channel, "version" to 1, "tone" to "말투", "audience" to "시청자", "avoid" to arrayOf("a"),
+            "created_by" to user(),
+        )
+        fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("channel_writing_styles_$constraint") { insert("channel_writing_styles", style + changes) }
+        refused("version", "version" to 0)
+        refused("not_blank", "tone" to " ")
+        refused("not_blank", "audience" to "")
+        refused("avoid", "avoid" to Array(21) { "$it" })
+        refused("avoid", "avoid" to arrayOf("a", null))
+        refused("avoid", "avoid" to arrayOf(arrayOf("a"), arrayOf("b")))
+        insert("channel_writing_styles", style + ("avoid" to emptyArray<String>()))
+        refused("pkey")
+    }
+
+    /** 메시지가 가리키는 버전은 나중에 고치거나 지울 수 없다. 템플릿은 보관만 할 수 있다. */
+    @Test
+    fun `template versions and writing styles are append only`() {
+        val channel = channel()
+        val template = templateRow(channel).also { insert("prompt_templates", it) }
+        insert("prompt_template_versions", versionRow(template))
+        val style = mapOf(
+            "channel_id" to channel, "version" to 1, "tone" to "말투", "audience" to "시청자", "avoid" to emptyArray<String>(),
+            "created_by" to user(),
+        )
+        insert("channel_writing_styles", style)
+        fun change(sql: String) = jdbc.sql("$sql WHERE channel_id = ?").param(channel).update()
+        assertEquals(6, change("UPDATE prompt_templates SET archived_at = now()"))
+        listOf("UPDATE prompt_templates SET created_at = now()", "DELETE FROM prompt_templates").forEach {
+            assertRejected("append-only table: prompt_templates") { change(it) }
+        }
+        mapOf("prompt_template_versions" to "body", "channel_writing_styles" to "tone").forEach { (table, column) ->
+            assertRejected("append-only table: $table") { change("UPDATE $table SET $column = '고침'") }
+            assertRejected("append-only table: $table") { change("DELETE FROM $table") }
+        }
+        listOf("prompt_templates", "prompt_template_versions", "channel_writing_styles").forEach {
+            // 가리키는 테이블이 있으면 CASCADE 없이는 다른 오류가 먼저 난다
+            assertRejected("append-only table: ") { jdbc.sql("TRUNCATE $it CASCADE").update() }
+        }
+    }
+
+    @Test
+    fun `only questions point at a template version of their channel`() {
+        val (channel, other) = List(2) { channel() }
+        val (mine, foreign) = listOf(channel, other).map { owner ->
+            val template = templateRow(owner).also { insert("prompt_templates", it) }
+            insert("prompt_template_versions", versionRow(template))
+            mapOf("template_id" to template["id"], "template_version" to 1)
+        }
+        val (question, answer) = turnRows(conversationRow(channel).also { insert("conversations", it) })
+        fun refused(constraint: String, row: Map<String, Any?>) =
+            assertRejected("conversation_messages_$constraint") { insert("conversation_messages", row) }
+        refused("template_fk", question + foreign)
+        refused("template_fk", question + mine + ("template_version" to 2))
+        refused("template", question + mine + ("template_version" to null))
+        refused("template", question + mine + ("template_id" to null))
+        refused("template", answer + mine)
+        insert("conversation_messages", question + mine)
+        assertRejected("append-only table: conversation_messages") {
+            jdbc.sql("UPDATE conversation_messages SET template_id = NULL, template_version = NULL WHERE id = ?")
+                .param(question["id"]).update()
+        }
     }
 
     @Test
@@ -866,6 +959,14 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun conversationRow(channel: UUID) =
         mapOf("id" to UUID.randomUUID(), "channel_id" to channel, "created_by" to user())
+
+    private fun templateRow(channel: UUID) =
+        mapOf("id" to UUID.randomUUID(), "channel_id" to channel, "created_by" to user())
+
+    private fun versionRow(template: Map<String, Any?>) = mapOf(
+        "channel_id" to template["channel_id"], "template_id" to template["id"], "version" to 1, "name" to "이름",
+        "body" to "본문", "created_by" to template["created_by"],
+    )
 
     /** 질문과 받는 중인 답변. */
     private fun turnRows(conversation: Map<String, Any?>): Pair<Map<String, Any?>, Map<String, Any?>> {

@@ -1,5 +1,7 @@
 package foundry.application.conversation
 
+import foundry.application.prompt.PromptInput
+import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextFailure
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
@@ -19,7 +21,7 @@ class Conversation(
     val lastMessageAt: Instant?,
 )
 
-/** [answer] 는 [TextRole.ASSISTANT] 에만 있다. */
+/** [answer] 는 [TextRole.ASSISTANT] 에만 있다. [template] 은 템플릿으로 보낸 질문에만 있고, [text] 는 변수를 채운 글이다. */
 class Message(
     val id: UUID,
     val seq: Int,
@@ -27,7 +29,18 @@ class Message(
     val text: String,
     val createdAt: Instant,
     val answer: Answer?,
+    val template: TemplateRef? = null,
 )
+
+/** 보낼 메시지. 직접 쓴 글이거나 서버가 채울 템플릿이다. */
+sealed interface MessageInput {
+    class Text(val text: String) : MessageInput
+
+    class Template(val prompt: PromptInput) : MessageInput
+}
+
+/** 저장할 질문. [title] 은 대화에 제목이 없을 때만 쓴다. */
+class Question(val text: String, val title: String, val template: TemplateRef?)
 
 /** [omittedMessages] 는 공급사에 보내지 않은 앞 메시지 수다. 길이를 넘었거나 답변 글이 없는 턴이다. */
 class Answer(
@@ -129,14 +142,10 @@ interface ConversationStore {
 
     fun hasStreamingAnswer(conversationId: UUID): Boolean
 
-    /**
-     * 질문과 빈 STREAMING 답변을 이어 붙인다. [lock] 으로 읽은 [conversation] 만 받는다.
-     * [title] 은 대화에 제목이 없을 때만 채운다.
-     */
+    /** 질문과 빈 STREAMING 답변을 이어 붙인다. [lock] 으로 읽은 [conversation] 만 받는다. */
     fun appendTurn(
         conversation: Conversation,
-        text: String,
-        title: String,
+        question: Question,
         provider: TextProvider,
         model: String,
         omittedMessages: Int,

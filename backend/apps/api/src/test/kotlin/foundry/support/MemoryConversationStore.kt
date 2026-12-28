@@ -9,6 +9,7 @@ import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationStore
 import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
+import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
@@ -71,21 +72,21 @@ class MemoryConversationStore : ConversationStore {
     @Synchronized
     override fun appendTurn(
         conversation: Conversation,
-        text: String,
-        title: String,
+        question: Question,
         provider: TextProvider,
         model: String,
         omittedMessages: Int,
     ): Turn {
         val streaming = Answer(AnswerState.STREAMING, null, provider, model, omittedMessages, stopRequested = false, null)
         val seq = messagesOf(conversation.id).size + 1
-        val question = Message(UUID.randomUUID(), seq, TextRole.USER, text, Instant.EPOCH, answer = null)
+        val asked =
+            Message(UUID.randomUUID(), seq, TextRole.USER, question.text, Instant.EPOCH, answer = null, question.template)
         val answer = Message(UUID.randomUUID(), seq + 1, TextRole.ASSISTANT, "", Instant.EPOCH, streaming)
-        listOf(question, answer).forEach {
+        listOf(asked, answer).forEach {
             messages += it
             owners[it.id] = conversation.id
         }
-        return Turn(question, answer)
+        return Turn(asked, answer)
     }
 
     override fun keepAlive(answerId: UUID, text: String?): KeepAlive {

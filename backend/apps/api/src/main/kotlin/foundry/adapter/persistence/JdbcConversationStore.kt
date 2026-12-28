@@ -8,8 +8,10 @@ import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationStore
 import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
+import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
 import foundry.application.kinds
+import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
 import org.springframework.dao.DataIntegrityViolationException
@@ -27,7 +29,8 @@ private const val CONVERSATION_COLUMNS =
     "c.id, c.channel_id, c.content_id, c.title, c.created_by, c.message_count, c.created_at, c.last_message_at"
 
 private const val MESSAGE_COLUMNS =
-    "id, seq, role, body, created_at, state, reason, provider, model, omitted_messages, stop_requested_at, finished_at"
+    "id, seq, role, body, created_at, state, reason, provider, model, omitted_messages, stop_requested_at, finished_at, " +
+        "template_id, template_version"
 
 /** 한 바퀴가 느린 클라이언트에 쓰는 60초와 DB 대기 40초까지 막힐 수 있어 그보다 길다(ADR-045). */
 private const val NEXT_ALIVE_UNTIL = "clock_timestamp() + INTERVAL '120 seconds'"
@@ -157,8 +160,7 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
 
     override fun appendTurn(
         conversation: Conversation,
-        text: String,
-        title: String,
+        question: Question,
         provider: TextProvider,
         model: String,
         omittedMessages: Int,
@@ -171,16 +173,18 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
                 WHERE id = :id
                 """,
             )
-            .param("title", title)
+            .param("title", question.title)
             .param("id", conversation.id)
         val insert = jdbc
             .sql(
                 """
                 INSERT INTO conversation_messages
-                    (id, channel_id, conversation_id, seq, role, body, state, provider, model, omitted_messages, alive_until)
+                    (id, channel_id, conversation_id, seq, role, body, template_id, template_version,
+                     state, provider, model, omitted_messages, alive_until)
                 VALUES
-                    (:questionId, :channelId, :conversationId, :questionSeq, 'USER', :text, NULL, NULL, NULL, NULL, NULL),
-                    (:answerId, :channelId, :conversationId, :answerSeq, 'ASSISTANT', '',
+                    (:questionId, :channelId, :conversationId, :questionSeq, 'USER', :text, :templateId, :templateVersion,
+                     NULL, NULL, NULL, NULL, NULL),
+                    (:answerId, :channelId, :conversationId, :answerSeq, 'ASSISTANT', '', NULL, NULL,
                      'STREAMING', :provider, :model, :omittedMessages, $NEXT_ALIVE_UNTIL)
                 RETURNING $MESSAGE_COLUMNS
                 """,
@@ -191,18 +195,20 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
             .param("conversationId", conversation.id)
             .param("questionSeq", conversation.messageCount + 1)
             .param("answerSeq", conversation.messageCount + 2)
-            .param("text", text)
+            .param("text", question.text)
+            .param("templateId", question.template?.templateId)
+            .param("templateVersion", question.template?.version)
             .param("provider", provider.name)
             .param("model", model)
             .param("omittedMessages", omittedMessages)
-        val (question, answer) = try {
+        val (asked, answer) = try {
             count.update()
             insert.query { rs, _ -> rs.toMessage() }.list().sortedBy { it.seq }
         } catch (e: DataIntegrityViolationException) {
             // PostgreSQL 은 거절한 행을 오류 문장에 적는다. 메시지 글과 글에서 딴 제목이 로그에 남지 않게 원인을 붙이지 않는다
             throw IllegalStateException("메시지를 저장하지 못했습니다(${e.kinds()})")
         }
-        return Turn(question, answer)
+        return Turn(asked, answer)
     }
 
     override fun requestStop(conversationId: UUID, messageId: UUID) {
@@ -299,5 +305,6 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
                 finishedAt = instantOrNull("finished_at"),
             )
         },
+        template = getObject("template_id", UUID::class.java)?.let { TemplateRef(it, getInt("template_version")) },
     )
 }

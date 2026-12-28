@@ -6,6 +6,7 @@ import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
 import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.KeepAlive
+import foundry.application.conversation.Question
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -328,7 +329,7 @@ class AnswerStreamerTest {
     private fun run(vararg script: () -> TextEvent?) {
         steps = ArrayDeque(script.toList())
         closed = false
-        val turn = store.appendTurn(conversation, "질문", "질문", TextProvider.FAKE, "scripted", 0)
+        val turn = store.appendTurn(conversation, Question("질문", "질문", template = null), TextProvider.FAKE, "scripted", 0)
         val startsBefore = starts
         val startedAt = time.markNow()
         streamer.stream(turn, TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", emptyList()), client)
