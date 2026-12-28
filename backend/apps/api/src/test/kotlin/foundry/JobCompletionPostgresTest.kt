@@ -17,6 +17,7 @@ import foundry.support.eventually
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -128,7 +129,7 @@ class JobCompletionPostgresTest @Autowired constructor(
     @Test
     fun `a permanent failure ends the job at once`() {
         val job = workflow.startRun()
-        assertTrue(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
+        assertNotNull(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
         assertFailed(job, generation = 1, code = "INPUT_REJECTED")
         assertEquals(listOf("PERMANENT_ERROR"), workflow.outcomes(job))
     }
@@ -139,7 +140,7 @@ class JobCompletionPostgresTest @Autowired constructor(
         val job = workflow.startRun()
         val waits = (1..3).map { generation ->
             val running = accept(job, generation)
-            assertTrue(completion.fail(running, RetryableJobException("PROVIDER_BUSY")))
+            assertNotNull(completion.fail(running, RetryableJobException("PROVIDER_BUSY")))
             assertRefused(job, running)
             if (generation == 3) return@map null
             val row = workflow.jobRow(job)
@@ -163,7 +164,7 @@ class JobCompletionPostgresTest @Autowired constructor(
     @Test
     fun `a provider can ask for a longer wait`() {
         val job = workflow.startRun()
-        assertTrue(completion.fail(accept(job), RetryableJobException("PROVIDER_BUSY", Duration.ofMinutes(7))))
+        assertNotNull(completion.fail(accept(job), RetryableJobException("PROVIDER_BUSY", Duration.ofMinutes(7))))
         assertEquals(420, waitSeconds(job))
     }
 
@@ -266,7 +267,7 @@ class JobCompletionPostgresTest @Autowired constructor(
     private fun write(owner: AcceptedJob, write: Write): Boolean = when (write) {
         Write.HEARTBEAT -> completion.heartbeat(owner)
         Write.SUCCEED -> completion.succeed(owner)
-        Write.FAIL -> completion.fail(owner, PermanentJobException("STALE_OWNER"))
+        Write.FAIL -> completion.fail(owner, PermanentJobException("STALE_OWNER")) != null
     }
 
     private fun accept(job: Job, generation: Int = 1): AcceptedJob =

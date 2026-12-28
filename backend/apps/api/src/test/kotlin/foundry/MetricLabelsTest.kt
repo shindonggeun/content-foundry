@@ -4,6 +4,7 @@ import foundry.adapter.metrics.CallOperation
 import foundry.adapter.metrics.CallOutcome
 import foundry.adapter.metrics.CallTarget
 import foundry.adapter.security.BcryptPasswordHasher
+import foundry.application.job.DeadLetterReason
 import foundry.application.job.IgnoreReason
 import foundry.application.job.JobType
 import foundry.support.KafkaEnv
@@ -38,7 +39,7 @@ import java.util.concurrent.TimeUnit
 /** P5-02. 라벨에는 코드에 있는 값만 있다. ID 나 사용자 값이 들어가면 series 가 끝없이 늘고 밖으로 새어 나간다. */
 @WorkflowTest
 class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
-    private val env = KafkaEnv("job.discovery.v1", "workflow.events.v1")
+    private val env = KafkaEnv(COMMANDS, "$COMMANDS.dlt", EVENTS, "$EVENTS.dlt")
     private val admin = workflow.jdbc.addUser(BcryptPasswordHasher(), admin = true)
 
     @BeforeEach
@@ -48,12 +49,16 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
     fun `labels hold only values that exist in the code`() {
         val planted = "label-canary-${UUID.randomUUID()}"
         val extended = CountDownLatch(1)
-        val handler = RecordingHandler { _, _ ->
-            extended.await(60, TimeUnit.SECONDS)
+        val handler = RecordingHandler { job, _ ->
+            when (job.attempt) {
+                1 -> extended.await(60, TimeUnit.SECONDS)
+                // lease 를 잃으면 interrupt 된다
+                2 -> Thread.sleep(60_000)
+            }
             error(planted)
         }
         startWorkflowApi { api ->
-            startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms", "--METRICS_PORT=0", "--foundry.metrics.state-interval=1s")
+            startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms", "--METRICS_PORT=0", "--foundry.metrics.state-interval=1s", "--foundry.recovery.poll-interval=100ms")
                 .use { orchestrator ->
                     startRole(env, "worker", "--METRICS_PORT=0", "--foundry.worker.heartbeat-interval=200ms", handler = handler).use { worker ->
                         val channel = useApi(api, planted)
@@ -61,14 +66,15 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
                         eventually {
                             worker.series().value("foundry_job_heartbeats_total", "job_type" to "discovery_run", "result" to "extended") >= 1.0
                         }
-                        extended.countDown()
-                        eventually { worker.runs("threw") == 1.0 }
                         // 같은 표본에서 읽어야 한다. 앞의 표본에는 아직 실행 중인 작업이 없을 수 있다
                         eventually { orchestrator.series().run { jobs("other", "ready") == 1.0 && jobs("discovery_run", "running") == 1.0 } }
+                        extended.countDown()
+                        countRecovery(channel, orchestrator, worker)
+                        countDeadLetters(orchestrator, worker)
 
                         val (web, state, work) = listOf(api, orchestrator, worker).map { it.series() }
-                        assertEquals(1.0, state.value("foundry_outbox_published_total", "result" to "acked"))
-                        assertEquals(1.0, work.value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run"))
+                        assertTrue(state.value("foundry_outbox_published_total", "result" to "acked") >= 3.0)
+                        assertEquals(3.0, work.value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run"))
                         val uris = web.filter { it.name == "http_server_requests_seconds_count" }.map { it.labels.getValue("uri") }.toSet()
                         assertTrue(uris.containsAll(TEMPLATES), "$uris")
 
@@ -82,6 +88,40 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
                 }
         }
     }
+
+    /** 재시도, 회수, 실패를 한 번씩 거친다. 실제로 커밋된 자리에서 한 번만 세는지 본다. */
+    private fun countRecovery(channel: UUID, orchestrator: ConfigurableApplicationContext, worker: ConfigurableApplicationContext) {
+        fun completions(result: String) =
+            worker.series().value("foundry_job_completions_total", "job_type" to "discovery_run", "result" to result)
+        eventually { completions("retry_wait") == 1.0 }
+        change(channel, "RETRY_WAIT", "next_run_at = clock_timestamp()")
+        eventually { worker.series().value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run") == 2.0 }
+        change(channel, "RUNNING", "lease_until = clock_timestamp() - INTERVAL '1 second'")
+        eventually { completions("failed") == 1.0 }
+
+        assertEquals(listOf(2.0, 1.0), listOf("threw", "lease_lost").map { worker.runs(it) })
+        assertEquals(listOf(1.0, 0.0, 0.0), listOf("retry_wait", "lease_lost", "error").map { completions(it) })
+        val counted = orchestrator.series()
+        assertEquals(1.0, counted.value("foundry_job_retries_total", "job_type" to "discovery_run"), "회수는 재시도로 세지 않는다")
+        assertEquals(1.0, counted.value("foundry_job_lease_reclaimed_total", "job_type" to "discovery_run", "result" to "ready"))
+    }
+
+    /** 두 구독이 결함 레코드를 옮긴 것을 센다. */
+    private fun countDeadLetters(orchestrator: ConfigurableApplicationContext, worker: ConfigurableApplicationContext) {
+        listOf(COMMANDS, EVENTS).forEach { env.send(it, 0, listOf("{}")) }
+        listOf(worker to "discovery-v1", orchestrator to "orchestrator-v1").forEach { (app, role) ->
+            eventually {
+                app.series().value(
+                    "foundry_dead_letters_total", "consumer_role" to role, "reason" to "unsupported_version", "result" to "published",
+                ) == 1.0
+            }
+        }
+        listOf(COMMANDS, EVENTS).forEach { assertEquals(1, env.records("$it.dlt").size) }
+    }
+
+    private fun change(channel: UUID, status: String, set: String) = assertEquals(
+        1, workflow.jdbc.sql("UPDATE jobs SET $set WHERE channel_id = ? AND status = ?").params(channel, status).update(),
+    )
 
     /** ID 와 사용자 값이 든 요청을 성공과 실패로 보낸다. */
     private fun useApi(api: ConfigurableApplicationContext, planted: String): UUID {
@@ -122,6 +162,8 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
         series().value("foundry_job_run_seconds_count", "job_type" to "discovery_run", "outcome" to outcome)
 
     private companion object {
+        const val COMMANDS = "job.discovery.v1"
+        const val EVENTS = "workflow.events.v1"
         val UUID_SHAPE = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-")
         val TEMPLATES = listOf("/api/v1/jobs/{jobId}", "/api/v1/contents/{contentId}", "/api/v1/contents/{contentId}/history")
 
@@ -133,8 +175,10 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
             ),
             "result" to setOf(
                 "accepted", "duplicate", "ignored", "error", "extended", "rejected", "succeeded", "lease_lost", "acked", "failed",
+                "retry_wait", "needs_reconciliation", "ready", "published", "unconfirmed",
             ),
-            "reason" to labels(IgnoreReason.entries) + "none",
+            "reason" to labels(IgnoreReason.entries) + labels(DeadLetterReason.entries) + "none",
+            "consumer_role" to setOf("discovery-v1", "orchestrator-v1"),
             "outcome" to labels(CallOutcome.entries) + setOf("returned", "threw", "lease_lost"),
             "target" to labels(CallTarget.entries),
             "operation" to labels(CallOperation.entries),

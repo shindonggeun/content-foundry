@@ -1,5 +1,6 @@
 package foundry.adapter.kafka
 
+import foundry.application.job.DeadLetterReason
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord
@@ -59,7 +60,7 @@ class DeadLetterPublisher(kafka: KafkaSettings) : DisposableBean {
             "dlt-original-offset" to record.offset(),
             "dlt-original-timestamp" to record.timestamp(),
             "dlt-consumer-role" to consumerRole,
-            "dlt-reason" to if (field == "schemaVersion") "UNSUPPORTED_VERSION" else "ENVELOPE_INVALID",
+            "dlt-reason" to DeadLetterReason.of(field),
             "dlt-field" to field,
         ) + if (omitted) mapOf("dlt-body" to "OMITTED", "dlt-body-bytes" to record.serializedValueSize()) else emptyMap()
         headers.forEach { (name, value) -> letter.headers().add(name, "$value".toByteArray()) }

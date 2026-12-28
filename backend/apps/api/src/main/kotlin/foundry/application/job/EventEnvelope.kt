@@ -14,6 +14,16 @@ object WorkflowEvents {
     val JOB_RESULTS = setOf(JOB_SUCCEEDED, JOB_FAILED)
 }
 
+/** 레코드를 DLT 로 옮기는 이유. 이름이 그대로 `dlt-reason` 헤더의 값이다. 업무 실패는 옮기지 않는다. */
+enum class DeadLetterReason {
+    UNSUPPORTED_VERSION, ENVELOPE_INVALID;
+
+    companion object {
+        /** @param field 결함이 있는 봉투의 필드 */
+        fun of(field: String) = if (field == "schemaVersion") UNSUPPORTED_VERSION else ENVELOPE_INVALID
+    }
+}
+
 /**
  * Kafka 로 보낼 봉투. 필드 이름이 그대로 JSON 키가 되고, 값이 없는 키도 null 로 보낸다.
  * 형식은 `contracts/kafka/event-envelope-v1.schema.json` 에 있다.

@@ -26,6 +26,15 @@ tests:
         values: 0+10x80
       - series: foundry_external_call_seconds_count{instance="a",target="storage",operation="open",outcome="unavailable"}
         values: 0x20 1x60
+      - series: foundry_job_retries_total{instance="a",job_type="discovery_run"}
+        values: 0x20 3x60
+      - series: foundry_job_lease_reclaimed_total{instance="a",job_type="discovery_run",result="ready"}
+        values: 0x20 1x60
+      - series: foundry_dead_letters_total{instance="a",consumer_role="discovery-v1",reason="envelope_invalid",result="published"}
+        values: 0x80
+      # 한 번 놓치고 바로 옮겼다
+      - series: foundry_dead_letters_total{instance="a",consumer_role="discovery-v1",reason="envelope_invalid",result="unconfirmed"}
+        values: 0x20 1x60
     promql_expr_test:
       - expr: ALERTS
         eval_time: 4m
@@ -64,6 +73,37 @@ tests:
           - labels: '{alertname="FoundryJobRunningTooLong"}'
             value: 1
           - labels: '{alertname="FoundryJobLeaseExpired"}'
+            value: 1
+
+  - name: 재시도 급증, 되풀이된 회수, 옮긴 결함 레코드, 막힌 파티션
+    interval: 15s
+    input_series:
+      - series: foundry_state_sample_timestamp_seconds{instance="a"}
+        values: 0+15x80
+      # 두 orchestrator 가 나눠 처리한 것을 합친다
+      - series: foundry_job_retries_total{instance="a",job_type="discovery_run"}
+        values: 0x10 0+1x6 6x60
+      - series: foundry_job_retries_total{instance="b",job_type="discovery_run"}
+        values: 0x10 0+1x6 6x60
+      - series: foundry_job_lease_reclaimed_total{instance="a",job_type="discovery_run",result="ready"}
+        values: 0x10 2x66
+      - series: foundry_job_lease_reclaimed_total{instance="a",job_type="discovery_run",result="failed"}
+        values: 0x20 2x56
+      - series: foundry_dead_letters_total{instance="a",consumer_role="orchestrator-v1",reason="envelope_invalid",result="published"}
+        values: 0x20 1x56
+      - series: foundry_dead_letters_total{instance="a",consumer_role="discovery-v1",reason="unsupported_version",result="unconfirmed"}
+        values: 0+1x80
+    promql_expr_test:
+      - expr: count by (alertname, job_type, consumer_role) (ALERTS{alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - labels: '{alertname="FoundryJobRetriesSurge", job_type="discovery_run"}'
+            value: 1
+          - labels: '{alertname="FoundryJobLeaseReclaimed", job_type="discovery_run"}'
+            value: 1
+          - labels: '{alertname="FoundryDeadLetters", consumer_role="orchestrator-v1"}'
+            value: 1
+          - labels: '{alertname="FoundryDeadLetterUnconfirmed", consumer_role="discovery-v1"}'
             value: 1
 
   - name: 다른 환경의 새 값이 멈춘 환경을 가리지 않는다

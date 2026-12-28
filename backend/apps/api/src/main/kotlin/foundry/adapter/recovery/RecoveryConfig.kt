@@ -1,5 +1,6 @@
 package foundry.adapter.recovery
 
+import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.JobRecovery
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
@@ -22,5 +23,6 @@ class RecoveryConfig {
         JobRecovery(jobs, outbox, settings.joinGrace)
 
     @Bean
-    fun jobRecoveryLoop(recovery: JobRecovery, settings: RecoverySettings) = JobRecoveryLoop(recovery, settings)
+    fun jobRecoveryLoop(recovery: JobRecovery, settings: RecoverySettings, metrics: JobMetrics) =
+        JobRecoveryLoop(recovery, settings, metrics)
 }

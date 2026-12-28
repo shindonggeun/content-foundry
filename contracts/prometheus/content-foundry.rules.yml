@@ -49,7 +49,7 @@ groups:
           service: content-foundry
         annotations:
           summary: "{{ $labels.job_type }} 작업이 120초 넘게 시작되지 않았습니다"
-      # 만료된 lease 를 회수하기 전(#21)에는 저절로 풀리지 않는다. 회수한 뒤에는 그 주기보다 길게 늘린다
+      # orchestrator 가 5초마다 회수한다. 남아 있으면 회수가 멈췄거나 이 버전이 모르는 종류의 작업이다
       - alert: FoundryJobLeaseExpired
         expr: max by (job_type) (max_over_time(foundry_jobs_lease_expired[1m])) > 0
         for: 2m
@@ -57,7 +57,7 @@ groups:
           severity: warning
           service: content-foundry
         annotations:
-          summary: "{{ $labels.job_type }} 작업의 lease 가 만료됐습니다"
+          summary: "{{ $labels.job_type }} 작업의 만료된 lease 가 2분 넘게 회수되지 않았습니다"
       # 렌더처럼 오래 걸리는 작업은 그 작업을 더하는 이슈(#53)가 따로 정한다
       - alert: FoundryJobRunningTooLong
         expr: max by (job_type) (max_over_time(foundry_jobs_oldest_age_seconds{status="running"}[1m])) > 1800
@@ -87,6 +87,41 @@ groups:
         annotations:
           summary: "{{ $labels.job_type }} 작업이 15분에 3번 이상 예외로 끝났습니다"
       # 동작별로 나눈다. 합치면 성공한 poll 이 제출의 유실을 묽힌다
+      - alert: FoundryJobRetriesSurge
+        expr: sum by (job_type) (increase(foundry_job_retries_total[15m])) >= 10
+        for: 0m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: "{{ $labels.job_type }} 작업을 15분에 10번 이상 다시 시도했습니다"
+      # 회수되면 FoundryJobLeaseExpired 는 울리지 않는다. worker 가 되풀이해 죽는 것은 여기서 드러난다
+      - alert: FoundryJobLeaseReclaimed
+        expr: sum by (job_type) (increase(foundry_job_lease_reclaimed_total[15m])) >= 3
+        for: 0m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: "{{ $labels.job_type }} 작업의 만료된 lease 를 15분에 3번 이상 회수했습니다"
+      # 결함 레코드는 저절로 다시 처리되지 않으므로 하나라도 알린다
+      - alert: FoundryDeadLetters
+        expr: sum by (consumer_role) (increase(foundry_dead_letters_total{result="published"}[15m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: "{{ $labels.consumer_role }} 가 결함 레코드를 DLT 로 옮겼습니다"
+      # 확인하지 못하면 그 파티션의 뒤 레코드가 모두 기다린다. 발행 제한 20초와 재시도 간격 5초보다 넉넉히 본다
+      - alert: FoundryDeadLetterUnconfirmed
+        expr: sum by (consumer_role) (increase(foundry_dead_letters_total{result="unconfirmed"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: "{{ $labels.consumer_role }} 가 결함 레코드를 DLT 로 옮기지 못해 파티션이 막혔습니다"
       - alert: FoundryExternalCallErrors
         expr: |
           sum by (target, operation) (rate(foundry_external_call_seconds_count{outcome=~"lost|unavailable|error"}[10m]))

@@ -49,7 +49,7 @@ class JobSaturationKafkaTest @Autowired constructor(
 ) {
     private val env = KafkaEnv(TOPIC)
     private val runner = JobRunner(
-        completion::heartbeat, completion::succeed, completion::fail,
+        completion::heartbeat, completion::succeed, { job, failure -> completion.fail(job, failure) != null },
         leaseTtl = Duration.ofSeconds(60), heartbeatInterval = Duration.ofSeconds(15),
         shutdownGrace = Duration.ofSeconds(10), heartbeatThreads = 2,
     )

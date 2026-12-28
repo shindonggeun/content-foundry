@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -90,7 +91,7 @@ class JobRecoveryPostgresTest @Autowired constructor(
         val before = state(job)
         assertFalse(completion.heartbeat(old))
         assertFalse(completion.succeed(old))
-        assertFalse(completion.fail(old, PermanentJobException("STALE_OWNER")))
+        assertNull(completion.fail(old, PermanentJobException("STALE_OWNER")))
         val late = workflow.command(job).copy(eventId = UUID.randomUUID())
         assertEquals(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), acceptance.accept(late))
         assertEquals(before, state(job))
@@ -347,8 +348,8 @@ class JobRecoveryPostgresTest @Autowired constructor(
         private fun end(running: AcceptedJob, failure: Throwable?) = when (failure) {
             null -> completion.succeed(running)
             is ProviderRejectedException ->
-                completion.fail(running, RetryableJobException("PROVIDER_REJECTED", failure.retryAfter, failure))
-            else -> completion.fail(running, failure)
+                completion.fail(running, RetryableJobException("PROVIDER_REJECTED", failure.retryAfter, failure)) != null
+            else -> completion.fail(running, failure) != null
         }
 
         fun recover() {
@@ -360,7 +361,7 @@ class JobRecoveryPostgresTest @Autowired constructor(
     /** [scan] 이 움직여야 하는 작업. */
     private fun stuck(scan: Scan): Job = when (scan) {
         Scan.DUE -> workflow.startRun().also {
-            check(completion.fail(accept(it), RetryableJobException("PROVIDER_BUSY")))
+            checkNotNull(completion.fail(accept(it), RetryableJobException("PROVIDER_BUSY")))
             workflow.makeDue(it)
         }
         Scan.EXPIRED -> workflow.startRun().also {
