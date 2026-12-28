@@ -1,6 +1,6 @@
 # 인터페이스와 데이터 계약
 
-이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE와 `PATCH /contents`는 #22, 예산과 공급사 요청의 정산은 #23)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
+이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE와 `PATCH /contents`는 #22)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
 
 ## PostgreSQL과 일관성
 
@@ -113,7 +113,7 @@
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
 | 알림 설정 | `GET /api/v1/notification-settings`, `PUT/DELETE .../muted-kinds/{kind}`, `PUT/DELETE .../quiet-hours` | 푸시로 받지 않을 종류와 조용한 시간. 알림함에는 그대로 쌓임 |
 | 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
-| 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 예약·실사용·추정·불명을 구분하고 비밀 값은 제외. 정책 변경은 `If-Match`와 감사 기록, 정산은 영수증 기준으로 멱등 처리 |
+| 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 정산은 아래 규칙을 따른다 |
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
@@ -197,7 +197,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - TOTP를 켜거나 해제하면 그 사용자의 다른 세션은 끝난다. 이미 켜진 TOTP를 바꾸려면 코드로 해제한 뒤 다시 등록한다.
 - 시도는 로그인 ID, 접속 주소(IPv6는 /64), 코드 확인은 사용자별로 24시간 동안 센다. 로그인 ID와 사용자는 5번, 주소는 20번째 시도부터 5초에서 두 배씩 늘려 최대 15분을 기다리게 한다. 막힌 동안의 요청은 세지 않는다. 없는 로그인 ID도 똑같이 세므로 응답으로 계정이 있는지 알 수 없다.
 - 접속 주소는 직접 연결한 주소다. 그 주소가 `AUTH_TRUSTED_PROXIES`(CIDR 목록)에 있을 때만 `X-Forwarded-For`를 오른쪽부터 읽어 목록에 없는 첫 주소를 쓴다. 화면 서버(Next.js)는 브라우저가 보낸 `X-Forwarded-For`를 덮어쓰지 않고 그대로 넘긴다. 그래서 화면 서버 주소는, 그 앞에 접속 주소를 이 헤더에 덧붙이거나 덮어쓰는 프록시가 있을 때만 목록에 넣는다. 목록에 넣지 않으면 화면으로 온 모든 로그인을 한 주소로 센다. 이 설정은 Host 검사(`API_ALLOWED_HOSTS`)와 따로 동작하고 `X-Forwarded-Host`는 읽지 않는다.
-- 계정 연결, 유튜브 공개, 한도 변경은 요청을 접수하는 API 트랜잭션에서 `RecentMfa`로 10분 안의 2단계 인증을 확인한다. worker에는 세션이 없으므로 나중에 실행할 때는 저장된 승인만 확인하고, 세션 ID를 작업이나 메시지에 넣지 않는다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다.
+- 계정 연결, 유튜브 공개, 한도 변경, 공급사 요청의 정산은 요청을 접수하는 API 트랜잭션에서 `RecentMfa`로 10분 안의 2단계 인증을 확인한다. worker에는 세션이 없으므로 나중에 실행할 때는 저장된 승인만 확인하고, 세션 ID를 작업이나 메시지에 넣지 않는다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다.
 - 인증 요청은 세션 없음(401), `MFA_REQUIRED`(401), CSRF(403), 형식(400), 시도 제한(429), 상태(409), 틀린 값(422) 순서로 검사한다.
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
@@ -559,3 +559,10 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | 자막 범위 | 렌더 전에 Chromium으로 잰 자막 상자가 안전 영역 안, 자막 시간이 영상 길이 안. 완성된 영상에서 글자를 읽어 확인하지는 않음 |
 
 영수증은 요청과 한도마다 한 번만 원장에 들어간다. 원장의 `event_key`는 예약이 `<요청>:<한도>:RESERVE`, 해제와 정산이 `<요청>:<한도>:CLOSE`다. `UNKNOWN`은 원장에 적지 않고 예약을 유지하므로 뒤에 온 `SETTLED`가 그대로 반영된다. 같은 내용의 정산이 다시 오면 무시하고, 내용이 다른 두 번째 정산은 원장을 바꾸지 않는다. 적힌 것보다 큰 사용량이나 현금이면 한도를 막고 알린다. 영수증의 요청 키, 공급사, 방식, 기능, 단위, 예상 최대치가 요청과 하나라도 다르면 받지 않는다.
+
+사람이 `POST /provider-requests/{id}/reconcile`로 닫을 때의 규칙:
+
+- `outcome`은 `SETTLED`나 `RELEASED`다. 접수됐으면 실제 사용량으로 `SETTLED`, 접수되지 않은 것이 확실할 때만 `RELEASED`다.
+- 보냈을 수 있는 요청을 `RELEASED`로 닫으려면 `confirmedNotAccepted: true`가 있어야 한다. 공급사가 접수한 기록(`accepted: true`)이 있으면 그래도 거절한다. 쓴 것이 없으면 `SETTLED`와 사용량 0으로 닫는다.
+- 요청을 낸 작업이 실행 중이거나, 취소한 뒤 앞의 lease가 끝나지 않았으면 닫지 않는다.
+- 같은 값으로 이미 닫혔으면 200과 `applied: false`, 다른 값으로 닫혔으면 422다. 422여도 더 큰 사용량이나 현금에 따른 차단과 알림은 남는다.
