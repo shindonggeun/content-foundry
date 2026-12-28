@@ -2,6 +2,8 @@ package foundry.application.conversation
 
 import foundry.application.ActionNotAllowedException
 import foundry.application.ResourceNotFoundException
+import foundry.application.UnprocessableRequestException
+import foundry.application.VersionConflictException
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
@@ -11,6 +13,8 @@ import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.RequestScope
 import foundry.application.idempotency.StoredResponse
 import foundry.application.kinds
+import foundry.application.prompt.PromptComposer
+import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextPort
 import foundry.application.text.TextRequest
@@ -29,6 +33,7 @@ class AnswerService(
     private val requests: IdempotentRequests,
     private val transactions: TransactionOperations,
     private val conversations: ConversationStore,
+    private val prompts: PromptComposer,
     private val limits: TextLimitStore,
     private val provider: TextPort,
     private val streamer: AnswerStreamer,
@@ -45,8 +50,16 @@ class AnswerService(
      * @throws ActionNotAllowedException 대화를 만든 사람이 아니다. 다른 사람의 글이 연결한 사람의 구독으로 나가지 않게 한다
      * @throws AnswerInProgressException 앞 답변이 끝나지 않았거나 서버가 만드는 답변이 많다
      * @throws ProviderPausedException 공급사가 한도에 닿아 멈춰 있다
+     * @throws UnprocessableRequestException 템플릿을 채울 수 없다
+     * @throws VersionConflictException 채운 글이 미리 본 글과 다르다
      */
-    fun send(actor: Actor, conversationId: UUID, text: String, request: IdempotentRequest, client: AnswerClient) {
+    fun send(
+        actor: Actor,
+        conversationId: UUID,
+        input: MessageInput,
+        request: IdempotentRequest,
+        client: AnswerClient,
+    ) {
         val conversation = conversations.findByMember(conversationId, actor.userId) ?: throw ResourceNotFoundException()
         access.require(actor, conversation.channelId, ChannelAction.EDIT_CONTENT)
         if (conversation.createdBy != actor.userId) throw ActionNotAllowedException()
@@ -58,10 +71,12 @@ class AnswerService(
             transactions.execute {
                 requests.run(RequestScope(actor.userId, conversation.channelId), request) {
                     val locked = lockIdle(conversationId)
+                    // 재전송은 여기까지 오지 않는다. 템플릿을 보관하거나 말투를 바꾼 뒤에도 저장된 상태를 받는다
+                    val question = questionOf(locked, input)
                     // 재전송과 거절은 자리를 쓰지 않게 마지막에 잡는다
                     reserved = slots.tryAcquire()
                     if (!reserved) throw AnswerInProgressException("서버에서 만드는 답변이 많습니다. 잠시 뒤 다시 보내 주세요")
-                    val new = append(locked, actor, text)
+                    val new = append(locked, actor, question)
                     accepted = new
                     // 글을 한 번 더 남기지 않는다. 재전송은 이 ID 로 지금 상태를 읽는다
                     StoredResponse(200, new.turn.answer.id.toString())
@@ -88,13 +103,20 @@ class AnswerService(
         return conversation
     }
 
-    private fun append(conversation: Conversation, actor: Actor, text: String): Accepted {
+    private fun questionOf(conversation: Conversation, input: MessageInput): Question = when (input) {
+        is MessageInput.Text -> Question(input.text, titleOf(input.text), template = null)
+        is MessageInput.Template -> {
+            val prompt = prompts.compose(conversation.channelId, input.prompt)
+            val template = prompt.template.summary
+            Question(prompt.text, title = template.name, TemplateRef(template.id, template.version))
+        }
+    }
+
+    private fun append(conversation: Conversation, actor: Actor, question: Question): Accepted {
         val recent = conversations.findMessages(conversation.id, before = null, MAX_CONTEXT_MESSAGES)
-        val context = contextWindow(recent, text)
+        val context = contextWindow(recent, question.text)
         val omitted = conversation.messageCount - (context.size - 1)
-        val turn = conversations.appendTurn(
-            conversation, text, titleOf(text), provider.provider, provider.model, omitted,
-        )
+        val turn = conversations.appendTurn(conversation, question, provider.provider, provider.model, omitted)
         return Accepted(turn, TextRequest(actor.userId, UsePurpose.USER_REQUEST, INSTRUCTIONS, context))
     }
 

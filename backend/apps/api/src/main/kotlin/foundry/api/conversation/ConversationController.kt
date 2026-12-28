@@ -5,11 +5,12 @@ import foundry.api.UUID_TEXT
 import foundry.api.idempotencyKey
 import foundry.api.invalid
 import foundry.api.parseLimit
+import foundry.api.parseTimeCursor
 import foundry.api.parseUuid
 import foundry.api.readTextFields
+import foundry.api.timeCursor
 import foundry.api.toResponseEntity
 import foundry.api.traceId
-import foundry.application.MULTI_LINE_TEXT_WITH_TABS
 import foundry.application.ONE_LINE_TEXT
 import foundry.application.auth.Session
 import foundry.application.conversation.AnswerReason
@@ -39,7 +40,6 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 class ConversationResponse(
@@ -68,7 +68,10 @@ class MessageResponse(
     val text: String,
     val createdAt: Instant,
     val answer: AnswerResponse?,
+    val template: TemplateRefResponse?,
 )
+
+class TemplateRefResponse(val templateId: UUID, val version: Int)
 
 class AnswerResponse(
     val state: AnswerState,
@@ -91,6 +94,7 @@ internal fun Message.toResponse() = MessageResponse(
             it.state, it.reason, it.provider, it.model, it.omittedMessages, it.stopRequested, it.finishedAt,
         )
     },
+    template = template?.let { TemplateRefResponse(it.templateId, it.version) },
 )
 
 @RestController
@@ -139,10 +143,10 @@ class ConversationController(
             session.actor,
             parseUuid("channelId", channelId),
             contentId?.let { parseUuid("contentId", it) },
-            cursor?.let(::parseCursor),
+            cursor?.let { parseTimeCursor(it, ::ConversationPosition) },
             parseLimit(limit),
         )
-        return ConversationPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())
+        return ConversationPageResponse(page.items.map { it.toResponse() }, page.next?.let { timeCursor(it.createdAt, it.id) })
     }
 
     @GetMapping("/api/v1/conversations/{conversationId}")
@@ -175,12 +179,12 @@ class ConversationController(
     ) {
         val conversation = parseUuid("conversationId", conversationId)
         val key = request.idempotencyKey()
-        val body = request.readTextFields(TEXT)
-        val hash = requestHash("POST", "/api/v1/conversations/$conversation/messages", body)
+        val body = request.readMessage()
+        val hash = requestHash("POST", "/api/v1/conversations/$conversation/messages", body.fields)
         answers.send(
             session.actor,
             conversation,
-            body.getValue(TEXT.name),
+            body.input,
             IdempotentRequest("sendMessage", key, hash),
             AnswerEvents(response, json),
         )
@@ -197,14 +201,6 @@ class ConversationController(
         return conversations.stop(session.actor, conversation, parseUuid("messageId", messageId)).toResponse()
     }
 
-    private fun parseCursor(value: String): ConversationPosition {
-        val (micros, id) = CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", CURSOR_PROBLEM)
-        return ConversationPosition(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
-    }
-
-    /** DB 시각은 마이크로초까지라 잃는 값이 없다. */
-    private fun ConversationPosition.toCursor() = "${ChronoUnit.MICROS.between(Instant.EPOCH, createdAt)}_$id"
-
     private fun Conversation.toResponse() = ConversationResponse(
         conversationId = id,
         channelId = channelId,
@@ -219,9 +215,7 @@ class ConversationController(
     private companion object {
         val CONTENT_ID = TextField("contentId", 36..36, UUID_TEXT, required = false)
         val TITLE = TextField("title", 1..100, ONE_LINE_TEXT, required = false)
-        val TEXT = TextField("text", 1..10_000, MULTI_LINE_TEXT_WITH_TABS)
 
-        val CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
         val SEQ = Regex("[1-9][0-9]{0,8}")
         const val CURSOR_PROBLEM = "앞 응답의 nextCursor 여야 합니다"
     }

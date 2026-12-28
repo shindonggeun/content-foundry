@@ -2,7 +2,7 @@ package foundry.api.channel
 
 import foundry.api.IntegerField
 import foundry.api.TextField
-import foundry.api.invalid
+import foundry.api.expectedVersion
 import foundry.api.parseUuid
 import foundry.api.readJsonObject
 import foundry.api.traceId
@@ -13,7 +13,6 @@ import foundry.application.channel.ProductionSettingsService
 import foundry.application.channel.ProductionSettingsValues
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
-import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -27,7 +26,6 @@ import java.time.LocalTime
 import java.util.UUID
 
 private const val PATH = "/api/v1/channels/{channelId}/production-settings"
-private val ETAG = Regex("\"([1-9][0-9]{0,8})\"")
 private val ID = Regex("[a-z0-9]+(-[a-z0-9]+)*")
 private val TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -86,11 +84,6 @@ class ProductionSettingsController(private val settings: ProductionSettingsServi
         request.readJsonObject(CHECKS).toValues(),
         request.traceId,
     ).toResponse()
-
-    /** 조회가 준 ETag 하나만 받는다. `*` 와 약한 ETag 는 어느 버전을 읽었는지 알려 주지 않는다. */
-    private fun HttpServletRequest.expectedVersion(): Int =
-        getHeaders(HttpHeaders.IF_MATCH).toList().singleOrNull()?.let(ETAG::matchEntire)?.groupValues?.get(1)?.toInt()
-            ?: invalid(HttpHeaders.IF_MATCH, "조회 응답의 ETag 하나가 필요합니다")
 
     private fun ProductionSettings.toResponse(): ResponseEntity<ProductionSettingsResponse> {
         val body = ProductionSettingsBody(

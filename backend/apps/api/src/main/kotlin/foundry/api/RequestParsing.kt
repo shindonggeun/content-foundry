@@ -1,11 +1,14 @@
 package foundry.api
 
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.HttpHeaders
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonPointer
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 /** 형식이 틀린 요청. 400 이고 항목별 이유를 모두 담는다. */
@@ -72,6 +75,8 @@ private const val MAX_BODY_BYTES = 64 * 1024
 /** 모르는 필드를 이만큼만 알려 준다. 오류 응답이 요청만큼 커지지 않게 한다. */
 private const val MAX_UNKNOWN_FIELDS = 10
 private val IDEMPOTENCY_KEY = Regex("[!-~]{8,128}")
+private val ETAG = Regex("\"(0|[1-9][0-9]{0,8})\"")
+private val TIME_CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
 internal val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 /** 중복 키는 뒤의 값으로 조용히 덮이지 않게 거절한다. */
@@ -85,10 +90,13 @@ fun HttpServletRequest.readTextFields(vararg fields: BodyField): Map<String, Str
  * 닫힌 JSON 객체를 통째로 읽는다. 배열이 있거나 null 이 빠진 필드와 다를 때 쓴다.
  * [checks] 는 필드마다 틀린 이유를 답하고, 여기 없는 필드는 거절한다.
  */
-fun HttpServletRequest.readJsonObject(checks: Map<String, (JsonNode?) -> String?>): JsonNode {
+fun HttpServletRequest.readJsonObject(checks: Map<String, (JsonNode?) -> String?>): JsonNode =
+    readJsonObject { it.problems(checks) }
+
+/** 객체 안의 객체까지 검사할 때 쓴다. [problems] 는 [unknownFields] 를 포함해 틀린 곳을 모두 답한다. */
+internal fun HttpServletRequest.readJsonObject(problems: (JsonNode) -> List<ErrorDetail>): JsonNode {
     val root = parseObject(readBody())
-    val problems = root.problems(checks)
-    if (problems.isNotEmpty()) throw InvalidRequestException(problems)
+    problems(root).let { if (it.isNotEmpty()) throw InvalidRequestException(it) }
     return root
 }
 
@@ -116,9 +124,13 @@ private fun parseObject(body: ByteArray): JsonNode = try {
 }.also { if (!it.isObject) invalid("", "JSON 객체가 필요합니다") }
 
 private fun JsonNode.problems(checks: Map<String, (JsonNode?) -> String?>): List<ErrorDetail> =
-    (propertyNames() - checks.keys).take(MAX_UNKNOWN_FIELDS)
-        .map { ErrorDetail(JsonPointer.empty().appendProperty(it).toString(), "모르는 필드입니다") } +
+    unknownFields(checks.keys) +
         checks.mapNotNull { (name, problem) -> problem(this[name])?.let { ErrorDetail("/$name", it) } }
+
+/** [at] 은 이 객체의 JSON Pointer 다. 본문 자체면 비운다. */
+internal fun JsonNode.unknownFields(known: Set<String>, at: String = ""): List<ErrorDetail> =
+    (propertyNames() - known).take(MAX_UNKNOWN_FIELDS)
+        .map { ErrorDetail(at + JsonPointer.empty().appendProperty(it), "모르는 필드입니다") }
 
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */
 fun parseUuid(name: String, value: String): UUID =
@@ -132,4 +144,19 @@ fun HttpServletRequest.idempotencyKey(): String =
 fun parseLimit(value: String?): Int {
     if (value == null) return 20
     return value.toIntOrNull()?.takeIf { it in 1..100 } ?: invalid("limit", "1~100 의 정수여야 합니다")
+}
+
+/** 조회가 준 ETag 하나만 받는다. `*` 와 약한 ETag 는 어느 버전을 읽었는지 알려 주지 않는다. */
+fun HttpServletRequest.expectedVersion(minimum: Int = 1): Int =
+    getHeaders(HttpHeaders.IF_MATCH).toList().singleOrNull()?.let(ETAG::matchEntire)?.groupValues?.get(1)?.toInt()
+        ?.takeIf { it >= minimum }
+        ?: invalid(HttpHeaders.IF_MATCH, "조회 응답의 ETag 하나가 필요합니다")
+
+/** 최근에 만든 것부터 보여 주는 목록의 커서. DB 시각은 마이크로초까지라 잃는 값이 없다. */
+fun timeCursor(createdAt: Instant, id: UUID): String = "${ChronoUnit.MICROS.between(Instant.EPOCH, createdAt)}_$id"
+
+/** [timeCursor] 를 읽어 [position] 으로 만든다. */
+fun <T> parseTimeCursor(value: String, position: (Instant, UUID) -> T): T {
+    val (micros, id) = TIME_CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
+    return position(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
 }

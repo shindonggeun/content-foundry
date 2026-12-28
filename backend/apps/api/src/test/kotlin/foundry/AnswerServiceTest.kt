@@ -1,6 +1,8 @@
 package foundry
 
 import foundry.application.ActionNotAllowedException
+import foundry.application.UnprocessableRequestException
+import foundry.application.VersionConflictException
 import foundry.application.auth.Actor
 import foundry.application.channel.Channel
 import foundry.application.channel.ChannelAccess
@@ -13,6 +15,7 @@ import foundry.application.conversation.AnswerService
 import foundry.application.conversation.AnswerState
 import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.Conversation
+import foundry.application.conversation.MessageInput
 import foundry.application.conversation.ProviderPausedException
 import foundry.application.idempotency.IdempotencyStore
 import foundry.application.idempotency.IdempotentRequest
@@ -20,15 +23,20 @@ import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.RequestScope
 import foundry.application.idempotency.StoredRequest
 import foundry.application.idempotency.StoredResponse
+import foundry.application.prompt.PromptInput
+import foundry.application.prompt.PromptTemplate
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
 import foundry.support.MemoryConversationStore
+import foundry.support.MemoryPrompts
 import foundry.support.RecordingAnswerClient
 import foundry.support.ScriptedText
+import foundry.support.testStyle
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -175,10 +183,54 @@ class AnswerServiceTest {
         assertEquals(0, store.messagesOf(conversation.id).size)
     }
 
+    @Test
+    fun `template is filled, sent and recorded with its version`() {
+        text.opening = listOf(TextEvent.Delta("답"), TextEvent.Completed)
+        val template = prompts.add(conversation.channelId, "{{주제}}를 {{채널_말투}}로")
+        send(template, mapOf("주제" to "우주"))
+        send(text = "이어서")
+
+        val (question, _, next) = store.messagesOf(conversation.id)
+        assertEquals("우주를 친근한 존댓말로", question.text)
+        assertEquals(template.summary.id to 1, question.template?.templateId to question.template?.version)
+        assertNull(next.template)
+        assertEquals(listOf(question.text, "답", "이어서"), text.requests.last().messages.map { it.text })
+    }
+
+    /** 자리는 8개다. 거절이 자리를 쓰면 아홉 번째부터 보낼 수 없다. */
+    @Test
+    fun `variables that cannot be filled never reach the provider`() {
+        val template = prompts.add(conversation.channelId, "{{주제}}")
+        repeat(9) {
+            assertThrows(UnprocessableRequestException::class.java) { send(template, mapOf("제목" to "달"), "key-00000001") }
+        }
+        assertThrows(VersionConflictException::class.java) {
+            send(template, mapOf("주제" to "달"), "key-00000001", textHash = "0".repeat(64))
+        }
+        assertEquals(0, text.requests.size)
+        assertEquals(0, store.messagesOf(conversation.id).size)
+
+        text.opening = listOf(TextEvent.Delta("답"), TextEvent.Completed)
+        val sent = send(template, mapOf("주제" to "달"), "key-00000001")
+        assertEquals("finished COMPLETED", sent.events.last(), "고쳐서 같은 키로 다시 보낼 수 있다")
+    }
+
+    @Test
+    fun `replay does not fill the template again`() {
+        text.opening = listOf(TextEvent.Delta("답"), TextEvent.Completed)
+        val template = prompts.add(conversation.channelId, "{{채널_말투}}")
+        send(template, emptyMap(), "key-00000001")
+        prompts.style = testStyle.copy(tone = "다른 말투")
+        prompts.remove(template)
+        assertEquals("finished COMPLETED", send(template, emptyMap(), "key-00000001").events.last())
+        assertEquals(1, text.requests.size)
+    }
+
     private var role = ChannelRole.EDITOR
     private var paused: Duration? = null
     private var onCommit: () -> Unit = {}
     private val idempotency = MemoryIdempotency()
+    private val prompts = MemoryPrompts()
 
     private val limits = object : TextLimitStore {
         override fun remainingPause(provider: TextProvider) = paused
@@ -203,7 +255,7 @@ class AnswerServiceTest {
     }
 
     private val service = AnswerService(
-        ChannelAccess(channels), IdempotentRequests(idempotency), transactions, store, limits, text,
+        ChannelAccess(channels), IdempotentRequests(idempotency), transactions, store, prompts.composer, limits, text,
         AnswerStreamer(store, limits, text),
     )
 
@@ -216,9 +268,27 @@ class AnswerServiceTest {
         actor: Actor = creator,
         client: RecordingAnswerClient = RecordingAnswerClient(),
     ): RecordingAnswerClient {
-        service.send(actor, conversation.id, text, IdempotentRequest("sendMessage", key, "hash"), client)
+        send(actor, conversation, key, MessageInput.Text(text), client)
         return client
     }
+
+    private fun send(
+        template: PromptTemplate,
+        variables: Map<String, String>,
+        key: String = "key-${UUID.randomUUID()}",
+        textHash: String? = null,
+    ) = RecordingAnswerClient().also {
+        val input = PromptInput(template.summary.id, template.summary.version, variables, textHash)
+        send(creator, conversation, key, MessageInput.Template(input), it)
+    }
+
+    private fun send(
+        actor: Actor,
+        conversation: Conversation,
+        key: String,
+        input: MessageInput,
+        client: RecordingAnswerClient,
+    ) = service.send(actor, conversation.id, input, IdempotentRequest("sendMessage", key, "hash"), client)
 
     /** 공용 풀에서 기다리지 않는다. 답변이 끝나지 않으면 그 풀을 쓰는 HttpClient 의 테스트까지 멈춘다. */
     private fun sendAsync(conversation: Conversation = this.conversation, key: String = "key-${UUID.randomUUID()}") =
