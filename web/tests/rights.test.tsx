@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset, AudioTrack, AudioTrackRights, AudioTrackRightsCreate } from '@/api/client';
 import { ImportForm } from '@/components/import-form';
+import { FileLibrary } from '@/components/file-library';
 import { SoundView } from '@/components/sound-view';
 import { expiryOf } from '@/sounds/track';
 import {
@@ -216,6 +217,42 @@ describe('기록', () => {
     await press('기록');
     await screen.findByText('사용 불가로 기록됨');
     expect(sent().map((request) => request.body)).toEqual([body]);
+  });
+
+  it('기록하면 파일 보관함이 앞 판정을 다시 보이지 않는다', async () => {
+    search = `id=${CHANNEL_ID}`;
+    const list = `GET /api/v1/channels/${CHANNEL_ID}/assets`;
+    const api = stubApi({
+      [SESSION]: () => reply(200, session()),
+      [CHANNELS]: () => reply(200, { items: [], nextCursor: null }),
+      [`GET /api/v1/channels/${CHANNEL_ID}/storage-usage`]: networkError,
+      [list]: () => reply(200, { items: [asset({ kind: 'AUDIO', rightsStatus: 'CLEARED' })], nextCursor: null }),
+      [TRACK]: () => reply(200, audioTrack({ rights: rights() })),
+      [RECORD]: () => reply(201, recordedAs({ decision: 'NOT_PUBLISHABLE' })),
+    });
+    const Pages = () => {
+      const [library, setLibrary] = useState(true);
+      return (
+        <>
+          <button onClick={() => setLibrary(!library)}>화면 전환</button>
+          {library ? <FileLibrary /> : <SoundView />}
+        </>
+      );
+    };
+    const { user } = renderApp(<Pages />);
+    await screen.findByText('직접 그림');
+    search = `id=${TRACK_ID}`;
+    await user.click(screen.getByRole('button', { name: '화면 전환' }));
+    await user.click(await screen.findByRole('radio', { name: /사용 불가/ }));
+    await user.click(screen.getByRole('button', { name: '내용 확인' }));
+    await user.click(screen.getByRole('button', { name: '기록' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '기록' })).toBeNull());
+
+    api.routes[list] = () => new Promise(() => {});
+    search = `id=${CHANNEL_ID}`;
+    await user.click(screen.getByRole('button', { name: '화면 전환' }));
+    await screen.findByText('파일을 불러오는 중입니다');
+    expect(screen.queryByText('직접 그림')).toBeNull();
   });
 
   it('증빙을 고르지 않으면 확인 단계로 가지 않는다', async () => {

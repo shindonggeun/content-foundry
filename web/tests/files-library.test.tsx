@@ -151,6 +151,18 @@ describe('목록', () => {
     expect(document.querySelector('img, audio, video')).toBeNull();
   });
 
+  it('항목마다 권리 상태를 구분한다', async () => {
+    const statuses: [Asset['rightsStatus'], string][] = [
+      ['REVIEW_REQUIRED', '이용 권리 확인 안 됨'],
+      ['CLEARED', '이용 권리 확인됨'],
+      ['NOT_PUBLISHABLE', '공개할 수 없음'],
+    ];
+    open({ [LIST]: () => files(statuses.map(([rightsStatus]) => asset({ assetId: rightsStatus, rightsStatus }))) });
+    await screen.findByText('불러온 파일 3개');
+    const items = screen.getAllByRole('listitem').map((item) => within(item));
+    statuses.forEach(([, label], index) => items[index].getByText(label));
+  });
+
   it('권리를 확인한 음성에만 기한이 반영되지 않는다고 적고, 안내와 링크는 늘 있다', async () => {
     const of = (sourceNote: string, values: Partial<Asset>) => asset({ assetId: sourceNote, sourceNote, ...values });
     open({
@@ -174,6 +186,8 @@ describe('목록', () => {
     const more = `${LIST}?kind=IMAGE&cursor=a%2Bb%3D`;
     const { api, user } = open({ [first]: () => files([asset({ sourceNote: '첫째' })], 'a+b=') });
     await screen.findByText('첫째');
+    const result = screen.getByText('불러온 파일 1개, 더 있습니다');
+    expect(result.getAttribute('role')).toBe('status');
 
     api.routes[more] = () => failure(400, 'VALIDATION_FAILED');
     await user.click(screen.getByRole('button', { name: '더 보기' }));
@@ -185,6 +199,8 @@ describe('목록', () => {
     await user.click(screen.getByRole('button', { name: '더 보기' }));
     await screen.findByText('둘째');
     screen.getByText('첫째');
+    // 같은 요소의 글자가 바뀌어야 읽는다
+    expect(result.textContent).toBe('불러온 파일 2개');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
   });
@@ -229,7 +245,7 @@ describe('저장 용량', () => {
     const missing = () => failure(404, 'RESOURCE_NOT_FOUND');
     const { api } = open({ [LIST]: missing, [USAGE]: missing });
     await screen.findByRole('alert');
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/불러오는 중/)).toBeNull());
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /다시 시도/ })).toBeNull();
     expect([api.callsTo(LIST).length, api.callsTo(USAGE).length]).toEqual([1, 1]);
