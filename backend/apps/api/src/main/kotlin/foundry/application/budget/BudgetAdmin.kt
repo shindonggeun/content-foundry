@@ -134,6 +134,8 @@ class BudgetAdmin(
                 actor, "QUOTA_OBSERVATION_RECORDED", "QUOTA_OBSERVATION", seen.id, traceId,
                 "poolId" to seen.poolId, "providerRemaining" to seen.providerRemaining.plainText(),
                 "observedAt" to seen.observedAt,
+                // 다르면 이 관측이 새 기간을 열었다
+                "requestedPoolId" to poolId.takeIf { it != seen.poolId },
             )
             val pool = checkNotNull(store.findPool(seen.poolId))
             respond(seen, availableNow(account, pool, store.usage(pool.id), seen, now))
@@ -223,7 +225,8 @@ class BudgetAdmin(
                 actor, "PROVIDER_REQUEST_RECONCILED", "PROVIDER_REQUEST", requestId, traceId,
                 "settlement" to settlement, "from" to request.state, "outcome" to receipt.outcome,
                 "actual" to receipt.actual?.plainText(), "cashAmount" to receipt.cashAmount?.plainText(),
-                "currency" to receipt.currency, "confirmedNotAccepted" to confirmedNotAccepted,
+                "currency" to receipt.currency, "observedAt" to receipt.observedAt,
+                "confirmedNotAccepted" to confirmedNotAccepted,
             )
         }
         return settlement

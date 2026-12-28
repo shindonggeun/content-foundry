@@ -95,14 +95,17 @@ class QuotaObservation(
     val settledWatermark: BigDecimal,
 )
 
-/** [jobId] 가 null 이면 작업이 낸 요청이 아니다. [externalId] 는 공급사가 접수하며 준 참조다. 금액은 `==` 대신 compareTo 로 비교한다. */
+/**
+ * [jobId] 가 null 이면 작업이 낸 요청이 아니다. [capability] 는 이 빌드가 모르는 값일 수 있다.
+ * [externalId] 는 공급사가 접수하며 준 참조다. 금액은 `==` 대신 compareTo 로 비교한다.
+ */
 class BudgetRequest(
     val id: UUID,
     val requestKey: String,
     val jobId: UUID?,
     val accountId: UUID,
     val model: String,
-    val capability: Capability,
+    val capability: String,
     val unit: UsageUnit,
     val estimatedMax: BigDecimal,
     val inputHash: String,
@@ -166,8 +169,8 @@ interface BudgetStore {
     /** RESERVED 일 때만 SUBMITTED 로 바꾼다. 바꿨으면 true. */
     fun markSubmitting(requestId: UUID, at: Instant): Boolean
 
-    /** 접수된 것을 적는다. 이미 닫힌 요청은 건드리지 않는다. */
-    fun recordSubmission(requestId: UUID, ref: ProviderRequestRef)
+    /** 접수된 것을 적는다. 이미 닫힌 요청은 건드리지 않고 false 다. */
+    fun recordSubmission(requestId: UUID, ref: ProviderRequestRef): Boolean
 
     /** SUBMITTED 일 때만 UNKNOWN 으로 바꾼다. */
     fun markUnknown(requestId: UUID)

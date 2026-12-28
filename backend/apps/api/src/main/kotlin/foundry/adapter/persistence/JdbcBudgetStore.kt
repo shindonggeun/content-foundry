@@ -262,14 +262,13 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         .param("requestId", requestId)
         .update() == 1
 
-    override fun recordSubmission(requestId: UUID, ref: ProviderRequestRef) {
-        jdbc.sql(
+    override fun recordSubmission(requestId: UUID, ref: ProviderRequestRef): Boolean = jdbc
+        .sql(
             """
             UPDATE provider_requests SET state = 'SUBMITTED', external_id = :externalId
             WHERE id = :requestId AND state IN ('SUBMITTED', 'UNKNOWN')
             """,
-        ).param("externalId", ref.value).param("requestId", requestId).update()
-    }
+        ).param("externalId", ref.value).param("requestId", requestId).update() == 1
 
     override fun markUnknown(requestId: UUID) {
         jdbc.sql("UPDATE provider_requests SET state = 'UNKNOWN' WHERE id = :requestId AND state = 'SUBMITTED'")
@@ -441,7 +440,7 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         jobId = getObject("job_id", UUID::class.java),
         accountId = uuid("account_id"),
         model = getString("model"),
-        capability = Capability.valueOf(getString("capability")),
+        capability = getString("capability"),
         unit = UsageUnit.valueOf(getString("unit")),
         estimatedMax = getBigDecimal("estimated_max"),
         inputHash = getString("input_hash"),

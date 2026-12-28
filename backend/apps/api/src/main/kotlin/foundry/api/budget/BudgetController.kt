@@ -26,7 +26,6 @@ import foundry.application.budget.plainText
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
 import foundry.application.idempotency.requestHash
-import foundry.application.provider.Capability
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageUnit
@@ -100,7 +99,7 @@ class UnresolvedRequestResponse(
     val provider: String,
     val sourceMode: SourceMode,
     val model: String,
-    val capability: Capability,
+    val capability: String,
     val unit: UsageUnit,
     val estimatedMax: String,
     val state: RequestState,
