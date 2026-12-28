@@ -27,6 +27,8 @@ services:
       STORAGE_BUCKET: ${STORAGE_BUCKET:-}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      # 기기 등록에 쓰는 웹 푸시 공개 키. 비어 있으면 푸시만 꺼진다. orchestrator 와 같아야 한다
+      PUSH_VAPID_PUBLIC_KEY: ${PUSH_VAPID_PUBLIC_KEY:-}
       # 아래 볼륨의 자리. 정하지 않으면 쓸 수 있는 폴더가 없어 ChatGPT 로그인과 해제가 실패한다
       CHATGPT_TOKEN_DIR: /var/lib/content-foundry/chatgpt
       # chatgpt 면 CHATGPT_MODEL 도 있어야 기동한다
@@ -65,7 +67,7 @@ services:
         max-file: '3'
 
 volumes:
-  # ChatGPT 토큰만 둔다. worker(#77)도 같은 볼륨을 쓴다. down -v 로 지워지지 않게 미리 만들어 둔다
+  # ChatGPT 토큰만 둔다. worker 도 같은 볼륨을 쓴다. down -v 로 지워지지 않게 미리 만들어 둔다
   chatgpt-tokens:
     name: content-foundry-chatgpt
     external: true

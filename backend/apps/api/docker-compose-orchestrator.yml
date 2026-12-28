@@ -1,0 +1,42 @@
+# orchestrator 실행 구성. API 와 같은 이미지에서 프로필로 역할만 고른다. API 가 migration 을 마친 뒤에 올린다.
+#   docker compose --env-file <env 파일> -f docker-compose-orchestrator.yml up -d
+# 절차와 값의 뜻은 docs/infra-integration.md 의 "orchestrator 와 worker 배포" 에 있다.
+name: content-foundry-orchestrator
+
+services:
+  content-foundry-orchestrator:
+    # API 와 같은 커밋의 이미지를 쓴다. latest 는 되돌릴 수 없어 쓰지 않는다
+    image: ${API_IMAGE:?}
+    environment:
+      SPRING_PROFILES_ACTIVE: orchestrator,prod
+      DB_URL: ${DB_URL:?}
+      DB_USERNAME: ${DB_USERNAME:?}
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?}
+      # worker 와 같아야 한다. 다르면 보낸 명령을 아무도 읽지 않는다
+      KAFKA_ENV: ${KAFKA_ENV:?}
+      # 셋이 모두 비어 있으면 푸시만 꺼진다. 일부만 있으면 기동하지 않는다. 공개 키는 API 와 같아야 한다
+      PUSH_VAPID_PUBLIC_KEY: ${PUSH_VAPID_PUBLIC_KEY:-}
+      PUSH_VAPID_PRIVATE_KEY: ${PUSH_VAPID_PRIVATE_KEY:-}
+      PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-}
+    # networks 를 적지 않아 전용 기본 네트워크를 쓴다. API 는 content-foundry 네트워크에서 온 접속 주소를 믿으므로 넣지 않는다.
+    # healthcheck 도 없다. 웹 서버가 없는 역할이라 기동은 로그로 확인한다
+    # 발행 10초, 푸시 10초, 구독 둘을 10초씩 차례로 기다린다. 그 합보다 길게 둔다
+    stop_grace_period: 60s
+    # 아래 한도는 측정 전의 가정이다. 배포 전에 대상 서버에서 확인한다
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'

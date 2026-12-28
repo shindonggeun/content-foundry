@@ -1,0 +1,40 @@
+# 렌더 실행 구성. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 작업마다 프로젝트 이름을 바꿔 새 볼륨을 쓴다.
+#   docker compose -p content-foundry-render-<작업 ID> -f docker-compose-render.yml up --exit-code-from render
+# 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 절차와 한도의 근거는 docs/infra-integration.md 의 "렌더 이미지" 에 있다.
+name: content-foundry-render
+
+services:
+  render:
+    # 커밋 SHA 태그나 다이제스트. latest 는 되돌릴 수 없어 쓰지 않는다
+    image: ${RENDER_IMAGE:?}
+    # Chromium 이 --no-sandbox 로 돌아 컨테이너가 유일한 격리다. 네트워크와 비밀값을 주지 않는다
+    network_mode: none
+    volumes:
+      - out:/app/workers/render/out
+      # 입력 영상을 다시 복사하므로 메모리(tmpfs)에 두지 않는다
+      - tmp:/tmp
+    # 렌더 중 SIGTERM 을 받으면 1초 안에 끝난다
+    stop_grace_period: 10s
+    mem_limit: 4g
+    memswap_limit: 4g
+    # Remotion 은 보이는 코어 수만큼 탭을 연다. cpus 로는 줄지 않아 코어를 지정한다
+    cpuset: ${RENDER_CPUSET:-0-3}
+    pids_limit: 512
+    ulimits:
+      # 파일 하나의 상한(2GiB). out 과 /tmp 의 합은 여기서 막지 못하므로 볼륨을 두는 디스크에서 제한한다
+      fsize: 2147483648
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # 실패한 렌더를 Docker 가 다시 돌리지 않는다. 재시도는 작업 상태가 정한다
+    restart: 'no'
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  out:
+  tmp:
