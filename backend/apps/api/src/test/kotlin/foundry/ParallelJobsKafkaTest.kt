@@ -12,6 +12,7 @@ import foundry.support.WorkflowTest
 import foundry.support.assertCommittedAreRecorded
 import foundry.support.count
 import foundry.support.eventually
+import foundry.support.partitions
 import foundry.support.startRole
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -21,7 +22,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.context.ConfigurableApplicationContext
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
@@ -125,7 +125,4 @@ class ParallelJobsKafkaTest @Autowired constructor(private val workflow: Workflo
         assertEquals("SUCCEEDED", workflow.status(dag.a), "DB 연결은 실행기보다 늦게 닫힌다")
         assertEquals("READY", workflow.status(dag.b), "자리가 비어도 멈춘 구독은 다시 받지 않는다")
     }
-
-    private fun ConfigurableApplicationContext.partitions(): List<Int> =
-        getBean(JobCommandContainers::class.java).containers.flatMap { it.assignedPartitions.orEmpty() }.map { it.partition() }
 }

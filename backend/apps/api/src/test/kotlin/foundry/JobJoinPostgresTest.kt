@@ -7,6 +7,7 @@ import foundry.application.job.JobAcceptance
 import foundry.application.job.JobCompletion
 import foundry.application.job.JobJoin
 import foundry.application.job.JoinResult
+import foundry.application.job.PermanentJobException
 import foundry.application.job.WorkflowEvent
 import foundry.support.Contracts
 import foundry.support.Workflow
@@ -15,6 +16,7 @@ import foundry.support.concurrently
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -113,6 +115,24 @@ class JobJoinPostgresTest @Autowired constructor(
         assertEquals(JoinResult.Released(emptyList()), join.handle(foreign))
         assertEquals("WAITING_DEPENDENCY", workflow.status(dag.next))
         assertEquals(JoinResult.Released(listOf(dag.next.id)), join.handle(event))
+    }
+
+    /** 필요한 작업이 실패하면 기다리던 작업은 그대로 남고, 다시 실행해 성공하면 열린다. */
+    @Test
+    fun `a failed dependency keeps the job waiting until it succeeds`() {
+        val dag = workflow.startDag()
+        finish(dag.a)
+        val running = acceptance.accept(workflow.command(dag.b)) as AcceptResult.Accepted
+        assertTrue(completion.fail(running.job, PermanentJobException("TEST_ERROR")))
+        val failed = json.readWorkflowEvent(workflow.envelope(workflow.resultId(dag.b, "JOB_FAILED")))
+        val before = workflow.jobRow(dag.next)
+        assertEquals(JoinResult.Released(emptyList()), join.handle(failed))
+        assertEquals(mapOf(failed.eventId to "ACCEPTED"), workflow.inbox(ROLE))
+        assertEquals(before, workflow.jobRow(dag.next))
+
+        workflow.change(dag.b, "status = 'SUCCEEDED'")
+        val succeeded = failed.copy(eventId = UUID.randomUUID(), eventType = "JOB_SUCCEEDED")
+        assertEquals(JoinResult.Released(listOf(dag.next.id)), join.handle(succeeded))
     }
 
     @Test

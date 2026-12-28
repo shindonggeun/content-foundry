@@ -76,6 +76,19 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         assertEquals(event, json.readWorkflowEvent("$envelope"))
     }
 
+    /** lease 회수가 끝낸 작업은 원인이 된 이벤트가 없다. */
+    @Test
+    fun `result of a failed job matches the schema and must name the job`() {
+        val job = job(JobType.DISCOVERY_RUN)
+        val failed = EventEnvelope.failed(job, causationId = null)
+        val body = json.writeValueAsString(failed)
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), Contracts.json.readTree(body)))
+        val event = WorkflowEvent(failed.eventId, "JOB_FAILED", job.traceId, job.channelId, job.id)
+        assertEquals(event, json.readWorkflowEvent(body))
+        val unnamed = body.replace("\"jobId\":\"${job.id}\"", "\"jobId\":null")
+        assertEquals("jobId", assertThrows(RejectedEnvelopeException::class.java) { json.readWorkflowEvent(unnamed) }.field)
+    }
+
     /** 형식은 스키마, 길이는 `outbox_events.event_type` 과 같다. */
     @Test
     fun `an event type outside the contract is rejected by name`() {
