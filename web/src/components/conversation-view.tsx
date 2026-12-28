@@ -5,9 +5,9 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { getContent, getConversation, stopAnswer, type Message } from '@/api/conversations';
-import { threadKey, useAnswers, type Activity } from '@/conversations/answers';
+import { threadQuery, useAnswers, type Activity } from '@/conversations/answers';
 import { sentKey, useDraft } from '@/conversations/drafts';
-import { addMessages, isStreaming, merge, type Thread } from '@/conversations/thread';
+import { addMessages, isStreaming, merge, toThread, type Thread } from '@/conversations/thread';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
 import { ANSWER_STATES, mayHaveUsedQuota, MessageItem } from './answer-parts';
@@ -42,14 +42,8 @@ function Loader({ conversationId }: { conversationId: string }) {
   const { user } = useSession();
   const { activityOf, stopReceiving } = useAnswers();
   const answerId = activityOf(conversationId)?.answerId ?? null;
-  const queryKey = threadKey(user.userId, conversationId);
   const thread = useQuery({
-    queryKey,
-    // 읽는 사이 스트림이 써 넣은 글이 있어 읽기가 끝난 순간의 캐시와 합친다
-    queryFn: async ({ client, signal }): Promise<Thread> => {
-      const detail = await getConversation(conversationId, null, signal);
-      return merge(client.getQueryData<Thread>(queryKey), detail);
-    },
+    ...threadQuery(user.userId, conversationId),
     refetchInterval: ({ state }) =>
       answerId === null && isStreaming(state.data?.messages.at(-1)) && state.error?.status !== 404 && POLL_MS,
   });
@@ -268,9 +262,9 @@ function useOlderMessages(conversationId: string, cursor: string | null, keepPos
   return useMutation({
     mutationFn: () => getConversation(conversationId, cursor),
     onSuccess: (detail) => {
-      const queryKey = threadKey(user.userId, conversationId);
+      const { queryKey } = threadQuery(user.userId, conversationId);
       const thread = client.getQueryData<Thread>(queryKey);
-      const merged = thread && merge(thread, detail);
+      const merged = thread && merge(thread, toThread(detail));
       if (merged === thread) return;
       keepPosition();
       client.setQueryData(queryKey, merged);
@@ -284,7 +278,7 @@ function Stop({ conversationId, answer, onLeave }: { conversationId: string; ans
   const stop = useMutation({
     mutationFn: () => stopAnswer(conversationId, answer.messageId, currentCsrfToken(client)),
     onSuccess: (message) =>
-      client.setQueryData<Thread>(threadKey(user.userId, conversationId), (thread) => thread && addMessages(thread, [message])),
+      client.setQueryData(threadQuery(user.userId, conversationId).queryKey, (thread) => thread && addMessages(thread, [message])),
   });
   const stopping = stop.isPending || answer.answer?.stopRequested;
 

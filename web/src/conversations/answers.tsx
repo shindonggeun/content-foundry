@@ -1,14 +1,14 @@
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { queryOptions, replaceEqualDeep, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApiError } from '@/api/client';
-import type { Message } from '@/api/conversations';
+import { getConversation, type Message } from '@/api/conversations';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, recheckSession } from '@/session/session';
 import { dropSent } from './drafts';
 import { sendMessage } from './stream';
-import { addMessages, type Thread } from './thread';
+import { addMessages, merge, toThread, type Thread } from './thread';
 
 /** 접수되기 전에 실패했으면 error 가 있다. 접수된 뒤 끊긴 것은 대화를 다시 읽어 확인하므로 남기지 않는다. */
 export type Activity = {
@@ -40,7 +40,15 @@ export function useAnswers(): Answers {
   return answers;
 }
 
-export const threadKey = (userId: string, conversationId: string) => ['conversation', userId, conversationId];
+const threadKey = (userId: string, conversationId: string) => ['conversation', userId, conversationId];
+
+export const threadQuery = (userId: string, conversationId: string) =>
+  queryOptions({
+    queryKey: threadKey(userId, conversationId),
+    queryFn: async ({ signal }) => toThread(await getConversation(conversationId, null, signal)),
+    // 읽는 사이 스트림이 써 넣은 글이 있다. queryFn 에서 합치면 저장하기까지의 틈에 온 조각을 옛 글로 덮는다
+    structuralSharing: (before, next) => replaceEqualDeep(before, merge(before as Thread | undefined, next as Thread)),
+  });
 
 const MINUTE_MS = 60_000;
 

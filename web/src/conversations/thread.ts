@@ -31,16 +31,19 @@ export function addMessages(thread: Thread, messages: Message[]): Thread {
   return messages[0].seq > last + 1 ? thread : { ...thread, messages: combine(thread.messages, messages) };
 }
 
-export function merge(before: Thread | undefined, { conversation, messages, nextCursor }: ConversationDetail): Thread {
-  if (!before || before.messages.length === 0) return { conversation, messages, olderCursor: nextCursor };
+export const toThread = ({ conversation, messages, nextCursor }: ConversationDetail): Thread => ({ conversation, messages, olderCursor: nextCursor });
+
+export function merge(before: Thread | undefined, next: Thread): Thread {
+  if (!before || before.messages.length === 0) return next;
+  const { conversation, messages } = next;
   if (messages.length === 0) return { ...before, conversation };
   // 오래 떠나 있어 사이가 비었다. 앞쪽을 남기면 빠진 메시지가 없는 것처럼 보인다
-  if (messages[0].seq > before.messages.at(-1)!.seq + 1) return { conversation, messages, olderCursor: nextCursor };
+  if (messages[0].seq > before.messages.at(-1)!.seq + 1) return next;
   // 이전 쪽을 읽는 사이 앞쪽을 버렸다
   if (messages.at(-1)!.seq < before.messages[0].seq - 1) return before;
   return {
     conversation,
     messages: combine(before.messages, messages),
-    olderCursor: messages[0].seq <= before.messages[0].seq ? nextCursor : before.olderCursor,
+    olderCursor: messages[0].seq <= before.messages[0].seq ? next.olderCursor : before.olderCursor,
   };
 }
