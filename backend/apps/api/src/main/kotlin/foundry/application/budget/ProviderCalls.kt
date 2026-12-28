@@ -1,0 +1,137 @@
+package foundry.application.budget
+
+import foundry.application.connection.requireNoTransaction
+import foundry.application.job.PermanentJobException
+import foundry.application.job.RetryableJobException
+import foundry.application.provider.PreparedRequest
+import foundry.application.provider.ProviderInput
+import foundry.application.provider.ProviderPort
+import foundry.application.provider.ProviderRejectedException
+import foundry.application.provider.ProviderRequest
+import foundry.application.provider.ProviderRequestRef
+import foundry.application.provider.ProviderResult
+import foundry.application.provider.ProviderStatus
+import foundry.application.provider.UnknownProviderRequestException
+import java.time.Clock
+import java.util.UUID
+
+/** 작업의 한 번의 실행이 공급사에 낼 요청. 요청 키는 실행마다 하나다. */
+data class ProviderCall(
+    val jobId: UUID,
+    val generation: Int,
+    val accountId: UUID,
+    val model: String,
+    val input: ProviderInput,
+) {
+    val requestKey: String get() = "$jobId:$generation"
+}
+
+/** 공급사가 접수한 요청. */
+data class OpenRequest(val requestId: UUID, val ref: ProviderRequestRef)
+
+/** 이 작업이 낸 요청의 결과를 알 수 없어 새로 보내지 않았다. 사람이 대조해 닫아야 한다. */
+class ProviderRequestUnresolvedException(requestId: UUID) :
+    RuntimeException("앞에 낸 요청의 결과를 확인하지 못했습니다: $requestId")
+
+/**
+ * 작업 handler 가 공급사를 부르는 길. 예약과 제출 표시를 커밋한 뒤에만 보낸다. DB 트랜잭션 밖에서 부른다.
+ *
+ * 던진 예외를 handler 가 그대로 던지면 작업의 다음 상태가 정해진다. [RetryableJobException] 과 [PermanentJobException] 은
+ * 보낸 요청이 남지 않은 것이 확실할 때만 던지고, 나머지는 모두 결과 불명이다.
+ */
+class ProviderCalls(
+    private val ledger: BudgetLedger,
+    private val provider: ProviderPort,
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    /**
+     * 예약하고 보낸다. 이 작업의 앞 요청이 끝나지 않았으면 보내지 않고 그 요청을 잇고,
+     * 이미 값을 치른 같은 입력의 결과를 다시 받을 수 있으면 그것을 쓴다.
+     *
+     * @throws PermanentJobException 예산이 허락하지 않아 보내지 않았다
+     * @throws RetryableJobException 공급사가 접수하지 않았다. 예약은 풀었다
+     * @throws ProviderRequestUnresolvedException 앞 요청이 어떻게 됐는지 알 수 없다
+     */
+    fun submit(call: ProviderCall): OpenRequest {
+        requireNoTransaction()
+        val prepared = provider.prepare(ProviderRequest(call.requestKey, call.input, clock.instant()))
+        val command = ReserveCommand(
+            requestKey = call.requestKey,
+            jobId = call.jobId,
+            accountId = call.accountId,
+            model = call.model,
+            capability = call.input.capability,
+            unit = prepared.unit,
+            estimatedMax = prepared.estimatedMax,
+            inputHash = prepared.inputHash,
+        )
+        var reservation = ledger.reserve(command, clock.instant())
+        if (reservation is Reservation.Paid) {
+            val paid = reservation.request
+            findPaid(paid)?.let { return it }
+            reservation = ledger.reserve(command.copy(replaces = paid.id), clock.instant())
+        }
+        return when (reservation) {
+            is Reservation.Held -> send(prepared, reservation.request.id)
+            is Reservation.Pending -> resume(reservation.request, prepared.inputHash)
+            // 묻는 사이에 다른 실행이 새 요청을 정산했다
+            is Reservation.Paid -> throw ProviderRequestUnresolvedException(reservation.request.id)
+            is Reservation.Refused -> throw PermanentJobException("BUDGET_${reservation.reason}")
+        }
+    }
+
+    /**
+     * 한 번 묻는다. 끝났으면 결과를 받아 정산하고 돌려준다. 실패로 끝난 요청은 결과물이 비어 있다. 아직이면 null.
+     * 사람이 이미 다르게 닫은 요청이면 원장은 그대로 두고 결과만 돌려준다. 버리면 다시 사게 된다.
+     */
+    fun collect(open: OpenRequest): ProviderResult? {
+        requireNoTransaction()
+        if (provider.poll(open.ref) == ProviderStatus.ACCEPTED) return null
+        val result = provider.collect(open.ref)
+        ledger.settle(open.requestId, result.receipt, clock.instant())
+        return result
+    }
+
+    private fun send(prepared: PreparedRequest, requestId: UUID): OpenRequest {
+        // 표시를 커밋한 실행 하나만 보낸다
+        if (!ledger.markSubmitting(requestId, clock.instant())) throw ProviderRequestUnresolvedException(requestId)
+        val submission = try {
+            provider.submit(prepared)
+        } catch (failure: ProviderRejectedException) {
+            ledger.release(requestId, clock.instant())
+            throw RetryableJobException("PROVIDER_REJECTED", failure.retryAfter, failure)
+        } catch (failure: Throwable) {
+            // 적지 못해도 제출 표시가 남아 다시 보내지 않는다
+            runCatching { ledger.markUnknown(requestId) }.onFailure(failure::addSuppressed)
+            throw failure
+        }
+        ledger.recordSubmission(requestId, submission.ref)
+        return OpenRequest(requestId, submission.ref)
+    }
+
+    /** 끝나지 않은 앞 요청을 잇는다. 공급사에 기록이 없는 것만으로는 보내지 않았다고 판단하지 않는다. */
+    private fun resume(request: BudgetRequest, inputHash: String): OpenRequest {
+        if (request.inputHash != inputHash || request.state == RequestState.RESERVED) {
+            throw ProviderRequestUnresolvedException(request.id)
+        }
+        request.externalId?.let { return OpenRequest(request.id, ProviderRequestRef(it)) }
+        val found = provider.find(request.requestKey)
+        if (found == null) {
+            ledger.markUnknown(request.id)
+            throw ProviderRequestUnresolvedException(request.id)
+        }
+        ledger.recordSubmission(request.id, found.ref)
+        return OpenRequest(request.id, found.ref)
+    }
+
+    /** 정산까지 끝난 앞 요청의 결과를 다시 받을 수 있으면 그 요청. 실패로 끝났거나 공급사가 모르면 null. */
+    private fun findPaid(request: BudgetRequest): OpenRequest? {
+        val ref = request.externalId?.let(::ProviderRequestRef) ?: provider.find(request.requestKey)?.ref ?: return null
+        val status = try {
+            provider.poll(ref)
+        } catch (_: UnknownProviderRequestException) {
+            return null
+        }
+        return if (status == ProviderStatus.FAILED) null else OpenRequest(request.id, ref)
+    }
+}
