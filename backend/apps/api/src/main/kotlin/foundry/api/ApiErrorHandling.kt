@@ -38,6 +38,7 @@ import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.NoHandlerFoundException
 import tools.jackson.core.exc.JacksonIOException
 import tools.jackson.databind.json.JsonMapper
+import java.io.IOException
 import java.time.Duration
 
 /** 오류 본문을 쓰는 유일한 곳. 필터, 컨트롤러, 오류 디스패치가 함께 쓴다. */
@@ -85,7 +86,11 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
      */
     @ExceptionHandler
     fun handle(e: Exception, request: HttpServletRequest, response: HttpServletResponse) {
-        if (response.isCommitted) throw e
+        if (response.isCommitted) {
+            // 요청 본문이 끊기거나 멈추면 Tomcat 이 먼저 400 이나 408 로 정하고 응답을 닫아 둔다. 던지면 500 이 되므로 /error 에 맡긴다
+            if (request.getAttribute(RequestDispatcher.ERROR_EXCEPTION) is IOException) return
+            throw e
+        }
         when (e) {
             is InvalidRequestException ->
                 errors.write(request, response, ErrorCode.VALIDATION_FAILED, e.details)

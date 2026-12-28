@@ -205,6 +205,21 @@ class ManualAnswerPostgresTest @Autowired constructor(
         assertTrue(exported["text"].asString().endsWith("다".repeat(10_000)))
     }
 
+    /** 앞서 고른 글의 합이 400,000자에 닿으면 나머지는 다음 쪽이다. DB 처럼 이모지도 한 글자로 센다. */
+    @ParameterizedTest
+    @CsvSource("99990, 3", "99989, 2")
+    fun `page of a long conversation is cut by its length`(newest: Int, firstSeq: Int) {
+        (List(4) { 99_990 } + newest).forEach {
+            assertEquals(201, import(question = "질".repeat(10), answer = "\uD83C\uDFAC".repeat(it)).statusCode())
+        }
+        val page = detail("?limit=100")
+        assertEquals((firstSeq..10).toList(), page["messages"].values().map { it["seq"].asInt() })
+        assertEquals("$firstSeq", page["nextCursor"].asString())
+        val rest = detail("?limit=100&cursor=$firstSeq")
+        assertEquals((1 until firstSeq).toList(), rest["messages"].values().map { it["seq"].asInt() })
+        assertTrue(rest["nextCursor"].isNull)
+    }
+
     @Test
     fun `members export but only the creator imports`() {
         val stranger = jdbc.addUser(passwords, admin = true).openSession(port)
@@ -280,11 +295,19 @@ class ManualAnswerPostgresTest @Autowired constructor(
         rejected("import", "model" to "gemini")
         listOf("", "gemini", "OTHER AI").forEach { rejected("import", "imported_from" to it) }
         rejected("import", "role" to "USER", "state" to null, "finished_at" to null)
+        rejected("import", "state" to "STREAMING", "finished_at" to null, "alive_until" to OffsetDateTime.now())
+        rejected("import", "state" to "FAILED", "reason" to "PROVIDER_ERROR", "body" to "")
+        rejected("import", "stop_requested_at" to OffsetDateTime.now())
         // 가져온 답변이 아니면 공급사, 모델, 수가 여전히 필요하다
         val provided = mapOf("provider" to "FAKE", "model" to "fake-text-1", "omitted_messages" to 0)
         provided.keys.forEach { missing ->
             rejected("answer", *(provided + mapOf("imported_from" to null, missing to null)).toList().toTypedArray())
         }
+        // V15 가 다시 적은 V12 의 조건
+        listOf(
+            mapOf("state" to "DONE"), mapOf("model" to "-fake"), mapOf("omitted_messages" to -1),
+            mapOf("state" to "INTERRUPTED", "reason" to "too long"),
+        ).forEach { rejected("answer", *(provided + ("imported_from" to null) + it).toList().toTypedArray()) }
         rejected("answer", "state" to null)
         rejected("answer", "finished_at" to null)
         rejected("answer", "reason" to "TOO_LONG")
@@ -341,8 +364,8 @@ class ManualAnswerPostgresTest @Autowired constructor(
     private fun export(query: String = ""): JsonNode =
         request(port, "GET", "/api/v1/conversations/$conversation/prompt-export$query", *session.headers).json("PromptExport")
 
-    private fun detail() =
-        request(port, "GET", "/api/v1/conversations/$conversation", *session.headers).json("ConversationDetail")
+    private fun detail(query: String = "") =
+        request(port, "GET", "/api/v1/conversations/$conversation$query", *session.headers).json("ConversationDetail")
 
     private fun messageCount() = jdbc.count("conversation_messages WHERE conversation_id = ?", conversation)
 

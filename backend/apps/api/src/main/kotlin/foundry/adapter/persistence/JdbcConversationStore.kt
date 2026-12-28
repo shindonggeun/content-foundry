@@ -109,18 +109,23 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         .query { rs, _ -> rs.toConversation() }
         .single()
 
-    override fun findMessages(conversationId: UUID, before: Int?, limit: Int): List<Message> = jdbc
+    override fun findMessages(conversationId: UUID, before: Int?, limit: Int, maxChars: Int): List<Message> = jdbc
         .sql(
             """
-            SELECT $MESSAGE_COLUMNS FROM conversation_messages
-            WHERE conversation_id = :conversationId AND seq < :before
+            SELECT $MESSAGE_COLUMNS FROM (
+                SELECT *, sum(char_length(body)) OVER (ORDER BY seq DESC) - char_length(body) AS newer_chars
+                FROM conversation_messages
+                WHERE conversation_id = :conversationId AND seq < :before
+                ORDER BY seq DESC
+                LIMIT :limit) recent
+            WHERE newer_chars < :maxChars
             ORDER BY seq DESC
-            LIMIT :limit
             """,
         )
         .param("conversationId", conversationId)
         .param("before", before ?: Int.MAX_VALUE)
         .param("limit", limit)
+        .param("maxChars", maxChars)
         .query { rs, _ -> rs.toMessage() }
         .list()
 
@@ -165,16 +170,6 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         model: String,
         omittedMessages: Int,
     ): Turn {
-        val count = jdbc
-            .sql(
-                """
-                UPDATE conversations
-                SET message_count = message_count + 2, last_message_at = now(), title = COALESCE(title, :title)
-                WHERE id = :id
-                """,
-            )
-            .param("title", question.title)
-            .param("id", conversation.id)
         val insert = jdbc
             .sql(
                 """
@@ -201,11 +196,58 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
             .param("provider", provider.name)
             .param("model", model)
             .param("omittedMessages", omittedMessages)
-        val (asked, answer) = withoutRefusedRow {
+        return append(conversation, question.title, insert)
+    }
+
+    override fun appendImportedTurn(
+        conversation: Conversation,
+        text: String,
+        title: String,
+        answer: String,
+        importedFrom: ImportedFrom,
+    ): Turn {
+        // 공급사, 모델, 보내지 않은 메시지 수는 모르므로 적지 않는다
+        val insert = jdbc
+            .sql(
+                """
+                INSERT INTO conversation_messages
+                    (id, channel_id, conversation_id, seq, role, body, state, finished_at, imported_from)
+                VALUES
+                    (:questionId, :channelId, :conversationId, :questionSeq, 'USER', :text, NULL, NULL, NULL),
+                    (:answerId, :channelId, :conversationId, :answerSeq, 'ASSISTANT', :answer,
+                     'COMPLETED', now(), :importedFrom)
+                RETURNING $MESSAGE_COLUMNS
+                """,
+            )
+            .param("questionId", UUID.randomUUID())
+            .param("answerId", UUID.randomUUID())
+            .param("channelId", conversation.channelId)
+            .param("conversationId", conversation.id)
+            .param("questionSeq", conversation.messageCount + 1)
+            .param("answerSeq", conversation.messageCount + 2)
+            .param("text", text)
+            .param("answer", answer)
+            .param("importedFrom", importedFrom.name)
+        return append(conversation, title, insert)
+    }
+
+    /** 대화의 메시지 수와 제목을 고치고 [insert] 로 두 행을 넣는다. */
+    private fun append(conversation: Conversation, title: String, insert: JdbcClient.StatementSpec): Turn {
+        val count = jdbc
+            .sql(
+                """
+                UPDATE conversations
+                SET message_count = message_count + 2, last_message_at = now(), title = COALESCE(title, :title)
+                WHERE id = :id
+                """,
+            )
+            .param("title", title)
+            .param("id", conversation.id)
+        val (question, answer) = withoutRefusedRow {
             count.update()
             insert.query { rs, _ -> rs.toMessage() }.list().sortedBy { it.seq }
         }
-        return Turn(asked, answer)
+        return Turn(question, answer)
     }
 
     override fun requestStop(conversationId: UUID, messageId: UUID) {

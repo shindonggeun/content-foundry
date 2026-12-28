@@ -7,6 +7,7 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.Conversation
 import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationStore
+import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
 import foundry.application.conversation.Question
@@ -58,7 +59,7 @@ class MemoryConversationStore : ConversationStore {
         return Conversation(found.id, found.channelId, null, null, found.createdBy, count, found.createdAt, null)
     }
 
-    override fun findMessages(conversationId: UUID, before: Int?, limit: Int) =
+    override fun findMessages(conversationId: UUID, before: Int?, limit: Int, maxChars: Int) =
         messagesOf(conversationId).reversed().take(limit)
 
     override fun findTurn(conversationId: UUID, answerId: UUID): Turn {
@@ -119,6 +120,8 @@ class MemoryConversationStore : ConversationStore {
     override fun findByChannel(channelId: UUID, contentId: UUID?, after: ConversationPosition?, limit: Int) = unused()
 
     override fun findMessage(conversationId: UUID, messageId: UUID) = unused()
+
+    override fun appendImportedTurn(conversation: Conversation, text: String, title: String, answer: String, importedFrom: ImportedFrom) = unused()
 
     override fun requestStop(conversationId: UUID, messageId: UUID) = unused()
 

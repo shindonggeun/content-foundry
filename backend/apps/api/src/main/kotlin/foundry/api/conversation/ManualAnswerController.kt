@@ -67,7 +67,10 @@ class ManualAnswerController(private val answers: ManualAnswerService) {
         return PromptExportResponse(exported.text, exported.question, exported.omittedMessages)
     }
 
-    /** 본문을 읽기 전에 자리를 잡는다. 읽은 뒤에 막으면 이미 메모리를 쓴 뒤다. */
+    /**
+     * 본문을 읽기 전에 자리를 잡는다. 읽은 뒤에 막으면 이미 메모리를 쓴 뒤다.
+     * 가져올 수 없는 사용자가 자리를 모두 차지하지 못하게 권한은 자리보다 먼저 본다.
+     */
     @PostMapping("/api/v1/conversations/{conversationId}/imports", consumes = [MediaType.APPLICATION_JSON_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
     fun importAnswer(
@@ -77,6 +80,7 @@ class ManualAnswerController(private val answers: ManualAnswerService) {
     ): ImportedTurnResponse {
         val conversation = parseUuid("conversationId", conversationId)
         val key = request.idempotencyKey()
+        answers.findImportable(session.actor, conversation)
         if (!slots.tryAcquire()) {
             throw AnswerInProgressException("서버에서 가져오는 답변이 많습니다. 잠시 뒤 다시 보내 주세요")
         }
@@ -89,7 +93,7 @@ class ManualAnswerController(private val answers: ManualAnswerService) {
                 conversation,
                 ImportedFrom.valueOf(body.getValue(IMPORTED_FROM.name)),
                 body.getValue(QUESTION.name),
-                normalizeImported(body.getValue(ANSWER.name)),
+                body.getValue(ANSWER.name),
                 body[FORMAT.name]?.let(AnswerFormat::valueOf) ?: AnswerFormat.TEXT,
                 IdempotentRequest("importAnswer", key, hash),
                 request.traceId,

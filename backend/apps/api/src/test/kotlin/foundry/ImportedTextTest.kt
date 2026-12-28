@@ -13,7 +13,8 @@ import org.junit.jupiter.params.provider.ValueSource
 class ImportedTextTest {
     @Test
     fun `only the leading BOM and line endings change`() {
-        val kept = "\uFEFF 앞\t표\u00A0한칸 \uD83C\uDFAC\u200B 뒤 \n"
+        // 가족 이모지는 폭 없는 글자로 잇는다
+        val kept = "\uFEFF 앞\t표\u00A0한칸 \uD83D\uDC68\u200D\uD83D\uDC67\uFE0F\u200B\u2065 뒤 \n"
         assertEquals(kept, normalizeImported("\uFEFF$kept"), "BOM 은 하나만 뺀다")
         assertEquals("가\n나\n다\n\n라", normalizeImported("가\r\n나\r다\r\n\r라"))
         assertNull(importedProblem(normalizeImported("\uFEFF$kept")))
@@ -28,13 +29,15 @@ class ImportedTextTest {
     }
 
     @Test
-    fun `characters that cannot be stored are named with their line`() {
+    fun `characters that cannot be stored or seen are named with their line`() {
         listOf(
             "\u0000" to "U+0000", "\u001B" to "U+001B", "\u0085" to "U+0085",
             "\uD83C" to "U+D83C", "\uDFAC" to "U+DFAC",
+            "\u202A" to "U+202A", "\u202E" to "U+202E", "\u2066" to "U+2066", "\u2069" to "U+2069",
+            "\uDB40\uDC00" to "U+E0000", "\uDB40\uDC41" to "U+E0041", "\uDB40\uDC7F" to "U+E007F",
         ).forEach { (character, code) ->
             val problem = importedProblem("비밀 첫 줄\n\t둘째 ${character}줄")
-            assertEquals("2번째 줄에 저장할 수 없는 글자 $code 가 있습니다", problem)
+            assertEquals("2번째 줄에 받지 않는 글자 $code 가 있습니다", problem)
             assertFalse("비밀" in problem!! || character in problem)
         }
     }

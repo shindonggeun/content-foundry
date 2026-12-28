@@ -31,10 +31,12 @@ class JsonSearchTest {
             "{\"a\":".repeat(20_000),
             "```json\n{}\n```\n".repeat(20_000),
             "`".repeat(100_000),
+            "```\n[\n```\n".repeat(10_000),
+            "$A " + ",;\n".repeat(33_000) + "{",
             "{\"items\":[" + "{\"k\":\"가나다라마바사\"},".repeat(5_500) + "{}]}",
         )
         val found = assertTimeoutPreemptively<List<Boolean>>(Duration.ofSeconds(2)) { texts.map { find(it) is JsonSearch.Found } }
-        assertEquals(listOf(false, false, false, false, false, true), found)
+        assertEquals(listOf(false, false, false, false, false, false, false, true), found)
     }
 
     private fun find(text: String) = findJsonObject(text)
@@ -56,15 +58,24 @@ class JsonSearchTest {
             arrayOf("""{"code":"```"}""", "  ````json\n{\"code\":\"```\"}\n  ````\n"),
             arrayOf("""{"text":"a } b { ``` c","n":[1,null]}""", """{"text":"a } b { ``` c","n":[1,null]} 뒤"""),
             arrayOf("{}", "{}"),
+            arrayOf(A, "값은 $A, 이렇게 씁니다"),
+            arrayOf(A, "$A; 다음 {예}"),
+            arrayOf(A, "```\n[장면 1]\n해가 뜬다\n```\n```json\n$A\n```"),
+            arrayOf(A, "$A\n[참고] 끝"),
         )
 
         @JvmStatic
         fun missing() = listOf(
-            arrayOf("JSON 코드 블록이 2개입니다. 하나만 남겨 주세요", "```json\n$A\n```\n또는\n```json\n{\"b\":2}\n```"),
+            arrayOf("`{` 로 시작하는 코드 블록이 2개입니다. 하나만 남겨 주세요", "```json\n$A\n```\n또는\n```json\n{\"b\":2}\n```"),
             arrayOf("4번째 줄에서 시작한 코드 블록에 JSON 객체 하나 말고 다른 것이 있습니다", "결과\n\n```json\n$A\n{\"b\":2}\n```"),
             arrayOf("2번째 줄에서 시작한 코드 블록에 JSON 객체 하나 말고 다른 것이 있습니다", "```json\n$A\n// 비밀\n```"),
             arrayOf("JSON 객체가 둘 이상 이어져 있습니다. 하나만 남겨 주세요", "$A\n{\"b\":2}"),
-            arrayOf("2번째 줄의 JSON 은 배열입니다. 객체 하나가 필요합니다", "```json\n[$A,{\"b\":2}]\n```"),
+            arrayOf("JSON 객체가 둘 이상 이어져 있습니다. 하나만 남겨 주세요", "$A,\n{\"b\":2}"),
+            arrayOf("JSON 객체가 둘 이상 이어져 있습니다. 하나만 남겨 주세요", "$A ;\n\n{\"b\":2}"),
+            arrayOf("2번째 줄의 코드 블록이 `[` 로 시작합니다. JSON 객체 하나가 필요합니다", "```json\n[$A,{\"b\":2}]\n```"),
+            arrayOf("4번째 줄의 코드 블록이 `[` 로 시작합니다. JSON 객체 하나가 필요합니다", "결과\n```json\n\n[1, $A]\n```"),
+            arrayOf("2번째 줄의 코드 블록이 `[` 로 시작합니다. JSON 객체 하나가 필요합니다", "```\n[1, 2]\n```\n예: $A"),
+            arrayOf("2번째 줄의 JSON 은 배열입니다. 객체 하나가 필요합니다", "결과\n[\"x\", $A\n]"),
             arrayOf("3번째 줄의 JSON 은 배열입니다. 객체 하나가 필요합니다", "결과\n[\n  $A]"),
             arrayOf("3번째 줄에서 JSON 을 읽지 못했습니다", "```json\n{\"a\":1,\n \"비밀\":}\n```"),
             arrayOf("4번째 줄에서 JSON 을 읽지 못했습니다", "설명\n\n{\"a\": [1, 2\n\"b\": 3}"),
