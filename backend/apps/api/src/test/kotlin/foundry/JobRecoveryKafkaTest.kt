@@ -14,6 +14,7 @@ import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.assertCommittedAreRecorded
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import foundry.support.partitions
 import foundry.support.startRole
 import org.junit.jupiter.api.AfterEach
@@ -54,7 +55,8 @@ class JobRecoveryKafkaTest @Autowired constructor(
     fun `a job that was acknowledged but never started is finished by another worker`() {
         val job = workflow.startRun()
         env.send(COMMANDS, 0, listOf(workflow.envelope(job)))
-        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), acceptance::accept) { _, _ ->
+        val slots = ExecutionSlots(1)
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, slots, noDeadLetters, acceptance::accept) { _, _ ->
             throw RejectedExecutionException()
         }
         val dying = TestConsumer(jobCommandContainer(env.settings, listener))

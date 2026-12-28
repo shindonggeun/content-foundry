@@ -14,18 +14,15 @@ import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.assertCommittedAreRecorded
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import foundry.support.startRole
 import foundry.support.whileFailing
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.system.CapturedOutput
-import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
@@ -39,9 +36,8 @@ private const val ROLE = "discovery-v1"
 private const val EVENTS = "workflow.events.v1"
 private const val EVENT_ROLE = "orchestrator-v1"
 
-/** 명령 수락과 offset 확정. P1-04, P1-05 와 P1-10 의 봉투 결함 */
+/** 명령 수락과 offset 확정. P1-04, P1-05. 봉투 결함은 DeadLetterKafkaTest 에 있다. */
 @WorkflowTest
-@ExtendWith(OutputCaptureExtension::class)
 class JobCommandKafkaTest @Autowired constructor(
     private val workflow: Workflow,
     private val acceptance: JobAcceptance,
@@ -122,27 +118,6 @@ class JobCommandKafkaTest @Autowired constructor(
         assertEquals(0, started.size)
     }
 
-    /** P1-10 의 앞부분. DLT 로 옮기는 것은 #21 이다. */
-    @Test
-    fun `a broken envelope stops the container and keeps its offset`(output: CapturedOutput) {
-        val (first, last) = List(2) { workflow.startRun() }
-        env.send(TOPIC, 0, listOf(workflow.envelope(first), """{"payload":"PRIVATE-BODY""", workflow.envelope(last)))
-        repeat(2) {
-            // 다시 띄워도 같은 레코드에서 멈춘다
-            val consumer = consumer()
-            consumer.container.start()
-            consumer.awaitStopped()
-            assertFalse(consumer.container.isInExpectedState)
-            assertEquals(listOf(1L, 0L), env.committed(ROLE))
-        }
-        assertEquals(mapOf(workflow.eventId(first) to "ACCEPTED"), workflow.inbox())
-        assertEquals(listOf(first.id), started)
-        val errors = output.all.lines().filter { " ERROR " in it && "JobCommandListener" in it }
-        assertEquals(2, errors.size, errors.toString())
-        assertTrue(errors.all { "record=${env.settings.topic(TOPIC)}-0@1 field=body" in it }, errors.toString())
-        assertFalse("PRIVATE-BODY" in output.all)
-    }
-
     /** 앱이 만드는 relay 와 구독으로 접수부터 완료까지 잇는다. */
     @Test
     fun `an accepted run finishes through both roles`() {
@@ -167,7 +142,7 @@ class JobCommandKafkaTest @Autowired constructor(
 
     /** 실행은 하지 않고 넘겨받은 것만 적는다. */
     private fun consumer(accept: (JobCommand) -> AcceptResult = acceptance::accept): TestConsumer {
-        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), accept) { job, slot ->
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), noDeadLetters, accept) { job, slot ->
             started += job.id
             slot.release()
         }

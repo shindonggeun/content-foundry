@@ -17,6 +17,7 @@ import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.concurrently
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -96,7 +97,7 @@ class OutboxRelayKafkaTest @Autowired constructor(
         assertEquals(listOf("$eventId", "$eventId"), records.map { eventId(it.value()) })
 
         val started = CopyOnWriteArrayList<UUID>()
-        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), acceptance::accept) { accepted, slot ->
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), noDeadLetters, acceptance::accept) { accepted, slot ->
             started += accepted.id
             slot.release()
         }

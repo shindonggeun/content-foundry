@@ -118,6 +118,9 @@ class ApiErrorContractTest @Autowired constructor(
     @ValueSource(strings = ["not-a-uuid", "1-1-1-1-1", "00000000-0000-4000-8000-00000000000A", "%20"])
     fun `path ids are lower case uuids`(id: String) {
         assertError(400, "VALIDATION_FAILED", request(port, "GET", "/api/v1/jobs/$id", *admin.headers), "jobId")
+        listOf("retry", "cancel", "reconcile").forEach {
+            assertError(400, "VALIDATION_FAILED", postJob("$id/$it", """{"resolution":"ABANDON","dispatchGeneration":1}"""), "jobId")
+        }
         assertError(400, "VALIDATION_FAILED", startDiscovery(port, admin, id), "channelId")
         listOf("GET" to "", "GET" to "/content", "PUT" to "/content", "POST" to "/complete").forEach { (method, path) ->
             val response = request(port, method, "/api/v1/assets/$id$path", *admin.headers, "Idempotency-Key", randomKey())
@@ -246,7 +249,8 @@ class ApiErrorContractTest @Autowired constructor(
 
     @Test
     fun `every new post needs an idempotency key`() {
-        listOf("channels/${UUID.randomUUID()}/discovery-runs", "topics/${UUID.randomUUID()}/contents").forEach {
+        val jobs = listOf("retry", "cancel").map { "jobs/${UUID.randomUUID()}/$it" }
+        (jobs + "channels/${UUID.randomUUID()}/discovery-runs" + "topics/${UUID.randomUUID()}/contents").forEach {
             assertError(400, "VALIDATION_FAILED", request(port, "POST", "/api/v1/$it", *admin.headers), "Idempotency-Key")
         }
         val topics = "/api/v1/channels/${UUID.randomUUID()}/topics"
@@ -257,7 +261,24 @@ class ApiErrorContractTest @Autowired constructor(
         listOf(conversations to "{}", messages to """{"text":"a"}""").forEach { (path, body) ->
             assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers, body = body), "Idempotency-Key")
         }
+        val reconcile = request(port, "POST", "/api/v1/jobs/${UUID.randomUUID()}/reconcile", *admin.headers, body = "{}")
+        assertError(400, "VALIDATION_FAILED", reconcile, "Idempotency-Key")
     }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/resolution,/dispatchGeneration'""",
+            """'{"resolution":"RETRY","dispatchGeneration":0}' | '/resolution,/dispatchGeneration'""",
+            """'{"resolution":null,"dispatchGeneration":null}' | '/resolution,/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","dispatchGeneration":"1"}' | '/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","dispatchGeneration":2147483648}' | '/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","dispatchGeneration":1,"reason":"a"}' | '/reason'""",
+        ],
+    )
+    fun `a decision on a job names its generation`(body: String, paths: String) =
+        assertError(400, "VALIDATION_FAILED", postJob("${UUID.randomUUID()}/reconcile", body), *paths.split(",").toTypedArray())
 
     /** 제목과 설명은 사람이 쓴 문구다. DB 가 거절할 값이 여기서 걸리지 않으면 500 이 된다. */
     @ParameterizedTest
@@ -357,6 +378,9 @@ class ApiErrorContractTest @Autowired constructor(
     }
 
     private fun get(path: String) = request(port, "GET", path, *admin.headers)
+
+    private fun postJob(path: String, body: String) =
+        request(port, "POST", "/api/v1/jobs/$path", *admin.headers, "Idempotency-Key", randomKey(), body = body)
 
     private fun postTopic(body: String) = request(
         port, "POST", "/api/v1/channels/${UUID.randomUUID()}/topics", *admin.headers,

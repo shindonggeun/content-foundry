@@ -3,6 +3,7 @@ package foundry
 import com.zaxxer.hikari.HikariDataSource
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.Endpoints
+import foundry.adapter.kafka.DeadLetterPublisher
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
@@ -106,6 +107,7 @@ class RoleStartupTest {
             containers.associate { it.groupId to it.containerProperties.topics?.toList() },
         )
         assertEquals(0, context.count<JobRunner>())
+        assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(1, context.count<RecentMfa>(), "모든 역할의 유스케이스가 주입받을 수 있어야 한다")
     }
 
@@ -117,6 +119,7 @@ class RoleStartupTest {
         assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "handler 가 없으면 구독하지 않는다")
         assertEquals(0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>())
         assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
+        assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(
             listOf(FakeProvider::class),
             context.getBeansOfType(ProviderPort::class.java).values.map { it::class },

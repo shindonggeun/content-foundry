@@ -25,6 +25,7 @@ import foundry.support.clearNotifications
 import foundry.support.contentReady
 import foundry.support.count
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import foundry.support.startRole
 import foundry.support.subscribe
 import foundry.support.whileFailing
@@ -162,7 +163,7 @@ class NotificationKafkaTest @Autowired constructor(
         env.send(TOPIC, 1, listOf(envelope(other)))
         val job = workflow.startRun()
         val started = CopyOnWriteArrayList<UUID>()
-        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), acceptance::accept) { accepted, slot ->
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), noDeadLetters, acceptance::accept) { accepted, slot ->
             started += accepted.id
             slot.release()
         }
