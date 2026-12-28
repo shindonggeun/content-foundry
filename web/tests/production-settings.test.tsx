@@ -202,8 +202,60 @@ describe('저장', () => {
     await waitFor(() => expect(api.callsTo(READ)).toHaveLength(2));
     await press('저장');
     await screen.findByText('저장했습니다');
-    await act(async () => finish(reply(200, settings(2))));
+    finish(reply(200, settings(2)));
+    // 늦은 응답이 화면까지 올 시간을 준다
+    await act(() => new Promise((done) => setTimeout(done, 50)));
     expect(input('하루 소재 수').value).toBe('2');
+  });
+
+  it('저장하는 동안에는 고칠 수 없고, 저장 버튼은 포커스를 잃지 않는다', async () => {
+    let finish: (response: Response) => void = () => {};
+    const { press } = await open(settings(2), () => new Promise((resolve) => (finish = resolve)));
+    type('하루 소재 수', '2');
+    await press('저장');
+    const saving = await screen.findByRole('button', { name: '저장하는 중' });
+    expect(input('목표 길이(초)').matches(':disabled')).toBe(true);
+    expect(document.activeElement).toBe(saving);
+    finish(reply(200, settings(3, { dailyTopicCount: 2 })));
+    await screen.findByText('저장했습니다');
+    expect(input('목표 길이(초)').matches(':disabled')).toBe(false);
+  });
+
+  it('응답이 늦는 사이 더 새로운 설정을 읽었으면 되돌리지 않고, 그 뒤 바뀐 값임을 알린다', async () => {
+    let finish: (response: Response) => void = () => {};
+    const { api, press } = await open(settings(2), () => new Promise((resolve) => (finish = resolve)));
+    type('하루 소재 수', '2');
+    await press('저장');
+    api.routes[READ] = () => reply(200, settings(4, { dailyTopicCount: 3 }));
+    focusWindow();
+    await waitFor(() => expect(api.callsTo(READ)).toHaveLength(2));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    finish(reply(200, settings(3, { dailyTopicCount: 2 })));
+    await screen.findByText('저장했습니다. 그 뒤 다른 곳에서 바꾼 값을 보이고 있습니다');
+    expect(input('하루 소재 수').value).toBe('3');
+  });
+
+  it('장면 수를 거절당한 뒤 목표 길이를 고치면 장면 수의 이유를 지운다', async () => {
+    const { press } = await open(settings(2), () =>
+      failure(422, 'UNPROCESSABLE_REQUEST', [{ path: '/targetSceneCount', reason: '맞지 않습니다' }]),
+    );
+    type('목표 장면 수', '10');
+    await press('저장');
+    await screen.findByRole('alert');
+    const invalid = () => input('목표 장면 수').getAttribute('aria-invalid');
+    expect(invalid()).toBe('true');
+    type('목표 길이(초)', '60');
+    expect(invalid()).toBe('false');
+  });
+
+  it('제작 방식을 거절한 이유도 그 칸에 붙인다', async () => {
+    const { press } = await open(settings(2), () =>
+      failure(400, 'VALIDATION_FAILED', [{ path: '/productionModePriority', reason: '쓸 수 없는 방식입니다' }]),
+    );
+    type('제작 방식', 'AI_VIDEO_INCLUDED');
+    await press('저장');
+    await screen.findByRole('alert');
+    expect(input('제작 방식').getAttribute('aria-invalid')).toBe('true');
   });
 });
 
@@ -216,6 +268,19 @@ describe('다른 곳에서 먼저 저장함', () => {
     focusWindow();
     await waitFor(() => expect(input('목표 길이(초)').value).toBe('60'));
     expect(screen.queryByRole('region', { name: '저장 충돌' })).toBeNull();
+  });
+
+  it('다른 곳에서 내 값과 같게 저장했으면 고르게 하지 않는다', async () => {
+    const { api, press, sent } = await open();
+    type('하루 소재 수', '3');
+    api.routes[READ] = () => reply(200, settings(3, { dailyTopicCount: 3 }));
+    focusWindow();
+    await waitFor(() => expect(api.callsTo(READ)).toHaveLength(2));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.queryByRole('region', { name: '저장 충돌' })).toBeNull();
+    await press('저장');
+    screen.getByText('바꾼 값이 없어 저장하지 않았습니다');
+    expect(sent()).toHaveLength(0);
   });
 
   it('고치던 중이면 다시 읽은 뒤에도 처음 읽은 버전으로 보낸다', async () => {
@@ -248,6 +313,7 @@ describe('다른 곳에서 먼저 저장함', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect([input('목표 길이(초)').value, input('하루 소재 수').value]).toEqual(['60', '2']);
     expect(sent()).toHaveLength(1);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '저장' }));
 
     await press('저장');
     await screen.findByText('저장했습니다');
@@ -304,14 +370,17 @@ describe('저장 응답을 잃음', () => {
     expect((await conflict()).textContent).toContain('최신 값: 3');
   });
 
-  it('다시 읽지도 못하면 모른다고 알리고, 확인하는 사이 더 고친 값은 저장된 값 위에 남긴다', async () => {
-    const { api, press } = await lose(networkError);
+  it('다시 읽지도 못하면 모른다고 알리고, 확인할 때까지 고치거나 다시 보내지 못한다', async () => {
+    const { api, press, sent } = await lose(networkError);
     await screen.findByText(/저장됐는지 알 수 없습니다/, {}, RETRIED);
-    type('목표 길이(초)', '50');
+    expect(input('목표 길이(초)').matches(':disabled')).toBe(true);
+    await press('저장');
+    expect(sent()).toHaveLength(1);
     api.routes[READ] = () => reply(200, settings(3, { dailyTopicCount: 2 }));
     await press('최신 설정 다시 읽기');
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(screen.queryByRole('region', { name: '저장 충돌' })).toBeNull();
-    expect([input('목표 길이(초)').value, input('하루 소재 수').value]).toEqual(['50', '2']);
+    await screen.findByText(/저장된 값이 보낸 값과 같습니다/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(input('하루 소재 수').value).toBe('2');
+    expect(input('목표 길이(초)').matches(':disabled')).toBe(false);
   });
 });
