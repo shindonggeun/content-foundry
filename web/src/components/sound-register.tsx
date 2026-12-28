@@ -16,7 +16,7 @@ import {
   type AudioTrackCreate,
 } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
-import { EFFECT_MAX_MS, lengthErrors, PURPOSES, tidy, TRACK_KINDS } from '@/sounds/track';
+import { EFFECT_MAX_MS, PURPOSES, textErrors, tidy, TRACK_KINDS } from '@/sounds/track';
 import { UUID } from './asset-view';
 import { ConfirmStep, settle, useConfirmStep } from './confirm-step';
 import { ErrorNotice } from './error-notice';
@@ -33,6 +33,7 @@ type Notice =
 const REGISTERED = {
   sent: '등록했습니다. 상세 화면을 여는 중입니다',
   found: '응답을 받지 못해 목록에서 확인했습니다. 등록된 값은 상세에서 확인하세요',
+  already: '앞서 등록한 파일입니다. 이번에 적은 내용은 등록되지 않았습니다. 등록된 값은 상세에서 확인하세요',
   conflict: '앞서 보낸 내용으로 등록됐습니다. 고친 내용은 등록되지 않았습니다. 등록된 값은 상세에서 확인하세요',
 };
 
@@ -161,6 +162,12 @@ function RegisterForm({ asset }: { asset: Asset }) {
       idempotencyKey.current = null;
       return find(error);
     }
+    // 이미 등록한 파일이면 그 소리로 안내한다
+    if (error.details.some(({ path }) => path === '/assetId')) {
+      const { value: listed } = await settle(search.mutateAsync());
+      const existing = listed?.items.find((item) => item.assetId === assetId);
+      if (existing) return registered(existing, 'already');
+    }
     // 세션 문제는 그대로 다시 누르면 된다. 나머지는 고칠 수 있게 입력으로 돌아간다
     if (error.status !== 401 && error.code !== 'CSRF_TOKEN_INVALID') {
       const errors: Record<string, string[]> = {};
@@ -173,7 +180,7 @@ function RegisterForm({ asset }: { asset: Asset }) {
 
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const errors = { title: lengthErrors(draft.title, 100) };
+    const errors = { title: textErrors(draft.title, 100) };
     if (errors.title.length > 0) {
       flushSync(() => setWrong({ draft, errors }));
       return form.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
@@ -269,6 +276,10 @@ function RegisterForm({ asset }: { asset: Asset }) {
           onConfirm={() => void once(() => register(body))}
         >
           <p className="font-semibold">등록한 값은 고칠 수 없습니다. 틀리면 파일을 새로 가져와 다시 등록해야 합니다.</p>
+          <p className="text-sm text-muted">
+            틀린 소리를 이미 사용 가능으로 기록했으면 그 소리에 사용 불가도 기록해야 영상에 더 쓰이지 않습니다. 그러면 그
+            소리를 쓴 영상도 공개할 수 없게 됩니다.
+          </p>
         </ConfirmStep>
       )}
 

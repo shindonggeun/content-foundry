@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset, AudioTrack, AudioTrackRights, AudioTrackRightsCreate } from '@/api/client';
 import { ImportForm } from '@/components/import-form';
@@ -63,6 +64,23 @@ const recordedAs = (body: AudioTrackRightsCreate, values: Partial<AudioTrackRigh
     } as AudioTrackRights,
   });
 
+/** 다른 화면으로 갔다가 돌아온다. */
+function Screens() {
+  const [shown, setShown] = useState(true);
+  return (
+    <>
+      <button onClick={() => setShown(!shown)}>화면 전환</button>
+      {shown && <SoundView />}
+    </>
+  );
+}
+
+/** jsdom 은 이미지를 불러오지 않는다. */
+const showEvidence = () => {
+  const preview = screen.queryByAltText('고른 증빙 이미지');
+  if (preview) fireEvent.load(preview);
+};
+
 async function open(first: AudioTrack = audioTrack({ rights: rights() })) {
   const api = stubApi({
     [SESSION]: () => reply(200, session()),
@@ -71,9 +89,12 @@ async function open(first: AudioTrack = audioTrack({ rights: rights() })) {
     [TRACK]: () => reply(200, first),
     [RECORD]: networkError,
   });
-  const { user } = renderApp(<SoundView />);
+  const { user } = renderApp(<Screens />);
   await screen.findByRole('button', { name: '내용 확인' });
-  const press = (name: string) => user.click(screen.getByRole('button', { name }));
+  const press = async (name: string) => {
+    await user.click(screen.getByRole('button', { name }));
+    if (name === '내용 확인') showEvidence();
+  };
   const pick = (name: string | RegExp) => user.click(screen.getByRole('radio', { name }));
   const sent = () =>
     api.callsTo(RECORD).map(({ init }) => ({
@@ -429,6 +450,21 @@ describe('응답을 잃었을 때', () => {
     expect(third).not.toBe(first);
   });
 
+  it.each([
+    ['앞서 늦게 기록된 것과 같은 응답', LATER, LATER],
+    ['서버 시계가 뒤로 간 새 기록', LATER, '2026-10-31T00:00:00Z'],
+  ])('%s이 마지막 기록이면 기록된 것이다', async (_, seen, confirmedAt) => {
+    const { api, press, confirmCleared, sent, serve } = await open(audioTrack({ rights: rights({ confirmedAt: seen }) }));
+    api.routes[RECORD] = () => {
+      serve(recordedAs(CLEARED, { confirmedAt }));
+      return reply(201, recordedAs(CLEARED, { confirmedAt }));
+    };
+    await confirmCleared();
+    await press('기록');
+    await screen.findByText(DONE);
+    expect(sent()).toHaveLength(1);
+  });
+
   it('고친 내용을 같은 키로 보내 409 를 받으면 앞 내용이 기록됐다고 알리고 새 키를 쓴다', async () => {
     const { api, press, confirmCleared, sent, serve } = await open();
     await confirmCleared();
@@ -455,6 +491,119 @@ describe('응답을 잃었을 때', () => {
   });
 });
 
+describe('화면을 떠났다 돌아왔을 때', () => {
+  it('결과를 모르는 기록이 있으면 새로 보내지 않고 확인부터 하게 한다', async () => {
+    const { api, press, confirmCleared, sent, serve } = await open();
+    api.routes[RECORD] = () => {
+      api.routes[TRACK] = networkError;
+      return networkError();
+    };
+    await confirmCleared();
+    await press('기록');
+    await screen.findByText(/기록됐는지 알 수 없습니다/);
+    await press('화면 전환');
+    serve(audioTrack({ rights: rights() }));
+    await press('화면 전환');
+    await screen.findByText(/결과를 확인하지 못했습니다/);
+    for (const name of ['기록', '고치기', '내용 확인']) expect(screen.queryByRole('button', { name })).toBeNull();
+
+    // 아직 기록되지 않았으면 같은 내용을 같은 키로 다시 보낸다
+    await press('다시 확인');
+    await screen.findByText(/아직 기록되지 않았습니다/);
+    showEvidence();
+    api.routes[RECORD] = () => reply(201, recordedAs(CLEARED));
+    await press('기록');
+    await screen.findByText(DONE);
+    expect(sent()[1]).toEqual(sent()[0]);
+  });
+
+  it('보내는 사이 떠났어도 늦게 온 응답으로 정리해 다시 묻지 않는다', async () => {
+    const { api, press, confirmCleared, sent } = await open();
+    let answer: (response: Response) => void = () => {};
+    api.routes[RECORD] = () => new Promise<Response>((resolve) => (answer = resolve));
+    await confirmCleared();
+    await press('기록');
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    await press('화면 전환');
+    api.routes[TRACK] = () => reply(200, recordedAs(CLEARED));
+    answer(reply(201, recordedAs(CLEARED)));
+    await waitFor(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await press('화면 전환');
+    screen.getByRole('heading', { name: '권리 기록하기' });
+    expect(screen.queryByText(/결과를 확인하지 못했습니다/)).toBeNull();
+  });
+
+  it('결과를 모르는 동안에만 새로고침을 막는다', async () => {
+    const { api, press, confirmCleared, serve } = await open();
+    const leave = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    await confirmCleared();
+    expect(leave()).toBe(false);
+    api.routes[RECORD] = () => {
+      api.routes[TRACK] = networkError;
+      return networkError();
+    };
+    await press('기록');
+    await screen.findByText(/기록됐는지 알 수 없습니다/);
+    expect(leave()).toBe(true);
+    serve(recordedAs(CLEARED));
+    await press('다시 확인');
+    await screen.findByText(DONE);
+    expect(leave()).toBe(false);
+  });
+});
+
+it('기록한 뒤 다른 사람의 새 기록이 보이면 내가 기록했다고 하지 않는다', async () => {
+  const { api, press, confirmCleared, serve } = await open();
+  api.routes[RECORD] = () => reply(201, recordedAs(CLEARED));
+  await confirmCleared();
+  await press('기록');
+  await screen.findByText(DONE);
+  serve(audioTrack({ rights: { ...blocked, confirmedAt: '2026-11-02T00:00:00Z' } }));
+  fireEvent(window, new Event('visibilitychange'));
+  await screen.findByText('사용 불가로 기록됨');
+  expect(screen.queryByText(DONE)).toBeNull();
+});
+
+describe('증빙 확인', () => {
+  it('증빙 이미지가 보이기 전에는 보내지 않고, 불러오지 못하면 다시 불러온다', async () => {
+    const { api, user, press, pick, sent } = await open();
+    api.routes[RECORD] = () => reply(201, recordedAs(CLEARED));
+    await pick('사용 가능');
+    await pick('마지막 기록의 증빙 이미지');
+    await user.click(screen.getByRole('button', { name: '내용 확인' }));
+    fireEvent.error(screen.getByAltText('고른 증빙 이미지'));
+    screen.getByText(/불러오지 못했습니다/);
+    await press('기록');
+    expect(sent()).toEqual([]);
+    await press('다시 불러오기');
+    showEvidence();
+    await press('기록');
+    await screen.findByText(DONE);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('골라 놓고 올리지 않은 이미지가 있으면 확인 단계에서 알린다', async () => {
+    const { user, press, pick } = await open();
+    await pick('사용 가능');
+    await pick('마지막 기록의 증빙 이미지');
+    await user.upload(input('올릴 이미지'), new File(['abc'], 'new.png'));
+    await press('내용 확인');
+    screen.getByText(/올리지 않았거나 올리는 중인 이미지가 있습니다/);
+  });
+
+  it('올리기에서 막힌 파일이 있어도 틀린 칸으로 간다', async () => {
+    const { user, press, pick } = await open();
+    await pick('사용 가능');
+    await user.upload(input('올릴 이미지'), new File(['abc'], 'license.pdf'));
+    await press('이미지 올리기');
+    expect(input('올릴 이미지').getAttribute('aria-invalid')).toBe('true');
+    await pick('마지막 기록의 증빙 이미지');
+    type('메모', '가'.repeat(501));
+    await press('내용 확인');
+    expect(document.activeElement).toBe(input('메모'));
+  });
+});
+
 describe('증빙 올리기', () => {
   const uploaded = (values: Partial<Asset> = {}) => asset({ assetId: UPLOADED_ID, channelId: CHANNEL_ID, ...values });
   const image = (name = 'license.png') => new File(['abc'], name);
@@ -466,7 +615,7 @@ describe('증빙 올리기', () => {
     type('라이선스 이름', '구매한 라이선스');
     await user.upload(input('올릴 이미지'), image());
     await press('이미지 올리기');
-    const option = await screen.findByRole<HTMLInputElement>('radio', { name: 'license.png (3B)' });
+    const option = await screen.findByRole<HTMLInputElement>('radio', { name: 'license.png (3B) · 잔잔한 피아노 이용 조건' });
     expect(option.checked).toBe(false);
     expect(input('라이선스 이름').value).toBe('구매한 라이선스');
     expect(JSON.parse(String(api.callsTo(UPLOAD)[0].init.body))).toMatchObject({
@@ -491,7 +640,8 @@ describe('증빙 올리기', () => {
     await screen.findByText(/저장소 설정을 확인하세요/);
     api.routes[UPLOAD] = () => reply(201, uploaded());
     await press('다시 시도');
-    await screen.findByRole('radio', { name: 'license.png (3B)' });
+    await screen.findByRole('radio', { name: 'license.png (3B) · 잔잔한 피아노 이용 조건' });
+    expect(document.activeElement).toBe(screen.getByText('고를 수 있는 이미지 1개'));
   });
 
   it.each([
@@ -531,7 +681,7 @@ describe('증빙 올리기', () => {
       await user.upload(input('파일'), image(name));
       await user.click(await screen.findByRole('button', { name: '가져오기' }));
     }
-    await screen.findByRole('radio', { name: 'mine.png (3B)' });
+    await screen.findByRole('radio', { name: 'mine.png (3B) · 화면' });
     expect(api.callsTo(UPLOAD)).toHaveLength(2);
     expect(screen.queryByRole('radio', { name: /other.png/ })).toBeNull();
   });

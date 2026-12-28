@@ -93,6 +93,8 @@ export function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => v
       {step === 'done' && asset && (
         <p>
           <Rights status={asset.rightsStatus} />
+          {/* 등록한 뒤 소리 화면에서 권리를 기록해도 이 목록은 다시 읽지 않는다 */}
+          {asset.kind === 'AUDIO' && <span className="text-sm text-muted"> 가져올 때 기준</span>}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset, AudioTrack } from '@/api/client';
 import { AssetView } from '@/components/asset-view';
@@ -65,7 +65,7 @@ describe('들어오는 길', () => {
     await screen.findByText('종류');
     const link = screen.queryByRole('link', { name: '음악·효과음으로 등록' });
     expect(link?.getAttribute('href')).toBe(linked ? `/sounds/new?asset=${ASSET_ID}` : undefined);
-    expect(screen.queryByText(/기한이 지났는지가 반영되지 않습니다/) !== null).toBe(warned);
+    expect(screen.queryByText(/기한이 지났는지는 반영되지 않습니다/) !== null).toBe(warned);
   });
 });
 
@@ -88,6 +88,7 @@ describe('이번에 가져온 파일', () => {
     renderApp(<Item item={item} onRemoved={() => {}} />);
     await screen.findByRole('link', { name: '열기' });
     const links = screen.queryAllByRole('link', { name: '음악·효과음으로 등록' });
+    expect(screen.queryAllByText('가져올 때 기준')).toHaveLength(count);
     expect(links.map((link) => link.getAttribute('href'))).toEqual(Array(count).fill(`/sounds/new?asset=${ASSET_ID}`));
   });
 });
@@ -129,6 +130,27 @@ describe('목록', () => {
     await screen.findByText(/불러온 3개 중 권리를 확인할 소리 2개/);
     expect(screen.queryByText(/아직 불러오지 않은/)).toBeNull();
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
+  });
+
+  it('기한이 지난 소리와 곧 만료되는 소리를 구분하고, 켜 둔 사이 기한이 지나면 바꾼다', async () => {
+    const now = Date.parse('2026-12-28T00:00:00Z');
+    vi.useFakeTimers({ now, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const until = (ms: number) => rights({ expiresAt: new Date(now + ms).toISOString() });
+      const named = (title: string, ms: number) => audioTrack({ trackId: title, title, rights: until(ms) });
+      const items = [named('지난 소리', -1000), named('곧 지날 소리', 30_000), named('여유 있는 소리', 90 * 86_400_000)];
+      stubApi({ ...base(), [LIST]: () => sounds(items) });
+      renderApp(<SoundList />);
+      await screen.findByText('지난 소리');
+      item('지난 소리').getByText('기한 지남');
+      item('곧 지날 소리').getByText('곧 만료(1시간도 남지 않음)');
+      item('여유 있는 소리').getByText('사용 가능으로 기록됨');
+      screen.getByText(/불러온 3개 중 권리를 확인할 소리 2개/);
+      act(() => void vi.advanceTimersByTime(60_000));
+      item('곧 지날 소리').getByText('기한 지남');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('종류를 고르면 서버에 그 종류만 묻는다', async () => {
@@ -348,6 +370,17 @@ describe('등록', () => {
     expect(alert.textContent).toContain('등록되지 않았습니다');
     expect(screen.getByLabelText<HTMLInputElement>('분위기').value).toBe('calm');
     screen.getByRole('button', { name: '내용 확인' });
+  });
+
+  it('이미 등록한 파일이면 등록된 소리로 안내한다', async () => {
+    const taken = [{ path: '/assetId', reason: '이미 등록한 파일입니다' }];
+    const { api, press, fillMusic } = await open(() => failure(422, 'UNPROCESSABLE_REQUEST', taken));
+    api.routes[LIST] = () => sounds([audioTrack()]);
+    await fillMusic();
+    await press('내용 확인');
+    await press('등록');
+    await screen.findByText(/앞서 등록한 파일입니다/);
+    screen.getByRole('link', { name: '잔잔한 피아노 상세' });
   });
 
   it('서버가 짚은 이유를 그 칸에 붙이고, 고치면 지운다', async () => {

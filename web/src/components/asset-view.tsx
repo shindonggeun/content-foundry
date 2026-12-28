@@ -82,7 +82,12 @@ function Details({ assetId }: { assetId: string }) {
       </p>
       {asset.kind === 'AUDIO' && asset.rightsStatus === 'CLEARED' && (
         <p className="text-sm text-muted">
-          이 표시에는 이용 기한이 지났는지가 반영되지 않습니다. 음악과 효과음은 채널의 &ldquo;음악과 효과음&rdquo;에서 확인하세요.
+          사람이 기록한 판정입니다. 이용 기한이 지났는지는 반영되지 않습니다. 음악과 효과음은 채널의 &ldquo;음악과 효과음&rdquo;에서 확인하세요.
+        </p>
+      )}
+      {asset.kind === 'IMAGE' && asset.rightsStatus !== 'CLEARED' && (
+        <p className="text-sm text-muted">
+          이 이미지를 영상에 쓸 권리를 말합니다. 증빙으로 쓴 이미지라면 그 소리의 권리와는 상관없습니다.
         </p>
       )}
       {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}

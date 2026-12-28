@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { getAudioTrack, type AudioTrack } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
+import { recordOf } from '@/sounds/track';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
@@ -37,7 +38,7 @@ function Sound({ trackId }: { trackId: string }) {
     queryFn: ({ signal }) => getAudioTrack(trackId, signal),
   });
   // 조회와 같은 곳에 둔다. 아래에 두면 기록한 직후 새로 여는 폼이 한 번은 앞의 기록을 받아 그것을 기준으로 삼는다
-  const [recorded, setRecorded] = useState(0);
+  const [recorded, setRecorded] = useState<Recorded>({ count: 0, record: null });
 
   return (
     <>
@@ -58,7 +59,7 @@ function Sound({ trackId }: { trackId: string }) {
           track={track}
           queryKey={queryKey}
           recorded={recorded}
-          onRecorded={() => setRecorded((count) => count + 1)}
+          onRecorded={(record) => setRecorded(({ count }) => ({ count: count + 1, record }))}
         />
       )}
       <Link href={track ? `/channels/sounds?id=${track.channelId}` : '/channels'} className={button}>
@@ -68,12 +69,14 @@ function Sound({ trackId }: { trackId: string }) {
   );
 }
 
+/** 이 화면에서 기록한 횟수와 마지막으로 남긴 기록. 기록할 때마다 폼을 새로 연다. */
+type Recorded = { count: number; record: string | null };
+
 type DetailsProps = {
   track: AudioTrack;
   queryKey: string[];
-  /** 이 화면에서 기록한 횟수. 기록할 때마다 폼을 새로 연다. */
-  recorded: number;
-  onRecorded: () => void;
+  recorded: Recorded;
+  onRecorded: (record: string | null) => void;
 };
 
 function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
@@ -81,8 +84,8 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
   const now = useNow();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (recorded > 0) title.current?.focus();
-  }, [recorded]);
+    if (recorded.count > 0) title.current?.focus();
+  }, [recorded.count]);
 
   return (
     <>
@@ -104,7 +107,12 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
         <h2 ref={title} tabIndex={-1} className="text-lg font-semibold">
           마지막 권리 기록
         </h2>
-        {recorded > 0 && <p role="status">기록했습니다</p>}
+        {/* 그 뒤 다른 사람이 남긴 기록을 내가 한 것으로 읽지 않게 한다 */}
+        {recorded.count > 0 && recorded.record === recordOf(track) && (
+          <p key={recorded.count} role="status">
+            기록했습니다
+          </p>
+        )}
         <p>
           <RightsBadge rights={track.rights} now={now} />
         </p>
@@ -116,7 +124,7 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
         )}
         <RightsDisclaimer />
       </section>
-      <RightsForm key={recorded} track={track} queryKey={queryKey} now={now} onRecorded={onRecorded} />
+      <RightsForm key={recorded.count} track={track} queryKey={queryKey} now={now} onRecorded={onRecorded} />
     </>
   );
 }

@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { findFormat, rejectionOf } from '@/files/formats';
+import type { ImportItem } from '@/files/import-file';
 import { useImports } from '@/files/imports';
-import { lengthErrors, tidy } from '@/sounds/track';
+import { textErrors, tidy } from '@/sounds/track';
 import { fileSize } from './file-parts';
 import { Item } from './import-list';
 import { Choices } from './sound-parts';
@@ -11,18 +12,22 @@ import { useSlug } from './use-channels';
 
 export type Evidence = { assetId: string; label: string };
 
+const isImageOf = (channelId: string, { channel, upload }: ImportItem) =>
+  channel.channelId === channelId && upload.kind === 'IMAGE';
+
 /** 고를 수 있는 증빙. 이 채널에서 이번에 가져온 이미지와 앞 기록의 증빙뿐이다. 채널의 파일 목록을 주는 API 는 없다. */
-export function useEvidence(channelId: string, previous: string | null): Evidence[] {
+export function useEvidence(channelId: string, previous: string | null): { options: Evidence[]; uploading: boolean } {
   const { items } = useImports();
-  const imported = items.flatMap(({ file, step, asset }) =>
+  const imported = items.flatMap(({ file, step, asset, upload }) =>
     step === 'done' && asset?.kind === 'IMAGE' && asset.channelId === channelId
-      ? [{ assetId: asset.assetId, label: `${file.name} (${fileSize(file.size)})` }]
+      ? [{ assetId: asset.assetId, label: `${file.name} (${fileSize(file.size)}) · ${upload.sourceNote}` }]
       : [],
   );
-  return [
+  const options = [
     ...(previous === null ? [] : [{ assetId: previous, label: '마지막 기록의 증빙 이미지' }]),
     ...imported.filter(({ assetId }) => assetId !== previous),
   ];
+  return { options, uploading: items.some((item) => item.step !== 'done' && isImageOf(channelId, item)) };
 }
 
 type Props = {
@@ -46,11 +51,18 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
   const title = useRef<HTMLParagraphElement>(null);
 
   const unfinished = items.filter(
-    ({ channel, upload, step, failed }) =>
-      step !== 'done' &&
+    (item) =>
+      item.step !== 'done' &&
       // 다른 화면에서 멈춘 파일이 이 이미지를 막고 있으면 여기서도 풀 수 있게 한다
-      ((channel.channelId === channelId && upload.kind === 'IMAGE') || (blocked && failed)),
+      (isImageOf(channelId, item) || (blocked && item.failed)),
   );
+  const count = unfinished.length;
+  const before = useRef(count);
+  useEffect(() => {
+    // 초점이 있던 파일이 다 올라가 목록에서 빠졌다
+    if (count < before.current && document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+    before.current = count;
+  }, [count]);
 
   function upload() {
     const format = picked && findFormat(picked);
@@ -60,7 +72,7 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
       : format?.kind !== 'IMAGE'
         ? '증빙은 png, jpg, webp 이미지만 받습니다'
         : rejectionOf(picked, format);
-    const noteErrors = sourceNote === '' ? ['출처 메모를 적으세요'] : lengthErrors(note, 500);
+    const noteErrors = sourceNote === '' ? ['출처 메모를 적으세요'] : textErrors(note, 500);
     setProblem({ file: rejection ?? undefined, note: noteErrors });
     if (!picked || !format || rejection) return fileInput.current?.focus();
     if (noteErrors.length > 0) return;
