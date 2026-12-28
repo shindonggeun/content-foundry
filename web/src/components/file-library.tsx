@@ -71,6 +71,10 @@ function Library({ channelId, kind, rightsStatus }: Props) {
     queryFn: ({ signal }) => getStorageUsage(channelId, signal),
   });
   const items = assets.data?.pages.flatMap((loaded) => loaded.items);
+  let result = '';
+  if (assets.isPending) result = '파일을 불러오는 중입니다';
+  else if (items?.length === 0) result = kind || rightsStatus ? '조건에 맞는 파일이 없습니다' : '확정한 파일이 없습니다';
+  else if (items) result = `불러온 파일 ${items.length}개${assets.hasNextPage ? ', 더 있습니다' : ''}`;
   // 없는 채널이면 둘 다 404 다. 같은 말을 두 번 하지 않는다
   const sameNotFound = assets.error?.status === 404 && usage.error?.status === 404;
 
@@ -99,8 +103,10 @@ function Library({ channelId, kind, rightsStatus }: Props) {
         </Link>
         에서 확인하세요.
       </p>
-      {assets.isPending && <p role="status">파일을 불러오는 중입니다</p>}
-      {items?.length === 0 && <p>{kind || rightsStatus ? '조건에 맞는 파일이 없습니다' : '확정한 파일이 없습니다'}</p>}
+      {/* 늘 있어야 거른 결과가 바뀐 것을 화면 낭독기가 읽는다 */}
+      <p role="status" className="empty:hidden">
+        {result}
+      </p>
       {items && items.length > 0 && (
         <ul className="flex flex-col gap-3">
           {items.map((asset) => (
@@ -185,19 +191,19 @@ function Filter<T extends string>({
 
 /** 미리보기는 받지 않는다. 이미지 하나가 20MiB 까지라 한 쪽에 수백 MB 가 될 수 있다. */
 function FileItem({ asset }: { asset: Asset }) {
-  const traitsId = useId();
+  const id = useId();
   const { assetId, kind, mediaType, sizeBytes, durationMs, readyAt, rightsStatus, sourceNote } = asset;
   const title = sourceNote ?? '출처 메모 없음';
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
       <p className="font-semibold break-words">{title}</p>
-      <p id={traitsId} className="text-sm break-words text-muted">
+      <p id={`${id}-traits`} className="text-sm break-words text-muted">
         {[KIND_NAMES[kind], mediaType, fileSize(sizeBytes), durationMs !== null && seconds(durationMs)]
           .filter(Boolean)
           .join(' · ')}
       </p>
       {readyAt && (
-        <p className="text-sm text-muted">
+        <p id={`${id}-ready`} className="text-sm text-muted">
           확정 <time dateTime={readyAt}>{localTime(readyAt)}</time>
         </p>
       )}
@@ -210,7 +216,7 @@ function FileItem({ asset }: { asset: Asset }) {
       <Link
         href={`/files/view?id=${assetId}`}
         aria-label={`${title} 열기`}
-        aria-describedby={traitsId}
+        aria-describedby={`${id}-traits ${id}-ready`}
         className={`${button} self-start`}
       >
         열기

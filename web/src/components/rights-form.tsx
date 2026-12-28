@@ -85,6 +85,9 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
   function recorded(saved: AudioTrack) {
     attempts.delete(attemptId);
     void client.invalidateQueries({ queryKey: ['audio-tracks'] });
+    // 파일 화면으로 돌아갔을 때 앞 판정을 잠깐이라도 보이지 않는다
+    client.removeQueries({ queryKey: ['assets'] });
+    client.removeQueries({ queryKey: ['asset', user.userId, saved.assetId] });
     onRecorded(recordOf(saved));
   }
 
