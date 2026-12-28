@@ -381,7 +381,7 @@
 | 확인 항목 | 결과 |
 | --- | --- |
 | 범위 | 실패 분류와 재시도, 만료 lease 회수, 잃은 결합 복구, `JOB_FAILED` 이벤트([ADR-046](decisions.md)). DLT, 재시도·취소·대조 API는 둘째 PR. migration 없음 |
-| 로컬 실행 | Linux x86_64, Docker 29.10.2. main(f50f4bc) 위에서 `./gradlew test` 1635건 통과, 건너뜀 0건. `backend-startup.sh` 통과 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. main(e471a8e) 위에서 `./gradlew test` 1791건 통과, 건너뜀 0건. `backend-startup.sh` 통과 |
 | P1-06 | ACK 뒤 시작하지 못한 작업이 lease 만료 뒤 새 generation으로 한 번 실행됨. 시도를 다 쓴 작업은 `FAILED`와 `JOB_FAILED` 1건. 이전 소유자의 heartbeat, 완료, 실패 기록은 거절 |
 | P1-07 | 유예 0초 종료와 실행 중 rebalance에서 작업은 한 번 완료되고 확정 offset과 inbox가 맞음 |
 | P1-07 강제 종료 | 검토 지적을 반영하기 전 코드로, 저장소 밖에서 한 번. 운영 설정의 `orchestrator`와 `worker`를 따로 띄우고 실행 20초 뒤 `kill -9`. 56초 뒤 회수, 57초 뒤 다른 worker가 완료, 60초 뒤 후속 작업까지 완료. 시도는 `LEASE_EXPIRED`와 `SUCCEEDED` 하나씩 |
