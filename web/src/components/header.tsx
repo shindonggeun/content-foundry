@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useState } from 'react';
 import { logout } from '@/api/client';
 import { forgetPush, PUSH_KEY } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
@@ -14,15 +15,15 @@ const navLink = 'inline-flex min-h-11 min-w-11 items-center justify-center px-2 
 export function Header() {
   const client = useQueryClient();
   const { user, mfa } = useSession();
+  const [pushEnded, setPushEnded] = useState(false);
   const signOut = useMutation({
     mutationFn: async () => {
-      await forgetPush(client, !mfa.pending);
+      if (await forgetPush(client, !mfa.pending)) setPushEnded(true);
       return logout(currentCsrfToken(client));
     },
     onSuccess: () => replaceSession(client, null),
     // 서버에서는 로그아웃됐을 수 있다. 세션을 다시 읽어 끝났으면 로그인 화면으로, 아니면 오류를 보여 준다
     onError: (error) => {
-      // 푸시는 이미 꺼졌다
       void client.invalidateQueries({ queryKey: PUSH_KEY });
       return error.outcomeUnknown ? reloadSession(client) : undefined;
     },
@@ -63,9 +64,14 @@ export function Header() {
           </nav>
         )}
         <button type="button" className={button} disabled={signOut.isPending} onClick={() => signOut.mutate()}>
-          로그아웃
+          {signOut.isPending ? '로그아웃하는 중' : '로그아웃'}
         </button>
-        {signOut.error && <ErrorNotice error={signOut.error}>로그아웃하지 못했습니다. 다시 눌러 주세요.</ErrorNotice>}
+        {signOut.error && (
+          <ErrorNotice error={signOut.error}>
+            로그아웃하지 못했습니다. 다시 눌러 주세요.
+            {pushEnded && ' 이 기기의 푸시는 꺼졌을 수 있습니다. 계속 쓰려면 알림 설정에서 확인하세요.'}
+          </ErrorNotice>
+        )}
       </div>
     </header>
   );

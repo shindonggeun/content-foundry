@@ -26,7 +26,8 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// 열려 있는 창의 주소를 바꾸지 않고 새로 연다. 바꾸면 쓰던 내용과 올리던 파일을 잃는다
+// 열려 있는 창을 찾아 옮기지 않고 새로 연다. 옮기면 쓰던 내용과 올리던 파일을 잃는다. 창이 하나인 설치 앱에서는
+// 운영체제가 그 창을 옮길 수 있다
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(self.clients.openWindow(pathOr(event.notification.data?.url, '/')));

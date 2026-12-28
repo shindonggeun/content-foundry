@@ -1,11 +1,12 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useId, useRef } from 'react';
 import { listDevices, revokeDevice, type Device } from '@/api/client';
 import { forgetPush } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
-import { replaceSession } from '@/session/session';
+import { currentCsrfToken, replaceSession } from '@/session/session';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
@@ -73,8 +74,9 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
         label={current ? '지금 이 기기 로그아웃' : `${localTime(createdAt)}에 로그인한 기기 로그아웃`}
         describedBy={agentId}
         send={async (csrfToken) => {
-          if (current) await forgetPush(client, true);
-          return revokeDevice(sessionId, csrfToken);
+          if (!current) return revokeDevice(sessionId, csrfToken);
+          await forgetPush(client, true);
+          return revokeDevice(sessionId, currentCsrfToken(client));
         }}
         onSuccess={() => (current ? replaceSession(client, null) : ended())}
         // 404 는 이미 끝난 기기다
@@ -82,10 +84,19 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
       >
         <p>
           {current
-            ? '이 화면은 로그인 화면으로 바뀝니다. 올리던 파일은 멈춥니다.'
+            ? '이 화면은 로그인 화면으로 바뀝니다. 올리던 파일은 멈추고 이 기기의 푸시도 꺼집니다.'
             : '그 기기에서 올리던 파일은 멈춥니다. 비밀번호를 아는 사람은 다시 로그인할 수 있습니다. 모르는 기기면 비밀번호가 샌 것일 수 있습니다.'}
           {!current && (mfa.enrolled ? ' 2단계 인증이 켜져 있어 코드 없이는 쓰지 못합니다.' : ' 2단계 인증을 켜세요.')}
         </p>
+        {!current && (
+          <p>
+            그 기기의 푸시는 꺼지지 않습니다.{' '}
+            <Link href="/notifications/settings" className="underline">
+              알림 설정
+            </Link>
+            의 기기 목록에서도 지우세요.
+          </p>
+        )}
       </ConfirmedAction>
     </li>
   );

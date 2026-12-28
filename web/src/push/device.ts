@@ -14,8 +14,10 @@ export const PUSH_KEY = ['push'];
 
 const STORAGE_KEY = 'content-foundry.push-subscription-id';
 const LOCK = 'content-foundry.push';
-/** 서버나 푸시 서비스가 답하지 않아도 이만큼만 기다리고 로그아웃한다. */
-const LOGOUT_WAIT_MS = 3000;
+/** 서버가 답하지 않아도 이만큼만 기다리고 로그아웃한다. 길면 창을 먼저 닫아 로그아웃 요청이 나가지 못한다. */
+const LOGOUT_WAIT_MS = 1500;
+/** 서버가 한 사용자에게 받는 기기 수. */
+const MAX_DEVICES = 10;
 
 function storedId(): string | null {
   try {
@@ -36,6 +38,22 @@ function storeId(id: string | null) {
 /** 탭이 여럿이어도 켜기, 끄기, 복구가 겹치지 않게 한 줄로 세운다. */
 const locked = <T>(work: () => Promise<T>): Promise<T> =>
   (navigator.locks as LockManager | undefined) ? (navigator.locks.request(LOCK, work) as Promise<T>) : work();
+
+function userIdOf(client: QueryClient) {
+  const session = client.getQueryData(sessionQuery.queryKey);
+  return session && session !== 'expired' ? session.user.userId : null;
+}
+
+/** 권한 창에 답하거나 순서를 기다리는 사이 다른 사용자로 바뀌었으면 그 사람의 기기를 건드리지 않는다. */
+function requireUser(client: QueryClient, userId: string | null) {
+  if (userId === null || userIdOf(client) !== userId) throw new Error('로그인한 사용자가 바뀌었습니다');
+}
+
+const lockedFor = <T>(client: QueryClient, work: () => Promise<T>, userId = userIdOf(client)): Promise<T> =>
+  locked(async () => {
+    requireUser(client, userId);
+    return work();
+  });
 
 const toBase64Url = (bytes: ArrayBuffer | null) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes ?? new ArrayBuffer(0))))
@@ -108,10 +126,11 @@ async function activeRegistration(): Promise<ServiceWorkerRegistration> {
   return registration;
 }
 
-function userIdOf(client: QueryClient) {
-  const session = client.getQueryData(sessionQuery.queryKey);
-  return session && session !== 'expired' ? session.user.userId : null;
-}
+const remove = (client: QueryClient, id: string, signal?: AbortSignal) =>
+  removePushSubscription(id, currentCsrfToken(client), signal).catch((error: ApiError) => {
+    // 이미 지워졌다
+    if (error.status !== 404) throw error;
+  });
 
 /** 잠근 안에서만 부른다. 서버 키로 구독해 등록하고, 이 기기의 옛 등록을 지운다. */
 async function register(client: QueryClient, userId: string | null, serverKey: string, items: PushSubscriptionList['items']) {
@@ -123,8 +142,14 @@ async function register(client: QueryClient, userId: string | null, serverKey: s
   }
   const created = subscription === null;
   subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
-  // 권한 창에 답하거나 순서를 기다리는 사이 다른 사용자로 바뀌었으면 그 사람의 기기로 등록하지 않는다
-  if (userId === null || userIdOf(client) !== userId) throw new Error('로그인한 사용자가 바뀌었습니다');
+  requireUser(client, userId);
+  const previous = storedId();
+  let old = items.find((item) => item.subscriptionId === previous);
+  // 자리가 없으면 새 등록이 거절된다. 이때만 옛 등록을 먼저 지운다
+  if (created && old && items.length >= MAX_DEVICES) {
+    await remove(client, old.subscriptionId);
+    old = undefined;
+  }
 
   let subscriptionId: string;
   try {
@@ -141,11 +166,10 @@ async function register(client: QueryClient, userId: string | null, serverKey: s
     if (created && (failure as ApiError).status === 422) await subscription.unsubscribe().catch(() => false);
     throw failure;
   }
-  const previous = storedId();
   storeId(subscriptionId);
-  if (previous !== subscriptionId && items.some((item) => item.subscriptionId === previous)) {
+  if (old && old.subscriptionId !== subscriptionId) {
     // 이 기기는 이미 새 등록으로 받는다. 지우지 못한 옛 등록은 목록에 남아 사람이 지울 수 있다
-    await removePushSubscription(previous!, currentCsrfToken(client)).catch(() => undefined);
+    await remove(client, old.subscriptionId).catch(() => undefined);
   }
 }
 
@@ -154,40 +178,46 @@ export async function enablePush(client: QueryClient): Promise<'on' | 'not-grant
   const asking = Notification.requestPermission();
   const userId = userIdOf(client);
   if ((await asking) !== 'granted') return 'not-granted';
-  return locked(async () => {
+  const work = async () => {
     const { applicationServerKey, items } = await listPushSubscriptions();
     if (applicationServerKey === null) return 'server-off';
     await register(client, userId, applicationServerKey, items);
     return 'on';
-  });
+  };
+  return lockedFor(client, work, userId);
 }
 
-const remove = (client: QueryClient, id: string) =>
-  removePushSubscription(id, currentCsrfToken(client)).catch((error: ApiError) => {
-    // 이미 지워졌다
-    if (error.status !== 404) throw error;
-  });
+const unsubscribe = async () => (await (await browserSubscription())?.unsubscribe()) ?? true;
+
+/** 구독을 해지하고, 이미 떠 있는 알림도 거둔다. 다음 사람이 보지 않게 한다. 하나가 실패해도 다른 하나는 한다. */
+const leaveDevice = () =>
+  Promise.allSettled([
+    unsubscribe(),
+    (async () => {
+      const registration = await navigator.serviceWorker.getRegistration();
+      for (const shown of (await registration?.getNotifications()) ?? []) shown.close();
+    })(),
+  ]);
 
 /** 서버에서 지우지 못하면 아무것도 바꾸지 않는다. 브라우저 구독이 남았으면 false 다. */
 async function turnOff(client: QueryClient, id: string | null): Promise<boolean> {
   if (id !== null) await remove(client, id);
-  const unsubscribed = await browserSubscription()
-    .then((subscription) => subscription?.unsubscribe() ?? true)
-    .catch(() => false);
+  const unsubscribed = await unsubscribe().catch(() => false);
   storeId(null);
   return unsubscribed;
 }
 
-export const disablePush = (client: QueryClient) => locked(() => turnOff(client, storedId()));
+export const disablePush = (client: QueryClient) => lockedFor(client, () => turnOff(client, storedId()));
 
 export const removeDevice = (client: QueryClient, id: string) =>
-  locked(async () => {
+  lockedFor(client, async () => {
     if (id === storedId()) await turnOff(client, id);
     else await remove(client, id);
   });
 
 /**
- * 서버 키가 바뀌어 받지 못하게 된 기기를 다시 등록한다. 목록에 없는 것은 사용자가 지운 것이라 다시 켜지 않는다.
+ * 서버 키가 바뀌어 받지 못하게 된 기기를 다시 등록한다. 내 목록에 없으면 앞 사용자의 것이거나 내가 다른 곳에서 지운
+ * 것이다. 다시 켜지 않고 이 브라우저의 구독도 끝낸다.
  * 실패하면 알림 설정 화면이 상태와 버튼으로 보인다
  */
 export async function repairPush(client: QueryClient): Promise<void> {
@@ -195,33 +225,47 @@ export async function repairPush(client: QueryClient): Promise<void> {
   if (!needed()) return;
   const userId = userIdOf(client);
   try {
-    const repaired = await locked(async () => {
+    const work = async () => {
       if (!needed()) return false;
       const { applicationServerKey, items } = await listPushSubscriptions();
       const id = storedId();
       const registered = items.find(({ subscriptionId }) => subscriptionId === id);
-      if (applicationServerKey === null || !registered) return false;
+      if (!registered) {
+        await leaveDevice();
+        storeId(null);
+        return true;
+      }
       const subscription = await browserSubscription();
-      const outdated = subscription !== null && serverKeyOf(subscription) !== applicationServerKey;
-      if (!registered.stale && !outdated) return false;
+      if (applicationServerKey === null || !subscription) return false;
+      if (!registered.stale && serverKeyOf(subscription) === applicationServerKey) return false;
       await register(client, userId, applicationServerKey, items);
       return true;
-    });
-    if (!repaired) return;
+    };
+    if (!(await lockedFor(client, work, userId))) return;
   } catch {}
   await client.invalidateQueries({ queryKey: PUSH_KEY });
 }
 
-/** 로그아웃하기 전에 부른다. 실패해도 던지지 않는다. 2단계 인증 전에는 서버가 삭제를 받지 않아 브라우저 구독만 해지한다. */
-export async function forgetPush(client: QueryClient, onServer: boolean): Promise<void> {
-  const work = locked(async () => {
-    const id = storedId();
-    storeId(null);
-    // 하나가 실패해도 된다. 해지한 구독은 푸시 서비스가 410 으로 답해 서버가 지운다
-    await Promise.allSettled([
-      id !== null && onServer ? remove(client, id) : undefined,
-      browserSubscription().then((subscription) => subscription?.unsubscribe()),
-    ]);
-  }).catch(() => undefined);
-  await Promise.race([work, new Promise((resolve) => setTimeout(resolve, LOGOUT_WAIT_MS))]);
+/**
+ * 로그아웃하기 전에 부른다. 던지지 않고, 이 기기에서 푸시를 쓰고 있었는지 돌려준다. 로그아웃은 세션이 필요한 서버의
+ * 삭제만 기다린다. 2단계 인증 전에는 서버가 삭제를 받지 않아 브라우저에서만 끝낸다
+ */
+export async function forgetPush(client: QueryClient, onServer: boolean): Promise<boolean> {
+  const used = storedId() !== null;
+  await new Promise<void>((proceed) => {
+    setTimeout(proceed, LOGOUT_WAIT_MS);
+    const work = async () => {
+      const id = storedId();
+      const removing = async () => {
+        if (id === null || !onServer) return;
+        await remove(client, id, AbortSignal.timeout(LOGOUT_WAIT_MS));
+        // 지우지 못했으면 남겨 둔다. 로그아웃이 실패해 다시 누르면 또 지운다
+        storeId(null);
+      };
+      // 하나가 실패해도 된다. 해지한 구독은 푸시 서비스가 410 으로 답해 서버가 지운다
+      await Promise.allSettled([removing().finally(proceed), leaveDevice()]);
+    };
+    void locked(work).catch(() => proceed());
+  });
+  return used;
 }
