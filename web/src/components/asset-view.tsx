@@ -80,7 +80,17 @@ function Details({ assetId }: { assetId: string }) {
       <p>
         <Rights status={asset.rightsStatus} />
       </p>
+      {asset.kind === 'AUDIO' && asset.rightsStatus === 'CLEARED' && (
+        <p className="text-sm text-muted">
+          이 표시에는 이용 기한이 지났는지가 반영되지 않습니다. 음악과 효과음은 채널의 &ldquo;음악과 효과음&rdquo;에서 확인하세요.
+        </p>
+      )}
       {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}
+      {status === 'READY' && asset.kind === 'AUDIO' && (
+        <Link href={`/sounds/new?asset=${assetId}`} className={button}>
+          음악·효과음으로 등록
+        </Link>
+      )}
       <dl className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
         {facts.map(([name, value]) => (
           <div key={name} className="flex gap-3">

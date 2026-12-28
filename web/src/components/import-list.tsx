@@ -45,7 +45,7 @@ export function ImportList() {
   );
 }
 
-function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => void }) {
+export function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => void }) {
   const nameId = useId();
   const name = useRef<HTMLParagraphElement>(null);
   const { blocked, retry, remove } = useImports();
@@ -99,6 +99,11 @@ function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => void }) 
         {step === 'done' && asset && (
           <Link href={`/files/view?id=${asset.assetId}`} className={button} aria-describedby={nameId}>
             열기
+          </Link>
+        )}
+        {step === 'done' && asset?.kind === 'AUDIO' && (
+          <Link href={`/sounds/new?asset=${asset.assetId}`} className={button} aria-describedby={nameId}>
+            음악·효과음으로 등록
           </Link>
         )}
         {failed && !rejected && (

@@ -11,3 +11,10 @@ export function useChannels() {
     getNextPageParam: (last) => last.nextCursor,
   });
 }
+
+/** 채널 이름. 목록에 없으면 ID 이고, 읽는 동안은 비어 있다. */
+export function useSlug(channelId: string): string {
+  const { data, isPending } = useChannels();
+  const slug = data?.pages.flatMap(({ items }) => items).find((channel) => channel.channelId === channelId)?.slug;
+  return slug ?? (isPending ? '' : channelId);
+}
