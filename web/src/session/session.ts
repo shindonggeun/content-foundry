@@ -54,6 +54,12 @@ export function replaceSession(client: QueryClient, next: SessionState) {
   client.setQueryData(sessionQuery.queryKey, next);
 }
 
+/** 여러 요청을 이어 보내는 일은 요청마다 이 값을 읽는다. 그사이 2단계 인증을 하면 토큰이 바뀐다. */
+export function currentCsrfToken(client: QueryClient): string {
+  const session = client.getQueryData(sessionQuery.queryKey);
+  return session && session !== 'expired' ? session.csrfToken : '';
+}
+
 const reloadViews = (client: QueryClient) =>
   client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionQuery.queryKey[0] });
 
@@ -66,11 +72,14 @@ export async function rotateSession<T>(
   send: () => Promise<T>,
   sessionOf: (result: T) => Session,
 ): Promise<T> {
+  const tokenBefore = currentCsrfToken(client);
   rotating.add(client);
   try {
     const result = await send();
     rotating.delete(client);
-    replaceSession(client, sessionOf(result));
+    // 기다리는 사이 다른 탭에서 다시 로그인했으면 이 응답의 세션은 지금 쿠키의 세션이 아닐 수 있다
+    if (currentCsrfToken(client) === tokenBefore) replaceSession(client, sessionOf(result));
+    else void reloadSession(client);
     void reloadViews(client);
     return result;
   } catch (failure) {

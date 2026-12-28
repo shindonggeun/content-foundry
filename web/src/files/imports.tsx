@@ -3,8 +3,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { ApiError, newKey } from '@/api/client';
-import { useSession } from '@/session/auth-gate';
-import { recheckSession, reloadSession } from '@/session/session';
+import { currentCsrfToken, recheckSession, reloadSession } from '@/session/session';
 import { importFile, type ImportItem } from './import-file';
 
 type Update = Parameters<typeof importFile>[2];
@@ -37,7 +36,6 @@ const withChange = (id: string, change: Partial<ImportItem>) => (items: ImportIt
 /** 한 번에 한 파일씩 올린다. 화면을 옮겨도 이어지고, 로그아웃하거나 세션이 끝나 사라지면 올리기를 끊는다. */
 export function ImportsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const { csrfToken } = useSession();
   const [items, setItems] = useState<ImportItem[]>([]);
 
   const blocked = items.some(stopsQueue);
@@ -46,9 +44,9 @@ export function ImportsProvider({ children }: { children: ReactNode }) {
   // 멈춰 있어도 새로고침하면 기다리던 목록이 사라진다
   const unfinished = items.some((item) => isRunning(item) || isWaiting(item));
 
-  // 시작할 때의 항목과 토큰을 쓴다. 의존성에 넣으면 진행률이 바뀔 때마다 처음부터 다시 한다
+  // 시작할 때의 항목을 쓴다. 의존성에 넣으면 진행률이 바뀔 때마다 처음부터 다시 한다
   const start = useEffectEvent((update: Update, signal: AbortSignal) =>
-    current ? importFile(current, csrfToken, update, signal) : undefined,
+    current ? importFile(current, () => currentCsrfToken(client), update, signal) : undefined,
   );
 
   // 목록에서 빼거나 화면이 사라지면 정리 함수가 올리던 요청을 끊는다

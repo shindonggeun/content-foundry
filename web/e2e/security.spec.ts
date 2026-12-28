@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
+import { expectNoOverflow } from './support';
 
 // 2단계 인증 암호화 키와 ChatGPT 연결이 있는 API 를 흉내 낸다. 프록시와 쿠키, 브라우저는 실제다
 test.use({ baseURL: 'http://127.0.0.1:3001' });
@@ -102,14 +103,6 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
-async function expectFits(page: Page) {
-  const [content, screen] = await page.evaluate(() => {
-    const { scrollWidth, clientWidth } = document.documentElement;
-    return [scrollWidth, clientWidth];
-  });
-  expect(content, page.url()).toBeLessThanOrEqual(screen);
-}
-
 async function logIn(page: Page) {
   await page.getByLabel('로그인 ID').fill('fake-admin');
   await page.getByLabel('비밀번호').fill('fake-password');
@@ -128,17 +121,17 @@ for (const width of [360, 1280]) {
       await logIn(page);
       await expect(page.getByText('꺼져 있습니다')).toBeVisible();
       await expect(page.getByText('x'.repeat(200))).toBeVisible();
-      await expectFits(page);
+      await expectNoOverflow(page);
       await page.getByRole('button', { name: '2단계 인증 켜기' }).click();
       await page.getByLabel('비밀번호').fill('fake-password');
       await page.getByRole('button', { name: '등록 시작' }).click();
       await expect(page.getByText('FAKE FAKE')).toBeVisible();
-      await expectFits(page);
+      await expectNoOverflow(page);
       await page.getByLabel('인증 앱의 6자리 코드').fill('000001');
       await page.getByRole('button', { name: '확인하고 켜기' }).click();
 
       await expect(page.getByText(RECOVERY_CODES[9])).toBeVisible();
-      await expectFits(page);
+      await expectNoOverflow(page);
       const reread = page.waitForResponse('**/api/v1/auth/session');
       await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
       await reread;
@@ -151,7 +144,7 @@ for (const width of [360, 1280]) {
       await logIn(page);
       await expect(page.getByRole('heading', { name: '2단계 인증' })).toBeVisible();
       await expect(page.getByRole('navigation')).toHaveCount(0);
-      await expectFits(page);
+      await expectNoOverflow(page);
       // 한 번 쓴 코드는 받지 않는다
       await page.getByLabel('인증 코드').fill('000001');
       await page.getByRole('button', { name: '확인', exact: true }).click();
@@ -165,13 +158,13 @@ for (const width of [360, 1280]) {
       await page.getByRole('link', { name: '연결', exact: true }).click();
       await expect(page.getByText('연결됨')).toBeVisible();
       await page.getByRole('button', { name: 'ChatGPT 연결 해제' }).click();
-      await expectFits(page);
+      await expectNoOverflow(page);
       await page.getByRole('group').getByRole('button', { name: 'ChatGPT 연결 해제' }).click();
       await page.getByLabel('인증 코드').fill('000002');
-      await expectFits(page);
+      await expectNoOverflow(page);
       await page.getByRole('button', { name: '확인하고 ChatGPT 연결 해제' }).click();
       await expect(page.getByText('연결을 해제했습니다')).toBeVisible();
-      await expectFits(page);
+      await expectNoOverflow(page);
       expect(disconnects).toHaveLength(2);
       expect(new Set(disconnects).size).toBe(2);
 

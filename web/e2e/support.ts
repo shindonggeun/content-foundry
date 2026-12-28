@@ -22,7 +22,7 @@ export async function logIn(page: Page, path = '/channels') {
   await page.getByLabel('로그인 ID').fill(loginId);
   await page.getByLabel('비밀번호').fill(password);
   await page.getByRole('button', { name: '로그인' }).click();
-  await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible();
 }
 
 export async function submitChannel(page: Page, slug: string) {

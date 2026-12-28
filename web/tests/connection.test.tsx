@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { ProviderConnection, Session } from '@/api/client';
 import { ConnectionScreen } from '@/components/connection-screen';
@@ -202,7 +203,7 @@ describe('해제와 재인증', () => {
     ['500', () => failure(500, 'INTERNAL_ERROR')],
     ['응답 유실', networkError],
   ])('%s 이면 상태를 다시 읽고, 남은 토큰을 다시 지울 수 있다', async (_, answer) => {
-    const { api, confirm, user } = await open(connection(), { [DISCONNECT]: answer });
+    const { api, confirm } = await open(connection(), { [DISCONNECT]: answer });
     await screen.findByText('연결됨');
     api.routes[STATUS] = () => reply(200, DISCONNECTED);
     await confirm('ChatGPT 연결 해제');
@@ -211,7 +212,9 @@ describe('해제와 재인증', () => {
     expect(api.callsTo(DISCONNECT)).toHaveLength(1);
 
     api.routes[DISCONNECT] = () => reply(200, DISCONNECTED);
-    await user.click(within(screen.getByRole('group')).getByRole('button', { name: '남은 토큰 지우기' }));
+    // 상태가 바뀌었으므로 앞의 확인을 이어 쓰지 않는다
+    expect(screen.queryByRole('group')).toBeNull();
+    await confirm('남은 토큰 지우기');
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
@@ -228,6 +231,88 @@ describe('해제와 재인증', () => {
     await waitFor(() => expect(api.callsTo(STATUS)).toHaveLength(reads + 1));
     await new Promise((done) => setTimeout(done, 20));
     screen.getByText(/ChatGPT 설정에서 이 앱의 연결을 직접 끊으세요/);
+
+    // 토큰은 이미 지워져 서버는 저장된 연결의 결과로 답한다. 확인된 것이 아니므로 안내를 남긴다
+    api.routes[DISCONNECT] = () => reply(200, DISCONNECTED);
+    await confirm('남은 토큰 지우기');
+    await waitFor(() => expect(screen.queryByRole('group')).toBeNull());
+    screen.getByText(/ChatGPT 설정에서 이 앱의 연결을 직접 끊으세요/);
+  });
+
+  const RECONNECTED = connection({ connectedAt: '2026-10-02T03:04:05Z' });
+
+  it('코드를 적는 사이 새로 연결된 것을 읽으면 앞의 확인을 버린다', async () => {
+    const { api, confirm } = await open(DISCONNECTED, { [DISCONNECT]: recentMfaRequired });
+    await confirm('남은 토큰 지우기');
+    await screen.findByLabelText('인증 코드');
+    api.routes[STATUS] = () => reply(200, RECONNECTED);
+    fireEvent(window, new Event('visibilitychange'));
+    await screen.findByText('연결됨');
+    expect(screen.queryByLabelText('인증 코드')).toBeNull();
+    screen.getByRole('button', { name: 'ChatGPT 연결 해제' });
+    expect(api.callsTo(DISCONNECT)).toHaveLength(1);
+  });
+
+  it('새로 연결된 것을 아직 모르면 코드를 확인한 뒤 다시 읽어 보고 보내지 않는다', async () => {
+    const { api, confirm, enterCode } = await open(DISCONNECTED, { [DISCONNECT]: recentMfaRequired });
+    await confirm('남은 토큰 지우기');
+    await screen.findByLabelText('인증 코드');
+    api.routes[STATUS] = () => reply(200, RECONNECTED);
+    await enterCode('남은 토큰 지우기');
+    expect((await screen.findByRole('alert')).textContent).toContain('그사이 상태가 바뀌어 실행하지 않았습니다');
+    await screen.findByText('연결됨');
+    expect(api.callsTo(DISCONNECT)).toHaveLength(1);
+  });
+
+  it('코드를 확인한 뒤 상태를 읽지 못하면 보내지 않는다', async () => {
+    const { api, confirm, enterCode } = await open(connection(), { [DISCONNECT]: recentMfaRequired });
+    await confirm('ChatGPT 연결 해제');
+    await screen.findByLabelText('인증 코드');
+    api.routes[STATUS] = networkError;
+    await enterCode('ChatGPT 연결 해제');
+    // 조회는 응답이 없으면 한 번 자동으로 다시 묻는다
+    await screen.findByText(/지금 상태를 읽지 못해 실행하지 않았습니다/, {}, { timeout: 3000 });
+    expect(api.callsTo(DISCONNECT)).toHaveLength(1);
+  });
+
+  it('코드를 확인하는 사이 화면을 떠나면 보내지 않는다', async () => {
+    let verified: (response: Response) => void = () => {};
+    const api = stubApi({
+      [SESSION]: () => reply(200, enrolled()),
+      [STATUS]: () => reply(200, connection()),
+      [DISCONNECT]: recentMfaRequired,
+      [VERIFY]: () => new Promise((resolve) => (verified = resolve)),
+    });
+    function App() {
+      const [left, setLeft] = useState(false);
+      return left ? <p>다른 화면</p> : <><ConnectionScreen /><button onClick={() => setLeft(true)}>떠나기</button></>;
+    }
+    const { user } = renderApp(<App />);
+    await user.click(await screen.findByRole('button', { name: 'ChatGPT 연결 해제' }));
+    await user.click(screen.getByRole('button', { name: 'ChatGPT 연결 해제' }));
+    await user.type(await screen.findByLabelText('인증 코드'), '000001');
+    await user.click(screen.getByRole('button', { name: '확인하고 ChatGPT 연결 해제' }));
+    await user.click(screen.getByRole('button', { name: '떠나기' }));
+    api.routes[SESSION] = () => reply(200, enrolled('csrf-2'));
+    verified(reply(200, enrolled('csrf-2')));
+    await act(() => new Promise((done) => setTimeout(done, 50)));
+    screen.getByText('다른 화면');
+    expect(api.callsTo(DISCONNECT)).toHaveLength(1);
+  });
+
+  it('누른 버튼이 사라져도 초점을 다음 단계로 옮기고, 닫으면 여는 버튼으로 돌려준다', async () => {
+    const { api, press, confirm, enterCode } = await open(connection(), { [DISCONNECT]: recentMfaRequired });
+    await press('ChatGPT 연결 해제');
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'ChatGPT 연결 해제 확인' }));
+    await press('취소');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'ChatGPT 연결 해제' }));
+    await confirm('ChatGPT 연결 해제');
+    await screen.findByLabelText('인증 코드');
+    expect(document.activeElement).toBe(screen.getByRole('group'));
+    api.routes[DISCONNECT] = changesTo(() => api, DISCONNECTED);
+    await enterCode('ChatGPT 연결 해제');
+    await screen.findByText('연결을 해제했습니다');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '남은 토큰 지우기' }));
   });
 });
 

@@ -7,16 +7,23 @@ import { verifyMfa, type ApiError, type Session } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { recheckSession, rotateSession } from '@/session/session';
 import { ErrorNotice } from './error-notice';
+import { recoverFocus } from './focus';
 import { SecretForm } from './secret-form';
 import { button, primaryButton } from './styles';
 
 type Props<T> = {
   /** 여는 버튼과 실행하는 버튼의 이름. */
   label: string;
+  /** 이름만으로 대상을 구분할 수 없을 때 대상을 설명하는 요소의 id. */
+  describedBy?: string;
   /** 누르면 무엇이 달라지는지. */
   children: ReactNode;
   /** 지금 할 수 없으면 버튼만 감춘다. 방금 실패한 이유는 남는다. */
   available?: boolean;
+  /** 사람이 확인하는 대상의 상태. 달라지면 앞에서 받은 확인을 쓰지 않는다. */
+  target?: string;
+  /** 재인증에 걸린 시간 동안 대상이 바뀌었는지 보내기 직전에 다시 읽는다. */
+  readTarget?: () => Promise<string>;
   send: (csrfToken: string) => Promise<T>;
   onSuccess: (result: T) => void;
   onError: (error: ApiError) => void;
@@ -27,37 +34,52 @@ type Props<T> = {
  * 되돌리기 어려운 동작 하나를 확인받아 보낸다. 서버가 최근 2단계 인증이 없다고 거절하면(403 RECENT_MFA_REQUIRED,
  * 아무것도 바꾸지 않음) 그 자리에서 코드를 받아, 이미 확인받은 이 동작만 한 번 이어서 보낸다
  */
-export function ConfirmedAction<T>({ label, children, available = true, send, onSuccess, onError, hint }: Props<T>) {
+export function ConfirmedAction<T>(props: Props<T>) {
+  const { label, describedBy, children, available = true, target = '', readTarget, send, onSuccess, onError, hint } = props;
   const client = useQueryClient();
   const { csrfToken, mfa } = useSession();
-  const [step, setStep] = useState<'closed' | 'confirm' | 'code'>('closed');
+  const [opened, setOpened] = useState<{ step: 'confirm' | 'code'; target: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
-  const [verifyLost, setVerifyLost] = useState(false);
+  /** 재인증은 했지만 이 동작을 보내지 않은 이유. */
+  const [notSent, setNotSent] = useState<string | null>(null);
+  const step = available && opened?.target === target ? opened.step : 'closed';
+
   const sending = useRef(false);
   const mounted = useRef(false);
+  const root = useRef<HTMLDivElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // 처음 그릴 때는 초점을 옮기지 않는다
+    if (mounted.current) recoverFocus(step === 'closed' ? (opener.current ?? root.current) : group.current, root.current);
+  }, [step]);
   useEffect(() => {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
 
+  function clear() {
+    setError(null);
+    setNotSent(null);
+  }
+
   async function run(token: string) {
     if (sending.current) return;
     sending.current = true;
     setPending(true);
-    setError(null);
-    setVerifyLost(false);
+    clear();
     try {
       const result = await send(token);
-      setStep('closed');
+      setOpened(null);
       onSuccess(result);
     } catch (failure) {
       const reason = failure as ApiError;
       if (reason.code === 'RECENT_MFA_REQUIRED') {
-        setStep('code');
+        setOpened({ step: 'code', target });
         return;
       }
-      setStep('confirm');
+      setOpened({ step: 'confirm', target });
       setError(reason);
       onError(reason);
       await recheckSession(client, reason);
@@ -74,33 +96,62 @@ export function ConfirmedAction<T>({ label, children, available = true, send, on
     } catch (failure) {
       const reason = failure as ApiError;
       if (!reason.outcomeUnknown) throw reason;
-      setStep('confirm');
-      setError(reason);
-      setVerifyLost(true);
-      return;
+      return stop('인증이 확인됐는지 알 수 없어 실행하지 않았습니다. 다시 누르세요.', reason);
     }
-    // 코드를 확인하는 사이 화면을 떠났으면 보내지 않는다. 쿠키가 바뀌어 이 렌더의 csrfToken 은 쓸 수 없다
+    try {
+      if (readTarget && (await readTarget()) !== target) {
+        return stop('그사이 상태가 바뀌어 실행하지 않았습니다. 지금 상태를 확인하고 다시 누르세요.');
+      }
+    } catch (failure) {
+      return stop('지금 상태를 읽지 못해 실행하지 않았습니다. 다시 누르세요.', failure as ApiError);
+    }
+    // 그사이 화면을 떠났으면 보내지 않는다. 쿠키가 바뀌어 이 렌더의 csrfToken 은 쓸 수 없다
     if (mounted.current) await run(verified.csrfToken);
   }
 
+  function stop(reason: string, failure: ApiError | null = null) {
+    setOpened({ step: 'confirm', target });
+    setNotSent(reason);
+    setError(failure);
+  }
+
   const cancel = () => {
-    setStep('closed');
-    setError(null);
+    setOpened(null);
+    clear();
   };
 
   return (
-    <div className="flex flex-col items-start gap-3">
+    <div ref={root} tabIndex={-1} className="flex flex-col items-start gap-3">
       {available && step === 'closed' && (
-        <button type="button" className={button} onClick={() => setStep('confirm')}>
+        <button
+          ref={opener}
+          type="button"
+          className={button}
+          aria-describedby={describedBy}
+          onClick={() => setOpened({ step: 'confirm', target })}
+        >
           {label}
         </button>
       )}
-      {available && step !== 'closed' && (
-        <div role="group" aria-label={`${label} 확인`} className="flex w-full flex-col gap-3 rounded-lg border border-line p-4">
+      {step !== 'closed' && (
+        <div
+          ref={group}
+          tabIndex={-1}
+          role="group"
+          aria-label={`${label} 확인`}
+          aria-describedby={describedBy}
+          className="flex w-full flex-col gap-3 rounded-lg border border-line p-4"
+        >
           {children}
           {step === 'confirm' && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className={primaryButton} disabled={pending} onClick={() => void run(csrfToken)}>
+              {/* disabled 로 두면 누른 뒤 초점을 잃는다. 겹친 누름은 run 이 막는다 */}
+              <button
+                type="button"
+                className={`${primaryButton} aria-disabled:opacity-60`}
+                aria-disabled={pending}
+                onClick={() => void run(csrfToken)}
+              >
                 {pending ? '보내는 중' : label}
               </button>
               <button type="button" className={button} disabled={pending} onClick={cancel}>
@@ -133,15 +184,20 @@ export function ConfirmedAction<T>({ label, children, available = true, send, on
       )}
       {error && (
         <ErrorNotice error={error}>
-          {verifyLost ? (
-            <p>인증이 확인됐는지 알 수 없어 실행하지 않았습니다. 다시 누르세요.</p>
+          {notSent ? (
+            <p>{notSent}</p>
           ) : (
             <>
-              {error.outcomeUnknown && <p>처리됐는지 알 수 없어 지금 상태를 다시 읽었습니다.</p>}
+              {error.outcomeUnknown && <p>처리됐는지 알 수 없습니다. 지금 상태를 확인하고 다시 누르세요.</p>}
               {hint?.(error)}
             </>
           )}
         </ErrorNotice>
+      )}
+      {!error && notSent && (
+        <p role="alert" className="rounded-lg border border-danger p-4">
+          {notSent}
+        </p>
       )}
     </div>
   );

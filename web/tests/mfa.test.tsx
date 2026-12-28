@@ -117,6 +117,8 @@ describe('2단계 인증이 남은 로그인', () => {
     fireEvent.submit(form!);
     fireEvent.submit(form!);
     expect(api.callsTo(VERIFY)).toHaveLength(1);
+    // 보내는 동안 적은 값은 응답이 오면 지워진다
+    expect(screen.getByLabelText<HTMLInputElement>('인증 코드').readOnly).toBe(true);
   });
 
   it('쓰던 중에 조회가 MFA_REQUIRED 를 받으면 로그인 화면이 아니라 확인 화면으로 간다', async () => {
@@ -141,7 +143,7 @@ describe('2단계 인증이 남은 로그인', () => {
     const { user } = renderApp(<ChannelList />);
     await enterCode(user, '000001');
     await press(user, '확인');
-    expect((await screen.findByRole('alert')).textContent).toContain('확인됐는지 알 수 없어');
+    expect((await screen.findByRole('alert')).textContent).toContain('확인됐는지 알 수 없습니다');
 
     api.routes[SESSION] = () => reply(200, withMfa(ON, 'csrf-2'));
     await enterCode(user, '000002');
@@ -191,6 +193,28 @@ describe('쿠키가 바뀜', () => {
     screen.getByText('꺼져 있습니다');
   });
 
+  it('조회하던 중에 응답을 잃어도 그 화면은 불러오는 중에 멈추지 않는다', async () => {
+    const late = deferred();
+    const { api, user } = await openDisable({ [DEVICES]: late.handler, [DISABLE]: networkError });
+    api.routes[DEVICES] = devices(device({ userAgent: 'After Loss' }));
+    await press(user, '2단계 인증 해제');
+    await screen.findByText('After Loss');
+    expect(api.callsTo(DEVICES)[0].init.signal?.aborted).toBe(true);
+  });
+
+  it('기다리는 사이 다른 탭에서 다른 사용자로 바뀌었으면 앞 사용자의 세션으로 되돌리지 않는다', async () => {
+    const answer = deferred();
+    const { api, user } = await openDisable({ [DISABLE]: answer.handler });
+    await press(user, '2단계 인증 해제');
+    api.routes[SESSION] = () => reply(200, withMfa(OFF, 'csrf-9', { userId: 'user-2', loginId: 'second' }));
+    returnToTab();
+    await screen.findByText('second');
+    answer.respond(reply(200, withMfa(OFF, 'csrf-2')));
+    await new Promise((done) => setTimeout(done, 50));
+    screen.getByText('second');
+    expect(screen.queryByText('operator')).toBeNull();
+  });
+
   it('응답을 잃은 뒤의 세션 확인이 401 이면 로그인 화면을 보인다', async () => {
     const { api, user } = await openDisable({ [DISABLE]: networkError });
     api.routes[SESSION] = unauthenticated;
@@ -237,7 +261,7 @@ describe('등록', () => {
     expect(document.body.innerHTML.includes(SECRET)).toBe(false);
 
     await press(user, '복구 코드 복사');
-    await screen.findByText('복사했습니다');
+    await screen.findByText(/^복사했습니다/);
     expect(await navigator.clipboard.readText()).toBe(CODES.join('\n'));
 
     await press(user, '보관했습니다');
@@ -293,8 +317,61 @@ describe('등록', () => {
 
   it('페이지를 떠나면 뒤로 가기 캐시에 남지 않게 그 자리에서 지운다', async () => {
     await openCodes();
-    fireEvent(window, new Event('pagehide'));
+    // fireEvent 는 남은 그리기까지 끝내 준다. 브라우저처럼 그 자리에서 지워지는지 본다
+    window.dispatchEvent(new Event('pagehide'));
     expect(document.body.textContent!.includes(CODES[0])).toBe(false);
+  });
+
+  it('등록하던 비밀값도 페이지를 떠나면 그 자리에서 지운다', async () => {
+    await openCodeStep(networkError);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(document.body.innerHTML.includes(SECRET)).toBe(false);
+    await screen.findByLabelText('비밀번호');
+  });
+
+  it('다른 탭에서 2단계 인증을 끄면 못 쓰게 된 복구 코드를 지우고, 다시 켜도 보이지 않는다', async () => {
+    const { api } = await openCodes();
+    // 새 세션이 화면에 닿은 뒤여야 켜짐에서 꺼짐으로 바뀐다
+    await new Promise((done) => setTimeout(done, 20));
+    for (const [mfa, status] of [[OFF, '꺼져 있습니다'], [ON, '켜져 있습니다']] as const) {
+      api.routes[SESSION] = () => reply(200, withMfa(mfa, 'csrf-3'));
+      returnToTab();
+      await screen.findByText(status);
+      expect(screen.queryByText(CODES[0])).toBeNull();
+    }
+  });
+
+  it('응답을 잃은 등록을 취소했으면, 나중에 다른 탭에서 켜도 코드를 받지 못했다고 하지 않는다', async () => {
+    const { api, user, confirm } = await openCodeStep(networkError);
+    await confirm();
+    await screen.findByRole('alert');
+    await press(user, '취소');
+    api.routes[SESSION] = () => reply(200, withMfa(ON, 'csrf-2'));
+    returnToTab();
+    await screen.findByText('켜져 있습니다');
+    expect(screen.queryByRole('heading', { name: '복구 코드를 받지 못했습니다' })).toBeNull();
+  });
+
+  it('단계가 바뀔 때마다 그 제목으로 초점을 옮기고, 취소하면 구역 제목으로 돌아간다', async () => {
+    const { user, confirm, api } = await openCodeStep(networkError);
+    await press(user, '취소');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '2단계 인증' }));
+    await press(user, '2단계 인증 켜기');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '비밀번호 확인' }));
+    await user.type(screen.getByLabelText('비밀번호'), 'fake-password');
+    await press(user, '등록 시작');
+    expect(document.activeElement).toBe(await screen.findByRole('heading', { name: '인증 앱에 등록' }));
+    api.routes[CONFIRM] = confirmed(api);
+    await enterCode(user, '000001');
+    await confirm();
+    expect(document.activeElement).toBe(await screen.findByRole('heading', { name: '복구 코드' }));
+  });
+
+  it('다른 곳에서 이미 켰으면(409) 켜진 상태를 보인다', async () => {
+    const { api, confirm } = await openCodeStep(() => failure(409, 'MFA_STATE_CONFLICT'));
+    api.routes[SESSION] = () => reply(200, withMfa(ON));
+    await confirm();
+    await screen.findByText('켜져 있습니다');
   });
 
   it('확인 응답을 잃었는데 켜졌으면 복구 코드를 받지 못했다고 알린다', async () => {
@@ -310,7 +387,7 @@ describe('등록', () => {
   it('확인 응답을 잃었고 켜지지 않았으면 같은 자리에서 다시 확인하고, 코드를 받으면 보인다', async () => {
     const { api, user, confirm } = await openCodeStep(networkError);
     await confirm();
-    expect((await screen.findByRole('alert')).textContent).toContain('켜졌는지 알 수 없어');
+    expect((await screen.findByRole('alert')).textContent).toContain('켜졌는지 알 수 없습니다');
     api.routes[CONFIRM] = confirmed(api);
     await enterCode(user, '000002');
     await confirm();
@@ -380,7 +457,7 @@ describe('켜진 뒤', () => {
   it('해제 응답을 잃으면 상태를 다시 읽어 그대로 보인다', async () => {
     const { api, user } = await open('2단계 인증 해제', { [DISABLE]: networkError });
     await press(user, '2단계 인증 해제');
-    expect((await screen.findByRole('alert')).textContent).toContain('해제됐는지 알 수 없어');
+    expect((await screen.findByRole('alert')).textContent).toContain('해제됐는지 알 수 없습니다');
     api.routes[SESSION] = () => reply(200, withMfa(OFF));
     await enterCode(user, '000002');
     await press(user, '2단계 인증 해제');
@@ -406,6 +483,9 @@ describe('로그인된 기기', () => {
     screen.getByText('브라우저 알 수 없음');
     screen.getByText('접속 주소 알 수 없음');
     screen.getByText('2단계 인증 확인함');
+    // 같은 분에 로그인한 기기는 이름이 같아 브라우저로 구분한다
+    const described = screen.getAllByRole('button', { name: /에 로그인한 기기 로그아웃$/ }).map((item) => document.getElementById(item.getAttribute('aria-describedby')!)!.textContent);
+    expect(described).toEqual(['<b>굵게</b>', '브라우저 알 수 없음']);
     expect(screen.getAllByText('지금 이 기기')).toHaveLength(1);
     expect(screen.queryByText(/개까지만 보입니다/)).toBeNull();
     await press(user, '지금 이 기기 로그아웃');
@@ -432,6 +512,7 @@ describe('로그인된 기기', () => {
     await waitFor(() => expect(screen.queryByText('브라우저 알 수 없음')).toBeNull());
     screen.getByText('Test Browser');
     expect(api.callsTo(REVOKE_OTHER).map(tokenOf)).toEqual(['csrf-1']);
+    expect(document.activeElement).toBe(screen.getByRole('list', { name: '로그인된 기기' }));
   });
 
   it('지금 기기를 로그아웃하면 로그인 화면으로 간다', async () => {

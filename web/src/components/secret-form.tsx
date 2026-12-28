@@ -5,6 +5,7 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import type { ApiError } from '@/api/client';
 import { recheckSession } from '@/session/session';
 import { ErrorNotice } from './error-notice';
+import { recoverFocus } from './focus';
 import { button, primaryButton } from './styles';
 import { TextField } from './text-field';
 
@@ -54,13 +55,15 @@ export function SecretForm({ field, submitLabel, send, lostHint, hint, onCancel 
     event.preventDefault();
     if (sending.current) return;
     sending.current = true;
-    const input = event.currentTarget.querySelector('input')!;
+    const form = event.currentTarget;
+    const input = form.querySelector('input')!;
     setPending(true);
     setError(null);
     try {
       await send(input.value);
     } catch (failure) {
       setError(failure as ApiError);
+      recoverFocus(input, form);
       await recheckSession(client, failure as ApiError);
     } finally {
       input.value = '';
@@ -75,7 +78,8 @@ export function SecretForm({ field, submitLabel, send, lostHint, hint, onCancel 
     <>
       {/* 스크립트가 붙기 전에 제출돼도 값이 주소에 남지 않게 post 로 둔다 */}
       <form method="post" onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
-        <TextField {...FIELDS[field]} required errors={reasons} />
+        {/* 보내는 동안 적은 값은 응답이 오면 지워진다 */}
+        <TextField {...FIELDS[field]} required readOnly={pending} errors={reasons} />
         <div className="flex flex-wrap gap-2">
           <button type="submit" className={primaryButton} disabled={pending}>
             {pending ? '확인하는 중' : submitLabel}
