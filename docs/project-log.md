@@ -334,6 +334,20 @@
 | 남은 조건 | 제작이 쓴 설정 버전의 기록은 제작 시작(#53)이, 실제 음색 등록은 #51이, 시각과 하루 건수의 반영은 #47과 #54가 확인 |
 | 남은 위험 | 자막 프리셋만 바꾸는 PR에서는 `backend-ci`가 돌지 않아 백엔드 목록과의 어긋남이 다음 백엔드 변경에서 드러남 |
 
+## 2026-12-28 · 프롬프트 템플릿과 채널 말투 (#37)
+
+실제 ChatGPT 로그인과 OpenAI 호출은 하지 않았다. 공급사는 테스트의 가짜 구현이다.
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | V14, 템플릿·말투·미리보기 API, 템플릿으로 메시지 보내기, 기본 템플릿 5종([ADR-053](decisions.md)). 화면은 #40 |
+| 로컬 실행 | Linux, Docker 없음. `./gradlew test bootJar` 성공. 1733건 중 1320건 통과, 실패 0건, 건너뜀 413건(Docker 필요). 최신 main(`f98533a`)으로 rebase한 뒤의 결과다 |
+| PostgreSQL | 저장소 밖 사본에서 컨테이너 대신 임시 PostgreSQL 16에 연결. 템플릿, 대화, migration 80건 통과, 건너뜀 0건. 17.9는 `backend-ci` 결과를 따른다 |
+| P2-07~10 | `PromptTemplatePostgresTest`, `PromptComposerTest`, `AnswerServiceTest`, `PostgresMigrationTest`로 확인 |
+| 관리 화면 | 바뀐 계약으로 타입을 다시 만들어 lint, 타입 검사, 테스트 429건, 빌드 통과 |
+| 검토 | 보안, DB, 계층, 전체 diff 검토와 `/publish-guard`에서 CRITICAL과 HIGH 0건. 짧은 변수를 되풀이한 템플릿으로 메모리를 채울 수 있던 문제, V14의 잠금 대기 제한 누락, 미리보기에서 보이지 않는 글자를 고침 |
+| 미실행 | 실제 ChatGPT 응답, 로컬의 MinIO와 Kafka 테스트, 컨테이너 배포 |
+
 ## 2026-12-27 · 알림함과 푸시 알림 (#65)
 
 | 확인 항목 | 결과 |
