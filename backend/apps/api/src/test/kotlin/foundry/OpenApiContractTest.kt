@@ -10,8 +10,10 @@ import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.EffectPurpose
 import foundry.application.audio.RightsDecision
 import foundry.application.content.ContentState
+import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
+import foundry.application.conversation.ImportedFrom
 import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
@@ -96,6 +98,8 @@ class OpenApiContractTest @Autowired constructor(
             "AnswerState" to AnswerState.entries,
             "AnswerReason" to AnswerReason.entries,
             "TextProvider" to TextProvider.entries,
+            "ImportedFrom" to ImportedFrom.entries,
+            "AnswerFormat" to AnswerFormat.entries,
         )
         enums.forEach { (schema, entries) ->
             val values = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

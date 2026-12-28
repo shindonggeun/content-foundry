@@ -20,6 +20,7 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.Conversation
 import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationService
+import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.Message
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
@@ -77,11 +78,12 @@ class TemplateRefResponse(val templateId: UUID, val version: Int)
 class AnswerResponse(
     val state: AnswerState,
     val reason: AnswerReason?,
-    val provider: TextProvider,
-    val model: String,
-    val omittedMessages: Int,
+    val provider: TextProvider?,
+    val model: String?,
+    val omittedMessages: Int?,
     val stopRequested: Boolean,
     val finishedAt: Instant?,
+    val importedFrom: ImportedFrom?,
 )
 
 internal fun Message.toResponse() = MessageResponse(
@@ -93,6 +95,7 @@ internal fun Message.toResponse() = MessageResponse(
     answer = answer?.let {
         AnswerResponse(
             it.state, it.reason, it.provider, it.model, it.omittedMessages, it.stopRequested, it.finishedAt,
+            it.importedFrom,
         )
     },
     template = template?.let { TemplateRefResponse(it.templateId, it.version) },

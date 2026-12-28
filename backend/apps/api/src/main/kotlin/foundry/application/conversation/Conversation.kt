@@ -46,11 +46,13 @@ class Question(val text: String, val title: String, val template: TemplateRef?)
 class Answer(
     val state: AnswerState,
     val reason: AnswerReason?,
-    val provider: TextProvider,
-    val model: String,
-    val omittedMessages: Int,
+    val provider: TextProvider?,
+    val model: String?,
+    val omittedMessages: Int?,
     val stopRequested: Boolean,
     val finishedAt: Instant?,
+    /** 사람이 다른 서비스에서 가져온 답변에만 있다. 이때 [provider], [model], [omittedMessages] 는 모르는 값이라 null 이다. */
+    val importedFrom: ImportedFrom? = null,
 )
 
 /** 끝난 상태는 다시 바뀌지 않는다. */

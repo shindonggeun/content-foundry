@@ -6,6 +6,7 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.Conversation
 import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationStore
+import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
 import foundry.application.conversation.Question
@@ -29,7 +30,7 @@ private const val CONVERSATION_COLUMNS =
 
 private const val MESSAGE_COLUMNS =
     "id, seq, role, body, created_at, state, reason, provider, model, omitted_messages, stop_requested_at, finished_at, " +
-        "template_id, template_version"
+        "template_id, template_version, imported_from"
 
 /** 한 바퀴가 느린 클라이언트에 쓰는 60초와 DB 대기 40초까지 막힐 수 있어 그보다 길다(ADR-045). */
 private const val NEXT_ALIVE_UNTIL = "clock_timestamp() + INTERVAL '120 seconds'"
@@ -294,11 +295,13 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
             Answer(
                 state = state,
                 reason = getString("reason")?.let(AnswerReason::valueOf),
-                provider = TextProvider.valueOf(getString("provider")),
+                provider = getString("provider")?.let(TextProvider::valueOf),
                 model = getString("model"),
-                omittedMessages = getInt("omitted_messages"),
+                // getInt 는 NULL 을 0 으로 돌려준다
+                omittedMessages = getObject("omitted_messages", Int::class.javaObjectType),
                 stopRequested = instantOrNull("stop_requested_at") != null,
                 finishedAt = instantOrNull("finished_at"),
+                importedFrom = getString("imported_from")?.let(ImportedFrom::valueOf),
             )
         },
         template = getObject("template_id", UUID::class.java)?.let { TemplateRef(it, getInt("template_version")) },
