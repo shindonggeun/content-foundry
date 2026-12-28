@@ -26,6 +26,7 @@ import org.apache.kafka.common.utils.Utils
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.util.TestPropertyValues
@@ -48,7 +49,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * worker 역할의 앱과 실제 PostgreSQL, Kafka. 앱에 handler 가 없으므로 구독과 relay 는 테스트가 직접 만든다.
+ * worker 역할의 앱과 실제 PostgreSQL, Kafka. 운영의 handler 는 빼므로 구독과 relay 는 테스트가 직접 만든다.
  * relay 는 DB 전체의 PENDING 을 잡으므로 API 테스트와 database 를 나눈다.
  */
 @Target(AnnotationTarget.CLASS)
@@ -64,12 +65,25 @@ class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationCo
     override fun initialize(context: ConfigurableApplicationContext) {
         TestPropertyValues.of(database).and("PROVIDER_MODE=fake", "KAFKA_ENV=test")
             .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").applyTo(context)
+        context.withoutDiscoveryHandler()
     }
 
     companion object {
         val database by lazy { TestPostgres.migratedDatabase("workflow") }
     }
 }
+
+/**
+ * 운영의 소재 수집 handler 를 뺀다. 시험은 이 작업 종류로 workflow 를 확인하므로, 두면 그 작업을 먼저 가져간다.
+ * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다.
+ */
+private fun ConfigurableApplicationContext.withoutDiscoveryHandler() = addBeanFactoryPostProcessor { factory ->
+    if (factory.containsBeanDefinition(DISCOVERY_HANDLER)) {
+        (factory as BeanDefinitionRegistry).removeBeanDefinition(DISCOVERY_HANDLER)
+    }
+}
+
+private const val DISCOVERY_HANDLER = "discoveryHandler"
 
 /** worker 역할의 앱에는 없는 복구. 결합 유예는 운영 설정과 같다. */
 class RecoveryBeans {
@@ -90,7 +104,9 @@ class Workflow(
     private lateinit var channel: UUID
 
     fun reset() {
-        jdbc.sql("TRUNCATE jobs, job_dependencies, job_attempts, outbox_events, inbox_events").update()
+        // discovery_runs 가 jobs 를 가리켜 TRUNCATE 는 비어 있어도 거절된다
+        listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
+            .forEach { jdbc.sql("DELETE FROM $it").update() }
         val user = jdbc.addUser(BcryptPasswordHasher())
         channel = UUID.randomUUID()
         jdbc.sql("INSERT INTO channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')")
@@ -265,10 +281,11 @@ fun assertCommittedAreRecorded(env: KafkaEnv, topic: String, role: String, workf
     }
 }
 
-/** 같은 DB 와 [env] 로 [role] 프로세스를 띄운다. 앱에는 handler 가 없으므로 worker 에는 [handler] 를 더한다. */
+/** 같은 DB 와 [env] 로 [role] 프로세스를 띄운다. worker 에는 운영의 handler 를 빼고 [handler] 를 더한다. */
 fun startRole(env: KafkaEnv, role: String, vararg args: String, handler: JobHandler? = null) =
     SpringApplicationBuilder(ContentFoundryApplication::class.java)
         .initializers({ context ->
+            context.withoutDiscoveryHandler()
             if (handler != null) context.beanFactory.registerSingleton("jobHandler", handler)
         })
         .run(

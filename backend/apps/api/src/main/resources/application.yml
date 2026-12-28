@@ -159,9 +159,9 @@ spring:
   datasource:
     hikari:
       connection-timeout: 5000
-      # relay, 결과 구독, 알림 구독, 푸시, 작업 복구, 상태 지표의 스레드 여섯이 하나씩 쓴다. 스레드를 더하면 함께 올린다.
-      # api 를 한 프로세스에 함께 켜면 HTTP 요청도 이 여섯을 나눠 쓴다
-      maximum-pool-size: 6
+      # relay, 결과 구독, 알림 구독, 푸시, 작업 복구, 상태 지표, 예약 소재 수집의 스레드 일곱이 하나씩 쓴다. 스레드를
+      # 더하면 함께 올린다. api 를 한 프로세스에 함께 켜면 HTTP 요청도 이 일곱을 나눠 쓴다
+      maximum-pool-size: 7
   jdbc:
     template:
       query-timeout: 10s
@@ -178,6 +178,9 @@ foundry:
     join-interval: 60s
     # 필요한 작업이 모두 끝난 뒤 이만큼은 결과 이벤트를 기다린다. 짧으면 정상 결합을 앞지른다
     join-grace: 5m
+  discovery:
+    # 소재를 찾을 시각이 지난 채널을 찾는 주기
+    poll-interval: 30s
   push:
     poll-interval: 2s
     # request-timeout 의 3배 이상이어야 한다. 짧으면 보내는 중인 푸시를 다른 프로세스가 다시 잡는다

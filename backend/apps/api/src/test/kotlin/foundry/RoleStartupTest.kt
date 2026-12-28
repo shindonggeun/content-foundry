@@ -3,6 +3,7 @@ package foundry
 import com.zaxxer.hikari.HikariDataSource
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.Endpoints
+import foundry.adapter.discovery.DiscoveryScheduleLoop
 import foundry.adapter.kafka.DeadLetterPublisher
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
@@ -19,6 +20,7 @@ import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.TokenFile
 import foundry.application.conversation.AnswerService
+import foundry.application.discovery.DiscoveryHandler
 import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
@@ -96,8 +98,9 @@ class RoleStartupTest {
         assertEquals(0, context.count<ProviderPort>())
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
         assertTrue(context.getBean(JobRecoveryLoop::class.java).isRunning)
-        // relay, 결과 구독, 알림 구독, 푸시, 복구의 스레드가 하나씩 쓴다
-        assertEquals(6, context.getBean(HikariDataSource::class.java).maximumPoolSize)
+        assertTrue(context.getBean(DiscoveryScheduleLoop::class.java).isRunning)
+        // relay, 결과 구독, 알림 구독, 푸시, 복구, 상태 지표, 예약 소재 수집의 스레드가 하나씩 쓴다
+        assertEquals(7, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         val containers = context.getBeansOfType(KafkaMessageListenerContainer::class.java).values
         assertTrue(containers.all { it.isRunning && it.isInExpectedState })
         assertEquals(
@@ -115,10 +118,18 @@ class RoleStartupTest {
     @Test
     fun `worker has only the fake provider`() = start("worker", "--PROVIDER_MODE=fake").use { context ->
         assertBackground(context)
-        assertEquals(0, context.count<OutboxRelayLoop>() + context.count<JobRecoveryLoop>())
-        assertEquals(0, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
-        assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "handler 가 없으면 구독하지 않는다")
-        assertEquals(0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>())
+        assertEquals(
+            0, context.count<OutboxRelayLoop>() + context.count<JobRecoveryLoop>() + context.count<DiscoveryScheduleLoop>(),
+        )
+        assertEquals(1, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
+        assertEquals(DiscoveryHandler::class, context.getBean(JobHandler::class.java)::class)
+        assertEquals(
+            listOf("content-foundry.test.job.discovery.v1"),
+            context.getBean(JobCommandContainers::class.java).containers.single().containerProperties.topics?.toList(),
+        )
+        assertEquals(
+            0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
+        )
         assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
         assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(

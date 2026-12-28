@@ -8,7 +8,7 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 작업과 상태, 파일 조회 */
     VIEW(ChannelRole.VIEWER),
 
-    /** 제작 설정과 말투 변경 */
+    /** 제작 설정과 말투 변경, 소재 출처 등록 */
     MANAGE_SETTINGS(ChannelRole.OWNER),
 
     /** 작업 접수 */
@@ -23,7 +23,7 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 파일 접수, 올리기, 확정 */
     IMPORT_ASSET(ChannelRole.EDITOR),
 
-    /** 주제 등록, 콘텐츠 생성, 프롬프트 템플릿 편집 */
+    /** 소재 후보와 주제 등록, 콘텐츠 생성, 프롬프트 템플릿 편집 */
     EDIT_CONTENT(ChannelRole.EDITOR),
 
     /** 음악과 효과음의 이용 권리 확인 */

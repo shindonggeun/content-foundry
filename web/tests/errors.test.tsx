@@ -47,6 +47,7 @@ describe('ErrorNotice', () => {
     [404, 'RESOURCE_NOT_FOUND', '찾을 수 없습니다'],
     [409, 'IDEMPOTENCY_CONFLICT', '앞서 보낸 요청이 이미 처리됐습니다'],
     [409, 'ASSET_STATE_CONFLICT', '파일 상태가 맞지 않습니다'],
+    [409, 'TOPIC_CANDIDATE_STATE_CONFLICT', '소재 상태가 맞지 않습니다'],
     [409, 'ANSWER_IN_PROGRESS', '지금은 새 답변을 만들 수 없습니다'],
     [409, 'MFA_STATE_CONFLICT', '2단계 인증 상태가 맞지 않습니다'],
     [416, 'RANGE_NOT_SATISFIABLE', '파일에 없는 구간입니다'],
