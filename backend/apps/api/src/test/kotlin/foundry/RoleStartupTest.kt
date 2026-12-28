@@ -422,8 +422,6 @@ class RoleStartupTest {
             "--PUSH_VAPID_PUBLIC_KEY=",
             "--PUSH_VAPID_PRIVATE_KEY=",
             "--PUSH_VAPID_SUBJECT=",
-            // H2 에는 테이블이 없다. 푸시도 첫 주기를 기다리는 동안 끝난다
-            "--foundry.push.poll-interval=1h",
             "--TEXT_PROVIDER=fake",
             "--CHATGPT_MODEL=",
         )
