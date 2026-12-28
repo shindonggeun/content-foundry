@@ -3,8 +3,10 @@ package foundry.adapter.persistence
 import foundry.application.asset.Asset
 import foundry.application.asset.AssetKind
 import foundry.application.asset.AssetLocation
+import foundry.application.asset.AssetPosition
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.AssetStore
+import foundry.application.asset.KindUsage
 import foundry.application.asset.NewAsset
 import foundry.application.asset.RightsStatus
 import foundry.application.provider.SourceMode
@@ -14,6 +16,8 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
@@ -21,6 +25,30 @@ private const val ASSET_COLUMNS =
     "a.id, a.channel_id, a.kind, a.media_type, a.object_key, a.sha256, a.size_bytes, a.duration_ms, a.source_mode, " +
         "a.rights_status, a.source_note, a.status, a.temp_key, a.expires_at, a.ready_at, a.created_at, " +
         "a.expires_at <= CURRENT_TIMESTAMP AS overdue"
+
+/** 모든 파일보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
+private val START = AssetPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+
+/** 거르는 조건은 값이 있을 때만 붙인다. `:kind IS NULL OR ...` 로 적으면 인덱스 조건이 되지 못한다. */
+internal fun findReadySql(kind: AssetKind?, rightsStatus: RightsStatus?): String {
+    val filters = listOfNotNull(
+        kind?.let { "AND a.kind = :kind" },
+        rightsStatus?.let { "AND a.rights_status = :rightsStatus" },
+    ).joinToString(" ")
+    return """
+        SELECT $ASSET_COLUMNS FROM assets a
+        WHERE a.channel_id = :channelId AND a.status = 'READY'
+          AND (a.ready_at, a.id) < (:afterReadyAt, :afterId) $filters
+        ORDER BY a.ready_at DESC, a.id DESC
+        LIMIT :limit
+        """
+}
+
+internal const val USAGE_BY_KIND_SQL = """
+    SELECT kind, count(*) AS file_count, sum(size_bytes) AS total_bytes FROM assets
+    WHERE channel_id = :channelId AND status = 'READY'
+    GROUP BY kind
+    """
 
 /** `assets` */
 @Repository
@@ -64,6 +92,31 @@ class JdbcAssetStore(private val jdbc: JdbcClient) : AssetStore {
         .param("assetId", assetId)
         .query { rs, _ -> rs.toAsset() }
         .optional().getOrNull()
+
+    override fun findReady(
+        channelId: UUID,
+        kind: AssetKind?,
+        rightsStatus: RightsStatus?,
+        after: AssetPosition?,
+        limit: Int,
+    ): List<Asset> = jdbc
+        .sql(findReadySql(kind, rightsStatus))
+        .param("channelId", channelId)
+        .param("kind", kind?.name)
+        .param("rightsStatus", rightsStatus?.name)
+        .param("afterReadyAt", (after ?: START).readyAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", (after ?: START).id)
+        .param("limit", limit)
+        .query { rs, _ -> rs.toAsset() }
+        .list()
+
+    override fun usageByKind(channelId: UUID): List<KindUsage> = jdbc
+        .sql(USAGE_BY_KIND_SQL)
+        .param("channelId", channelId)
+        .query { rs, _ ->
+            KindUsage(AssetKind.valueOf(rs.getString("kind")), rs.getLong("file_count"), rs.getLong("total_bytes"))
+        }
+        .list()
 
     override fun attachUpload(assetId: UUID, key: TempKey): Boolean = jdbc
         .sql(
