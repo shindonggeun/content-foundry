@@ -1,6 +1,7 @@
 package foundry.support
 
 import foundry.ContentFoundryApplication
+import foundry.adapter.kafka.DeadLetter
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.auth.Actor
@@ -83,7 +84,8 @@ class Workflow(
     private val outbox: OutboxStore,
     private val transactions: TransactionTemplate,
 ) {
-    private lateinit var actor: Actor
+    lateinit var actor: Actor
+        private set
     private lateinit var channel: UUID
 
     fun reset() {
@@ -274,6 +276,9 @@ fun startRole(env: KafkaEnv, role: String, vararg args: String, handler: JobHand
             "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
             "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=", *args,
         )
+
+/** 결함이 있는 레코드를 보내지 않는 테스트의 DLT. */
+val noDeadLetters: DeadLetter = { record, _, field -> error("결함이 있는 레코드입니다: ${record.offset()} $field") }
 
 /** worker 가 맡은 파티션. */
 fun ConfigurableApplicationContext.partitions(): List<Int> =

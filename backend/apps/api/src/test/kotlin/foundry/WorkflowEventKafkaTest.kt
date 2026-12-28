@@ -13,26 +13,19 @@ import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.assertCommittedAreRecorded
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.extension.ExtendWith
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.system.CapturedOutput
-import org.springframework.boot.test.system.OutputCaptureExtension
 import tools.jackson.databind.json.JsonMapper
 
 private const val TOPIC = "workflow.events.v1"
 private const val ROLE = "orchestrator-v1"
 
-/** orchestrator 의 결과 이벤트 구독과 offset 확정. */
+/** orchestrator 의 결과 이벤트 구독과 offset 확정. 봉투 결함은 DeadLetterKafkaTest 에 있다. */
 @WorkflowTest
-@ExtendWith(OutputCaptureExtension::class)
 class WorkflowEventKafkaTest @Autowired constructor(
     private val workflow: Workflow,
     private val acceptance: JobAcceptance,
@@ -76,34 +69,8 @@ class WorkflowEventKafkaTest @Autowired constructor(
         assertEquals("READY", workflow.status(dag.next))
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = ["body", "jobId", "eventType"])
-    fun `a broken event stops the container and keeps its offset`(field: String, output: CapturedOutput) {
-        val dag = workflow.startDag()
-        val (a, b) = listOf(finish(dag.a), finish(dag.b))
-        val broken = when (field) {
-            "body" -> """{"payload":"PRIVATE-BODY"""
-            "jobId" -> b.replace("\"jobId\": \"${dag.b.id}\"", "\"jobId\": null")
-            else -> b.replace("JOB_SUCCEEDED", "PRIVATE-BODY")
-        }
-        assertFalse(broken == b)
-        env.send(TOPIC, 0, listOf(a, broken, b))
-        repeat(2) {
-            // 다시 띄워도 같은 레코드에서 멈춘다
-            val consumer = consumer()
-            consumer.container.start()
-            consumer.awaitStopped()
-            assertEquals(listOf(1L, 0L), env.committed(ROLE))
-        }
-        assertEquals(mapOf(workflow.resultId(dag.a) to "ACCEPTED"), workflow.inbox(ROLE))
-        val errors = output.all.lines().filter { " ERROR " in it && "WorkflowEventListener" in it }
-        assertEquals(2, errors.size, errors.toString())
-        assertTrue(errors.all { "record=${env.settings.topic(TOPIC)}-0@1 field=$field" in it }, errors.toString())
-        assertFalse("PRIVATE-BODY" in output.all)
-    }
-
     private fun consumer() =
-        TestConsumer(workflowEventContainer(env.settings, WorkflowEventListener(json, join::handle))).also(consumers::add)
+        TestConsumer(workflowEventContainer(env.settings, WorkflowEventListener(json, noDeadLetters, join::handle))).also(consumers::add)
 
     /** 수락하고 끝낸 뒤 relay 가 보낼 결과 이벤트를 돌려준다. */
     private fun finish(job: Job): String {

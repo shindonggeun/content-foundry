@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.kafka.DeadLetter
 import foundry.adapter.kafka.JobCommandListener
 import foundry.adapter.kafka.NoExecutionSlotException
 import foundry.adapter.kafka.RejectedEnvelopeException
@@ -9,9 +10,9 @@ import foundry.application.job.AcceptedJob
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.IgnoreReason
 import foundry.application.job.JobCommand
-import foundry.application.job.JobForAcceptance
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
+import foundry.application.job.LockedJob
 import foundry.application.job.decide
 import foundry.support.Contracts
 import org.apache.kafka.clients.consumer.ConsumerRecord
@@ -43,7 +44,7 @@ class JobCommandListenerTest {
         generation = 1,
         type = JobType.DISCOVERY_RUN,
     )
-    private val row = JobForAcceptance(
+    private val row = LockedJob(
         command.channelId, command.type, subjectVersion = 0, JobStatus.READY, generation = 1, attempt = 0, maxAttempts = 3,
         due = true,
     )
@@ -142,7 +143,16 @@ class JobCommandListenerTest {
     @Test
     fun `a broken envelope does not take a slot`() {
         val listener = listener { _ -> error("수락하면 안 된다") }
-        assertThrows(RejectedEnvelopeException::class.java) { listener.onMessage(record("{}")) { steps += "ack" } }
+        listener.onMessage(record("{}")) { steps += "ack" }
+        assertEquals(listOf("dead letter discovery-v1 schemaVersion", "ack"), steps)
+    }
+
+    /** P1-10. 옮기지 못했는데 확정하면 레코드를 잃는다. */
+    @Test
+    fun `a broken envelope that could not be moved is not acknowledged`() {
+        val listener = listener(deadLetter = { _, _, _ -> error("broker down") }) { _ -> error("수락하면 안 된다") }
+        val failure = assertThrows(IllegalStateException::class.java) { listener.onMessage(record("{}")) { steps += "ack" } }
+        assertEquals("broker down", failure.message)
         assertEquals(emptyList<String>(), steps)
     }
 
@@ -165,8 +175,11 @@ class JobCommandListenerTest {
     private fun receive(result: AcceptResult, start: () -> Unit = { steps += "start" }, ack: () -> Unit = { steps += "ack" }) =
         listener(start) { _ -> steps += "commit"; result }.onMessage(record(), ack)
 
-    private fun listener(start: () -> Unit = {}, accept: (JobCommand) -> AcceptResult) =
-        JobCommandListener(JobType.DISCOVERY_RUN, Contracts.json, slots, accept) { _, _ -> start() }
+    private fun listener(
+        start: () -> Unit = {},
+        deadLetter: DeadLetter = { _, role, field -> steps += "dead letter $role $field" },
+        accept: (JobCommand) -> AcceptResult,
+    ) = JobCommandListener(JobType.DISCOVERY_RUN, Contracts.json, slots, deadLetter, accept) { _, _ -> start() }
 
     private fun record(body: String = envelope) = ConsumerRecord("topic", 0, 0L, "key", body)
 

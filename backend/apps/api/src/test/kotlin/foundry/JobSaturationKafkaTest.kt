@@ -15,6 +15,7 @@ import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.assertCommittedAreRecorded
 import foundry.support.eventually
+import foundry.support.noDeadLetters
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -77,7 +78,8 @@ class JobSaturationKafkaTest @Autowired constructor(
             running.decrementAndGet()
         }
         fun consumer(): TestConsumer {
-            val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(2), acceptance::accept) { job, slot ->
+            val slots = ExecutionSlots(2)
+            val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, slots, noDeadLetters, acceptance::accept) { job, slot ->
                 runner.start(job, handler, slot)
             }
             return TestConsumer(jobCommandContainer(env.settings, listener))

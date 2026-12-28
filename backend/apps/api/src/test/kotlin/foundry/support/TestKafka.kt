@@ -2,12 +2,15 @@ package foundry.support
 
 import foundry.adapter.kafka.KafkaSettings
 import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.admin.AlterConfigOp
+import org.apache.kafka.clients.admin.ConfigEntry
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.config.ConfigResource
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -36,9 +39,22 @@ class KafkaEnv(vararg topics: String) {
     private val connection = mapOf<String, Any>("bootstrap.servers" to TestKafka.bootstrapServers)
 
     init {
+        create(*topics)
+    }
+
+    fun create(vararg topics: String, configs: Map<String, String> = emptyMap()) {
         Admin.create(connection).use { admin ->
-            val created = topics.map { NewTopic(settings.topic(it), 2, 1.toShort()) }
+            val created = topics.map { NewTopic(settings.topic(it), 2, 1.toShort()).configs(configs) }
             admin.createTopics(created).all().get(30, TimeUnit.SECONDS)
+        }
+    }
+
+    /** 이미 있는 토픽의 설정을 바꾼다. */
+    fun configure(topic: String, name: String, value: String) {
+        Admin.create(connection).use { admin ->
+            val change = AlterConfigOp(ConfigEntry(name, value), AlterConfigOp.OpType.SET)
+            val resource = ConfigResource(ConfigResource.Type.TOPIC, settings.topic(topic))
+            admin.incrementalAlterConfigs(mapOf(resource to listOf(change))).all().get(30, TimeUnit.SECONDS)
         }
     }
 

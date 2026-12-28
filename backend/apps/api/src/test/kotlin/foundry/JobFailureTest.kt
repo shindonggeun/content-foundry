@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.application.job.AttemptEnd
+import foundry.application.job.AttemptOutcome
 import foundry.application.job.JobStatus
 import foundry.application.job.PermanentJobException
 import foundry.application.job.RetryableJobException
@@ -20,11 +21,11 @@ class JobFailureTest {
     @ValueSource(booleans = [true, false])
     fun `classified failures do not depend on the job type`(externalEffect: Boolean) {
         assertEquals(
-            AttemptEnd(JobStatus.RETRY_WAIT, "RETRYABLE_ERROR", "PROVIDER_BUSY", Duration.ofSeconds(10)),
+            AttemptEnd(JobStatus.RETRY_WAIT, AttemptOutcome.RETRYABLE_ERROR, "PROVIDER_BUSY", Duration.ofSeconds(10)),
             attemptEnd(RetryableJobException("PROVIDER_BUSY"), externalEffect, attempt = 1, maxAttempts = 3),
         )
         assertEquals(
-            AttemptEnd(JobStatus.FAILED, "PERMANENT_ERROR", "INPUT_REJECTED"),
+            AttemptEnd(JobStatus.FAILED, AttemptOutcome.PERMANENT_ERROR, "INPUT_REJECTED"),
             attemptEnd(PermanentJobException("INPUT_REJECTED"), externalEffect, attempt = 1, maxAttempts = 3),
         )
     }
@@ -34,11 +35,11 @@ class JobFailureTest {
     fun `an unclassified failure is repeated only without external effects`() {
         listOf(IllegalStateException(), NotImplementedError(), InterruptedException()).forEach {
             assertEquals(
-                AttemptEnd(JobStatus.RETRY_WAIT, "RETRYABLE_ERROR", "UNCLASSIFIED_ERROR", Duration.ofSeconds(10)),
+                AttemptEnd(JobStatus.RETRY_WAIT, AttemptOutcome.RETRYABLE_ERROR, "UNCLASSIFIED_ERROR", Duration.ofSeconds(10)),
                 attemptEnd(it, externalEffect = false, attempt = 1, maxAttempts = 3),
             )
             assertEquals(
-                AttemptEnd(JobStatus.NEEDS_RECONCILIATION, "OUTCOME_UNKNOWN", "UNCLASSIFIED_ERROR"),
+                AttemptEnd(JobStatus.NEEDS_RECONCILIATION, AttemptOutcome.OUTCOME_UNKNOWN, "UNCLASSIFIED_ERROR"),
                 attemptEnd(it, externalEffect = true, attempt = 1, maxAttempts = 3),
             )
         }
@@ -50,7 +51,7 @@ class JobFailureTest {
     fun `the last attempt ends the job unless its outcome is unknown`(attempt: Int, expected: JobStatus) {
         val ends = listOf(RetryableJobException("PROVIDER_BUSY") to true, IllegalStateException() to false)
             .map { (failure, externalEffect) -> attemptEnd(failure, externalEffect, attempt, maxAttempts = 3) }
-        assertEquals(List(2) { expected to "RETRYABLE_ERROR" }, ends.map { it.status to it.outcome })
+        assertEquals(List(2) { expected to AttemptOutcome.RETRYABLE_ERROR }, ends.map { it.status to it.outcome })
         val unknown = attemptEnd(IllegalStateException(), externalEffect = true, attempt, maxAttempts = 3)
         assertEquals(JobStatus.NEEDS_RECONCILIATION, unknown.status)
     }
