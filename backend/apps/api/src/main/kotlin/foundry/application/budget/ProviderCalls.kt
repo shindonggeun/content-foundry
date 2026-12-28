@@ -12,17 +12,12 @@ import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.ProviderResult
 import foundry.application.provider.ProviderStatus
 import foundry.application.provider.UnknownProviderRequestException
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.UUID
 
-/** 작업의 한 번의 실행이 공급사에 낼 요청. 요청 키는 실행마다 하나다. */
-data class ProviderCall(
-    val jobId: UUID,
-    val generation: Int,
-    val accountId: UUID,
-    val model: String,
-    val input: ProviderInput,
-) {
+/** 작업의 한 번의 실행이 공급사에 낼 요청. 요청 키는 실행마다 하나다. toString 에 프롬프트가 나오지 않게 data class 가 아니다. */
+class ProviderCall(val jobId: UUID, val generation: Int, val accountId: UUID, val input: ProviderInput) {
     val requestKey: String get() = "$jobId:$generation"
 }
 
@@ -44,6 +39,8 @@ class ProviderCalls(
     private val provider: ProviderPort,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     /**
      * 예약하고 보낸다. 이 작업의 앞 요청이 끝나지 않았으면 보내지 않고 그 요청을 잇고,
      * 이미 값을 치른 같은 입력의 결과를 다시 받을 수 있으면 그것을 쓴다.
@@ -59,7 +56,9 @@ class ProviderCalls(
             requestKey = call.requestKey,
             jobId = call.jobId,
             accountId = call.accountId,
-            model = call.model,
+            provider = prepared.provider,
+            sourceMode = prepared.sourceMode,
+            model = prepared.model,
             capability = call.input.capability,
             unit = prepared.unit,
             estimatedMax = prepared.estimatedMax,
@@ -68,12 +67,17 @@ class ProviderCalls(
         var reservation = ledger.reserve(command, clock.instant())
         if (reservation is Reservation.Paid) {
             val paid = reservation.request
-            findPaid(paid)?.let { return it }
+            if (paid.accountId == call.accountId) {
+                findPaid(paid)?.let { return it }
+            } else if (paid.costSomething()) {
+                // 다른 계정이 치른 결과는 이 공급사에 물을 수 없다. 새로 사면 같은 것을 두 번 산다
+                throw ProviderRequestUnresolvedException(paid.id)
+            }
             reservation = ledger.reserve(command.copy(replaces = paid.id), clock.instant())
         }
         return when (reservation) {
             is Reservation.Held -> send(prepared, reservation.request.id)
-            is Reservation.Pending -> resume(reservation.request, prepared.inputHash)
+            is Reservation.Pending -> resume(reservation.request, command)
             // 묻는 사이에 다른 실행이 새 요청을 정산했다
             is Reservation.Paid -> throw ProviderRequestUnresolvedException(reservation.request.id)
             is Reservation.Refused -> throw PermanentJobException("BUDGET_${reservation.reason}")
@@ -81,7 +85,11 @@ class ProviderCalls(
     }
 
     /**
-     * 한 번 묻는다. 끝났으면 결과를 받아 정산하고 돌려준다. 실패로 끝난 요청은 결과물이 비어 있다. 아직이면 null.
+     * 한 번 묻는다. 끝났으면 결과를 받아 정산하고 돌려준다. 실패로 끝난 요청은 결과물이 비어 있다.
+     * 아직이면 null 이다. 같은 실행에서 다시 묻는다. 이때 [RetryableJobException] 이나 [PermanentJobException] 을 던지지
+     * 않는다. 보낸 요청이 남아 있다.
+     *
+     * 사용량을 모르면 결과는 돌려주지만 예약은 남는다.
      * 사람이 이미 다르게 닫은 요청이면 원장은 그대로 두고 결과만 돌려준다. 버리면 다시 사게 된다.
      */
     fun collect(open: OpenRequest): ProviderResult? {
@@ -105,13 +113,24 @@ class ProviderCalls(
             runCatching { ledger.markUnknown(requestId) }.onFailure(failure::addSuppressed)
             throw failure
         }
-        ledger.recordSubmission(requestId, submission.ref)
+        try {
+            ledger.recordSubmission(requestId, submission.ref)
+        } catch (failure: Throwable) {
+            // 공급사가 요청 키로 찾아 주지 못하면 이 참조를 아는 곳은 여기뿐이다
+            log.error("접수된 요청의 참조를 적지 못했습니다 requestId={} ref={}", requestId, submission.ref.value)
+            throw failure
+        }
         return OpenRequest(requestId, submission.ref)
     }
 
-    /** 끝나지 않은 앞 요청을 잇는다. 공급사에 기록이 없는 것만으로는 보내지 않았다고 판단하지 않는다. */
-    private fun resume(request: BudgetRequest, inputHash: String): OpenRequest {
-        if (request.inputHash != inputHash || request.state == RequestState.RESERVED) {
+    /**
+     * 끝나지 않은 앞 요청을 잇는다. 공급사에 기록이 없는 것만으로는 보내지 않았다고 판단하지 않는다.
+     * 다른 계정의 요청은 묻지 않는다. 다른 공급사일 수 있어 답이 맞지 않는다.
+     */
+    private fun resume(request: BudgetRequest, command: ReserveCommand): OpenRequest {
+        if (request.accountId != command.accountId || request.inputHash != command.inputHash ||
+            request.state == RequestState.RESERVED
+        ) {
             throw ProviderRequestUnresolvedException(request.id)
         }
         request.externalId?.let { return OpenRequest(request.id, ProviderRequestRef(it)) }
@@ -135,3 +154,5 @@ class ProviderCalls(
         return if (status == ProviderStatus.FAILED) null else OpenRequest(request.id, ref)
     }
 }
+
+private fun BudgetRequest.costSomething() = listOfNotNull(actual, cashAmount).any { it.signum() > 0 }

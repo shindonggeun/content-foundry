@@ -14,6 +14,7 @@ import foundry.application.provider.ProviderResponseLostException
 import foundry.application.provider.ProviderResult
 import foundry.application.provider.ProviderStatus
 import foundry.application.provider.ResearchInput
+import foundry.application.provider.SourceMode
 import foundry.application.provider.UnknownProviderRequestException
 import foundry.application.provider.UsageReceipt
 import foundry.support.Contracts
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -87,6 +89,20 @@ class FakeProviderTest {
         assertEquals(prepared.inputHash, provider.prepare(later).inputHash)
         assertNotEquals(prepared.inputHash, provider.prepare(request(research.copy(researchRevision = 2))).inputHash)
         assertEquals(setOf(Capability.RESEARCH, Capability.IMAGE), provider.capabilities())
+        assertEquals(
+            Triple("FAKE", SourceMode.MOCK, "other"),
+            FakeProvider(model = "other").prepare(request(image)).let { Triple(it.provider, it.sourceMode, it.model) },
+        )
+    }
+
+    /** 참조는 DB 와 로그에 남는다. 거절한 값은 예외에도 남기지 않는다. */
+    @Test
+    fun `a request reference is visible ascii`() {
+        listOf("", "secret value", "secret\n", "비밀", "s".repeat(201)).forEach { value ->
+            val refused = assertThrows(IllegalArgumentException::class.java) { ProviderRequestRef(value) }
+            assertTrue(value.isEmpty() || value !in refused.message.orEmpty(), refused.message)
+        }
+        assertEquals(200, ProviderRequestRef("s".repeat(200)).value.length)
     }
 
     @Test

@@ -33,7 +33,10 @@ class DuplicateSubmitException(requestKey: String) :
  * 외부 호출 없이 같은 요청에 항상 같은 결과를 내는 공급사. 시계, 난수, 네트워크, 파일을 쓰지 않는다.
  * 접수 기록은 메모리에만 있어 프로세스를 다시 시작하면 사라진다.
  */
-class FakeProvider(private val scenario: Scenario = Scenario.SUCCEED) : ProviderPort {
+class FakeProvider(
+    private val scenario: Scenario = Scenario.SUCCEED,
+    private val model: String = "fake",
+) : ProviderPort {
     enum class Scenario {
         SUCCEED,
 
@@ -64,9 +67,12 @@ class FakeProvider(private val scenario: Scenario = Scenario.SUCCEED) : Provider
     override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE)
 
     override fun prepare(request: ProviderRequest): PreparedRequest = when (request.input) {
-        is ResearchInput -> PreparedRequest(request, BigDecimal(2), UsageUnit.CREDITS)
-        is ImageInput -> PreparedRequest(request, BigDecimal(1), UsageUnit.IMAGES)
+        is ResearchInput -> prepared(request, BigDecimal(2), UsageUnit.CREDITS)
+        is ImageInput -> prepared(request, BigDecimal(1), UsageUnit.IMAGES)
     }
+
+    private fun prepared(request: ProviderRequest, estimatedMax: BigDecimal, unit: UsageUnit) =
+        PreparedRequest(request, estimatedMax, unit, provider = "FAKE", sourceMode = SourceMode.MOCK, model = model)
 
     override fun submit(prepared: PreparedRequest): Submission {
         val key = prepared.requestKey
@@ -136,13 +142,13 @@ class FakeProvider(private val scenario: Scenario = Scenario.SUCCEED) : Provider
 
     private fun receipt(prepared: PreparedRequest, actual: BigDecimal) = UsageReceipt(
         requestKey = prepared.requestKey,
-        provider = "FAKE",
+        provider = prepared.provider,
         capability = prepared.request.input.capability,
         unit = prepared.unit,
         estimatedMax = prepared.estimatedMax,
         actual = actual,
         outcome = UsageOutcome.SETTLED,
-        sourceMode = SourceMode.MOCK,
+        sourceMode = prepared.sourceMode,
         observedAt = prepared.request.requestedAt,
         cashAmount = BigDecimal.ZERO,
         currency = "USD",

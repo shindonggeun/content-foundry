@@ -33,7 +33,7 @@ private const val REQUEST_COLUMNS =
     "id, request_key, account_id, model, capability, unit, estimated_max, input_hash, state, external_id, actual, " +
         "cash_amount, cash_currency"
 
-private const val OBSERVATION_COLUMNS = "id, provider_remaining, observed_at, settled_watermark"
+private const val OBSERVATION_COLUMNS = "id, pool_id, provider_remaining, observed_at, settled_watermark"
 
 /** `p` 와 `q` 가 같은 한도의 기간이다. */
 private const val SAME_LIMIT = "p.account_id = q.account_id AND p.pool_kind = q.pool_kind AND p.unit = q.unit"
@@ -141,7 +141,8 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
     override fun updatePolicy(poolId: UUID, appLimit: BigDecimal, blockedReason: BlockReason?): QuotaPool = jdbc
         .sql(
             """
-            UPDATE quota_pools AS p SET app_limit = :appLimit, blocked_reason = :reason, version = p.version + 1
+            UPDATE quota_pools AS p SET app_limit = :appLimit, blocked_reason = :reason, version = p.version + 1,
+                alerted_percent = CASE WHEN p.app_limit = :appLimit THEN p.alerted_percent ELSE 0 END
             WHERE p.id = :poolId
             RETURNING $POOL_COLUMNS
             """,
@@ -239,8 +240,8 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
             .single()
         jdbc.sql(
             """
-            INSERT INTO budget_reservations (request_id, pool_id, unit, estimated_max, created_at)
-            SELECT r.id, p.id, r.unit, r.estimated_max, r.created_at
+            INSERT INTO budget_reservations (request_id, pool_id, account_id, unit, estimated_max, created_at)
+            SELECT r.id, p.id, r.account_id, r.unit, r.estimated_max, r.created_at
             FROM provider_requests r, quota_pools p WHERE r.id = :requestId AND p.id IN (:poolIds)
             """,
         ).param("requestId", request.id).param("poolIds", poolIds).update()
@@ -336,6 +337,7 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
 
     private fun ResultSet.toObservation() = QuotaObservation(
         id = uuid("id"),
+        poolId = uuid("pool_id"),
         providerRemaining = getBigDecimal("provider_remaining"),
         observedAt = instant("observed_at"),
         settledWatermark = getBigDecimal("settled_watermark"),

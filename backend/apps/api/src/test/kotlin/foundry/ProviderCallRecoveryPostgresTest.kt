@@ -48,11 +48,11 @@ class ProviderCallRecoveryPostgresTest @Autowired constructor(
         workflow.reset()
         val account = TestAccount(workflow.jdbc)
         val pool = account.pool("5")
-        val fake = FakeProvider(Scenario.LOSE_RESPONSE)
+        val fake = FakeProvider(Scenario.LOSE_RESPONSE, account.model)
         val calls = ProviderCalls(ledger, fake, Clock.fixed(BUDGET_NOW, ZoneOffset.UTC))
         fun call(running: Job, generation: Int): ProviderCall {
             val accepted = acceptance.accept(workflow.command(running, generation)) as AcceptResult.Accepted
-            return ProviderCall(accepted.job.id, accepted.job.generation, account.id, account.model, ImageInput("바다", 1080, 1920))
+            return ProviderCall(accepted.job.id, accepted.job.generation, account.id, ImageInput("바다", 1080, 1920))
         }
 
         val job = workflow.startRun()
