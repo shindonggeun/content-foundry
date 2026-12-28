@@ -4,11 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import type { Session } from '@/api/client';
 import { ErrorNotice } from '@/components/error-notice';
-import { Header } from '@/components/header';
 import { LoginForm } from '@/components/login-form';
 import { button, page } from '@/components/styles';
-import { ImportsProvider } from '@/files/imports';
 import { dropUserData, sessionQuery } from './session';
+import { SignedIn } from './signed-in';
 
 const SessionContext = createContext<Session | null>(null);
 
@@ -47,10 +46,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // key 가 없으면 다른 사용자로 바뀌어도 앞 사용자가 입력하던 내용이 남는다
   return (
     <SessionContext key={userId} value={session}>
-      <Header />
-      <main className={page}>
-        <ImportsProvider>{children}</ImportsProvider>
-      </main>
+      <SignedIn>{children}</SignedIn>
     </SessionContext>
   );
 }

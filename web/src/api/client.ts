@@ -71,6 +71,42 @@ export const login = (body: LoginRequest) => request<Session>('/api/v1/auth/logi
 export const logout = (csrfToken: string) =>
   request<void>('/api/v1/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } });
 
+export type TotpEnrollment = Schemas['TotpEnrollment'];
+export type Device = Schemas['Device'];
+export type ProviderConnection = Schemas['ProviderConnection'];
+
+const MFA = '/api/v1/auth/mfa';
+const CHATGPT = '/api/v1/provider-connections/chatgpt';
+
+/** 성공하면 쿠키와 CSRF 토큰이 바뀐다. rotateSession 으로 보낸다. confirmTotp 도 같다. */
+export const verifyMfa = (code: string, csrfToken: string) =>
+  request<Session>(`${MFA}/verify`, postJson({ code }, { 'X-CSRF-Token': csrfToken }));
+
+export const startTotp = (password: string, csrfToken: string) =>
+  request<TotpEnrollment>(`${MFA}/totp`, postJson({ password }, { 'X-CSRF-Token': csrfToken }));
+
+export const confirmTotp = (code: string, csrfToken: string) =>
+  request<Schemas['TotpConfirmation']>(`${MFA}/totp/confirm`, postJson({ code }, { 'X-CSRF-Token': csrfToken }));
+
+export const disableTotp = (code: string, csrfToken: string) =>
+  request<Session>(`${MFA}/totp/disable`, postJson({ code }, { 'X-CSRF-Token': csrfToken }));
+
+export const replaceRecoveryCodes = (code: string, csrfToken: string) =>
+  request<Schemas['RecoveryCodes']>(`${MFA}/recovery-codes`, postJson({ code }, { 'X-CSRF-Token': csrfToken }));
+
+export const listDevices = (signal: AbortSignal) => request<Schemas['DeviceList']>('/api/v1/auth/sessions', { signal });
+
+export const revokeDevice = (sessionId: string, csrfToken: string) =>
+  request<void>(`/api/v1/auth/sessions/${sessionId}`, { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } });
+
+export const getChatGpt = (signal: AbortSignal) => request<ProviderConnection>(CHATGPT, { signal });
+
+export const disconnectChatGpt = (csrfToken: string) =>
+  request<ProviderConnection>(CHATGPT, { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } });
+
+export const setScheduledUse = (method: 'PUT' | 'DELETE', csrfToken: string) =>
+  request<ProviderConnection>(`${CHATGPT}/scheduled-use-consent`, { method, headers: { 'X-CSRF-Token': csrfToken } });
+
 export const listChannels = (cursor: string | null, signal: AbortSignal) =>
   request<ChannelPage>(`/api/v1/channels${cursor === null ? '' : `?${new URLSearchParams({ cursor })}`}`, { signal });
 
