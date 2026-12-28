@@ -88,6 +88,7 @@ enum class AnswerReason {
     REFUSED,
     INCOMPLETE,
     TOO_LONG,
+    TOOL_LIMIT,
 
     /** 공급사에 보내기 전에 클라이언트가 끊겼다. */
     NOT_SENT,

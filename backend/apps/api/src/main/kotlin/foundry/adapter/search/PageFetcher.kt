@@ -17,6 +17,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.SocketException
 import java.net.UnknownHostException
 import java.nio.charset.Charset
 import java.time.Duration
@@ -65,7 +66,7 @@ internal class PageFetcher(
     override val provider = PageProvider.HTTP
 
     override fun read(url: WebUrl): PageOutcome = try {
-        PageOutcome.Read(within(limit) { fetch(url) })
+        PageOutcome.Read(Connection().use { connection -> within(limit) { fetch(url, connection) } })
     } catch (e: ReadFailure) {
         PageOutcome.Failed(e.reason, e.status)
     } catch (_: TimeoutException) {
@@ -82,10 +83,28 @@ internal class PageFetcher(
         PageOutcome.Failed(ToolFailure.TOOL_ERROR)
     }
 
-    private fun fetch(start: WebUrl): WebPage {
+    /** 지금 연 소켓. 닫으면 읽던 스레드가 풀리고, 그 뒤에는 새로 열지 못한다. */
+    private class Connection : AutoCloseable {
+        private var socket: Socket? = null
+        private var closed = false
+
+        @Synchronized
+        fun open(): Socket {
+            if (closed) throw SocketException("제한 시간이 지났습니다")
+            return Socket(Proxy.NO_PROXY).also { socket = it }
+        }
+
+        @Synchronized
+        override fun close() {
+            closed = true
+            socket?.close()
+        }
+    }
+
+    private fun fetch(start: WebUrl, connection: Connection): WebPage {
         var url = start
         repeat(MAX_REDIRECTS + 1) {
-            connect(url).use { plain ->
+            connect(url, connection).use { plain ->
                 val reply = exchange(plain, url)
                 if (reply.status !in REDIRECTS) return page(url, reply)
                 url = next(url, reply)
@@ -94,13 +113,13 @@ internal class PageFetcher(
         throw ReadFailure(ToolFailure.TOO_MANY_REDIRECTS)
     }
 
-    private fun connect(url: WebUrl): Socket {
-        val addresses = resolve(url.host)
+    private fun connect(url: WebUrl, connection: Connection): Socket {
+        val addresses = resolve(url.host).filterIsInstance<Inet4Address>()
         // 하나라도 막힌 대역이면 접속하지 않는다. 공인 주소를 섞어 보내는 것도 우회 수단이다
         if (!addresses.all(PublicAddresses::allows)) throw ReadFailure(ToolFailure.BLOCKED_ADDRESS)
         var failure: IOException = UnknownHostException()
-        for (address in addresses.sortedBy { it !is Inet4Address }.take(MAX_CONNECTS)) {
-            val socket = Socket(Proxy.NO_PROXY)
+        for (address in addresses.take(MAX_CONNECTS)) {
+            val socket = connection.open()
             try {
                 socket.connect(dial(address, url.port), CONNECT_LIMIT.toMillis().toInt())
                 return socket
@@ -147,7 +166,7 @@ internal class PageFetcher(
             ?: META_CHARSET.find(String(body, 0, minOf(body.size, META_BYTES), Charsets.ISO_8859_1))
                 .takeIf { mediaType != PLAIN_TEXT }
         val source = String(body, charsetOf(charset?.groupValues?.get(1))).removePrefix("\uFEFF")
-        val document = if (mediaType == PLAIN_TEXT) HtmlText(null, null, plainText(source)) else htmlText(source)
+        val document = parsing { if (mediaType == PLAIN_TEXT) HtmlText(null, null, plainText(source)) else htmlText(source) }
         if (document.text.isEmpty()) throw ReadFailure(ToolFailure.NO_TEXT)
         val text = document.text.cutTo(WebPage.MAX_CHARS)
         return WebPage(url, mediaType, document.title, document.publishedAt, text, text.length < document.text.length)

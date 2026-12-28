@@ -7,6 +7,16 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Question
+import foundry.application.search.PageOutcome
+import foundry.application.search.PagePort
+import foundry.application.search.PageProvider
+import foundry.application.search.SearchOutcome
+import foundry.application.search.SearchPort
+import foundry.application.search.SearchProvider
+import foundry.application.search.SearchQuery
+import foundry.application.search.SearchTools
+import foundry.application.search.ToolFailure
+import foundry.application.search.WebUrl
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -16,7 +26,9 @@ import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRequest
 import foundry.application.text.TextStream
+import foundry.application.text.ToolCall
 import foundry.support.MemoryConversationStore
+import foundry.support.MemorySearchLog
 import foundry.support.RecordingAnswerClient
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -31,6 +43,8 @@ import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.dao.DataAccessResourceFailureException
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
@@ -288,12 +302,100 @@ class AnswerStreamerTest {
         assertFalse("비밀 글" in output.all, output.all)
     }
 
+    @Test
+    fun `tool call that was never offered is a provider error`() {
+        run(search)
+        assertEnded(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR, "")
+        run(text("부분"), search)
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.PROVIDER_ERROR, "부분")
+    }
+
+    /** P2-12. 도구를 써도 답변은 하나이고, 앞뒤의 글과 알림이 한 스트림으로 온다. */
+    @Test
+    fun `tool notices and the text around them are one answer`() {
+        withTools { SearchOutcome.Found(emptyList()) }
+        run(text("찾아볼게요."), search, text("없습니다."), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "찾아볼게요.\n\n없습니다.")
+        assertEquals(
+            listOf("tool search_web STARTED", "tool search_web DONE", "delta \n\n없습니다.", "finished COMPLETED"),
+            client.events.takeLast(4),
+        )
+        assertEquals(2, starts)
+    }
+
+    /** 도구를 기다리는 동안에도 저장하고 중지를 본다. 멈추면 도구를 끊고 공급사를 더 부르지 않는다. */
+    @Test
+    fun `stop while a tool runs ends the answer`() {
+        store.onKeepAlive = { if (searching.count == 0L) KeepAlive.STOP_REQUESTED else KeepAlive.KEPT }
+        runCutTool()
+        assertEnded(AnswerState.STOPPED, null, "부분")
+    }
+
+    @Test
+    fun `client that leaves while a tool runs ends the answer`() {
+        client.disconnectAt = "heartbeat"
+        runCutTool()
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED, "부분")
+    }
+
+    @Test
+    fun `client that leaves at a tool notice ends the answer`() {
+        withTools { SearchOutcome.Found(emptyList()) }
+        client.disconnectAt = "tool"
+        run(text("부분"), search, text("답"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED, "부분")
+        assertEquals(1, starts)
+    }
+
+    private val searching = CountDownLatch(1)
+
+    /** 끝나지 않는 검색을 하는 답변. 검색하는 동안 시계는 실제보다 20배 빠르게 간다. */
+    private fun runCutTool() {
+        val interrupted = CountDownLatch(1)
+        withTools {
+            searching.countDown()
+            try {
+                while (true) {
+                    Thread.sleep(50)
+                    time += 1.seconds
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                interrupted.countDown()
+            }
+            SearchOutcome.Failed(ToolFailure.SEARCH_UNAVAILABLE)
+        }
+        run(text("부분"), search, text("답"))
+        assertTrue(interrupted.await(5, SECONDS), "검색을 끊는다")
+        assertEquals(1, starts)
+    }
+
+    private val search = event(TextEvent.ToolCalls(listOf(ToolCall("id", "search_web", mapOf("query" to "바다"))), carry = null))
+
+    private fun withTools(outcome: () -> SearchOutcome) {
+        val search = object : SearchPort {
+            override val provider = SearchProvider.FAKE
+
+            override fun search(query: SearchQuery) = outcome()
+        }
+        val pages = object : PagePort {
+            override val provider = PageProvider.FAKE
+
+            override fun read(url: WebUrl): PageOutcome = error("읽지 않는다")
+        }
+        streamer = AnswerStreamer(store, limits, provider, time, SearchTools(search, pages, MemorySearchLog()))
+    }
+
     private val provider = object : TextPort {
         override val provider = TextProvider.FAKE
         override val model = "scripted"
-        override fun start(request: TextRequest): TextStream = Script().also { starts++ }
+        override fun start(request: TextRequest): TextStream {
+            starts++
+            closed = false
+            return Script()
+        }
     }
-    private val streamer = AnswerStreamer(store, limits, provider, time)
+    private var streamer = AnswerStreamer(store, limits, provider, time)
     private var steps = ArrayDeque<() -> TextEvent?>()
     private var elapsed = kotlin.time.Duration.ZERO
 

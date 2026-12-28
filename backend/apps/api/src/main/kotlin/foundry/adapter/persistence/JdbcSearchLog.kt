@@ -1,5 +1,6 @@
 package foundry.adapter.persistence
 
+import foundry.application.kinds
 import foundry.application.search.FoundLink
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
@@ -17,6 +18,7 @@ import foundry.application.search.WebActivity
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
 import foundry.application.sha256Hex
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
@@ -30,7 +32,7 @@ import kotlin.jvm.optionals.getOrNull
 @Repository
 class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) : SearchLog {
     @Transactional
-    override fun addSearch(answerId: UUID, provider: SearchProvider, query: SearchQuery, outcome: SearchOutcome) {
+    override fun addSearch(answerId: UUID, provider: SearchProvider, query: SearchQuery, outcome: SearchOutcome) = hidingValues {
         val channelId = channelOf(answerId)
         val searchId = UUID.randomUUID()
         val results = (outcome as? SearchOutcome.Found)?.results.orEmpty()
@@ -70,26 +72,41 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
     }
 
     @Transactional
-    override fun addRead(answerId: UUID, provider: PageProvider, url: WebUrl, outcome: PageOutcome) {
+    override fun addRead(answerId: UUID, provider: PageProvider, url: WebUrl, outcome: PageOutcome) = hidingValues {
         val channelId = channelOf(answerId)
-        val versionId = (outcome as? PageOutcome.Read)?.let { saveVersion(channelId, provider, url, it.page) }
+        val page = (outcome as? PageOutcome.Read)?.page
+        val versionId = page?.let { saveVersion(channelId, provider, url, it) }
         val failure = outcome as? PageOutcome.Failed
         jdbc.sql(
             """
-            INSERT INTO web_page_reads (id, channel_id, message_id, url, url_hash, outcome, reason, http_status, version_id)
-            VALUES (:id, :channelId, :answerId, :url, :urlHash, :outcome, :reason, :httpStatus, :versionId)
+            INSERT INTO web_page_reads
+                (id, channel_id, message_id, provider, url, url_hash, outcome, reason, http_status, version_id, final_url,
+                 title, published_at)
+            VALUES (:id, :channelId, :answerId, :provider, :url, :urlHash, :outcome, :reason, :httpStatus, :versionId, :finalUrl,
+                :title, :publishedAt)
             """,
         )
             .param("id", UUID.randomUUID())
             .param("channelId", channelId)
             .param("answerId", answerId)
+            .param("provider", provider.name)
             .param("url", url.value)
             .param("urlHash", url.hash)
             .param("outcome", if (failure == null) "OK" else "FAILED")
             .param("reason", failure?.reason?.name)
             .param("httpStatus", failure?.httpStatus)
             .param("versionId", versionId)
+            .param("finalUrl", page?.finalUrl?.value)
+            .param("title", page?.title)
+            .param("publishedAt", page?.publishedAt?.atOffset(ZoneOffset.UTC))
             .update()
+    }
+
+    /** PostgreSQL 은 거절한 행을 오류 문장에 적는다. 검색어, 주소, 본문이 로그에 남지 않게 원인을 붙이지 않는다. */
+    private fun hidingValues(save: () -> Unit) = try {
+        save()
+    } catch (e: DataIntegrityViolationException) {
+        throw IllegalStateException("검색이나 읽기의 기록을 저장하지 못했습니다(${e.kinds()})")
     }
 
     private fun saveVersion(channelId: UUID, provider: PageProvider, url: WebUrl, page: WebPage): UUID {
@@ -116,10 +133,9 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
             .sql(
                 """
                 INSERT INTO web_page_versions
-                    (id, channel_id, url, url_hash, version_no, content_hash, provider, final_url, media_type, title,
-                     published_at, body, truncated)
-                SELECT :id, :channelId, :url, :urlHash, COALESCE(MAX(version_no), 0) + 1, :contentHash, :provider, :finalUrl,
-                    :mediaType, CAST(:title AS varchar), CAST(:publishedAt AS timestamptz), :body, :truncated
+                    (id, channel_id, url, url_hash, version_no, content_hash, provider, media_type, body, truncated)
+                SELECT :id, :channelId, :url, :urlHash, COALESCE(MAX(version_no), 0) + 1, :contentHash, :provider, :mediaType,
+                    :body, :truncated
                 FROM web_page_versions WHERE channel_id = :channelId AND url_hash = :urlHash
                 RETURNING id
                 """,
@@ -130,10 +146,7 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
             .param("urlHash", url.hash)
             .param("contentHash", contentHash)
             .param("provider", provider.name)
-            .param("finalUrl", page.finalUrl.value)
             .param("mediaType", page.mediaType)
-            .param("title", page.title)
-            .param("publishedAt", page.publishedAt?.atOffset(ZoneOffset.UTC))
             .param("body", page.text)
             .param("truncated", page.truncated)
             .query { rs, _ -> rs.uuid("id") }
@@ -156,35 +169,31 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
         .query { rs, _ -> rs.getBoolean(1) }
         .single()
 
-    override fun findByAnswer(conversationId: UUID, answerId: UUID) =
-        WebActivity(findSearches(conversationId, answerId), findReads(conversationId, answerId))
+    override fun findByAnswer(conversationId: UUID, answerId: UUID): WebActivity? = jdbc
+        .sql(
+            """
+            SELECT channel_id FROM conversation_messages
+            WHERE id = :answerId AND conversation_id = :conversationId AND role = 'ASSISTANT'
+            """,
+        )
+        .param("answerId", answerId)
+        .param("conversationId", conversationId)
+        .query { rs, _ -> rs.uuid("channel_id") }
+        .optional().getOrNull()
+        ?.let { WebActivity(findSearches(it, answerId), findReads(it, answerId)) }
 
-    private fun findSearches(conversationId: UUID, answerId: UUID): List<SearchRecord> {
-        val links = jdbc
+    private fun findSearches(channelId: UUID, answerId: UUID): List<SearchRecord> {
+        val links = mutableMapOf<UUID, MutableList<FoundLink>>()
+        val searches = jdbc
             .sql(
                 """
-                SELECT r.search_id, r.url, r.title FROM web_search_results r
-                JOIN web_searches s ON s.channel_id = r.channel_id AND s.id = r.search_id
-                JOIN conversation_messages m ON m.channel_id = s.channel_id AND m.id = s.message_id
-                WHERE m.id = :answerId
-                ORDER BY r.search_id, r.seq
+                SELECT id, provider, query, reason, http_status, unresponsive, created_at FROM web_searches
+                WHERE channel_id = :channelId AND message_id = :answerId
+                ORDER BY created_at, id
                 """,
             )
+            .param("channelId", channelId)
             .param("answerId", answerId)
-            .query { rs, _ -> rs.uuid("search_id") to FoundLink(rs.getString("url"), rs.getString("title")) }
-            .list()
-            .groupBy({ it.first }, { it.second })
-        return jdbc
-            .sql(
-                """
-                SELECT s.id, s.provider, s.query, s.reason, s.http_status, s.unresponsive, s.created_at FROM web_searches s
-                JOIN conversation_messages m ON m.channel_id = s.channel_id AND m.id = s.message_id
-                WHERE m.id = :answerId AND m.conversation_id = :conversationId
-                ORDER BY s.created_at, s.id
-                """,
-            )
-            .param("answerId", answerId)
-            .param("conversationId", conversationId)
             .query { rs, _ ->
                 SearchRecord(
                     id = rs.uuid("id"),
@@ -194,34 +203,52 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
                     httpStatus = rs.httpStatus(),
                     unresponsive = json.readTree(rs.getString("unresponsive")).values()
                         .map { UnresponsiveEngine(it["engine"].asString(), it["message"].asString()) },
-                    results = links[rs.uuid("id")].orEmpty(),
+                    results = links.getOrPut(rs.uuid("id")) { mutableListOf() },
                     createdAt = rs.instant("created_at"),
                 )
             }
             .list()
+        // 검색보다 먼저 읽으면 그 사이에 저장된 검색이 0건으로 보인다
+        jdbc
+            .sql(
+                """
+                SELECT r.search_id, r.url, r.title FROM web_search_results r
+                JOIN web_searches s ON s.channel_id = r.channel_id AND s.id = r.search_id
+                WHERE s.channel_id = :channelId AND s.message_id = :answerId
+                ORDER BY r.search_id, r.seq
+                """,
+            )
+            .param("channelId", channelId)
+            .param("answerId", answerId)
+            .query { rs, _ -> links[rs.uuid("search_id")]?.add(FoundLink(rs.getString("url"), rs.getString("title"))) }
+            .list()
+        return searches
     }
 
-    private fun findReads(conversationId: UUID, answerId: UUID): List<ReadRecord> = jdbc
+    private fun findReads(channelId: UUID, answerId: UUID): List<ReadRecord> = jdbc
         .sql(
             """
-            SELECT r.id, r.url, r.reason, r.http_status, r.created_at, v.id AS version_id, v.version_no, v.content_hash,
-                v.provider, v.final_url, v.title, v.published_at, v.truncated, v.fetched_at
+            SELECT r.id, r.provider, r.url, r.reason, r.http_status, r.version_id, r.final_url, r.title, r.published_at,
+                r.created_at, v.version_no, v.content_hash, v.provider AS version_provider, v.truncated, v.fetched_at
             FROM web_page_reads r
-            JOIN conversation_messages m ON m.channel_id = r.channel_id AND m.id = r.message_id
             LEFT JOIN web_page_versions v ON v.channel_id = r.channel_id AND v.id = r.version_id
-            WHERE m.id = :answerId AND m.conversation_id = :conversationId
+            WHERE r.channel_id = :channelId AND r.message_id = :answerId
             ORDER BY r.created_at, r.id
             """,
         )
+        .param("channelId", channelId)
         .param("answerId", answerId)
-        .param("conversationId", conversationId)
         .query { rs, _ ->
             ReadRecord(
                 id = rs.uuid("id"),
+                provider = PageProvider.valueOf(rs.getString("provider")),
                 url = rs.getString("url"),
                 reason = rs.failure(),
                 httpStatus = rs.httpStatus(),
                 version = if (rs.getObject("version_id") == null) null else rs.toVersion(),
+                finalUrl = rs.getString("final_url"),
+                title = rs.getString("title"),
+                publishedAt = rs.instantOrNull("published_at"),
                 createdAt = rs.instant("created_at"),
             )
         }
@@ -231,10 +258,7 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
         id = uuid("version_id"),
         versionNo = getInt("version_no"),
         contentHash = getString("content_hash"),
-        provider = PageProvider.valueOf(getString("provider")),
-        finalUrl = getString("final_url"),
-        title = getString("title"),
-        publishedAt = instantOrNull("published_at"),
+        provider = PageProvider.valueOf(getString("version_provider")),
         truncated = getBoolean("truncated"),
         fetchedAt = instant("fetched_at"),
     )

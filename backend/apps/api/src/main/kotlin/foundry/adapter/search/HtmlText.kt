@@ -11,6 +11,7 @@ import org.jsoup.parser.StreamParser
 import org.jsoup.select.NodeVisitor
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 
 private const val MAX_TITLE_CHARS = 300
@@ -55,7 +56,7 @@ private fun Document.meta(property: String): String? =
 
 /** 연도가 네 자리를 넘으면 PostgreSQL 이 저장하지 못할 수 있다. */
 private fun instantOrNull(text: String): Instant? = try {
-    OffsetDateTime.parse(text.trim()).takeIf { it.year in 1..9999 }?.toInstant()
+    OffsetDateTime.parse(text.trim()).withOffsetSameInstant(ZoneOffset.UTC).takeIf { it.year in 1..9999 }?.toInstant()
 } catch (_: DateTimeParseException) {
     null
 }

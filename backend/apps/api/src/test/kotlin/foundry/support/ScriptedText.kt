@@ -50,6 +50,8 @@ class ScriptedStream(opening: List<TextEvent>) : TextStream {
 
     fun emit(vararg next: TextEvent) = events.addAll(next)
 
+    val isClosed: Boolean get() = closed.count == 0L
+
     fun awaitClosed(): Boolean = closed.await(20, SECONDS)
 
     override fun next(wait: Duration): TextEvent? = events.poll(wait.toNanos(), NANOSECONDS)

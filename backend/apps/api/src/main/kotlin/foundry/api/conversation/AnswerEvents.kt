@@ -3,6 +3,8 @@ package foundry.api.conversation
 import foundry.application.conversation.AnswerClient
 import foundry.application.conversation.Message
 import foundry.application.conversation.Turn
+import foundry.application.text.ToolNotice
+import foundry.application.text.ToolState
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -11,6 +13,8 @@ import tools.jackson.databind.json.JsonMapper
 class AcceptedEvent(val userMessage: MessageResponse, val answer: MessageResponse)
 
 class DeltaEvent(val text: String)
+
+class ToolEvent(val tool: String, val state: ToolState, val target: String, val reason: String?, val count: Int?)
 
 class FinishedEvent(val message: MessageResponse)
 
@@ -28,6 +32,9 @@ internal class AnswerEvents(private val response: HttpServletResponse, private v
     }
 
     override fun delta(text: String) = send("delta", DeltaEvent(text))
+
+    override fun tool(notice: ToolNotice) =
+        send("tool", notice.run { ToolEvent(tool, state, target, reason, count) })
 
     override fun finished(answer: Message) = send("finished", FinishedEvent(answer.toResponse()))
 

@@ -13,8 +13,8 @@ interface SearchLog {
     /** [answerId] 가 있는 대화의 검색 결과에 [url] 이 있었는가. */
     fun wasFound(answerId: UUID, url: WebUrl): Boolean
 
-    /** 답변 하나의 기록을 오래된 것부터. [conversationId] 의 답변이 아니면 비어 있다. */
-    fun findByAnswer(conversationId: UUID, answerId: UUID): WebActivity
+    /** 답변 하나의 기록을 오래된 것부터. [conversationId] 의 답변이 아니면 null. */
+    fun findByAnswer(conversationId: UUID, answerId: UUID): WebActivity?
 }
 
 class WebActivity(val searches: List<SearchRecord>, val reads: List<ReadRecord>)
@@ -34,25 +34,26 @@ class SearchRecord(
 /** 검색에 나왔을 뿐 읽은 것이 아니다. */
 class FoundLink(val url: String, val title: String)
 
-/** [version] 은 성공에만, [reason] 은 실패에만 있다. */
+/** [version] 과 [finalUrl] 은 성공에만, [reason] 은 실패에만 있다. */
 class ReadRecord(
     val id: UUID,
+    val provider: PageProvider,
     val url: String,
     val reason: ToolFailure?,
     val httpStatus: Int?,
     val version: PageVersion?,
+    val finalUrl: String?,
+    val title: String?,
+    val publishedAt: Instant?,
     val createdAt: Instant,
 )
 
-/** 저장한 본문의 설명. 본문은 밖으로 내보내지 않으므로 담지 않는다. */
+/** 저장한 본문의 설명. 본문은 밖으로 내보내지 않으므로 담지 않는다. [fetchedAt] 은 처음 저장한 시각이다. */
 class PageVersion(
     val id: UUID,
     val versionNo: Int,
     val contentHash: String,
     val provider: PageProvider,
-    val finalUrl: String,
-    val title: String?,
-    val publishedAt: Instant?,
     val truncated: Boolean,
     val fetchedAt: Instant,
 )

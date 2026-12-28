@@ -161,6 +161,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
+| `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `off`는 도구를 끈다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
@@ -175,6 +176,8 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
 | Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker도 같은 서버에서 이 볼륨을 쓴다 |
 | 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. 같은 서버의 다른 컨테이너도 막는다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
+| SearXNG | `content-foundry` 네트워크에서 API가 닿게 하고 외부에는 열지 않는다. `search.formats`에 `json`을 넣는다. 없으면 검색이 403이다. limiter를 쓰면 API의 주소는 예외로 둔다 |
+| 원문 읽기의 바깥 접속 | API 컨테이너에서 DNS와 바깥의 80, 443 포트로 나갈 수 있어야 한다. API 컨테이너에서 내부 대역과 자기 공인 IP로 나가는 연결은 막고 SearXNG, DB, 파일 저장소처럼 필요한 곳만 예외로 둔다. 앱도 사설 대역을 막지만 자기 공인 IP는 구별하지 못한다 |
 | nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
 | fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
 | 배포 작업 | env 파일 생성, `docker compose up`, 실패 시 직전 이미지로 복귀(#64 이전 이미지는 제외). 동시에 하나만 실행 |

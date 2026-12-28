@@ -1,17 +1,25 @@
 package foundry
 
 import foundry.adapter.search.SearchConfig
+import foundry.application.conversation.AnswerStreamer
+import foundry.application.conversation.ConversationStore
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
 import foundry.application.search.PageProvider
+import foundry.application.search.SearchLog
 import foundry.application.search.SearchOutcome
 import foundry.application.search.SearchPort
 import foundry.application.search.SearchProvider
 import foundry.application.search.SearchQuery
+import foundry.application.search.SearchTools
 import foundry.application.search.ToolFailure
+import foundry.application.text.LimitKind
+import foundry.application.text.TextLimitStore
 import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRequest
+import foundry.support.MemoryConversationStore
+import foundry.support.MemorySearchLog
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -27,6 +35,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.io.ClassPathResource
+import java.time.Duration
 
 /** 검색과 읽기는 설정으로만 정해지고, 모르는 값이나 주소가 없는 searxng 는 기동에 실패한다. */
 @ExtendWith(OutputCaptureExtension::class)
@@ -78,6 +87,7 @@ class SearchConfigTest {
         api(provider).withPropertyValues("SEARCH_PROVIDER=searxng", "SEARXNG_URL=$url").run {
             assertEquals(SearchProvider.SEARXNG, it.getBean(SearchPort::class.java).provider)
             assertEquals(PageProvider.HTTP, it.getBean(PagePort::class.java).provider)
+            assertNotNull(it.getBean(SearchTools::class.java))
         }
     }
 
@@ -105,18 +115,30 @@ class SearchConfigTest {
     @Test
     fun `other roles have neither`() {
         api().withPropertyValues("spring.profiles.active=worker").run {
-            assertFalse(it.containsBean("searchPort") || it.containsBean("pagePort"))
+            assertFalse(it.containsBean("searchPort") || it.containsBean("pagePort") || it.containsBean("searchTools"))
         }
     }
 
+    private val noLimits = object : TextLimitStore {
+        override fun remainingPause(provider: TextProvider): Duration? = null
+
+        override fun pause(provider: TextProvider, kind: LimitKind, duration: Duration) = Unit
+    }
+
+    /** 도구가 꺼져도 답변은 그대로 돈다. [AnswerStreamer] 도 함께 띄워 도구 없이 만들어지는지 본다. */
     private fun api(text: TextProvider = TextProvider.FAKE) = ApplicationContextRunner()
-        .withUserConfiguration(SearchConfig::class.java)
+        .withUserConfiguration(SearchConfig::class.java, AnswerStreamer::class.java)
         .withBean(TextPort::class.java, { NamedText(text) })
+        .withBean(SearchLog::class.java, { MemorySearchLog() })
+        .withBean(ConversationStore::class.java, { MemoryConversationStore() })
+        .withBean(TextLimitStore::class.java, { noLimits })
         .withPropertyValues("spring.profiles.active=api", *yaml.toTypedArray())
 
     private fun assertNoTools(context: AssertableApplicationContext) {
         assertEquals(null, context.startupFailure)
         assertEquals(null, context.getBeanProvider(SearchPort::class.java).ifAvailable)
         assertEquals(null, context.getBeanProvider(PagePort::class.java).ifAvailable)
+        assertEquals(null, context.getBeanProvider(SearchTools::class.java).ifAvailable)
+        assertNotNull(context.getBean(AnswerStreamer::class.java))
     }
 }

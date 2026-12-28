@@ -18,9 +18,13 @@ import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
 import foundry.application.provider.SourceMode
+import foundry.application.search.PageProvider
+import foundry.application.search.SearchProvider
+import foundry.application.search.ToolFailure
 import foundry.application.text.TextFailure
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.application.text.ToolState
 import foundry.application.topic.TopicStatus
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
@@ -100,6 +104,11 @@ class OpenApiContractTest @Autowired constructor(
             "TextProvider" to TextProvider.entries,
             "ImportedFrom" to ImportedFrom.entries,
             "AnswerFormat" to AnswerFormat.entries,
+            "AnswerToolEvent/properties/state" to ToolState.entries,
+            "ToolFailure" to ToolFailure.entries,
+            "WebSearch/properties/provider" to SearchProvider.entries,
+            "WebPageRead/properties/provider" to PageProvider.entries,
+            "WebPageVersion/properties/provider" to PageProvider.entries,
         )
         enums.forEach { (schema, entries) ->
             val values = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

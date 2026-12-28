@@ -38,16 +38,18 @@ class MemorySearchLog : SearchLog {
     override fun addRead(answerId: UUID, provider: PageProvider, url: WebUrl, outcome: PageOutcome) {
         beforeSave()
         val failure = outcome as? PageOutcome.Failed
-        val version = (outcome as? PageOutcome.Read)?.page?.let { page ->
+        val page = (outcome as? PageOutcome.Read)?.page
+        val version = page?.let {
             val known = reads.mapNotNull { (_, read) -> read.version.takeIf { read.url == url.value } }
             val hash = sha256Hex(page.text.toByteArray())
             known.find { it.contentHash == hash } ?: PageVersion(
-                UUID.randomUUID(), (known.maxOfOrNull { it.versionNo } ?: 0) + 1, hash, provider, page.finalUrl.value,
-                page.title, page.publishedAt, page.truncated, Instant.EPOCH,
+                UUID.randomUUID(), (known.maxOfOrNull { it.versionNo } ?: 0) + 1, hash, provider, page.truncated, Instant.EPOCH,
             )
         }
-        reads += answerId to
-            ReadRecord(UUID.randomUUID(), url.value, failure?.reason, failure?.httpStatus, version, Instant.EPOCH)
+        reads += answerId to ReadRecord(
+            UUID.randomUUID(), provider, url.value, failure?.reason, failure?.httpStatus, version, page?.finalUrl?.value,
+            page?.title, page?.publishedAt, Instant.EPOCH,
+        )
     }
 
     @Synchronized

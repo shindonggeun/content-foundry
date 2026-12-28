@@ -12,6 +12,7 @@
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
+| 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
@@ -93,7 +94,7 @@
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록만 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
-| GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 공급사 호출이 한 번. 중지는 여러 번 보내도 같음 |
+| GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |
 | 채널 말투 | `GET/PUT /api/v1/channels/{id}/writing-style` | 말투, 대상 시청자, 피할 표현. 변경은 `OWNER`만, `If-Match` 필수 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
@@ -309,7 +310,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - 메시지 요청에는 `text`와 `template` 중 정확히 하나를 보낸다. `template`이면 서버가 변수를 채운 글이 메시지의 `text`가 된다([프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투)).
 - 메시지는 줄바꿈과 탭을 포함해 1~10,000자, 답변은 100,000자까지다. 요청 본문 전체는 다른 요청처럼 64KiB까지다.
 - 공급사에는 새 메시지를 포함해 40,000자, 앞 메시지 40개까지 보낸다. 최근 것부터 질문과 답변을 묶어 넣고 넘치는 묶음에서 멈춘다. 답변 글이 없는 묶음은 넣지 않는다. 보내지 않은 앞 메시지 수를 답변의 `omittedMessages`에 남긴다.
-- 메시지와 진행 중인 답변을 커밋한 뒤 공급사를 한 번만 부른다. 같은 `Idempotency-Key`로 다시 보내면 공급사를 부르지 않고 저장된 상태를 돌려준다.
+- 메시지와 진행 중인 답변을 커밋한 뒤 공급사를 부른다. 도구를 쓰지 않으면 한 번이고, 도구를 쓰면 앞 응답이 온전히 끝났을 때만 결과를 붙인 새 요청이 이어진다. 실패했거나 결과를 모르는 요청은 다시 보내지 않는다. 같은 `Idempotency-Key`로 다시 보내면 공급사를 부르지 않고 저장된 상태를 돌려준다.
 - 대화 조회의 한 쪽은 `limit`보다 적을 수 있다. 최근 메시지부터 고르다가 고른 글의 합이 400,000자에 닿으면 멈추고, 적어도 한 건은 준다. 끝은 메시지 수가 아니라 `nextCursor`가 `null`인 것으로 안다.
 
 **응답 스트림**: `text/event-stream`이고 `data`는 JSON 한 줄이다. `POST`의 응답이라 `EventSource`가 아니라 `fetch`로 읽는다.
@@ -318,10 +319,11 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | --- | --- |
 | `accepted` | 항상 처음에 한 번. 저장한 사용자 메시지와 답변. 다시 보낸 요청이면 답변의 지금 상태 |
 | `delta` | 새로 받은 글 조각 |
+| `tool` | 답변이 쓰는 도구의 시작이나 끝. 이름, 상태, 검색어나 주소, 실패 이유, 찾은 결과의 수. 답변에 저장하지 않으므로 다시 보낸 요청에는 오지 않는다 |
 | `finished` | 저장까지 끝난 답변 전체 |
 | `:` 주석 | 10초 동안 보낸 것이 없을 때의 heartbeat. 화면 서버가 30초 침묵에서 끊는다 |
 
-`finished` 없이 끝났으면 결과를 모르는 것이다. `GET /api/v1/conversations/{id}`로 확인하고 자동으로 다시 보내지 않는다. 이 스트림에는 `Last-Event-ID`로 이어 받기가 없다.
+모르는 이름의 사건은 무시한다. `finished` 없이 끝났으면 결과를 모르는 것이다. `GET /api/v1/conversations/{id}`로 확인하고 자동으로 다시 보내지 않는다. 이 스트림에는 `Last-Event-ID`로 이어 받기가 없다.
 
 **답변 상태**: 끝난 상태는 다시 바뀌지 않는다.
 
@@ -347,6 +349,22 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - 가져온 글은 믿지 않는 글이다. 서버는 그 안의 지시를 따르지 않고 공급사에는 답변 역할로만 보낸다. 작업, 초안, 승인을 만들지 않는다. 공급사의 모델이 그 안의 지시를 따르지 않는다는 보장은 없다.
 
 **한도**: 공급사가 한도에 닿았다고 답하면 답변을 끝내고 `text_provider_pauses`에 멈출 기간을 적는다. 기간은 `Retry-After`를 1분~24시간으로 자른 값이고, 없으면 사용 한도는 1시간, 짧은 요청 제한은 1분이다. 기간이 지나도 자동으로 부르지 않고 사용자가 보낸 다음 메시지가 다시 시도한다. 유료 API나 다른 공급사로 넘어가지 않는다.
+
+### 검색과 원문 읽기
+
+GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](decisions.md)에 있다. 한도는 코드의 상수다.
+
+| 도구 | 하는 일 | 한도 |
+| --- | --- | --- |
+| `search_web(query)` | 검색해서 제목, 주소, 요약을 준다 | 답변당 3번. 검색어 200자, 결과 8개, 10초 |
+| `read_page(url)` | 웹 문서 하나의 본문을 읽어 저장하고 앞 8,000자를 준다 | 답변당 4번. 압축을 푼 2MiB, 이동 3번, 20초. 저장은 100,000자까지 |
+
+- `read_page`는 사용자가 이번에 함께 보낸 메시지에 적은 주소와, 그 대화의 검색 결과에 있던 주소만 읽는다. 다른 주소는 접속하지 않고 `URL_NOT_ALLOWED`다.
+- 80과 443 포트의 `http`, `https`만 읽는다. 이름을 풀어 나온 IPv4 주소 중 하나라도 공인 주소가 아니면 접속하지 않고, 옮겨 갈 때마다 다시 검사한다. IPv6로는 접속하지 않는다. HTML과 일반 텍스트만 받는다.
+- 실패하면 모델에 이유만 주고 답변은 이어진다. 검색 실패와 결과 0건은 다르게 알린다. 이유의 목록은 `openapi.yaml`의 `ToolFailure`가 정본이다.
+- 부른 결과는 성공과 실패를 한 행씩 남긴다. 인자가 틀렸거나 한도를 넘은 호출은 부르지 않았으므로 남기지 않는다.
+- 검색 결과는 근거가 아니다. 근거 후보는 읽어서 저장한 `web_page_versions`뿐이고, `FAKE`는 후보도 되지 않는다. 같은 주소의 본문이 바뀌면 새 버전이고, 같으면 있던 버전을 가리킨다. 이동한 주소, 제목, 게시일은 읽은 기록마다 남는다.
+- 저장한 본문은 API로 내보내지 않는다. 화면은 원래 주소를 연다.
 
 ### 프롬프트 템플릿과 채널 말투
 
@@ -433,7 +451,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 파일 | 스키마가 막는 것 | P1 이후 코드가 검사 |
 | --- | --- | --- |
 | `kafka/event-envelope-v1.schema.json` | 16개 키 누락, `jobId`와 `dispatchGeneration` 중 하나만 있음, `CONTENT`·`TOPIC`인데 해당 ID 없음, `revisionId`만 있고 `contentId` 없음 | `aggregateId`가 채널·주제·콘텐츠 ID와 같은지, 이벤트별 `payload`와 필수 ID, 세대와 버전이 현재 값인지 |
-| `claim-pack.schema.json` | 정의하지 않은 필드, 개수와 길이 초과, 사용자 정보나 공백이 든 URL, 지지 근거 없는 `SUPPORTED`·`PARTIAL`, 반박 근거 없는 `CONTRADICTED` | 출처 버전이 실제로 있고 같은 채널인지, 주장 ID 중복, 근거가 주장을 뒷받침하는지(사람 검수), URL 접근 제한 |
+| `claim-pack.schema.json` | 정의하지 않은 필드, 개수와 길이 초과, 사용자 정보나 공백이 든 URL, 지지 근거 없는 `SUPPORTED`·`PARTIAL`, 반박 근거 없는 `CONTRADICTED` | 출처 버전이 실제로 있고 같은 채널인지([검색과 원문 읽기](#검색과-원문-읽기)의 검색 결과는 출처 버전이 아니다), 주장 ID 중복, 근거가 주장을 뒷받침하는지(사람 검수), URL 접근 제한 |
 | `asset-ref.schema.json` | 정해진 모양이 아닌 `objectKey`, `kind`에 맞지 않는 `mediaType`, 길이 없는 영상·음성, 공개 가능으로 표시한 모의 결과 | `objectKey`의 채널·에셋 ID가 본문과 같은지, 실제 파일의 해시·크기·유형이 적힌 값과 같은지 |
 | `usage-receipt.schema.json` | 숫자형·음수·지수·뒤 0이 붙은 금액, 모르는 단위, 사용량 없는 `SETTLED`, 사용량이나 현금을 적은 `UNKNOWN`(모의 요청의 현금 0은 예외), 사용량이나 현금이 있는 `RELEASED`, 현금이 나간 모의 요청 | 같은 요청의 중복 정산, 예약한 단위·한도와의 대조, 예상 최대치 초과 |
 | `push-message-v1.schema.json` | 정해진 필드 말고 다른 값, 고정한 제목이 아님, `/notifications/<uuid>`가 아닌 경로 | 서버만 만들고 테스트가 맞춤. `kind`는 형식만 검사하므로 종류가 늘어도 `v`는 1이다 |

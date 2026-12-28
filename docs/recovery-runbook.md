@@ -88,6 +88,9 @@ openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | t
 | 답변이 `RELOGIN_REQUIRED`로 끝남 | [ChatGPT 연결](chatgpt-connection.md)의 상태를 보고 다시 로그인한다 |
 | `STREAMING`에서 멈춘 답변 | 서버가 갑자기 죽은 것이다. 2분 뒤 대화를 열면 `INTERRUPTED`로 끝난다. 행을 직접 고치지 않는다 |
 | 답변에 `가짜 공급사의 답변입니다`가 나옴 | `TEXT_PROVIDER`가 비어 있거나 `fake`다. `chatgpt`와 `CHATGPT_MODEL`을 적고 다시 띄운다 |
+| 검색이 계속 실패함 | `SELECT created_at, reason, http_status, unresponsive FROM web_searches ORDER BY created_at DESC LIMIT 20`으로 원인을 본다. `SEARCH_REJECTED`의 403은 SearXNG의 `search.formats`에 `json`이 없는 것이고, 429는 limiter다. `SEARCH_UNAVAILABLE`은 SearXNG에 닿지 못했거나 응답을 읽지 못한 것이다. `ENGINES_FAILED`는 검색 엔진이 모두 막은 것이라 기다리거나 엔진을 바꾼다 |
+| 원문을 읽지 못함 | `SELECT url, reason, http_status FROM web_page_reads ORDER BY created_at DESC LIMIT 20`. `UNREACHABLE`이 모든 사이트에서 나면 API 컨테이너의 DNS와 바깥 접속을 본다. `NO_TEXT`는 JavaScript로 그리는 페이지일 때가 많다. `BLOCKED_ADDRESS`는 내부 주소로 풀리는 이름이므로 풀어 주지 않는다 |
+| 도구를 급히 꺼야 함 | `SEARCH_PROVIDER=off`로 다시 띄운다. 대화는 도구 없이 계속된다 |
 
 ## 백업 후 복원 리허설
 

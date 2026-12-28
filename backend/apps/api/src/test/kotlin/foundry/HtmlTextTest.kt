@@ -64,7 +64,7 @@ class HtmlTextTest {
     }
 
     @ParameterizedTest
-    @CsvSource("2026-12-01", "어제", "2026-13-01T00:00:00Z", "+12026-01-01T00:00:00Z", "''")
+    @CsvSource("2026-12-01", "어제", "2026-13-01T00:00:00Z", "+12026-01-01T00:00:00Z", "9999-12-31T23:59:59-18:00", "0001-01-01T00:00:00+18:00", "''")
     fun `unclear dates are not guessed`(date: String) =
         assertNull(htmlText("<meta property='article:published_time' content='$date'>").publishedAt)
 
@@ -72,5 +72,22 @@ class HtmlTextTest {
     fun `text can be stored`() {
         assertEquals("a b\nc\u00e9", plainText("\u0000 a\t\u00a0b \ud800\r\n\r\n \u3000\r\u001bc\ue000e\u0301".replace("\ue000", "")))
         assertEquals("짝 \ud83d\ude00", plainText("짝 \ud83d\ude00\ud83d"))
+    }
+
+    /** 태그 글자로 적은 지시문은 사람에게 보이지 않고 모델만 읽는다. */
+    @Test
+    fun `characters only a model sees are removed`() {
+        val tags = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
+        assertEquals("앞뒤", plainText("앞$tags\udb40\udc00\udb40\udc7f뒤"))
+        assertEquals("abc", plainText("\u202ea\u202a\u2066b\u2069\u202cc"))
+        val family = "\ud83d\udc68\u200d\ud83d\udc69"
+        assertEquals(family, plainText(family), "이모지를 잇는 글자는 남긴다")
+    }
+
+    @Test
+    fun `combining marks are kept up to thirty`() {
+        assertEquals("\u1ec7 한", plainText("e\u0323\u0302 \u1112\u1161\u11ab"))
+        val marks = "a" + "\u0315".repeat(30)
+        assertEquals("$marks b", plainText("$marks\u0316\u202e\u0316 b"))
     }
 }

@@ -15,6 +15,9 @@ import foundry.application.text.TextMessage
 import foundry.application.text.TextRequest
 import foundry.application.text.TextRole
 import foundry.application.text.TextStream
+import foundry.application.text.ToolResult
+import foundry.application.text.ToolSpec
+import foundry.application.text.ToolTurn
 import foundry.support.ChatGptFixture
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
@@ -90,6 +93,83 @@ class ChatGptTextTest : ChatGptFixture() {
               {"role":"user","content":[{"type":"input_text","text":"질문2 canary"}]}]}
         """
         assertEquals(Contracts.json.readTree(expected), body)
+    }
+
+    /** 형식은 시험 도구가 보낸 것과 같다. 구독으로는 확인하지 못했다(#33). */
+    @Test
+    fun `offered tools are functions with required strings`() {
+        connect()
+        respond(COMPLETED)
+        read(text.start(request(tools = listOf(ToolSpec("read_page", "읽는다", mapOf("url" to "주소"))))))
+        val body = server.responseRequests.single().second
+        val expected = """
+            {"tools":[{"type":"namespace","name":"research","description":"조사에 쓰는 도구","tools":[
+              {"type":"function","name":"read_page","description":"읽는다","strict":true,"parameters":
+                {"type":"object","additionalProperties":false,"required":["url"],
+                 "properties":{"url":{"type":"string","description":"주소"}}}}]}],
+             "parallel_tool_calls":false,"include":["reasoning.encrypted_content"]}
+        """
+        val added = listOf("tools", "parallel_tool_calls", "include").associateWith { body[it] }
+        assertEquals(Contracts.json.readTree(expected), Contracts.json.valueToTree(added))
+        assertEquals(3, body["input"].size())
+    }
+
+    /** 추론과 호출은 받은 그대로 돌려주고 결과를 그 뒤에 붙인다. */
+    @Test
+    fun `call and its result go back in the next request`() {
+        connect()
+        val reasoning = """{"type":"reasoning","id":"rs_1","encrypted_content":"canary","summary":[]}"""
+        val call = functionCall("""{\"url\":\"https://a.example.test/\",\"page\":2}""")
+        respond(CREATED, itemDone(reasoning), delta("볼게요"), itemDone(call), COMPLETED)
+        val stream = text.start(request())
+        assertEquals(listOf("progress", "progress", "볼게요", "progress"), List(4) { (stream.next(WAIT) as? TextEvent.Delta)?.text ?: "progress" })
+        val round = stream.next(WAIT) as TextEvent.ToolCalls
+        val asked = round.calls.single()
+        assertEquals(listOf("call_1", "read_page"), listOf(asked.id, asked.name))
+        assertEquals(mapOf("url" to "https://a.example.test/"), asked.arguments, "문자열이 아닌 인자는 버린다")
+        assertNull(stream.next(Duration.ofMillis(1)))
+
+        respond(COMPLETED)
+        val result = ToolResult(asked.id, mapOf("text" to "본문 \"canary\"", "title" to null, "truncated" to false))
+        read(text.start(request(turns = listOf(ToolTurn(round.carry, listOf(result))))))
+        val input = server.responseRequests.last().second["input"].values().toList()
+        assertEquals(6, input.size)
+        assertEquals(listOf(reasoning, call).map(Contracts.json::readTree), input.subList(3, 5))
+        assertEquals(listOf("function_call_output", "call_1"), listOf(input[5]["type"], input[5]["call_id"]).map { it.asString() })
+        assertEquals(
+            Contracts.json.readTree("""{"text":"본문 \"canary\"","title":null,"truncated":false}"""),
+            Contracts.json.readTree(input[5]["output"].asString()),
+        )
+    }
+
+    @Test
+    fun `whole output in the completion event wins`() {
+        connect()
+        respond(
+            itemDone(functionCall("{}", "call_old")),
+            """{"type":"response.completed","response":{"output":[${functionCall("{}", "call_new")}]}}""",
+        )
+        val stream = start()
+        stream.next(WAIT)
+        assertEquals("call_new", (stream.next(WAIT) as TextEvent.ToolCalls).calls.single().id)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "canary", "[]", "3", "null", """{\"url\":3}"""])
+    fun `arguments that cannot be read are empty`(arguments: String) {
+        connect()
+        respond(itemDone(functionCall(arguments)), COMPLETED)
+        val stream = start()
+        stream.next(WAIT)
+        assertEquals(emptyMap<String, String>(), (stream.next(WAIT) as TextEvent.ToolCalls).calls.single().arguments)
+    }
+
+    /** 끝까지 받지 못한 호출은 부르지 않는다. */
+    @Test
+    fun `call without completion is lost`() {
+        connect()
+        respond(itemDone(functionCall("{}")))
+        assertEquals(listOf("progress", "lost"), read(start()))
     }
 
     @Test
@@ -326,13 +406,19 @@ class ChatGptTextTest : ChatGptFixture() {
         endpoints, ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock), "gpt-test-1", errorBodyWait,
     )
 
-    private fun request(purpose: UsePurpose = UsePurpose.USER_REQUEST, requestedBy: UUID = owner.userId) = TextRequest(
+    private fun request(
+        purpose: UsePurpose = UsePurpose.USER_REQUEST,
+        requestedBy: UUID = owner.userId,
+        tools: List<ToolSpec> = emptyList(),
+        turns: List<ToolTurn> = emptyList(),
+    ) = TextRequest(
         requestedBy, purpose, "지시 canary",
         listOf(
             TextMessage(TextRole.USER, "질문1 canary"),
             TextMessage(TextRole.ASSISTANT, "답1 canary"),
             TextMessage(TextRole.USER, "질문2 canary"),
         ),
+        tools, turns,
     )
 
     private fun start(purpose: UsePurpose = UsePurpose.USER_REQUEST, requestedBy: UUID = owner.userId) =
@@ -355,6 +441,7 @@ class ChatGptTextTest : ChatGptFixture() {
                 is TextEvent.Completed -> return seen + "completed"
                 is TextEvent.Failed -> return seen + "failed ${event.reason}"
                 is TextEvent.Lost -> return seen + "lost"
+                is TextEvent.Tool, is TextEvent.ToolCalls -> error("도구를 주지 않았다")
             }
         }
     }
@@ -370,6 +457,11 @@ class ChatGptTextTest : ChatGptFixture() {
         val WAIT: Duration = Duration.ofSeconds(10)
         const val CREATED = """{"type":"response.created","response":{"id":"resp_canary"}}"""
         const val COMPLETED = """{"type":"response.completed","response":{"status":"completed"}}"""
+
+        fun itemDone(item: String) = """{"type":"response.output_item.done","item":$item}"""
+
+        fun functionCall(arguments: String, id: String = "call_1") =
+            """{"type":"function_call","id":"fc_1","call_id":"$id","name":"read_page","arguments":"$arguments"}"""
 
         fun delta(text: String): String =
             Contracts.json.writeValueAsString(mapOf("type" to "response.output_text.delta", "delta" to text))
