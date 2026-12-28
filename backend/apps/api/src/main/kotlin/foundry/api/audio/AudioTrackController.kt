@@ -2,9 +2,11 @@ package foundry.api.audio
 
 import foundry.api.IntegerField
 import foundry.api.TextField
+import foundry.api.UTC_INSTANT
 import foundry.api.UUID_TEXT
 import foundry.api.idempotencyKey
 import foundry.api.invalid
+import foundry.api.parseInstant
 import foundry.api.parseLimit
 import foundry.api.parseUuid
 import foundry.api.readTextFields
@@ -41,7 +43,6 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
-import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -60,13 +61,7 @@ private val SOURCE = TextField("source", 1..500, ONE_LINE_TEXT, required = false
 private val ATTRIBUTION_TEXT = TextField("attributionText", 1..300, ONE_LINE_TEXT, required = false)
 private val EVIDENCE_ASSET_ID = TextField("evidenceAssetId", 36..36, UUID_TEXT, required = false)
 
-/** `contracts/openapi.yaml` 의 `UtcInstant`. `Instant.parse` 는 `+09:00` 도 받으므로 모양을 먼저 본다. */
-private val EXPIRES_AT = TextField(
-    "expiresAt",
-    20..30,
-    Regex("""[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z"""),
-    required = false,
-)
+private val EXPIRES_AT = TextField("expiresAt", 20..30, UTC_INSTANT, required = false)
 private val NOTE = TextField("note", 1..500, MULTI_LINE_TEXT, required = false)
 
 class AudioTrackResponse(
@@ -171,7 +166,7 @@ class AudioTrackController(private val tracks: AudioTrackService, private val js
             source = body["source"],
             attributionText = body["attributionText"],
             evidenceAssetId = body["evidenceAssetId"]?.let(UUID::fromString),
-            expiresAt = body["expiresAt"]?.let(::parseExpiry),
+            expiresAt = body["expiresAt"]?.let { parseInstant("/expiresAt", it) },
             note = body["note"],
         )
         val hash = requestHash("POST", "/api/v1/audio-tracks/$track/rights", body)
@@ -182,13 +177,6 @@ class AudioTrackController(private val tracks: AudioTrackService, private val js
             IdempotentRequest("confirmAudioTrackRights", key, hash),
             request.traceId,
         ) { StoredResponse(HttpStatus.CREATED.value(), it.toJson()) }.toResponseEntity()
-    }
-
-    /** 모양은 맞지만 달력에 없는 날(2월 30일)이 남는다. */
-    private fun parseExpiry(value: String): Instant = try {
-        Instant.parse(value)
-    } catch (_: DateTimeParseException) {
-        invalid("/expiresAt", "없는 날짜입니다")
     }
 
     private fun parseKind(value: String): AudioTrackKind =

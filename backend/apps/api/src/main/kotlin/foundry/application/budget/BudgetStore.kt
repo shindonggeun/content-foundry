@@ -1,5 +1,6 @@
 package foundry.application.budget
 
+import foundry.application.ResourceNotFoundException
 import foundry.application.provider.Capability
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.SourceMode
@@ -35,15 +36,36 @@ enum class BlockReason {
     MANUAL,
 }
 
-class ProviderAccount(val id: UUID, val provider: String, val sourceMode: SourceMode, val enabled: Boolean)
+/** [label] 은 같은 공급사의 계정을 구분하는 이름이다. */
+class ProviderAccount(
+    val id: UUID,
+    val provider: String,
+    val label: String,
+    val sourceMode: SourceMode,
+    val enabled: Boolean,
+)
 
-/** [currency] 가 null 이면 현금이 들지 않는다. */
-class ProviderPrice(val id: UUID, val currency: String?)
+/** [pricePerUnit] 과 [currency] 가 null 이면 현금이 들지 않는다. [capability] 는 이 빌드가 모르는 값일 수 있다. */
+class ProviderPrice(
+    val id: UUID,
+    val provider: String,
+    val model: String,
+    val capability: String,
+    val unit: UsageUnit,
+    val pricePerUnit: BigDecimal?,
+    val currency: String?,
+    val effectiveAt: Instant,
+    val checkedAt: Instant,
+    val sourceUrl: String?,
+)
 
 /** 한도 하나의 기간 하나. 기간이 바뀌면 새 행이 [appLimit] 과 [blockedReason] 을 이어받는다. */
 class QuotaPool(
     val id: UUID,
     val accountId: UUID,
+    val kind: String,
+    val unit: UsageUnit,
+    val periodKey: String,
     val startsAt: Instant,
     val endsAt: Instant,
     val periodUnit: PeriodUnit,
@@ -61,6 +83,9 @@ class QuotaPool(
 /** 원장의 합. [reserved] 는 닫히지 않은 요청의 예상 최대치다. */
 class PoolUsage(val reserved: BigDecimal, val settled: BigDecimal)
 
+/** 한 계정이 정산한 요청의 현금 합. [currency] 가 null 이면 영수증이 현금을 알려 주지 않은 요청이고 [amount] 도 null 이다. */
+class CashTotal(val accountId: UUID, val currency: String?, val amount: BigDecimal?, val requests: Int)
+
 /** 공급사 화면에서 본 남은 양. [settledWatermark] 는 [observedAt] 까지 정산해 이미 반영된 사용량이다. */
 class QuotaObservation(
     val id: UUID,
@@ -70,10 +95,11 @@ class QuotaObservation(
     val settledWatermark: BigDecimal,
 )
 
-/** [externalId] 는 공급사가 접수하며 준 참조다. 금액은 `==` 대신 compareTo 로 비교한다. */
+/** [jobId] 가 null 이면 작업이 낸 요청이 아니다. [externalId] 는 공급사가 접수하며 준 참조다. 금액은 `==` 대신 compareTo 로 비교한다. */
 class BudgetRequest(
     val id: UUID,
     val requestKey: String,
+    val jobId: UUID?,
     val accountId: UUID,
     val model: String,
     val capability: Capability,
@@ -85,6 +111,7 @@ class BudgetRequest(
     val actual: BigDecimal?,
     val cashAmount: BigDecimal?,
     val cashCurrency: String?,
+    val createdAt: Instant,
 )
 
 /**
@@ -149,4 +176,32 @@ interface BudgetStore {
     fun close(
         requestId: UUID, state: RequestState, actual: BigDecimal, cashAmount: BigDecimal?, cashCurrency: String?, at: Instant,
     )
+
+    fun findAccounts(): List<ProviderAccount>
+
+    /** 공급사, 모델, 기능, 단위마다 [findPrice] 가 [at] 에 고르는 가격. */
+    fun findPrices(at: Instant): List<ProviderPrice>
+
+    /** 모든 계정의 [findPools] 와, 닫히지 않은 요청이 예약한 지난 기간. */
+    fun findVisiblePools(at: Instant): List<QuotaPool>
+
+    /** 한도마다 UNKNOWN 인 요청이 예약한 양. 그런 요청이 없는 한도는 빠진다. */
+    fun unknownEstimates(): Map<UUID, BigDecimal>
+
+    fun cashTotals(): List<CashTotal>
+
+    /** 닫히지 않은 요청. 오래된 것부터 [limit] 개까지다. */
+    fun findOpenRequests(limit: Int): List<BudgetRequest>
+}
+
+/** @throws ResourceNotFoundException 없는 요청이다 */
+internal fun BudgetStore.lockAccountAndRequest(requestId: UUID): Pair<ProviderAccount, BudgetRequest> {
+    val accountId = accountOf(requestId) ?: throw ResourceNotFoundException()
+    return checkNotNull(lockAccount(accountId)) to checkNotNull(lockRequest(requestId))
+}
+
+/** @throws ResourceNotFoundException 없는 한도다 */
+internal fun BudgetStore.lockAccountAndPool(poolId: UUID): Pair<ProviderAccount, QuotaPool> {
+    val accountId = findPool(poolId)?.accountId ?: throw ResourceNotFoundException()
+    return checkNotNull(lockAccount(accountId)) to checkNotNull(findPool(poolId))
 }
