@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
@@ -37,6 +38,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 
 /** 공급사 예산의 예약, 정산, 기간, 관측. P1-18, P1-19, P1-21, P1-22. 공급사를 부르는 순서는 [ProviderCallsPostgresTest] 가 본다. */
@@ -83,10 +85,10 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
                 assertRejected(constraint) {
                     jdbc.sql(
                         """
-                        INSERT INTO budget_reservations (request_id, pool_id, unit, estimated_max, created_at)
-                        VALUES (?, ?, ?, 1, now())
+                        INSERT INTO budget_reservations (request_id, pool_id, account_id, unit, estimated_max, created_at)
+                        VALUES (?, ?, ?, ?, 1, now())
                         """,
-                    ).params(request.id, credits, unit).update()
+                    ).params(request.id, credits, account.id, unit).update()
                 }
             }
         assertEquals(listOf("1/0", "0/0"), listOf(images, credits).map(jdbc::poolUsage))
@@ -98,24 +100,33 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         val pool = account.pool("5")
         val command = account.command()
         val first = held(command)
-        assertEquals(first.id, held(command.copy(estimatedMax = BigDecimal(2))).id)
+        assertEquals(first.id, held(command.copy(estimatedMax = BigDecimal("1.0"))).id)
         val other = TestAccount(jdbc).also { it.pool("5") }
         listOf(
             command.copy(inputHash = stableHash("other")), command.copy(model = "other"),
             command.copy(unit = UsageUnit.CREDITS), command.copy(capability = Capability.RESEARCH),
             command.copy(accountId = other.id),
+            // 보내기 전이라 잡은 것보다 많이 쓰거나 다른 공급사로 갈 수 있다
+            command.copy(estimatedMax = BigDecimal(2)), command.copy(provider = "OTHER"),
+            command.copy(sourceMode = SourceMode.LOCAL),
         ).forEach { assertThrows(RequestKeyReusedException::class.java) { ledger.reserve(it, now) } }
+        // 보낸 뒤에는 어댑터가 바뀌어도 그 요청을 잇는다
+        ledger.markSubmitting(first.id, now)
+        val changed = command.copy(estimatedMax = BigDecimal(2), provider = "OTHER")
+        assertTrue(ledger.reserve(changed, now) is Reservation.Pending)
         assertEquals("1/0", jdbc.poolUsage(pool))
         assertEquals(listOf(1, 0), listOf(account, other).map { it.states().size })
     }
 
     /** 현금이 드는 요청은 한도가 있어도 예약할 길이 없다. */
     @Test
-    fun `a cash priced request and a disabled account reserve nothing`() {
+    fun `a cash priced request and an account that is off or of another provider reserve nothing`() {
         val account = TestAccount(jdbc).apply { price(UsageUnit.USD, cash = true) }
         val pools = listOf(account.pool("5"), account.pool("5", unit = UsageUnit.USD))
         assertRefused(BudgetRefusal.CASH_NOT_ALLOWED, account.command().copy(unit = UsageUnit.USD))
         assertRefused(BudgetRefusal.PRICE_UNKNOWN, account.command().copy(model = "unpriced"))
+        assertRefused(BudgetRefusal.ACCOUNT_MISMATCH, account.command().copy(provider = "OTHER"))
+        assertRefused(BudgetRefusal.ACCOUNT_MISMATCH, account.command().copy(sourceMode = SourceMode.OFFICIAL_API))
         assertEquals(listOf("0/0", "0/0"), pools.map(jdbc::poolUsage))
 
         val disabled = TestAccount(jdbc, enabled = false).also { it.pool("5") }
@@ -162,8 +173,15 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertEquals(Settlement.ALREADY_APPLIED, ledger.settle(request.id, unknown, now))
         assertEquals(listOf("UNKNOWN"), account.states())
         assertEquals("2/0", jdbc.poolUsage(pool))
+        assertEquals(1, notifications("provider-request:${request.id}:unknown"))
         assertEquals(Settlement.APPLIED, ledger.settle(request.id, account.receipt(request, "1"), now))
         assertEquals("0/1", jdbc.poolUsage(pool))
+
+        // 응답을 잃어 이미 UNKNOWN 인 요청
+        val lost = submitted(account.command("2"))
+        ledger.markUnknown(lost.id)
+        assertEquals(Settlement.ALREADY_APPLIED, ledger.settle(lost.id, account.receipt(lost, null, UsageOutcome.UNKNOWN), now))
+        assertEquals(1, notifications("provider-request:${lost.id}:unknown"))
     }
 
     @Test
@@ -177,13 +195,37 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertEquals(Settlement.ALREADY_APPLIED, ledger.release(released.id, now))
 
         val conflicts = listOf(
-            ledger.settle(settled.id, account.receipt(settled, "2"), now),
+            ledger.settle(settled.id, account.receipt(settled, "0.5"), now),
             ledger.settle(settled.id, account.receipt(settled, "0", UsageOutcome.RELEASED), now),
             ledger.settle(settled.id, account.receipt(settled, null, UsageOutcome.UNKNOWN), now),
             ledger.release(settled.id, now),
-            ledger.settle(released.id, account.receipt(released, "1"), now),
+            ledger.settle(released.id, account.receipt(released, "0"), now),
         )
         assertEquals(setOf(Settlement.CONFLICT), conflicts.toSet())
+        assertEquals("0/1", jdbc.poolUsage(pool))
+        assertEquals(setOf("SETTLED", "RELEASED"), account.states().toSet())
+        assertEquals(null, blockedReason(pool))
+    }
+
+    /** 닫은 뒤에 더 썼다는 영수증이 왔다. 원장은 고치지 않지만 그대로 더 쓰게 두지도 않는다. */
+    @ParameterizedTest
+    @CsvSource("2, 0, UNEXPECTED_USAGE", "1, 0.01, CASH_CHARGED")
+    fun `a larger usage after closing blocks the pool and changes no record`(actual: String, cash: String, reason: String) {
+        val account = TestAccount(jdbc, SourceMode.LOCAL)
+        val pool = account.pool("10")
+        val (settled, released) = List(2) { submitted(account.command("2")) }
+        ledger.settle(settled.id, account.receipt(settled, "1"), now)
+        ledger.release(released.id, now)
+        listOf(settled to 2, released to 4).forEach { (request, version) ->
+            val late = account.receipt(request, actual).copy(cashAmount = BigDecimal(cash), currency = "USD")
+            assertEquals(Settlement.CONFLICT, ledger.settle(request.id, late, now))
+            assertEquals(reason, blockedReason(pool))
+            assertEquals(1, notifications("provider-request:${request.id}:more:$actual:$cash:USD"))
+            // 사람이 보고 푼 뒤에 같은 영수증이 다시 와도 되돌리지 않는다
+            ledger.changePolicy(pool, version, BigDecimal.TEN, blocked = false)
+            assertEquals(Settlement.CONFLICT, ledger.settle(request.id, late, now))
+            assertEquals(null, blockedReason(pool))
+        }
         assertEquals("0/1", jdbc.poolUsage(pool))
         assertEquals(setOf("SETTLED", "RELEASED"), account.states().toSet())
     }
@@ -223,6 +265,7 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
             ),
         )
         assertMismatch(setOf("sourceMode"), receipt.copy(sourceMode = SourceMode.LOCAL))
+        assertMismatch(setOf("currency"), receipt.copy(currency = "usd"))
         listOf("0.0000000001", "1000000000000").forEach { assertMismatch(setOf("actual"), receipt.copy(actual = BigDecimal(it))) }
         assertEquals("2/0", jdbc.poolUsage(pool))
         assertEquals(listOf("SUBMITTED"), account.states())
@@ -254,7 +297,7 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         ledger.settle(request.id, if (cash) receipt.copy(cashAmount = BigDecimal("0.01"), currency = "USD") else receipt, now)
         assertEquals(if (cash) "0/2" else "0/3", jdbc.poolUsage(pool))
         assertRefused(BudgetRefusal.POOL_BLOCKED, account.command())
-        assertEquals(if (cash) "CASH_CHARGED" else "OVER_ESTIMATE", blockedReason(pool))
+        assertEquals(if (cash) "CASH_CHARGED" else "UNEXPECTED_USAGE", blockedReason(pool))
         assertEquals(1, notifications("provider-request:${request.id}:blocked"))
 
         val ten = BigDecimal.TEN
@@ -287,6 +330,88 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
             "TRUNCATE provider_requests CASCADE",
         ).forEach { assertRejected("append-only table") { jdbc.sql(it).update() } }
         assertEquals("1/0", jdbc.poolUsage(pool))
+    }
+
+    /** 한도와 가격의 첫 행은 손으로 넣는다. 앱이 읽지 못하거나 다르게 읽을 행은 넣을 때 거절된다. */
+    @Test
+    fun `the database rejects rows that the app would misread`() {
+        val account = TestAccount(jdbc, SourceMode.OFFICIAL_API)
+        val (day, once) = account.pool("5", PeriodUnit.DAY) to account.pool("5", PeriodUnit.NONE)
+        listOf(day, once).forEach { ledger.observe(it, BigDecimal(5), now, now) }
+        val request = submitted(account.command())
+        ledger.recordSubmission(request.id, ProviderRequestRef("first"))
+
+        /** 있는 행을 [changes] 만 바꿔 다시 넣는다. */
+        fun insert(table: String, where: String, id: Any, changes: String) = jdbc.sql(
+            "INSERT INTO $table SELECT (jsonb_populate_record(t, CAST(? AS jsonb))).* FROM $table t WHERE $where = ?",
+        ).params(changes, id).update()
+
+        val rule = "quota_pools_period_rule"
+        listOf(
+            """{"ends_at": "2026-12-17T00:00+09"}""" to rule,
+            """{"starts_at": "2026-12-15T01:00+09"}""" to rule,
+            """{"ends_at": "2026-12-16T01:00+09"}""" to rule,
+            """{"period_unit": "MONTH"}""" to rule,
+            """{"period_unit": "MONTH", "starts_at": "2026-12-02T00:00+09", "ends_at": "2027-01-02T00:00+09"}""" to rule,
+            """{"period_unit": "MONTH", "starts_at": "2026-12-01T00:00+09", "ends_at": "2026-12-31T00:00+09"}""" to rule,
+            """{"reset_timezone": "UTC"}""" to rule,
+            """{"reset_timezone": "KST"}""" to "quota_pools_reset_timezone_format",
+            """{"reset_timezone": "asia/seoul"}""" to "quota_pools_reset_timezone_format",
+            """{"app_limit": "NaN"}""" to "quota_pools_app_limit",
+        ).forEach { (changes, constraint) -> assertRejected(constraint) { insert("quota_pools", "id", day, changes) } }
+        assertRejected("not recognized") { insert("quota_pools", "id", once, """{"reset_timezone": "Asia/Nowhere"}""") }
+        // 자정에 시계를 바꾸는 곳이다. 그 전날과 다음 날, 그 달까지 앱이 만드는 기간을 그대로 받는다
+        listOf("America/Havana", "America/Santiago").forEach { zone ->
+            val rules = ZoneId.of(zone).rules
+            val changing = TestAccount(jdbc)
+            generateSequence(rules.nextTransition(now)) { rules.nextTransition(it.instant) }.take(2).forEach {
+                val at = it.instant.atZone(ZoneId.of(zone))
+                (-1L..1L).forEach { days ->
+                    changing.pool("5", PeriodUnit.DAY, zone = zone, at = at.plusDays(days).toInstant())
+                }
+                changing.pool("5", zone = zone, at = it.instant)
+            }
+        }
+
+        listOf(
+            """{"cash_free": false}""" to "cash_free",
+            """{"cash_free": false, "currency": "USD", "price_per_unit": "NaN"}""" to "price_positive",
+        ).forEach { (changes, constraint) ->
+            assertRejected("provider_price_versions_$constraint") {
+                insert("provider_price_versions", "model", account.model, changes)
+            }
+        }
+        listOf("provider_remaining" to "remaining", "settled_watermark" to "watermark").forEach { (column, constraint) ->
+            assertRejected("quota_observations_$constraint") {
+                insert("quota_observations", "pool_id", day, """{"$column": "NaN"}""")
+            }
+        }
+        listOf("estimated_max" to "NaN", "external_id" to "a b").forEach { (column, value) ->
+            assertRejected("provider_requests_$column") {
+                insert("provider_requests", "id", request.id, """{"$column": "$value"}""")
+            }
+        }
+        assertRejected("budget_ledger_deltas") {
+            insert("budget_ledger", "pool_id", day, """{"delta_reserved": "NaN"}""")
+        }
+
+        val other = TestAccount(jdbc)
+        val (otherPool, unused) = other.pool("5") to account.pool("5")
+        listOf(
+            """{"pool_id": "$otherPool"}""" to "budget_reservations_pool_unit_fkey",
+            """{"pool_id": "$otherPool", "account_id": "${other.id}"}""" to "budget_reservations_request_unit_fkey",
+            """{"pool_id": "$unused", "estimated_max": 2}""" to "budget_reservations_request_unit_fkey",
+        ).forEach { (changes, constraint) ->
+            assertRejected(constraint) { insert("budget_reservations", "pool_id", day, changes) }
+        }
+        listOf(
+            "submit_started_at = now()", "submit_started_at = NULL, external_id = NULL, state = 'RESERVED'",
+            "external_id = 'second'", "external_id = NULL",
+        ).forEach {
+            assertRejected("append-only table") {
+                jdbc.sql("UPDATE provider_requests SET $it WHERE id = ?").param(request.id).update()
+            }
+        }
     }
 
     /** 앱의 상태 검사가 빠져도 예약 하나를 두 번 닫지 못한다. */
@@ -323,7 +448,7 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertEquals(null, blockedReason(today))
         ledger.settle(over.id, account.receipt(over, "3"), tomorrow)
         assertEquals(listOf("0/4", "5/0"), listOf(yesterday, today).map(jdbc::poolUsage))
-        assertEquals(listOf("OVER_ESTIMATE", "OVER_ESTIMATE"), listOf(yesterday, today).map(::blockedReason))
+        assertEquals(listOf("UNEXPECTED_USAGE", "UNEXPECTED_USAGE"), listOf(yesterday, today).map(::blockedReason))
     }
 
     /** P1-21 */
@@ -408,41 +533,75 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertRefused(BudgetRefusal.OBSERVATION_MISSING, account.command(), tomorrow)
     }
 
+    /** 공급사에 많이 남았어도 사람이 정한 상한까지만 쓴다. */
+    @Test
+    fun `an observation above the app limit does not raise it`() {
+        val account = TestAccount(jdbc, SourceMode.OFFICIAL_API)
+        ledger.observe(account.pool("5"), BigDecimal(50), now, now)
+        assertRefused(BudgetRefusal.EXHAUSTED, account.command("5.1"))
+        held(account.command("5"))
+    }
+
+    /** 하루의 첫 예약이 관측이 없어 거절되기 전에 사람이 먼저 적을 수 있다. */
+    @Test
+    fun `an observation opens the current period`() {
+        val account = TestAccount(jdbc, SourceMode.OFFICIAL_API)
+        val yesterday = account.pool("5", PeriodUnit.DAY)
+        // 어제 본 값은 오늘의 것이 아니다. 거절하면 연 기간도 남지 않는다
+        assertUnobserved(yesterday, "observedAt", now, at = tomorrow)
+        assertEquals(listOf(yesterday), account.periods(PeriodUnit.DAY))
+
+        val seen = ledger.observe(yesterday, BigDecimal(5), tomorrow, tomorrow)
+        assertEquals(listOf(yesterday, seen.poolId), account.periods(PeriodUnit.DAY))
+        held(account.command(), tomorrow)
+        assertEquals("1/0", jdbc.poolUsage(seen.poolId))
+        // 오늘의 행이 있거나 이어지지 않는 한도면 끝난 기간이다
+        assertUnobserved(yesterday, "poolId", tomorrow, at = tomorrow)
+        val nextMonth = now + Duration.ofDays(31)
+        assertUnobserved(account.pool("5", PeriodUnit.NONE), "poolId", nextMonth, at = nextMonth)
+    }
+
     @Test
     fun `an observation older than the latest is refused`() {
         val pool = TestAccount(jdbc, SourceMode.OFFICIAL_API).pool("100", PeriodUnit.DAY)
-        fun refused(field: String, observedAt: Instant, at: Instant = now, remaining: String = "1") {
-            val refused = assertThrows(UnprocessableRequestException::class.java) {
-                ledger.observe(pool, BigDecimal(remaining), observedAt, at)
-            }
-            assertEquals(setOf(field), refused.reasons.keys)
-        }
         val seenAt = Instant.parse("2026-12-15T02:00:00.123456400Z")
         ledger.observe(pool, BigDecimal(5), seenAt, now)
-        listOf(seenAt, seenAt - Duration.ofSeconds(1)).forEach { refused("observedAt", it) }
-        refused("observedAt", now + Duration.ofSeconds(1))
-        refused("observedAt", now - Duration.ofHours(13))
-        refused("poolId", now, at = tomorrow)
-        listOf("-1", "0.0000000001", "1000000000000").forEach { refused("providerRemaining", now, remaining = it) }
+        listOf(seenAt, seenAt - Duration.ofSeconds(1), now + Duration.ofSeconds(1), now - Duration.ofHours(13))
+            .forEach { assertUnobserved(pool, "observedAt", it) }
+        listOf("-1", "0.0000000001", "1000000000000")
+            .forEach { assertUnobserved(pool, "providerRemaining", now, remaining = it) }
         assertEquals(1, jdbc.count("quota_observations WHERE pool_id = ?", pool))
         ledger.observe(pool, BigDecimal(5), now, now)
     }
 
-    /** 50·80·95 는 기록만 하고, 모자라 거절할 때 한 번 알린다. */
+    /** 50·80·95 는 기록만 한다. 거절은 남은 것이 있는지에 따라 다른 이름으로 한 번씩 알리고, 상한을 바꾸면 다시 센다. */
     @Test
-    fun `each warning level is recorded once per period and exhaustion notifies once`() {
+    fun `each warning level is recorded once per period and refusals notify once per limit`() {
         val account = TestAccount(jdbc)
         val pool = account.pool("100", PeriodUnit.DAY)
         fun alerted(pool: UUID) = jdbc.sql("SELECT alerted_percent FROM quota_pools WHERE id = ?").param(pool)
             .query(Int::class.java).single()
-        val levels = listOf("49", "1", "30", "14", "1", "5").map {
+        fun sent(version: Int) = listOf("short", "exhausted").map { notifications("quota-pool:$pool:$version:$it") }
+        val levels = listOf("49", "1", "30", "14", "1").map {
             held(account.command(it))
             alerted(pool)
         }
-        assertEquals(listOf(0, 50, 80, 80, 95, 95), levels)
-        assertEquals(0, notifications("quota-pool:$pool:exhausted"))
+        assertEquals(listOf(0, 50, 80, 80, 95), levels)
+        // 5 가 남았다. 큰 요청이 거절된 것은 소진이 아니다
+        repeat(2) { assertRefused(BudgetRefusal.EXHAUSTED, account.command("5.1")) }
+        assertEquals(95 to listOf(1, 0), alerted(pool) to sent(1))
+        held(account.command("5"))
         repeat(2) { assertRefused(BudgetRefusal.EXHAUSTED, account.command()) }
-        assertEquals(100 to 1, alerted(pool) to notifications("quota-pool:$pool:exhausted"))
+        assertEquals(100 to listOf(1, 1), alerted(pool) to sent(1))
+
+        ledger.changePolicy(pool, 1, BigDecimal(200), blocked = false)
+        assertEquals(0, alerted(pool))
+        held(account.command("100"))
+        repeat(2) { assertRefused(BudgetRefusal.EXHAUSTED, account.command()) }
+        assertEquals(100 to listOf(0, 1), alerted(pool) to sent(2))
+        ledger.changePolicy(pool, 2, BigDecimal("200.0"), blocked = true)
+        assertEquals(100, alerted(pool), "상한이 그대로면 경고도 그대로다")
+        ledger.changePolicy(pool, 3, BigDecimal(200), blocked = false)
         held(account.command(), tomorrow)
         assertEquals(0, alerted(account.periods(PeriodUnit.DAY).last()))
     }
@@ -450,7 +609,8 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
     /** 이미지 요청 하나. 작업과 키는 매번 새것이다. */
     private fun TestAccount.command(estimatedMax: String = "1") = UUID.randomUUID().let {
         ReserveCommand(
-            "$it:1", it, id, model, Capability.IMAGE, UsageUnit.IMAGES, BigDecimal(estimatedMax), stableHash("바다"),
+            "$it:1", it, id, "FAKE", sourceMode, model, Capability.IMAGE, UsageUnit.IMAGES, BigDecimal(estimatedMax),
+            stableHash("바다"),
         )
     }
 
@@ -474,6 +634,15 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
 
     private fun assertRefused(reason: BudgetRefusal, command: ReserveCommand, at: Instant = now) =
         assertEquals(reason, (ledger.reserve(command, at) as? Reservation.Refused)?.reason)
+
+    private fun assertUnobserved(
+        pool: UUID, field: String, observedAt: Instant, at: Instant = now, remaining: String = "1",
+    ) {
+        val refused = assertThrows(UnprocessableRequestException::class.java) {
+            ledger.observe(pool, BigDecimal(remaining), observedAt, at)
+        }
+        assertEquals(setOf(field), refused.reasons.keys)
+    }
 
     private fun blockedReason(pool: UUID): String? = jdbc.sql("SELECT blocked_reason FROM quota_pools WHERE id = ?")
         .param(pool).query { rs, _ -> listOf(rs.getString(1)) }.single().single()

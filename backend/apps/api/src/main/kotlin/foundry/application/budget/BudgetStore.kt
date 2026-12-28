@@ -28,7 +28,12 @@ enum class RequestState {
 }
 
 /** 한도가 새 예약을 받지 않는 이유. 사람이 정책을 바꿔야 풀린다. */
-enum class BlockReason { OVER_ESTIMATE, CASH_CHARGED, MANUAL }
+enum class BlockReason {
+    /** 예상 최대치보다 많이 썼거나, 닫은 뒤에 적은 것보다 많은 사용량이 왔다. */
+    UNEXPECTED_USAGE,
+    CASH_CHARGED,
+    MANUAL,
+}
 
 class ProviderAccount(val id: UUID, val provider: String, val sourceMode: SourceMode, val enabled: Boolean)
 
@@ -59,6 +64,7 @@ class PoolUsage(val reserved: BigDecimal, val settled: BigDecimal)
 /** 공급사 화면에서 본 남은 양. [settledWatermark] 는 [observedAt] 까지 정산해 이미 반영된 사용량이다. */
 class QuotaObservation(
     val id: UUID,
+    val poolId: UUID,
     val providerRemaining: BigDecimal,
     val observedAt: Instant,
     val settledWatermark: BigDecimal,
@@ -104,6 +110,7 @@ interface BudgetStore {
 
     fun usage(poolId: UUID): PoolUsage
 
+    /** 상한이 바뀌면 사용률 경고를 처음부터 다시 센다. */
     fun updatePolicy(poolId: UUID, appLimit: BigDecimal, blockedReason: BlockReason?): QuotaPool
 
     fun raiseAlert(poolId: UUID, percent: Int)

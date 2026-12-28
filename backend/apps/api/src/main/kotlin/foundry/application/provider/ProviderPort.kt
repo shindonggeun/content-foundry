@@ -16,7 +16,7 @@ import java.util.UUID
 interface ProviderPort {
     fun capabilities(): Set<Capability>
 
-    /** 예산 예약에 쓸 값을 계산한다. 외부 호출과 부작용이 없다. */
+    /** 예산 예약에 쓸 값과 실제로 부를 곳을 적는다. 외부 호출과 부작용이 없다. */
     fun prepare(request: ProviderRequest): PreparedRequest
 
     /**
@@ -67,13 +67,29 @@ data class ImageInput(val prompt: String, val width: Int, val height: Int) : Pro
 /** [requestedAt] 은 입력 해시에 들어가지 않는다. */
 data class ProviderRequest(val requestKey: String, val input: ProviderInput, val requestedAt: Instant)
 
-data class PreparedRequest(val request: ProviderRequest, val estimatedMax: BigDecimal, val unit: UsageUnit) {
+/** [provider], [sourceMode], [model] 은 어댑터가 실제로 부르는 곳이다. 예산을 다른 공급사의 계정에서 잡지 않게 한다. */
+data class PreparedRequest(
+    val request: ProviderRequest,
+    val estimatedMax: BigDecimal,
+    val unit: UsageUnit,
+    val provider: String,
+    val sourceMode: SourceMode,
+    val model: String,
+) {
     val requestKey: String get() = request.requestKey
     val inputHash: String get() = request.input.inputHash
 }
 
+/**
+ * 공급사가 접수하며 준 참조. DB 와 로그에 남으므로 비밀이 든 URL 을 쓰지 않는다.
+ * 형식이 맞지 않으면 접수한 뒤에 예외가 나고 참조를 잃는다. 어댑터는 공급사의 형식이 여기에 맞는지 먼저 확인한다.
+ */
 @JvmInline
-value class ProviderRequestRef(val value: String)
+value class ProviderRequestRef(val value: String) {
+    init {
+        require(value.length in 1..200 && value.all { it in '!'..'~' }) { "참조는 보이는 ASCII 1~200자입니다" }
+    }
+}
 
 data class Submission(
     val ref: ProviderRequestRef,

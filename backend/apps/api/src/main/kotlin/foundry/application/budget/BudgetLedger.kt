@@ -20,23 +20,26 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-/** 예약하지 않은 이유. */
+/** 예약하지 않은 이유. ACCOUNT_MISMATCH 는 계정이 어댑터가 부르는 공급사나 방식의 것이 아니라는 뜻이다. */
 enum class BudgetRefusal {
-    ACCOUNT_DISABLED, PRICE_UNKNOWN, CASH_NOT_ALLOWED, NO_POOL, POOL_BLOCKED, OBSERVATION_MISSING, OBSERVATION_STALE,
-    EXHAUSTED,
+    ACCOUNT_MISMATCH, ACCOUNT_DISABLED, PRICE_UNKNOWN, CASH_NOT_ALLOWED, NO_POOL, POOL_BLOCKED, OBSERVATION_MISSING,
+    OBSERVATION_STALE, EXHAUSTED,
 }
 
-/** 정산의 결과. CONFLICT 는 이미 다르게 닫힌 요청이라 아무것도 바꾸지 않았다는 뜻이다. */
+/** 정산의 결과. CONFLICT 는 이미 다르게 닫힌 요청이라 요청과 원장을 바꾸지 않았다는 뜻이다. */
 enum class Settlement { APPLIED, ALREADY_APPLIED, CONFLICT }
 
 /**
- * 작업이 낼 요청 하나. [replaces] 는 결과를 다시 받을 수 없다고 확인한 앞 요청이다.
- * 이것이 없으면 이미 정산한 같은 입력의 요청이 있을 때 새로 예약하지 않는다.
+ * 작업이 낼 요청 하나. [provider], [sourceMode], [model] 은 어댑터가 실제로 부르는 곳이다.
+ * [replaces] 는 결과를 다시 받을 수 없다고 확인한 앞 요청이다. 이것이 없으면 이미 정산한 같은 입력의 요청이 있을 때
+ * 새로 예약하지 않는다.
  */
 data class ReserveCommand(
     val requestKey: String,
     val jobId: UUID,
     val accountId: UUID,
+    val provider: String,
+    val sourceMode: SourceMode,
     val model: String,
     val capability: Capability,
     val unit: UsageUnit,
@@ -76,9 +79,12 @@ private val OBSERVATION_TTL = Duration.ofHours(24)
 /** 공급사 쪽에 남은 양이 따로 있어, 사람이 본 값이 있어야 예약하는 방식. */
 private val OBSERVED_MODES = setOf(SourceMode.OFFICIAL_API, SourceMode.MANUAL_IMPORT)
 
-/** 기록을 남기는 사용률. 한도가 모자라 거절하면 [EXHAUSTED_PERCENT] 다. */
+/** 기록을 남기는 사용률. 남은 것이 없어 거절하면 [EXHAUSTED_PERCENT] 다. */
 private val ALERT_PERCENTS = listOf(95, 80, 50)
 private const val EXHAUSTED_PERCENT = 100
+
+/** DB 와 영수증 계약이 받는 통화 */
+private val CURRENCY = Regex("[A-Z]{3}")
 
 /**
  * 공급사 예산의 예약과 정산. 메서드 하나가 트랜잭션 하나이고 외부를 부르지 않는다. 부르는 순서는 [ProviderCalls] 에 있다.
@@ -101,8 +107,9 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         val account = store.lockAccount(command.accountId) ?: throw ResourceNotFoundException()
         // 계정을 껐거나 한도가 끝났어도 이미 보낸 요청은 이어야 하므로 먼저 본다
         val previous = store.lockRequestByKey(command.requestKey) ?: store.lockLastRequest(command.jobId)
-        if (previous != null) answerWith(previous, command, now)?.let { return it }
+        if (previous != null) answerWith(previous, command, account, now)?.let { return it }
 
+        if (!command.fits(account)) return Reservation.Refused(BudgetRefusal.ACCOUNT_MISMATCH)
         if (!account.enabled) return Reservation.Refused(BudgetRefusal.ACCOUNT_DISABLED)
         val price = store.findPrice(account.provider, command.model, command.capability, command.unit, now)
             ?: return Reservation.Refused(BudgetRefusal.PRICE_UNKNOWN)
@@ -143,7 +150,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
 
     /**
      * 영수증의 사용량을 예약한 기간에 적는다. 같은 영수증이 다시 오면 아무것도 바꾸지 않는다.
-     * 예상보다 많이 썼거나 현금이 들었으면 사람이 볼 때까지 그 한도를 막는다.
+     * 예상보다 많이 썼거나 현금이 들었으면 사람이 볼 때까지 그 한도를 막는다. 닫은 뒤에 더 많이 썼다는 영수증이 와도 같다.
      *
      * @throws ReceiptMismatchException 이 요청의 영수증이 아니다. 예약은 그대로다
      */
@@ -157,13 +164,18 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
             UsageOutcome.UNKNOWN -> RequestState.UNKNOWN
         }
         return when {
-            request.state == next ->
-                if (next != RequestState.SETTLED || request.settledAs(receipt)) Settlement.ALREADY_APPLIED else conflict(request)
-            request.state == RequestState.SETTLED || request.state == RequestState.RELEASED -> conflict(request)
+            request.state == next && (next != RequestState.SETTLED || request.settledAs(receipt)) ->
+                // 응답을 잃어 이미 UNKNOWN 인 요청의 영수증도 사용량을 모른다
+                Settlement.ALREADY_APPLIED.also { if (next == RequestState.UNKNOWN) notifyUnknown(requestId) }
+            request.state == RequestState.SETTLED || request.state == RequestState.RELEASED -> conflict(request, receipt)
             // 보낸 적이 없는 요청에는 해제만 맞는다
             request.state == RequestState.RESERVED && next != RequestState.RELEASED ->
                 throw ReceiptMismatchException(requestId, setOf("outcome"))
-            next == RequestState.UNKNOWN -> Settlement.APPLIED.also { store.markUnknown(requestId) }
+            next == RequestState.UNKNOWN -> Settlement.APPLIED.also {
+                store.markUnknown(requestId)
+                // 작업은 결과를 받아 끝날 수 있어, 알리지 않으면 잡아 둔 한도를 아무도 모른다
+                notifyUnknown(requestId)
+            }
             next == RequestState.RELEASED -> close(request, now)
             else -> Settlement.APPLIED.also {
                 val actual = checkNotNull(receipt.actual)
@@ -174,14 +186,17 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
     }
 
     /**
-     * 공급사 화면에서 본 남은 양을 적는다. 고치지 않고 새로 넣는다.
-     * @throws UnprocessableRequestException 이 기간의 것이 아니거나 앞의 관측보다 늦지 않다
+     * 공급사 화면에서 본 남은 양을 적는다. 고치지 않고 새로 넣는다. [poolId] 의 기간이 지났고 다음 기간이 아직 없으면
+     * 지금 기간을 열어 거기에 적는다. 예약이 먼저 열면 그 예약은 관측이 없어 거절된다.
+     *
+     * @throws UnprocessableRequestException 지금 기간의 것이 아니거나 앞의 관측보다 늦지 않다
      */
     fun observe(poolId: UUID, providerRemaining: BigDecimal, observedAt: Instant, now: Instant): QuotaObservation {
         // DB 가 저장하는 정밀도다. 맞추지 않으면 같은 시각을 다시 보냈을 때 더 늦은 것으로 보인다
         val seenAt = observedAt.truncatedTo(ChronoUnit.MICROS)
-        val pool = lockPool(poolId)
-        val latest = store.findLatestObservation(poolId)
+        val named = lockPool(poolId)
+        val pool = if (now < named.endsAt || store.hasLaterPeriod(poolId)) named else currentPeriod(named, now) ?: named
+        val latest = store.findLatestObservation(pool.id)
         val problems = buildMap {
             if (!providerRemaining.isStorable()) put("providerRemaining", "저장할 수 없는 값입니다")
             when {
@@ -192,7 +207,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
             }
         }
         if (problems.isNotEmpty()) throw UnprocessableRequestException(problems)
-        return store.insertObservation(poolId, providerRemaining, seenAt, now)
+        return store.insertObservation(pool.id, providerRemaining, seenAt, now)
     }
 
     /**
@@ -221,9 +236,11 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
     }
 
     /** 앞 요청 때문에 예약하지 않으면 그 답, 새로 예약해도 되면 null. */
-    private fun answerWith(previous: BudgetRequest, command: ReserveCommand, now: Instant): Reservation? {
+    private fun answerWith(
+        previous: BudgetRequest, command: ReserveCommand, account: ProviderAccount, now: Instant,
+    ): Reservation? {
         val sameKey = previous.requestKey == command.requestKey
-        if (sameKey && !command.describes(previous)) throw RequestKeyReusedException(previous.id)
+        if (sameKey && !command.describes(previous, account)) throw RequestKeyReusedException(previous.id)
         return when {
             previous.state == RequestState.SUBMITTED || previous.state == RequestState.UNKNOWN ->
                 Reservation.Pending(previous)
@@ -237,10 +254,17 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         }
     }
 
-    /** 예상 최대치는 비교하지 않는다. 어댑터의 계산이 바뀌어도 앞 요청의 기록이 맞다. */
-    private fun ReserveCommand.describes(request: BudgetRequest) =
+    /**
+     * 예상 최대치와 공급사는 아직 보내지 않은 요청에서만 비교한다. 다르면 잡은 것보다 많이 쓰거나 다른 곳에 보낸다.
+     * 이미 보낸 요청은 어댑터가 바뀌어도 앞의 기록이 맞다.
+     */
+    private fun ReserveCommand.describes(request: BudgetRequest, account: ProviderAccount) =
         accountId == request.accountId && model == request.model && capability == request.capability &&
-            unit == request.unit && inputHash == request.inputHash
+            unit == request.unit && inputHash == request.inputHash &&
+            (request.state != RequestState.RESERVED || (sameAmount(estimatedMax, request.estimatedMax) && fits(account)))
+
+    private fun ReserveCommand.fits(account: ProviderAccount) =
+        provider == account.provider && sourceMode == account.sourceMode
 
     /** [pool] 의 한도에서 [now] 를 덮는 기간. 지났으면 만든다. 비어 있던 중간 기간은 만들지 않는다. */
     private fun currentPeriod(pool: QuotaPool, now: Instant): QuotaPool? {
@@ -268,8 +292,10 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
             available = minOf(available, seen.providerRemaining - settledSince - usage.reserved)
         }
         if (available >= amount) return null
-        raiseAlert(pool, EXHAUSTED_PERCENT)
-        notifyOnce("quota-pool:${pool.id}:exhausted")
+        // 큰 요청 하나가 거절된 것은 소진이 아니다. 상한을 올린 뒤의 일은 새로 알리도록 버전을 넣는다
+        val exhausted = available.signum() <= 0
+        if (exhausted) raiseAlert(pool, EXHAUSTED_PERCENT)
+        notifyOnce("quota-pool:${pool.id}:${pool.version}:${if (exhausted) "exhausted" else "short"}")
         return BudgetRefusal.EXHAUSTED
     }
 
@@ -293,6 +319,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         if (receipt.estimatedMax.compareTo(request.estimatedMax) != 0) add("estimatedMax")
         if (receipt.actual?.isStorable() == false) add("actual")
         if (receipt.cashAmount?.isStorable() == false) add("cashAmount")
+        if (receipt.currency?.matches(CURRENCY) == false) add("currency")
     }
 
     private fun BudgetRequest.settledAs(receipt: UsageReceipt) = sameAmount(actual, receipt.actual) &&
@@ -309,10 +336,34 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         return Settlement.CONFLICT
     }
 
+    /**
+     * 닫힌 요청과 원장은 그대로 둔다. 적은 것보다 많이 썼다는 영수증이면 그 한도를 막고 알린다.
+     * 같은 양이 다시 와도 한 번만 막는다. 사람이 보고 푼 것을 재전송이 되돌리지 않는다. 알림이 보관 기간을 지나
+     * 지워진 뒤에 오면 다시 막는다.
+     */
+    private fun conflict(request: BudgetRequest, receipt: UsageReceipt): Settlement {
+        val actual = receipt.actual ?: BigDecimal.ZERO
+        val cash = receipt.cashAmount ?: BigDecimal.ZERO
+        // 통화가 다르면 견줄 수 없어 적지 않은 것으로 본다
+        val knownCash = request.cashAmount?.takeIf { request.cashCurrency == receipt.currency } ?: BigDecimal.ZERO
+        val moreCash = cash > knownCash
+        if (!moreCash && actual <= checkNotNull(request.actual)) return conflict(request)
+        log.warn(
+            "이미 {} 로 닫힌 요청에 더 큰 사용량이 왔습니다 requestId={} actual={} -> {} cash={} {} -> {} {}",
+            request.state, request.id, request.actual, receipt.actual, request.cashAmount, request.cashCurrency,
+            receipt.cashAmount, receipt.currency,
+        )
+        val amounts = listOf(actual, cash).joinToString(":") { it.stripTrailingZeros().toPlainString() }
+        if (notifyOnce("provider-request:${request.id}:more:$amounts:${receipt.currency}")) {
+            store.blockPools(request.id, if (moreCash) BlockReason.CASH_CHARGED else BlockReason.UNEXPECTED_USAGE)
+        }
+        return Settlement.CONFLICT
+    }
+
     private fun blockIfUnexpected(request: BudgetRequest, actual: BigDecimal, cashAmount: BigDecimal?) {
         val reason = when {
             cashAmount?.signum() == 1 -> BlockReason.CASH_CHARGED
-            actual > request.estimatedMax -> BlockReason.OVER_ESTIMATE
+            actual > request.estimatedMax -> BlockReason.UNEXPECTED_USAGE
             else -> return
         }
         store.blockPools(request.id, reason)
@@ -320,10 +371,11 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         notifyOnce("provider-request:${request.id}:blocked")
     }
 
-    /** 같은 [subject] 는 한 번만 알린다. */
-    private fun notifyOnce(subject: String) {
+    private fun notifyUnknown(requestId: UUID) = notifyOnce("provider-request:$requestId:unknown")
+
+    /** 같은 [subject] 는 한 번만 알린다. 이미 알렸으면 false. */
+    private fun notifyOnce(subject: String): Boolean =
         notifications.requestAccountWide(UUID.nameUUIDFromBytes(subject.toByteArray()), NotificationKind.QUOTA_OR_CREDIT)
-    }
 }
 
 private fun sameAmount(a: BigDecimal?, b: BigDecimal?) = if (a == null || b == null) a == b else a.compareTo(b) == 0

@@ -19,6 +19,7 @@ import foundry.application.provider.ProviderPort
 import foundry.application.provider.ProviderRequest
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.ProviderResponseLostException
+import foundry.application.provider.ProviderResult
 import foundry.application.provider.ProviderUnavailableException
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
@@ -34,10 +35,13 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.PlatformTransactionManager
@@ -72,7 +76,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
     @Test
     fun `a successful call settles the actual usage`() {
-        val fake = FakeProvider()
+        val fake = provider()
         val calls = calls(fake) {
             // 커밋하지 않은 표시는 트랜잭션 밖에서 보이지 않는다
             assertEquals(listOf("SUBMITTED"), account.states())
@@ -88,7 +92,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
     @Test
     fun `an unfinished request is not settled and nothing is called inside a transaction`() {
-        val fake = FakeProvider(Scenario.STAY_ACCEPTED)
+        val fake = provider(Scenario.STAY_ACCEPTED)
         val calls = calls(fake)
         assertThrows(IllegalStateException::class.java) { transaction.execute { calls.submit(call(1)) } }
         assertEquals(emptyList<String>(), account.states())
@@ -100,21 +104,61 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
     @Test
     fun `a call over the budget sends nothing and fails the job`() {
-        val fake = FakeProvider()
+        val fake = provider()
         ledger.changePolicy(pool, 1, BigDecimal.ZERO, blocked = false)
         val failure = assertThrows(PermanentJobException::class.java) { calls(fake).submit(call(1)) }
         assertEquals("BUDGET_EXHAUSTED" to JobStatus.FAILED, failure.errorCode to statusAfter(failure))
         assertEquals(0, fake.submitCount(call(1).requestKey))
     }
 
+    /** 가짜 공급사로 띄운 채 실제 계정의 한도를 쓰지 않는다. */
+    @Test
+    fun `an account of another provider mode is not used`() {
+        val official = TestAccount(jdbc, SourceMode.OFFICIAL_API).also { it.pool("5") }
+        val fake = provider(to = official)
+        val failure = assertThrows(PermanentJobException::class.java) { calls(fake).submit(call(1, to = official)) }
+        assertEquals("BUDGET_ACCOUNT_MISMATCH", failure.errorCode)
+        assertEquals(0 to emptyList<String>(), submits(fake) to official.states())
+    }
+
+    /** 값은 치렀지만 얼마인지 모른다. 결과를 버리지도, 한도를 돌려주지도 않는다. */
+    @Test
+    fun `a result with unknown usage is returned and keeps its reservation`() {
+        val fake = provider()
+        val calls = calls(object : ProviderPort by fake {
+            override fun collect(ref: ProviderRequestRef) = fake.collect(ref).let {
+                ProviderResult(it.artifacts, it.receipt.copy(actual = null, outcome = UsageOutcome.UNKNOWN))
+            }
+        })
+        assertEquals(1, calls.collect(calls.submit(call(1)))?.artifacts?.size)
+        assertEquals(listOf("UNKNOWN") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    /** 접수는 됐는데 DB 에 적지 못했다. 참조를 아는 곳이 이 실행뿐이다. */
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `a reference that cannot be recorded is left in the log`(output: CapturedOutput) {
+        val fake = provider()
+        fun requestId() = jdbc.sql("SELECT id FROM provider_requests WHERE job_id = ?").param(job)
+            .query { rs, _ -> rs.getObject(1, UUID::class.java) }.single()
+        // 이미 적힌 참조는 DB 가 바꾸지 못하게 한다
+        val calls = calls(fake) { ledger.recordSubmission(requestId(), ProviderRequestRef("other")) }
+        val failure = assertThrows(DataIntegrityViolationException::class.java) { calls.submit(call(1)) }
+        assertEquals(JobStatus.NEEDS_RECONCILIATION, statusAfter(failure))
+        val ref = checkNotNull(fake.find(call(1).requestKey)).ref.value
+        assertTrue("requestId=${requestId()} ref=$ref" in output.out, output.out)
+        assertEquals(listOf("SUBMITTED"), account.states())
+        assertFalse(IMAGE.prompt in "${call(1)}", "요청을 로그에 적어도 프롬프트는 남지 않는다")
+    }
+
     /** 접수되지 않은 것이 확실한 유일한 경우다. 다음 실행은 새 키로 새로 예약한다. */
     @Test
     fun `a rejected request releases its reservation`() {
-        val failure = assertThrows(RetryableJobException::class.java) { calls(FakeProvider(Scenario.REJECT)).submit(call(1)) }
+        val failure = assertThrows(RetryableJobException::class.java) { calls(provider(Scenario.REJECT)).submit(call(1)) }
         assertEquals("PROVIDER_REJECTED" to Duration.ofSeconds(30), failure.errorCode to failure.retryAfter)
         assertEquals(JobStatus.RETRY_WAIT, statusAfter(failure))
         assertEquals(listOf("RELEASED") to "0/0", account.states() to jdbc.poolUsage(pool))
-        calls(FakeProvider()).submit(call(2))
+        calls(provider()).submit(call(2))
         assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
     }
 
@@ -122,7 +166,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @ParameterizedTest
     @EnumSource(Scenario::class, names = ["LOSE_REQUEST", "LOSE_RESPONSE"])
     fun `a lost response keeps the reservation and is never sent again`(scenario: Scenario) {
-        val fake = FakeProvider(scenario)
+        val fake = provider(scenario)
         val calls = calls(fake)
         val failure = assertThrows(ProviderResponseLostException::class.java) { calls.submit(call(1)) }
         assertEquals(JobStatus.NEEDS_RECONCILIATION, statusAfter(failure))
@@ -144,7 +188,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     /** 응답을 기다리다 종료됐다. 적지 못해도 제출 표시가 남는다. */
     @Test
     fun `an interrupted submit is never sent again`() {
-        val fake = FakeProvider()
+        val fake = provider()
         val calls = calls(fake) {
             Thread.currentThread().interrupt()
             throw InterruptedException()
@@ -165,7 +209,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     fun `a crash after the submit mark stays unresolved until a person closes it`() {
         val stopped = reserve(call(1))
         assertTrue(ledger.markSubmitting(stopped, clock.instant()))
-        val fake = FakeProvider()
+        val fake = provider()
         (2..3).forEach { generation ->
             val answer = runCatching { calls(fake).submit(call(generation)) }
             assertUnresolved(answer)
@@ -183,14 +227,14 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @Test
     fun `a crash before the submit mark is released by the next generation`() {
         reserve(call(1))
-        calls(FakeProvider()).submit(call(2))
+        calls(provider()).submit(call(2))
         assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
     }
 
     @Test
     fun `a stale run that wakes up after its reservation was released sends nothing`() {
         val stale = reserve(call(1))
-        val fake = FakeProvider(Scenario.STAY_ACCEPTED)
+        val fake = provider(Scenario.STAY_ACCEPTED)
         calls(fake).submit(call(2))
         assertFalse(ledger.markSubmitting(stale, clock.instant()))
         assertUnresolved(runCatching { calls(fake).submit(call(1)) })
@@ -202,7 +246,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @Test
     fun `a reservation that is being submitted is not released`() {
         val stopped = reserve(call(1))
-        val fake = FakeProvider()
+        val fake = provider()
         val marking = "UPDATE provider_requests SET state = 'SUBMITTED', submit_started_at = now() WHERE id = '$stopped'"
         val answer = account.race(1, holding = marking) { runCatching { calls(fake).submit(call(2)) } }.single()
         assertUnresolved(answer)
@@ -215,8 +259,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     fun `a reservation left in another account stops the job from reserving again`() {
         val stopped = reserve(call(1))
         val other = TestAccount(jdbc).also { it.pool("5") }
-        val moved = call(2).copy(accountId = other.id, model = other.model)
-        assertUnresolved(runCatching { calls(FakeProvider()).submit(moved) })
+        assertUnresolved(runCatching { calls(provider(to = other)).submit(call(2, to = other)) })
         assertEquals(listOf("RESERVED") to emptyList<String>(), account.states() to other.states())
         val rejected = assertThrows(DataIntegrityViolationException::class.java) {
             jdbc.sql(
@@ -232,18 +275,45 @@ class ProviderCallsPostgresTest @Autowired constructor(
         assertTrue("provider_requests_open_job_key" in rejected.message.orEmpty(), rejected.message)
     }
 
+    /** 다른 계정은 다른 공급사일 수 있다. 앞에 보낸 것이 있으면 묻지도, 새로 사지도 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["SETTLED", "SUBMITTED", "UNKNOWN"])
+    fun `a job moved to another account neither asks nor buys again`(state: String) {
+        val first = calls(provider(if (state == "UNKNOWN") Scenario.LOSE_RESPONSE else Scenario.SUCCEED))
+        val open = runCatching { first.submit(call(1)) }
+        if (state == "SETTLED") first.collect(open.getOrThrow())
+        assertEquals(listOf(state), account.states())
+
+        val other = TestAccount(jdbc).also { it.pool("5") }
+        val untouched = object : ProviderPort by provider(to = other) {
+            override fun submit(prepared: PreparedRequest) = error("보내지 않는다")
+            override fun poll(ref: ProviderRequestRef) = error("묻지 않는다")
+            override fun find(requestKey: String) = error("묻지 않는다")
+        }
+        assertUnresolved(runCatching { calls(untouched).submit(call(2, to = other)) })
+        assertEquals(listOf(state) to emptyList<String>(), account.states() to other.states())
+    }
+
+    @Test
+    fun `a request that cost nothing may be sent from another account`() {
+        calls(provider(Scenario.FAIL)).run { collect(submit(call(1))) }
+        val other = TestAccount(jdbc).also { it.pool("5") }
+        calls(provider(to = other)).submit(call(2, to = other))
+        assertEquals(listOf("SETTLED") to listOf("SUBMITTED"), account.states() to other.states())
+    }
+
     /** 접수된 뒤 적기 전에 멈췄거나, 적은 뒤에 멈췄다. */
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `a redispatched job picks up the accepted request instead of sending a new one`(recorded: Boolean) {
-        val fake = FakeProvider()
+        val fake = provider()
         val stopped = reserve(call(1))
         ledger.markSubmitting(stopped, clock.instant())
         val accepted = fake.submit(fake.prepare(ProviderRequest(call(1).requestKey, IMAGE, clock.instant())))
         if (recorded) ledger.recordSubmission(stopped, accepted.ref)
 
         // 입력이 바뀌었으면 그 결과를 쓸 수 없지만, 열린 요청이 있는 동안은 새로 보내지도 않는다
-        assertUnresolved(runCatching { calls(fake).submit(call(2).copy(input = IMAGE.copy(prompt = "산"))) })
+        assertUnresolved(runCatching { calls(fake).submit(call(2, "산")) })
         val open = calls(fake).submit(call(2))
         assertEquals(OpenRequest(stopped, accepted.ref), open)
         assertEquals(1, calls(fake).collect(open)?.artifacts?.size)
@@ -254,7 +324,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     /** 조회가 실패한 것은 기록이 없는 것과 다르다. */
     @Test
     fun `a provider that cannot be asked changes nothing`() {
-        val paid = FakeProvider()
+        val paid = provider()
         val down = object : ProviderPort by paid {
             override fun find(requestKey: String) = throw ProviderUnavailableException(IOException())
             override fun poll(ref: ProviderRequestRef) = throw ProviderUnavailableException(IOException())
@@ -263,16 +333,16 @@ class ProviderCallsPostgresTest @Autowired constructor(
         assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(call(2)) }
         assertEquals(listOf("SUBMITTED"), account.states())
 
-        val otherJob = ProviderCall(UUID.randomUUID(), 1, account.id, account.model, IMAGE)
-        calls(paid).run { collect(submit(otherJob)) }
-        assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(otherJob.copy(generation = 2)) }
+        val otherJob = UUID.randomUUID()
+        calls(paid).run { collect(submit(call(1, job = otherJob))) }
+        assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(call(2, job = otherJob)) }
         assertEquals(listOf("SUBMITTED", "SETTLED"), account.states())
     }
 
     /** 정산한 뒤 작업의 결과를 적기 전에 멈췄다. */
     @Test
     fun `a redispatched job reuses the paid result instead of buying it again`() {
-        val fake = FakeProvider()
+        val fake = provider()
         val calls = calls(fake)
         val open = calls.submit(call(1))
         val first = calls.collect(open)
@@ -287,7 +357,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
     @Test
     fun `a failed request is bought again only after a redispatch`() {
-        val fake = FakeProvider(Scenario.FAIL)
+        val fake = provider(Scenario.FAIL)
         val calls = calls(fake)
         assertEquals(0, calls.collect(calls.submit(call(1)))?.artifacts?.size)
         assertEquals(listOf("SETTLED") to "0/0", account.states() to jdbc.poolUsage(pool))
@@ -301,10 +371,10 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `a paid result that is gone or for another input is bought again`(gone: Boolean) {
-        val first = FakeProvider()
+        val first = provider()
         calls(first).run { collect(submit(call(1))) }
-        val fake = if (gone) FakeProvider() else first
-        val next = if (gone) call(2) else call(2).copy(input = IMAGE.copy(prompt = "산"))
+        val fake = if (gone) provider() else first
+        val next = if (gone) call(2) else call(2, "산")
         calls(fake).run { collect(submit(next)) }
         assertEquals(1, fake.submitCount(next.requestKey))
         assertEquals(listOf("SETTLED", "SETTLED") to "0/2", account.states() to jdbc.poolUsage(pool))
@@ -314,7 +384,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
     fun `a run that overlaps an unanswered submit sends nothing`(generation: Int) {
-        val fake = FakeProvider()
+        val fake = provider()
         var second: Result<OpenRequest>? = null
         val first = calls(fake) { second = runCatching { calls(fake).submit(call(generation)) } }
         val open = first.submit(call(1))
@@ -329,7 +399,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(ints = [1, 2])
     fun `two runs of one job submit once`(generation: Int) {
-        val fake = FakeProvider()
+        val fake = provider()
         val answers = account.race(2) { runCatching { calls(fake).submit(call(if (it == 0) 1 else generation)) } }
         assertEquals(1, submits(fake))
         assertTrue(answers.any { it.isSuccess }, answers.toString())
@@ -338,7 +408,10 @@ class ProviderCallsPostgresTest @Autowired constructor(
         assertEquals("0/1", jdbc.poolUsage(pool))
     }
 
-    private fun call(generation: Int) = ProviderCall(job, generation, account.id, account.model, IMAGE)
+    private fun provider(scenario: Scenario = Scenario.SUCCEED, to: TestAccount = account) = FakeProvider(scenario, to.model)
+
+    private fun call(generation: Int, prompt: String = IMAGE.prompt, to: TestAccount = account, job: UUID = this.job) =
+        ProviderCall(job, generation, to.id, IMAGE.copy(prompt = prompt))
 
     /** 외부 호출이 모두 트랜잭션 밖인지 본다. [beforeSubmit] 은 공급사가 접수하기 직전에 부른다. */
     private fun calls(provider: ProviderPort, beforeSubmit: () -> Unit = {}) = ProviderCalls(
@@ -359,19 +432,19 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
     /** 예약한 뒤 보내기 전에 멈춘 실행. 요청 ID 를 돌려준다. */
     private fun reserve(call: ProviderCall): UUID {
-        val prepared = FakeProvider().prepare(ProviderRequest(call.requestKey, call.input, clock.instant()))
+        val prepared = provider().prepare(ProviderRequest(call.requestKey, call.input, clock.instant()))
         val command = ReserveCommand(
-            call.requestKey, call.jobId, call.accountId, call.model, call.input.capability, prepared.unit,
-            prepared.estimatedMax, prepared.inputHash,
+            call.requestKey, call.jobId, call.accountId, prepared.provider, prepared.sourceMode, prepared.model,
+            call.input.capability, prepared.unit, prepared.estimatedMax, prepared.inputHash,
         )
         return (ledger.reserve(command, clock.instant()) as Reservation.Held).request.id
     }
 
     /** 사람이 보내지 않은 것을 확인하고 넣는 영수증. */
-    private fun released(call: ProviderCall) = FakeProvider().prepare(ProviderRequest(call.requestKey, IMAGE, BUDGET_NOW)).let {
+    private fun released(call: ProviderCall) = provider().prepare(ProviderRequest(call.requestKey, IMAGE, BUDGET_NOW)).let {
         UsageReceipt(
-            it.requestKey, "FAKE", IMAGE.capability, it.unit, it.estimatedMax, BigDecimal.ZERO, UsageOutcome.RELEASED,
-            SourceMode.MOCK, BUDGET_NOW, BigDecimal.ZERO, "USD",
+            it.requestKey, it.provider, IMAGE.capability, it.unit, it.estimatedMax, BigDecimal.ZERO, UsageOutcome.RELEASED,
+            it.sourceMode, BUDGET_NOW, BigDecimal.ZERO, "USD",
         )
     }
 

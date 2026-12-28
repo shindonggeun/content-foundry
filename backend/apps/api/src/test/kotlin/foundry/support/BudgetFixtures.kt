@@ -43,26 +43,31 @@ class TestAccount(
         jdbc.sql(
             """
             INSERT INTO provider_price_versions
-                (id, provider, model, capability, unit, price_per_unit, currency, effective_at, checked_at)
-            VALUES (?, 'FAKE', ?, ?, ?, CASE WHEN ? THEN 0.04 END, CASE WHEN ? THEN 'USD' END, 'epoch', 'epoch')
+                (id, provider, model, capability, unit, cash_free, price_per_unit, currency, effective_at, checked_at)
+            VALUES (?, 'FAKE', ?, ?, ?, ?, CASE WHEN ? THEN 0.04 END, CASE WHEN ? THEN 'USD' END, 'epoch', 'epoch')
             """,
-        ).params(UUID.randomUUID(), model, Capability.IMAGE.name, unit.name, cash, cash).update()
+        ).params(UUID.randomUUID(), model, Capability.IMAGE.name, unit.name, !cash, cash, cash).update()
     }
 
-    /** [BUDGET_NOW] 가 속한 기간의 한도. NONE 은 이번 달로 끝난다. */
-    fun pool(limit: String, period: PeriodUnit = PeriodUnit.MONTH, unit: UsageUnit = UsageUnit.IMAGES): UUID {
+    /** [at] 이 속한 기간의 한도. NONE 은 그 달로 끝난다. */
+    fun pool(
+        limit: String, period: PeriodUnit = PeriodUnit.MONTH, unit: UsageUnit = UsageUnit.IMAGES,
+        zone: String = "Asia/Seoul", at: Instant = BUDGET_NOW,
+    ): UUID {
         val pool = UUID.randomUUID()
-        val current = checkNotNull(periodAt(if (period == PeriodUnit.NONE) PeriodUnit.MONTH else period, 1, SEOUL, BUDGET_NOW))
+        val rule = if (period == PeriodUnit.NONE) PeriodUnit.MONTH else period
+        val current = checkNotNull(periodAt(rule, 1, ZoneId.of(zone), at))
         jdbc.sql(
             """
             INSERT INTO quota_pools
                 (id, account_id, pool_kind, unit, period_key, starts_at, ends_at, period_unit, reset_timezone, app_limit,
                  created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Asia/Seoul', ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
         ).params(
             pool, id, "PER_$period", unit.name, current.key, current.startsAt.atOffset(ZoneOffset.UTC),
-            current.endsAt.atOffset(ZoneOffset.UTC), period.name, BigDecimal(limit), BUDGET_NOW.atOffset(ZoneOffset.UTC),
+            current.endsAt.atOffset(ZoneOffset.UTC), period.name, zone, BigDecimal(limit),
+            BUDGET_NOW.atOffset(ZoneOffset.UTC),
         ).update()
         return pool
     }
@@ -98,10 +103,6 @@ class TestAccount(
             }
             started.map { it.get(20, TimeUnit.SECONDS) }
         }
-
-    private companion object {
-        val SEOUL: ZoneId = ZoneId.of("Asia/Seoul")
-    }
 }
 
 /** 한도의 원장 합. `예약/사용` 이다. */
