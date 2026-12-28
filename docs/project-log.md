@@ -263,7 +263,8 @@
 | P3-07~12 | 위의 실행에서 통과. 푸시는 `127.0.0.1`의 가짜 서버로만 보냄 |
 | 테스트가 결함을 잡는지 | 사본에서 저장하기 전에 offset을 확정하거나 보내기 직전의 권한 확인을 빼면 해당 테스트 5건이 실패. 검토에서 고친 부분을 고치기 전 동작으로 되돌리면 13건이 실패 |
 | 기동 | `backend-startup.sh`를 `PUSH_VAPID_*` 없이 로컬 PostgreSQL의 새 DB에서 실행해 통과. 복구 절차의 명령으로 만든 키로 `api`와 `orchestrator`가 뜨고, 하나를 빼면 `orchestrator`가 이름만 알리고 멈춤 |
-| 남은 위험 | 실제 푸시 서비스와 기기(특히 홈 화면에 설치한 iPhone)는 확인하지 않음. V10이 적용된 DB에 V7~V9가 나중에 들어오면 기동하지 않으므로 V10을 마지막에 머지. Infra 레포에 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 더해야 함. 알림 소비자의 Kafka 설정은 `WorkerConfig`와 겹쳐 뒤에 합칠 것 |
+| rebase 뒤 확인 | #20, #34, #63이 들어온 main에 맞춰 다시 실행. `./gradlew test`에서 1394건 중 1126건 통과, 실패 0건, 건너뜀 268건(Docker 필요). 로컬 PostgreSQL 16과 Kafka 4.1.2에 연결한 임시 사본에서 DB·Kafka 테스트 277건 통과, 자체 컨테이너를 띄우는 `KafkaRoundTripTest`는 미실행. `backend-startup.sh` 통과. `cli`와 `worker`에는 알림 구독과 푸시 전송이 없음 |
+| 남은 위험 | 실제 푸시 서비스와 기기(특히 홈 화면에 설치한 iPhone)는 확인하지 않음. V10이 적용된 DB에 V9가 나중에 들어오면 기동하지 않으므로 비어 있는 V9는 쓰지 않음. Infra 레포에 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 더해야 함. 알림 소비자의 Kafka 설정은 `ListenerContainer.kt`와 겹쳐 뒤에 합칠 것 |
 
 ## 남은 작업
 
