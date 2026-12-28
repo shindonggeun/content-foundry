@@ -76,7 +76,9 @@ async function* readEvents(body: ReadableStream<Uint8Array>, onBytes: () => void
         event = '';
         data = [];
       } else {
-        const [, field, content] = /^([^:]*):? ?(.*)$/.exec(line)!;
+        const colon = line.indexOf(':');
+        const field = colon < 0 ? line : line.slice(0, colon);
+        const content = colon < 0 ? '' : line.slice(colon + (line[colon + 1] === ' ' ? 2 : 1));
         if (field === 'event') event = content;
         else if (field === 'data') data.push(content);
       }

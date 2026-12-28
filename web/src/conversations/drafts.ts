@@ -1,97 +1,101 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import { newKey } from '@/api/client';
 
-/** key 는 이 글을 처음 보낼 때 정한다. 응답을 잃거나 새로고침한 뒤 같은 글을 다시 보내도 메시지는 하나다. */
-export type Draft = { text: string; key: string | null };
+/** sent 는 마지막으로 보낸 글과 키다. 같은 글을 다시 보내면 같은 키라, 응답을 잃거나 새로고침해도 메시지는 하나다. */
+export type Draft = { text: string; sent: { text: string; key: string } | null };
 
 const PREFIX = 'content-foundry.draft.';
-const EMPTY: Draft = { text: '', key: null };
+const EMPTY: Draft = { text: '', sent: null };
 
-/** 원본이다. 저장소가 막혀 있거나 가득 차도 화면은 동작한다. */
-const drafts = new Map<string, Draft>();
+/** localStorage 가 원본이라 한 기기의 탭은 글과 키를 함께 쓴다. 저장소가 막혀 쓰지 못한 것만 여기에 둔다. */
+const unsaved = new Map<string, string | null>();
 const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((listener) => listener());
 
 const nameOf = (userId: string, conversationId: string) => `${PREFIX}${userId}.${conversationId}`;
 
-function read(name: string): Draft {
-  let draft = drafts.get(name);
-  if (!draft) drafts.set(name, (draft = restore(name)));
-  return draft;
-}
-
-function restore(name: string): Draft {
+function read(name: string): string | null {
+  const held = unsaved.get(name);
+  if (held !== undefined) return held;
   try {
-    const { text, key } = JSON.parse(localStorage.getItem(name) ?? '{}') as Partial<Draft>;
-    if (typeof text === 'string') return { text, key: typeof key === 'string' ? key : null };
+    return localStorage.getItem(name);
   } catch {
-    // 막힌 저장소이거나 깨진 값
+    return null;
   }
-  return EMPTY;
 }
 
-function write(name: string, draft: Draft) {
-  drafts.set(name, draft);
+function write(name: string, draft: Draft | null) {
+  const value = draft && JSON.stringify(draft);
   try {
-    if (draft.text === '') localStorage.removeItem(name);
-    else localStorage.setItem(name, JSON.stringify(draft));
+    if (value === null) localStorage.removeItem(name);
+    else localStorage.setItem(name, value);
+    unsaved.delete(name);
   } catch {
-    // 새로고침하면 사라질 뿐이다
+    unsaved.set(name, value);
   }
-  notify();
+  listeners.forEach((listener) => listener());
 }
 
-/** 다른 탭에서 보냈거나 로그아웃해 지운 글은 이 탭에서도 지운다. */
-function onStorage({ key, newValue }: StorageEvent) {
-  if (newValue === null && key?.startsWith(PREFIX)) {
-    drafts.delete(key);
-    notify();
+function parse(value: string | null): Draft {
+  try {
+    const { text, sent } = JSON.parse(value ?? '{}') as Partial<Draft>;
+    if (typeof text !== 'string') return EMPTY;
+    return { text, sent: typeof sent?.text === 'string' && typeof sent.key === 'string' ? sent : null };
+  } catch {
+    return EMPTY;
   }
 }
 
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) window.addEventListener('storage', onStorage);
   listeners.add(listener);
+  // 다른 탭이 바꿨거나, 뒤로 가기 캐시에 있는 동안 바뀐 것을 듣지 못했다
+  window.addEventListener('storage', listener);
+  window.addEventListener('pageshow', listener);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) window.removeEventListener('storage', onStorage);
+    window.removeEventListener('storage', listener);
+    window.removeEventListener('pageshow', listener);
   };
 }
 
 export function useDraft(userId: string, conversationId: string): Draft {
   const name = nameOf(userId, conversationId);
-  return useSyncExternalStore(subscribe, () => read(name), () => EMPTY);
+  const value = useSyncExternalStore(subscribe, () => read(name), () => null);
+  return useMemo(() => parse(value), [value]);
 }
 
-/** 글이 바뀌면 다른 메시지다. */
-export const writeDraft = (userId: string, conversationId: string, text: string) =>
-  write(nameOf(userId, conversationId), { text, key: null });
+/** 지금 글을 보낸 적이 있으면 그 키. */
+export const sentKey = ({ text, sent }: Draft) => (sent?.text === text ? sent.key : null);
+
+/** 보낸 글은 남긴다. 고쳤다가 되돌려도 같은 메시지다. */
+export function writeDraft(userId: string, conversationId: string, text: string) {
+  const name = nameOf(userId, conversationId);
+  write(name, text === '' ? null : { text, sent: parse(read(name)).sent });
+}
 
 /** 보내기 전에 저장한다. 보내고 나서 저장하면 그 사이 새로고침했을 때 새 키로 또 보낸다. */
-export function draftKey(userId: string, conversationId: string): string {
+export function draftKey(userId: string, conversationId: string, text: string): string {
   const name = nameOf(userId, conversationId);
-  const { text, key } = read(name);
-  if (key !== null) return key;
-  const created = newKey();
-  write(name, { text, key: created });
-  return created;
+  const key = sentKey({ ...parse(read(name)), text }) ?? newKey();
+  write(name, { text, sent: { text, key } });
+  return key;
 }
 
-/** 접수된 글만 지운다. */
-export function dropDraft(userId: string, conversationId: string, key: string) {
+/** 접수된 글을 지운다. 그사이 다른 탭에서 다른 글을 썼으면 그 글은 둔다. */
+export function dropSent(userId: string, conversationId: string, key: string) {
   const name = nameOf(userId, conversationId);
-  if (read(name).key === key) write(name, EMPTY);
+  const { text, sent } = parse(read(name));
+  if (sent?.key === key) write(name, text === sent.text ? null : { text, sent: null });
 }
 
 /** exceptUserId 가 없으면 이 기기의 것을 모두 지운다. */
 export function forgetDrafts(exceptUserId?: string) {
-  const kept = exceptUserId === undefined ? null : `${PREFIX}${exceptUserId}.`;
-  const forgotten = (name: string) => name.startsWith(PREFIX) && !(kept && name.startsWith(kept));
-  for (const name of drafts.keys()) if (forgotten(name)) drafts.delete(name);
+  const names = [...unsaved.keys()];
   try {
-    for (const name of Object.keys(localStorage)) if (forgotten(name)) localStorage.removeItem(name);
+    names.push(...Object.keys(localStorage));
   } catch {
     // 막힌 저장소에는 남긴 것이 없다
   }
-  notify();
+  for (const name of names) {
+    if (name.startsWith(PREFIX) && !(exceptUserId && name.startsWith(`${PREFIX}${exceptUserId}.`))) write(name, null);
+  }
 }

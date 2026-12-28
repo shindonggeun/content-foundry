@@ -6,12 +6,19 @@ import type { ApiError } from '@/api/client';
 import type { Message } from '@/api/conversations';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, recheckSession } from '@/session/session';
-import { dropDraft, forgetDrafts } from './drafts';
+import { dropSent } from './drafts';
 import { sendMessage } from './stream';
 import { addMessages, type Thread } from './thread';
 
 /** 접수되기 전에 실패했으면 error 가 있다. 접수된 뒤 끊긴 것은 대화를 다시 읽어 확인하므로 남기지 않는다. */
-export type Activity = { key: string; text: string; step: 'sending' | 'receiving' | 'failed'; error: ApiError | null };
+export type Activity = {
+  key: string;
+  text: string;
+  step: 'sending' | 'receiving' | 'failed';
+  /** 받는 중인 답변의 messageId. */
+  answerId: string | null;
+  error: ApiError | null;
+};
 
 type Answers = {
   activityOf: (conversationId: string) => Activity | null;
@@ -19,6 +26,10 @@ type Answers = {
   limitUntil: number | null;
   /** 사람이 누른 것만 보낸다. 같은 대화에 보내는 중이면 무시한다. */
   send: (conversationId: string, text: string, key: string) => void;
+  /** 조회가 끝을 먼저 알렸다. 폰이 잠든 사이 죽은 연결은 한참 뒤에야 끊긴 줄 안다. */
+  stopReceiving: (conversationId: string) => void;
+  /** 앞 답변이 끝나지 않아 거절된 것이었으면 이제 보낼 수 있다. */
+  dismissBusy: (conversationId: string) => void;
 };
 
 const AnswersContext = createContext<Answers | null>(null);
@@ -47,8 +58,6 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
     return () => controllers.forEach((controller) => controller.abort());
   }, []);
 
-  useEffect(() => forgetDrafts(userId), [userId]);
-
   const busy = Object.values(activities).some((activity) => activity && activity.step !== 'failed');
   useEffect(() => {
     if (!busy) return;
@@ -57,16 +66,23 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('beforeunload', confirmLeave);
   }, [busy]);
 
+  const setActivity = (conversationId: string, activity: Activity | null) =>
+    setActivities((before) => ({ ...before, [conversationId]: activity }));
+
+  /** 연결이 풀렸거나 다시 로그인해야 해서 받지 못했을 수 있다. */
+  const recheckConnection = () => void client.invalidateQueries({ queryKey: ['chatgpt', userId] });
+
   async function receive(conversationId: string, text: string, key: string, signal: AbortSignal) {
     const queryKey = threadKey(userId, conversationId);
-    const show = (activity: Activity | null) => setActivities((before) => ({ ...before, [conversationId]: activity }));
+    const show = (step: Activity['step'], rest: Partial<Activity> = {}) =>
+      setActivity(conversationId, { key, text, step, answerId: null, error: null, ...rest });
     const put = (...messages: Message[]) =>
       client.setQueryData<Thread>(queryKey, (thread) => thread && addMessages(thread, messages));
     const reload = () => client.invalidateQueries({ queryKey });
 
     // 캐시가 비어 있던 동안의 조각도 잃지 않게 받은 글 전체를 여기에 모은다
     let answer: Message | null = null;
-    show({ key, text, step: 'sending', error: null });
+    show('sending');
     try {
       const finished = await sendMessage(conversationId, text, {
         csrfToken: currentCsrfToken(client),
@@ -74,9 +90,9 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
         signal,
         onAccepted: (event) => {
           answer = event.answer;
-          dropDraft(userId, conversationId, key);
+          dropSent(userId, conversationId, key);
           setLimitUntil(null);
-          show({ key, text, step: 'receiving', error: null });
+          show('receiving', { answerId: answer.messageId });
           put(event.userMessage, answer);
           // 첫 메시지면 서버가 제목을 정했다
           void reload();
@@ -88,14 +104,15 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
           put(answer);
         },
       });
+      if (signal.aborted) return;
       put(finished);
-      show(null);
-      // 연결이 풀렸거나 다시 로그인해야 해서 받지 못했을 수 있다
-      if (finished.answer?.state !== 'COMPLETED') void client.invalidateQueries({ queryKey: ['chatgpt', userId] });
+      setActivity(conversationId, null);
+      if (finished.answer?.state !== 'COMPLETED') recheckConnection();
     } catch (failure) {
       if (signal.aborted) return;
       const error = failure as ApiError;
-      show(answer ? null : { key, text, step: 'failed', error });
+      if (answer) setActivity(conversationId, null);
+      else show('failed', { error });
       if (error.code === 'PROVIDER_LIMIT_REACHED' && error.retryAfterSeconds !== null) {
         // 화면은 분까지만 보인다. 내림하면 적힌 시각에 눌러도 거절된다
         setLimitUntil(Math.ceil((Date.now() + error.retryAfterSeconds * 1000) / MINUTE_MS) * MINUTE_MS);
@@ -115,6 +132,16 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
       running.current.set(conversationId, controller);
       void receive(conversationId, text, key, controller.signal);
     },
+    stopReceiving: (conversationId) => {
+      running.current.get(conversationId)?.abort();
+      running.current.delete(conversationId);
+      setActivity(conversationId, null);
+      recheckConnection();
+    },
+    dismissBusy: (conversationId) =>
+      setActivities((before) =>
+        before[conversationId]?.error?.code === 'ANSWER_IN_PROGRESS' ? { ...before, [conversationId]: null } : before,
+      ),
   };
   return <AnswersContext value={answers}>{children}</AnswersContext>;
 }

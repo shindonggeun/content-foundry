@@ -3,10 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { getContent, getConversation, stopAnswer, type Message } from '@/api/conversations';
 import { threadKey, useAnswers, type Activity } from '@/conversations/answers';
-import { useDraft } from '@/conversations/drafts';
+import { sentKey, useDraft } from '@/conversations/drafts';
 import { addMessages, isStreaming, merge, type Thread } from '@/conversations/thread';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
@@ -15,6 +15,7 @@ import { UUID } from './asset-view';
 import { Composer } from './composer';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { recoverFocus } from './focus';
 import { GptStatus } from './gpt-status';
 import { button, heading } from './styles';
 import { useCoveredHeight } from './use-covered-height';
@@ -39,8 +40,8 @@ export function ConversationView() {
 
 function Loader({ conversationId }: { conversationId: string }) {
   const { user } = useSession();
-  const { activityOf } = useAnswers();
-  const receiving = activityOf(conversationId)?.step === 'receiving';
+  const { activityOf, stopReceiving } = useAnswers();
+  const answerId = activityOf(conversationId)?.answerId ?? null;
   const queryKey = threadKey(user.userId, conversationId);
   const thread = useQuery({
     queryKey,
@@ -50,8 +51,16 @@ function Loader({ conversationId }: { conversationId: string }) {
       return merge(client.getQueryData<Thread>(queryKey), detail);
     },
     refetchInterval: ({ state }) =>
-      !receiving && isStreaming(state.data?.messages.at(-1)) && state.error?.status !== 404 && POLL_MS,
+      answerId === null && isStreaming(state.data?.messages.at(-1)) && state.error?.status !== 404 && POLL_MS,
   });
+
+  // 마지막 답변이 아니라 받는 중인 그 답변을 본다. 접수를 아직 대화에 넣지 못했으면 마지막은 앞 답변이다
+  const received = thread.data?.messages.find(({ messageId }) => messageId === answerId);
+  const ended = received !== undefined && !isStreaming(received);
+  const onEnded = useEffectEvent(() => stopReceiving(conversationId));
+  useEffect(() => {
+    if (ended) onEnded();
+  }, [ended]);
 
   return (
     <>
@@ -81,18 +90,27 @@ const resendKey = (answer: Message) => `resend-${answer.messageId}`;
 function ThreadView({ thread: { conversation, messages, olderCursor } }: { thread: Thread }) {
   const { conversationId, channelId } = conversation;
   const { user } = useSession();
-  const { activityOf, send } = useAnswers();
-  const { key: draftKey } = useDraft(user.userId, conversationId);
+  const { activityOf, send, dismissBusy } = useAnswers();
+  const draftKey = sentKey(useDraft(user.userId, conversationId));
   const covered = useCoveredHeight();
   const activity = activityOf(conversationId);
   const last = messages.at(-1);
   const streaming = isStreaming(last);
   const mine = conversation.createdBy === user.userId;
   const sending = activity?.step === 'sending';
-  const { away, toBottom, keepPosition } = useFollow(messages, activity);
+  const { away, toBottom, keepPosition } = useFollow(messages, activity, covered);
   const older = useOlderMessages(conversationId, olderCursor, keepPosition);
 
+  const log = useRef<HTMLElement>(null);
+  /** 누른 버튼은 곧 사라진다. 입력창으로 옮기면 폰에서 키보드가 올라온다. */
+  const leaveButton = () =>
+    recoverFocus(log.current, document.activeElement?.closest('button') ?? null, { preventScroll: true });
+
+  const onStreamingEnd = useEffectEvent(() => dismissBusy(conversationId));
+  useEffect(() => (streaming ? () => onStreamingEnd() : undefined), [streaming]);
+
   const press = (text: string, key: string) => {
+    leaveButton();
     toBottom();
     send(conversationId, text, key);
   };
@@ -101,6 +119,7 @@ function ThreadView({ thread: { conversation, messages, olderCursor } }: { threa
 
   let status = '';
   if (sending) status = '보내는 중입니다';
+  else if (activity?.step === 'failed' && !streaming) status = '보내지 못했습니다';
   else if (last?.answer) status = ANSWER_STATES[last.answer.state];
 
   return (
@@ -118,9 +137,17 @@ function ThreadView({ thread: { conversation, messages, olderCursor } }: { threa
       </div>
 
       {/* 위에 넣거나 아래에 붙은 만큼 useFollow 가 옮긴다. 브라우저도 옮기면 두 번 움직인다 */}
-      <div className="flex flex-col gap-4 [overflow-anchor:none]">
+      <section ref={log} tabIndex={-1} aria-label="대화 내용" className="flex flex-col gap-4 [overflow-anchor:none]">
         {olderCursor !== null && (
-          <button type="button" className={button} disabled={older.isPending} onClick={() => older.mutate()}>
+          <button
+            type="button"
+            className={button}
+            disabled={older.isPending}
+            onClick={() => {
+              leaveButton();
+              older.mutate();
+            }}
+          >
             {older.isPending ? '불러오는 중' : '이전 메시지 보기'}
           </button>
         )}
@@ -138,19 +165,30 @@ function ThreadView({ thread: { conversation, messages, olderCursor } }: { threa
           <Resend answer={last} question={messages.at(-2)} sending={sending} onResend={press} />
         )}
         {failed && <SendFailure activity={failed} onRetry={() => press(failed.text, failed.key)} />}
-      </div>
+      </section>
       {/* 조각마다 읽지 않고 상태가 바뀔 때만 읽는다 */}
       <p role="status" className="sr-only">
         {status}
       </p>
 
-      <div className="sticky z-10 -mx-4 -mb-6 flex flex-col gap-2 border-t border-line bg-page px-4 py-2" style={{ bottom: covered }}>
+      {/* 여백이 없으면 끝까지 내려도 마지막 메시지가 키보드 뒤에 있다. 1.5rem 은 화면의 아래 여백이다 */}
+      <div
+        className="sticky z-10 -mx-4 flex flex-col gap-2 border-t border-line bg-page px-4 py-2"
+        style={{ bottom: covered, marginBottom: `calc(${covered}px - 1.5rem)` }}
+      >
         {away && (
-          <button type="button" className={`${button} absolute -top-14 right-4`} onClick={toBottom}>
+          <button
+            type="button"
+            className={`${button} absolute -top-14 right-4`}
+            onClick={() => {
+              leaveButton();
+              toBottom();
+            }}
+          >
             맨 아래로
           </button>
         )}
-        {streaming && last && <Stop conversationId={conversationId} answer={last} />}
+        {streaming && last && <Stop key={last.messageId} conversationId={conversationId} answer={last} onLeave={leaveButton} />}
         {mine ? (
           <Composer
             userId={user.userId}
@@ -177,7 +215,7 @@ function ContentTitle({ contentId }: { contentId: string }) {
 }
 
 /** 맨 아래를 보고 있을 때만 새 글을 따라간다. 위를 읽고 있으면 건드리지 않는다. */
-function useFollow(messages: Message[], activity: Activity | null) {
+function useFollow(messages: Message[], activity: Activity | null, covered: number) {
   const [away, setAway] = useState(false);
   const following = useRef(true);
   /** 이전 메시지를 앞에 넣기 직전의, 문서 끝에서 잰 위치. */
@@ -219,7 +257,7 @@ function useFollow(messages: Message[], activity: Activity | null) {
       root.scrollTop = root.scrollHeight - fromEnd.current;
       fromEnd.current = null;
     } else if (following.current) toBottom();
-  }, [messages, activity]);
+  }, [messages, activity, covered]);
 
   return { away, toBottom, keepPosition };
 }
@@ -230,13 +268,17 @@ function useOlderMessages(conversationId: string, cursor: string | null, keepPos
   return useMutation({
     mutationFn: () => getConversation(conversationId, cursor),
     onSuccess: (detail) => {
+      const queryKey = threadKey(user.userId, conversationId);
+      const thread = client.getQueryData<Thread>(queryKey);
+      const merged = thread && merge(thread, detail);
+      if (merged === thread) return;
       keepPosition();
-      client.setQueryData<Thread>(threadKey(user.userId, conversationId), (thread) => thread && merge(thread, detail));
+      client.setQueryData(queryKey, merged);
     },
   });
 }
 
-function Stop({ conversationId, answer }: { conversationId: string; answer: Message }) {
+function Stop({ conversationId, answer, onLeave }: { conversationId: string; answer: Message; onLeave: () => void }) {
   const client = useQueryClient();
   const { user } = useSession();
   const stop = useMutation({
@@ -245,9 +287,29 @@ function Stop({ conversationId, answer }: { conversationId: string; answer: Mess
       client.setQueryData<Thread>(threadKey(user.userId, conversationId), (thread) => thread && addMessages(thread, [message])),
   });
   const stopping = stop.isPending || answer.answer?.stopRequested;
+
+  // 누르기 전에 답변이 끝나도 사라진다
+  const root = useRef<HTMLButtonElement>(null);
+  const leave = useEffectEvent(onLeave);
+  useLayoutEffect(() => {
+    const own = root.current;
+    return () => {
+      if (document.activeElement === own) leave();
+    };
+  }, []);
+
   return (
     <>
-      <button type="button" className={`${button} self-start`} disabled={stopping} onClick={() => stop.mutate()}>
+      <button
+        ref={root}
+        type="button"
+        className={`${button} self-start`}
+        disabled={stopping}
+        onClick={() => {
+          onLeave();
+          stop.mutate();
+        }}
+      >
         {stopping ? '중지하는 중' : '답변 중지'}
       </button>
       {stop.error && <ErrorNotice error={stop.error} />}

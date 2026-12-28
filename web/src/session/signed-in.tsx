@@ -7,6 +7,7 @@ import { MfaGate } from '@/components/mfa-gate';
 import { RecoveryCodes, RecoveryCodesLost } from '@/components/recovery-codes';
 import { page } from '@/components/styles';
 import { AnswersProvider } from '@/conversations/answers';
+import { forgetDrafts } from '@/conversations/drafts';
 import { ImportsProvider } from '@/files/imports';
 import { repairPush } from '@/push/device';
 import { useSession } from './auth-gate';
@@ -29,10 +30,12 @@ export function useShowRecovery() {
  */
 export function SignedIn({ children }: { children: ReactNode }) {
   const client = useQueryClient();
-  const { mfa } = useSession();
+  const { user, mfa } = useSession();
   const [recovery, setRecovery] = useState<Recovery>(null);
 
   const [enrolled, setEnrolled] = useState(mfa.enrolled);
+
+  useEffect(() => forgetDrafts(user.userId), [user.userId]);
 
   useEffect(() => {
     if (!mfa.pending) void repairPush(client);

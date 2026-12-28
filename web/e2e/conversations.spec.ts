@@ -71,6 +71,20 @@ test('폰에서 묻고 답을 받은 뒤 PC 에서 같은 대화를 이어 간�
   await pc.close();
 });
 
+test('PC 에서도 새 대화를 시작해 답을 받는다', async ({ page }) => {
+  await page.setViewportSize(PC);
+  const posts = countPosts(page);
+  await logIn(page);
+  await startConversation(page);
+  await box(page).fill('PC 에서 시작한 질문');
+  await sendButton(page).click();
+  await expect(completed(page)).toHaveCount(1);
+  await expect(messages(page)).toHaveCount(2);
+  await expect(page.getByRole('heading', { name: 'PC 에서 시작한 질문' })).toBeVisible();
+  expect(posts).toHaveLength(1);
+  await expectNoOverflow(page);
+});
+
 test('쓰던 글은 새로고침해도 남고, 키보드가 올라와도 입력창과 버튼이 보이며, 로그아웃하면 지운다', async ({ page }) => {
   await logIn(page);
   await startConversation(page);
@@ -220,6 +234,30 @@ test.describe('화면 서버를 거친 조각', () => {
       return Math.round(scrollHeight - scrollTop - clientHeight);
     });
 
+  test('iOS 처럼 키보드가 화면을 덮어도 마지막 메시지와 입력창이 그 위에 보인다', async ({ page }) => {
+    const keyboard = 300;
+    // Chromium 은 키보드를 흉내 내지 못한다. 화면 높이는 그대로 두고 보이는 높이만 줄인다
+    await page.addInitScript(() => {
+      const view = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { value: view });
+    });
+    await page.goto(`/conversations/view?id=${conversation.conversationId}`);
+    // 그려지기 전에는 빈 화면이라 맨 아래로 보인다
+    await expect(messages(page)).toHaveCount(20);
+    await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+    await page.evaluate((covered) => {
+      Object.assign(window.visualViewport!, { height: window.innerHeight - covered });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    }, keyboard);
+    await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+    const bottomOf = async (locator: ReturnType<typeof messages>) => {
+      const { y, height } = (await locator.boundingBox())!;
+      return y + height;
+    };
+    expect(await bottomOf(sendButton(page))).toBeLessThanOrEqual(PHONE.height - keyboard);
+    expect(await bottomOf(messages(page).last())).toBeLessThanOrEqual((await box(page).boundingBox())!.y);
+  });
+
   test('조각이 하나씩 보이고, 위를 읽는 중이면 움직이지 않으며, 화면을 옮겨도 이어 받는다', async ({ page }) => {
     await page.goto(`/conversations/view?id=${conversation.conversationId}`);
     await expect(messages(page)).toHaveCount(20);
@@ -243,7 +281,9 @@ test.describe('화면 서버를 거친 조각', () => {
     event('delta', { text: '넷\n'.repeat(15) });
     await expect(last).toContainText('넷');
     expect(await page.evaluate(() => document.documentElement.scrollTop)).toBe(before);
-    await page.getByRole('button', { name: '맨 아래로' }).click();
+    await page.getByRole('button', { name: '맨 아래로' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('region', { name: '대화 내용' })).toBeFocused();
     await expect.poll(() => fromBottom(page)).toBeLessThan(5);
 
     // 이전 메시지를 넣어도 보던 메시지가 제자리에 있다

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useId, useRef } from 'react';
 import { listDevices, revokeDevice, type Device } from '@/api/client';
+import { forgetDrafts } from '@/conversations/drafts';
 import { forgetPush } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, replaceSession } from '@/session/session';
@@ -75,6 +76,7 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
         describedBy={agentId}
         send={async (csrfToken) => {
           if (!current) return revokeDevice(sessionId, csrfToken);
+          forgetDrafts();
           await forgetPush(client, true);
           return revokeDevice(sessionId, currentCsrfToken(client));
         }}

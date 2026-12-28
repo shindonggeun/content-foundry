@@ -4,9 +4,9 @@ import { useEffect, useEffectEvent, useRef, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
 /** 누른 버튼이 사라져 잃은 초점을 옮긴다. 사람이 [from] 밖의 다른 곳에 둔 초점은 빼앗지 않는다. */
-export function recoverFocus(target: HTMLElement | null | undefined, from: HTMLElement | null) {
+export function recoverFocus(target: HTMLElement | null | undefined, from: HTMLElement | null, options?: FocusOptions) {
   const { activeElement, body } = document;
-  if (activeElement === body || from?.contains(activeElement)) target?.focus();
+  if (activeElement === body || from?.contains(activeElement)) target?.focus(options);
 }
 
 /** 누른 버튼 대신 나타나는 단계의 제목. 키보드와 화면 낭독기가 새 단계를 놓치지 않게 초점을 받는다. */

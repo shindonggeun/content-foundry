@@ -43,6 +43,16 @@ describe('답변 스트림', () => {
     expect(JSON.parse(String(init.body))).toEqual({ text: '질문' });
   });
 
+  it('JSON 이 그대로 두는 줄 구분자(U+2028, U+2029)가 있어도 끊지 않는다', async () => {
+    const stream = answerStream();
+    const { events, outcome } = start(stream.respond);
+    const text = '앞\u2028가운데\u2029뒤';
+    stream.write(frame('accepted', { userMessage: question(1, text), answer: streaming(2) }) + frame('delta', { text }));
+    stream.write(frame('finished', { message: answer(2, text) }));
+    expect(await outcome).toEqual(answer(2, text));
+    expect(events).toEqual(['accepted message-2', text]);
+  });
+
   it('모르는 사건과 CRLF 를 견딘다', async () => {
     const stream = answerStream();
     const { events, outcome } = start(stream.respond);

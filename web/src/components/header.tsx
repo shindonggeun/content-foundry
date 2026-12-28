@@ -19,18 +19,16 @@ export function Header() {
   const [pushEnded, setPushEnded] = useState(false);
   const signOut = useMutation({
     mutationFn: async () => {
+      // 응답과 이은 조회를 모두 잃으면 로그아웃됐는지 알 수 없다. 먼저 지운다
+      forgetDrafts();
       if (await forgetPush(client, !mfa.pending)) setPushEnded(true);
       return logout(currentCsrfToken(client));
     },
-    onSuccess: () => {
-      replaceSession(client, null);
-      forgetDrafts();
-    },
+    onSuccess: () => replaceSession(client, null),
     // 서버에서는 로그아웃됐을 수 있다. 세션을 다시 읽어 끝났으면 로그인 화면으로, 아니면 오류를 보여 준다
-    onError: async (error) => {
+    onError: (error) => {
       void client.invalidateQueries({ queryKey: PUSH_KEY });
-      if (error.outcomeUnknown) await reloadSession(client);
-      if (!currentCsrfToken(client)) forgetDrafts();
+      return error.outcomeUnknown ? reloadSession(client) : undefined;
     },
   });
 

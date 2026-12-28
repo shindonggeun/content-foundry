@@ -48,6 +48,13 @@ describe('대화 합치기', () => {
     expect(addMessages(before, [question(5), streaming(6)])).toBe(before);
   });
 
+  it('이전 쪽을 읽는 사이 앞쪽을 버렸으면, 늦게 온 이전 쪽을 붙이지 않는다', () => {
+    const before = thread([question(51), answer(52, '답')], '51');
+    const late = merge(before, detail([question(1), answer(2, '답')]));
+    expect([seqs(late), late.olderCursor]).toEqual([[51, 52], '51']);
+    expect(late.messages).toBe(before.messages);
+  });
+
   it('빈 대화를 늦게 읽어도 그사이 접수된 메시지가 남는다', () => {
     const before = thread([question(1), streaming(2)]);
     expect(seqs(merge(before, detail([])))).toEqual([1, 2]);
