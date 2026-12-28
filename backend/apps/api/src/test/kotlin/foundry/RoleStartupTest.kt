@@ -119,6 +119,9 @@ class RoleStartupTest {
         start("cli", "--CHATGPT_TOKEN_DIR=$tokenDir").use { context ->
             assertBackground(context)
             assertEquals(0, context.count<ProviderPort>())
+            val packages = context.beanDefinitionNames.mapNotNull { context.getType(it)?.packageName }
+            assertEquals(emptyList<String>(), packages.filter { "kafka" in it }, "발행, 구독, 작업 실행을 켜지 않는다")
+            assertEquals(0, context.count<JobRunner>() + context.count<JobJoin>())
             assertEquals(1, context.count<ChatGptLogin>())
             assertEquals(1, context.count<ChatGptOperator>())
             // 테스트는 임시 폴더를 쓰는 빈으로 바꿔 두므로 앱의 빈을 이름으로 꺼낸다
