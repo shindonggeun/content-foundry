@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.concurrent.Callable
@@ -41,6 +42,7 @@ class JobCompletionPostgresTest @Autowired constructor(
     private val completion: JobCompletion,
     private val recovery: JobRecovery,
     private val dataSource: DataSource,
+    private val transactions: TransactionTemplate,
 ) {
     @BeforeEach
     fun reset() = workflow.reset()
@@ -89,6 +91,18 @@ class JobCompletionPostgresTest @Autowired constructor(
         assertEquals(listOf("lease_until"), moved)
         val rest = "jobs WHERE id = ? AND lease_until - clock_timestamp() BETWEEN INTERVAL '30 seconds' AND INTERVAL '60 seconds'"
         assertEquals(1, workflow.jdbc.count(rest, job.id))
+    }
+
+    /** 산출물을 저장하는 handler 는 이 잠금이 자기 트랜잭션의 커밋까지 가는 것에 기댄다. */
+    @Test
+    fun `heartbeat joins the transaction of its caller`() {
+        val job = workflow.startRun()
+        val running = accept(job)
+        transactions.executeWithoutResult {
+            assertTrue(completion.heartbeat(running))
+            val sql = "SELECT 1 FROM jobs WHERE id = '${job.id}' FOR NO KEY UPDATE SKIP LOCKED"
+            dataSource.connection.use { other -> assertFalse(other.createStatement().executeQuery(sql).next()) }
+        }
     }
 
     /** 산출물처럼 작업을 참조하는 행을 넣는 트랜잭션은 외래 키 검사로 이 잠금을 잡는다. */

@@ -2810,7 +2810,7 @@ components:
         kind: { description: IDEA 는 아직 질문으로 다듬지 않은 메모다. 처리는 같다, type: string, enum: [MANUAL, IDEA] }
         question: { description: 선택하면 주제의 제목이 된다. 제어 문자와 보이지 않는 글자는 받지 않는다, type: string, minLength: 1, maxLength: 200, pattern: '\S' }
         memo: { description: 선택하면 주제의 설명이 된다. 줄바꿈 말고는 제어 문자를 받지 않는다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
-        link: { description: 보여 주기만 하고 서버는 접속하지 않는다. 근거로 세지 않는다, type: [string, 'null'], minLength: 1, maxLength: 2048, pattern: '^https?://\S+$' }
+        link: { description: 보여 주기만 하고 서버는 접속하지 않는다. 근거로 세지 않는다. 사용자 정보(`이름@호스트`)는 받지 않는다, type: [string, 'null'], minLength: 1, maxLength: 2048, pattern: '^https?://[^\s/?#@]+([/?#]\S*)?$' }
         ratings: { $ref: '#/components/schemas/CandidateRatings' }
     TopicCandidateImport:
       type: object

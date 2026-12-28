@@ -18,7 +18,7 @@ enum class PickOutcome {
 }
 
 /** 예약 실행. [id] 는 작업의 ID 와 같다. [outcome] 이 null 이면 아직 고르지 않았다. */
-class DiscoveryRun(val id: UUID, val channelId: UUID, val outcome: PickOutcome?, val superseded: Boolean)
+class DiscoveryRun(val id: UUID, val outcome: PickOutcome?, val superseded: Boolean)
 
 /** 작업이 출처 하나를 읽은 결과. [errorCode] 가 null 이면 성공이고 [itemCount] 가 있다. */
 class SourceResult(

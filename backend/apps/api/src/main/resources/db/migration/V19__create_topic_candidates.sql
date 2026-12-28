@@ -118,9 +118,10 @@ CREATE TABLE discovery_signals (
     CONSTRAINT discovery_signals_hash_format CHECK (item_hash ~ '^[0-9a-f]{64}$'),
     CONSTRAINT discovery_signals_title_not_blank CHECK (title ~ '\S'),
     CONSTRAINT discovery_signals_link_format CHECK (link ~ '^https?://\S+$'),
+    -- strict 가 아니면 배열을 풀어 봐서 [3] 이 통과한다
     CONSTRAINT discovery_signals_ratings CHECK (
         ratings IS NULL OR (kind IN ('MANUAL', 'IDEA') AND jsonb_typeof(ratings) = 'object'
-            AND NOT jsonb_path_exists(ratings, '$.* ? (@.type() <> "number" || @ < 0 || @ > 5)')))
+            AND NOT jsonb_path_exists(ratings, 'strict $.* ? (@.type() <> "number" || @ < 0 || @ > 5)')))
 );
 CREATE INDEX discovery_signals_candidate_idx ON discovery_signals (candidate_id, observed_at);
 CREATE TRIGGER discovery_signals_append_only BEFORE UPDATE OR DELETE ON discovery_signals

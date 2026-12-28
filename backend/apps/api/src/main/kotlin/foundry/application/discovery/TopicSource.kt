@@ -32,6 +32,8 @@ interface TopicSourceStore {
     fun archive(sourceId: UUID): TopicSource?
 }
 
+private const val MAX_HOST_LENGTH = 253
+
 /** DNS 이름만 받는다. 마지막 라벨이 글자로 시작해 숫자로 적은 IP 와 `localhost` 는 걸린다. */
 private val HOST = Regex("""([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]""")
 
@@ -48,7 +50,7 @@ internal fun feedUrl(raw: String): String? {
         return null
     }
     val host = uri.host?.lowercase() ?: return null
-    if (uri.scheme?.lowercase() != "https" || !HOST.matches(host)) return null
+    if (uri.scheme?.lowercase() != "https" || host.length > MAX_HOST_LENGTH || !HOST.matches(host)) return null
     if (uri.rawUserInfo != null || uri.port != -1 && uri.port != 443) return null
     val url = "https://$host" + uri.rawPath.ifEmpty { "/" } + uri.rawQuery?.let { "?$it" }.orEmpty()
     return url.takeIf { it.length <= MAX_URL_LENGTH }

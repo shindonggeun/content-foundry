@@ -63,6 +63,10 @@ class FeedParserTest {
         assertEquals("한글 제목", read(xml.toByteArray(Charset.forName("EUC-KR"))).single().title)
     }
 
+    @Test
+    fun `hidden characters do not bring a tag back`() =
+        assertEquals("제목", items("<item><title>&lt;&#x200B;img src=x onerror=alert(1)&gt;제목</title></item>").single().title)
+
     /** 제목은 후보의 질문이 된다. 직접 입력이 받지 않는 글자가 피드로 들어오면 안 된다. */
     @Test
     fun `titles become plain text that a candidate accepts`() {
@@ -85,11 +89,28 @@ class FeedParserTest {
     fun `items without a usable title are skipped`() =
         assertEquals(emptyList<FeedItem>(), items("<item><guid>1</guid></item><item><title> &lt;p&gt; </title></item>"))
 
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "Mon, 01 Jun 2026 09:00:00 KST", "Mon, 1 Jun 2026 09:00 +09:00", "Sun, 01 Jun 2026 09:00:00 +0900",
+            "Mon, 01 Jun 2026 00:00:00 UT", "Sun, 31 May 2026 19:00:00 EST", "01 Jun 2026 00:00:00 Z",
+            "2026-06-01T09:00:00+0900", "2026-06-01T09:00:00.000+09:00", "2026-06-01T00:00:00Z",
+        ],
+    )
+    fun `dates are read in the forms feeds really use`(date: String) = assertEquals(
+        Instant.parse("2026-06-01T00:00:00Z"), items("<item><title>제목</title><pubDate>$date</pubDate></item>").single().publishedAt,
+    )
+
+    @Test
+    fun `blank lines before the xml declaration are allowed`() =
+        assertEquals("제목", read(("\r\n <?xml version=\"1.0\"?>" + rss("<item><title>제목</title></item>")).toByteArray()).single().title)
+
     /** 링크는 화면에서 누를 수 있고, 시각은 DB 가 저장하지 못하면 작업 전체가 실패한다. */
     @ParameterizedTest
     @ValueSource(
         strings = [
             "<link>javascript:alert(1)</link>", "<link>https://news.example/a b</link>", "<link>/relative</link>",
+            "<link>https://news.example@evil.example/</link>",
             "<pubDate>+999999999-12-31T23:59:59Z</pubDate>", "<pubDate>9999-12-31T23:59:59Z</pubDate>", "<pubDate>어제</pubDate>",
         ],
     )
@@ -129,6 +150,16 @@ class FeedParserTest {
 
     @Test
     fun `an empty feed is read`() = assertEquals(emptyList<FeedItem>(), items(""))
+
+    /** 길이의 제곱만큼 걸리면 피드 하나가 모든 채널의 수집을 막는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["<title>%s</title>", "<title>제목</title><pubDate>%s</pubDate>"])
+    fun `repeated text does not take long`(fields: String) {
+        listOf("&lt;!--", "&lt;a", "abcd").forEach {
+            val item = "<item>${fields.format(it.repeat(1000))}</item>"
+            assertTimeoutPreemptively(Duration.ofSeconds(3)) { items(item.repeat(500)) }
+        }
+    }
 
     @Test
     fun `huge feeds and fields are cut`() {

@@ -21,7 +21,7 @@ class CandidateRecorder(private val candidates: TopicCandidateStore) {
         val recorded = questions.mapValues { (hash, same) ->
             val id = UUID.randomUUID()
             val memo = same.firstNotNullOfOrNull { it.memo }
-            val candidate = candidates.upsert(id, channelId, same.first().question, hash, memo)
+            val candidate = candidates.upsert(id, channelId, same.first().question, hash, memo, score(ScoreEvidence()))
             Recorded(candidate, created = candidate == id)
         }
         // 제목이 그 사이 바뀐 항목은 두 작업에서 다른 후보에 붙는다. 이때도 신호의 유일 제약을 같은 순서로 잡는다
