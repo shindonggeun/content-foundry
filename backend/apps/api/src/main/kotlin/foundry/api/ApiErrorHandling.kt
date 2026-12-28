@@ -13,6 +13,7 @@ import foundry.application.auth.MfaStateConflictException
 import foundry.application.auth.RecentMfaRequiredException
 import foundry.application.auth.SessionEndedException
 import foundry.application.auth.TooManyAttemptsException
+import foundry.application.budget.ReceiptMismatchException
 import foundry.application.conversation.AnswerInProgressException
 import foundry.application.conversation.ProviderPausedException
 import foundry.application.discovery.CandidateStateConflictException
@@ -134,6 +135,10 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                     },
                 )
             }
+            is ReceiptMismatchException -> errors.write(
+                request, response, ErrorCode.UNPROCESSABLE_REQUEST,
+                e.fields.map { ErrorDetail("/receipt/$it", "이 요청의 값과 맞지 않습니다") },
+            )
             is JobStateConflictException -> errors.write(request, response, ErrorCode.JOB_STATE_CONFLICT)
             is AssetStateConflictException ->
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)

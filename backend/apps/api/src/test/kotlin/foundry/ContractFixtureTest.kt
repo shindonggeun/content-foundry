@@ -1,5 +1,8 @@
 package foundry
 
+import foundry.api.InvalidRequestException
+import foundry.api.budget.reconcileProblems
+import foundry.api.budget.toReconcile
 import foundry.application.provider.Capability
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
@@ -103,6 +106,7 @@ class ContractFixtureTest {
     @Test
     fun `receipt code and schema accept the same combinations`() {
         val schema = Contracts.schema(schemas.getValue("usage-receipt"))
+        val documented = Contracts.openApiSchema("UsageReceipt")
         val amounts = listOf(null, "0", "1.5", "-1")
         var accepted = 0
         for (outcome in UsageOutcome.entries) for (mode in SourceMode.entries) for (actual in amounts) for (cash in amounts) {
@@ -118,9 +122,65 @@ class ContractFixtureTest {
                 )
             }.isSuccess
             assertEquals(Contracts.violations(schema, wire).isEmpty(), code, "$outcome $mode $actual $cash")
+            // 정산 API 는 닫지 못하는 UNKNOWN 만 뺐다
+            val closes = code && outcome != UsageOutcome.UNKNOWN
+            assertEquals(closes, Contracts.violations(documented, wire).isEmpty(), "$outcome $mode $actual $cash")
             if (code) accepted++
         }
         // SETTLED 는 MOCK 2, 나머지 3가지 6. RELEASED 는 1, 2. UNKNOWN 은 1, 1
         assertEquals((2 + 1 + 1) + 3 * (6 + 2 + 1), accepted)
+    }
+
+    /** 정산 API 는 같은 영수증에서 닫지 못하는 UNKNOWN 과 이 서버가 모르는 capability 만 더 거절한다. */
+    @TestFactory
+    fun `reconcile accepts the same receipts as the schema`(): List<DynamicTest> {
+        val receiptSchema = Contracts.schema(schemas.getValue("usage-receipt"))
+        val bodySchema = Contracts.openApiSchema("ProviderRequestReconcile")
+        val invalid = Contracts.read("fixtures/usage-receipt.invalid.json").values().map { it["name"].asString() to it["instance"] }
+        val valid = Contracts.read("fixtures/usage-receipt.valid.json").values().mapIndexed { index, it -> "valid $index" to it }
+        return (valid + invalid).map { (name, receipt) ->
+            dynamicTest(name) {
+                val body = Contracts.json.createObjectNode().set("receipt", receipt) as ObjectNode
+                val closes = receipt["outcome"].asString() != "UNKNOWN"
+                val documented = Contracts.violations(bodySchema, body)
+                assertEquals(closes && Contracts.violations(receiptSchema, receipt).isEmpty(), documented.isEmpty(), "$documented")
+                val known = Capability.entries.any { it.name == receipt["capability"].asString() }
+                assertEquals(documented.isEmpty() && known, reconcileErrors(body).isEmpty(), "${reconcileErrors(body)}")
+                if (closes && documented.isNotEmpty()) assertEquals(documented, reconcileErrors(body))
+            }
+        }
+    }
+
+    @Test
+    fun `reconcile reads the confirmation and nothing else beside the receipt`() {
+        val receipt = """"receipt":${Contracts.read("fixtures/usage-receipt.valid.json")[0]}"""
+        mapOf(
+            "{$receipt}" to emptySet(),
+            """{$receipt,"confirmedNotAccepted":true}""" to emptySet(),
+            """{$receipt,"confirmedNotAccepted":null}""" to setOf("/confirmedNotAccepted"),
+            """{$receipt,"confirmedNotAccepted":"true"}""" to setOf("/confirmedNotAccepted"),
+            """{$receipt,"note":"x"}""" to setOf("/note"),
+            """{"receipt":[]}""" to setOf("/receipt"),
+            """{"confirmedNotAccepted":true}""" to setOf("/receipt"),
+        ).forEach { (text, paths) ->
+            val body = Contracts.json.readTree(text)
+            assertEquals(paths, reconcileErrors(body), text)
+            assertEquals(paths, Contracts.violations(Contracts.openApiSchema("ProviderRequestReconcile"), body), text)
+        }
+        // 확인을 빼면 false 와 같은 요청이다
+        val unconfirmed = listOf("{$receipt}", """{$receipt,"confirmedNotAccepted":false}""")
+            .map { Contracts.json.readTree(it).toReconcile() }
+        assertEquals(unconfirmed[0].fields, unconfirmed[1].fields)
+    }
+
+    private fun reconcileErrors(body: JsonNode): Set<String> {
+        val problems = reconcileProblems(body)
+        if (problems.isNotEmpty()) return problems.map { it.path }.toSet()
+        return try {
+            body.toReconcile()
+            emptySet()
+        } catch (invalid: InvalidRequestException) {
+            invalid.details.map { it.path }.toSet()
+        }
     }
 }

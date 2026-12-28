@@ -140,7 +140,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
 
     /** 접수되지 않은 것이 확실할 때만 부른다. */
     fun release(requestId: UUID, now: Instant): Settlement {
-        val request = lockRequest(requestId).second
+        val request = store.lockAccountAndRequest(requestId).second
         return when (request.state) {
             RequestState.RELEASED -> Settlement.ALREADY_APPLIED
             RequestState.SETTLED -> conflict(request)
@@ -155,7 +155,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
      * @throws ReceiptMismatchException 이 요청의 영수증이 아니다. 예약은 그대로다
      */
     fun settle(requestId: UUID, receipt: UsageReceipt, now: Instant): Settlement {
-        val (account, request) = lockRequest(requestId)
+        val (account, request) = store.lockAccountAndRequest(requestId)
         val mismatches = mismatches(account, request, receipt)
         if (mismatches.isNotEmpty()) throw ReceiptMismatchException(requestId, mismatches)
         val next = when (receipt.outcome) {
@@ -194,7 +194,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
     fun observe(poolId: UUID, providerRemaining: BigDecimal, observedAt: Instant, now: Instant): QuotaObservation {
         // DB 가 저장하는 정밀도다. 맞추지 않으면 같은 시각을 다시 보냈을 때 더 늦은 것으로 보인다
         val seenAt = observedAt.truncatedTo(ChronoUnit.MICROS)
-        val named = lockPool(poolId)
+        val named = store.lockAccountAndPool(poolId).second
         val pool = if (now < named.endsAt || store.hasLaterPeriod(poolId)) named else currentPeriod(named, now) ?: named
         val latest = store.findLatestObservation(pool.id)
         val problems = buildMap {
@@ -216,23 +216,12 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
      */
     fun changePolicy(poolId: UUID, expectedVersion: Int, appLimit: BigDecimal, blocked: Boolean): QuotaPool {
         if (!appLimit.isStorable()) throw UnprocessableRequestException(mapOf("appLimit" to "저장할 수 없는 값입니다"))
-        val pool = lockPool(poolId)
+        val pool = store.lockAccountAndPool(poolId).second
         // 지난 기간을 바꾸면 성공으로 보이지만 지금의 한도는 그대로다
         if (pool.version != expectedVersion || store.hasLaterPeriod(poolId)) throw VersionConflictException()
         val reason = if (blocked) pool.blockedReason ?: BlockReason.MANUAL else null
         if (pool.appLimit.compareTo(appLimit) == 0 && pool.blockedReason == reason) return pool
         return store.updatePolicy(poolId, appLimit, reason)
-    }
-
-    private fun lockRequest(requestId: UUID): Pair<ProviderAccount, BudgetRequest> {
-        val accountId = store.accountOf(requestId) ?: throw ResourceNotFoundException()
-        return checkNotNull(store.lockAccount(accountId)) to checkNotNull(store.lockRequest(requestId))
-    }
-
-    private fun lockPool(poolId: UUID): QuotaPool {
-        val accountId = store.findPool(poolId)?.accountId ?: throw ResourceNotFoundException()
-        checkNotNull(store.lockAccount(accountId))
-        return checkNotNull(store.findPool(poolId))
     }
 
     /** 앞 요청 때문에 예약하지 않으면 그 답, 새로 예약해도 되면 null. */
@@ -280,16 +269,11 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         account: ProviderAccount, pool: QuotaPool, usage: PoolUsage, amount: BigDecimal, now: Instant,
     ): BudgetRefusal? {
         if (pool.blockedReason != null) return BudgetRefusal.POOL_BLOCKED
-        var available = pool.appLimit - usage.settled - usage.reserved
-        if (account.sourceMode in OBSERVED_MODES) {
-            val seen = store.findLatestObservation(pool.id)
-            if (seen == null || seen.observedAt < now - OBSERVATION_TTL) {
-                notifyOnce("quota-pool:${pool.id}:observation:${seen?.id}")
-                return if (seen == null) BudgetRefusal.OBSERVATION_MISSING else BudgetRefusal.OBSERVATION_STALE
-            }
-            // 관측 전에 보내고 아직 정산하지 않은 요청은 두 번 빠질 수 있다. 다음 관측에서 풀린다
-            val settledSince = usage.settled - seen.settledWatermark
-            available = minOf(available, seen.providerRemaining - settledSince - usage.reserved)
+        val seen = store.findLatestObservation(pool.id)
+        val available = available(account.sourceMode, pool.appLimit, usage, seen, now)
+        if (available == null) {
+            notifyOnce("quota-pool:${pool.id}:observation:${seen?.id}")
+            return if (seen == null) BudgetRefusal.OBSERVATION_MISSING else BudgetRefusal.OBSERVATION_STALE
         }
         if (available >= amount) return null
         // 큰 요청 하나가 거절된 것은 소진이 아니다. 상한을 올린 뒤의 일은 새로 알리도록 버전을 넣는다
@@ -353,7 +337,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
             request.state, request.id, request.actual, receipt.actual, request.cashAmount, request.cashCurrency,
             receipt.cashAmount, receipt.currency,
         )
-        val amounts = listOf(actual, cash).joinToString(":") { it.stripTrailingZeros().toPlainString() }
+        val amounts = listOf(actual, cash).joinToString(":") { it.plainText() }
         if (notifyOnce("provider-request:${request.id}:more:$amounts:${receipt.currency}")) {
             store.blockPools(request.id, if (moreCash) BlockReason.CASH_CHARGED else BlockReason.UNEXPECTED_USAGE)
         }
@@ -377,6 +361,24 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
     private fun notifyOnce(subject: String): Boolean =
         notifications.requestAccountWide(UUID.nameUUIDFromBytes(subject.toByteArray()), NotificationKind.QUOTA_OR_CREDIT)
 }
+
+/**
+ * 한도에 더 잡을 수 있는 양. 예약의 거절과 화면이 함께 쓴다. 이미 넘겼으면 음수다.
+ * 관측이 필요한 방식인데 [seen] 이 없거나 오래됐으면 알 수 없어 null 이다.
+ */
+internal fun available(
+    mode: SourceMode, appLimit: BigDecimal, usage: PoolUsage, seen: QuotaObservation?, now: Instant,
+): BigDecimal? {
+    val withinLimit = appLimit - usage.settled - usage.reserved
+    if (mode !in OBSERVED_MODES) return withinLimit
+    if (seen == null || seen.observedAt < now - OBSERVATION_TTL) return null
+    // 관측 전에 보내고 아직 정산하지 않은 요청은 두 번 빠질 수 있다. 다음 관측에서 풀린다
+    val settledSince = usage.settled - seen.settledWatermark
+    return minOf(withinLimit, seen.providerRemaining - settledSince - usage.reserved)
+}
+
+/** 계약의 10진 문자열. 지수와 뒤 0 이 없다. */
+internal fun BigDecimal.plainText(): String = stripTrailingZeros().toPlainString()
 
 private fun sameAmount(a: BigDecimal?, b: BigDecimal?) = if (a == null || b == null) a == b else a.compareTo(b) == 0
 

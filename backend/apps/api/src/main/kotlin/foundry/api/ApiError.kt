@@ -24,7 +24,7 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     /** 되돌리기 어려운 작업인데 최근에 2단계 인증을 확인하지 않았다. */
     RECENT_MFA_REQUIRED(HttpStatus.FORBIDDEN, "최근 2단계 인증이 필요합니다"),
 
-    /** 멤버지만 이 행동의 권한이 없거나, 관리자가 아닌데 채널을 만들려 한다. 멤버가 아니면 [RESOURCE_NOT_FOUND] 다(ADR-020). */
+    /** 멤버지만 이 행동의 권한이 없거나, 관리자만 하는 일을 관리자가 아닌 사람이 요청한다. 멤버가 아니면 [RESOURCE_NOT_FOUND] 다(ADR-020). */
     CHANNEL_ACCESS_DENIED(HttpStatus.FORBIDDEN, "이 행동의 권한이 없습니다"),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "자원을 찾을 수 없습니다"),
     VALIDATION_FAILED(HttpStatus.BAD_REQUEST, "요청 형식이 올바르지 않습니다"),

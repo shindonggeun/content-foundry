@@ -9,6 +9,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.InputStream
 import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -51,6 +52,12 @@ class IntegerField(name: String, private val range: LongRange, required: Boolean
     override fun text(value: JsonNode) = value.longValue().toString()
 }
 
+class BooleanField(name: String, required: Boolean = true) : BodyField(name, required) {
+    override fun valueProblem(value: JsonNode): String? = if (value.isBoolean) null else "true 나 false 여야 합니다"
+
+    override fun text(value: JsonNode) = value.booleanValue().toString()
+}
+
 /** 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. 필수여도 [nullable] 이면 null 은 받는다. */
 class TextField(
     name: String,
@@ -87,6 +94,10 @@ private val IDEMPOTENCY_KEY = Regex("[!-~]{8,128}")
 private val ETAG = Regex("\"(0|[1-9][0-9]{0,8})\"")
 private val TIME_CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
 internal val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+/** `contracts/openapi.yaml` 의 `UtcInstant`. `Instant.parse` 는 `+09:00` 도 받으므로 모양을 먼저 본다. */
+internal val UTC_INSTANT =
+    Regex("""[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z""")
 
 /** 중복 키는 뒤의 값으로 조용히 덮이지 않게 거절한다. */
 private val strictJson = JsonMapper.builder()
@@ -147,6 +158,13 @@ internal fun JsonNode.unknownFields(known: Set<String>, at: String = ""): List<E
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */
 fun parseUuid(name: String, value: String): UUID =
     if (UUID_TEXT.matches(value)) UUID.fromString(value) else invalid(name, "소문자 UUID 여야 합니다")
+
+/** [UTC_INSTANT] 를 통과한 값. 모양은 맞지만 달력에 없는 날(2월 30일)이 남는다. */
+fun parseInstant(path: String, value: String): Instant = try {
+    Instant.parse(value)
+} catch (_: DateTimeParseException) {
+    invalid(path, "없는 날짜입니다")
+}
 
 fun HttpServletRequest.idempotencyKey(): String =
     getHeaders("Idempotency-Key").toList().singleOrNull()?.takeIf(IDEMPOTENCY_KEY::matches)

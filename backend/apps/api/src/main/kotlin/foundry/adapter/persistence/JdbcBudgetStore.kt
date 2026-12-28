@@ -3,6 +3,7 @@ package foundry.adapter.persistence
 import foundry.application.budget.BlockReason
 import foundry.application.budget.BudgetRequest
 import foundry.application.budget.BudgetStore
+import foundry.application.budget.CashTotal
 import foundry.application.budget.Period
 import foundry.application.budget.PeriodUnit
 import foundry.application.budget.PoolUsage
@@ -25,34 +26,35 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
+private const val ACCOUNT_COLUMNS = "id, provider, label, source_mode, enabled"
+
+private const val PRICE_COLUMNS =
+    "id, provider, model, capability, unit, price_per_unit, currency, effective_at, checked_at, source_url"
+
 private const val POOL_COLUMNS =
-    "p.id, p.account_id, p.starts_at, p.ends_at, p.period_unit, p.anchor_day, p.reset_timezone, p.app_limit, " +
-        "p.blocked_reason, p.alerted_percent, p.version"
+    "p.id, p.account_id, p.pool_kind, p.unit, p.period_key, p.starts_at, p.ends_at, p.period_unit, p.anchor_day, " +
+        "p.reset_timezone, p.app_limit, p.blocked_reason, p.alerted_percent, p.version"
 
 private const val REQUEST_COLUMNS =
-    "id, request_key, account_id, model, capability, unit, estimated_max, input_hash, state, external_id, actual, " +
-        "cash_amount, cash_currency"
+    "id, request_key, job_id, account_id, model, capability, unit, estimated_max, input_hash, state, external_id, " +
+        "actual, cash_amount, cash_currency, created_at"
 
 private const val OBSERVATION_COLUMNS = "id, pool_id, provider_remaining, observed_at, settled_watermark"
 
 /** `p` 와 `q` 가 같은 한도의 기간이다. */
 private const val SAME_LIMIT = "p.account_id = q.account_id AND p.pool_kind = q.pool_kind AND p.unit = q.unit"
 
+/** 닫히지 않은 요청. `provider_requests_open_idx` 의 조건과 같은 글이라 그 인덱스를 쓴다. 파라미터로 넘기면 쓰지 못한다. */
+private const val OPEN_STATES = "('RESERVED', 'SUBMITTED', 'UNKNOWN')"
+
 /** `provider_accounts` 부터 `budget_ledger` 까지 V18 의 테이블 */
 @Repository
 class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
     /** 계정을 FK 로 가리키는 행의 INSERT 는 막지 않는다. */
     override fun lockAccount(accountId: UUID): ProviderAccount? = jdbc
-        .sql("SELECT id, provider, source_mode, enabled FROM provider_accounts WHERE id = :accountId FOR NO KEY UPDATE")
+        .sql("SELECT $ACCOUNT_COLUMNS FROM provider_accounts WHERE id = :accountId FOR NO KEY UPDATE")
         .param("accountId", accountId)
-        .query { rs, _ ->
-            ProviderAccount(
-                id = rs.uuid("id"),
-                provider = rs.getString("provider"),
-                sourceMode = SourceMode.valueOf(rs.getString("source_mode")),
-                enabled = rs.getBoolean("enabled"),
-            )
-        }
+        .query { rs, _ -> rs.toAccount() }
         .optional().getOrNull()
 
     override fun findPrice(
@@ -60,7 +62,7 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
     ): ProviderPrice? = jdbc
         .sql(
             """
-            SELECT id, currency FROM provider_price_versions
+            SELECT $PRICE_COLUMNS FROM provider_price_versions
             WHERE provider = :provider AND model = :model AND capability = :capability AND unit = :unit
               AND effective_at <= :at
             ORDER BY effective_at DESC LIMIT 1
@@ -71,7 +73,7 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         .param("capability", capability.name)
         .param("unit", unit.name)
         .param("at", at.atOffset(ZoneOffset.UTC))
-        .query { rs, _ -> ProviderPrice(rs.uuid("id"), rs.getString("currency")) }
+        .query { rs, _ -> rs.toPrice() }
         .optional().getOrNull()
 
     override fun findPools(accountId: UUID, unit: UsageUnit, at: Instant): List<QuotaPool> = jdbc
@@ -295,6 +297,72 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         appendLedger(requestId, if (state == RequestState.SETTLED) "SETTLE" else "RELEASE", actual, at)
     }
 
+    override fun findAccounts(): List<ProviderAccount> = jdbc
+        .sql("SELECT $ACCOUNT_COLUMNS FROM provider_accounts ORDER BY provider, label")
+        .query { rs, _ -> rs.toAccount() }
+        .list()
+
+    override fun findPrices(at: Instant): List<ProviderPrice> = jdbc
+        .sql(
+            """
+            SELECT DISTINCT ON (provider, model, capability, unit) $PRICE_COLUMNS FROM provider_price_versions
+            WHERE effective_at <= :at
+            ORDER BY provider, model, capability, unit, effective_at DESC
+            """,
+        )
+        .param("at", at.atOffset(ZoneOffset.UTC))
+        .query { rs, _ -> rs.toPrice() }
+        .list()
+
+    override fun findVisiblePools(at: Instant): List<QuotaPool> = jdbc
+        .sql(
+            """
+            SELECT $POOL_COLUMNS FROM quota_pools p
+            WHERE p.id IN (
+                    SELECT DISTINCT ON (q.account_id, q.pool_kind, q.unit) q.id FROM quota_pools q
+                    ORDER BY q.account_id, q.pool_kind, q.unit, (q.starts_at <= :at) DESC, q.starts_at DESC)
+                OR p.id IN (
+                    SELECT r.pool_id FROM budget_reservations r JOIN provider_requests o ON o.id = r.request_id
+                    WHERE o.state IN $OPEN_STATES)
+            ORDER BY p.pool_kind, p.unit, p.starts_at
+            """,
+        )
+        .param("at", at.atOffset(ZoneOffset.UTC))
+        .query { rs, _ -> rs.toPool() }
+        .list()
+
+    override fun unknownEstimates(): Map<UUID, BigDecimal> = jdbc
+        .sql(
+            """
+            SELECT r.pool_id, SUM(r.estimated_max) AS estimate
+            FROM budget_reservations r JOIN provider_requests o ON o.id = r.request_id
+            WHERE o.state = 'UNKNOWN' GROUP BY r.pool_id
+            """,
+        )
+        .query { rs, _ -> rs.uuid("pool_id") to rs.getBigDecimal("estimate") }
+        .list().toMap()
+
+    override fun cashTotals(): List<CashTotal> = jdbc
+        .sql(
+            """
+            SELECT account_id, cash_currency, SUM(cash_amount) AS amount, count(*) AS requests
+            FROM provider_requests WHERE state = 'SETTLED'
+            GROUP BY account_id, cash_currency ORDER BY cash_currency
+            """,
+        )
+        .query { rs, _ ->
+            CashTotal(
+                rs.uuid("account_id"), rs.getString("cash_currency"), rs.getBigDecimal("amount"), rs.getInt("requests"),
+            )
+        }
+        .list()
+
+    override fun findOpenRequests(limit: Int): List<BudgetRequest> = jdbc
+        .sql("SELECT $REQUEST_COLUMNS FROM provider_requests WHERE state IN $OPEN_STATES ORDER BY created_at, id LIMIT :limit")
+        .param("limit", limit)
+        .query { rs, _ -> rs.toRequest() }
+        .list()
+
     /** 예약한 한도마다 한 행. 양은 예약 행에서 읽는다. RELEASE 와 SETTLE 은 `event_key` 의 자리 하나를 나눠 쓴다. */
     private fun appendLedger(requestId: UUID, kind: String, settled: BigDecimal, at: Instant) {
         val (sign, slot) = if (kind == "RESERVE") "" to "RESERVE" else "-" to "CLOSE"
@@ -321,9 +389,33 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         .query { rs, _ -> rs.toRequest() }
         .optional().getOrNull()
 
+    private fun ResultSet.toAccount() = ProviderAccount(
+        id = uuid("id"),
+        provider = getString("provider"),
+        label = getString("label"),
+        sourceMode = SourceMode.valueOf(getString("source_mode")),
+        enabled = getBoolean("enabled"),
+    )
+
+    private fun ResultSet.toPrice() = ProviderPrice(
+        id = uuid("id"),
+        provider = getString("provider"),
+        model = getString("model"),
+        capability = getString("capability"),
+        unit = UsageUnit.valueOf(getString("unit")),
+        pricePerUnit = getBigDecimal("price_per_unit"),
+        currency = getString("currency"),
+        effectiveAt = instant("effective_at"),
+        checkedAt = instant("checked_at"),
+        sourceUrl = getString("source_url"),
+    )
+
     private fun ResultSet.toPool() = QuotaPool(
         id = uuid("id"),
         accountId = uuid("account_id"),
+        kind = getString("pool_kind"),
+        unit = UsageUnit.valueOf(getString("unit")),
+        periodKey = getString("period_key"),
         startsAt = instant("starts_at"),
         endsAt = instant("ends_at"),
         periodUnit = PeriodUnit.valueOf(getString("period_unit")),
@@ -346,6 +438,7 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
     private fun ResultSet.toRequest() = BudgetRequest(
         id = uuid("id"),
         requestKey = getString("request_key"),
+        jobId = getObject("job_id", UUID::class.java),
         accountId = uuid("account_id"),
         model = getString("model"),
         capability = Capability.valueOf(getString("capability")),
@@ -357,5 +450,6 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
         actual = getBigDecimal("actual"),
         cashAmount = getBigDecimal("cash_amount"),
         cashCurrency = getString("cash_currency"),
+        createdAt = instant("created_at"),
     )
 }

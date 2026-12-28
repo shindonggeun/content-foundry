@@ -1,0 +1,290 @@
+package foundry.api.budget
+
+import foundry.api.BooleanField
+import foundry.api.TextField
+import foundry.api.UTC_INSTANT
+import foundry.api.UUID_TEXT
+import foundry.api.expectedVersion
+import foundry.api.idempotencyKey
+import foundry.api.parseInstant
+import foundry.api.parseUuid
+import foundry.api.readJsonObject
+import foundry.api.readTextFields
+import foundry.api.toResponseEntity
+import foundry.api.traceId
+import foundry.application.auth.Session
+import foundry.application.budget.AccountBudget
+import foundry.application.budget.BlockReason
+import foundry.application.budget.BudgetAdmin
+import foundry.application.budget.BudgetRequest
+import foundry.application.budget.PoolBudget
+import foundry.application.budget.PricedAccount
+import foundry.application.budget.ProviderAccount
+import foundry.application.budget.ProviderPrice
+import foundry.application.budget.RequestState
+import foundry.application.budget.plainText
+import foundry.application.idempotency.IdempotentRequest
+import foundry.application.idempotency.StoredResponse
+import foundry.application.idempotency.requestHash
+import foundry.application.provider.Capability
+import foundry.application.provider.SourceMode
+import foundry.application.provider.UsageOutcome
+import foundry.application.provider.UsageUnit
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.context.annotation.Profile
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
+import java.util.UUID
+
+private val POOL_ID = TextField("poolId", 36..36, UUID_TEXT)
+private val PROVIDER_REMAINING = decimalField("providerRemaining")
+private val OBSERVED_AT = TextField("observedAt", 20..30, UTC_INSTANT)
+private val APP_LIMIT = decimalField("appLimit")
+private val BLOCKED = BooleanField("blocked")
+
+class BudgetsResponse(
+    val asOf: Instant,
+    val accounts: List<AccountBudgetResponse>,
+    val unresolvedRequests: List<UnresolvedRequestResponse>,
+    val unresolvedRequestsTruncated: Boolean,
+)
+
+class AccountBudgetResponse(
+    val id: UUID,
+    val provider: String,
+    val label: String,
+    val sourceMode: SourceMode,
+    val enabled: Boolean,
+    val cash: List<CashResponse>,
+    val cashUnknownSettlements: Int,
+    val pools: List<PoolResponse>,
+)
+
+class CashResponse(val currency: String, val settled: String)
+
+class PoolResponse(
+    val id: UUID,
+    val poolKind: String,
+    val unit: UsageUnit,
+    val periodKey: String,
+    val startsAt: Instant,
+    val endsAt: Instant,
+    val appLimit: String,
+    val reservedEstimate: String,
+    val unknownEstimate: String,
+    val settledActual: String,
+    val available: String?,
+    val observation: ObservationResponse?,
+    val blockedReason: BlockReason?,
+    val alertedPercent: Int,
+    val version: Int,
+)
+
+class ObservationResponse(val providerRemaining: String, val observedAt: Instant)
+
+/** 공급사의 참조와 입력 해시는 넣지 않는다. */
+class UnresolvedRequestResponse(
+    val id: UUID,
+    val requestKey: String,
+    val jobId: UUID?,
+    val accountId: UUID,
+    val provider: String,
+    val sourceMode: SourceMode,
+    val model: String,
+    val capability: Capability,
+    val unit: UsageUnit,
+    val estimatedMax: String,
+    val state: RequestState,
+    val accepted: Boolean,
+    val createdAt: Instant,
+)
+
+class ProviderAccountListResponse(val items: List<ProviderAccountResponse>)
+
+class ProviderAccountResponse(
+    val id: UUID,
+    val provider: String,
+    val label: String,
+    val sourceMode: SourceMode,
+    val enabled: Boolean,
+    val prices: List<PriceResponse>,
+)
+
+class PriceResponse(
+    val model: String,
+    val capability: String,
+    val unit: UsageUnit,
+    val cashFree: Boolean,
+    val pricePerUnit: String?,
+    val currency: String?,
+    val effectiveAt: Instant,
+    val checkedAt: Instant,
+    val sourceUrl: String?,
+)
+
+class RecordedObservationResponse(
+    val id: UUID,
+    val poolId: UUID,
+    val providerRemaining: String,
+    val observedAt: Instant,
+    val available: String?,
+)
+
+class ReconciledRequestResponse(val requestId: UUID, val state: UsageOutcome, val applied: Boolean)
+
+/** 관리자와 최근 2단계 인증 확인은 [BudgetAdmin] 이 한다. */
+@RestController
+@Profile("api")
+class BudgetController(private val budgets: BudgetAdmin, private val json: JsonMapper) {
+    @GetMapping("/api/v1/budgets")
+    fun overview(@AuthenticationPrincipal session: Session): BudgetsResponse {
+        val overview = budgets.overview(session.actor)
+        val accounts = overview.accounts.associate { it.account.id to it.account }
+        return BudgetsResponse(
+            overview.asOf,
+            overview.accounts.map { it.toResponse() },
+            overview.unresolved.map { it.toResponse(accounts.getValue(it.accountId)) },
+            overview.truncated,
+        )
+    }
+
+    @GetMapping("/api/v1/provider-accounts")
+    fun accounts(@AuthenticationPrincipal session: Session) =
+        ProviderAccountListResponse(budgets.accounts(session.actor).map { it.toResponse() })
+
+    @PostMapping("/api/v1/provider-accounts/{accountId}/quota-observations", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun recordObservation(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable accountId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val account = parseUuid("accountId", accountId)
+        val key = request.idempotencyKey()
+        val body = request.readTextFields(POOL_ID, PROVIDER_REMAINING, OBSERVED_AT)
+        val hash = requestHash("POST", "/api/v1/provider-accounts/$account/quota-observations", body)
+        return budgets.recordObservation(
+            session.actor,
+            account,
+            UUID.fromString(body.getValue("poolId")),
+            body.getValue("providerRemaining").toBigDecimal(),
+            parseInstant("/observedAt", body.getValue("observedAt")),
+            IdempotentRequest("recordQuotaObservation", key, hash),
+            request.traceId,
+        ) { seen, available ->
+            val recorded = RecordedObservationResponse(
+                seen.id, seen.poolId, seen.providerRemaining.plainText(), seen.observedAt, available?.plainText(),
+            )
+            StoredResponse(HttpStatus.CREATED.value(), json.writeValueAsString(recorded))
+        }.toResponseEntity()
+    }
+
+    @PutMapping("/api/v1/quota-pools/{poolId}/policy", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun changePolicy(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable poolId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<PoolResponse> {
+        val pool = parseUuid("poolId", poolId)
+        val expected = request.expectedVersion()
+        val body = request.readTextFields(APP_LIMIT, BLOCKED)
+        val changed = budgets.changePolicy(
+            session, pool, expected, body.getValue("appLimit").toBigDecimal(), body.getValue("blocked").toBoolean(),
+            request.traceId,
+        )
+        return ResponseEntity.ok().eTag("\"${changed.pool.version}\"").body(changed.toResponse())
+    }
+
+    @PostMapping("/api/v1/provider-requests/{requestId}/reconcile", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun reconcile(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable requestId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val target = parseUuid("requestId", requestId)
+        val key = request.idempotencyKey()
+        val body = request.readJsonObject(::reconcileProblems).toReconcile()
+        val hash = requestHash("POST", "/api/v1/provider-requests/$target/reconcile", body.fields)
+        return budgets.reconcile(
+            session, target, body.receipt, body.confirmedNotAccepted,
+            IdempotentRequest("reconcileProviderRequest", key, hash),
+            request.traceId,
+        ) { state, applied ->
+            StoredResponse(HttpStatus.OK.value(), json.writeValueAsString(ReconciledRequestResponse(target, state, applied)))
+        }.toResponseEntity()
+    }
+
+    private fun AccountBudget.toResponse() = AccountBudgetResponse(
+        id = account.id,
+        provider = account.provider,
+        label = account.label,
+        sourceMode = account.sourceMode,
+        enabled = account.enabled,
+        cash = cash.map { CashResponse(checkNotNull(it.currency), checkNotNull(it.amount).plainText()) },
+        cashUnknownSettlements = cashUnknown,
+        pools = pools.map { it.toResponse() },
+    )
+
+    private fun PoolBudget.toResponse() = PoolResponse(
+        id = pool.id,
+        poolKind = pool.kind,
+        unit = pool.unit,
+        periodKey = pool.periodKey,
+        startsAt = pool.startsAt,
+        endsAt = pool.endsAt,
+        appLimit = pool.appLimit.plainText(),
+        reservedEstimate = reserved.plainText(),
+        unknownEstimate = unknown.plainText(),
+        settledActual = settled.plainText(),
+        available = available?.plainText(),
+        observation = observation?.let { ObservationResponse(it.providerRemaining.plainText(), it.observedAt) },
+        blockedReason = pool.blockedReason,
+        alertedPercent = pool.alertedPercent,
+        version = pool.version,
+    )
+
+    private fun BudgetRequest.toResponse(account: ProviderAccount) = UnresolvedRequestResponse(
+        id = id,
+        requestKey = requestKey,
+        jobId = jobId,
+        accountId = accountId,
+        provider = account.provider,
+        sourceMode = account.sourceMode,
+        model = model,
+        capability = capability,
+        unit = unit,
+        estimatedMax = estimatedMax.plainText(),
+        state = state,
+        accepted = externalId != null,
+        createdAt = createdAt,
+    )
+
+    private fun PricedAccount.toResponse() = ProviderAccountResponse(
+        id = account.id,
+        provider = account.provider,
+        label = account.label,
+        sourceMode = account.sourceMode,
+        enabled = account.enabled,
+        prices = prices.map { it.toResponse() },
+    )
+
+    private fun ProviderPrice.toResponse() = PriceResponse(
+        model = model,
+        capability = capability,
+        unit = unit,
+        cashFree = currency == null,
+        pricePerUnit = pricePerUnit?.plainText(),
+        currency = currency,
+        effectiveAt = effectiveAt,
+        checkedAt = checkedAt,
+        sourceUrl = sourceUrl,
+    )
+}
