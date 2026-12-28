@@ -427,7 +427,7 @@ prefix: content-foundry.<env>. (예: content-foundry.dev.job.render.v1). Group I
 | job.render.v1 | jobId | render-v1 | 3/6 | scene/final render |
 | job.publish.v1 | channelId | publisher-v1 | 3/6 | 승인된 업로드/공개 |
 | job.analytics.v1 | channelId | analytics-v1 | 3/6 | 통계 |
-| 각 topic.dlt | 원래 key | operator/recovery | 원 topic과 동일 | poison/최종 실패 처리 |
+| 작업 topic과 workflow.events.v1의 .dlt | 원래 key | 구독 없음(운영자가 읽음) | 원 topic과 동일 | 봉투 결함만. 업무 실패는 보내지 않음(ADR-046) |
 
 동일 group worker가 partitions를 나눠 처리; partition보다 많은 consumer는 놀 수 있다. scene jobId로 key 분산해 하나의 콘텐츠 내 scene도 병렬. workflow event는 aggregateId(channel/topic/content) key로 전달 순서 추적, 단 async 실행 완료 순서/서로 다른 producer의 인과 순서는 보장하지 않으므로 DB version·revision·조건부 상태 검증 필수. publish는 channelId key + DB 채널별 durable lease 및 unique constraint로 직렬 정책. 장기 DB row lock 금지. 초기 executor slots discovery 1, research/verify/text/asset 각각 1~2(총 general worker 상한 적용), render 1, speech 1, publisher 1; provider quota 별도.
 
@@ -556,8 +556,8 @@ fun consume(command: JobCommand, ack: Acknowledgment) {
 
 - 업무 일시 실패(429/5xx/network): DB RETRY_WAIT + next_run_at + error. Retry-After 또는 exponential backoff(10s/30s/2m). jitter는 실제 공급사 한도가 생기는 단계에서 정한다. scheduler는 due retry에 대해서만 READY 상태 전환 + generation 증가 + outbox 삽입. partition sleep이나 새로운 DB polling queue 금지.
 - recovery scheduler는 expired RUNNING lease 확인. pure render/local 작업은 retry; 생성/업로드 제출 여부 불명은 NEEDS_RECONCILIATION, 자동 재제출 금지. max_attempts 소진은 FAILED + terminal error event. 업무 실패는 DLT에 보내지 않는다(ADR-046).
-- malformed/unsupported schema/deserialization은 Spring Kafka error handler로 제한 retry, DLT 발행 성공 확인 후 original offset commit. Metadata trace/error/topic/partition/offset/eventId 기록, 비밀 제거. DB 장애/포화는 recoverable infra 장애, pause/retry/alert 우선.
-- DLT re-drive는 원인 수정 후 관리자 승인, DB state 및 generation 검사, 새 eventId/dispatch_generation으로 outbox 재발행. 무작정 재게시/외부 부작용 반복하지 않는다.
+- malformed/unsupported schema/deserialization은 listener가 재시도 없이 DLT로 보내고, 발행 성공 확인 후 original offset commit. 확인하지 못하면 offset 유지. 헤더에는 원본 topic/partition/offset/timestamp, 받은 역할, 원인 코드와 필드 이름만 기록(ADR-046). DB 장애/포화는 recoverable infra 장애, pause/retry/alert 우선.
+- DLT re-drive는 원인 수정 후 채널 OWNER의 reconcile 요청, DB state 및 generation 검사, 새 eventId/dispatch_generation으로 outbox 재발행. 무작정 재게시/외부 부작용 반복하지 않는다.
 - Kafka EOS가 DB·Flow·YouTube까지 exactly-once를 보장하지 않는다. **at-least-once 배송 + 멱등 업무 상태 + 외부 결과 불명 reconciliation**. deterministic channel+revision+scene+step+parameter_hash; 외부 요청 전에 예산 reserve/request 기록 영속화; remote id/idem 지원이 없으면 확인 후 수동 재처리.
 - immutable asset finalization temp→검증→object 저장→DB 결과. attempt별 경로 사용, stale 결과 overwrite 금지; orphan grace period 및 참조 검사.
 - DB restore 뒤 publisher·유료 provider 먼저 OFF. DB 복구 시점과 Kafka offsets/inbox/외부 업로드 reconciliation 확인 후 재개.
@@ -759,6 +759,7 @@ Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보�
 | GET /api/v1/jobs/{id} | 시도/오류/상태 조회 |
 | POST /api/v1/jobs/{id}/retry | 실패 원인/권한 검증 후 retry |
 | POST /api/v1/jobs/{id}/cancel | 사용자 취소; 외부 요청은 별도 처리 |
+| POST /api/v1/jobs/{id}/reconcile | OWNER가 결과 불명 작업, 사라진 명령을 확인한 뒤 재발행 또는 종료 |
 | GET /api/v1/contents/{id}/events | SSE progress (권한/재연결) |
 | POST /api/v1/renders/{id}/approvals | 검수 및 output hash 승인 |
 | POST /api/v1/channels/{id}/connections/youtube | OAuth 연결 시작 |

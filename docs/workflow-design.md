@@ -14,9 +14,11 @@
 | `job.text.v1` / `job.asset.v1` / `job.speech.v1` / `job.render.v1` | `jobId` | `text-v1` / `asset-v1` / `speech-v1` / `render-v1` |
 | `job.caption.v1` / `job.visual-qa.v1` | `jobId` | `caption-v1` / `visual-qa-v1` |
 | `job.publish.v1` / `job.analytics.v1` | `channelId` | `publisher-v1` / `analytics-v1` |
-| `<원본 suffix>.dlt` | 원본 key | 승인된 복구 운영 경로 |
+| `<원본 suffix>.dlt`. 작업 토픽과 `workflow.events.v1`만 | 원본 key | 구독하지 않음. 운영자가 읽는다 |
 
 토픽은 manifest로 명시하고 앱 자동 생성을 끈다. 로컬 단일 브로커는 RF 1/minISR 1이다. 통합 테스트에서 테스트 토픽의 파티션을 2개 이상 두고, 브로커 1대에서도 그룹 재분배와 작업 병렬화를 확인한다. 공유 환경 초기 가설은 dev 3/prod 6 파티션, RF 3/minISR 2, 토픽 7일/DLT 14일이다. 적용 조건은 [인프라 통합](infra-integration.md)에 따른다.
+
+구독하는 토픽마다 `.dlt` 토픽이 먼저 있어야 한다. worker 계정에는 자기 작업 토픽의 `.dlt`, orchestrator 계정에는 `workflow.events.v1.dlt`의 쓰기 권한이 필요하다. 토픽이나 권한이 없으면 결함 레코드 하나가 그 파티션을 막는다([봉투 결함과 DLT](#봉투-결함과-dlt)).
 
 같은 역할의 consumer는 파티션을 나눠 수신한다. 장면별 `jobId`로 분산하고 worker 실행 슬롯과 provider 계정 한도를 함께 적용한다. 기록의 전달 순서와 실제 작업 완료 순서는 다를 수 있다. Publish의 채널별 실행 순서는 `channelId` key에 더해 DB 채널 lease와 활성 작업 제약으로 보장한다.
 
@@ -79,9 +81,9 @@ sequenceDiagram
 
 작업 종류마다 handler 하나가 업무를 맡고, 스레드, heartbeat, 결과 기록은 공통 실행기가 맡는다. handler는 정상으로 돌아오면 성공, 예외를 던지면 실패다.
 
-- **자리**: 작업 종류마다 `foundry.worker.slots`(기본 1)개다. 마지막 자리를 내주면 구독을 멈추고, 꽉 찼다가 비면 재개한다. 멈춘 동안에도 poll은 계속하므로 파티션을 잃지 않는다. 자리 수와 멈춤 요청은 한 잠금에서 바꿔 재개 신호를 잃지 않는다. 봉투 결함은 자리를 잡기 전에 걸러진다.
+- **자리**: 작업 종류마다 `foundry.worker.slots`(기본 1)개다. 마지막 자리를 내주면 구독을 멈추고, 꽉 찼다가 비면 재개한다. 멈춘 동안에도 poll은 계속하므로 파티션을 잃지 않는다. 자리 수와 멈춤 요청은 한 잠금에서 바꿔 재개 신호를 잃지 않는다. 봉투에 결함이 있는 레코드는 자리를 잡기 전에 DLT로 옮긴다.
 - **heartbeat**: 실행 직전에 한 번, 그 뒤 15초마다 lease를 지금부터 60초로 늘린다. 시작 heartbeat가 거절되거나 실패하면 실행하지 않는다. 실행 중의 일시 실패는 다음 주기에 다시 보낸다. 한 번은 최대 약 25초(연결 대기 5초, 소켓 제한 15초와 취소 약 5초)라, 한 번 끝까지 막혀도 마지막 성공에서 약 55초 뒤에 다시 보낸다. 쿼리 제한 10초는 서버에 취소를 요청하는 방식이라 서버가 응답 없이 멈추면 듣지 않는다. 그래서 orchestrator와 worker의 연결에 `socketTimeout` 15초를 둔다. `api`가 함께 켜진 프로세스에는 두지 않는다. Flyway가 같은 연결로 더 오래 걸리는 migration을 돌린다.
-- **lease 상실**: heartbeat가 거절되거나, 마지막으로 성공한 heartbeat를 부르기 직전부터 60초가 지나면 handler에 알리고(`lease.lost`) 스레드를 interrupt한다. 그 뒤의 결과는 버린다. DB는 그 뒤의 시각부터 lease를 세므로 worker가 먼저 안다. 만료는 DB를 부르지 않는 스레드가 판정해, heartbeat가 모두 막혀 있어도 늦지 않는다. 막힌 heartbeat는 완료와 자리 반납을 막지 않고, 완료를 시작한 뒤에 온 거절은 무시한다.
+- **lease 상실**: 작업이 취소되거나 회수돼 heartbeat가 거절되거나, 마지막으로 성공한 heartbeat를 부르기 직전부터 60초가 지나면 handler에 알리고(`lease.lost`) 스레드를 interrupt한다. 그 뒤의 결과는 버린다. DB는 그 뒤의 시각부터 lease를 세므로 worker가 먼저 안다. 만료는 DB를 부르지 않는 스레드가 판정해, heartbeat가 모두 막혀 있어도 늦지 않는다. 막힌 heartbeat는 완료와 자리 반납을 막지 않고, 완료를 시작한 뒤에 온 거절은 무시한다.
 - **완료**: 작업 `SUCCEEDED`, 시도 마감, `JOB_SUCCEEDED` 이벤트를 함께 커밋한다. 결과 값은 `jobs`에 두지 않는다. 산출물은 그 테이블을 만드는 기능이 같은 트랜잭션에 더한다.
 - **조건**: heartbeat, 완료, 실패 기록은 작업 행을 먼저 잠근 뒤 generation, token, `RUNNING`, 만료 전을 `clock_timestamp()`로 검사한다. 잠금과 검사를 한 `UPDATE`로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때 PostgreSQL이 조건을 다시 검사하지 않아 기다리는 동안 지난 만료를 놓친다.
 - **예외**: [실패 기록](#실패-기록)의 규칙으로 상태와 시도를 닫는다. lease를 잃었거나 종료 중이면 interrupt 때문에 난 예외일 수 있어 적지 않는다. 완료를 커밋하다 난 예외도 실패로 다시 적지 않는다. 이미 커밋됐을 수 있기 때문이다. 적지 못한 작업은 heartbeat가 멈춘 `RUNNING`이라 worker가 죽은 것과 같다. lease가 만료되면 [복구 스캔](#복구-스캔)이 회수해 다시 실행할지, 끝낼지, 사람에게 맡길지 정한다.
@@ -105,6 +107,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 - 다음 시도는 첫 실패 10초, 두 번째 30초, 그 뒤 2분 뒤다. 공급사가 알려 준 시간이 더 길면 24시간까지 따른다. 그보다 긴 대기는 사람이 볼 일이라, 24시간마다 다시 해 보다 시도를 다 쓰면 `FAILED`로 끝낸다. 작업 종류마다 자리가 하나라 시각을 흩뜨리지 않는다.
 - `last_error_code`에는 예외가 가진 코드나 `UNCLASSIFIED_ERROR`를 적고, 성공하면 지운다. 예외 메시지는 DB와 로그 어디에도 남기지 않는다.
 - `FAILED`로 닫을 때만 `JOB_FAILED` 이벤트를 함께 커밋한다. 업무 실패는 DLT로 보내지 않는다. 상태, 시도, 이벤트가 DB에 있어 DLT에 옮길 것이 없다.
+- `FAILED`와 `NEEDS_RECONCILIATION`에서는 사람이 [재처리](#사람이-하는-재처리)할 때까지 움직이지 않는다.
 
 ### 복구 스캔
 
@@ -124,6 +127,45 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 - 이 버전이 모르는 작업 종류는 건드리지 않는다.
 - 필요한 작업이 실패하면 후속 작업은 `WAITING_DEPENDENCY`로 남는다. 실패한 작업을 다시 실행해 성공하면 결합이 연다.
 
+### 사람이 하는 재처리
+
+`POST /jobs/{jobId}`의 `retry`, `cancel`, `reconcile`은 권한을 확인한 뒤 작업 행을 `FOR UPDATE`로 잠그고, 잠근 행의 상태로 판정한다. 멱등 기록, 상태, 새 명령(outbox), 감사를 한 트랜잭션에 커밋한다. 표에 없는 상태는 409 `JOB_STATE_CONFLICT`이고 아무것도 쓰지 않는다. 권한은 [채널 역할](contracts.md#채널-역할)에 있다.
+
+| 요청 | 받는 상태 | 결과 |
+| --- | --- | --- |
+| retry | `FAILED`, 외부 효과 없음 | `READY`, generation +1, 새 명령 |
+| cancel | `WAITING_DEPENDENCY`, `READY`, `RETRY_WAIT`, `AWAITING_INPUT`, `BLOCKED` | `CANCELLED` |
+| cancel | `RUNNING`, 외부 효과 없음 | `CANCELLED`. lease를 지우고 시도를 `CANCELLED`로 닫음 |
+| cancel | `RUNNING`, 외부 효과 있음 | `NEEDS_RECONCILIATION`, `last_error_code`는 `CANCEL_REQUESTED`. 시도는 위와 같이 닫음 |
+| reconcile `REDISPATCH` | `NEEDS_RECONCILIATION`, `READY`, 외부 효과가 있는 작업의 `FAILED` | `READY`, generation +1, 새 명령 |
+| reconcile `ABANDON` | `NEEDS_RECONCILIATION` | `CANCELLED` |
+
+- 새 명령을 낼 때 남은 시도가 없으면 `max_attempts`를 하나 늘린다. 늘리지 않으면 새 명령이 `ATTEMPTS_EXHAUSTED`로 무시된다. `last_error_code`는 다음 실행이 끝날 때까지 남는다.
+- 취소와 완료가 겹치면 행을 먼저 잠근 쪽만 적용된다. 취소가 먼저면 완료는 lease가 없어 아무것도 쓰지 못하고, 완료가 먼저면 취소가 409다. 실행 중이던 handler는 다음 heartbeat(최대 15초)가 거절될 때 중단된다. interrupt에 반응하지 않는 handler는 끝날 때까지 자리를 잡고 있지만 결과는 버려진다.
+- 외부 효과가 있는 작업은 실행 중에 취소해도 요청이 이미 접수됐을 수 있다. 끝난 것으로 적지 않고 사람이 대조하게 한다.
+- 외부 효과가 있는 작업의 `FAILED`는 retry로 열지 않는다. 공급사가 접수한 뒤 실패로 끝낸 요청일 수 있어 다시 보내면 비용이 또 든다. OWNER가 외부 상태를 확인하고 `REDISPATCH`한다.
+- `reconcile`은 DB로 알 수 없는 사실을 OWNER가 확인하고 책임지는 요청이다. `NEEDS_RECONCILIATION`은 공급사에서 요청 키 `<jobId>:<generation>`을 찾아, 접수되지 않았으면 `REDISPATCH`, 접수됐거나 그만두려면 `ABANDON`이다. lease를 잃은 실행이 멈추지 않았으면 뒤늦게 요청을 보낼 수 있으므로, worker 로그에서 그 실행이 끝난 것도 확인한다. `READY`는 명령이 토픽에 없는 것을 확인했을 때만 `REDISPATCH`한다. 명령이 밀려 있을 뿐이어도 앞의 명령은 `STALE_GENERATION`으로 무시되므로 두 번 실행되지는 않는다.
+- `reconcile`은 확인한 작업의 `dispatchGeneration`을 함께 받는다. 그 사이 다른 사람이나 스캔이 다시 배정했으면 확인한 내용이 지금 작업의 것이 아니므로 409다.
+- 취소는 결과 이벤트를 만들지 않는다. 취소한 작업을 기다리던 후속 작업은 `WAITING_DEPENDENCY`로 남으므로 필요 없으면 따로 취소한다. `CANCELLED`에서 나가는 전이는 없다.
+
+### 봉투 결함과 DLT
+
+작업 명령과 결과 이벤트의 봉투가 깨졌거나 지원하지 않는 버전이면 다시 읽어도 결과가 같다. 어느 작업의 것인지도 믿을 수 없어 DB에는 아무것도 적지 않는다. listener가 레코드를 `<원본 토픽>.dlt`로 보내고, broker의 확인을 받은 뒤 offset을 확정하고, 다음 레코드로 간다.
+
+- 확인하지 못하면(실패, 시간 초과) offset을 그대로 두고 5초 간격으로 다시 보낸다. 그동안 그 파티션의 뒤 레코드는 처리되지 않는다.
+- 확인은 받았는데 offset을 확정하기 전에 중단되면 같은 레코드가 DLT에 두 번 들어간다. 원본의 파티션과 offset이 같으면 같은 레코드다.
+- key와 본문은 받은 그대로 두고 아래 헤더를 더한다. 원인은 필드 이름으로만 적는다. 예외 메시지와 받은 값은 헤더와 로그에 넣지 않는다. ERROR 로그에는 레코드 위치와 필드를 남긴다.
+- DLT는 자동으로 다시 넣지 않는다. 결함 레코드를 넘긴 작업은 `READY`로 남으므로 원인을 고친 뒤 `reconcile`의 `REDISPATCH`로 새 명령을 낸다. 결과 이벤트를 넘겼으면 [복구 스캔](#복구-스캔)이 후속 작업을 연다. 절차는 [복구 절차](recovery-runbook.md)에 있다.
+
+| 헤더(문자열) | 값 |
+| --- | --- |
+| `dlt-original-topic`, `dlt-original-partition`, `dlt-original-offset`, `dlt-original-timestamp` | 원본 레코드의 위치와 시각(epoch ms) |
+| `dlt-consumer-role` | 받은 쪽의 group suffix |
+| `dlt-reason` | `UNSUPPORTED_VERSION`(`schemaVersion`이 1이 아니거나 읽을 수 없음), `ENVELOPE_INVALID`(그 밖) |
+| `dlt-field` | 결함이 있는 필드. JSON으로 읽지 못하면 `body` |
+
+알림 토픽은 이 방식을 쓰지 않는다. 결함이 있는 요청은 [알림 요청](#알림-요청)의 표대로 넘긴다.
+
 ### 완료 결합
 
 후속 작업과 의존 행(`job_dependencies`)은 fan-out할 때 형제와 한 트랜잭션에 만든다. `orchestrator`는 결과 이벤트를 받을 때마다 끝난 작업을 기다리던 작업을 다시 확인하고, 필요한 작업이 모두 `SUCCEEDED`면 `READY`로 바꾸며 실행 명령을 넣는다. 의존이 이미 모두 끝난 작업은 열어 줄 이벤트가 오지 않으므로 처음부터 `READY`로 만든다.
@@ -140,7 +182,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 
 ### 알림 요청
 
-`orchestrator`가 `workflow.notifications.v1`을 읽어 알림과 기기별 전송 행을 만든다. 작업 명령과 달리 결함이 있는 레코드에서 멈추지 않는다. 알림은 상태를 바꾸지 않고, 멈추면 멈췄다고 알릴 수단이 사라지기 때문이다([ADR-043](decisions.md)). 위에서부터 처음 맞는 줄을 적용한다.
+`orchestrator`가 `workflow.notifications.v1`을 읽어 알림과 기기별 전송 행을 만든다. 작업 명령과 달리 결함이 있는 레코드를 DLT로 옮기지 않고 넘긴다. 알림은 상태를 바꾸지 않고, DLT에 보내지 못해 멈추면 멈췄다고 알릴 수단이 사라지기 때문이다([ADR-043](decisions.md)). 위에서부터 처음 맞는 줄을 적용한다.
 
 | 조건 | 처리 |
 | --- | --- |
@@ -175,10 +217,10 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 - 알림을 요청하는 기능은 아직 없다. 종류와 받는 쪽만 있고, 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 운영 handler가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 가짜 작업은 테스트에만 있다. 후속 작업을 만드는 운영 fan-out도 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
-- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. `orchestrator`도 결과 이벤트의 봉투 결함에 같은 방식으로 멈추며 relay와 복구 스캔은 계속 돈다. DLT는 다음 PR(#21)이 더한다.
+- 본문이 토픽의 `max.message.bytes`에 거의 닿는 결함 레코드는 헤더를 더하면 `.dlt`에 들어가지 않아 그 파티션을 막는다. 앱이 만드는 봉투는 이 크기에 닿지 않는다. 이런 레코드가 오면 `.dlt` 토픽의 상한을 늘린다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
-- 외부 효과가 있는 작업 종류는 아직 없다. 실패한 작업의 재시도, 취소, `NEEDS_RECONCILIATION`의 대조는 다음 PR(#21)의 API가 더한다. 그전에는 `FAILED`와 `NEEDS_RECONCILIATION`에서 움직이지 않는다.
-- 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없다.
+- 외부 효과가 있는 작업 종류는 아직 없다. 그래서 `NEEDS_RECONCILIATION`은 테스트에서만 생긴다. 공급사에서 받은 결과를 다시 쓰는 대조와 영수증 정산은 그런 종류를 만드는 기능이 더한다.
+- 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없어 사람이 확인하고 [다시 낸다](#사람이-하는-재처리).
 - offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
 - 결합은 승인과 revision을 아직 보지 않는다. 지금 작업의 대상은 채널뿐이다.
 - 이벤트별 `payload` 검사는 아직 없다.
@@ -193,15 +235,15 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 | 상황 | 상태와 동작 |
 | --- | --- |
 | 배치 직후 포화 또는 일시 DB 불가 | durable acceptance 이전이면 해당 offset을 보존하고 간격을 둔 재시도·알림. 횟수를 다 써도 레코드를 건너뛰지 않는다 |
-| 명령 주소/스키마 손상, 지원하지 않는 버전 | 원인과 원본 위치를 안전한 메타데이터로 남기고 DLT 발행 확인 후 ACK |
+| 명령 주소/스키마 손상, 지원하지 않는 버전 | 원인과 원본 위치를 헤더로 남기고 DLT 발행을 확인한 뒤 ACK. 확인하지 못하면 offset을 유지하고 다시 시도 |
 | 업무의 일시 오류 | `RETRY_WAIT` + `next_run_at`. due scheduler가 `READY`와 새 generation/eventId를 같은 트랜잭션으로 발행 |
 | 로컬 작업 lease 만료 | 만료 여부를 원자적으로 확인해 회수. 이전 token의 heartbeat/완료/실패 기록은 거절 |
 | 사람 작업 대기 | `AWAITING_INPUT`. 슬롯과 lease 해제, 재개 시 변경된 입력과 승인을 다시 확인 |
-| 외부 효과 또는 비용 결과 불명. 그런 종류의 lease 만료도 같다 | `NEEDS_RECONCILIATION`. 외부 식별자와 요청 기록을 대조한 후 승인된 조치 |
-| 최대 시도 소진, 다시 해도 같은 실패 | `FAILED` + `JOB_FAILED`. DLT에는 보내지 않는다. 관리자 re-drive는 현재 DB 상태로 재검증 후 새 generation |
-| 취소 | 대기·수락 상태는 현재 lease/generation을 무효화. 외부 요청 진행 중이면 대조가 끝날 때까지 결과 확정 보류 |
+| 외부 효과 또는 비용 결과 불명. 그런 종류의 lease 만료도 같다 | `NEEDS_RECONCILIATION`. OWNER가 외부 식별자와 요청 기록을 대조한 뒤 다시 내거나 그만둠 |
+| 최대 시도 소진, 다시 해도 같은 실패 | `FAILED` + `JOB_FAILED`. DLT에는 보내지 않는다. 사람이 다시 열면 현재 상태를 다시 확인하고 새 generation을 낸다. 외부 효과가 없으면 EDITOR 이상의 retry, 있으면 OWNER의 reconcile이다 |
+| 취소 | `CANCELLED`. 실행 중이면 lease를 지워 뒤에 온 결과를 거절. 외부 효과가 있는 작업이 실행 중이면 `NEEDS_RECONCILIATION`으로 두고 대조한 뒤 확정 |
 
-업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. generation은 새 명령을 낼 때만 오르고, `FAILED`처럼 끝내는 전이에서는 오르지 않는다. 외부 효과가 있는 종류는 작업 하나에 요청 하나만 제출하고, 그 키는 `<jobId>:<generation>`으로 만든다. 이런 종류의 generation은 자동 경로에서는 앞의 요청이 접수되지 않은 것이 확실할 때만 오르므로, 키마다 한 번만 보내면 중복 요청이 없다. `attempt`는 되돌리지 않는다. 종료나 lease 만료로 끝난 실행도 시도로 세므로, 오래 걸리는 작업이 배포로 세 번 중단되면 `FAILED`가 된다. `max_attempts`는 사람이 재처리하거나 사람의 입력을 기다린 뒤 재개할 때처럼 실패가 아닌 이유로 시도를 하나 더 쓸 때만 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
+업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. generation은 새 명령을 낼 때만 오르고, `FAILED`처럼 끝내는 전이에서는 오르지 않는다. 외부 효과가 있는 종류는 작업 하나에 요청 하나만 제출하고, 그 키는 `<jobId>:<generation>`으로 만든다. 이런 종류의 generation은 자동 경로에서는 앞의 요청이 접수되지 않은 것이 확실할 때만 오른다. 그 밖에는 OWNER가 외부 상태를 확인하고 `REDISPATCH`할 때만 오른다. 그래서 키마다 한 번만 보내면 모르는 사이에 같은 요청이 되풀이되지 않는다. `attempt`는 되돌리지 않는다. 종료나 lease 만료로 끝난 실행도 시도로 세므로, 오래 걸리는 작업이 배포로 세 번 중단되면 `FAILED`가 된다. `max_attempts`는 사람이 재처리하거나 사람의 입력을 기다린 뒤 재개할 때처럼 실패가 아닌 이유로 시도를 하나 더 쓸 때만 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
 
 heartbeat 15초, lease 60초로 시작한다. heartbeat 주기는 lease의 1/3을 넘지 못하고, 넘으면 worker가 뜨지 않는다. worker 또는 relay가 생긴 효과를 잃지 않도록 파일은 attempt별 임시 경로에 쓴 뒤 checksum을 검사하고, 유효 token이 확보한 결과만 참조한다.
 
