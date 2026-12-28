@@ -6,6 +6,7 @@ export type LoginRequest = Schemas['LoginRequest'];
 export type Channel = Schemas['Channel'];
 export type ChannelCreate = Schemas['ChannelCreate'];
 export type Asset = Schemas['Asset'];
+export type StorageUsage = Schemas['StorageUsage'];
 export type AssetUploadCreate = Schemas['AssetUploadCreate'];
 type ChannelPage = Schemas['ChannelPage'];
 type ErrorBody = Schemas['Error'];
@@ -142,6 +143,27 @@ export const createAssetUpload = (body: AssetUploadCreate, csrfToken: string, id
   });
 
 export const getAsset = (assetId: string, signal: AbortSignal) => request<Asset>(`/api/v1/assets/${assetId}`, { signal });
+
+/** 확정한 파일만, 최근에 확정한 것부터 온다. */
+export function listChannelAssets(
+  channelId: string,
+  {
+    kind = null,
+    rightsStatus = null,
+    cursor = null,
+  }: { kind?: Asset['kind'] | null; rightsStatus?: Asset['rightsStatus'] | null; cursor?: string | null } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({
+    ...(kind && { kind }),
+    ...(rightsStatus && { rightsStatus }),
+    ...(cursor !== null && { cursor }),
+  }).toString();
+  return request<Schemas['AssetPage']>(`/api/v1/channels/${channelId}/assets${query && `?${query}`}`, { signal });
+}
+
+export const getStorageUsage = (channelId: string, signal?: AbortSignal) =>
+  request<StorageUsage>(`/api/v1/channels/${channelId}/storage-usage`, { signal });
 
 /** 같은 파일의 확정은 몇 번을 보내도 같은 요청이라 키가 하나다. */
 export const completeAssetUpload = (assetId: string, csrfToken: string, signal: AbortSignal) =>

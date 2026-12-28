@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test } from '@playwright/test';
+import { expectNoOverflow } from './support';
 
 // 저장소가 켜진 API 를 흉내 낸다. 프록시와 브라우저는 실제다
 test.use({ baseURL: 'http://127.0.0.1:3001' });
@@ -47,6 +48,15 @@ const view = (assetId: string, { fields, body, ready }: Stored) => ({
   contentUrl: ready ? `/api/v1/assets/${assetId}/content` : null,
 });
 
+// 올릴 때 받은 값은 타입이 없다
+type View = ReturnType<typeof view> & { kind: string; sizeBytes: number };
+
+function usage(items: View[]) {
+  const sum = (of: View[]) => ({ fileCount: of.length, totalBytes: of.reduce((total, item) => total + item.sizeBytes, 0) });
+  const byKind = ['VIDEO', 'AUDIO', 'IMAGE', 'CAPTION'].map((kind) => ({ kind, ...sum(items.filter((item) => item.kind === kind)) }));
+  return { ...sum(items), byKind };
+}
+
 async function answer(req: IncomingMessage, res: ServerResponse) {
   const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
   const [, id = '', action = ''] = /^\/api\/v1\/assets\/([^/?]+)\/?(\w*)/.exec(req.url!) ?? [];
@@ -64,6 +74,14 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
 
   if (req.url === '/api/v1/auth/session') return json(200, session);
   if (req.url === '/api/v1/channels') return json(200, { items: [channel], nextCursor: null });
+  const url = new URL(req.url!, 'http://api');
+  const ready = [...assets].filter(([, stored]) => stored.ready).map(([assetId, stored]) => view(assetId, stored) as View);
+  if (url.pathname === `/api/v1/channels/${channel.channelId}/assets`) {
+    const [kind, rights] = [url.searchParams.get('kind'), url.searchParams.get('rightsStatus')];
+    const items = ready.filter((item) => (!kind || item.kind === kind) && (!rights || item.rightsStatus === rights));
+    return json(200, { items, nextCursor: null });
+  }
+  if (url.pathname === `/api/v1/channels/${channel.channelId}/storage-usage`) return json(200, usage(ready));
   if (id === 'uploads') {
     const assetId = randomUUID();
     assets.set(assetId, { fields: JSON.parse(body.toString()), body: null, ready: false });
@@ -155,4 +173,31 @@ test('음성을 앞뒤로 넘기면 그 구간을 Range 로 받는다', async ({
   expect(Math.max(...starts())).toBeGreaterThan(rate * 100);
   expect(await seek(5)).toBe(5);
   await expect(page.getByText(/재생하지 못하는/)).toHaveCount(0);
+});
+
+test('보관함에서 거른 조건은 파일을 열었다 돌아와도 남는다', async ({ page }) => {
+  const add = (kind: string, mediaType: string, sourceNote: string) =>
+    assets.set(randomUUID(), {
+      fields: { channelId: channel.channelId, kind, mediaType, sizeBytes: 3, sourceNote },
+      body: Buffer.from('abc'),
+      ready: true,
+    });
+  const note = '긴메모'.repeat(40);
+  add('IMAGE', 'image/png', note);
+  add('CAPTION', 'text/vtt', '자막 파일');
+
+  await page.goto(`/channels/files?id=${channel.channelId}`);
+  await expect(page.getByText('전체 2개 · 6B')).toBeVisible();
+  await expect(page.getByText('자막 파일')).toBeVisible();
+  await page.getByRole('group', { name: '종류' }).getByRole('button', { name: '이미지' }).click();
+  await expect(page.getByText('자막 파일')).toHaveCount(0);
+  await expectNoOverflow(page);
+
+  await page.getByRole('link', { name: `${note} 열기` }).click();
+  await expect(page.getByRole('link', { name: '내려받기' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(`/channels/files?id=${channel.channelId}&kind=IMAGE`);
+  await expect(page.getByRole('group', { name: '종류' }).getByRole('button', { name: '이미지' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(note, { exact: true })).toBeVisible();
+  await expect(page.getByText('자막 파일')).toHaveCount(0);
 });

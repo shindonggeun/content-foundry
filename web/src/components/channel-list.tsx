@@ -69,6 +69,9 @@ function ChannelItem({ channel }: { channel: Channel }) {
         <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${channel.slug} 제작 설정`} className={button}>
           제작 설정
         </Link>
+        <Link href={`/channels/files?id=${channel.channelId}`} aria-label={`${channel.slug} 파일 보관함`} className={button}>
+          파일 보관함
+        </Link>
         <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${channel.slug} 음악과 효과음`} className={button}>
           음악과 효과음
         </Link>

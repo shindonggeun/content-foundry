@@ -29,8 +29,8 @@ export function ImportList() {
     <section className="flex flex-col gap-3">
       <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">이번에 가져온 파일</h2>
       <p className="text-sm text-muted">
-        보관함 전체가 아닙니다. 새로고침하면 이 목록은 사라지지만, 가져온 파일은 서버에 남아 있어 파일 주소로 다시 열
-        수 있습니다.
+        보관함 전체가 아닙니다. 새로고침하면 이 목록은 사라지지만, 가져온 파일은 채널의 파일 보관함에서 다시 열 수
+        있습니다.
       </p>
       {items.length === 0 ? (
         <p>아직 없습니다</p>

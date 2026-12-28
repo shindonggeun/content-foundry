@@ -104,6 +104,9 @@ function Details({ assetId }: { assetId: string }) {
           </div>
         ))}
       </dl>
+      <Link href={`/channels/files?id=${asset.channelId}`} className={button}>
+        이 채널의 파일 보관함
+      </Link>
     </>
   );
 }

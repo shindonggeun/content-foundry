@@ -125,6 +125,16 @@ test('이미 쓰는 slug 의 이유와 traceId 를 보이고, 모든 화면이 3
   await expectFits();
 });
 
+test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async ({ page }) => {
+  const slug = newSlug();
+  await logIn(page);
+  await createChannel(page, slug);
+  await page.getByRole('link', { name: `${slug} 파일 보관함` }).click();
+  await expect(page.getByText('확정한 파일이 없습니다')).toBeVisible();
+  await expect(page.getByText('전체 0개 · 0B')).toBeVisible();
+  await expectNoOverflow(page);
+});
+
 // CI 의 API 는 저장소가 꺼져 있다. 켜진 흐름은 files.spec.ts 가 본다
 test('저장소가 꺼져 있으면 가져오기를 완료로 보이지 않고 안내한다', async ({ page }) => {
   await logIn(page);
