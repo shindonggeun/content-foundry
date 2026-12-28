@@ -1,6 +1,6 @@
 # 인터페이스와 데이터 계약
 
-이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE와 `PATCH /contents`는 #22, 예산과 reconcile은 #23)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
+이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE와 `PATCH /contents`는 #22, 예산과 공급사 요청의 정산은 #23)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
 
 ## PostgreSQL과 일관성
 
@@ -91,7 +91,7 @@
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 공급사 호출이 한 번. 중지는 여러 번 보내도 같음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
-| 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
+| 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, dispatchGeneration}`을 받는다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
@@ -119,7 +119,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
 | `VERSION_CONFLICT` / `APPROVAL_STALE` | 409 | 편집 버전 또는 승인 해시 불일치 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
-| `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel |
+| `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `dispatchGeneration`이 현재 값과 다름 |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
@@ -234,9 +234,9 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |
 | 대화 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
-| 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
+| 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
-| 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
+| 작업 대조(결과 불명, 외부 효과가 있는 작업의 실패, 사라졌거나 DLT로 간 명령), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 제작 설정 변경 | 404 | 403 | 403 | 403 | 가능 |
 
@@ -346,9 +346,18 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 `inbox_events.consumer_role`은 [토픽 표](workflow-design.md#토픽과-병렬-실행)의 group suffix와 같다. 실제 그룹 ID는 토픽처럼 `content-foundry.<env>.`를 앞에 붙인다. 환경 이름은 `KAFKA_ENV`로 받고 기본값이 없다. 무시한 이유(`reason`)의 목록은 worker는 [수락 판정](workflow-design.md#수락-판정), 결과 이벤트는 [완료 결합](workflow-design.md#완료-결합), 알림은 [알림 요청](workflow-design.md#알림-요청)에 있다. 결과 이벤트의 이유는 `UNKNOWN_EVENT_TYPE` 하나다.
 
-[복구 스캔](workflow-design.md#복구-스캔)이 내는 명령의 `occurredAt`은 작업을 `READY`로 바꾼 시각이고 `causationId`는 null이다. 접수 시각을 다시 쓰지 않는다.
+[복구 스캔](workflow-design.md#복구-스캔)과 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리)가 내는 명령의 `occurredAt`은 작업을 `READY`로 바꾼 시각이고 `causationId`는 null이다. 접수 시각을 다시 쓰지 않는다. 취소는 이벤트를 만들지 않는다.
 
-`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`와 `UNCLASSIFIED_ERROR`이고 나머지는 작업 종류가 정한다.
+작업에 대한 사람의 변경은 `audit_log`에 `entity_type`이 `JOB`인 행으로 남는다. `safe_details`의 `generation`은 바꾼 뒤의 값이다.
+
+| `action` | `safe_details` |
+| --- | --- |
+| `JOB_REQUESTED` | 없음 |
+| `JOB_RETRIED` | `from`, `generation` |
+| `JOB_CANCELLED` | `from`, `to`(`CANCELLED` 또는 `NEEDS_RECONCILIATION`) |
+| `JOB_RECONCILED` | `resolution`, `from`, `generation` |
+
+`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`이고 나머지는 작업 종류가 정한다.
 
 | `outcome` | 뜻 |
 | --- | --- |
@@ -357,6 +366,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `PERMANENT_ERROR` | 다시 해도 같은 실패 |
 | `OUTCOME_UNKNOWN` | 외부 효과가 있는 작업이 분류하지 않은 예외로 끝남 |
 | `LEASE_EXPIRED` | worker가 결과를 적지 못해 회수함 |
+| `CANCELLED` | 실행 중에 사람이 취소함. 외부 효과가 있는 작업은 결과를 모른다 |
 
 기존 consumer가 읽을 수 있는 선택 필드 추가로 v1을 확장한다. 기존 필드의 의미, 키, 필수 여부 또는 데이터 형태가 바뀌는 경우 별도 버전 및 생산자·소비자 전환 계획을 작성한다. 대표 v1 fixture는 `contracts/fixtures/`에 두고 계약 테스트가 읽는다.
 
