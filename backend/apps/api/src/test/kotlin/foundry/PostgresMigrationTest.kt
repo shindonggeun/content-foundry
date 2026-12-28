@@ -1021,7 +1021,7 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("title_not_blank", rss, "title" to " ")
         rejected("link_format", rss, "link" to "javascript:alert(1)")
         rejected("ratings", rss, "ratings" to Json("""{"INTEREST":1}"""))
-        listOf("""{"INTEREST":6}""", """{"INTEREST":null}""", """{"INTEREST":"5"}""", "[5]").forEach {
+        listOf("""{"INTEREST":6}""", """{"INTEREST":null}""", """{"INTEREST":"5"}""", """{"INTEREST":[5]}""", "[5]").forEach {
             rejected("ratings", manual, "ratings" to Json(it))
         }
         insert("discovery_signals", rss)

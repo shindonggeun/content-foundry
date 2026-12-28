@@ -12,6 +12,7 @@ import foundry.application.discovery.FeedOutcome
 import foundry.application.discovery.FeedPort
 import foundry.application.discovery.NewSignal
 import foundry.application.discovery.PickOutcome
+import foundry.application.discovery.Score
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.TopicCandidateStore
 import foundry.application.discovery.TopicSourceStore
@@ -54,6 +55,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
@@ -236,6 +238,30 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         assertEquals(null to null, outcome(job))
     }
 
+    /** P2-20. 종료 유예가 지나면 lease 는 남은 채 interrupt 만 걸린다. 끊긴 읽기를 실패로 적으면 모자란 후보로 고른다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `an execution interrupted by shutdown writes nothing`(throws: Boolean) {
+        record("이미 있던 후보")
+        source(FIRST) {
+            if (throws) throw InterruptedException()
+            Thread.currentThread().interrupt()
+            FeedOutcome.Failed("FEED_READ_FAILED")
+        }
+        source(SECOND) { error("읽지 않는다") }
+        val job = startScheduled()
+        handler().run(job, Lease())
+        assertTrue(Thread.interrupted(), "실행기가 볼 수 있게 표시를 남긴다")
+        assertEquals(listOf(FIRST), feeds.reads)
+        assertEquals(emptyList<String?>(), sourceErrors(job))
+        assertEquals(null to null, outcome(job))
+
+        feeds.answers[FIRST] = { read("하나") }
+        feeds.answers[SECOND] = { read("둘") }
+        handler().run(job, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+    }
+
     /** 읽을 출처가 없으면 고르기가 첫 쓰기다. */
     @Test
     fun `an execution that lost its lease picks nothing`() {
@@ -405,6 +431,18 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         assertEquals(listOf("REJECTED", "SELECTED"), listOf(first, second).map(::status))
     }
 
+    /** 이름을 바꾸려면 보관하고 다시 등록한다. 그때마다 관심이 오르면 순위가 틀린다. */
+    @Test
+    fun `an address registered again counts as one source`() {
+        repeat(2) {
+            val source = source(FIRST) { read("하나") }
+            handler().run(startScheduled(DATE.plusDays(it.toLong())), Lease())
+            sources.archive(source)
+        }
+        assertEquals(2, jdbc.count("discovery_signals WHERE channel_id = ?", channel))
+        assertEquals(10, rows("topic_candidates").single()["known_points"].intValue())
+    }
+
     /** P2-25. 피드와 CSV 가 같은 질문을 반대 순서로 가져온다. 들어온 순서대로 잠그면 서로를 기다린다. */
     @Test
     fun `the same questions in opposite order do not deadlock`() {
@@ -417,8 +455,8 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         val barrier = CyclicBarrier(2)
         // 첫 후보를 잠근 채 상대를 기다린다. 같은 후보에서 시작했다면 한쪽은 여기 오지 못하므로 1초 뒤에 간다
         val meeting = object : TopicCandidateStore by candidates {
-            override fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?) =
-                candidates.upsert(id, channelId, question, questionHash, memo)
+            override fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?, score: Score) =
+                candidates.upsert(id, channelId, question, questionHash, memo, score)
                     .also { runCatching { barrier.await(1, TimeUnit.SECONDS) } }
         }
         concurrently(2) { side ->

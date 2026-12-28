@@ -56,8 +56,12 @@ class DiscoveryHandler(
      * lease 를 아직 가졌을 때만 [write] 를 커밋한다. 작업 행을 커밋까지 잠그므로 그 사이 회수되거나 취소되지 않는다.
      * 잃었으면 쓰지 않고 false. heartbeat 를 새 트랜잭션으로 부르면 잠금이 먼저 풀린다.
      */
-    private fun whileLeased(job: AcceptedJob, write: () -> Unit): Boolean = transactions.execute {
-        completion.heartbeat(job).also { held -> if (held) write() else it.setRollbackOnly() }
+    private fun whileLeased(job: AcceptedJob, write: () -> Unit): Boolean {
+        // 종료 중이면 lease 는 남아 있지만, 끊긴 읽기가 실패로 저장되고 모자란 후보로 고르게 된다
+        if (Thread.currentThread().isInterrupted) return false
+        return transactions.execute {
+            completion.heartbeat(job).also { held -> if (held) write() else it.setRollbackOnly() }
+        }
     }
 
     /** 예상하지 못한 예외도 이 출처의 실패로 끝낸다. 하나 때문에 나머지를 읽지 못하면 안 된다. */
@@ -65,6 +69,7 @@ class DiscoveryHandler(
         val outcome = try {
             feeds.read(source.url)
         } catch (failure: Exception) {
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
             log.warn("출처를 읽다가 실패했습니다 sourceId={} cause={}", source.id, failure.kinds())
             FeedOutcome.Failed("FEED_READ_FAILED")
         }

@@ -16,8 +16,8 @@ const val MAX_URL_LENGTH = 2048
 val QUESTION_TEXT = ONE_LINE_TEXT.withoutHiddenText()
 val MEMO_TEXT = MULTI_LINE_TEXT.withoutHiddenText()
 
-/** 보여 주기만 하는 주소. `javascript:` 처럼 눌렀을 때 실행되는 것을 막는다. */
-val LINK_TEXT = Regex("""(?U)https?://[^\s\p{Cc}\p{Cs}]+""").withoutHiddenText()
+/** 보여 주기만 하는 주소. `javascript:` 처럼 눌렀을 때 실행되는 것과, 다른 곳처럼 보이게 하는 사용자 정보(`https://news.example@evil.example`)를 막는다. */
+val LINK_TEXT = Regex("""(?U)https?://[^\s\p{Cc}\p{Cs}/?#@]+([/?#][^\s\p{Cc}\p{Cs}]*)?""").withoutHiddenText()
 
 enum class CandidateStatus { OPEN, HOLD, REJECTED, SELECTED }
 
@@ -75,8 +75,8 @@ class CandidateStateConflictException(override val message: String) : RuntimeExc
 
 /** 후보를 여러 개 쓰거나 잠글 때는 질문 해시의 오름차순으로 한다. 순서가 다르면 수집과 가져오기가 서로를 기다린다. */
 interface TopicCandidateStore {
-    /** 같은 질문이 없으면 [id] 로 만들고, 있으면 그 후보를 잠근다. 있던 후보에는 비어 있던 메모만 채운다. */
-    fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?): UUID
+    /** 같은 질문이 없으면 [id] 와 [score] 로 만들고, 있으면 그 후보를 잠근다. 있던 후보에는 비어 있던 메모만 채운다. */
+    fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?, score: Score): UUID
 
     /** [itemHashes] 가운데 이미 신호가 있는 것. */
     fun knownItems(channelId: UUID, sourceId: UUID, itemHashes: Collection<String>): Set<String>
@@ -106,9 +106,10 @@ interface TopicCandidateStore {
     /** 아직 OPEN 인 것만 잠근다. */
     fun lockOpen(candidateIds: List<UUID>): List<TopicCandidate>
 
-    /** 골라서 [topicId] 의 주제로 만들었다. 사람이 골랐으면 [selectedBy], 예약 실행이 골랐으면 [runId] 다. */
+    /** 먼저 잠그고 상태를 확인한 뒤에 부른다. 골라서 [topicId] 의 주제로 만들었다. 사람이 골랐으면 [selectedBy], 예약 실행이 골랐으면 [runId] 다. */
     fun select(candidateId: UUID, topicId: UUID, selectedBy: UUID?, runId: UUID?): TopicCandidate
 
+    /** 먼저 잠그고 상태를 확인한 뒤에 부른다. */
     fun changeStatus(candidateId: UUID, status: CandidateStatus): TopicCandidate
 
     /** 상태가 [contentStates] 인 콘텐츠와, 골랐지만 아직 콘텐츠가 없는 후보의 수. */

@@ -24,7 +24,10 @@ class ProviderConnection(
     val lastRefreshedAt: Instant?,
     val scheduledUseConsentedAt: Instant?,
     val remoteRevocation: RemoteRevocation?,
-)
+) {
+    /** 사람이 없는 예약 작업을 돌려도 되는지. 거절 이유가 필요하면 [ChatGptAccess] 를 쓴다. */
+    val allowsScheduledUse get() = status == ConnectionStatus.CONNECTED && ownerActive && scheduledUseConsentedAt != null
+}
 
 /** ChatGPT 연결의 상태. 바꾸는 문장은 모두 [ProviderConnection.connectionId] 가 그대로일 때만 적용된다. */
 interface ConnectionStore {

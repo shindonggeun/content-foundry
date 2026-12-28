@@ -12,7 +12,6 @@ import foundry.application.discovery.Signal
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.TopicCandidate
 import foundry.application.discovery.TopicCandidateStore
-import foundry.application.discovery.score
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.core.type.TypeReference
@@ -30,7 +29,7 @@ private val START = CandidatePosition(Int.MAX_VALUE, Instant.EPOCH, UUID(0, 0))
 @Repository
 class JdbcTopicCandidateStore(private val jdbc: JdbcClient, private val json: JsonMapper) : TopicCandidateStore {
     /** 다른 트랜잭션이 같은 질문을 넣는 중이면 끝날 때까지 기다린다. DO NOTHING 은 있던 행을 잠그지도 돌려주지도 않는다. */
-    override fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?): UUID =
+    override fun upsert(id: UUID, channelId: UUID, question: String, questionHash: String, memo: String?, score: Score): UUID =
         withoutRefusedRow {
             jdbc.sql(
                 """
@@ -48,7 +47,7 @@ class JdbcTopicCandidateStore(private val jdbc: JdbcClient, private val json: Js
                 .param("question", question)
                 .param("questionHash", questionHash)
                 .param("memo", memo)
-                .score(score(ScoreEvidence()))
+                .score(score)
                 .query { rs, _ -> rs.uuid("id") }
                 .single()
         }
@@ -106,7 +105,14 @@ class JdbcTopicCandidateStore(private val jdbc: JdbcClient, private val json: Js
             .param("candidateId", candidateId)
             .query { rs, _ -> rs.ratings() }
             .list()
-        val feeds = jdbc.sql("SELECT count(DISTINCT source_id) FROM discovery_signals WHERE candidate_id = :candidateId")
+        // 보관했다가 다시 등록한 주소는 한 곳이다
+        val feeds = jdbc
+            .sql(
+                """
+                SELECT count(DISTINCT s.url_hash) FROM discovery_signals g JOIN topic_sources s ON s.id = g.source_id
+                WHERE g.candidate_id = :candidateId
+                """,
+            )
             .param("candidateId", candidateId)
             .query(Int::class.java).single()
         // 같은 항목은 뒤의 것이 이긴다

@@ -38,7 +38,7 @@ class JdbcDiscoveryRunStore(private val jdbc: JdbcClient) : DiscoveryRunStore {
     override fun lock(runId: UUID): DiscoveryRun = jdbc
         .sql(
             """
-            SELECT r.id, r.channel_id, r.pick_outcome, EXISTS (
+            SELECT r.id, r.pick_outcome, EXISTS (
                 SELECT 1 FROM discovery_runs later WHERE later.channel_id = r.channel_id AND later.run_date > r.run_date
             ) AS superseded
             FROM discovery_runs r WHERE r.id = :runId
@@ -46,7 +46,7 @@ class JdbcDiscoveryRunStore(private val jdbc: JdbcClient) : DiscoveryRunStore {
             """,
         )
         .param("runId", runId)
-        .query { rs, _ -> DiscoveryRun(rs.uuid("id"), rs.uuid("channel_id"), rs.outcome(), rs.getBoolean("superseded")) }
+        .query { rs, _ -> DiscoveryRun(rs.uuid("id"), rs.outcome(), rs.getBoolean("superseded")) }
         .single()
 
     override fun finish(runId: UUID, outcome: PickOutcome, waitingCount: Int?) {

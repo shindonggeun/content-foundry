@@ -3,6 +3,7 @@ package foundry
 import foundry.application.discovery.feedUrl
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
@@ -29,4 +30,7 @@ class TopicSourceUrlTest {
         ],
     )
     fun `anything but a plain https name is refused`(raw: String) = assertNull(feedUrl(raw))
+
+    @Test
+    fun `a name longer than dns allows is refused`() = assertNull(feedUrl("https://${"a.".repeat(1000)}example/rss"))
 }

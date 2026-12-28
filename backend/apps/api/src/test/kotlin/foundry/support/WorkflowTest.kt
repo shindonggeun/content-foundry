@@ -5,6 +5,7 @@ import foundry.adapter.kafka.DeadLetter
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.auth.Actor
+import foundry.application.discovery.DiscoveryHandler
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
 import foundry.application.job.AcceptedJob
@@ -78,12 +79,9 @@ class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationCo
  * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다.
  */
 private fun ConfigurableApplicationContext.withoutDiscoveryHandler() = addBeanFactoryPostProcessor { factory ->
-    if (factory.containsBeanDefinition(DISCOVERY_HANDLER)) {
-        (factory as BeanDefinitionRegistry).removeBeanDefinition(DISCOVERY_HANDLER)
-    }
+    factory.getBeanNamesForType(DiscoveryHandler::class.java, false, false)
+        .forEach((factory as BeanDefinitionRegistry)::removeBeanDefinition)
 }
-
-private const val DISCOVERY_HANDLER = "discoveryHandler"
 
 /** worker 역할의 앱에는 없는 복구. 결합 유예는 운영 설정과 같다. */
 class RecoveryBeans {
@@ -105,8 +103,12 @@ class Workflow(
 
     fun reset() {
         // discovery_runs 가 jobs 를 가리켜 TRUNCATE 는 비어 있어도 거절된다
-        listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
-            .forEach { jdbc.sql("DELETE FROM $it").update() }
+        val tables = listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
+        transactions.executeWithoutResult {
+            // 앞 시험이 늦게 커밋하는 행까지 기다렸다가 지운다
+            jdbc.sql("LOCK TABLE ${tables.joinToString()} IN ACCESS EXCLUSIVE MODE").update()
+            tables.forEach { jdbc.sql("DELETE FROM $it").update() }
+        }
         val user = jdbc.addUser(BcryptPasswordHasher())
         channel = UUID.randomUUID()
         jdbc.sql("INSERT INTO channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')")

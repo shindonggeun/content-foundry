@@ -2,7 +2,6 @@ package foundry.application.discovery
 
 import foundry.application.channel.ProductionSettings
 import foundry.application.channel.ProductionSettingsStore
-import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.ConnectionStore
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
@@ -65,9 +64,7 @@ class DiscoverySchedule(
     }
 
     /** 수집은 구독을 쓰지 않지만 사람 없이 도는 일을 켜고 끄는 자리를 하나로 둔다(ADR-060). 토큰은 읽지 않는다. */
-    private fun scheduledUseAllowed(): Boolean = connections.find().let {
-        it != null && it.status == ConnectionStatus.CONNECTED && it.ownerActive && it.scheduledUseConsentedAt != null
-    }
+    private fun scheduledUseAllowed(): Boolean = connections.find()?.allowsScheduledUse == true
 
     /** 실행을 먼저 넣어 날짜를 잡는다. 동시에 접수한 쪽은 여기서 기다렸다가 아무것도 만들지 않는다. */
     private fun start(channelId: UUID, date: LocalDate) {

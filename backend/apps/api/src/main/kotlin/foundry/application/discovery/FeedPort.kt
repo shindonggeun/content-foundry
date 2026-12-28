@@ -13,7 +13,10 @@ sealed interface FeedOutcome {
     class Failed(val code: String) : FeedOutcome
 }
 
-/** 등록한 출처의 주소만 받는다. 구현은 접속할 때마다 내부 네트워크로 풀리는 주소와 다른 호스트로 옮겨 가는 응답을 막아야 한다. */
+/**
+ * 등록한 출처의 주소만 받는다. 구현은 접속할 때마다 내부 네트워크로 풀리는 주소와 다른 호스트로 옮겨 가는 응답을 막아야 한다.
+ * interrupt 를 받으면 표시를 남긴 채 바로 끝낸다. 그때의 결과는 쓰지 않는다.
+ */
 fun interface FeedPort {
     fun read(url: String): FeedOutcome
 }
