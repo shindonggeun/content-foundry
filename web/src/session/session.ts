@@ -18,15 +18,17 @@ export type SessionState = Session | 'expired' | null;
 
 // setTimeout 은 이보다 긴 시간을 받으면 바로 실행된다
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+// 타이머는 Date.now() 로 재면 1ms 쯤 일찍 울릴 수 있다. 만료 전에 확인하면 아직 산 세션으로 보고 1초 뒤에야 다시 본다
+const AFTER_EXPIRY_MS = 50;
 
 export const sessionQuery = queryOptions({
   queryKey: ['session'],
   queryFn: loadSession,
-  // 만료 시각에 다시 읽는다. 이 기기의 시계가 빨라 아직 살아 있으면 1분마다 다시 본다
+  // 만료 직후에 다시 읽는다. 이 기기의 시계가 빨라 아직 살아 있으면 1분마다 다시 본다
   refetchInterval: ({ state }) => {
     if (!state.data || state.data === 'expired') return false;
     const remaining = Date.parse(state.data.expiresAt) - Date.now();
-    return Math.min(remaining > 0 ? remaining : 60_000, MAX_TIMEOUT_MS);
+    return Math.min(remaining > 0 ? remaining + AFTER_EXPIRY_MS : 60_000, MAX_TIMEOUT_MS);
   },
 });
 
