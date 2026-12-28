@@ -7,6 +7,7 @@ import tools.jackson.core.JsonPointer
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.io.InputStream
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -70,6 +71,14 @@ class TextField(
     }
 }
 
+/** 값마다 이유를 달리 답하는 문자열 필드. [check] 는 틀린 이유를 답하고, 맞으면 null 이다. */
+class CheckedTextField(name: String, private val check: (String) -> String?) : BodyField(name, required = true) {
+    override fun valueProblem(value: JsonNode): String? =
+        if (value.isString) check(value.stringValue()) else "문자열이어야 합니다"
+
+    override fun text(value: JsonNode): String = value.stringValue()
+}
+
 private const val MAX_BODY_BYTES = 64 * 1024
 
 /** 모르는 필드를 이만큼만 알려 준다. 오류 응답이 요청만큼 커지지 않게 한다. */
@@ -101,9 +110,12 @@ internal fun HttpServletRequest.readJsonObject(problems: (JsonNode) -> List<Erro
 }
 
 /** 본문을 한도까지만 읽는다. 로그인은 인증 없이 열려 있어 크기를 제한하지 않으면 메모리를 채울 수 있다. */
-private fun HttpServletRequest.readBody(): ByteArray {
-    val body = inputStream.readNBytes(MAX_BODY_BYTES + 1)
-    if (body.size > MAX_BODY_BYTES) invalid("", "본문은 ${MAX_BODY_BYTES}바이트까지입니다")
+private fun HttpServletRequest.readBody(): ByteArray = readBody(inputStream, MAX_BODY_BYTES)
+
+/** 한도가 다르거나 읽는 시간을 제한해야 할 때 쓴다. */
+fun readBody(source: InputStream, maxBytes: Int): ByteArray {
+    val body = source.readNBytes(maxBytes + 1)
+    if (body.size > maxBytes) invalid("", "본문은 ${maxBytes}바이트까지입니다")
     return body
 }
 

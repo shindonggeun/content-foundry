@@ -721,6 +721,69 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/conversations/{conversationId}/prompt-export:
+    get:
+      operationId: exportPrompt
+      tags: [conversations]
+      summary: 다른 서비스에 붙여 넣을 글로 내보내기. 채널의 모든 멤버가 할 수 있다
+      description: 앞 대화, 출력 형식, 이번 요청을 한 글로 만든다. 앞 대화는 메시지를 보낼 때와 같은 범위다. 이번 질문을 포함해 40,000자, 앞 메시지 40개까지 최근 것부터 넣는다. ID, 채널, 공급사와 모델은 넣지 않는다. 공급사를 부르지 않으므로 연결이 없거나 한도에 닿아도 된다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - name: format
+          in: query
+          description: 부탁할 답의 모양. 없으면 TEXT
+          schema: { $ref: '#/components/schemas/AnswerFormat' }
+      responses:
+        '200':
+          description: 내보낸 글
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PromptExport' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 앞 답변을 받는 중. ANSWER_IN_PROGRESS
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/conversations/{conversationId}/imports:
+    post:
+      operationId: importAnswer
+      tags: [conversations]
+      summary: 다른 서비스에서 받은 답변 가져오기. 대화를 만든 사람만 할 수 있다
+      description: 질문과 끝난 답변을 한 쌍으로 대화에 잇는다. 공급사는 부르지 않는다. 같은 질문이 실패로 남아 있어도 그 쌍은 그대로 둔다. 가져온 답변은 다음 메시지부터 앞 대화로 나간다. 본문 전체는 1048576바이트까지이고 60초 안에 모두 와야 한다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnswerImport' }
+      responses:
+        '201':
+          description: 저장한 질문과 답변. 같은 키로 다시 보내면 같은 본문이다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportedTurn' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 권한이 없거나 대화를 만든 사람이 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 앞 답변을 받는 중이거나 서버가 동시에 가져오는 답변이 많음. ANSWER_IN_PROGRESS. 저장한 것이 없어 같은 키로 다시 보낼 수 있다. 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: format 이 JSON 인데 answer 에서 JSON 객체 하나를 찾지 못함(/answer). UNPROCESSABLE_REQUEST
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/conversations/{conversationId}/messages:
     post:
       operationId: sendMessage
@@ -2520,7 +2583,7 @@ components:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
         title: { description: 만들 때 적지 않았고 아직 메시지가 없으면 null, type: [string, 'null'] }
-        createdBy: { description: 메시지를 보낼 수 있는 사용자, $ref: '#/components/schemas/Uuid' }
+        createdBy: { description: 메시지를 보내고 답변을 가져올 수 있는 사용자, $ref: '#/components/schemas/Uuid' }
         messageCount: { type: integer, minimum: 0 }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
         lastMessageAt:
@@ -2628,7 +2691,7 @@ components:
       enum: [FAKE, CHATGPT]
     Answer:
       type: object
-      required: [state, reason, provider, model, omittedMessages, stopRequested, finishedAt]
+      required: [state, reason, provider, model, omittedMessages, stopRequested, finishedAt, importedFrom]
       properties:
         state: { $ref: '#/components/schemas/AnswerState' }
         reason:
@@ -2636,15 +2699,62 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AnswerReason'
             - type: 'null'
-        provider: { $ref: '#/components/schemas/TextProvider' }
-        model: { type: string }
-        omittedMessages: { description: 공급사에 보내지 않은 앞 메시지 수. 길이를 넘었거나 답변 글이 없는 질문과 답변이다, type: integer, minimum: 0 }
+        provider:
+          description: 가져온 답변이면 null. 모르는 값이다
+          oneOf:
+            - $ref: '#/components/schemas/TextProvider'
+            - type: 'null'
+        model: { description: 가져온 답변이면 null. 모르는 값이다, type: [string, 'null'] }
+        omittedMessages: { description: 공급사에 보내지 않은 앞 메시지 수. 길이를 넘었거나 답변 글이 없는 질문과 답변이다. 가져온 답변이면 모르는 값이라 0 이 아니라 null 이다, type: [integer, 'null'], minimum: 0 }
         stopRequested: { type: boolean }
         finishedAt:
           description: 받는 중이면 null
           oneOf:
             - $ref: '#/components/schemas/UtcInstant'
             - type: 'null'
+        importedFrom:
+          description: 사람이 가져온 답변에만 있다. 이때 state 는 COMPLETED 다
+          oneOf:
+            - $ref: '#/components/schemas/ImportedFrom'
+            - type: 'null'
+    ImportedFrom:
+      description: 답변을 만든 서비스. 가져온 사람이 고른 값이고 확인하지 않는다
+      type: string
+      enum: [CHATGPT, GEMINI, OTHER]
+    AnswerFormat:
+      description: JSON 이면 JSON 객체 하나로 답해 달라고 적고, 가져올 때 객체 하나가 있는지 확인한다
+      type: string
+      enum: [TEXT, JSON]
+    PromptExport:
+      type: object
+      required: [text, question, omittedMessages]
+      properties:
+        text: { description: 그대로 복사할 글. question 이 있으면 그 글로 끝난다. question 이 null 이면 "이번 요청" 구분선과 줄바꿈으로 끝나므로 보낼 요청 글을 뒤에 그대로 붙인다, type: string, minLength: 1, maxLength: 42000 }
+        question: { description: 답변 글을 받지 못한 마지막 질문. 가져올 때 그대로 돌려보낸다. 마지막 질문에 답변 글이 있거나 메시지가 없으면 null, type: [string, 'null'], minLength: 1, maxLength: 10000 }
+        omittedMessages: { description: 길이를 넘었거나 답변 글이 없어 text 에 넣지 않은 앞 메시지 수. question 과 그 답변은 세지 않는다, type: integer, minimum: 0 }
+    AnswerImport:
+      type: object
+      additionalProperties: false
+      required: [importedFrom, question, answer]
+      properties:
+        importedFrom: { $ref: '#/components/schemas/ImportedFrom' }
+        question: { description: 다른 서비스에 보낸 요청 글. MessageCreate 의 text 와 같은 규칙이고 고치지 않고 저장한다, type: string, minLength: 1, maxLength: 10000, pattern: '\S' }
+        answer:
+          description: 받은 글 전체. 맨 앞의 BOM 을 빼고 줄바꿈을 LF 로 맞춘 뒤 100000자까지다. 줄바꿈과 탭 말고는 제어 문자를 받지 않고, 공백만 있는 값도 받지 않는다. 틀리면 이유에 줄 번호를 적는다
+          type: string
+          minLength: 1
+          pattern: '\S'
+        format:
+          description: null 은 보내지 않은 것과 같고 TEXT 다. JSON 이면 앞뒤 설명이나 코드 블록이 있어도 객체 하나를 찾고, 저장하는 것은 받은 글 전체다
+          oneOf:
+            - $ref: '#/components/schemas/AnswerFormat'
+            - type: 'null'
+    ImportedTurn:
+      type: object
+      required: [userMessage, answer]
+      properties:
+        userMessage: { $ref: '#/components/schemas/Message' }
+        answer: { $ref: '#/components/schemas/Message' }
     AnswerAcceptedEvent:
       description: 스트림의 accepted 사건
       type: object
