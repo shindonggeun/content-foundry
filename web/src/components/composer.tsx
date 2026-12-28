@@ -24,7 +24,7 @@ export function Composer({ userId, conversationId, step, answering, onSend }: Pr
   const sendable = !sending && !answering && text.trim() !== '' && left >= 0;
 
   const submit = () => {
-    if (sendable) onSend(text, draftKey(userId, conversationId));
+    if (sendable) onSend(text, draftKey(userId, conversationId, text));
   };
   const onKeyDown = (event: KeyboardEvent) => {
     // 조합 중인 Enter 는 글자를 확정하는 것이다
@@ -48,6 +48,7 @@ export function Composer({ userId, conversationId, step, answering, onSend }: Pr
         id={id}
         rows={2}
         className={`${input} field-sizing-content max-h-[30dvh] min-h-18 resize-none py-2`}
+        placeholder="메시지를 쓰세요"
         value={text}
         readOnly={sending}
         aria-invalid={left < 0}

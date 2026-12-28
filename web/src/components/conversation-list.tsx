@@ -57,11 +57,11 @@ function Conversations({ channelId }: { channelId: string }) {
   });
   const create = useMutation({
     mutationFn: () => createConversation(channelId, contentId, currentCsrfToken(client), target.key),
-    onSuccess: ({ conversationId }) => {
-      void client.invalidateQueries({ queryKey: ['conversations', user.userId, channelId] });
-      router.push(`/conversations/view?id=${conversationId}`);
-    },
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['conversations', user.userId, channelId] }),
   });
+  // 여기에 적은 onSuccess 는 화면을 떠난 뒤에는 불리지 않는다
+  const open = () =>
+    create.mutate(undefined, { onSuccess: ({ conversationId }) => router.push(`/conversations/view?id=${conversationId}`) });
 
   const titles = new Map(contents.data?.pages.flatMap(({ items }) => items).map((content) => [content.contentId, content.topic.title]));
   const items = conversations.data?.pages.flatMap((loaded) => loaded.items);
@@ -103,7 +103,7 @@ function Conversations({ channelId }: { channelId: string }) {
           {contents.isFetchingNextPage ? '콘텐츠를 불러오는 중' : '콘텐츠 더 불러오기'}
         </button>
       )}
-      <button type="button" className={primaryButton} disabled={create.isPending || create.isSuccess} onClick={() => create.mutate()}>
+      <button type="button" className={primaryButton} disabled={create.isPending || create.isSuccess} onClick={open}>
         {contentId === null ? '새 자유 메모' : '이 콘텐츠로 새 대화'}
       </button>
       {create.error && (

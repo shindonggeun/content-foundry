@@ -14,20 +14,26 @@ const CONNECTIONS: Record<ProviderConnection['status'], string> = {
   DISCONNECTED: 'ChatGPT 가 연결되지 않았습니다',
 };
 
-/** 한도를 묻는 API 는 없다. 서버가 거절하며 알린 시각이나 마지막 답변으로만 안다. */
+const RECENT_MS = 24 * 3_600_000;
+
+/** 한도를 묻는 API 는 없다. 서버가 거절하며 알린 시각까지만 지금 상태로 알리고, 마지막 답변의 이유는 지난 일로 적는다. */
 export function GptStatus({ lastAnswer }: { lastAnswer: Message | undefined }) {
   const { user } = useSession();
   const { limitUntil } = useAnswers();
   const now = useNow();
   const answer = lastAnswer?.answer;
-  const limited = limitUntil === null ? answer?.reason === 'LIMIT_REACHED' : limitUntil > now;
+  const limited = limitUntil !== null && limitUntil > now;
+  const limitedAt = answer?.reason === 'LIMIT_REACHED' ? answer.finishedAt : null;
 
   return (
     <div className="flex flex-col gap-1 text-sm">
       {limited && (
         <p className="font-semibold text-danger">
-          GPT 사용 한도에 닿았습니다{limitUntil !== null && `. ${localTime(new Date(limitUntil).toISOString())}부터 다시 보낼 수 있습니다`}
+          GPT 사용 한도에 닿았습니다. {localTime(new Date(limitUntil).toISOString())}부터 다시 보낼 수 있습니다
         </p>
+      )}
+      {!limited && limitedAt && now - Date.parse(limitedAt) < RECENT_MS && (
+        <p>마지막 답변이 GPT 사용 한도에 닿아 끝났습니다({localTime(limitedAt)})</p>
       )}
       {answer?.provider === 'FAKE' ? (
         <p>시험용 공급사를 쓰고 있습니다. GPT 를 부르지 않습니다</p>

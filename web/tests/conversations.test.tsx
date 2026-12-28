@@ -3,6 +3,7 @@ import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConversationList } from '@/components/conversation-list';
 import { ConversationView } from '@/components/conversation-view';
+import { DeviceList } from '@/components/device-list';
 import { forgetDrafts } from '@/conversations/drafts';
 import {
   answer,
@@ -78,7 +79,7 @@ describe('보내고 받기', () => {
     const { api, write } = await open({ [SEND]: stream.respond });
     await write('질문 1');
     expect((await box()).readOnly).toBe(true);
-    expect(JSON.parse(localStorage.getItem(DRAFT)!)).toMatchObject({ text: '질문 1', key: keyOf(api.callsTo(SEND)[0]) });
+    expect(JSON.parse(localStorage.getItem(DRAFT)!)).toEqual({ text: '질문 1', sent: { text: '질문 1', key: keyOf(api.callsTo(SEND)[0]) } });
 
     api.routes[READ] = () => detailReply([question(1), streaming(2)]);
     stream.accepted(question(1), streaming(2));
@@ -151,12 +152,8 @@ describe('보내고 받기', () => {
   });
 
   it('쓰던 글은 새로고침해도 남는다', async () => {
-    // 이 사용자의 글은 아직 메모리에 없다
-    localStorage.setItem(DRAFT.replace('user-1', 'user-7'), JSON.stringify({ text: '쓰던 글', key: null }));
-    await open({
-      [SESSION]: () => reply(200, session({ userId: 'user-7', admin: false })),
-      [READ]: () => detailReply([], { createdBy: 'user-7' }),
-    });
+    localStorage.setItem(DRAFT, JSON.stringify({ text: '쓰던 글', sent: null }));
+    await open();
     expect((await box()).value).toBe('쓰던 글');
   });
 });
@@ -167,6 +164,7 @@ describe('실패와 다시 보내기', () => {
     await write('질문');
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('다시 보내도 같은 메시지는 한 번만 저장됩니다');
+    expect(announced()).toEqual(['보내지 못했습니다']);
     fireEvent(window, new Event('visibilitychange'));
     fireEvent(window, new Event('online'));
     await pause();
@@ -271,7 +269,86 @@ describe('실패와 다시 보내기', () => {
     await write('PC 질문');
     await screen.findByText('폰에서 보낸 질문');
     expect((await box()).value).toBe('PC 질문');
+    expect(screen.getByRole('alert')).not.toBeNull();
+    // 그 답변이 끝나면 보낼 수 있으므로 안내를 거둔다
+    api.routes[READ] = () => detailReply([question(1, '폰에서 보낸 질문'), answer(2, '폰의 답')]);
+    await screen.findByText('폰의 답', {}, { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(sendButton().disabled).toBe(false);
     expect(api.callsTo(SEND)).toHaveLength(1);
+  });
+
+  it('서버가 만드는 답변이 많다는 거절은 이 대화에 받는 답변이 없어도 남는다', async () => {
+    const { write } = await open({ [SEND]: () => failure(409, 'ANSWER_IN_PROGRESS') });
+    await write('질문');
+    await screen.findByRole('alert');
+    await pause();
+    expect(screen.getByRole('alert').textContent).toContain('지금은 새 답변을 만들 수 없습니다');
+  });
+
+  it('스트림이 죽은 채 조회가 끝을 먼저 알리면 그 스트림을 끊고 바로 다시 보낼 수 있다', async () => {
+    const dead = answerStream();
+    const { api, user, write } = await open({ [SEND]: dead.respond });
+    await write('질문 1');
+    const broken = answer(2, '일부', { state: 'INTERRUPTED', reason: 'CLIENT_DISCONNECTED' });
+    api.routes[READ] = () => detailReply([question(1), broken]);
+    dead.accepted(question(1), streaming(2));
+    await screen.findByText(/도중에 끊겼습니다/, { selector: 'li p' });
+    await waitFor(() => expect(api.callsTo(SEND)[0].init.signal!.aborted).toBe(true));
+
+    const next = answerStream();
+    api.routes[SEND] = next.respond;
+    fireEvent.change(await box(), { target: { value: '다음' } });
+    expect(sendButton().disabled).toBe(false);
+    await user.click(screen.getByRole('button', { name: '질문 다시 보내기' }));
+    await waitFor(() => expect(api.callsTo(SEND)).toHaveLength(2));
+    // 끊은 스트림의 뒷정리가 새로 보낸 것을 지우지 않는다
+    await pause();
+    api.routes[READ] = () => detailReply([question(1), broken, question(3, '질문 1'), streaming(4)]);
+    next.accepted(question(3, '질문 1'), streaming(4));
+    next.delta('새 답');
+    await screen.findByText('새 답');
+    expect(api.callsTo(SEND)[1].init.signal!.aborted).toBe(false);
+  });
+
+  it('접수를 아직 대화에 넣지 못했으면 앞 답변이 끝나 있어도 스트림을 끊지 않는다', async () => {
+    const stream = answerStream();
+    const before = [question(1), answer(2, '앞 답')];
+    const { api, write } = await open({ [READ]: () => detailReply(before), [SEND]: stream.respond });
+    await write('질문 5');
+    // 다른 기기에서 3, 4 를 주고받아 접수된 5, 6 을 바로 붙일 수 없다. 조회는 아직 옛 상태다
+    stream.accepted(question(5), streaming(6));
+    await pause();
+    expect(api.callsTo(SEND)[0].init.signal!.aborted).toBe(false);
+    api.routes[READ] = () => detailReply([...before, question(3), answer(4, '폰의 답'), question(5), streaming(6)]);
+    fireEvent(window, new Event('visibilitychange'));
+    await screen.findByText('폰의 답');
+    stream.delta('이어진 답');
+    await screen.findByText('이어진 답');
+  });
+
+  it('다시 접수되면 한도 표시를 거두고, 완료가 아닌 답변 뒤에는 연결 상태를 다시 읽는다', async () => {
+    const limited = failure(429, 'PROVIDER_LIMIT_REACHED');
+    limited.headers.set('Retry-After', '600');
+    const { api, user, write } = await open({
+      [SESSION]: () => reply(200, session()),
+      [CHATGPT]: () => reply(200, { status: 'CONNECTED' }),
+      [SEND]: () => limited,
+    });
+    await write('질문 1');
+    await screen.findByText(/^GPT 사용 한도에 닿았습니다\. /);
+    const stream = answerStream();
+    api.routes[SEND] = stream.respond;
+    await user.click(sendButton());
+    api.routes[READ] = () => detailReply([question(1), streaming(2)]);
+    stream.accepted(question(1), streaming(2));
+    await waitFor(() => expect(screen.queryByText(/^GPT 사용 한도에 닿았습니다/)).toBeNull());
+
+    api.routes[CHATGPT] = () => reply(200, { status: 'RELOGIN_REQUIRED' });
+    const failed = answer(2, '', { state: 'FAILED', reason: 'RELOGIN_REQUIRED' });
+    api.routes[READ] = () => detailReply([question(1), failed]);
+    stream.finished(failed);
+    await screen.findByText('ChatGPT 에 다시 로그인해야 합니다', { selector: 'span' });
   });
 
   it('CSRF 토큰이 바뀌었으면 새 토큰을 받아 두고, 사람이 다시 누르면 같은 키로 보낸다', async () => {
@@ -291,6 +368,55 @@ describe('실패와 다시 보내기', () => {
     await write('질문');
     expect((await screen.findByRole('alert')).textContent).toContain('권한이 없습니다');
     expect((await box()).value).toBe('질문');
+  });
+});
+
+describe('누른 버튼이 사라질 때의 초점', () => {
+  const region = () => screen.getByRole('region', { name: '대화 내용' });
+  const broken = [question(1), answer(2, '일부', { state: 'INTERRUPTED', reason: 'RESPONSE_LOST' })];
+  const press = async (user: Awaited<ReturnType<typeof open>>['user'], name: string) => {
+    act(() => screen.getByRole('button', { name }).focus());
+    await user.keyboard('{Enter}');
+  };
+
+  it('질문 다시 보내기와 다시 보내기는 대화 내용으로 옮긴다', async () => {
+    const { user } = await open({ [READ]: () => detailReply(broken), [SEND]: networkError });
+    await press(user, '질문 다시 보내기');
+    expect(document.activeElement).toBe(region());
+    await screen.findByRole('alert');
+    await press(user, '다시 보내기');
+    expect(document.activeElement).toBe(region());
+  });
+
+  it('답변 중지는 눌렀을 때도, 누르기 전에 답변이 끝나 사라질 때도 옮긴다', async () => {
+    const { api, user } = await open({ [READ]: () => detailReply([question(1), streaming(2)]), [STOP]: () => failure(500, 'INTERNAL_ERROR') });
+    await press(user, '답변 중지');
+    expect(document.activeElement).toBe(region());
+    await screen.findByRole('alert');
+    act(() => screen.getByRole('button', { name: '답변 중지' }).focus());
+    api.routes[READ] = () => detailReply([question(1), answer(2, '끝')]);
+    await screen.findByText('끝', {}, { timeout: 3000 });
+    expect(document.activeElement).toBe(region());
+  });
+
+  it('마지막 쪽의 이전 메시지 보기도 옮기고, 입력창에 둔 초점은 빼앗지 않는다', async () => {
+    const { user } = await open({
+      [READ]: () => detailReply([question(3), answer(4, '답 4')], {}, '3'),
+      [`${READ}?cursor=3`]: () => detailReply([question(1), answer(2, '답 2')]),
+    });
+    await press(user, '이전 메시지 보기');
+    await screen.findByText('답 2');
+    expect(document.activeElement).toBe(region());
+
+    // iOS 는 버튼을 눌러도 초점이 입력창에 남는다. 옮기면 키보드가 내려간다
+    const area = await box();
+    act(() => area.focus());
+    fireEvent.scroll(window);
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 5000 });
+    fireEvent.scroll(window);
+    fireEvent.click(await screen.findByRole('button', { name: '맨 아래로' }));
+    delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    expect(document.activeElement).toBe(area);
   });
 });
 
@@ -384,15 +510,53 @@ describe('화면과 세션을 옮길 때', () => {
     expect(api.callsTo(SEND)).toHaveLength(1);
   });
 
-  it('로그아웃의 응답을 잃어도 세션이 끝났으면 지우고, 살아 있으면 남긴다', async () => {
+  it('로그아웃을 누르면 요청과 이은 조회가 모두 실패해도 쓰던 글이 남지 않는다', async () => {
     const { api, user } = await open({ [LOGOUT]: networkError });
     fireEvent.change(await box(), { target: { value: '쓰던 글' } });
+    api.routes[SESSION] = networkError;
     await user.click(screen.getByRole('button', { name: '로그아웃' }));
-    await screen.findByText(/로그아웃하지 못했습니다/);
+    expect(localStorage.length).toBe(0);
+    await screen.findByText(/로그아웃하지 못했습니다/, {}, { timeout: 4000 });
+    expect([(await box()).value, localStorage.length]).toEqual(['', 0]);
+  });
+
+  it('기기 목록에서 다른 기기를 끊으면 쓰던 글이 남고, 지금 이 기기를 로그아웃하면 지운다', async () => {
+    const device = (sessionId: string, current: boolean, createdAt: string) => ({
+      sessionId,
+      current,
+      createdAt,
+      expiresAt: '2026-10-02T03:04:05Z',
+      mfaVerified: false,
+      userAgent: null,
+      clientAddress: null,
+    });
+    localStorage.setItem(DRAFT, JSON.stringify({ text: '쓰던 글', sent: null }));
+    stubApi({
+      [SESSION]: member,
+      [PUSH]: () => reply(200, { items: [], applicationServerKey: null }),
+      'GET /api/v1/auth/sessions': () => reply(200, { items: [device('s1', true, '2026-10-01T03:04:05Z'), device('s2', false, '2026-10-01T04:04:05Z')] }),
+      'DELETE /api/v1/auth/sessions/s1': networkError,
+      'DELETE /api/v1/auth/sessions/s2': () => reply(204),
+    });
+    const { user } = renderApp(<DeviceList />);
+    const end = async (name: RegExp) => {
+      await user.click(await screen.findByRole('button', { name }));
+      await user.click(within(screen.getByRole('group')).getByRole('button', { name }));
+    };
+    await end(/에 로그인한 기기 로그아웃/);
+    await waitFor(() => expect(screen.queryByRole('group')).toBeNull());
     expect(localStorage.length).toBe(1);
-    api.routes[SESSION] = () => failure(401, 'AUTHENTICATION_REQUIRED');
-    await user.click(screen.getByRole('button', { name: '로그아웃' }));
-    await loginScreen();
+    await end(/^지금 이 기기 로그아웃/);
+    await screen.findByRole('alert');
+    expect(localStorage.length).toBe(0);
+  });
+
+  it('다른 사용자가 2단계 인증을 기다리는 중이어도 앞 사용자의 글을 지운다', async () => {
+    localStorage.setItem(DRAFT, JSON.stringify({ text: '앞 사용자의 글', sent: null }));
+    const next = session({ userId: 'user-2', loginId: 'second' });
+    stubApi({ [SESSION]: () => reply(200, { ...next, mfa: { enrolled: true, pending: true, verifiedAt: null } }) });
+    renderApp(<ConversationView />);
+    await screen.findByText('second');
     await waitFor(() => expect(localStorage.length).toBe(0));
   });
 
@@ -412,7 +576,7 @@ describe('화면과 세션을 옮길 때', () => {
     await write('질문');
     await loginScreen();
     expect(api.callsTo(SEND)).toHaveLength(1);
-    expect(JSON.parse(localStorage.getItem(DRAFT)!)).toEqual({ text: '질문', key: keyOf(api.callsTo(SEND)[0]) });
+    expect(JSON.parse(localStorage.getItem(DRAFT)!)).toEqual({ text: '질문', sent: { text: '질문', key: keyOf(api.callsTo(SEND)[0]) } });
   });
 
   it('다른 사용자가 로그인하면 앞 사용자의 글을 지우고 받기를 끊는다', async () => {
@@ -490,12 +654,26 @@ describe('대화 읽기', () => {
     expect(screen.getByRole('link', { name: '연결 관리' }).getAttribute('href')).toBe('/connections');
   });
 
-  it('관리자가 아니면 연결을 묻지 않고, 마지막 답변의 이유로 한도를 알린다', async () => {
-    const limited = answer(2, '', { state: 'FAILED', reason: 'LIMIT_REACHED' });
+  it.each([
+    [1, true],
+    [25, false],
+  ])('관리자가 아니면 연결을 묻지 않고, 한도로 끝난 마지막 답변은 %s시간 전이면 지난 일로 알린다: %s', async (hours, told) => {
+    const finishedAt = new Date(Date.now() - hours * 3_600_000).toISOString();
+    const limited = answer(2, '', { state: 'FAILED', reason: 'LIMIT_REACHED', finishedAt });
     const { api } = await open({ [READ]: () => detailReply([question(1), limited]) });
-    expect(screen.getByText('GPT 사용 한도에 닿았습니다')).not.toBeNull();
+    expect(screen.queryByText(/^마지막 답변이 GPT 사용 한도에 닿아 끝났습니다/) !== null).toBe(told);
+    expect(screen.queryByText(/^GPT 사용 한도에 닿았습니다/)).toBeNull();
     expect(api.callsTo(CHATGPT)).toHaveLength(0);
   });
+
+  it('받는 중이던 대화가 404 가 되면 조회를 멈춘다', async () => {
+    const { api } = await open({ [READ]: () => detailReply([question(1), streaming(2, '받는')]) });
+    api.routes[READ] = () => failure(404, 'RESOURCE_NOT_FOUND');
+    await screen.findByRole('alert', {}, { timeout: 3000 });
+    const reads = api.callsTo(READ).length;
+    await pause(2300);
+    expect(api.callsTo(READ)).toHaveLength(reads);
+  }, 10_000);
 });
 
 describe('키보드와 스크롤', () => {
@@ -510,8 +688,12 @@ describe('키보드와 스크롤', () => {
         view.dispatchEvent(new Event('resize'));
       });
     expect(bar.style.bottom).toBe('0px');
+    // 맨 아래를 보고 있었으면 덮인 만큼 더 내린다
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, value: 5000 });
     resize({ height: window.innerHeight - 300 });
-    expect(bar.style.bottom).toBe('300px');
+    expect(document.documentElement.scrollTop).toBe(5000);
+    delete (document.documentElement as { scrollHeight?: number }).scrollHeight;
+    expect([bar.style.bottom, bar.style.marginBottom]).toEqual(['300px', 'calc(300px - 1.5rem)']);
     resize({ offsetTop: 120 });
     expect(bar.style.bottom).toBe('180px');
     resize({ height: window.innerHeight / 2, offsetTop: 0, scale: 2 });
@@ -575,6 +757,19 @@ describe('대화 목록', () => {
     expect(keyOf(second)).toBe(keyOf(first));
     expect(keyOf(third)).not.toBe(keyOf(first));
     expect([first, third].map(({ init }) => JSON.parse(String(init.body)))).toEqual([{ contentId: null }, { contentId: CONTENT_ID }]);
+  });
+
+  it('만드는 사이 목록을 떠났으면 늦은 응답이 화면을 옮기지 않는다', async () => {
+    let respond!: (response: Response) => void;
+    const { api, user } = await openList({ [CREATE]: () => new Promise((resolve) => (respond = resolve)) });
+    await user.click(screen.getByRole('button', { name: '새 자유 메모' }));
+    await waitFor(() => expect(api.callsTo(CREATE)).toHaveLength(1));
+    api.routes[SESSION] = () => failure(401, 'AUTHENTICATION_REQUIRED');
+    fireEvent(window, new Event('visibilitychange'));
+    await loginScreen();
+    respond(reply(201, conversation()));
+    await pause();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('콘텐츠와 대화를 cursor 로 더 읽는다', async () => {

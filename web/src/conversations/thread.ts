@@ -36,6 +36,8 @@ export function merge(before: Thread | undefined, { conversation, messages, next
   if (messages.length === 0) return { ...before, conversation };
   // 오래 떠나 있어 사이가 비었다. 앞쪽을 남기면 빠진 메시지가 없는 것처럼 보인다
   if (messages[0].seq > before.messages.at(-1)!.seq + 1) return { conversation, messages, olderCursor: nextCursor };
+  // 이전 쪽을 읽는 사이 앞쪽을 버렸다
+  if (messages.at(-1)!.seq < before.messages[0].seq - 1) return before;
   return {
     conversation,
     messages: combine(before.messages, messages),
