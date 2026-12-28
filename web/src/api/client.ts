@@ -196,3 +196,40 @@ export function putAssetContent(
     xhr.send(file);
   });
 }
+
+export type AudioTrack = Schemas['AudioTrack'];
+export type AudioTrackKind = Schemas['AudioTrackKind'];
+export type AudioTrackRights = Schemas['AudioTrackRights'];
+export type AudioTrackCreate = Schemas['AudioTrackCreate'];
+export type AudioTrackRightsCreate = Schemas['AudioTrackRightsCreate'];
+const audioTracksPath = (channelId: string) => `/api/v1/channels/${channelId}/audio-tracks`;
+
+/** 최근에 등록한 것부터 온다. */
+export function listAudioTracks(
+  channelId: string,
+  { kind = null, cursor = null }: { kind?: AudioTrackKind | null; cursor?: string | null } = {},
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ ...(kind && { kind }), ...(cursor !== null && { cursor }) }).toString();
+  return request<Schemas['AudioTrackPage']>(`${audioTracksPath(channelId)}${query && `?${query}`}`, { signal });
+}
+
+export const getAudioTrack = (trackId: string, signal?: AbortSignal) =>
+  request<AudioTrack>(`/api/v1/audio-tracks/${trackId}`, { signal });
+
+export const createAudioTrack = (channelId: string, body: AudioTrackCreate, csrfToken: string, idempotencyKey: string) =>
+  request<AudioTrack>(
+    audioTracksPath(channelId),
+    postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+  );
+
+export const confirmAudioTrackRights = (
+  trackId: string,
+  body: AudioTrackRightsCreate,
+  csrfToken: string,
+  idempotencyKey: string,
+) =>
+  request<AudioTrack>(
+    `/api/v1/audio-tracks/${trackId}/rights`,
+    postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+  );

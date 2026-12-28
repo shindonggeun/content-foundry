@@ -1,0 +1,61 @@
+import type { ApiError, AudioTrackRights } from '@/api/client';
+import { ErrorNotice } from './error-notice';
+import { RightsFacts } from './sound-parts';
+import { button } from './styles';
+
+/** record 는 알린 때의 마지막 기록이다. 읽지 못했으면 undefined 다. */
+export type Notice =
+  | { is: 'refused' | 'unread' | 'absent' | 'unknown'; error: ApiError }
+  | { is: 'other' | 'conflict'; error: ApiError; record: AudioTrackRights | null | undefined }
+  | { is: 'changed' | 'replayed'; record: AudioTrackRights | null };
+
+const MESSAGES: Record<Notice['is'], string> = {
+  refused: '보낸 내용은 기록되지 않았습니다. 입력은 그대로 있습니다.',
+  unread: '보내기 전에 마지막 기록을 다시 읽지 못해 보내지 않았습니다. 입력은 그대로 있습니다.',
+  absent: '다시 읽어 보니 아직 기록되지 않았습니다. 그대로 다시 누르면 중복 없이 기록합니다.',
+  unknown: '기록됐는지 알 수 없습니다. 다시 읽지도 못했습니다. 다시 보내지 말고 확인하세요.',
+  other: '다시 읽어 보니 다른 내용의 새 기록이 있습니다. 앞서 보낸 내용이 기록됐는지는 알 수 없습니다.',
+  conflict: '앞서 보낸 내용이 이미 기록됐습니다. 고친 내용은 기록되지 않았습니다.',
+  changed: '이 폼을 연 뒤 새 권리 기록이 남아 보내지 않았습니다.',
+  replayed: '앞서 보낸 내용이 이미 기록됐고 그 뒤에 다른 기록이 남았습니다. 이번에는 새로 기록되지 않았습니다.',
+};
+
+type Props = { notice: Notice | null; busy: boolean; onCheck: () => void };
+
+export function RightsNotice({ notice, busy, onCheck }: Props) {
+  if (!notice) return null;
+  const content = (
+    <>
+      {'error' in notice && notice.error.code === 'CHANNEL_ACCESS_DENIED' && (
+        <p>권리 기록은 이 채널의 REVIEWER 이상만 할 수 있습니다.</p>
+      )}
+      <p>{MESSAGES[notice.is]}</p>
+      {'record' in notice &&
+        (notice.record ? (
+          <div className="flex w-full flex-col gap-2">
+            <p className="font-medium">지금 마지막 기록</p>
+            <RightsFacts rights={notice.record} />
+            <p>이 기록을 확인하고, 그래도 기록하려면 내용을 다시 확인하세요.</p>
+          </div>
+        ) : (
+          notice.record === undefined && <p>지금 마지막 기록을 읽지 못했습니다.</p>
+        ))}
+      {notice.is === 'unknown' && (
+        <button
+          type="button"
+          className={`${button} aria-disabled:opacity-60`}
+          aria-disabled={busy}
+          onClick={onCheck}
+        >
+          {busy ? '확인하는 중' : '다시 확인'}
+        </button>
+      )}
+    </>
+  );
+  if ('error' in notice) return <ErrorNotice error={notice.error}>{content}</ErrorNotice>;
+  return (
+    <div role="alert" className="flex flex-col items-start gap-2 rounded-lg border border-danger bg-panel p-4 break-words">
+      {content}
+    </div>
+  );
+}

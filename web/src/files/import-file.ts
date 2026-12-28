@@ -16,7 +16,7 @@ export type Step = 'waiting' | 'hashing' | 'checking' | 'creating' | 'uploading'
 export type ImportItem = {
   id: string;
   file: File;
-  channel: Channel;
+  channel: Pick<Channel, 'channelId' | 'slug'>;
   upload: Omit<AssetUploadCreate, 'channelId' | 'sizeBytes' | 'sha256'>;
   /** 실패하면 멈춘 단계가 남는다. */
   step: Step;

@@ -1,0 +1,11 @@
+import { Suspense } from 'react';
+import { SoundView } from '@/components/sound-view';
+
+export default function SoundPage() {
+  // 주소의 id 는 브라우저에서만 읽는다. Suspense 가 없으면 정적으로 빌드하지 못한다
+  return (
+    <Suspense>
+      <SoundView />
+    </Suspense>
+  );
+}
