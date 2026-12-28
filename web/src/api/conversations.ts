@@ -8,6 +8,7 @@ export type ConversationDetail = Schemas['ConversationDetail'];
 export type Message = Schemas['Message'];
 export type AnswerState = Schemas['AnswerState'];
 export type AnswerReason = Schemas['AnswerReason'];
+export type ImportedFrom = Schemas['ImportedFrom'];
 export type AnswerAccepted = Schemas['AnswerAcceptedEvent'];
 
 const search = (values: Record<string, string | null>) => {
