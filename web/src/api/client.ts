@@ -80,6 +80,25 @@ export const createChannel = (body: ChannelCreate, csrfToken: string, idempotenc
     postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
   );
 
+export type ProductionSettings = Schemas['ProductionSettings'];
+export type ProductionSettingsValues = Schemas['ProductionSettingsValues'];
+const productionSettingsPath = (channelId: string) => `/api/v1/channels/${channelId}/production-settings`;
+
+export const getProductionSettings = (channelId: string, signal: AbortSignal) =>
+  request<ProductionSettings>(productionSettingsPath(channelId), { signal });
+
+/** version 은 고치기 시작할 때 읽은 것이다. 그 뒤 다른 저장이 있었으면 서버가 409 로 거절한다. */
+export const updateProductionSettings = (
+  channelId: string,
+  version: number,
+  body: ProductionSettingsValues,
+  csrfToken: string,
+) =>
+  request<ProductionSettings>(productionSettingsPath(channelId), {
+    ...postJson(body, { 'X-CSRF-Token': csrfToken, 'If-Match': `"${version}"` }),
+    method: 'PUT',
+  });
+
 export const createAssetUpload = (body: AssetUploadCreate, csrfToken: string, idempotencyKey: string, signal: AbortSignal) =>
   request<Asset>('/api/v1/assets/uploads', {
     ...postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
