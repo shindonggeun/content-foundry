@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelList } from '@/components/channel-list';
 import { failure, loginScreen, networkError, page, renderApp, reply, session, stubApi } from './helpers';
 
@@ -9,6 +9,10 @@ const LOGOUT = 'POST /api/v1/auth/logout';
 const CHANNELS = 'GET /api/v1/channels';
 const unauthenticated = () => failure(401, 'AUTHENTICATION_REQUIRED');
 const returnToTab = () => fireEvent(window, new Event('visibilitychange'));
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('로그인', () => {
   it('로그인 전에는 채널을 요청하지 않고, 실패하면 이유를 보여 주고, 성공하면 목록을 연다', async () => {
@@ -122,6 +126,26 @@ describe('세션이 끝남', () => {
     renderApp(<ChannelList />);
     await screen.findByText('history');
     await screen.findByText('세션이 끝났습니다. 다시 로그인하세요');
+    expect(screen.queryByText('history')).toBeNull();
+  });
+
+  it('타이머가 만료 시각보다 일찍 울려도 만료 직후에 끝난 것으로 본다', async () => {
+    vi.useFakeTimers();
+    const expiresAt = Date.now() + 60_000;
+    const api = stubApi({ [CHANNELS]: () => page(['history']) });
+    api.routes[SESSION] = () => {
+      api.routes[SESSION] = networkError;
+      return reply(200, { ...session(), expiresAt: new Date(expiresAt).toISOString() });
+    };
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    renderApp(<ChannelList />);
+    await pass(100);
+    // 타이머는 그대로 두고 시계만 1ms 늦춘다. 60초를 채운 타이머에게는 아직 만료 1ms 전이다
+    vi.setSystemTime(Date.now() - 1);
+    await pass(expiresAt - Date.now());
+    expect(screen.queryByText('history')).not.toBeNull();
+    await pass(100);
+    screen.getByText('세션이 끝났습니다. 다시 로그인하세요');
     expect(screen.queryByText('history')).toBeNull();
   });
 });
