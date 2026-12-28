@@ -54,6 +54,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // backend-ci 의 테스트 제한 시간은 8분이다. 프로세스마다 컨테이너를 따로 띄우므로 서로의 데이터를 보지 않는다
+    maxParallelForks = 2
     // 512MiB 파일이 이 안에서 오가야 한다(AssetContentTest)
     maxHeapSize = "512m"
     // 계약 파일(토픽, 스키마, OpenAPI)을 바꾸면 테스트를 다시 돌린다
