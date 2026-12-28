@@ -50,7 +50,7 @@ class JobService(
     private fun enqueue(channelId: UUID, type: JobType, input: Map<String, String>, traceId: String): Job {
         val hash = stableHash(*input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
         val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, hash, traceId))
-        outbox.append(type.topicSuffix, partitionKey = job.id.toString(), EventEnvelope.requested(job, job.createdAt))
+        outbox.appendCommand(job)
         return job
     }
 }

@@ -17,10 +17,15 @@ enum class JobType(
     val topicSuffix: String,
     val requestedEvent: String,
     val consumerRole: String,
-    /** 다시 실행하면 외부에 같은 효과나 비용이 두 번 생길 수 있다. true 면 결과를 모르는 실행을 자동으로 되풀이하지 않는다. */
+    /**
+     * 다시 실행하면 외부에 같은 효과나 비용이 두 번 생길 수 있다. true 면 결과를 모르는 실행을 자동으로 되풀이하지 않는다.
+     *
+     * 이미 배포한 종류의 값은 바꾸지 않는다. 외부 효과가 생기면 새 종류를 더한다. 값만 바꾸면 배포 중에 남은 이전
+     * orchestrator 가 이전 값으로 회수해 요청을 다시 보내게 한다. 모르는 종류는 건드리지 않는다.
+     */
     val externalEffect: Boolean,
 ) {
-    /** 읽기만 하는 수집이다. 유료 검색을 쓰게 되면(P2) 다시 정한다. */
+    /** 읽기만 하는 수집이다. */
     DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED", "discovery-v1", externalEffect = false),
 }
 

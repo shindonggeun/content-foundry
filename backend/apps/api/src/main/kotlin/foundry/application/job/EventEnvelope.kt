@@ -42,13 +42,18 @@ class EventEnvelope(
         fun requested(job: Job, occurredAt: Instant, causationId: UUID? = null) =
             of(job, job.type.requestedEvent, occurredAt, causationId)
 
-        /** 끝난 [job] 의 결과. 종류를 가리지 않고 이름이 같아 orchestrator 가 작업 종류를 몰라도 된다. */
-        fun succeeded(job: Job, causationId: UUID) =
-            of(job, WorkflowEvents.JOB_SUCCEEDED, job.updatedAt, causationId)
-
-        /** 더 시도하지 않는 [job]. lease 회수가 끝냈으면 원인이 된 이벤트가 없다. */
-        fun failed(job: Job, causationId: UUID?) =
-            of(job, WorkflowEvents.JOB_FAILED, job.updatedAt, causationId)
+        /**
+         * 끝난 [job] 의 결과. 종류를 가리지 않고 이름이 같아 orchestrator 가 작업 종류를 몰라도 된다.
+         * [causationId] 는 그 실행을 시작한 명령이다. lease 회수가 끝냈으면 없다.
+         */
+        fun result(job: Job, causationId: UUID?): EventEnvelope {
+            val eventType = when (job.status) {
+                JobStatus.SUCCEEDED -> WorkflowEvents.JOB_SUCCEEDED
+                JobStatus.FAILED -> WorkflowEvents.JOB_FAILED
+                else -> error("끝나지 않은 작업입니다: ${job.status}")
+            }
+            return of(job, eventType, job.updatedAt, causationId)
+        }
 
         private fun of(job: Job, eventType: String, occurredAt: Instant, causationId: UUID?) = EventEnvelope(
             eventId = UUID.randomUUID(),
@@ -65,3 +70,13 @@ class EventEnvelope(
         )
     }
 }
+
+/** READY 가 된 [job] 의 실행 명령을 넣는다. */
+internal fun OutboxStore.appendCommand(job: Job, causationId: UUID? = null) = append(
+    job.type.topicSuffix, partitionKey = job.id.toString(), EventEnvelope.requested(job, job.updatedAt, causationId),
+)
+
+/** 끝난 [job] 의 결과를 orchestrator 에 알린다. */
+internal fun OutboxStore.appendResult(job: Job, causationId: UUID? = null) = append(
+    WorkflowEvents.TOPIC_SUFFIX, partitionKey = job.channelId.toString(), EventEnvelope.result(job, causationId),
+)

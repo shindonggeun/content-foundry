@@ -36,10 +36,7 @@ interface JobStore {
     /** [job] 이 lease 를 아직 갖고 있으면 지금부터 [leaseTtl] 까지 늘린다. 잃었으면 아무것도 바꾸지 않고 false. */
     fun extendLease(job: AcceptedJob, leaseTtl: Duration): Boolean
 
-    /**
-     * [job] 이 lease 를 아직 갖고 있으면 작업과 시도를 [end] 로 닫는다. 잃었으면 아무것도 바꾸지 않고 null.
-     * 다시 시도할 작업이 시도를 다 썼으면 RETRY_WAIT 대신 FAILED 로 닫는다.
-     */
+    /** [job] 이 lease 를 아직 갖고 있으면 작업과 시도를 [end] 로 닫는다. 잃었으면 아무것도 바꾸지 않고 null. */
     fun finish(job: AcceptedJob, end: AttemptEnd): Job?
 
     /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. */
@@ -78,15 +75,6 @@ interface OutboxStore {
     fun markSent(token: UUID, eventIds: Collection<UUID>): Int
 }
 
-/** READY 로 바꾼 [job] 의 실행 명령을 넣는다. */
-internal fun OutboxStore.appendCommand(job: Job, causationId: UUID? = null) = append(
-    job.type.topicSuffix, partitionKey = job.id.toString(), EventEnvelope.requested(job, job.updatedAt, causationId),
-)
-
-/** 끝난 작업의 결과를 orchestrator 에 알린다. */
-internal fun OutboxStore.appendResult(event: EventEnvelope) =
-    append(WorkflowEvents.TOPIC_SUFFIX, partitionKey = event.aggregateId.toString(), event)
-
 fun interface EventPublisher {
     /** [sendWithin] 안에 전송을 시작하고, broker 가 ACK 한 이벤트만 돌려준다. 실패와 결과 불명은 예외 없이 뺀다. */
     fun publish(events: List<ClaimedEvent>, sendWithin: Duration): Set<UUID>
@@ -105,11 +93,13 @@ interface JobHandler {
      * 트랜잭션 밖의 실행 스레드에서 부른다. 정상 반환이 성공이므로 끝내지 못했으면 예외를 던진다.
      * [RetryableJobException] 과 [PermanentJobException] 이 아닌 예외는 결과를 모르는 것으로 본다([attemptEnd]).
      *
-     * 외부에 보내는 요청의 키에는 generation 을 넣는다(`"$jobId:$generation"`). 외부 효과가 있는 종류의
-     * generation 은 앞의 요청이 접수되지 않은 것이 확실할 때만 오르므로, 키마다 한 번만 보내면 중복 요청이 없다.
+     * 외부 효과가 있는 종류는 작업 하나에 요청 하나만 제출한다. 요청의 키에는 generation 을 넣는다
+     * (`"$jobId:$generation"`). 이런 종류의 generation 은 자동 경로에서는 앞의 요청이 접수되지 않은 것이 확실할 때만
+     * 오르므로, 키마다 한 번만 보내면 중복 요청이 없다.
      *
      * lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 종료 유예가 지났을 때는 interrupt 만 걸린다.
-     * 어느 쪽이든 그 뒤의 반환과 예외는 버리고 작업은 RUNNING 으로 남는다.
+     * 어느 쪽이든 그 뒤의 반환과 예외는 버린다. 작업은 이미 회수됐거나 lease 가 만료되면 회수된다([JobRecovery]).
+     * 바로 돌아와야 한다. 돌아올 때까지 자리를 잡고 있어 구독이 멈춘다.
      */
     fun run(job: AcceptedJob, lease: Lease)
 }

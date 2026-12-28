@@ -1,36 +1,114 @@
 package foundry
 
 import foundry.adapter.recovery.JobRecoveryLoop
+import foundry.adapter.recovery.RecoveryConfig
 import foundry.adapter.recovery.RecoverySettings
+import foundry.application.job.Job
 import foundry.application.job.JobRecovery
+import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
+import foundry.application.job.JobType
 import foundry.application.job.OutboxStore
+import foundry.support.eventually
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.boot.env.YamlPropertySourceLoader
+import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.core.env.EnumerablePropertySource
+import org.springframework.core.io.ClassPathResource
 import java.lang.reflect.Proxy
 import java.time.Duration
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
+private const val DUE = "releaseDueRetries"
+private const val EXPIRED = "reclaimExpired"
+private const val WAITING = "releaseWaiting"
+private val OFTEN = Duration.ofMillis(10)
+private val NEVER = Duration.ofDays(1)
+
+/** 스캔을 부르는 주기와 순서. 스캔이 바꾸는 것은 JobRecoveryPostgresTest 가 본다. */
 class JobRecoveryLoopTest {
+    /** 부른 스캔의 이름. 순서대로다. */
+    private val calls = CopyOnWriteArrayList<String>()
+    private var grace: Duration? = null
+    private val outbox = proxy<OutboxStore> { _, _ -> }
+
     /** 하나가 계속 실패해도 나머지를 막지 않고, DB 가 끊겼다 돌아와도 계속 돈다. */
     @Test
     fun `a failed round ends neither the loop nor the other scans`() {
-        val rounds = listOf("releaseDueRetries", "reclaimExpired", "releaseWaiting").associateWith { CountDownLatch(3) }
-        val jobs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(JobStore::class.java)) { _, method, _ ->
-            rounds.getValue(method.name).countDown()
-            error("database is down")
-        } as JobStore
-        val outbox = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(OutboxStore::class.java)) { _, _, _ ->
-            error("쓸 것이 없다")
-        } as OutboxStore
-        val interval = Duration.ofMillis(10)
-        val loop = JobRecoveryLoop(JobRecovery(jobs, outbox, Duration.ZERO), RecoverySettings(interval, interval, Duration.ZERO))
-        loop.start()
-        rounds.forEach { (scan, latch) -> assertTrue(latch.await(10, TimeUnit.SECONDS), scan) }
+        val loop = started(pollInterval = OFTEN, joinInterval = OFTEN) { error("database is down") }
+        eventually { listOf(DUE, EXPIRED, WAITING).all { scan -> calls.count { it == scan } >= 3 } }
         assertTrue(loop.isRunning)
         loop.stop()
         assertFalse(loop.isRunning)
     }
+
+    /** 결합 스캔은 jobs 를 모두 읽는다. 주기가 뒤바뀌면 5초마다 읽고, 재시도는 1분씩 늦는다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `each scan follows its own interval`(polling: Boolean) {
+        val loop = if (polling) started(OFTEN, NEVER) else started(NEVER, OFTEN)
+        eventually { calls.size >= 10 }
+        loop.stop()
+        assertEquals(if (polling) setOf(DUE, EXPIRED) else setOf(WAITING), calls.toSet())
+    }
+
+    /** 두 스캔의 주기가 같아, 다음 주기를 기다렸다면 다른 스캔이 먼저 온다. */
+    @Test
+    fun `a full batch is followed by the next one without waiting`() {
+        val full = List(JobRecovery.BATCH_SIZE) { job() }
+        val loop = started(OFTEN, NEVER) { if (calls.size <= 2) full else full.drop(1) }
+        eventually { calls.size >= 4 }
+        loop.stop()
+        assertEquals(listOf(DUE, DUE, DUE, EXPIRED), calls.take(4))
+    }
+
+    @Test
+    fun `the application uses the documented intervals`() {
+        // 개발자의 backend/.env 가 섞이지 않도록 application.yml 의 값만 꺼내 쓴다
+        val settings = YamlPropertySourceLoader().load("application", ClassPathResource("application.yml"))
+            .filterIsInstance<EnumerablePropertySource<*>>()
+            .flatMap { source -> source.propertyNames.filter { it.startsWith("foundry.recovery.") }.map { "$it=${source.getProperty(it)}" } }
+        ApplicationContextRunner()
+            .withUserConfiguration(RecoveryConfig::class.java)
+            .withPropertyValues("spring.profiles.active=orchestrator", *settings.toTypedArray())
+            .withBean(JobStore::class.java, { jobs { emptyList() } })
+            .withBean(OutboxStore::class.java, { outbox })
+            .run { context ->
+                val used = context.getBean(RecoverySettings::class.java)
+                assertEquals(
+                    listOf(Duration.ofSeconds(5), Duration.ofSeconds(60), Duration.ofMinutes(5)),
+                    listOf(used.pollInterval, used.joinInterval, used.joinGrace),
+                )
+                context.getBean(JobRecovery::class.java).releaseWaiting()
+                assertEquals(Duration.ofMinutes(5), grace)
+            }
+    }
+
+    private fun started(pollInterval: Duration, joinInterval: Duration, scan: () -> List<Job> = { emptyList() }) =
+        JobRecoveryLoop(JobRecovery(jobs(scan), outbox, Duration.ZERO), RecoverySettings(pollInterval, joinInterval, Duration.ZERO))
+            .apply { start() }
+
+    private fun jobs(scan: () -> List<Job>) = proxy<JobStore> { name, args ->
+        calls += name
+        if (name == WAITING) grace = args.first() as Duration
+        scan()
+    }
+
+    private inline fun <reified T> proxy(crossinline call: (String, List<Any?>) -> Any?): T =
+        Proxy.newProxyInstance(javaClass.classLoader, arrayOf(T::class.java)) { _, method, args ->
+            call(method.name, args.orEmpty().toList()).takeIf { it != Unit }
+        } as T
+
+    private fun job() = Job(
+        UUID.randomUUID(), UUID.randomUUID(), subjectVersion = 0, JobType.DISCOVERY_RUN, JobStatus.READY,
+        dispatchGeneration = 2, nextRunAt = Instant.EPOCH, lastErrorCode = null, traceId = "trace",
+        createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
+    )
 }

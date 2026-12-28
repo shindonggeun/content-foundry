@@ -3,6 +3,7 @@ package foundry
 import foundry.adapter.kafka.readWorkflowEvent
 import foundry.adapter.persistence.RECLAIM_EXPIRED_SQL
 import foundry.adapter.persistence.RELEASE_DUE_SQL
+import foundry.adapter.persistence.RELEASE_WAITING_SQL
 import foundry.adapter.provider.FakeProvider
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
@@ -18,8 +19,8 @@ import foundry.application.job.OutboxStore
 import foundry.application.job.PermanentJobException
 import foundry.application.job.RetryableJobException
 import foundry.application.provider.ImageInput
+import foundry.application.provider.ProviderRejectedException
 import foundry.application.provider.ProviderRequest
-import foundry.application.provider.ProviderResponseLostException
 import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
@@ -28,6 +29,7 @@ import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -118,32 +120,41 @@ class JobRecoveryPostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `a request with an unknown result is never sent again by itself`(recorded: Boolean) {
-        val provider = FakeProvider(FakeProvider.Scenario.LOSE_RESPONSE)
         val job = workflow.startRun()
-        val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60)) { true }
-        val recovery = JobRecovery(jobs, outbox, joinGrace = Duration.ZERO) { true }
-        val submitted = mutableListOf<String>()
-        fun runNewCommands() = workflow.commands(job).map(acceptance::accept).forEach { result ->
-            val running = (result as? AcceptResult.Accepted ?: return@forEach).job
-            val request = ProviderRequest("${running.id}:${running.generation}", ImageInput("바다", 1080, 1920), Instant.EPOCH)
-            submitted += request.requestKey
-            val lost = assertThrows(ProviderResponseLostException::class.java) { provider.submit(provider.prepare(request)) }
-            if (recorded) assertEquals(true, transactions.execute { completion.fail(running, lost) })
-        }
-        runNewCommands()
+        val external = ExternalJob(job)
+        val provider = FakeProvider(FakeProvider.Scenario.LOSE_RESPONSE)
+        external.runCommands(provider, recorded)
         workflow.expireLease(job)
         repeat(2) {
-            workflow.makeDue(job)
-            Scan.entries.forEach { scan -> transactions.execute { scan.run(recovery) } }
-            runNewCommands()
+            external.recover()
+            external.runCommands(provider, recorded)
         }
-        assertEquals(listOf("${job.id}:1"), submitted)
+        assertEquals(listOf("${job.id}:1"), external.submitted)
         val row = workflow.jobRow(job)
         assertEquals("NEEDS_RECONCILIATION", row["status"].asString())
         assertEquals(if (recorded) "UNCLASSIFIED_ERROR" else "LEASE_EXPIRED", row["last_error_code"].asString())
         assertEquals(1, row["dispatch_generation"].asInt())
         assertEquals(listOf(if (recorded) "OUTCOME_UNKNOWN" else "LEASE_EXPIRED"), workflow.outcomes(job))
         assertEquals(listOf("DISCOVERY_RUN_REQUESTED"), workflow.outbox(job))
+    }
+
+    /** 거절은 접수되지 않은 것이 확실하다. 새 키로 다시 보내고, 접수된 뒤에는 더 보내지 않는다. */
+    @Test
+    fun `a rejected request is sent again under a new key and accepted once`() {
+        val job = workflow.startRun()
+        val external = ExternalJob(job)
+        external.runCommands(FakeProvider(FakeProvider.Scenario.REJECT))
+        assertEquals("RETRY_WAIT", workflow.status(job))
+        val provider = FakeProvider()
+        repeat(3) {
+            external.recover()
+            external.runCommands(provider)
+        }
+        assertEquals(listOf("${job.id}:1", "${job.id}:2"), external.submitted)
+        assertNotNull(provider.find("${job.id}:2"))
+        assertEquals("SUCCEEDED", workflow.status(job))
+        assertEquals(listOf("RETRYABLE_ERROR", "SUCCEEDED"), workflow.outcomes(job))
+        assertEquals(listOf("DISCOVERY_RUN_REQUESTED", "DISCOVERY_RUN_REQUESTED", "JOB_SUCCEEDED"), workflow.outbox(job))
     }
 
     @Test
@@ -213,13 +224,16 @@ class JobRecoveryPostgresTest @Autowired constructor(
 
     @ParameterizedTest
     @EnumSource(Scan::class)
-    fun `a scan that fails halfway leaves nothing and can be repeated`(scan: Scan) {
+    fun `a scan that fails halfway leaves nothing and names the job`(scan: Scan, output: CapturedOutput) {
         val job = stuck(scan)
         val before = state(job)
         workflow.jdbc.whileFailing("INSERT", "outbox_events", "NEW.job_id = '${job.id}'") {
             assertThrows(Exception::class.java) { scan.run(recovery) }
         }
         assertEquals(before, state(job))
+        val errors = output.all.lines().filter { " ERROR " in it }
+        assertTrue("jobId=${job.id}" in errors.single(), errors.toString())
+        assertFalse("failure for test" in output.all, "예외 메시지에는 행의 값이 섞일 수 있다")
         assertEquals(listOf(job.id), scan.run(recovery).map { it.id })
     }
 
@@ -283,10 +297,10 @@ class JobRecoveryPostgresTest @Autowired constructor(
         assertEquals(emptyList<Job>(), recovery.releaseWaiting())
     }
 
-    /** 끝난 작업이 쌓여도 5초마다 도는 두 스캔은 대상만 읽는다. */
+    /** 끝난 작업이 쌓여도 5초마다 도는 두 스캔은 대상만 읽고, 결합 스캔은 테이블을 한 번만 훑는다. */
     @Test
-    fun `the frequent scans use their partial indexes`() {
-        listOf(Scan.DUE, Scan.EXPIRED).forEach(::stuck)
+    fun `scans do not walk the whole table in index order`() {
+        Scan.entries.forEach(::stuck)
         workflow.jdbc.sql(
             """
             INSERT INTO jobs (id, channel_id, subject_type, subject_id, subject_version, type, parameter_hash, status, trace_id)
@@ -296,13 +310,50 @@ class JobRecoveryPostgresTest @Autowired constructor(
             """,
         ).update()
         workflow.jdbc.sql("ANALYZE jobs").update()
-        val plans = mapOf("jobs_retry_due_idx" to RELEASE_DUE_SQL, "jobs_lease_expiry_idx" to RECLAIM_EXPIRED_SQL)
-        plans.forEach { (index, sql) ->
+        val indexes = mapOf(RELEASE_DUE_SQL to "jobs_retry_due_idx", RECLAIM_EXPIRED_SQL to "jobs_lease_expiry_idx")
+        (indexes.keys + RELEASE_WAITING_SQL).forEach { sql ->
             val plan = workflow.jdbc.sql("EXPLAIN $sql")
-                .params(mapOf("types" to "DISCOVERY_RUN", "externalTypes" to "", "limit" to 20))
-                .query(String::class.java).list().joinToString("\n")
-            assertTrue("Index Scan using $index" in plan, plan)
-            assertFalse("Seq Scan on jobs" in plan || "Sort" in plan, plan)
+                .params(mapOf("types" to "DISCOVERY_RUN", "externalTypes" to "", "limit" to 20, "graceMillis" to 300_000))
+                .query { rs, _ -> rs.getString(1) }.list()
+            val text = plan.joinToString("\n")
+            // 인덱스 스캔의 다음 줄에 범위 조건이 없으면 인덱스 전체를 읽는다
+            val unbounded = (plan + "").zipWithNext().filter { (line, detail) -> "Scan using" in line && "Index Cond" !in detail }
+            assertEquals(emptyList<Pair<String, String>>(), unbounded, text)
+            assertFalse("Sort" in text, text)
+            indexes[sql]?.let { index ->
+                assertTrue("Index Scan using $index" in text, text)
+                assertFalse("Seq Scan on jobs" in text, text)
+            }
+        }
+    }
+
+    /** 외부 효과가 있는 종류의 실행과 복구. 앱에는 그런 종류가 아직 없다. */
+    private inner class ExternalJob(private val job: Job) {
+        private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60)) { true }
+        private val recovery = JobRecovery(jobs, outbox, joinGrace = Duration.ZERO) { true }
+
+        /** 공급사에 보낸 요청의 키. */
+        val submitted = mutableListOf<String>()
+
+        /** 지금까지 나온 명령을 모두 실행한다. 이미 처리한 명령은 수락이 거른다. [record] 가 false 면 적기 전에 죽은 것이다. */
+        fun runCommands(provider: FakeProvider, record: Boolean = true) =
+            workflow.commands(job).map(acceptance::accept).filterIsInstance<AcceptResult.Accepted>().map { it.job }.forEach { running ->
+                val request = ProviderRequest("${running.id}:${running.generation}", ImageInput("바다", 1080, 1920), Instant.EPOCH)
+                submitted += request.requestKey
+                val failure = runCatching { provider.submit(provider.prepare(request)) }.exceptionOrNull()
+                if (record) assertEquals(true, transactions.execute { end(running, failure) })
+            }
+
+        private fun end(running: AcceptedJob, failure: Throwable?) = when (failure) {
+            null -> completion.succeed(running)
+            is ProviderRejectedException ->
+                completion.fail(running, RetryableJobException("PROVIDER_REJECTED", failure.retryAfter, failure))
+            else -> completion.fail(running, failure)
+        }
+
+        fun recover() {
+            workflow.makeDue(job)
+            Scan.entries.forEach { scan -> transactions.execute { scan.run(recovery) } }
         }
     }
 
