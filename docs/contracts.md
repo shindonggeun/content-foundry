@@ -8,7 +8,8 @@
 | --- | --- |
 | 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
-| 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
+| 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
+| 주제와 근거 | `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
@@ -22,7 +23,7 @@
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
 - 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
-- 발굴 실행은 범위와 커서가 생기기 전(P2)에는 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다.
+- 사람이 접수한 발굴 실행은 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다. 같은 항목을 여러 번 읽어도 신호는 하나다. 예약 실행은 `scheduledDate`(채널 시간대의 날짜)를 넣어 하루에 하나만 생긴다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
 - `contents.version`은 콘텐츠 행을 바꿀 때마다 1씩 오르고 `If-Match`와 `VERSION_CONFLICT`가 비교하는 값이다. `revision_no`는 내용의 순번이고 승인과 작업의 `subject_version`이 된다. 승인처럼 내용을 바꾸지 않는 변경은 `version`만 올린다([ADR-036](decisions.md)).
@@ -97,6 +98,9 @@
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |
 | 채널 말투 | `GET/PUT /api/v1/channels/{id}/writing-style` | 말투, 대상 시청자, 피할 표현. 변경은 `OWNER`만, `If-Match` 필수 |
+| 소재 출처 | `POST/GET /api/v1/channels/{id}/topic-sources`, `PUT /api/v1/topic-sources/{id}/archive` | 등록한 RSS만 읽는다. 등록과 보관은 `OWNER`만 |
+| 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
+| 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
@@ -236,6 +240,9 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 콘텐츠와 revision 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
+| 소재 후보, 출처, 수집 결과 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 소재 후보 입력과 CSV 가져오기, 선택·보류·제외 | 404 | 403 | 가능 | 가능 | 가능 |
+| 소재 출처 등록과 보관 | 404 | 403 | 403 | 403 | 가능 |
 | 파일 조회·목록·저장 용량·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
@@ -398,6 +405,51 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 메시지에는 채운 글과 `template: {templateId, version}`이 남는다. 직접 쓴 메시지는 `template`이 `null`이다. 말투는 템플릿의 변수로만 들어가고, 직접 쓴 메시지나 공급사에 보내는 지시문에 따로 붙이지 않는다. 같은 `Idempotency-Key`로 다시 보내면 템플릿을 보관했거나 말투를 바꿨어도 저장된 상태를 받는다.
 
+### 소재 후보와 오늘의 소재
+
+수집한 질문을 후보로 묶고, 하루에 정한 수만큼 골라 주제로 만든다(#47, [ADR-060](decisions.md)). 화면은 #73, 고른 주제의 조사는 #48이다.
+
+**출처**
+
+- `OWNER`가 등록한 RSS·Atom 주소만 읽는다. 채널마다 20개까지이고, 보관하면 더 읽지 않는다. 다른 호스트로 옮겨 간 응답은 등록하지 않은 주소라 실패로 처리한다.
+- 항목에서 제목, 링크, 발행 시각만 저장하고 요약과 본문은 저장하지 않는다. 링크는 보여 주기만 하고 접속하지 않는다.
+- 출처 하나가 실패해도 나머지를 계속 읽고 작업은 성공한다. 실패한 출처와 코드는 최근 수집 결과에 남는다. 같은 작업을 다시 실행하면 성공한 출처는 건너뛴다.
+- 피드의 제목과 등장 횟수는 관심 신호다. 사실의 근거로 쓰지 않는다. 다른 채널의 제목이나 대본을 베끼지 않는다.
+
+**묶기** — `(채널, 질문 해시)`가 같으면 한 후보다. 해시는 `question-v1`이고 아래 차이만 무시한다.
+
+| 묶는다 | 묶지 않는다 |
+| --- | --- |
+| 대소문자, 전각과 반각, 문장부호, 띄어쓰기 | 낱말이나 어순이 다름(`AI가 사람을`, `사람이 AI를`) |
+| 조사(`은 는 이 가 을 를 의 에 에서 으로 로 와 과`)와 의문 어미 | 기호로 구별되는 이름(`C++`, `C#`, `C`) |
+| `왜`, `어떻게`의 위치, `정말`, `과연`, `도대체` | `~한 이유`처럼 질문이 아닌 표현 |
+
+애매하면 묶지 않는다. 잘못 묶인 질문은 이미 제외한 후보에 들어가 보이지 않게 되기 때문이다. 묶이면 신호만 더하고 상태는 그대로 둔다. 응답의 `merged`와 기존 후보의 상태로 알린다.
+
+**점수** — `score-v1`. 만점은 관심 25, 일반인 관련성 25, 교육적 가치 15, 시각화 가능성 15, 근거 접근성 20이다.
+
+- 사람이 매긴 0~5점을 먼저 쓴다. 없으면 관심만 자동으로 매긴다. 서로 다른 등록 출처 한 곳에서 나오면 10점, 두 곳 20점, 세 곳 이상 25점이다.
+- 확인하지 못한 항목은 `null`이고 0점이 아니다. 응답은 확인한 점수의 합(`points`)과 그 항목들의 만점(`knownMaximum`)을 함께 준다.
+- 순서를 정할 때만 미확인 항목을 만점의 40%로 본다. 출처 한 곳에서 나온 관심 점수와 같은 비율이라, 신호가 하나 붙었다고 순위가 내려가지 않는다. 가중치와 비율은 가설이고 조회수를 예측하지 않는다.
+
+**상태**
+
+| 지금 | `select` | `hold` | `reject` |
+| --- | --- | --- | --- |
+| `OPEN` | `SELECTED` | `HOLD` | `REJECTED` |
+| `HOLD` | `SELECTED` | 409 | `REJECTED` |
+| `REJECTED` | 409 | `HOLD`. 주제가 있던 후보는 409 | 409 |
+| `SELECTED` | 409 | 409 | `REJECTED`. 주제에 콘텐츠가 없을 때만이고 주제도 `REJECTED` |
+
+선택은 같은 트랜잭션에서 `TRIAGED` 주제를 만든다. 주제 승인은 아니다(ADR-027). 허용하지 않는 전이는 `TOPIC_CANDIDATE_STATE_CONFLICT`다.
+
+**예약 실행**
+
+- `discoveryTime`이 있고 예약 작업에 동의한 연결이 살아 있으면 채널 시간대의 날짜마다 한 번 실행한다. 시각이 지난 뒤 6시간 안에 시작하지 못하면 그날은 건너뛴다. 실행한 뒤에 시각을 바꾸거나 작업을 취소해도 그 날짜는 다시 실행하지 않는다.
+- 수집이 끝나면 `dailyTopicCount`만큼 고른다. 확인을 기다리는 것이 3건이면 고르지 않고 `WAITING_LIMIT`, 고를 후보가 없으면 `NO_CANDIDATE`, 더 늦은 날짜의 실행이 이미 있으면 `SUPERSEDED`다.
+- 확인을 기다리는 것은 `AWAITING_SCRIPT_REVIEW`, `REVIEW_REQUIRED`, `PUBLISH_APPROVAL_REQUIRED`인 콘텐츠와, 선택했지만 아직 콘텐츠가 없는 후보를 더한 수다. 뒤의 것을 세지 않으면 조사(#48)가 생기기 전까지 주제가 날마다 쌓인다. 사람의 선택은 이 수로 막지 않는다.
+- 사람이 접수한 실행은 모으기만 하고 고르지 않는다.
+
 ## Kafka envelope
 
 | 필드 | 규칙 |
@@ -414,7 +466,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
-| `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체 |
+| `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
 | `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 

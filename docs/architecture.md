@@ -738,7 +738,7 @@ Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보�
 | GET /api/v1/channels | 권한 내 채널 목록 |
 | POST /api/v1/channels/{id}/discovery-runs | discovery job 등록 202 |
 | GET /api/v1/channels/{id}/topic-candidates | 후보 및 source signals/score reasons |
-| POST /api/v1/topic-candidates/{id}/decisions | 승인/보류/반려 |
+| POST /api/v1/topic-candidates/{id}/select · /hold · /reject | 선택/보류/제외. 선택하면 주제 생성 |
 | POST /api/v1/channels/{id}/topics | 수동 주제/brief 등록 |
 | POST /api/v1/topics/{id}/research-jobs | approved topic 연구 시작 |
 | GET /api/v1/topics/{id}/research | versioned sources/claims/verdict |
