@@ -12,7 +12,7 @@ API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 
 | 개발 PostgreSQL | `main-server`, ARM64, 문서상 PostgreSQL 17 | 별도 DB 및 migration/runtime role. 기존 앱 풀 포함 총 연결 수, CPU·I/O와 백업 공간 실측 |
 | Dev API, Orchestrator, Worker | `backend-1`, ARM64 | 기존 앱 별도 Compose project와 네트워크, 역할별 자원 한도. ARM64 native 의존성 스모크 |
 | MinIO · 기존 인그레스 | `storage`, ARM64 | 환경별 비공개 버킷·쿼터·서비스 계정. IO 부하 검사. 새 애플리케이션 및 FFmpeg는 다른 호스트에 배치 |
-| 관측 | `deploy`, ARM64, Prometheus/Grafana/Loki/Alloy | 전용 scrape job과 label, 제한된 cardinality와 수집량. 다른 앱 경보에 영향 없는지 대조 |
+| 관측 | `deploy`, ARM64, Prometheus/Grafana/Loki/Alloy | 전용 scrape job과 label, 제한된 cardinality와 수집량. 다른 앱 경보에 영향 없는지 대조. 역할마다 지표 포트를 하나씩 읽고 외부로 열지 않음([운영 지표](observability.md)) |
 | Prod 앱 | `backend-server`, x86_64 | 운영 DB와 복구 증거, 변경 승인 후 전용 실행 단위로 배치 |
 | Prod DB와 렌더 | 운영 DB 후보 미정, 렌더 전용 x86 후보 필요 | DB 별도 인스턴스와 복원 시험, 렌더 초기 동시성 1과 scratch 상한. GPU는 CPU 기준을 측정한 뒤 검토 |
 

@@ -89,6 +89,7 @@
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
+| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록만 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 공급사 호출이 한 번. 중지는 여러 번 보내도 같음 |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |

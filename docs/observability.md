@@ -1,0 +1,108 @@
+# 운영 지표, 로그, 경고 기준
+
+작업이 어디서 느려지고 실패했는지 찾는 방법이다. 결정의 근거는 [ADR-047](decisions.md)에 있다. 공유 Prometheus·Grafana·Loki 연결은 승인 뒤 Infra 레포에서 한다.
+
+지표는 상황을 빨리 알아차리는 데 쓴다. 메시지는 다시 올 수 있어 counter는 실제보다 클 수 있다. 정확한 수와 상태는 PostgreSQL에서 확인한다.
+
+## 지표 켜기
+
+API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에서 `GET /metrics`를 낸다. 기본은 꺼져 있다. 꺼져 있으면 포트를 열지 않고 상태 표본도 읽지 않는다.
+
+| 환경변수 | 기본 | 뜻 |
+| --- | --- | --- |
+| `METRICS_PORT` | 비어 있음(꺼짐) | 지표 포트. 같은 호스트에서는 역할마다 다르게 둔다. 켰는데 열지 못하면 기동하지 않는다 |
+| `METRICS_BIND_ADDRESS` | `127.0.0.1` | 여는 주소. 컨테이너에서 다른 컨테이너가 읽게 할 때만 바꾸고, 호스트 포트로 내보내지 않는다 |
+| `METRICS_ALLOWED_HOSTS` | `127.0.0.1,localhost` | 받을 Host 이름. 컨테이너 이름으로 읽으면 그 이름을 더한다 |
+
+지표 포트에는 로그인이 없다. 사설망 안에서만 읽게 하고 인그레스와 화면 프록시에 연결하지 않는다. API 포트는 지금처럼 `/actuator/health`만 연다.
+
+## 라벨 규칙
+
+- 키는 `job_type`, `status`, `result`, `reason`, `outcome`, `target`, `operation`만 쓴다.
+- 값은 코드의 enum이나 상수를 소문자로 바꾼 것만 쓴다. DB에서 읽은 모르는 값은 `other`로 묶는다.
+- 콘텐츠·작업·채널·사용자 ID, 로그인 ID, slug, 제목, `traceId`, 요청 키, 예외 메시지는 쓰지 않는다. 하나를 찾을 때는 로그를 쓴다.
+- 라벨의 키나 값을 더하면 이 문서와 `MetricLabelsTest`의 허용 목록을 함께 고친다.
+
+## 지금 내는 지표
+
+| 이름 | 종류 | 라벨 | 뜻 | 역할 |
+| --- | --- | --- | --- | --- |
+| `foundry_job_commands_total` | counter | `job_type`, `result`, `reason` | 받은 명령의 처리. `result`는 accepted·duplicate·ignored·error, `reason`은 무시한 이유(나머지는 none) | worker |
+| `foundry_job_queue_wait_seconds` | timer | `job_type` | 명령을 만든 때부터 수락까지. 두 프로세스의 시계 차이가 들어간다 | worker |
+| `foundry_job_run_seconds` | timer | `job_type`, `outcome` | 작업 코드가 돈 시간. returned·threw·lease_lost | worker |
+| `foundry_job_heartbeats_total` | counter | `job_type`, `result` | lease 연장. extended·rejected·error | worker |
+| `foundry_job_completions_total` | counter | `job_type`, `result` | 결과 커밋. succeeded·lease_lost·error | worker |
+| `foundry_outbox_published_total` | counter | `result` | broker가 받은 수(acked)와 받지 못했거나 모르는 수(failed) | orchestrator |
+| `foundry_jobs` | gauge | `job_type`, `status` | 끝나지 않은 상태별 작업 수 | orchestrator |
+| `foundry_jobs_oldest_age_seconds` | gauge | `job_type`, `status` | 그 상태로 가장 오래 있던 시간 | orchestrator |
+| `foundry_jobs_lease_expired` | gauge | `job_type` | lease가 만료된 `RUNNING` 수 | orchestrator |
+| `foundry_outbox_pending` | gauge | 없음 | 보낼 때가 된 outbox 행 수 | orchestrator |
+| `foundry_outbox_oldest_pending_age_seconds` | gauge | 없음 | 그중 가장 오래 기다린 시간 | orchestrator |
+| `foundry_state_sample_timestamp_seconds` | gauge | 없음 | 위 gauge를 마지막으로 읽은 시각. 첫 성공 전은 0 | orchestrator |
+| `foundry_state_sample_failures_total` | counter | 없음 | 읽지 못한 횟수 | orchestrator |
+| `foundry_state_sample_seconds` | timer | 없음 | 읽는 데 걸린 시간 | orchestrator |
+| `foundry_external_call_seconds` | timer | `target`, `operation`, `outcome` | 외부 호출. `target`은 provider_fake·storage, `outcome`은 ok·rejected·lost·unavailable·not_found·error | worker, API |
+
+- orchestrator는 15초마다 DB를 읽는다. 읽지 못하면 gauge는 0이 아니라 `NaN`이 된다. orchestrator가 여럿이면 모두 같은 DB를 읽으므로 `sum`이 아니라 `max`로 묶는다.
+- 열린 상태를 세는 쿼리에는 맞는 인덱스가 없다. `foundry_state_sample_seconds`가 1초를 넘기 시작하면 다음 migration에 부분 인덱스를 더한다.
+- `threw`는 작업이 예외로 끝났다는 뜻이다. #21 전에는 그 작업이 `RUNNING`으로 남고 lease가 만료된다.
+- storage의 `put`에는 클라이언트가 올리는 시간이 들어가고 `open`은 응답을 받기 시작할 때까지다. 느린지 판단하지 말고 오류 비율만 본다.
+- 클라이언트가 올리다 끊어도 storage의 `unavailable`로 센다. 외부 호출 오류 경고가 울리면 저장소 로그를 함께 본다.
+- worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행 지표를 만든다. 지금은 handler가 없어 `FoundryJobCommandErrors`와 `FoundryJobRepeatedFailure`가 울릴 수 없다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
+- JVM, DB 연결 풀, HTTP 요청 지표는 Spring Boot가 내는 이름을 그대로 쓴다.
+
+## 이름만 정한 지표
+
+기능이 아직 없어 내지 않는다. 기능을 만드는 이슈가 이 이름으로 더하고 경고 규칙도 함께 넣는다.
+
+| 이름 | 라벨 | 이슈 |
+| --- | --- | --- |
+| `foundry_job_retries_total` | `job_type`, `reason`(실패 분류 enum) | #21 |
+| `foundry_job_dead_letters_total` | `job_type`, `reason`(poison·exhausted) | #21 |
+| `foundry_job_lease_reclaimed_total` | `job_type` | #21 |
+| `foundry_job_completions_total`의 `result` 값 retry_wait·failed·needs_reconciliation | 위와 같음 | #21 |
+| `foundry_quota_used`, `foundry_quota_limit`, `foundry_quota_observation_age_seconds` | `provider`, `pool`, `unit` | #23 |
+| `foundry_provider_requests_unresolved` | `provider` | #23 |
+| `foundry_render_seconds`, `foundry_render_realtime_factor` | `profile`, `outcome` | #53 |
+| `foundry_external_call_seconds`의 `target` 값 chatgpt_oauth, provider_<실제 공급사> | 위와 같음 | 그 연결을 처음 쓰는 이슈 |
+
+`pool`은 운영자가 정한 짧은 코드이고 계정 이름이나 ID가 아니다. `provider`, `pool`, `unit`, `profile`은 지표를 더할 때 라벨 키 목록에 함께 넣는다. `foundry_render_realtime_factor`는 처리 시간을 결과 영상 길이로 나눈 값이다. 사용량을 모르면 0으로 내지 않고 `NaN`으로 둔다.
+
+## 로그
+
+세 역할이 줄마다 `[traceId=… jobId=… contentId=…]`를 같은 이름으로 남긴다. 값은 MDC에 있어 JSON 로그로 바꿔도 이름이 같다.
+
+| 이름 | 값이 있는 곳 |
+| --- | --- |
+| `traceId` | API 요청 전체, outbox 발행, 명령 수락, 실행, 결과 결합. 작업은 접수한 요청의 값을 끝까지 쓴다 |
+| `jobId` | 작업 경로의 API 요청, 접수, 발행, 수락, 실행. 실패와 heartbeat 포함 |
+| `contentId` | 콘텐츠 경로의 API 요청. 작업은 아직 콘텐츠와 이어지지 않아 worker와 orchestrator에서는 비어 있다 |
+
+실패한 작업을 찾는 순서는 다음과 같다.
+
+1. 오류 응답의 `traceId`를 쓴다. 작업 ID만 알면 `jobs.trace_id`를 읽는다.
+2. 세 역할의 로그에서 그 `traceId`를 찾는다. 정상이면 접수, 발행, 수락, 시작, 완료 순서로 나온다. 마지막에 나온 줄 다음 단계가 멈춘 곳이다.
+3. `GET /api/v1/jobs/{jobId}`로 시도 이력을, `GET /api/v1/contents/{contentId}/history`로 콘텐츠의 기록을 본다.
+
+토큰, 쿠키, 프롬프트, 대본, 수집 원문, 서명 주소, 메시지 본문은 로그와 지표에 남기지 않는다. 외부 호출과 작업의 실패는 예외 종류만 적는다. PostgreSQL 오류에 붙는 행 내용은 드라이버 설정(`logServerErrorDetail=false`)으로 뺀다.
+
+## 경고 기준
+
+규칙 초안은 [content-foundry.rules.yml](../contracts/prometheus/content-foundry.rules.yml)에 있다. 기준값은 모두 **잠정**이고, 실제 작업 시간을 잰 뒤 P5에서 다시 정한다. 알림을 보낼 곳은 아직 연결하지 않았다.
+
+| 규칙 | 조건 | 심각도 | 먼저 볼 것 |
+| --- | --- | --- | --- |
+| `FoundryStateSampleStale` | 상태를 120초 넘게 읽지 못함 | warning | orchestrator 로그, DB 연결. 이때 아래 상태 경고는 울리지 않는다 |
+| `FoundryStateSampleMissing` | 상태 지표가 5분 동안 없음 | warning | orchestrator 실행 여부, scrape 설정 |
+| `FoundryOutboxDelayed` | 가장 오래된 이벤트가 60초를 넘음 | warning | 발행 실패 로그, broker 상태 |
+| `FoundryOutboxStuck` | 가장 오래된 이벤트가 300초를 넘음 | critical | 위와 같음. 새 작업이 시작되지 않는다 |
+| `FoundryJobReadyTooLong` | `READY`가 120초를 넘음 | warning | worker 실행 여부, 빈 자리, 두 역할의 `KAFKA_ENV`가 같은지 |
+| `FoundryJobLeaseExpired` | lease가 만료된 `RUNNING`이 있음 | warning | 같은 작업의 실패 로그, worker 종료 여부 |
+| `FoundryJobRunningTooLong` | `RUNNING`이 30분을 넘음 | warning | 실행 중인 worker 로그 |
+| `FoundryJobCommandErrors` | 명령 수락이 계속 실패함 | warning | DB 상태, 수락 실패 로그 |
+| `FoundryJobRepeatedFailure` | 15분에 같은 종류의 작업이 3번 이상 예외로 끝남 | warning | 작업 실패 로그의 예외 종류 |
+| `FoundryExternalCallErrors` | 외부 호출의 오류가 20%를 넘음 | warning | `target`별 `outcome`, 저장소 상태 |
+
+DLT 증가, 재시도 급증, 한도 50·80·95%, 오래된 한도 관측값, 렌더 시간의 규칙은 지표를 내는 이슈가 더한다. 프로세스가 죽은 것을 알리는 `up == 0`은 job 이름을 정하는 Infra 레포에 둔다.
+
+규칙이 실제로 내는 지표 이름과 라벨만 쓰는지는 `AlertRulesTest`가 확인한다. PromQL 문법은 Docker가 있는 곳에서 `promtool check rules`로 확인한다.

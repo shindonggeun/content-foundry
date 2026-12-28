@@ -4,7 +4,7 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 
 ## 초기 대응
 
-1. 장애 환경과 채널, trace ID, 이벤트 위치, 현재 generation, 마지막 성공 시각을 기록한다. Kafka lag, outbox pending age, `RUNNING` oldest age, lease 만료율을 함께 확인한다.
+1. 장애 환경과 채널, trace ID, 이벤트 위치, 현재 generation, 마지막 성공 시각을 기록한다. Kafka lag, outbox pending age, `RUNNING` oldest age, lease 만료율을 함께 확인한다. `traceId`로 로그를 찾는 순서와 지표 이름은 [운영 지표](observability.md)에 있다.
 2. 신규 상태 변경을 제한한다. 결과가 불명확할 수 있는 외부 공급사·게시 worker를 먼저 끄고, 공유 자원 문제가 있으면 해당 환경의 Content Foundry 역할을 일시 중지한다.
 3. 현재 job·attempt·lease와 DB의 승인·revision, Kafka offset, immutable object의 checksum 및 외부 ID를 대조한다. 증거 사본에는 비밀값과 원문 전체를 넣지 않는다.
 

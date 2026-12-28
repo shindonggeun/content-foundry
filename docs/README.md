@@ -27,6 +27,7 @@
 | 공유 자원 연결 검토 | [인프라 통합](infra-integration.md) | 환경별 경계와 운영 서비스 보호 |
 | API · 웹 dev 배포 | [배포 절차](infra-integration.md#api와-웹-dev-배포) | 공개 조건, 배포 전후 확인, 백업 복원과 되돌리기 결과 |
 | orchestrator · worker 배포 | [배포 절차](infra-integration.md#orchestrator와-worker-배포) | 역할별 한도와 권한, 올리는 순서, 기동 확인 결과 |
+| 지표 · 로그 · 경고 | [운영 지표](observability.md) | 지표 이름과 라벨, 로그 식별자, 경고 기준 |
 | 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |
 | 단계 종료 | [인수 테스트](verification-plan.md) · [작업 기록](project-log.md) | 실제 실행 증거와 미해결 작업 |
 | 리뷰 및 변경 제안 | [기술 결정](decisions.md) · [기여 가이드](../CONTRIBUTING.md) | 결정 근거와 이슈·PR 연결 |
