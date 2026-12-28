@@ -9,7 +9,8 @@ WORKDIR /src
 # 받을 파일은 api.Dockerfile.dockerignore 가 정한다
 COPY backend/ ./
 RUN --mount=type=cache,target=/root/.gradle sh gradlew --no-daemon :apps:api:bootJar \
-    && java -Djarmode=tools -jar apps/api/build/libs/api.jar extract --layers --destination /layers
+    && java -Djarmode=tools -jar apps/api/build/libs/api.jar extract --layers --destination /layers \
+    && mkdir /empty
 
 FROM eclipse-temurin:21.0.13.1_2-jre-noble@sha256:24993b031606539deb2743c4623a63285995177fcabbf8f99378a241dddab5f7
 WORKDIR /app
@@ -18,6 +19,8 @@ COPY --from=build /layers/dependencies/ ./
 COPY --from=build /layers/spring-boot-loader/ ./
 COPY --from=build /layers/snapshot-dependencies/ ./
 COPY --from=build /layers/application/ ./
+# ChatGPT 토큰 폴더(docker-compose-api.yml 의 볼륨 자리). 빈 볼륨은 처음 붙일 때 이 폴더의 주인과 권한을 물려받는다
+COPY --from=build --chown=10001:10001 --chmod=700 /empty/ /var/lib/content-foundry/chatgpt/
 # 컨테이너 안에서만 모든 주소로 연다. 기본값 127.0.0.1 이면 화면 서버가 닿지 못한다. 포트는 호스트에 열지 않는다
 ENV SERVER_ADDRESS=0.0.0.0
 USER 10001:10001

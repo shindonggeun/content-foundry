@@ -27,6 +27,10 @@ services:
       STORAGE_BUCKET: ${STORAGE_BUCKET:-}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      # 아래 볼륨의 자리. 정하지 않으면 쓸 수 있는 폴더가 없어 ChatGPT 로그인과 해제가 실패한다
+      CHATGPT_TOKEN_DIR: /var/lib/content-foundry/chatgpt
+    volumes:
+      - chatgpt-tokens:/var/lib/content-foundry/chatgpt
     # ports 를 두지 않는다. API 는 같은 네트워크의 화면 서버만 부른다
     networks:
       - content-foundry
@@ -56,6 +60,12 @@ services:
       options:
         max-size: 10m
         max-file: '3'
+
+volumes:
+  # ChatGPT 토큰만 둔다. worker(#77)도 같은 볼륨을 쓴다. down -v 로 지워지지 않게 미리 만들어 둔다
+  chatgpt-tokens:
+    name: content-foundry-chatgpt
+    external: true
 
 networks:
   # 화면 서버와 함께 쓴다. 한쪽을 내려도 남도록 미리 만들어 둔다

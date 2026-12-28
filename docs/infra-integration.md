@@ -96,7 +96,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
-`AUTH_MFA_*`와 `AUTH_TRUSTED_PROXIES`는 PR #83의 이름이다. `AUTH_MFA_REQUIRED=true`, `api,prod` 프로필, `API_ALLOWED_HOSTS`는 Compose에 고정했다. ChatGPT 연결(#34)의 변수와 전용 볼륨은 그 기능을 켤 때 Compose에 더한다. 볼륨은 UID 10001이 쓸 수 있어야 한다.
+`AUTH_MFA_REQUIRED=true`, `api,prod` 프로필, `API_ALLOWED_HOSTS`, `CHATGPT_TOKEN_DIR`은 Compose에 고정했다. 토큰 폴더에는 전용 볼륨 `content-foundry-chatgpt`를 붙인다. ChatGPT를 연결하지 않아도 볼륨은 있어야 API가 뜬다.
 
 ### Infra 레포에 등록할 작업
 
@@ -105,6 +105,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. API의 연결 풀은 4개이고 기동할 때 migration 연결이 잠깐 더해진다 |
 | Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. dev 배포용 AppRole은 이 경로만 읽는다 |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
+| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker(#77)도 같은 서버에서 이 볼륨을 쓴다 |
 | 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
 | nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
 | fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
@@ -154,31 +155,44 @@ server {
     access_log /var/log/nginx/content-foundry.access.log combined;
     access_log /var/log/nginx/content-foundry.auth.log cf_auth;
 
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    # 더하지 않고 덮어쓴다. 클라이언트가 적은 주소를 전달하지 않는다
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # API 의 내부 주소가 든 응답 헤더다
+    proxy_hide_header X-Middleware-Rewrite;
+    # 스트리밍과 내려받는 파일을 nginx 에 모으지 않는다
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+
     location / {
         proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header Host $host;
-        # 더하지 않고 덮어쓴다. 클라이언트가 적은 주소를 전달하지 않는다
-        proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # API 의 내부 주소가 든 응답 헤더다
-        proxy_hide_header X-Middleware-Rewrite;
-        # 스트리밍 응답을 모으지 않는다
-        proxy_buffering off;
-        proxy_cache off;
-        gzip off;
         proxy_read_timeout 60s;
-        # 화면 서버는 10MB 를 넘는 본문을 잘라서 넘긴다. 그 전에 413 으로 거절한다
-        client_max_body_size 10m;
+        # 파일이 아닌 요청의 본문은 API 가 64KiB 까지만 받는다
+        client_max_body_size 1m;
+    }
+
+    # 파일 본문과 확정. 화면 서버도 이 두 경로만 따로 흘려보낸다(ADR-030)
+    location ~ ^/api/v1/assets/[^/]+/(content|complete)$ {
+        proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
+        # 영상 한도(ADR-033). 이보다 작으면 nginx 가 413 으로 거절한다
+        client_max_body_size 512m;
+        # 본문을 nginx 디스크에 모두 받은 뒤에 넘기지 않는다
+        proxy_request_buffering off;
+        # API 의 확정 제한 10분보다 길게 둔다
+        proxy_read_timeout 11m;
     }
 }
 ```
 
 - `http2 on`은 nginx 1.25.1부터 쓴다. 그 전 버전은 `listen 443 ssl http2`로 적는다.
 - API로 바로 가는 location을 만들지 않는다. 화면 서버가 `/api/v1/*`만 넘기므로 `/actuator`는 밖에서 404다.
-- 화면 서버는 30초 동안 조용한 연결을 끊는다(ADR-030). SSE(#22)는 그보다 자주 heartbeat를 보내고, `proxy_read_timeout`은 30초보다 길게 둔다.
-- **지금은 화면 서버를 거쳐 10MB가 넘는 파일을 올릴 수 없다.** Next.js가 본문을 10MB에서 자르고, 30초 안에 응답이 시작되지 않는 요청도 500으로 끝낸다. 큰 파일의 확정(`complete`)이 여기에 걸릴 수 있다. 파일을 올리는 화면을 만들 때 `web/next.config.ts`의 `experimental.proxyClientMaxBodySize`, `proxyTimeout`과 nginx의 한도를 함께 정한다.
+- 파일 두 경로를 뺀 나머지는 30초 동안 조용하면 화면 서버가 연결을 끊는다(ADR-030). SSE(#22)는 그보다 자주 heartbeat를 보내고, `proxy_read_timeout`은 30초보다 길게 둔다.
+- 파일은 512MiB까지 화면을 거쳐 올린다(#75). 한 번의 올리기는 API가 30분, 화면 서버가 31분에서 끊는다. nginx의 시간 제한은 전체 시간이 아니라 데이터가 멈춘 시간을 재므로 오래 걸리는 올리기를 끊지 않는다. 파일 한도를 바꾸면 `client_max_body_size`도 함께 바꾼다.
+- 앞에 CDN을 두면 그쪽의 본문 크기와 시간 제한이 먼저 걸린다. 큰 파일이 통과하는지 확인한다.
 - 앞에 다른 프록시나 CDN을 더 두면 `$remote_addr`가 그 서버의 주소가 된다. `real_ip` 설정을 먼저 맞춘다.
 - 이름이 맞지 않는 요청은 기본 server 블록에서 거절한다. 같은 nginx의 다른 서비스에 영향이 없게 `nginx -t`로 확인하고 reload만 한다.
 
@@ -210,10 +224,10 @@ bantime  = 1h
 
 | 항목 | API | 화면 서버 | 근거와 확인 방법 |
 | --- | --- | --- | --- |
-| 메모리 | 768MiB, heap은 그 절반 | 384MiB | **가정.** `docker stats`로 하루 이상 보고, 최댓값이 한도의 70%를 넘으면 늘린다. 512MiB 파일 왕복은 heap 512MB에서만 확인했으므로(#42) 큰 파일을 쓰기 전에 다시 본다 |
+| 메모리 | 768MiB, heap은 그 절반 | 384MiB | **가정.** 샌드박스에서 512MiB 파일 두 개를 동시에 올리고 내려받을 때 컨테이너 최댓값은 API 245MB, 화면 서버 160MB였다. 대상 서버에서 `docker stats`로 하루 이상 보고, 최댓값이 한도의 70%를 넘으면 늘린다 |
 | CPU | 1.0 | 0.5 | **가정.** 로그인의 비밀번호 비교와 기동 시간을 대상 서버에서 잰다 |
 | 기동 대기 | 120초 | 30초 | **가정.** 대상 서버에서 `up --wait` 시간을 잰다 |
-| 종료 대기 | 45초 | 15초 | API는 처리 중인 요청을 최대 30초 기다린다. 화면 서버에 스트리밍 연결이 있으면 15초 뒤 강제로 끝난다 |
+| 종료 대기 | 45초 | 15초 | API는 처리 중인 요청을 최대 30초 기다린다. 화면 서버에 스트리밍이나 파일 전송이 남아 있으면 15초 뒤 강제로 끝난다 |
 | 로그 | 10MB 3개 | 10MB 3개 | 기존 수집기가 컨테이너 로그를 읽는지 확인한다 |
 
 ### 배포
@@ -224,7 +238,7 @@ docker compose --env-file api.env -f docker-compose-api.yml up -d --wait
 docker compose --env-file web.env -f docker-compose-web.yml up -d --wait
 ```
 
-API를 먼저 올리고 healthy가 된 뒤 화면을 올린다. 컨테이너를 바꾸는 동안 잠시 끊긴다. API는 한 개만 띄운다.
+API를 먼저 올리고 healthy가 된 뒤 화면을 올린다. 컨테이너를 바꾸는 동안 잠시 끊기고, 옮기던 파일은 처음부터 다시 올려야 한다. API는 한 개만 띄운다.
 
 **첫 관리자**는 처음 한 번, 외부에 열기 전에 만든다. `prod` 프로필은 관리자 생성을 거절하므로 이때만 `dev` 프로필로 따로 띄운다. 이 컨테이너는 포트와 서비스 이름이 없어 화면 서버도 닿지 못한다. "로컬 관리자를 만들었습니다"가 나오면 Ctrl+C로 끝낸다. 이미 있는 로그인 ID의 비밀번호는 바꾸지 않으며, 비밀번호를 바꾸는 기능은 아직 없다.
 
@@ -238,6 +252,26 @@ unset BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
 
 공개 전 확인은 `ssh -L 3000:<WEB_BIND_ADDRESS>:<WEB_PORT> <앱 서버>`로 연결하고 Chrome에서 `http://127.0.0.1:3000`을 연다.
 
+**ChatGPT 명령**([ChatGPT 연결](chatgpt-connection.md))도 같은 이미지와 볼륨으로 실행한다.
+
+```bash
+docker compose --env-file api.env -f docker-compose-api.yml run --rm content-foundry-api chatgpt status
+```
+
+`login`만 다르다. 로그인 결과를 컨테이너 안의 `127.0.0.1`로 받으므로 그 컨테이너만 서버의 네트워크를 그대로 쓴다. 아래 파일을 `login.yml`로 만들고, PC에서 앱 서버로 `ssh -L 1455:127.0.0.1:1455 <앱 서버>`를 연 상태에서 실행한다.
+
+```yaml
+services:
+  content-foundry-api:
+    network_mode: host
+    networks: !reset null
+```
+
+```bash
+docker compose --env-file api.env -f docker-compose-api.yml -f login.yml \
+  run --rm content-foundry-api chatgpt login --login-id <관리자 로그인 ID> --port 1455
+```
+
 배포 뒤에는 다음을 확인하고 기록한다.
 
 | 확인 | 기대 결과 |
@@ -248,6 +282,7 @@ unset BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
 | 외부와 내부망의 다른 기기에서 API, DB, Vault, 화면 서버 포트 접속 | 연결 실패 |
 | 다른 Host 이름으로 요청 | nginx가 거절하거나 400 |
 | 로그인 기록(`user_sessions.client_address`) | 폰의 공인 주소. 화면 서버나 nginx 주소면 `AUTH_TRUSTED_PROXIES`나 nginx 헤더가 틀린 것이다 |
+| 폰에서 10MB가 넘는 영상 올리기와 확정, 미리보기(파일 저장을 켰을 때) | 정상 완료 |
 | 스트리밍 응답(#22 이후) | 폰에 나뉘어 도착 |
 | 기존 서비스의 상태와 자원 | 배포 전 기록과 차이 없음 |
 
@@ -289,7 +324,7 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
    psql -d content_foundry_dev -c 'UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL'
    ```
 
-5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다.
+5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다. ChatGPT를 연결해 뒀으면 `chatgpt status`로 토큰과 어긋나지 않는지 본다.
 6. [공개 조건](#외부-공개-조건)을 다시 확인하고 nginx 경로를 연다.
 
 파일과 Kafka까지 쓰기 시작하면 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)의 대조도 함께 한다.
