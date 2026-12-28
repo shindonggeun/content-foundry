@@ -566,3 +566,14 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - 보냈을 수 있는 요청을 `RELEASED`로 닫으려면 `confirmedNotAccepted: true`가 있어야 한다. 공급사가 접수한 기록(`accepted: true`)이 있으면 그래도 거절한다. 쓴 것이 없으면 `SETTLED`와 사용량 0으로 닫는다.
 - 요청을 낸 작업이 실행 중이거나, 취소한 뒤 앞의 lease가 끝나지 않았으면 닫지 않는다.
 - 같은 값으로 이미 닫혔으면 200과 `applied: false`, 다른 값으로 닫혔으면 422다. 422여도 더 큰 사용량이나 현금에 따른 차단과 알림은 남는다.
+- 사람이 `RELEASED`로 닫은 뒤에 공급사가 접수한 참조가 도착하면 요청은 그대로 두고 알린다. 참조는 로그에만 있다.
+
+예산에 대한 사람의 변경은 `audit_log`에 채널 없이 남는다. 값이 없는 항목은 빠진다.
+
+| `action` | `entity_type` | `safe_details` |
+| --- | --- | --- |
+| `QUOTA_OBSERVATION_RECORDED` | `QUOTA_OBSERVATION` | `poolId`, `providerRemaining`, `observedAt`. 새 기간을 열었으면 보낸 한도인 `requestedPoolId` |
+| `QUOTA_POOL_POLICY_CHANGED` | `QUOTA_POOL` | `fromAppLimit`, `toAppLimit`, `fromBlockedReason`, `toBlockedReason` |
+| `PROVIDER_REQUEST_RECONCILED` | `PROVIDER_REQUEST` | `settlement`, `from`, `outcome`, `actual`, `cashAmount`, `currency`, `observedAt`, `confirmedNotAccepted` |
+
+`settlement`가 `CONFLICT`인 행은 다르게 닫힌 요청이라 422로 끝난 것이다. 요청은 바뀌지 않고, 다시 보낼 때마다 한 행씩 남는다.
