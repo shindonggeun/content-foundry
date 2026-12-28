@@ -91,6 +91,7 @@
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록만 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
+| 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 공급사 호출이 한 번. 중지는 여러 번 보내도 같음 |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |
 | 채널 말투 | `GET/PUT /api/v1/channels/{id}/writing-style` | 말투, 대상 시청자, 피할 표현. 변경은 `OWNER`만, `If-Match` 필수 |
@@ -110,7 +111,7 @@
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
@@ -126,7 +127,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개임. 아무것도 저장하지 않음 |
+| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개이거나 가져오는 답변이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
 | `TOO_MANY_ATTEMPTS` | 429 | 로그인이나 코드 확인 시도가 많음. `Retry-After` 초 뒤에 다시 시도 |
@@ -239,7 +240,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 음악·효과음 등록 | 404 | 403 | 가능 | 가능 | 가능 |
 | 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |
-| 대화 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 대화 조회, 프롬프트 내보내기 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 본인이 만든 대화에 답변 가져오기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -324,12 +326,23 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 상태 | 뜻 |
 | --- | --- |
 | `STREAMING` | 받는 중. 2초마다 받은 글을 저장하고, 120초 동안 저장이 없으면 서버가 멈춘 것으로 보고 `INTERRUPTED`로 끝낸다. 공급사가 3분 동안 조용하거나 전체가 10분을 넘어도 `INTERRUPTED`다 |
-| `COMPLETED` | 공급사가 완료 신호를 보냄 |
+| `COMPLETED` | 공급사가 완료 신호를 보냈거나 사람이 답변을 가져옴 |
 | `STOPPED` | 사용자가 중지함. 받은 글은 남는다 |
 | `INTERRUPTED` | 도중에 끊겼거나 결과를 모름. 받은 글이 있으면 남는다 |
 | `FAILED` | 글을 받지 못하고 끝남 |
 
 `INTERRUPTED`와 `FAILED`에는 `reason`이 있다. 값의 목록은 `openapi.yaml`이 정본이다. 중지를 요청해도 완료가 먼저 처리되면 `COMPLETED`다.
+
+**내보내기와 가져오기**: 연결이 끊기거나 한도에 닿았을 때 사람이 글을 옮겨 대화를 잇는다. 둘 다 공급사를 부르지 않고 연결과 한도를 보지 않는다. 답변을 받는 중이면 409 `ANSWER_IN_PROGRESS`다. 근거와 고른 이유는 [ADR-054](decisions.md)에 있다.
+
+- 내보낸 `text`는 지침, 앞 대화, 출력 형식, 이번 요청의 순서다. 앞 대화는 메시지를 보낼 때와 같은 범위(이번 질문을 포함해 40,000자, 앞 메시지 40개)이고, 넣지 않은 앞 메시지 수가 `omittedMessages`다. ID, 채널, 공급사, 모델은 넣지 않는다. 대화에 적은 비밀값은 찾아 지우지 않으므로 복사하는 사람이 확인한다.
+- 마지막 질문에 답변 글이 없으면 그 질문이 `question`이고 `text`도 그 글로 끝난다. 화면은 `text`를 그대로 복사하고, 가져올 때 `question`을 그대로 돌려보낸다. 한도에 닿아 거절된 요청은 저장되지 않아 서버에 없다. 이때는 `question`이 `null`이고, 화면이 입력창의 글을 `text` 뒤에 그대로 붙인다.
+- 구분선에는 내보낼 때마다 새로 뽑은 문자열을 넣어, 대화 속의 글이 구분선을 흉내 내지 못하게 한다.
+- 가져오기는 질문과 답변을 한 쌍으로 잇는다. 같은 질문이 실패로 남아 있어도 그 쌍은 그대로 두고 새 쌍을 더한다. 가져온 답변은 `COMPLETED`이고 `importedFrom`에 사용자가 고른 서비스가 남는다. `provider`, `model`, `omittedMessages`는 모르는 값이라 0이나 지어낸 이름이 아니라 `null`이다.
+- 본문은 1MiB까지이고 60초 안에 모두 와야 하며, 아니면 400이다. 한 서버가 동시에 4건까지 받고 넘치면 409다.
+- 답변은 맨 앞의 BOM 하나를 빼고 줄바꿈을 LF로 맞춘 뒤 1~100,000자다. 줄바꿈과 탭이 아닌 제어 문자, 짝 없는 surrogate는 고치지 않고 줄 번호와 함께 400으로 거절한다. 요청 해시는 맞추기 전의 값으로 만들어, 줄바꿈만 달라도 다른 요청이다.
+- `format`이 `JSON`이면 내보낸 글이 JSON 객체 하나를 부탁하고, 가져올 때 객체 하나를 찾지 못하면 422(`/answer`)다. `{`로 시작하는 코드 블록이 하나면 그 안에서, 없으면 글의 첫 `{`에서 읽는다. 그런 블록이 둘 이상이거나, 객체가 바로 이어지거나, 배열이거나, 같은 키가 두 번 있으면 고르지 않고 거절한다. 저장하는 것은 찾은 객체가 아니라 받은 글 전체다.
+- 가져온 글은 믿지 않는 글이다. 서버는 그 안의 지시를 따르지 않고 공급사에는 답변 역할로만 보낸다. 작업, 초안, 승인을 만들지 않는다.
 
 **한도**: 공급사가 한도에 닿았다고 답하면 답변을 끝내고 `text_provider_pauses`에 멈출 기간을 적는다. 기간은 `Retry-After`를 1분~24시간으로 자른 값이고, 없으면 사용 한도는 1시간, 짧은 요청 제한은 1분이다. 기간이 지나도 자동으로 부르지 않고 사용자가 보낸 다음 메시지가 다시 시도한다. 유료 API나 다른 공급사로 넘어가지 않는다.
 
