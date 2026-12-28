@@ -132,7 +132,7 @@ function ThisDevice({ device: { status, help, enable, disable } }: { device: Dev
     return result === 'not-granted' ? '알림을 허용하지 않아 켜지 않았습니다' : null;
   };
   const turnOff = async () =>
-    (await disablePush(client)) ? null : '서버에서는 지웠지만 브라우저의 구독을 해지하지 못했습니다. 다시 끄세요.';
+    (await disablePush(client)) ? null : '브라우저의 구독을 해지하지 못했습니다. 푸시가 계속 올 수 있습니다. 다시 끄세요.';
 
   return (
     <section aria-labelledby="this-device" className="flex flex-col items-start gap-3 rounded-lg border border-line bg-panel p-4">

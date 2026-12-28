@@ -37,5 +37,5 @@ export const listPushSubscriptions = (signal?: AbortSignal) => request<PushSubsc
 export const registerPushSubscription = (body: Schemas['PushSubscriptionRegister'], csrfToken: string) =>
   request<RegisteredDevice>(SUBSCRIPTIONS, putJson(body, csrfToken));
 
-export const removePushSubscription = (subscriptionId: string, csrfToken: string) =>
-  request<void>(`${SUBSCRIPTIONS}/${subscriptionId}`, change('DELETE', csrfToken));
+export const removePushSubscription = (subscriptionId: string, csrfToken: string, signal?: AbortSignal) =>
+  request<void>(`${SUBSCRIPTIONS}/${subscriptionId}`, { ...change('DELETE', csrfToken), signal });

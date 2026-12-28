@@ -76,7 +76,7 @@ function useSettingsChange(loaded: NotificationSettings, section: 'kinds' | 'qui
 }
 
 function MutedKinds({ loaded }: { loaded: NotificationSettings }) {
-  const { client, latest, isLast, options } = useSettingsChange(loaded, 'kinds');
+  const { client, queryKey, latest, isLast, options } = useSettingsChange(loaded, 'kinds');
   // 누른 값. 보낸 것이 모두 끝나 서버 값을 다시 읽을 때까지 보인다
   const [pressed, setPressed] = useState<Partial<Record<NotificationKind, boolean>>>({});
   // 연달아 눌렀을 때 뒤의 성공이 앞의 실패를 가리지 않는다
@@ -85,6 +85,13 @@ function MutedKinds({ loaded }: { loaded: NotificationSettings }) {
     ...options,
     mutationFn: ({ kind, receive }: { kind: NotificationKind; receive: boolean }) =>
       setMuted(kind, !receive, currentCsrfToken(client)),
+    onSuccess: (_, { kind, receive }) => {
+      // 다시 읽지 못해도 저장한 값을 보인다
+      client.setQueryData<NotificationSettings>(queryKey, (settings) => {
+        const others = settings?.mutedKinds.filter((muted) => muted !== kind) ?? [];
+        return settings && { ...settings, mutedKinds: receive ? others : [...others, kind] };
+      });
+    },
     onError: (error) => setFailure(error),
     onSettled: async () => {
       await options.onSettled();
@@ -145,8 +152,6 @@ function QuietHoursForm({ loaded }: { loaded: NotificationSettings }) {
     mutationFn: (next: QuietHours | null) =>
       next ? setQuietHours(next, currentCsrfToken(client)) : clearQuietHours(currentCsrfToken(client)).then(() => null),
     onSuccess: (quietHours) => {
-      // 저장하기 전에 보낸 조회의 늦은 응답이 새 값을 덮지 않게 한다
-      void client.cancelQueries({ queryKey });
       client.setQueryData<NotificationSettings>(queryKey, (settings) => settings && { ...settings, quietHours });
       setDraft(null);
       // 없애기 버튼은 사라진다
@@ -160,6 +165,8 @@ function QuietHoursForm({ loaded }: { loaded: NotificationSettings }) {
     value: values[name],
     onChange: ({ target }: ChangeEvent<HTMLInputElement>) => setDraft({ ...values, [name]: target.value }),
     required: true,
+    // disabled 로 두면 Enter 로 저장한 뒤 초점을 잃는다
+    readOnly: busy,
     // 거절된 뒤 고친 칸에는 앞 이유를 남기지 않는다
     errors: (save.error?.details ?? [])
       .filter(({ path }) => path === `/${name}` && save.variables?.[name] === values[name])
@@ -180,16 +187,13 @@ function QuietHoursForm({ loaded }: { loaded: NotificationSettings }) {
       <ul className="list-disc pl-5 text-sm">
         <li>이 시간의 푸시는 끝나는 시각으로 미룹니다. 일이 생긴 지 24시간이 넘으면 보내지 않습니다.</li>
         <li>시작이 끝보다 늦으면 자정을 넘깁니다.</li>
-        <li>바꾸거나 없애도 이미 미룬 푸시는 전에 정한 시각에 나갑니다.</li>
+        <li>바꾸거나 없애도 이미 미룬 푸시는 전에 정한 시각에 나갑니다. 그때도 조용한 시간이면 다시 미룹니다.</li>
       </ul>
       <form method="post" onSubmit={submit} className="flex flex-col gap-4">
-        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
-          <TextField label="시작" type="time" {...field('start')} />
-          <TextField label="끝" type="time" {...field('end')} />
-          <TextField label="시간대" hint="예: Asia/Seoul" maxLength={80} {...field('zoneId')} />
-        </fieldset>
+        <TextField label="시작" type="time" {...field('start')} />
+        <TextField label="끝" type="time" {...field('end')} />
+        <TextField label="시간대" hint="예: Asia/Seoul" maxLength={80} {...field('zoneId')} />
         <div className="flex flex-wrap gap-2">
-          {/* disabled 로 두면 누른 뒤 초점을 잃는다 */}
           <button type="submit" className={`${primaryButton} aria-disabled:opacity-60`} aria-disabled={busy}>
             {busy ? '보내는 중' : '조용한 시간 저장'}
           </button>

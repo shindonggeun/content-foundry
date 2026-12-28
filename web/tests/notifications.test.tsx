@@ -86,6 +86,33 @@ describe('종류별 끄기', () => {
   });
 });
 
+describe('저장한 뒤', () => {
+  it('다시 읽지 못해도 저장한 값을 보인다', async () => {
+    const { api } = await openSettings({}, { [mute('PUBLISHED')]: () => reply(204) });
+    api.routes[SETTINGS] = () => failure(500, 'INTERNAL_ERROR');
+    fireEvent.click(checkbox('공개 완료'));
+    await screen.findByText(/설정을 다시 읽지 못했습니다/, {}, { timeout: 5000 });
+    await settle();
+    expect(checkbox('공개 완료').checked).toBe(false);
+  }, 10_000);
+
+  it('저장하기 전에 보낸 조회가 늦게 와도 저장한 값을 덮지 않는다', async () => {
+    const { api } = await openSettings({}, { [SAVE_QUIET]: () => reply(200, NIGHT) });
+    let late: (response: Response) => void = () => {};
+    api.routes[SETTINGS] = () => new Promise((resolve) => (late = resolve));
+    returnToTab();
+    await waitFor(() => expect(api.callsTo(SETTINGS)).toHaveLength(2));
+    const answerLate = late;
+    fireEvent.change(screen.getByLabelText('시작'), { target: { value: NIGHT.start } });
+    fireEvent.change(screen.getByLabelText('끝'), { target: { value: NIGHT.end } });
+    fireEvent.click(screen.getByRole('button', { name: '조용한 시간 저장' }));
+    await screen.findByText('23:00부터 07:00까지 (Asia/Seoul)');
+    answerLate(settings()());
+    await settle();
+    screen.getByText('23:00부터 07:00까지 (Asia/Seoul)');
+  });
+});
+
 describe('조용한 시간', () => {
   it('종류의 변경이 실패한 뒤 이어 보내고, 두 구역 모두 서버 값을 보인다', async () => {
     let respond: (response: Response) => void = () => {};
@@ -133,10 +160,12 @@ describe('조용한 시간', () => {
     type('시작', '07:00');
     type('끝', '07:00');
     type('시간대', 'Asia/Nowhere');
+    section().getByLabelText('시간대').focus();
     save();
     await section().findByRole('alert');
     const invalid = (label: string) => section().getByLabelText(label).getAttribute('aria-invalid');
     expect(['시작', '끝', '시간대'].map(invalid)).toEqual(['false', 'true', 'true']);
+    expect(document.activeElement).toBe(section().getByLabelText('시간대'));
     type('끝', '08:00');
     expect(['시작', '끝', '시간대'].map(invalid)).toEqual(['false', 'false', 'true']);
     expect(section().getByLabelText<HTMLInputElement>('시간대').value).toBe('Asia/Nowhere');
