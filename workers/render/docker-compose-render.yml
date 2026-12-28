@@ -1,7 +1,7 @@
-# 렌더 실행 구성. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 작업마다 프로젝트 이름을 바꿔 새 볼륨을 쓴다.
-#   docker compose -p content-foundry-render-<작업 ID> -f docker-compose-render.yml up --exit-code-from render
+# 렌더 실행 구성. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 작업 ID 로 프로젝트 이름을 나눠 새 볼륨을 쓴다.
+#   RENDER_JOB_ID=<작업 ID> RENDER_IMAGE=<이미지> docker compose -f docker-compose-render.yml up --exit-code-from render
 # 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 절차와 한도의 근거는 docs/infra-integration.md 의 "렌더 이미지" 에 있다.
-name: content-foundry-render
+name: content-foundry-render-${RENDER_JOB_ID:?}
 
 services:
   render:

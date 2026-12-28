@@ -23,8 +23,9 @@ services:
       - chatgpt-tokens:/var/lib/content-foundry/chatgpt
     # networks 를 적지 않아 전용 기본 네트워크를 쓴다. API 는 content-foundry 네트워크에서 온 접속 주소를 믿으므로 넣지 않는다.
     # healthcheck 도 없다. 웹 서버가 없는 역할이라 기동은 로그로 확인한다
-    # 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 종류가 셋보다 많아지면 늘린다
-    stop_grace_period: 60s
+    # 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다리고 연결을 정리한다.
+    # 종류가 넷보다 많아지면 늘린다
+    stop_grace_period: 90s
     # 아래 한도는 측정 전의 가정이다. 배포 전에 대상 서버에서 확인하고, 작업을 붙일 때마다 다시 잰다
     mem_limit: 512m
     memswap_limit: 512m
@@ -36,7 +37,9 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-    restart: unless-stopped
+    # 메모리를 넘어 죽을 때마다 실행하던 작업이 RUNNING 으로 남는다. #21 의 자동 회수 전에는 다시 띄우는 횟수를 막는다.
+    # Docker 가 다시 시작될 때 저절로 뜨지 않으므로 서버를 재부팅하면 손으로 올린다
+    restart: on-failure:3
     logging:
       driver: json-file
       options:

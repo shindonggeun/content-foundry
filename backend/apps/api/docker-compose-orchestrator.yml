@@ -21,8 +21,8 @@ services:
       PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-}
     # networks 를 적지 않아 전용 기본 네트워크를 쓴다. API 는 content-foundry 네트워크에서 온 접속 주소를 믿으므로 넣지 않는다.
     # healthcheck 도 없다. 웹 서버가 없는 역할이라 기동은 로그로 확인한다
-    # 발행 10초, 푸시 10초, 구독 둘을 10초씩 차례로 기다린다. 그 합보다 길게 둔다
-    stop_grace_period: 60s
+    # 발행 10초, 푸시 10초, 이어서 구독 둘을 함께 최대 30초 기다리고 연결을 정리한다. 그 합보다 길게 둔다
+    stop_grace_period: 90s
     # 아래 한도는 측정 전의 가정이다. 배포 전에 대상 서버에서 확인한다
     mem_limit: 512m
     memswap_limit: 512m
