@@ -68,6 +68,16 @@ class TraceLogKafkaTest @Autowired constructor(private val workflow: Workflow) {
         )
     }
 
+    @Test
+    fun `the join of a finished job has the same ids`(output: CapturedOutput) {
+        val job = workflow.startRun().id
+        startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms").use {
+            startRole(env, "worker", handler = RecordingHandler()).use { eventually { "결과 이벤트를 처리했습니다" in output.all } }
+        }
+        val joined = output.all.lines().mapNotNull(LINE::matchEntire).single { "결과 이벤트를 처리했습니다" in it.value }
+        assertEquals(traceId(job) to "$job", joined.groupValues[2] to joined.groupValues[3])
+    }
+
     /** 접수하지 못한 요청을 접수했다고 남기면 없는 작업을 찾게 된다. */
     @Test
     fun `a rolled back request leaves no accepted log`(output: CapturedOutput) {

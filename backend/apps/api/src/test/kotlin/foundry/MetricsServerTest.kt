@@ -3,6 +3,8 @@ package foundry
 import foundry.adapter.metrics.MetricsServer
 import foundry.adapter.metrics.MetricsSettings
 import foundry.adapter.metrics.WorkflowStateGauges
+import foundry.support.SlowMetricsProcess
+import foundry.support.eventually
 import foundry.support.request
 import foundry.support.scrape
 import foundry.support.startWithH2
@@ -22,6 +24,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.time.Duration
 
 private const val HOST_LINE = "Host: 127.0.0.1"
@@ -114,6 +117,38 @@ class MetricsServerTest {
         assertThrows(IOException::class.java) { Socket("127.0.0.1", opened).close() }
     }
 
+    /** 요청을 보내다 만 연결이 CPU 수보다 많아도 다음 요청에 답한다. */
+    @Test
+    fun `unfinished requests do not block the next one`() {
+        val server = MetricsServer(MetricsSettings(0, "127.0.0.1", listOf("127.0.0.1"), Duration.ofSeconds(15))) { "metric 1\n" }
+        server.start()
+        val unfinished = List(minOf(Runtime.getRuntime().availableProcessors() + 1, 15)) { unfinishedRequest(server.port!!) }
+        try {
+            assertEquals(200, status(server.port!!, HOST_LINE))
+        } finally {
+            unfinished.forEach { it.close() }
+            server.stop()
+        }
+    }
+
+    /** 자리보다 많이 와도 시간이 지나면 끊고 다시 답한다. */
+    @Test
+    fun `unfinished requests are cut off`() {
+        val process = SlowMetricsProcess.start()
+        try {
+            val port = process.inputStream.bufferedReader().lineSequence().first { it.startsWith("PORT ") }.substringAfter(' ').toInt()
+            val unfinished = List(100) { unfinishedRequest(port) }
+            try {
+                eventually { runCatching { status(port, HOST_LINE) }.getOrNull() == 200 }
+                unfinished.forEach { assertTrue(it.isCutOff()) }
+            } finally {
+                unfinished.forEach { it.close() }
+            }
+        } finally {
+            process.destroyForcibly()
+        }
+    }
+
     @Test
     fun `a failed scrape says nothing about the cause`(output: CapturedOutput) {
         val settings = MetricsSettings(0, "127.0.0.1", listOf("127.0.0.1"), Duration.ofSeconds(15))
@@ -139,6 +174,20 @@ class MetricsServerTest {
     private fun assertStops(reason: String, vararg args: String) {
         val failure = assertThrows(Exception::class.java) { start("worker", *args).close() }
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { reason in it.message.orEmpty() }, "$failure")
+    }
+
+    private fun unfinishedRequest(port: Int) = Socket("127.0.0.1", port).apply {
+        getOutputStream().write("GET /metrics HTTP/1.1\r\n$HOST_LINE\r\n".toByteArray())
+    }
+
+    /** 끊긴 연결은 읽으면 끝이거나 reset 이다. 살아 있으면 시간 초과가 난다. */
+    private fun Socket.isCutOff(): Boolean = try {
+        soTimeout = 20_000
+        getInputStream().read() == -1
+    } catch (_: SocketTimeoutException) {
+        false
+    } catch (_: IOException) {
+        true
     }
 
     /** HttpClient 는 Host 를 바꾸지 못하게 막으므로 직접 보낸다. */

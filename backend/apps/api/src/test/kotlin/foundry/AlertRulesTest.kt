@@ -64,7 +64,7 @@ class AlertRulesTest {
     fun `rules only read metrics that the app reports`() = rules.forEach { rule ->
         val expression = rule["expr"].asString()
         // 라벨과 기간을 지우고 남은 이름은 PromQL 의 함수이거나 앱이 내는 지표다
-        val names = NAME.findAll(expression.replace(Regex("""\{[^}]*}|\[[^]]*]|by \([^)]*\)"""), " ")).map { it.value }.toSet() - FUNCTIONS
+        val names = NAME.findAll(expression.replace(Regex("""\{[^}]*}|\[[^]]*]|(by|without) \([^)]*\)"""), " ")).map { it.value }.toSet() - FUNCTIONS
         assertTrue(names.isNotEmpty(), expression)
         names.forEach { name -> assertTrue(scraped.any { it.name == name }, "${rule["alert"].asString()}: $name") }
     }
@@ -74,6 +74,7 @@ class AlertRulesTest {
         val expression = rule["expr"].asString()
         val name = rule["alert"].asString()
         SELECTOR.findAll(expression).forEach { (_, metric, labels) ->
+            assertEquals("", labels.replace(MATCHER, "").replace(",", "").trim(), "$name: 읽지 못한 조건")
             MATCHER.findAll(labels).forEach { (_, key, values) ->
                 values.split('|').forEach { value ->
                     assertTrue(scraped.any { it.name == metric && it.labels[key] == value }, "$name: $metric{$key=$value}")
@@ -92,8 +93,8 @@ class AlertRulesTest {
     private companion object {
         val NAME = Regex("[a-zA-Z_:][a-zA-Z0-9_:]*")
         val SELECTOR = Regex("""([a-z_]+)\{([^}]*)}""")
-        val MATCHER = Regex("""([a-z_]+)=~?"([^"]*)"""")
+        val MATCHER = Regex("""([a-z_]+)(?:=~|!~|!=|=)"([^"]*)"""")
         val GROUPING = Regex("""by \(([^)]*)\)""")
-        val FUNCTIONS = setOf("time", "max", "sum", "rate", "increase", "absent")
+        val FUNCTIONS = setOf("time", "max", "sum", "rate", "increase", "absent", "max_over_time")
     }
 }

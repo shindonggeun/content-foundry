@@ -13,7 +13,6 @@ import foundry.adapter.metrics.CallOperation.SUBMIT
 import foundry.application.provider.PreparedRequest
 import foundry.application.provider.ProviderPort
 import foundry.application.provider.ProviderRejectedException
-import foundry.application.provider.ProviderRequest
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.ProviderUnavailableException
 import foundry.application.provider.UnknownProviderRequestException
@@ -86,14 +85,10 @@ class MeteredProvider(
     val provider: ProviderPort,
     private val target: CallTarget,
     private val calls: ExternalCallMetrics,
-) : ProviderPort {
+) : ProviderPort by provider {
     init {
         calls.register(target, SUBMIT, POLL, COLLECT, FIND)
     }
-
-    override fun capabilities() = provider.capabilities()
-
-    override fun prepare(request: ProviderRequest) = provider.prepare(request)
 
     override fun submit(prepared: PreparedRequest) = calls.timed(target, SUBMIT) { provider.submit(prepared) }
 
@@ -105,12 +100,11 @@ class MeteredProvider(
 }
 
 /** put 에는 클라이언트가 올리는 시간이 들어가고, open 은 응답을 받기 시작할 때까지다. */
-class MeteredObjectStorage(private val storage: ObjectStorage, private val calls: ExternalCallMetrics) : ObjectStorage, AutoCloseable {
+class MeteredObjectStorage(private val storage: ObjectStorage, private val calls: ExternalCallMetrics) :
+    ObjectStorage by storage, AutoCloseable {
     init {
         calls.register(CallTarget.STORAGE, PUT, PUT_IF_ABSENT, EXISTS, OPEN, DELETE, DELETE_UPLOADS)
     }
-
-    override val enabled get() = storage.enabled
 
     override fun put(key: TempKey, body: InputStream, length: Long, timeout: Duration) =
         timed(PUT) { storage.put(key, body, length, timeout) }

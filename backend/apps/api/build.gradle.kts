@@ -65,8 +65,10 @@ tasks.test {
     inputs.dir(contracts).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("contracts.dir", contracts.path)
     systemProperty("topics.file", contracts.resolve("kafka/topics.txt").path)
-    // backend/.env 의 값으로 여러 컨텍스트가 같은 포트를 열지 않게 한다
+    // backend/.env 의 값으로 여러 컨텍스트가 같은 포트를 열거나 지표를 읽지 못하는 일이 없게 한다
     systemProperty("METRICS_PORT", "")
+    systemProperty("METRICS_BIND_ADDRESS", "127.0.0.1")
+    systemProperty("METRICS_ALLOWED_HOSTS", "127.0.0.1,localhost")
     // 멈춘 테스트를 2분 안에 실패시키고 어디서 멈췄는지 남긴다
     systemProperty("junit.jupiter.execution.timeout.default", "2m")
     systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
