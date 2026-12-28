@@ -14,6 +14,7 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 | --- | --- | --- |
 | 화면이나 API가 모든 요청에 400 | 접속한 이름이 `WEB_ALLOWED_HOSTS`에, 화면 서버의 `API_ORIGIN`에 쓴 이름이 `API_ALLOWED_HOSTS`에 있는지 확인 후 이름을 더하고 재기동. 컨테이너 배포는 Compose가 두 값을 정하므로 env 파일의 `WEB_PUBLIC_HOST`를 고침 | 허용한 이름으로 로그인 화면 표시, 다른 이름은 계속 400 |
 | 화면이 모든 요청에 500 | 화면 서버 로그에서 `WEB_ALLOWED_HOSTS`, `API_ORIGIN` 형식 오류 확인. 이름은 포트와 스킴 없이, 주소는 origin만 적고 재기동 | 로그인 화면 표시 |
+| API가 migration에 실패해 뜨지 않음 | 앱 로그의 제약 이름을 본다. 거절된 행의 값은 앱 로그에 남기지 않으므로 PostgreSQL 서버 로그의 `DETAIL`에서 확인 | 같은 migration이 임시 DB에서 통과하고 API가 기동 |
 | outbox 지연 증가 | broker health, relay 오류, oldest age와 만료 claim 확인. 장애 해소 뒤 relay가 원래 eventId로 재발행 | 중복 전달이 inbox no-op, outbox backlog 감소 |
 | DB 장애 또는 worker 포화 | 해당 consumer만 pause. DB pool과 오류, 슬롯·on-hold offset 확인 후 제한 재개 | 미커밋 레코드 복귀, DLT 증가 없음 |
 | `RUNNING` 정체 | lease가 만료된 작업은 `orchestrator`가 5초마다 회수한다. `SELECT id, type, worker_id, lease_until FROM jobs WHERE status = 'RUNNING' AND lease_until < CURRENT_TIMESTAMP - INTERVAL '1 minute'`에 행이 있으면 회수가 멈춘 것이다. `orchestrator`가 떠 있는지, 로그에 `job-recovery` 스레드의 WARN이나 묶음을 막는 작업 ID를 적은 ERROR가 있는지, 그 버전이 아는 작업 종류인지 본다. 손으로 상태를 바꾸지 않는다. 만료되지 않은 채 오래 도는 작업은 돌아오지 않는 handler일 수 있으므로 worker를 재시작한다 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
