@@ -141,14 +141,6 @@ class ContentController(private val contents: ContentService, private val json: 
     private fun parseState(value: String): ContentState =
         ContentState.entries.find { it.name == value } ?: invalid("state", "모르는 상태입니다")
 
-    private fun parseCursor(value: String): ContentPosition {
-        val (micros, id) = CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
-        return ContentPosition(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
-    }
-
-    /** DB 시각은 마이크로초까지라 잃는 값이 없다. */
-    private fun ContentPosition.toCursor() = "${ChronoUnit.MICROS.between(Instant.EPOCH, createdAt)}_$id"
-
     private fun Content.toResponse() = ContentResponse(
         contentId = id,
         channelId = channelId,
@@ -183,8 +175,15 @@ class ContentController(private val contents: ContentService, private val json: 
         imagePrompt = content.imagePrompt,
         videoPrompt = content.videoPrompt,
     )
-
-    private companion object {
-        val CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
-    }
 }
+
+private val CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
+
+/** 콘텐츠 목록과 제작 기록이 같은 cursor 형식을 쓴다. */
+internal fun parseCursor(value: String): ContentPosition {
+    val (micros, id) = CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
+    return ContentPosition(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
+}
+
+/** DB 시각은 마이크로초까지라 잃는 값이 없다. */
+internal fun ContentPosition.toCursor() = "${ChronoUnit.MICROS.between(Instant.EPOCH, createdAt)}_$id"
