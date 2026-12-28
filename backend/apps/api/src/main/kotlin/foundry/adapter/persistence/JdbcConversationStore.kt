@@ -10,7 +10,6 @@ import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
 import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
-import foundry.application.kinds
 import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
@@ -201,12 +200,9 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
             .param("provider", provider.name)
             .param("model", model)
             .param("omittedMessages", omittedMessages)
-        val (asked, answer) = try {
+        val (asked, answer) = withoutRefusedRow {
             count.update()
             insert.query { rs, _ -> rs.toMessage() }.list().sortedBy { it.seq }
-        } catch (e: DataIntegrityViolationException) {
-            // PostgreSQL 은 거절한 행을 오류 문장에 적는다. 메시지 글과 글에서 딴 제목이 로그에 남지 않게 원인을 붙이지 않는다
-            throw IllegalStateException("메시지를 저장하지 못했습니다(${e.kinds()})")
         }
         return Turn(asked, answer)
     }

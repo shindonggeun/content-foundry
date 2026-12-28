@@ -4,6 +4,7 @@ import foundry.application.UnprocessableRequestException
 import foundry.application.VersionConflictException
 import foundry.application.prompt.PromptInput
 import foundry.application.prompt.PromptTemplate
+import foundry.application.prompt.PromptText
 import foundry.support.MemoryPrompts
 import foundry.support.testStyle
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,14 +35,11 @@ class PromptComposerTest {
         val given = mapOf("주제" to "달", "비밀" to "값", "채널_목표길이" to "60")
         val names = setOf("근거", "비밀", "채널_말투", "채널_피할표현", "채널_목표길이")
         val refused = refusal { compose(template, given) }
-        assertEquals(names.map { "template/variables/$it" }.toSet(), refused.reasons.keys)
-        assertEquals("채널 말투를 먼저 정합니다", refused.reasons["template/variables/채널_말투"])
-        assertEquals("채널 설정에서 채우는 변수입니다", refused.reasons["template/variables/채널_목표길이"])
+        assertEquals(names.map { "variables/$it" }.toSet(), refused.reasons.keys)
+        assertEquals("채널 말투를 먼저 정합니다", refused.reasons["variables/채널_말투"])
+        assertEquals("채널 설정에서 채우는 변수입니다", refused.reasons["variables/채널_목표길이"])
         assertFalse("값" in refused.message.orEmpty(), refused.message)
-        assertEquals(
-            names.map { "variables/$it" }.toSet(),
-            refusal { prompts.composer.preview(template, given) }.reasons.keys,
-        )
+        assertEquals(refused.reasons, refusal { prompts.composer.preview(template, given) }.reasons)
         // 말투를 쓰지 않는 템플릿은 말투 없이 채운다
         assertEquals("45초", compose(prompts.add(channel, "{{채널_목표길이}}초")).text)
     }
@@ -52,8 +50,20 @@ class PromptComposerTest {
         val half = "\uD83C\uDFAC".repeat(5000)
         assertEquals(half + half, compose(template, mapOf("a" to half, "b" to half)).text)
         val tooLong = mapOf("a" to half, "b" to half + "가")
-        assertEquals(setOf("template"), refusal { compose(template, tooLong) }.reasons.keys)
+        assertEquals(setOf("variables"), refusal { compose(template, tooLong) }.reasons.keys)
         assertEquals(setOf("variables"), refusal { prompts.composer.preview(template, tooLong) }.reasons.keys)
+    }
+
+    /** 만든 뒤에 재면 요청 하나가 수십 MB 를 쓴다. */
+    @Test
+    fun `length is counted before the text is made`() {
+        val text = PromptText("{{a}}".repeat(1200))
+        val value = mapOf("a" to "\uD83C\uDFAC".repeat(5000))
+        assertEquals(6_000_000, text.filledLength(value))
+        assertEquals(setOf("variables"), refusal { compose(prompts.add(channel, "{{a}}".repeat(1200)), value) }.reasons.keys)
+        val mixed = PromptText("앞\uD83C\uDFAC {{a}} {{ 나 }}뒤{{a}}")
+        val values = mapOf("a" to "\uD83C\uDFAC달", "나" to "")
+        assertEquals(mixed.fill(values).let { it.codePointCount(0, it.length) }, mixed.filledLength(values))
     }
 
     @Test
@@ -73,9 +83,9 @@ class PromptComposerTest {
         val reasons = listOf(foreign.summary.id to 1, UUID.randomUUID() to 1, mine.summary.id to 2).map { (id, version) ->
             refusal { prompts.composer.compose(channel, PromptInput(id, version, emptyMap(), null)) }.reasons
         }
-        assertEquals(setOf("template/templateId"), reasons.toSet().single().keys)
+        assertEquals(setOf("templateId"), reasons.toSet().single().keys)
         val archived = prompts.add(channel, "글", archived = true)
-        assertTrue("template/templateId" in refusal { compose(archived) }.reasons)
+        assertTrue("templateId" in refusal { compose(archived) }.reasons)
         assertEquals(setOf("templateId"), refusal { prompts.composer.preview(archived, emptyMap()) }.reasons.keys)
     }
 

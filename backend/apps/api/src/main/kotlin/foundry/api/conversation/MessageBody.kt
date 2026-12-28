@@ -9,13 +9,15 @@ import foundry.api.prompt.variableProblems
 import foundry.api.readJsonObject
 import foundry.api.unknownFields
 import foundry.application.MULTI_LINE_TEXT_WITH_TABS
+import foundry.application.UnprocessableRequestException
 import foundry.application.conversation.MessageInput
+import foundry.application.prompt.MAX_PROMPT_CHARS
 import foundry.application.prompt.PromptInput
 import jakarta.servlet.http.HttpServletRequest
 import tools.jackson.databind.JsonNode
 import java.util.UUID
 
-private val TEXT = TextField("text", 1..10_000, MULTI_LINE_TEXT_WITH_TABS)
+private val TEXT = TextField("text", 1..MAX_PROMPT_CHARS, MULTI_LINE_TEXT_WITH_TABS)
 private const val TEMPLATE = "template"
 private const val VARIABLES = "variables"
 private val TEMPLATE_ID = TextField("templateId", 36..36, UUID_TEXT)
@@ -46,6 +48,10 @@ internal fun HttpServletRequest.readMessage(): MessageBody {
         (fields + variables.mapKeys { "$VARIABLES/${it.key}" }).mapKeys { "$TEMPLATE/${it.key}" },
     )
 }
+
+/** 템플릿을 채우지 못한 이유의 이름을 본문의 `template` 안으로 옮긴다. */
+internal fun UnprocessableRequestException.inTemplate() =
+    UnprocessableRequestException(reasons.mapKeys { "$TEMPLATE/${it.key}" })
 
 private fun messageProblems(root: JsonNode): List<ErrorDetail> {
     val template = root[TEMPLATE]

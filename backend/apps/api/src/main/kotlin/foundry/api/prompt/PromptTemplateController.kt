@@ -24,6 +24,7 @@ import foundry.application.prompt.PromptTemplatePosition
 import foundry.application.prompt.PromptTemplateService
 import foundry.application.prompt.PromptTemplateSummary
 import foundry.application.prompt.PromptText
+import foundry.application.withoutHiddenText
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Profile
@@ -45,8 +46,8 @@ import java.util.UUID
 
 private const val TEMPLATES = "/api/v1/channels/{channelId}/prompt-templates"
 private const val TEMPLATE = "/api/v1/prompt-templates/{templateId}"
-private val NAME = TextField("name", 1..100, ONE_LINE_TEXT)
-private val BODY = TextField("body", 1..6000, MULTI_LINE_TEXT_WITH_TABS)
+private val NAME = TextField("name", 1..100, ONE_LINE_TEXT.withoutHiddenText())
+private val BODY = TextField("body", 1..6000, MULTI_LINE_TEXT_WITH_TABS.withoutHiddenText())
 private const val VARIABLES = "variables"
 
 class PromptTemplateSummaryResponse(

@@ -107,6 +107,23 @@ class PromptRequestTest @Autowired constructor(
         assertError(400, "VALIDATION_FAILED", send("PUT", style, body(1, 1, 1, 101)), "/avoid")
     }
 
+    @Test
+    fun `hidden characters are refused in shared text`() {
+        for (hidden in listOf("\u202E", "\u2066", String(Character.toChars(0xE0041)))) {
+            val text = Contracts.json.writeValueAsString("첫 줄${hidden}끝")
+            assertError(
+                400, "VALIDATION_FAILED", send("POST", templates, """{"name":$text,"body":$text}"""), "/name", "/body",
+            )
+            assertError(
+                400, "VALIDATION_FAILED", send("PUT", style, """{"tone":$text,"audience":$text,"avoid":[$text]}"""),
+                "/tone", "/audience", "/avoid",
+            )
+        }
+        // 이모지를 잇는 폭 없는 글자는 받는다
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69"
+        assertError(500, "INTERNAL_ERROR", send("POST", templates, """{"name":"$family","body":"$family"}"""))
+    }
+
     /** `{T}` 는 올바른 templateId 다. 계약도 같은 본문을 거절한다. */
     @ParameterizedTest
     @CsvSource(
