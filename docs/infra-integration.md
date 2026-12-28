@@ -170,7 +170,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 | 대상 | 요청할 내용 |
 | --- | --- |
-| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API, orchestrator, worker가 4개씩 모두 12개이고, 앱 계정의 한도 20은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
+| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 6개로 모두 14개이고, 앱 계정의 한도 22는 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
 | Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
 | Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker도 같은 서버에서 이 볼륨을 쓴다 |
@@ -192,7 +192,7 @@ DB는 관리자 계정의 `psql`에서 만든다. `\password`는 입력을 숨�
 
 ```sql
 CREATE ROLE content_foundry_migrator LOGIN;
-CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 20;
+CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 22;
 \password content_foundry_migrator
 \password content_foundry_app
 CREATE DATABASE content_foundry_dev OWNER content_foundry_migrator;

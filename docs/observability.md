@@ -31,7 +31,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 | `foundry_job_queue_wait_seconds` | timer | `job_type` | 명령을 만든 때부터 수락까지. 두 프로세스의 시계 차이가 들어간다 | worker |
 | `foundry_job_run_seconds` | timer | `job_type`, `outcome` | 작업 코드가 돈 시간. returned·threw·lease_lost | worker |
 | `foundry_job_heartbeats_total` | counter | `job_type`, `result` | lease 연장. extended·rejected·error | worker |
-| `foundry_job_completions_total` | counter | `job_type`, `result` | 결과 커밋. succeeded, 실패를 적은 상태인 retry_wait·failed·needs_reconciliation, 적지 못한 lease_lost·error. 취소된 작업의 결과도 lease_lost다 | worker |
+| `foundry_job_completions_total` | counter | `job_type`, `result` | 결과 커밋. succeeded, 실패를 적은 상태인 retry_wait·failed·needs_reconciliation, 적기 직전에 lease를 잃은 lease_lost, 적었는지 모르는 error | worker |
 | `foundry_job_retries_total` | counter | `job_type` | 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도와 대조는 `audit_log`에서 센다 | orchestrator |
 | `foundry_job_lease_reclaimed_total` | counter | `job_type`, `result` | 만료된 lease를 회수한 수. `result`는 회수한 뒤의 상태인 ready·failed·needs_reconciliation | orchestrator |
 | `foundry_dead_letters_total` | counter | `consumer_role`, `reason`, `result` | 봉투에 결함이 있는 레코드. `reason`은 `dlt-reason` 헤더의 unsupported_version·envelope_invalid, `result`는 published·unconfirmed(broker 확인을 받지 못해 다시 받음) | worker, orchestrator |
@@ -49,11 +49,12 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 - orchestrator는 15초마다 DB를 읽는다. 읽지 못하면 gauge는 0이 아니라 `NaN`이 된다. orchestrator가 여럿이면 모두 같은 DB를 읽으므로 `sum`이 아니라 `max`로 묶는다.
 - 열린 상태를 세는 쿼리에는 맞는 인덱스가 없다. 작업 100만 건에서 약 0.1초였다. `foundry_state_sample_seconds`가 1초를 넘기 시작하면 다음 migration에 부분 인덱스를 더한다. 이를 알리는 규칙은 P5에서 기준값과 함께 정한다.
 - `threw`는 작업이 예외로 끝났다는 뜻이다. 종료 유예가 지나 중단된 작업도 여기에 들어간다. 그 작업의 결과는 적지 않으므로 `completions`에는 없고 lease가 만료된 뒤 `lease_reclaimed`에 들어간다.
+- 실행 중에 취소되거나 lease를 잃으면 다음 heartbeat에서 실행을 멈추고 결과를 버린다. `foundry_job_run_seconds`의 lease_lost로 세고 `completions`에는 없다. heartbeat보다 먼저 끝난 작업만 `completions`의 lease_lost가 된다.
 - 시도를 다 쓰거나 다시 해도 같은 업무 실패는 DLT로 가지 않는다. `completions`의 failed와 `lease_reclaimed`의 failed로 센다.
-- 재시도와 회수는 스캔이 커밋된 뒤에 세므로 되돌아간 묶음은 들어가지 않는다. 커밋한 직후 프로세스가 죽으면 빠질 수 있다.
+- 재시도와 회수는 스캔이 커밋된 뒤에 세므로 되돌아간 묶음은 들어가지 않는다. 커밋한 직후 프로세스가 죽거나 커밋 응답을 잃으면 빠질 수 있다.
 - storage의 `put`에는 클라이언트가 올리는 시간이 들어가고 `open`은 응답을 받기 시작할 때까지다. 느린지 판단하지 말고 오류 비율만 본다.
 - 클라이언트가 올리다 끊어도 storage의 `unavailable`로 센다. 외부 호출 오류 경고가 울리면 저장소 로그를 함께 본다.
-- worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행, DLT 지표를 만든다. 지금은 handler가 없어 `FoundryJobCommandErrors`와 `FoundryJobRepeatedFailure`가 울릴 수 없고, DLT 경고는 orchestrator의 결과 이벤트에서만 울린다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
+- worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행, DLT 지표를 만든다. 지금은 handler가 없어 실행되는 작업이 없다. 그래서 `FoundryJobReadyTooLong`과 모르는 종류의 작업을 뺀 `FoundryJob…` 경고는 울릴 수 없고, DLT 경고는 orchestrator의 결과 이벤트에서만 울린다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
 - 종료할 때 지표 포트는 구독을 멈춘 뒤 닫힌다. 그 뒤 종료 유예 동안 끝난 작업은 DB에는 있지만 지표에서 빠질 수 있다.
 - 알림(#65)의 소비와 웹 푸시 전송은 아직 재지 않는다.
 - JVM, DB 연결 풀, HTTP 요청 지표는 Spring Boot가 내는 이름을 그대로 쓴다. 디스크 지표는 라벨에 실행 폴더의 절대 경로가 들어가 끈다.
@@ -106,9 +107,9 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 | `FoundryJobLeaseReclaimed` | 15분에 같은 종류의 lease를 3번 이상 회수함 | warning | worker 종료 여부와 메모리, 같은 `traceId`의 마지막 로그 |
 | `FoundryJobRunningTooLong` | `RUNNING`이 30분을 넘음 | warning | 실행 중인 worker 로그 |
 | `FoundryJobCommandErrors` | 명령 수락이 계속 실패함 | warning | DB 상태, 수락 실패 로그 |
-| `FoundryJobRepeatedFailure` | 15분에 같은 종류의 작업이 3번 이상 예외로 끝남 | warning | 작업 실패 로그의 예외 종류 |
+| `FoundryJobRepeatedFailure` | 15분에 같은 종류의 작업이 3번 이상 예외로 끝남. 한 작업이 시도 3번을 다 써도 울린다 | warning | 작업 실패 로그의 예외 종류 |
 | `FoundryJobRetriesSurge` | 15분에 같은 종류의 작업을 10번 이상 다시 시도함 | warning | `jobs.last_error_code`, 외부 호출 오류 |
-| `FoundryDeadLetters` | 결함 레코드를 DLT로 옮김 | warning | [복구 절차](recovery-runbook.md)의 DLT 행. 작업은 `READY`로 남아 있을 수 있다 |
+| `FoundryDeadLetters` | 결함 레코드를 DLT로 옮김 | warning | [복구 절차](recovery-runbook.md)의 DLT 행. 작업은 `READY`로 남아 있을 수 있다. 15분 뒤 저절로 꺼지지만 레코드는 DLT에 남는다. 켜진 지 얼마 안 된 프로세스가 첫 수집 전에 옮긴 것은 울리지 않을 수 있어 ERROR 로그도 본다 |
 | `FoundryDeadLetterUnconfirmed` | 결함 레코드를 계속 옮기지 못함 | warning | `.dlt` 토픽과 쓰기 권한. 그 파티션의 뒤 레코드가 모두 기다린다 |
 | `FoundryExternalCallErrors` | 외부 호출의 오류가 `target`과 `operation`별로 20%를 넘음 | warning | `target`별 `outcome`, 저장소 상태 |
 
