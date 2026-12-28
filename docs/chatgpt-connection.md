@@ -58,6 +58,12 @@ java -jar api.jar chatgpt login --login-id <관리자 로그인 ID> --port 1455
 
 DB만 복원했다면 파일의 연결과 어긋나 토큰을 쓰지 않는다. `logout` 뒤 `login`으로 다시 연결한다.
 
+## 대화에 쓰기
+
+`TEXT_PROVIDER=chatgpt`와 `CHATGPT_MODEL`을 적고 API를 다시 띄우면 웹 대화가 이 연결을 쓴다. 기본은 가짜 공급사다. 연결한 사람이 직접 만든 대화에서만 답한다. 모델 이름은 [시험 도구](chatgpt-plan-spike.md)의 `models` 출력에서 고른다.
+
+한도에 닿으면 새 메시지를 429로 막고 `text_provider_pauses`의 `paused_until`까지 기다린다. 다른 계정으로 다시 연결해 바로 써야 하면 `DELETE FROM text_provider_pauses WHERE provider = 'CHATGPT'`로 푼다.
+
 ## 연결을 끊을 때
 
 `logout`이나 관리 API로 해제한다. 관리 API는 10분 안의 2단계 인증이 필요하다. TOTP를 쓸 수 없으면 서버에서 `logout`을 실행한다. 예약 작업만 급히 멈출 때는 동의를 끈다. 이 요청에는 2단계 인증이 필요 없다. 원격 해지를 확인하지 못했다고 나오면 ChatGPT 설정에서 앱 연결을 직접 끊는다. OpenAI가 홈서버 보관을 허용하지 않는다고 답하면 해제한 뒤 토큰 폴더를 지우고 PC에서만 실행한다.

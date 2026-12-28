@@ -11,6 +11,7 @@
 | 주제와 근거 | `topic_candidates`, `discovery_runs`, `discovery_signals`, `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
+| 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 원장은 추가만 허용 |
@@ -88,6 +89,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
+| GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 공급사 호출이 한 번. 중지는 여러 번 보내도 같음 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `POST /api/v1/jobs/{id}/cancel` | 현재 상태, 시도 이력, 오류 코드. 권한과 전이 조건 충족 시 명령 접수 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
@@ -119,9 +121,11 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
+| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
 | `TOO_MANY_ATTEMPTS` | 429 | 로그인이나 코드 확인 시도가 많음. `Retry-After` 초 뒤에 다시 시도 |
+| `PROVIDER_LIMIT_REACHED` | 429 | 공급사 한도에 닿아 새 메시지를 멈춘 동안 보냄. 아무것도 저장하지 않으며 `Retry-After` 초 뒤에 다시 보낼 수 있음 |
 | `INTERNAL_ERROR` | 500 | 서버 오류. 원인은 본문에 적지 않음 |
 | `STORAGE_UNAVAILABLE` | 503 | 저장소가 설정되지 않았거나, 응답하지 않거나, 동시 전송 한도에 도달. `Retry-After`를 함께 보냄 |
 
@@ -228,6 +232,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 음악·효과음 등록 | 404 | 403 | 가능 | 가능 | 가능 |
 | 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |
+| 대화 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 재시도·취소(#21), 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
 | 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
 | 결과 불명 대조와 DLT 재처리(#21), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
@@ -281,6 +287,40 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 3. 등록하고 받은 `subscriptionId`를 기기에 보관하고, 로그아웃하기 전에 그 ID로 `DELETE`를 부른다. 로그아웃만으로는 구독이 지워지지 않는다.
 4. 화면을 열 때 `applicationServerKey`를 브라우저 구독의 키와 비교해, 다르면 다시 구독해 등록하고 옛 ID를 지운다. 목록에서 `stale`이 `true`인 기기는 다시 등록할 때까지 받지 못한다.
 5. iOS는 16.4 이상에서 홈 화면에 설치한 앱만 받는다. manifest의 `display`는 `standalone`이나 `fullscreen`이어야 하고, 권한 요청은 사용자가 버튼을 누른 직후에만 한다.
+
+### GPT 대화
+
+대화의 원본은 우리 DB다. 공급사에는 저장을 요청하지 않는다(`store: false`). 근거와 고른 이유는 [ADR-045](decisions.md)에 있다. 대화의 답변은 사실 근거로 인정하지 않는다.
+
+- 읽기는 채널의 모든 멤버, 만들기와 중지는 `EDITOR`부터 할 수 있다. 메시지는 대화를 만든 사람만 보낸다. 다른 사람의 글이 연결한 사람의 구독 계정으로 나가지 않게 하기 위해서다.
+- 메시지는 줄바꿈과 탭을 포함해 1~10,000자, 답변은 100,000자까지다. 요청 본문 전체는 다른 요청처럼 64KiB까지다.
+- 공급사에는 새 메시지를 포함해 40,000자, 앞 메시지 40개까지 보낸다. 최근 것부터 질문과 답변을 묶어 넣고 넘치는 묶음에서 멈춘다. 답변 글이 없는 묶음은 넣지 않는다. 보내지 않은 앞 메시지 수를 답변의 `omittedMessages`에 남긴다.
+- 메시지와 진행 중인 답변을 커밋한 뒤 공급사를 한 번만 부른다. 같은 `Idempotency-Key`로 다시 보내면 공급사를 부르지 않고 저장된 상태를 돌려준다.
+
+**응답 스트림**: `text/event-stream`이고 `data`는 JSON 한 줄이다. `POST`의 응답이라 `EventSource`가 아니라 `fetch`로 읽는다.
+
+| 사건 | 내용 |
+| --- | --- |
+| `accepted` | 항상 처음에 한 번. 저장한 사용자 메시지와 답변. 다시 보낸 요청이면 답변의 지금 상태 |
+| `delta` | 새로 받은 글 조각 |
+| `finished` | 저장까지 끝난 답변 전체 |
+| `:` 주석 | 10초 동안 보낸 것이 없을 때의 heartbeat. 화면 서버가 30초 침묵에서 끊는다 |
+
+`finished` 없이 끝났으면 결과를 모르는 것이다. `GET /api/v1/conversations/{id}`로 확인하고 자동으로 다시 보내지 않는다. 이 스트림에는 `Last-Event-ID`로 이어 받기가 없다.
+
+**답변 상태**: 끝난 상태는 다시 바뀌지 않는다.
+
+| 상태 | 뜻 |
+| --- | --- |
+| `STREAMING` | 받는 중. 2초마다 받은 글을 저장하고, 120초 동안 저장이 없으면 서버가 멈춘 것으로 보고 `INTERRUPTED`로 끝낸다 |
+| `COMPLETED` | 공급사가 완료 신호를 보냄 |
+| `STOPPED` | 사용자가 중지함. 받은 글은 남는다 |
+| `INTERRUPTED` | 도중에 끊겼거나 결과를 모름. 받은 글이 있으면 남는다 |
+| `FAILED` | 글을 받지 못하고 끝남 |
+
+`INTERRUPTED`와 `FAILED`에는 `reason`이 있다. 값의 목록은 `openapi.yaml`이 정본이다. 중지를 요청해도 완료가 먼저 처리되면 `COMPLETED`다.
+
+**한도**: 공급사가 한도에 닿았다고 답하면 답변을 끝내고 `text_provider_pauses`에 멈출 기간을 적는다. 기간은 `Retry-After`를 1분~24시간으로 자른 값이고, 없으면 사용 한도는 1시간, 짧은 요청 제한은 1분이다. 기간이 지나도 자동으로 부르지 않고 사용자가 보낸 다음 메시지가 다시 시도한다. 유료 API나 다른 공급사로 넘어가지 않는다.
 
 ## Kafka envelope
 
