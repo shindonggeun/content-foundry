@@ -28,7 +28,8 @@ export const sessionQuery = queryOptions({
   refetchInterval: ({ state }) => {
     if (!state.data || state.data === 'expired') return false;
     const remaining = Date.parse(state.data.expiresAt) - Date.now();
-    return Math.min(remaining > 0 ? remaining + AFTER_EXPIRY_MS : 60_000, MAX_TIMEOUT_MS);
+    // 화면이 다시 그려질 때마다 다시 계산한다. 곧 울릴 타이머를 1분 뒤로 미루지 않는다
+    return Math.min(remaining > -AFTER_EXPIRY_MS ? remaining + AFTER_EXPIRY_MS : 60_000, MAX_TIMEOUT_MS);
   },
 });
 
