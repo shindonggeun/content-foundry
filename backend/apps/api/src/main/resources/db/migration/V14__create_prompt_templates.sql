@@ -1,4 +1,7 @@
--- 채널마다 버전으로 저장하는 프롬프트 템플릿과 말투(ADR-053). 본문의 변수와 글자 규칙은 앱이 본다
+-- 채널마다 버전으로 저장하는 프롬프트 템플릿과 말투(ADR-053). 본문의 변수와 글자 규칙은 앱이 본다.
+-- FK 와 새 컬럼이 channels, users, conversation_messages 를 잠근다. 긴 트랜잭션을 기다리는 동안 이전 앱의
+-- 답변 저장이 줄을 서지 않게, 5초 안에 잠그지 못하면 실패한다. 다시 기동하면 된다
+SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE prompt_templates (
     id UUID PRIMARY KEY,
@@ -96,7 +99,7 @@ CREATE FUNCTION add_default_prompt_templates(channel UUID) RETURNS void LANGUAGE
 피할 표현:
 {{채널_피할표현}}
 
-- 하나는 한두 문장이고, 소리 내어 읽어 3초 안에 끝나야 합니다.
+- 하나는 짧은 한 문장이고, 소리 내어 읽어 3초 안에 끝나야 합니다.
 - 질문, 뜻밖의 사실, 흔한 오해처럼 서로 다른 방식으로 씁니다.
 - 본문에서 답하지 않을 내용으로 관심을 끌지 않습니다.'),
         (2, '45초 대본', '아래 소재와 근거로 세로 영상의 내레이션 대본을 써 주세요.

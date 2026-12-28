@@ -13,3 +13,11 @@ val MULTI_LINE_TEXT = Regex("""(?sU)(?=.*\S)[\n[^\p{Cc}\p{Cs}]]+""")
 
 /** [MULTI_LINE_TEXT] 에 탭도 받는다. 대화에는 표나 코드를 붙여 넣는다. */
 val MULTI_LINE_TEXT_WITH_TABS = Regex("""(?sU)(?=.*\S)[\n\t[^\p{Cc}\p{Cs}]]+""")
+
+/**
+ * 화면에 보이지 않거나 글의 방향을 뒤집는 글자도 받지 않는다. 여럿이 함께 쓰는 글에 둔다.
+ * 숨긴 지시는 미리보기로 알 수 없어, 보내는 사람이 모르는 글이 그 사람의 이름으로 나간다.
+ * 폭 없는 글자는 이모지가 쓰므로 막지 않는다.
+ */
+fun Regex.withoutHiddenText() =
+    Regex("""(?![\s\S]*[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{E0000}-\x{E007F}])""" + pattern)

@@ -11,6 +11,7 @@ import foundry.application.auth.Session
 import foundry.application.prompt.WritingStyle
 import foundry.application.prompt.WritingStyleService
 import foundry.application.prompt.WritingStyleValues
+import foundry.application.withoutHiddenText
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.MediaType
@@ -26,9 +27,9 @@ import java.util.UUID
 
 private const val PATH = "/api/v1/channels/{channelId}/writing-style"
 private const val MAX_AVOID = 20
-private val TONE = TextField("tone", 1..1000, MULTI_LINE_TEXT)
-private val AUDIENCE = TextField("audience", 1..500, MULTI_LINE_TEXT)
-private val AVOIDED = TextField("avoid", 1..100, ONE_LINE_TEXT)
+private val TONE = TextField("tone", 1..1000, MULTI_LINE_TEXT.withoutHiddenText())
+private val AUDIENCE = TextField("audience", 1..500, MULTI_LINE_TEXT.withoutHiddenText())
+private val AVOIDED = TextField("avoid", 1..100, ONE_LINE_TEXT.withoutHiddenText())
 private val CHECKS: Map<String, (JsonNode?) -> String?> =
     mapOf(TONE.name to TONE::problem, AUDIENCE.name to AUDIENCE::problem, AVOIDED.name to ::avoidProblem)
 

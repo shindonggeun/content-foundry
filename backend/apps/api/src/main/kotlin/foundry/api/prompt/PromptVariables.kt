@@ -3,10 +3,10 @@ package foundry.api.prompt
 import foundry.api.ErrorDetail
 import foundry.api.TextField
 import foundry.application.MULTI_LINE_TEXT_WITH_TABS
+import foundry.application.prompt.MAX_VARIABLES
+import foundry.application.prompt.VARIABLE_NAME
 import tools.jackson.databind.JsonNode
 
-private const val MAX_VARIABLES = 20
-private val NAME = Regex("[가-힣A-Za-z0-9_]{1,30}")
 private val VALUE = TextField("value", 1..5000, MULTI_LINE_TEXT_WITH_TABS)
 
 /** 변수 이름과 값을 담은 객체의 틀린 곳. [at] 은 그 객체의 JSON Pointer 다. */
@@ -15,7 +15,7 @@ internal fun variableProblems(value: JsonNode?, at: String): List<ErrorDetail> {
         value == null || value.isNull -> "필수입니다"
         !value.isObject -> "객체여야 합니다"
         value.size() > MAX_VARIABLES -> "${MAX_VARIABLES}개까지입니다"
-        !value.propertyNames().all(NAME::matches) -> "이름은 한글, 영문자, 숫자, 밑줄로 1~30자여야 합니다"
+        !value.propertyNames().all(VARIABLE_NAME::matches) -> "이름은 한글, 영문자, 숫자, 밑줄로 1~30자여야 합니다"
         else -> return value.properties().mapNotNull { (name, text) ->
             VALUE.problem(text)?.let { ErrorDetail("$at/$name", it) }
         }

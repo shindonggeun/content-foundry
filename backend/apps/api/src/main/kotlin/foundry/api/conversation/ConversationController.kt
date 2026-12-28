@@ -12,6 +12,7 @@ import foundry.api.timeCursor
 import foundry.api.toResponseEntity
 import foundry.api.traceId
 import foundry.application.ONE_LINE_TEXT
+import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Session
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerService
@@ -181,13 +182,17 @@ class ConversationController(
         val key = request.idempotencyKey()
         val body = request.readMessage()
         val hash = requestHash("POST", "/api/v1/conversations/$conversation/messages", body.fields)
-        answers.send(
-            session.actor,
-            conversation,
-            body.input,
-            IdempotentRequest("sendMessage", key, hash),
-            AnswerEvents(response, json),
-        )
+        try {
+            answers.send(
+                session.actor,
+                conversation,
+                body.input,
+                IdempotentRequest("sendMessage", key, hash),
+                AnswerEvents(response, json),
+            )
+        } catch (e: UnprocessableRequestException) {
+            throw e.inTemplate()
+        }
     }
 
     /** 요청 본문은 없다. 여러 번 보내도 결과가 같아 멱등 키를 받지 않는다. */

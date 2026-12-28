@@ -7,8 +7,8 @@ import foundry.application.stableHash
 import org.springframework.stereotype.Service
 import java.util.UUID
 
-/** 메시지 하나의 한도와 같다. */
-private const val MAX_TEXT_CHARS = 10_000
+/** 채운 글은 메시지가 되므로 메시지 하나의 한도와 같다. */
+const val MAX_PROMPT_CHARS = 10_000
 
 /** 보내는 사람이 고른 버전과 채운 값. [textHash] 는 미리 본 글의 것이고, 없으면 비교하지 않는다. */
 class PromptInput(
@@ -24,7 +24,10 @@ class ComposedPrompt(val template: PromptTemplate, val text: String) {
     val textHash: String = stableHash("prompt-v1", text)
 }
 
-/** 템플릿의 변수를 보내는 사람의 값과 채널의 말투, 제작 설정으로 채운다. */
+/**
+ * 템플릿의 변수를 보내는 사람의 값과 채널의 말투, 제작 설정으로 채운다.
+ * 거절하는 이유의 이름은 `templateId` 와 `variables/이름` 이고, 글 전체의 이유는 `variables` 다.
+ */
 @Service
 class PromptComposer(
     private val templates: PromptTemplateStore,
@@ -39,20 +42,19 @@ class PromptComposer(
     fun compose(channelId: UUID, input: PromptInput): ComposedPrompt {
         // 다른 채널의 템플릿인지 없는 템플릿인지 구분하지 않는다(ADR-020)
         val template = templates.find(channelId, input.templateId, input.version)
-            ?: throw UnprocessableRequestException(mapOf("template/templateId" to "이 채널의 템플릿이 아닙니다"))
-        val prompt = fill(template, input.variables, "template/", whole = "template")
+            ?: throw UnprocessableRequestException(mapOf("templateId" to "이 채널의 템플릿이 아닙니다"))
+        val prompt = fill(template, input.variables)
         if (input.textHash != null && input.textHash != prompt.textHash) throw VersionConflictException()
         return prompt
     }
 
-    /** 요청 본문이 변수뿐인 미리보기. [compose] 와 같은 규칙으로 채운다. */
+    /** [compose] 와 같은 규칙으로 채운다. */
     fun preview(template: PromptTemplate, variables: Map<String, String>): ComposedPrompt =
-        fill(template, variables, at = "", whole = "variables")
+        fill(template, variables)
 
-    /** 이유의 이름은 [at] 을 붙인 요청 필드다. 글 전체의 이유는 [whole] 에 적는다. */
-    private fun fill(template: PromptTemplate, given: Map<String, String>, at: String, whole: String): ComposedPrompt {
+    private fun fill(template: PromptTemplate, given: Map<String, String>): ComposedPrompt {
         if (template.summary.archivedAt != null) {
-            throw UnprocessableRequestException(mapOf("${at}templateId" to ARCHIVED_TEMPLATE))
+            throw UnprocessableRequestException(mapOf("templateId" to ARCHIVED_TEMPLATE))
         }
         val text = PromptText(template.body)
         val channel = channelValues(template.channelId, text.channelVariables)
@@ -63,13 +65,13 @@ class PromptComposer(
                 put(it, if (it.startsWith(CHANNEL_VARIABLE_PREFIX)) "채널 설정에서 채우는 변수입니다" else "템플릿에 없는 변수입니다")
             }
         }
-        if (reasons.isNotEmpty()) throw UnprocessableRequestException(reasons.mapKeys { "${at}variables/${it.key}" })
+        if (reasons.isNotEmpty()) throw UnprocessableRequestException(reasons.mapKeys { "variables/${it.key}" })
 
-        val filled = text.fill(given + channel.mapValues { checkNotNull(it.value) })
-        if (filled.codePointCount(0, filled.length) > MAX_TEXT_CHARS) {
-            throw UnprocessableRequestException(mapOf(whole to "변수를 채운 글이 ${MAX_TEXT_CHARS}자를 넘습니다"))
+        val values = given + channel.mapValues { checkNotNull(it.value) }
+        if (text.filledLength(values) > MAX_PROMPT_CHARS) {
+            throw UnprocessableRequestException(mapOf("variables" to "변수를 채운 글이 ${MAX_PROMPT_CHARS}자를 넘습니다"))
         }
-        return ComposedPrompt(template, filled)
+        return ComposedPrompt(template, text.fill(values))
     }
 
     /** 값을 정하지 않은 변수는 null 이다. */
