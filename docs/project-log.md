@@ -486,7 +486,8 @@
 | 확인 항목 | 결과 |
 | --- | --- |
 | 범위 | 세 역할의 지표 포트, 작업·outbox·외부 호출 지표, 접수부터 실패까지 같은 `traceId`와 `jobId`, 콘텐츠 제작 기록 조회(`/history`), 경고 규칙 초안([ADR-047](decisions.md), [운영 지표](observability.md)). DB와 이벤트 형식은 그대로 |
-| 로컬 실행 | Linux, Docker 있음. PR #69, #74까지 들어온 main에 맞춘 뒤 `./gradlew test bootJar --rerun-tasks` 1652건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO·promtool 컨테이너 포함). `backend-startup.sh`는 임시 PostgreSQL 17에서 통과. 화면의 lint, 타입 검사, 테스트 249건, 빌드 통과 |
+| 로컬 실행 | Linux, Docker 있음. PR #69, #74, #75까지 들어온 main에 맞춘 뒤 `./gradlew test bootJar --rerun-tasks` 1652건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO·promtool 컨테이너 포함). `backend-startup.sh`는 임시 PostgreSQL 17에서 통과. 화면의 lint, 타입 검사, 테스트 345건, 빌드 통과 |
+| 테스트 시간 | 첫 `backend-ci`는 테스트가 모두 통과했지만 8분 9초가 걸려 8분 제한에 걸림. main도 463초였음. API 테스트를 두 프로세스로 나눔. CPU 두 개로 묶은 로컬에서 355초가 270초, 251초가 됨 |
 | P5-01 | 작업 코드가 던진 예외로 끝낸 작업의 `traceId`로 접수, 발행, 수락, 시작, 실패 로그를 순서대로 찾음. 롤백된 접수는 접수 로그를 남기지 않음 |
 | P5-02 | 지표 셋을 실제로 읽어 라벨의 키와 값이 모두 허용 목록 안. 요청에 심은 값, 로그인 ID, 채널 ID 없음 |
 | P5-03 | 기본은 닫힘. 켜면 127.0.0.1의 별도 포트. 보내다 만 연결이 CPU 수보다 많아도 200, 100개를 열어 두면 끊은 뒤 200 |
