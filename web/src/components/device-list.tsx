@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef } from 'react';
 import { listDevices, revokeDevice, type Device } from '@/api/client';
+import { forgetPush } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
 import { replaceSession } from '@/session/session';
 import { ConfirmedAction } from './confirmed-action';
@@ -71,7 +72,10 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
       <ConfirmedAction
         label={current ? '지금 이 기기 로그아웃' : `${localTime(createdAt)}에 로그인한 기기 로그아웃`}
         describedBy={agentId}
-        send={(csrfToken) => revokeDevice(sessionId, csrfToken)}
+        send={async (csrfToken) => {
+          if (current) await forgetPush(client, true);
+          return revokeDevice(sessionId, csrfToken);
+        }}
         onSuccess={() => (current ? replaceSession(client, null) : ended())}
         // 404 는 이미 끝난 기기다
         onError={({ status }) => (status === 404 ? ended() : reload())}

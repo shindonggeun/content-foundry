@@ -3,8 +3,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { logout } from '@/api/client';
+import { forgetPush, PUSH_KEY } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
-import { reloadSession, replaceSession } from '@/session/session';
+import { currentCsrfToken, reloadSession, replaceSession } from '@/session/session';
 import { ErrorNotice } from './error-notice';
 import { button } from './styles';
 
@@ -12,12 +13,19 @@ const navLink = 'inline-flex min-h-11 min-w-11 items-center justify-center px-2 
 
 export function Header() {
   const client = useQueryClient();
-  const { user, csrfToken, mfa } = useSession();
+  const { user, mfa } = useSession();
   const signOut = useMutation({
-    mutationFn: () => logout(csrfToken),
+    mutationFn: async () => {
+      await forgetPush(client, !mfa.pending);
+      return logout(currentCsrfToken(client));
+    },
     onSuccess: () => replaceSession(client, null),
     // 서버에서는 로그아웃됐을 수 있다. 세션을 다시 읽어 끝났으면 로그인 화면으로, 아니면 오류를 보여 준다
-    onError: (error) => (error.outcomeUnknown ? reloadSession(client) : undefined),
+    onError: (error) => {
+      // 푸시는 이미 꺼졌다
+      void client.invalidateQueries({ queryKey: PUSH_KEY });
+      return error.outcomeUnknown ? reloadSession(client) : undefined;
+    },
   });
 
   return (
@@ -46,6 +54,9 @@ export function Header() {
                 연결
               </Link>
             )}
+            <Link href="/notifications/settings" className={navLink}>
+              알림
+            </Link>
             <Link href="/security" className={navLink}>
               보안
             </Link>
