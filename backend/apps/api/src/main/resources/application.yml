@@ -137,6 +137,8 @@ spring:
   datasource:
     hikari:
       connection-timeout: 5000
+      # relay, 결과 구독, 알림 구독, 푸시, 작업 복구의 스레드 다섯이 하나씩 쓴다. 스레드를 더하면 함께 올린다
+      maximum-pool-size: 5
   jdbc:
     template:
       query-timeout: 10s
@@ -146,6 +148,13 @@ foundry:
     batch-size: 20
     # 줄이면 발행 중인 행을 다른 relay 가 다시 잡아 중복 발행된다. 근거는 OutboxRelay 에 있다
     claim-ttl: 60s
+  recovery:
+    # 다시 시도할 작업과 lease 가 만료된 작업을 찾는 주기
+    poll-interval: 5s
+    # 열리지 못한 후속 작업을 찾는 주기. 받쳐 줄 인덱스가 없어 jobs 를 모두 읽는다
+    join-interval: 60s
+    # 필요한 작업이 모두 끝난 뒤 이만큼은 결과 이벤트를 기다린다. 짧으면 정상 결합을 앞지른다
+    join-grace: 5m
   push:
     poll-interval: 2s
     # request-timeout 의 3배 이상이어야 한다. 짧으면 보내는 중인 푸시를 다른 프로세스가 다시 잡는다

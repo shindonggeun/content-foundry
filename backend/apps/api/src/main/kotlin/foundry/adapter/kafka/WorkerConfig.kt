@@ -57,6 +57,7 @@ class WorkerConfig {
     fun jobRunner(completion: JobCompletion, settings: WorkerSettings, handlers: ObjectProvider<JobHandler>) = JobRunner(
         heartbeat = completion::heartbeat,
         succeed = completion::succeed,
+        fail = completion::fail,
         leaseTtl = settings.leaseTtl,
         heartbeatInterval = settings.heartbeatInterval,
         shutdownGrace = settings.shutdownGrace,

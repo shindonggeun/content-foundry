@@ -8,6 +8,10 @@ object WorkflowEvents {
     const val TOPIC_SUFFIX = "workflow.events.v1"
     const val CONSUMER_ROLE = "orchestrator-v1"
     const val JOB_SUCCEEDED = "JOB_SUCCEEDED"
+    const val JOB_FAILED = "JOB_FAILED"
+
+    /** 끝난 작업을 알리는 종류. 봉투에 `jobId` 가 반드시 있다. */
+    val JOB_RESULTS = setOf(JOB_SUCCEEDED, JOB_FAILED)
 }
 
 /**
@@ -41,6 +45,10 @@ class EventEnvelope(
         /** 끝난 [job] 의 결과. 종류를 가리지 않고 이름이 같아 orchestrator 가 작업 종류를 몰라도 된다. */
         fun succeeded(job: Job, causationId: UUID) =
             of(job, WorkflowEvents.JOB_SUCCEEDED, job.updatedAt, causationId)
+
+        /** 더 시도하지 않는 [job]. lease 회수가 끝냈으면 원인이 된 이벤트가 없다. */
+        fun failed(job: Job, causationId: UUID?) =
+            of(job, WorkflowEvents.JOB_FAILED, job.updatedAt, causationId)
 
         private fun of(job: Job, eventType: String, occurredAt: Instant, causationId: UUID?) = EventEnvelope(
             eventId = UUID.randomUUID(),

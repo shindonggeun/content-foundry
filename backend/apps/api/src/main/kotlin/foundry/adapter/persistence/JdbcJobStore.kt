@@ -1,6 +1,7 @@
 package foundry.adapter.persistence
 
 import foundry.application.job.AcceptedJob
+import foundry.application.job.AttemptEnd
 import foundry.application.job.Job
 import foundry.application.job.JobAttempt
 import foundry.application.job.JobForAcceptance
@@ -8,6 +9,7 @@ import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
 import foundry.application.job.NewJob
+import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.core.type.TypeReference
@@ -29,9 +31,55 @@ private const val WAITS_FOR =
     "j.status = 'WAITING_DEPENDENCY' AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
         "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
 
+/** 후속 작업을 여는 조건. 결과 이벤트의 결합과 잃은 결합의 복구가 함께 쓴다. */
+private const val DEPENDENCIES_SUCCEEDED =
+    "NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id " +
+        "WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')"
+
+/** 이 빌드가 아는 종류. 종류 목록은 비어 있을 수 있어 쉼표로 이은 값으로 넘긴다. IN 은 빈 목록에서 문법 오류가 난다. */
+private const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
+
+/*
+ * 아래 두 문장의 시각은 CURRENT_TIMESTAMP 로 비교한다. clock_timestamp() 는 부를 때마다 달라 부분 인덱스
+ * (`jobs_retry_due_idx`, `jobs_lease_expiry_idx`)를 타지 못한다. 트랜잭션을 시작한 시각이라 늦게 잡을 뿐이고,
+ * 기다리지 않고 잠근 뒤 PostgreSQL 이 바뀐 행의 조건을 다시 검사한다.
+ */
+internal const val RELEASE_DUE_SQL = """
+    WITH due AS (
+        SELECT j.id FROM jobs j
+        WHERE j.status = 'RETRY_WAIT' AND j.next_run_at <= CURRENT_TIMESTAMP AND $KNOWN_TYPE
+        ORDER BY j.next_run_at, j.created_at LIMIT :limit FOR UPDATE SKIP LOCKED
+    )
+    UPDATE jobs AS j
+    SET status = 'READY', dispatch_generation = j.dispatch_generation + 1, updated_at = clock_timestamp()
+    FROM due WHERE j.id = due.id
+    RETURNING $JOB_COLUMNS
+"""
+
+internal const val RECLAIM_EXPIRED_SQL = """
+    WITH expired AS (
+        SELECT j.id,
+            CASE WHEN j.type = ANY (string_to_array(:externalTypes, ',')) THEN 'NEEDS_RECONCILIATION'
+                 WHEN j.attempt >= j.max_attempts THEN 'FAILED'
+                 ELSE 'READY' END AS next_status
+        FROM jobs j
+        WHERE j.status = 'RUNNING' AND j.lease_until < CURRENT_TIMESTAMP AND $KNOWN_TYPE
+        ORDER BY j.lease_until LIMIT :limit FOR UPDATE SKIP LOCKED
+    )
+    UPDATE jobs AS j
+    SET status = expired.next_status,
+        dispatch_generation = j.dispatch_generation + (expired.next_status = 'READY')::int,
+        last_error_code = 'LEASE_EXPIRED',
+        lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
+    FROM expired WHERE j.id = expired.id
+    RETURNING $JOB_COLUMNS
+"""
+
 /** `jobs`, `job_attempts`, `job_dependencies` */
 @Repository
 class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) : JobStore {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     override fun insertReady(job: NewJob): Job = jdbc
         .sql(
             """
@@ -158,33 +206,41 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .update() == 1
     }
 
-    override fun succeed(job: AcceptedJob): Job? {
+    override fun finish(job: AcceptedJob, end: AttemptEnd): Job? {
         lock(job.id, "UPDATE")
-        val done = jdbc
+        val ended = jdbc
             .sql(
                 """
                 UPDATE jobs AS j
-                SET status = 'SUCCEEDED', lease_token = NULL, lease_until = NULL, worker_id = NULL,
-                    updated_at = clock_timestamp()
+                SET status = CASE WHEN :status = 'RETRY_WAIT' AND j.attempt >= j.max_attempts THEN 'FAILED' ELSE :status END,
+                    next_run_at = CASE WHEN :status = 'RETRY_WAIT' AND j.attempt < j.max_attempts
+                        THEN clock_timestamp() + :delayMillis * INTERVAL '1 millisecond' ELSE j.next_run_at END,
+                    last_error_code = :errorCode,
+                    lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
                 WHERE $HOLDS_LEASE
                 RETURNING $JOB_COLUMNS
                 """,
             )
+            .param("status", end.status.name)
+            .param("delayMillis", end.retryDelay.toMillis())
+            .param("errorCode", end.errorCode)
             .holder(job)
             .query { rs, _ -> rs.toJob() }
             .optional().orElse(null) ?: return null
         val closed = jdbc
             .sql(
                 """
-                UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = 'SUCCEEDED'
+                UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = :outcome, error_code = :errorCode
                 WHERE job_id = :jobId AND attempt_no = :attempt AND ended_at IS NULL
                 """,
             )
+            .param("outcome", end.outcome)
+            .param("errorCode", end.errorCode)
             .param("jobId", job.id)
             .param("attempt", job.attempt)
             .update()
         check(closed == 1) { "열린 시도가 없습니다: ${job.id} ${job.attempt}" }
-        return done
+        return ended
     }
 
     /** 같은 작업을 두 이벤트가 함께 열어도, 뒤의 것은 잠금을 기다린 뒤 상태를 다시 보고 지나간다. */
@@ -198,9 +254,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .sql(
                 """
                 UPDATE jobs AS j SET status = 'READY', updated_at = CURRENT_TIMESTAMP
-                WHERE $WAITS_FOR
-                  AND NOT EXISTS (SELECT 1 FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
-                                  WHERE d.job_id = j.id AND p.status <> 'SUCCEEDED')
+                WHERE $WAITS_FOR AND $DEPENDENCIES_SUCCEEDED
                 RETURNING $JOB_COLUMNS
                 """,
             )
@@ -209,6 +263,64 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .query { rs, _ -> rs.toJob() }
             .list()
     }
+
+    override fun releaseDueRetries(limit: Int): List<Job> = jdbc
+        .sql(RELEASE_DUE_SQL)
+        .param("types", names(JobType.entries))
+        .param("limit", limit)
+        .query { rs, _ -> rs.toJob() }
+        .list()
+
+    override fun reclaimExpired(externalEffects: Set<JobType>, limit: Int): List<Job> {
+        val reclaimed = jdbc
+            .sql(RECLAIM_EXPIRED_SQL)
+            .param("externalTypes", names(externalEffects))
+            .param("types", names(JobType.entries))
+            .param("limit", limit)
+            .query { rs, _ -> rs.toJob() }
+            .list()
+        if (reclaimed.isEmpty()) return reclaimed
+        val closed = jdbc
+            .sql(
+                """
+                UPDATE job_attempts
+                SET ended_at = clock_timestamp(), outcome = 'LEASE_EXPIRED', error_code = 'LEASE_EXPIRED'
+                WHERE job_id IN (:jobIds) AND ended_at IS NULL
+                RETURNING job_id
+                """,
+            )
+            .param("jobIds", reclaimed.map { it.id })
+            .query { rs, _ -> rs.uuid("job_id") }
+            .list()
+        // 던지면 어긋난 작업 하나가 매번 묶음을 되돌려 다른 작업의 회수까지 막는다
+        val broken = reclaimed.map { it.id }.filter { id -> closed.count { it == id } != 1 }
+        if (broken.isNotEmpty()) log.error("회수한 작업의 열린 시도가 하나가 아니었습니다 jobIds={}", broken)
+        return reclaimed
+    }
+
+    /** 의존 행이 없으면 max 가 NULL 이라 열리지 않는다. SUCCEEDED 는 더 바뀌지 않으므로 updated_at 이 끝난 시각이다. */
+    override fun releaseWaiting(grace: Duration, limit: Int): List<Job> = jdbc
+        .sql(
+            """
+            WITH open AS (
+                SELECT j.id FROM jobs j
+                WHERE j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND $DEPENDENCIES_SUCCEEDED
+                  AND (SELECT max(p.updated_at) FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id
+                       WHERE d.job_id = j.id) < CURRENT_TIMESTAMP - :graceMillis * INTERVAL '1 millisecond'
+                ORDER BY j.id LIMIT :limit FOR UPDATE SKIP LOCKED
+            )
+            UPDATE jobs AS j SET status = 'READY', updated_at = clock_timestamp()
+            FROM open WHERE j.id = open.id
+            RETURNING $JOB_COLUMNS
+            """,
+        )
+        .param("types", names(JobType.entries))
+        .param("graceMillis", grace.toMillis())
+        .param("limit", limit)
+        .query { rs, _ -> rs.toJob() }
+        .list()
+
+    private fun names(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
     /**
      * lease 를 검사하기 전에 따로 잠근다. UPDATE 하나로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때
