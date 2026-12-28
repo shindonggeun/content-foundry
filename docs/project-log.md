@@ -311,8 +311,8 @@
 
 | 확인 항목 | 결과 |
 | --- | --- |
-| 전체 테스트 | Linux, Docker 사용. `./gradlew test bootJar` 1876건 통과, 실패 0건, 건너뜀 0건. 새 migration V15까지 적용한 DB로 `backend-startup.sh`의 API, orchestrator, worker 기동 통과 |
-| 관리 화면 | 화면 코드는 바꾸지 않음. lint, typecheck, vitest 429건, build 통과 |
+| 전체 테스트 | Linux, Docker 사용. #37의 템플릿(V14)과 #36의 화면이 들어온 main에 맞춘 뒤 `./gradlew test bootJar --rerun-tasks` 2023건 통과, 실패 0건, 건너뜀 0건. V15까지 적용한 DB로 `backend-startup.sh`의 API, orchestrator, worker 기동 통과 |
+| 관리 화면 | #36의 대화 화면이 가져온 답변을 받게 함. 가져온 서비스를 적고, 모르는 공급사·모델·보내지 않은 수는 적지 않음. lint, typecheck, vitest 531건, build 통과. 내보내기와 가져오기 버튼은 아직 없음 |
 | P2-11~14 | `ManualAnswerPostgresTest`, `ManualAnswerServiceTest`, `ManualAnswerRequestTest`, `PromptExportTextTest`, `ImportedTextTest`, `JsonSearchTest`로 확인 |
 | V15 | postgres:17.9-alpine에서 V12와 견줌. 가져오지 않은 답변 38,976개 조합의 판정 차이 0건. 메시지 5만 건에서 제약 검사 1.2초. 9초짜리 읽기가 있으면 5초 뒤 실패하고 남는 것이 없음. V14를 먼저 적용해도 성공 |
 | 큰 대화 조회 | heap 384MB에서 이모지 100,000자 답변 50개를 한 쪽으로 느리게 읽는 연결 십여 개에 API가 메모리 부족으로 종료됨. 한 쪽을 400,000자로 자른 뒤 응답이 20MB에서 2.0MB로 줄고 연결 180개에도 정상 |
