@@ -1,6 +1,7 @@
 package foundry.support
 
 import foundry.ContentFoundryApplication
+import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.auth.Actor
 import foundry.application.idempotency.IdempotentRequest
@@ -11,6 +12,7 @@ import foundry.application.job.Job
 import foundry.application.job.JobCommand
 import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
+import foundry.application.job.JobRecovery
 import foundry.application.job.JobService
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
@@ -27,6 +29,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.ActiveProfiles
@@ -49,7 +52,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @Testcontainers
 @EnabledWithDockerOrOnCi
 @ActiveProfiles("worker")
-@Import(Workflow::class, JobJoin::class)
+@Import(Workflow::class, JobJoin::class, RecoveryBeans::class)
 @ContextConfiguration(initializers = [WorkflowSettings::class])
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 annotation class WorkflowTest
@@ -63,6 +66,12 @@ class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationCo
     companion object {
         val database by lazy { TestPostgres.migratedDatabase("workflow") }
     }
+}
+
+/** worker 역할의 앱에는 없는 복구. 결합 유예는 운영 설정과 같다. */
+class RecoveryBeans {
+    @Bean
+    fun jobRecovery(jobs: JobStore, outbox: OutboxStore) = JobRecovery(jobs, outbox, joinGrace = Duration.ofMinutes(5))
 }
 
 /** 작업을 접수하고 결과 행을 읽는다. 클래스마다 [reset] 으로 시작한다. */
@@ -130,31 +139,18 @@ class Workflow(
 
     private fun partitionOf(jobId: UUID) = Utils.toPositive(Utils.murmur2("$jobId".toByteArray())) % 2
 
-    /** 만료된 lease 를 다른 worker 가 가져간 상태(#21). 돌려주는 값이 새 소유자다. */
-    fun takeOver(job: AcceptedJob): AcceptedJob {
-        val next = AcceptedJob(
-            job.id, job.channelId, job.type, job.generation + 1, job.attempt + 1, UUID.randomUUID(), job.traceId, job.input,
-            commandEventId = UUID.randomUUID(),
-        )
-        transactions.execute {
-            jdbc.sql("UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = 'LEASE_EXPIRED' WHERE job_id = ?")
-                .param(job.id).update()
-            jdbc.sql(
-                """
-                UPDATE jobs SET dispatch_generation = ?, attempt = ?, lease_token = ?, worker_id = 'other',
-                    lease_until = clock_timestamp() + INTERVAL '60 seconds'
-                WHERE id = ?
-                """,
-            ).params(next.generation, next.attempt, next.leaseToken, job.id).update()
-            jdbc.sql(
-                """
-                INSERT INTO job_attempts (id, channel_id, job_id, attempt_no, dispatch_generation, worker_id, trace_id)
-                VALUES (gen_random_uuid(), ?, ?, ?, ?, 'other', ?)
-                """,
-            ).params(job.channelId, job.id, next.attempt, next.generation, job.traceId).update()
-        }
-        return next
-    }
+    /** 기다리지 않고 lease 만료를 만든다. 실행 중이 아니면 바꾸지 않는다. */
+    fun expireLease(job: Job) = change(job, "lease_until = clock_timestamp() - INTERVAL '1 second'", "status = 'RUNNING'")
+
+    /** 기다리지 않고 다시 시도할 시각을 만든다. */
+    fun makeDue(job: Job) = change(job, "next_run_at = clock_timestamp()", "status = 'RETRY_WAIT'")
+
+    /** [job] 이 끝난 지 [minutes] 분이 지났다. */
+    fun finishedAgo(job: Job, minutes: Int) =
+        change(job, "updated_at = clock_timestamp() - INTERVAL '$minutes minutes'", "status = 'SUCCEEDED'")
+
+    fun change(job: Job, set: String, condition: String = "true"): Int =
+        jdbc.sql("UPDATE jobs SET $set WHERE id = ? AND $condition").param(job.id).update()
 
     /** [job] 의 행을 [strength] 로 잠그고 [block] 을 부른 뒤 커밋한다. 앱의 연결 풀은 기다리는 쪽이 다 쓸 수 있어 따로 연결한다. */
     fun <T> whileLocked(job: UUID, strength: String = "UPDATE", block: (Connection) -> T): T {
@@ -188,18 +184,23 @@ class Workflow(
         return event.eventId
     }
 
-    fun command(job: Job) = JobCommand(
-        eventId(job), job.traceId, job.channelId, job.subjectVersion, job.id, job.dispatchGeneration, job.type,
+    fun command(job: Job, generation: Int = 1) = JobCommand(
+        eventId(job, generation), job.traceId, job.channelId, job.subjectVersion, job.id, generation, job.type,
     )
 
-    /** 실행 명령의 ID. */
-    fun eventId(job: Job): UUID = eventId(job.id, job.type.requestedEvent)
+    /** 지금까지 나온 모든 실행 명령. */
+    fun commands(job: Job): List<JobCommand> =
+        jdbc.sql("SELECT dispatch_generation FROM outbox_events WHERE job_id = ? AND event_type = ? ORDER BY dispatch_generation")
+            .params(job.id, job.type.requestedEvent).query { rs, _ -> command(job, rs.getInt(1)) }.list()
 
-    /** [job] 이 끝나며 남긴 결과 이벤트의 ID. */
-    fun resultId(job: Job): UUID = eventId(job.id, WorkflowEvents.JOB_SUCCEEDED)
+    /** [generation] 번째 실행 명령의 ID. */
+    fun eventId(job: Job, generation: Int = 1): UUID =
+        jdbc.sql("SELECT event_id FROM outbox_events WHERE job_id = ? AND event_type = ? AND dispatch_generation = ?")
+            .params(job.id, job.type.requestedEvent, generation).query(UUID::class.java).single()
 
-    private fun eventId(jobId: UUID, type: String): UUID =
-        jdbc.sql("SELECT event_id FROM outbox_events WHERE job_id = ? AND event_type = ?").params(jobId, type)
+    /** [job] 이 끝나며 남긴 결과 이벤트의 ID. 여러 번 실행해도 하나뿐이다. */
+    fun resultId(job: Job, type: String = WorkflowEvents.JOB_SUCCEEDED): UUID =
+        jdbc.sql("SELECT event_id FROM outbox_events WHERE job_id = ? AND event_type = ?").params(job.id, type)
             .query(UUID::class.java).single()
 
     fun envelope(job: Job): String = envelope(eventId(job))
@@ -222,6 +223,11 @@ class Workflow(
     )
 
     fun attempts(job: Job): Int = jdbc.count("job_attempts WHERE job_id = ?", job.id)
+
+    /** 시도 순서대로다. 실행 중이면 null. */
+    fun outcomes(job: Job): List<String?> =
+        jdbc.sql("SELECT outcome FROM job_attempts WHERE job_id = ? ORDER BY attempt_no").param(job.id)
+            .query { rs, _ -> rs.getString(1) }.list()
 
     /** [job] 이 남긴 이벤트의 종류. */
     fun outbox(job: Job): List<String> =
@@ -258,6 +264,10 @@ fun startRole(env: KafkaEnv, role: String, vararg args: String, handler: JobHand
             "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
             "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=", *args,
         )
+
+/** worker 가 맡은 파티션. */
+fun ConfigurableApplicationContext.partitions(): List<Int> =
+    getBean(JobCommandContainers::class.java).containers.flatMap { it.assignedPartitions.orEmpty() }.map { it.partition() }
 
 /** 재시도 간격 5초를 두 번 넘겨 기다린다. */
 fun eventually(condition: () -> Boolean) = await().atMost(Duration.ofSeconds(30)).until(condition)

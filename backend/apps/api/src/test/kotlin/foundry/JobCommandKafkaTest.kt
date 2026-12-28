@@ -89,7 +89,7 @@ class JobCommandKafkaTest @Autowired constructor(
         eventually { started == listOf(other, failing, behind).map { it.id } }
     }
 
-    /** P1-05. 넘기지 못한 실행은 lease 만료로 복구한다(#21). */
+    /** P1-05. 넘기지 못한 실행은 lease 만료로 복구한다(JobRecoveryKafkaTest). */
     @Test
     fun `a command committed before its offset is acknowledged once it comes back`() {
         val job = workflow.startRun()

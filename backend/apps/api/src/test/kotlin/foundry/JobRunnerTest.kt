@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
@@ -24,13 +25,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-/** 실행 스레드, heartbeat, 자리 반납의 순서. DB 조건은 JobCompletionPostgresTest 가 본다. */
+/** 실행 스레드, heartbeat, 결과 기록, 자리 반납의 순서. DB 조건은 JobCompletionPostgresTest 가 본다. */
 class JobRunnerTest {
     private val job = accepted()
 
     /** [job] 의 것만 센다. */
     private val beats = AtomicInteger()
     private val completions = AtomicInteger()
+    private val failures = CopyOnWriteArrayList<Throwable>()
 
     /** 실행마다 새로 만든다. 자리가 하나라 반납하면 [released] 가 풀린다. */
     private val released = CountDownLatch(1)
@@ -82,6 +84,7 @@ class JobRunnerTest {
         )
         assertTrue(lost)
         assertEquals(0, completions.get())
+        assertEquals(emptyList<Throwable>(), failures, "interrupt 로 생긴 예외는 업무 실패가 아니다")
     }
 
     /** interrupt 를 보지 않는 반복 작업은 플래그로 빠져나온다. 정상으로 돌아와도 결과를 버린다. */
@@ -115,11 +118,14 @@ class JobRunnerTest {
         assertEquals(1, completions.get())
     }
 
-    /** DB 는 RUNNING 으로 남고 heartbeat 가 멈춘다. */
     @Test
-    fun `a failed job is not completed and stops its heartbeat`() {
-        runner = runner()
-        run(RecordingHandler { _, _ -> error("work failed") })
+    fun `a failed job is recorded with its cause and stops its heartbeat`() {
+        val failure = NotImplementedError("work failed")
+        var heldSlot = false
+        runner = runner(fail = { _, cause -> heldSlot = releases.get() == 0; failures.add(cause) })
+        run(RecordingHandler { _, _ -> throw failure })
+        assertEquals(listOf<Throwable>(failure), failures)
+        assertTrue(heldSlot, "적은 뒤에 자리를 반납한다")
         assertEquals(0, completions.get())
         // 같은 heartbeat 스레드가 다음 작업의 것을 여러 번 보내는 동안 앞 작업의 것은 늘지 않는다
         val before = beats.get()
@@ -132,10 +138,20 @@ class JobRunnerTest {
 
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
-    fun `a completion that did not commit gives the slot back`(refused: Boolean) {
+    fun `a completion that did not commit gives the slot back and is not recorded as a failure`(refused: Boolean) {
         runner = runner(succeed = { completions.incrementAndGet(); if (refused) false else error("connection lost") })
         run(RecordingHandler())
         assertEquals(1, completions.get())
+        assertEquals(emptyList<Throwable>(), failures, "커밋됐는지 모르는 완료를 덮어쓰지 않는다")
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a failure that did not commit gives the slot back`(refused: Boolean) {
+        runner = runner(fail = { _, cause -> failures += cause; if (refused) false else error("connection lost") })
+        run(RecordingHandler { _, _ -> error("work failed") })
+        assertEquals(1, failures.size)
+        assertEquals(0, completions.get())
     }
 
     /** 거절이 오지 않아도 만료를 안다. 하나뿐인 heartbeat 스레드가 막혀 있어도 같다. */
@@ -322,6 +338,7 @@ class JobRunnerTest {
         runner.close()
         awaitReleased()
         assertEquals(0, completions.get())
+        assertEquals(emptyList<Throwable>(), failures)
     }
 
     /** [job] 이 아닌 작업의 heartbeat. */
@@ -331,12 +348,13 @@ class JobRunnerTest {
     private fun runner(
         heartbeat: (AcceptedJob) -> Boolean = { if (it === job) beats.incrementAndGet() else otherBeat(); true },
         succeed: (AcceptedJob) -> Boolean = { if (it === job) completions.incrementAndGet(); true },
+        fail: (AcceptedJob, Throwable) -> Boolean = { _, cause -> failures.add(cause) },
         interval: Long = 20,
         ttl: Long = 60_000,
         grace: Long = 10_000,
         heartbeatThreads: Int = 1,
     ) = JobRunner(
-        heartbeat, succeed, leaseTtl = Duration.ofMillis(ttl), heartbeatInterval = Duration.ofMillis(interval),
+        heartbeat, succeed, fail, leaseTtl = Duration.ofMillis(ttl), heartbeatInterval = Duration.ofMillis(interval),
         shutdownGrace = Duration.ofMillis(grace), heartbeatThreads = heartbeatThreads,
     )
 

@@ -7,6 +7,7 @@ import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
+import foundry.adapter.recovery.JobRecoveryLoop
 import foundry.adapter.text.FakeText
 import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
@@ -92,6 +93,9 @@ class RoleStartupTest {
         assertBackground(context)
         assertEquals(0, context.count<ProviderPort>())
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
+        assertTrue(context.getBean(JobRecoveryLoop::class.java).isRunning)
+        // relay, 결과 구독, 알림 구독, 푸시, 복구의 스레드가 하나씩 쓴다
+        assertEquals(5, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         val containers = context.getBeansOfType(KafkaMessageListenerContainer::class.java).values
         assertTrue(containers.all { it.isRunning && it.isInExpectedState })
         assertEquals(
@@ -108,7 +112,7 @@ class RoleStartupTest {
     @Test
     fun `worker has only the fake provider`() = start("worker", "--PROVIDER_MODE=fake").use { context ->
         assertBackground(context)
-        assertEquals(0, context.count<OutboxRelayLoop>())
+        assertEquals(0, context.count<OutboxRelayLoop>() + context.count<JobRecoveryLoop>())
         assertEquals(0, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
         assertEquals(0, context.getBean(JobCommandContainers::class.java).containers.size, "handler 가 없으면 구독하지 않는다")
         assertEquals(0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>())
@@ -401,10 +405,13 @@ class RoleStartupTest {
             "--BOOTSTRAP_ADMIN_LOGIN_ID=",
             "--BOOTSTRAP_ADMIN_PASSWORD=",
             "--AUTH_COOKIE_SECURE=true",
-            // 연결할 브로커가 없다. relay 는 첫 주기를 기다리는 동안 끝난다
+            // 연결할 브로커가 없고 H2 에는 테이블이 없다. relay, 복구, 푸시는 첫 주기를 기다리는 동안 끝난다
             "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
             "--KAFKA_ENV=test",
             "--foundry.relay.poll-interval=1h",
+            "--foundry.recovery.poll-interval=1h",
+            "--foundry.recovery.join-interval=1h",
+            "--foundry.push.poll-interval=1h",
             "--STORAGE_ENDPOINT=",
             "--STORAGE_BUCKET=",
             "--STORAGE_ACCESS_KEY=",

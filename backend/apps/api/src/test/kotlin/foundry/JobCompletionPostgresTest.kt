@@ -5,6 +5,9 @@ import foundry.application.job.AcceptedJob
 import foundry.application.job.Job
 import foundry.application.job.JobAcceptance
 import foundry.application.job.JobCompletion
+import foundry.application.job.JobRecovery
+import foundry.application.job.PermanentJobException
+import foundry.application.job.RetryableJobException
 import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
@@ -22,18 +25,20 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
-/** lease 를 가진 실행만 heartbeat 와 완료를 쓴다. P1-08 */
+/** lease 를 가진 실행만 heartbeat, 완료, 실패를 쓴다. P1-08 과 P1-11 의 시도 소진 */
 @WorkflowTest
 class JobCompletionPostgresTest @Autowired constructor(
     private val workflow: Workflow,
     private val acceptance: JobAcceptance,
     private val completion: JobCompletion,
+    private val recovery: JobRecovery,
     private val dataSource: DataSource,
 ) {
     @BeforeEach
@@ -103,7 +108,9 @@ class JobCompletionPostgresTest @Autowired constructor(
     fun `the previous owner cannot write after another worker took the job over`() {
         val job = workflow.startRun()
         val old = accept(job)
-        val current = workflow.takeOver(old)
+        workflow.expireLease(job)
+        recovery.reclaimExpired()
+        val current = accept(job, generation = 2)
         assertRefused(job, old)
 
         assertTrue(completion.heartbeat(current))
@@ -113,7 +120,51 @@ class JobCompletionPostgresTest @Autowired constructor(
         val result = Contracts.json.readTree(workflow.envelope(workflow.resultId(job)))
         assertEquals(2, result["dispatchGeneration"].asInt())
         assertEquals("${current.commandEventId}", result["causationId"].asString())
-        assertEquals(listOf("LEASE_EXPIRED", "SUCCEEDED"), outcomes(job))
+        assertEquals(listOf("LEASE_EXPIRED", "SUCCEEDED"), workflow.outcomes(job))
+        assertTrue(workflow.jobRow(job)["last_error_code"].isNull, "성공하면 앞의 오류를 지운다")
+    }
+
+    /** P1-11. 결과가 확실한 실패는 시도가 남아도 끝낸다. */
+    @Test
+    fun `a permanent failure ends the job at once`() {
+        val job = workflow.startRun()
+        assertTrue(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
+        assertFailed(job, generation = 1, code = "INPUT_REJECTED")
+        assertEquals(listOf("PERMANENT_ERROR"), workflow.outcomes(job))
+    }
+
+    /** P1-11 */
+    @Test
+    fun `a retryable failure waits longer each time and ends when no attempts are left`() {
+        val job = workflow.startRun()
+        val waits = (1..3).map { generation ->
+            val running = accept(job, generation)
+            assertTrue(completion.fail(running, RetryableJobException("PROVIDER_BUSY")))
+            assertRefused(job, running)
+            if (generation == 3) return@map null
+            val row = workflow.jobRow(job)
+            assertEquals(listOf("RETRY_WAIT", "PROVIDER_BUSY"), listOf("status", "last_error_code").map { row[it].asString() })
+            assertEquals(listOf(generation, generation), listOf("attempt", "dispatch_generation").map { row[it].asInt() })
+            assertTrue(listOf("lease_token", "lease_until", "worker_id").all { row[it].isNull })
+            val wait = waitSeconds(job)
+            workflow.makeDue(job)
+            assertEquals(listOf(job.id), recovery.releaseDueRetries().map { it.id })
+            wait
+        }
+        assertEquals(listOf(10, 30, null), waits)
+        assertFailed(job, generation = 3, code = "PROVIDER_BUSY")
+        assertEquals(List(3) { "RETRYABLE_ERROR" }, workflow.outcomes(job))
+        assertEquals(3, workflow.jdbc.count("job_attempts WHERE job_id = ? AND error_code = 'PROVIDER_BUSY'", job.id))
+        assertEquals(List(3) { "DISCOVERY_RUN_REQUESTED" } + "JOB_FAILED", workflow.outbox(job))
+        workflow.change(job, "next_run_at = CURRENT_TIMESTAMP")
+        assertEquals(emptyList<Job>(), recovery.releaseDueRetries())
+    }
+
+    @Test
+    fun `a provider can ask for a longer wait`() {
+        val job = workflow.startRun()
+        assertTrue(completion.fail(accept(job), RetryableJobException("PROVIDER_BUSY", Duration.ofMinutes(7))))
+        assertEquals(420, waitSeconds(job))
     }
 
     /** 조건을 하나씩만 어긴다. */
@@ -141,6 +192,18 @@ class JobCompletionPostgresTest @Autowired constructor(
         assertEquals(1, results.count { it })
         assertRefused(job, running)
         assertEquals(listOf("DISCOVERY_RUN_REQUESTED", "JOB_SUCCEEDED"), workflow.outbox(job))
+    }
+
+    @ParameterizedTest
+    @CsvSource("INSERT, outbox_events", "UPDATE, job_attempts")
+    fun `a failure that is recorded halfway leaves the job running`(event: String, table: String) {
+        val job = workflow.startRun()
+        val running = accept(job)
+        val before = state(job)
+        workflow.jdbc.whileFailing(event, table, "NEW.job_id = '${job.id}'") {
+            assertThrows(Exception::class.java) { completion.fail(running, PermanentJobException("INPUT_REJECTED")) }
+        }
+        assertEquals(before, state(job))
     }
 
     @ParameterizedTest
@@ -173,17 +236,15 @@ class JobCompletionPostgresTest @Autowired constructor(
      * PostgreSQL 은 행이 바뀌었을 때만 UPDATE 의 조건을 다시 검사한다.
      */
     @ParameterizedTest
-    @CsvSource("true, true", "true, false", "false, true", "false, false")
-    fun `a lease that expires while waiting for the row is refused`(changed: Boolean, complete: Boolean) {
+    @CsvSource("true, SUCCEED", "true, FAIL", "true, HEARTBEAT", "false, SUCCEED", "false, FAIL", "false, HEARTBEAT")
+    fun `a lease that expires while waiting for the row is refused`(changed: Boolean, write: Write) {
         val job = workflow.startRun()
         val running = accept(job)
         workflow.jdbc.sql("UPDATE jobs SET lease_until = clock_timestamp() + INTERVAL '3 seconds' WHERE id = ?")
             .param(job.id).update()
         Executors.newSingleThreadExecutor().use { executor ->
             val written = workflow.whileLocked(job.id) { holder ->
-                val writing = executor.submit(
-                    Callable { if (complete) completion.succeed(running) else completion.heartbeat(running) },
-                )
+                val writing = executor.submit(Callable { write(running, write) })
                 workflow.awaitBlocked(holder, 1)
                 holder.createStatement().use { statement ->
                     if (changed) statement.executeUpdate("UPDATE jobs SET lease_until = clock_timestamp() WHERE id = '${job.id}'")
@@ -199,21 +260,43 @@ class JobCompletionPostgresTest @Autowired constructor(
         assertRefused(job, running)
     }
 
-    private fun accept(job: Job): AcceptedJob = (acceptance.accept(workflow.command(job)) as AcceptResult.Accepted).job
+    /** lease 를 가진 실행이 쓰는 것. */
+    enum class Write { HEARTBEAT, SUCCEED, FAIL }
+
+    private fun write(owner: AcceptedJob, write: Write): Boolean = when (write) {
+        Write.HEARTBEAT -> completion.heartbeat(owner)
+        Write.SUCCEED -> completion.succeed(owner)
+        Write.FAIL -> completion.fail(owner, PermanentJobException("STALE_OWNER"))
+    }
+
+    private fun accept(job: Job, generation: Int = 1): AcceptedJob =
+        (acceptance.accept(workflow.command(job, generation)) as AcceptResult.Accepted).job
 
     private fun assertRefused(job: Job, owner: AcceptedJob) {
         val before = state(job)
-        assertFalse(completion.heartbeat(owner))
-        assertFalse(completion.succeed(owner))
+        Write.entries.forEach { assertFalse(write(owner, it), "$it") }
         assertEquals(before, state(job))
     }
 
-    /** 완료가 바꿀 수 있는 모든 행. */
-    private fun state(job: Job) = listOf(workflow.jobRow(job), outcomes(job), workflow.outbox(job))
+    /** 끝난 작업과 결과 이벤트가 같은 값을 갖는다. */
+    private fun assertFailed(job: Job, generation: Int, code: String) {
+        val row = workflow.jobRow(job)
+        assertEquals(listOf("FAILED", code), listOf("status", "last_error_code").map { row[it].asString() })
+        assertEquals(generation, row["dispatch_generation"].asInt())
+        assertTrue(listOf("lease_token", "lease_until", "worker_id").all { row[it].isNull })
+        val event = Contracts.json.readTree(workflow.envelope(workflow.resultId(job, "JOB_FAILED")))
+        assertEquals("${workflow.eventId(job, generation)}", event["causationId"].asString(), "이 실행을 시작한 명령")
+        assertEquals(generation, event["dispatchGeneration"].asInt())
+        assertEquals(instant(row["updated_at"].asString()), instant(event["occurredAt"].asString()))
+    }
 
-    private fun outcomes(job: Job): List<String?> =
-        workflow.jdbc.sql("SELECT outcome FROM job_attempts WHERE job_id = ? ORDER BY attempt_no").param(job.id)
-            .query { rs, _ -> rs.getString(1) }.list()
+    /** 한 문장에서 적은 두 시각의 차이라 반올림하면 간격과 같다. */
+    private fun waitSeconds(job: Job): Int =
+        workflow.jdbc.sql("SELECT round(extract(epoch FROM next_run_at - updated_at)) FROM jobs WHERE id = ?")
+            .param(job.id).query(Int::class.java).single()
+
+    /** 완료가 바꿀 수 있는 모든 행. */
+    private fun state(job: Job) = listOf(workflow.jobRow(job), workflow.outcomes(job), workflow.outbox(job))
 
     private fun instant(value: String) = OffsetDateTime.parse(value).toInstant()
 }
