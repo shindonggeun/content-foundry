@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Worker } from '@playwright/test';
 import type { NotificationSettings, PushSubscriptionList } from '../src/api/notifications';
 import messages from '../../contracts/fixtures/push-message-v1.valid.json' with { type: 'json' };
 import { expectNoOverflow, logIn } from './support';
@@ -59,6 +59,23 @@ async function fakePushService(page: Page) {
     });
   }, ENDPOINT);
   return () => subscribedWith;
+}
+
+/**
+ * service worker 가 띄우기를 마친 알림의 수를 센다.
+ * Chromium 은 getNotifications 를 부를 때 아직 화면에 뜨지 않은 알림을 기록에서 지운다. 띄우는 도중에 부르면 그 알림은 끝내 조회되지 않는다.
+ */
+async function countShown(worker: Worker) {
+  await worker.evaluate(() => {
+    const scope = globalThis as unknown as { registration: ServiceWorkerRegistration; shown: number };
+    const show = scope.registration.showNotification.bind(scope.registration);
+    scope.shown = 0;
+    scope.registration.showNotification = async (...args) => {
+      await show(...args);
+      scope.shown += 1;
+    };
+  });
+  return () => worker.evaluate(() => (globalThis as unknown as { shown: number }).shown);
 }
 
 /** 푸시가 켜진 서버의 구독 목록을 흉내 낸다. */
@@ -172,13 +189,17 @@ for (const width of [360, 1280]) {
           (await (await navigator.serviceWorker.ready).getNotifications()).map(({ title, body, tag, data }) => ({ title, body, tag, url: data.url })),
         );
       const expected = { title: message.title, body: message.body, tag: message.tag, url: message.url };
+      const shownCount = await countShown(context.serviceWorkers()[0]);
       await push(JSON.stringify(message));
-      await expect.poll(shown).toEqual([expected]);
+      await expect.poll(shownCount).toBe(1);
+      expect(await shown()).toEqual([expected]);
       // 같은 알림이 다시 와도 하나다. 깨진 본문도 띄운다
       await push(JSON.stringify(message));
       await push('{');
-      await expect.poll(async () => (await shown()).length).toBe(2);
-      expect(await shown()).toContainEqual(expected);
+      await expect.poll(shownCount).toBe(3);
+      const all = await shown();
+      expect(all).toHaveLength(2);
+      expect(all).toContainEqual(expected);
       expect(await page.evaluate(() => caches.keys())).toEqual([]);
 
       await page.route(`**/api/v1/notifications/${message.id}/read`, (route) =>
