@@ -14,6 +14,12 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 작업 접수 */
     START_JOB(ChannelRole.EDITOR),
 
+    /** 실패한 작업의 재시도, 작업 취소 */
+    CONTROL_JOB(ChannelRole.EDITOR),
+
+    /** 외부 상태나 토픽을 확인해야 하는 작업의 재발행과 종료 */
+    RECONCILE_JOB(ChannelRole.OWNER),
+
     /** 파일 접수, 올리기, 확정 */
     IMPORT_ASSET(ChannelRole.EDITOR),
 

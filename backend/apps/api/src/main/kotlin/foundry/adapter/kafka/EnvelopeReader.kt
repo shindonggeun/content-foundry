@@ -2,6 +2,7 @@ package foundry.adapter.kafka
 
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.Logger
+import org.springframework.kafka.support.Acknowledgment
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -50,13 +51,27 @@ internal class EnvelopeReader(json: JsonMapper, value: String?) {
         ?: throw RejectedEnvelopeException(name)
 }
 
-/** 결함이 있으면 레코드의 위치를 남기고 던진다. 컨테이너는 이 예외에 구독을 멈춘다. */
-internal fun <T> ConsumerRecord<String, String>.read(log: Logger, parse: (String?) -> T): T = try {
+/** 레코드와 받은 역할, 결함이 있는 필드. 돌아오면 broker 가 받은 것이다. */
+typealias DeadLetter = (ConsumerRecord<String, String>, consumerRole: String, field: String) -> Unit
+
+/**
+ * 결함이 있으면 DLT 로 옮기고 offset 을 확정한 뒤 null 을 돌려준다. 다시 읽어도 같은 결과라 남겨 두면 뒤의 레코드까지 막는다.
+ * [deadLetter] 가 던지면 offset 을 확정하지 않아 같은 레코드를 다시 받는다.
+ */
+internal fun <T : Any> ConsumerRecord<String, String>.readOrDeadLetter(
+    acknowledgment: Acknowledgment?,
+    consumerRole: String,
+    deadLetter: DeadLetter,
+    log: Logger,
+    parse: (String?) -> T,
+): T? = try {
     parse(value())
 } catch (rejected: RejectedEnvelopeException) {
+    deadLetter(this, consumerRole, rejected.field)
+    checkNotNull(acknowledgment).acknowledge()
     log.error(
-        "봉투 결함으로 구독을 멈춥니다. offset 은 그대로 둡니다 record={}-{}@{} field={}",
+        "봉투 결함이 있는 레코드를 DLT 로 옮기고 넘겼습니다 record={}-{}@{} field={}",
         topic(), partition(), offset(), rejected.field,
     )
-    throw rejected
+    null
 }

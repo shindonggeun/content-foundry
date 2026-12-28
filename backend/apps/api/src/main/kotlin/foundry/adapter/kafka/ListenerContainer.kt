@@ -5,11 +5,8 @@ import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
-import org.springframework.kafka.KafkaException
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory
 import org.springframework.kafka.listener.AcknowledgingMessageListener
-import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler
-import org.springframework.kafka.listener.CommonDelegatingErrorHandler
 import org.springframework.kafka.listener.CommonErrorHandler
 import org.springframework.kafka.listener.ContainerProperties
 import org.springframework.kafka.listener.DefaultErrorHandler
@@ -57,11 +54,11 @@ internal fun listenerContainer(
 }
 
 /**
- * 어떤 실패도 레코드를 넘기지 않는다. 봉투 결함은 컨테이너를 멈추고, 나머지는 성공할 때까지 다시 처리한다.
+ * 어떤 실패도 레코드를 넘기지 않고 성공할 때까지 다시 처리한다. 봉투 결함은 listener 가 DLT 로 옮기므로 여기까지 오지 않는다.
  * 기본 DefaultErrorHandler 는 몇 번 실패한 레코드를 넘기고, 다음 레코드의 ACK 가 그 offset 까지 확정한다.
  */
-private fun neverSkipping(log: Logger): CommonErrorHandler {
-    val retrying = DefaultErrorHandler(FixedBackOff(5_000, FixedBackOff.UNLIMITED_ATTEMPTS)).apply {
+private fun neverSkipping(log: Logger): CommonErrorHandler =
+    DefaultErrorHandler(FixedBackOff(5_000, FixedBackOff.UNLIMITED_ATTEMPTS)).apply {
         // 기본 분류는 ClassCastException 같은 예외를 재시도 없이 넘긴다
         setClassifications(emptyMap(), true)
         // 컨테이너는 재시도의 원인을 로그에 남기지 않는다
@@ -72,9 +69,3 @@ private fun neverSkipping(log: Logger): CommonErrorHandler {
             )
         })
     }
-    val stopping = CommonContainerStoppingErrorHandler().apply {
-        // 원인은 listener 가 이미 남겼다
-        setLogLevel(KafkaException.Level.DEBUG)
-    }
-    return CommonDelegatingErrorHandler(retrying).apply { addDelegate(RejectedEnvelopeException::class.java, stopping) }
-}

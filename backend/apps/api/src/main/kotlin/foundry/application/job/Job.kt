@@ -44,5 +44,10 @@ data class Job(
     val attempts: List<JobAttempt> = emptyList(),
 )
 
-/** 실행 중이면 [endedAt] 과 [outcome] 이 null 이다. */
+/** `job_attempts.outcome` 에 적는 값. 뜻은 `docs/contracts.md` 에 있다. */
+enum class AttemptOutcome {
+    SUCCEEDED, RETRYABLE_ERROR, PERMANENT_ERROR, OUTCOME_UNKNOWN, LEASE_EXPIRED, CANCELLED,
+}
+
+/** 실행 중이면 [endedAt] 과 [outcome] 이 null 이다. 이 버전이 모르는 [outcome] 도 읽을 수 있게 적힌 그대로 둔다. */
 class JobAttempt(val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?)

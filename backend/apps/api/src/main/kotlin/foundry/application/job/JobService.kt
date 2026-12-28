@@ -15,6 +15,19 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
+/** 지금 상태나 generation 에서는 할 수 없는 요청이다. */
+class JobStateConflictException : RuntimeException("지금 작업 상태에서는 할 수 없습니다")
+
+/** 멈춘 작업을 확인한 사람의 결정. */
+enum class Resolution {
+    /** 다시 실행해도 되는 것을 확인했다. 새 명령을 낸다. */
+    REDISPATCH,
+
+    /** 더 실행하지 않는다. */
+    ABANDON,
+}
+
+/** [externalEffect] 는 테스트만 바꾼다. Spring 은 넣을 빈이 없으면 기본값을 쓴다. */
 @Service
 class JobService(
     private val access: ChannelAccess,
@@ -22,6 +35,7 @@ class JobService(
     private val jobs: JobStore,
     private val outbox: OutboxStore,
     private val audit: AuditStore,
+    private val externalEffect: (JobType) -> Boolean = JobType::externalEffect,
 ) {
     /**
      * 주제 발굴을 접수한다. 작업과 outbox, 감사, 멱등 기록을 함께 커밋하고 Kafka 는 부르지 않는다.
@@ -47,10 +61,106 @@ class JobService(
     fun get(actor: Actor, jobId: UUID): Job =
         jobs.findByMember(jobId, actor.userId) ?: throw ResourceNotFoundException()
 
+    /**
+     * 실패로 끝난 작업에 새 명령을 낸다. 시도를 다 썼으면 한 번만 더 실행한다.
+     *
+     * 외부 효과가 있는 작업은 받지 않는다. 접수된 뒤 실패한 요청일 수 있어 다시 보내면 비용이 또 든다. [reconcile] 로 연다.
+     */
+    @Transactional
+    fun retry(
+        actor: Actor, jobId: UUID, request: IdempotentRequest, traceId: String, respond: (Job) -> StoredResponse,
+    ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
+        if (job.status != JobStatus.FAILED || externalEffect(job.type)) throw JobStateConflictException()
+        val retried = redispatch(jobId)
+        record(actor, "JOB_RETRIED", retried, traceId, "from" to job.status, "generation" to retried.dispatchGeneration)
+        respond(retried)
+    }
+
+    /** 실행 중이던 worker 는 다음 heartbeat 가 거절될 때 멈추고, 그 결과는 적지 못한다. */
+    @Transactional
+    fun cancel(
+        actor: Actor, jobId: UUID, request: IdempotentRequest, traceId: String, respond: (Job) -> StoredResponse,
+    ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
+        val next = cancelled(job.status, externalEffect(job.type)) ?: throw JobStateConflictException()
+        val stopped = jobs.stop(jobId, next, "CANCEL_REQUESTED".takeIf { next == JobStatus.NEEDS_RECONCILIATION })
+        record(actor, "JOB_CANCELLED", stopped, traceId, "from" to job.status, "to" to next)
+        respond(stopped)
+    }
+
+    /**
+     * DB 로는 알 수 없는 사실을 사람이 확인하고 푼다. 결과를 모르는 작업은 둘 다 할 수 있고, 명령이 사라진 READY 와
+     * 외부 효과가 있는 작업의 FAILED 는 다시 내기만 할 수 있다.
+     *
+     * @param generation 확인한 작업의 generation. 그 사이 다시 배정됐으면 확인한 내용이 지금 작업의 것이 아니다
+     */
+    @Transactional
+    fun reconcile(
+        actor: Actor,
+        jobId: UUID,
+        resolution: Resolution,
+        generation: Int,
+        request: IdempotentRequest,
+        traceId: String,
+        respond: (Job) -> StoredResponse,
+    ): StoredResponse = control(actor, jobId, ChannelAction.RECONCILE_JOB, request) { job ->
+        val allowed = when (job.status) {
+            JobStatus.NEEDS_RECONCILIATION -> true
+            JobStatus.READY -> resolution == Resolution.REDISPATCH
+            JobStatus.FAILED -> resolution == Resolution.REDISPATCH && externalEffect(job.type)
+            else -> false
+        }
+        if (job.generation != generation || !allowed) throw JobStateConflictException()
+        val resolved = when (resolution) {
+            Resolution.REDISPATCH -> redispatch(jobId)
+            Resolution.ABANDON -> jobs.stop(jobId, JobStatus.CANCELLED)
+        }
+        record(
+            actor, "JOB_RECONCILED", resolved, traceId,
+            "resolution" to resolution, "from" to job.status, "generation" to resolved.dispatchGeneration,
+        )
+        respond(resolved)
+    }
+
+    /** 권한을 확인하고 [change] 를 한 번만 커밋한다. 판정은 잠근 행으로만 한다. 권한을 볼 때 읽은 상태는 그 사이 바뀔 수 있다. */
+    private fun control(
+        actor: Actor,
+        jobId: UUID,
+        action: ChannelAction,
+        request: IdempotentRequest,
+        change: (LockedJob) -> StoredResponse,
+    ): StoredResponse {
+        val channelId = get(actor, jobId).channelId
+        access.require(actor, channelId, action)
+        return requests.run(RequestScope(actor.userId, channelId), request) {
+            change(checkNotNull(jobs.lock(jobId)))
+        }
+    }
+
+    private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }
+
+    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any>) =
+        audit.record(
+            AuditEvent(
+                actor.userId, job.channelId, action, "JOB", job.id, traceId, details.associate { (name, value) -> name to "$value" },
+            ),
+        )
+
     private fun enqueue(channelId: UUID, type: JobType, input: Map<String, String>, traceId: String): Job {
         val hash = stableHash(*input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
         val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, hash, traceId))
         outbox.appendCommand(job)
         return job
     }
+}
+
+/**
+ * 취소한 작업의 상태. 취소할 수 없으면 null.
+ *
+ * 실행 중인 외부 요청은 이미 접수됐을 수 있다. 사람이 대조할 때까지 끝난 것으로 적지 않는다.
+ */
+private fun cancelled(status: JobStatus, externalEffect: Boolean): JobStatus? = when (status) {
+    JobStatus.RUNNING -> if (externalEffect) JobStatus.NEEDS_RECONCILIATION else JobStatus.CANCELLED
+    JobStatus.WAITING_DEPENDENCY, JobStatus.READY, JobStatus.RETRY_WAIT, JobStatus.AWAITING_INPUT, JobStatus.BLOCKED ->
+        JobStatus.CANCELLED
+    JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.NEEDS_RECONCILIATION -> null
 }
