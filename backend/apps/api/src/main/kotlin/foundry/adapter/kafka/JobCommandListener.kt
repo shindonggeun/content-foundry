@@ -5,9 +5,9 @@ import foundry.application.job.AcceptedJob
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobCommand
 import foundry.application.job.JobType
+import foundry.application.withLogContext
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
-import org.slf4j.MDC
 import org.springframework.kafka.listener.AcknowledgingMessageListener
 import org.springframework.kafka.support.Acknowledgment
 import tools.jackson.databind.json.JsonMapper
@@ -37,7 +37,7 @@ class JobCommandListener(
         val command = record.readOrDeadLetter(acknowledgment, type.consumerRole, deadLetter, log) {
             json.readJobCommand(it, type)
         } ?: return
-        MDC.putCloseable("traceId", command.traceId).use {
+        withLogContext(command.traceId, command.jobId) {
             // ACK 한 명령에는 반드시 자리가 있어야 하므로 수락보다 먼저 잡는다
             val slot = slots.tryReserve() ?: throw NoExecutionSlotException()
             var started = false
@@ -78,5 +78,6 @@ internal fun JsonMapper.readJobCommand(value: String?, type: JobType): JobComman
         jobId = envelope.uuid("jobId"),
         generation = envelope.int("dispatchGeneration", 1),
         type = type,
+        occurredAt = envelope.instantOrNull("occurredAt"),
     )
 }

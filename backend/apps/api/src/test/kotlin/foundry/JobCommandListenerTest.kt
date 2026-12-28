@@ -24,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.RejectedExecutionException
 
@@ -84,6 +85,18 @@ class JobCommandListenerTest {
     @ParameterizedTest
     @ValueSource(strings = ["", "[]", "\"text\""])
     fun `a body that is not an envelope is rejected`(body: String) = assertRejected("schemaVersion", body)
+
+    /** 지표에만 쓰는 값이라 틀려도 구독을 멈추지 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["\"yesterday\"", "\"\"", "1", "null", "{}", "\"+1000000001-01-01T00:00:00Z\""])
+    fun `a wrong time of occurrence does not reject the command`(occurredAt: String) =
+        assertEquals(command, read(envelope.replace("\"traceId\"", "\"occurredAt\":$occurredAt,\"traceId\"")))
+
+    @Test
+    fun `the time of occurrence is read`() {
+        val read = read(envelope.replace("\"traceId\"", "\"occurredAt\":\"2026-12-28T01:02:03.5Z\",\"traceId\""))
+        assertEquals(command.copy(occurredAt = Instant.parse("2026-12-28T01:02:03.5Z")), read)
+    }
 
     @Test
     fun `a broken body is rejected without quoting it`() {

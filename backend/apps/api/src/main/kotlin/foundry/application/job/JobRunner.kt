@@ -1,8 +1,8 @@
 package foundry.application.job
 
 import foundry.application.kinds
+import foundry.application.withLogContext
 import org.slf4j.LoggerFactory
-import org.slf4j.MDC
 import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
@@ -172,7 +172,7 @@ class JobRunner(
             }
         }
 
-        private inline fun traced(work: () -> Unit) = MDC.putCloseable("traceId", job.traceId).use { work() }
+        private inline fun traced(work: () -> Unit) = withLogContext(job.traceId, job.id, work = work)
     }
 
     private companion object {

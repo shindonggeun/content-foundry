@@ -3,6 +3,7 @@ package foundry.adapter.kafka
 import foundry.application.job.ClaimedEvent
 import foundry.application.job.EventPublisher
 import foundry.application.kinds
+import foundry.application.withLogContext
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.serialization.StringSerializer
 import org.slf4j.LoggerFactory
@@ -50,20 +51,25 @@ class KafkaEventPublisher(private val kafka: KafkaSettings) : EventPublisher, Di
             result?.let { event to it }
         }
         // delivery.timeout.ms 안에 반드시 끝난다
-        return sending.filter { (event, result) -> attempt(event) { result.get() } != null }
+        return sending.filter { (event, result) -> attempt(event) { result.get().also { logSent(event) } } != null }
             .map { (event, _) -> event.eventId }.toSet()
     }
 
-    private fun <T : Any> attempt(event: ClaimedEvent, action: () -> T): T? = try {
-        action()
-    } catch (failure: InterruptedException) {
-        throw failure
-    } catch (failure: Exception) {
-        log.warn(
-            "이벤트를 발행하지 못했습니다 eventId={} topic={} cause={}",
-            event.eventId, kafka.topic(event.topicSuffix), failure.kinds(),
-        )
-        null
+    private fun logSent(event: ClaimedEvent) =
+        log.info("이벤트를 발행했습니다 eventId={} topic={}", event.eventId, kafka.topic(event.topicSuffix))
+
+    private fun <T : Any> attempt(event: ClaimedEvent, action: () -> T): T? = withLogContext(event.traceId, event.jobId) {
+        try {
+            action()
+        } catch (failure: InterruptedException) {
+            throw failure
+        } catch (failure: Exception) {
+            log.warn(
+                "이벤트를 발행하지 못했습니다 eventId={} topic={} cause={}",
+                event.eventId, kafka.topic(event.topicSuffix), failure.kinds(),
+            )
+            null
+        }
     }
 
     override fun destroy() = producers.destroy()

@@ -6,6 +6,7 @@ import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.kafka.DeadLetterPublisher
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
+import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
@@ -31,6 +32,7 @@ import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve
 import foundry.support.randomMfaKey
+import foundry.support.startWithH2 as start
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -42,7 +44,6 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
-import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ConfigurableApplicationContext
@@ -122,7 +123,7 @@ class RoleStartupTest {
         assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(
             listOf(FakeProvider::class),
-            context.getBeansOfType(ProviderPort::class.java).values.map { it::class },
+            context.getBeansOfType(ProviderPort::class.java).values.map { (it as MeteredProvider).provider::class },
         )
     }
 
@@ -135,6 +136,15 @@ class RoleStartupTest {
             assertEquals(seconds, database.dataSourceProperties["socketTimeout"]?.toString())
             assertEquals(seconds?.let { "true" }, database.dataSourceProperties["tcpKeepAlive"]?.toString())
             database.connection.close()
+        }
+
+    /** Detail 에는 저장하려던 행의 내용이 있다. 역할별 연결 속성을 더해도 남아 있어야 한다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["api", "orchestrator", "worker", "cli"])
+    fun `no role puts rows of the database into error messages`(role: String) =
+        start(role, "--PROVIDER_MODE=fake", "--spring.flyway.enabled=false").use { context ->
+            val database = context.getBean(HikariDataSource::class.java)
+            assertEquals("false", database.dataSourceProperties["logServerErrorDetail"]?.toString())
         }
 
     @Test
@@ -396,42 +406,6 @@ class RoleStartupTest {
 
     private inline fun <reified T : Any> ConfigurableApplicationContext.count() =
         getBeanNamesForType(T::class.java).size
-
-    private fun start(profiles: String, vararg args: String): ConfigurableApplicationContext {
-        val defaults = listOf(
-            "--DB_URL=jdbc:h2:mem:role;MODE=PostgreSQL",
-            "--DB_USERNAME=sa",
-            "--DB_PASSWORD=",
-            "--server.port=0",
-            // 빈 값도 넘겨야 backend/.env 의 값을 덮는다. 프로필이 비면 기본 프로필로 뜬다
-            "--spring.profiles.active=$profiles",
-            "--BOOTSTRAP_ADMIN_LOGIN_ID=",
-            "--BOOTSTRAP_ADMIN_PASSWORD=",
-            "--AUTH_COOKIE_SECURE=true",
-            // 연결할 브로커가 없고 H2 에는 테이블이 없다. relay, 복구, 푸시는 첫 주기를 기다리는 동안 끝난다
-            "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
-            "--KAFKA_ENV=test",
-            "--foundry.relay.poll-interval=1h",
-            "--foundry.recovery.poll-interval=1h",
-            "--foundry.recovery.join-interval=1h",
-            "--foundry.push.poll-interval=1h",
-            "--STORAGE_ENDPOINT=",
-            "--STORAGE_BUCKET=",
-            "--STORAGE_ACCESS_KEY=",
-            "--STORAGE_SECRET_KEY=",
-            "--AUTH_MFA_REQUIRED=false",
-            "--AUTH_MFA_ENCRYPTION_KEY=",
-            "--AUTH_TRUSTED_PROXIES=",
-            "--PUSH_VAPID_PUBLIC_KEY=",
-            "--PUSH_VAPID_PRIVATE_KEY=",
-            "--PUSH_VAPID_SUBJECT=",
-            "--TEXT_PROVIDER=fake",
-            "--CHATGPT_MODEL=",
-        )
-        // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
-        val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
-        return SpringApplicationBuilder(ContentFoundryApplication::class.java).run(*merged.toTypedArray())
-    }
 
     private companion object {
         val STORAGE = listOf(

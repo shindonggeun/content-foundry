@@ -1,9 +1,12 @@
 package foundry
 
+import foundry.adapter.metrics.ExternalCallMetrics
+import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.provider.ProviderConfig
 import foundry.adapter.provider.ProviderMode
 import foundry.application.provider.ProviderPort
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
@@ -23,13 +26,14 @@ class ProviderConfigTest {
 
     private val worker = ApplicationContextRunner()
         .withUserConfiguration(ProviderConfig::class.java)
+        .withBean(ExternalCallMetrics::class.java, { ExternalCallMetrics(SimpleMeterRegistry()) })
         .withPropertyValues("spring.profiles.active=worker", "foundry.provider.mode=$modeInYaml")
 
     @Test
     fun `fake is the only mode`() {
         assertEquals(listOf(ProviderMode.FAKE), ProviderMode.entries)
         worker.withPropertyValues("PROVIDER_MODE=fake").run {
-            assertEquals(FakeProvider::class, it.getBean(ProviderPort::class.java)::class)
+            assertEquals(FakeProvider::class, (it.getBean(ProviderPort::class.java) as MeteredProvider).provider::class)
         }
     }
 

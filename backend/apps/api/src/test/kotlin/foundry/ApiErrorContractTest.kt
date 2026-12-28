@@ -49,6 +49,10 @@ class ApiErrorContractTest @Autowired constructor(
         "GET, /",
         "GET, /error",
         "GET, /actuator/env",
+        // 지표는 다른 포트에만 있다
+        "GET, /actuator/prometheus",
+        "GET, /actuator/metrics",
+        "GET, /metrics",
         "GET, /api/v1/auth/login",
         "DELETE, /api/v1/channels",
         "POST, /actuator/health",
