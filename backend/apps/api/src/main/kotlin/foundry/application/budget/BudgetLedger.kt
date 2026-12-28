@@ -132,8 +132,16 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
     /** 보내기 직전에 부르고, true 일 때만 보낸다. false 면 다른 실행이 보냈거나 예약이 풀렸다. */
     fun markSubmitting(requestId: UUID, now: Instant): Boolean = store.markSubmitting(requestId, now)
 
-    /** 공급사가 접수했다. 그 사이 닫힌 요청은 바꾸지 않는다. */
-    fun recordSubmission(requestId: UUID, ref: ProviderRequestRef) = store.recordSubmission(requestId, ref)
+    /**
+     * 공급사가 접수했다. 그 사이 닫힌 요청은 바꾸지 않는다. 접수되지 않았다고 보고 해제한 요청이면 다시 살 수 있으므로
+     * 알리고, 참조를 아는 곳이 여기뿐이라 로그에 남긴다.
+     */
+    fun recordSubmission(requestId: UUID, ref: ProviderRequestRef) {
+        if (store.recordSubmission(requestId, ref)) return
+        if (store.lockRequest(requestId)?.state != RequestState.RELEASED) return
+        log.error("해제한 요청이 접수됐습니다 requestId={} ref={}", requestId, ref.value)
+        notifyOnce("provider-request:$requestId:accepted-late")
+    }
 
     /** 접수됐는지 모른다. 예약은 그대로 둔다. 그 사이 닫힌 요청은 바꾸지 않는다. */
     fun markUnknown(requestId: UUID) = store.markUnknown(requestId)
@@ -248,7 +256,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
      * 이미 보낸 요청은 어댑터가 바뀌어도 앞의 기록이 맞다.
      */
     private fun ReserveCommand.describes(request: BudgetRequest, account: ProviderAccount) =
-        accountId == request.accountId && model == request.model && capability == request.capability &&
+        accountId == request.accountId && model == request.model && capability.name == request.capability &&
             unit == request.unit && inputHash == request.inputHash &&
             (request.state != RequestState.RESERVED || (sameAmount(estimatedMax, request.estimatedMax) && fits(account)))
 
@@ -298,7 +306,7 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         if (receipt.requestKey != request.requestKey) add("requestKey")
         if (receipt.provider != account.provider) add("provider")
         if (receipt.sourceMode != account.sourceMode) add("sourceMode")
-        if (receipt.capability != request.capability) add("capability")
+        if (receipt.capability.name != request.capability) add("capability")
         if (receipt.unit != request.unit) add("unit")
         if (receipt.estimatedMax.compareTo(request.estimatedMax) != 0) add("estimatedMax")
         if (receipt.actual?.isStorable() == false) add("actual")

@@ -9,6 +9,8 @@ import foundry.application.asset.RightsStatus
 import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.EffectPurpose
 import foundry.application.audio.RightsDecision
+import foundry.application.budget.BlockReason
+import foundry.application.budget.RequestState
 import foundry.application.content.ContentState
 import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.AnswerReason
@@ -22,6 +24,7 @@ import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
 import foundry.application.provider.SourceMode
+import foundry.application.provider.UsageUnit
 import foundry.application.search.PageProvider
 import foundry.application.search.SearchProvider
 import foundry.application.search.ToolFailure
@@ -124,6 +127,16 @@ class OpenApiContractTest @Autowired constructor(
         }
         // 공급사의 실패는 모두 답변의 이유가 된다
         assertEquals(TextFailure.entries.map { it.name }, TextFailure.entries.map { AnswerReason.of(it).name })
+    }
+
+    @Test
+    fun `budget values match the code`() {
+        fun values(pointer: String) = document.at("/components/schemas/$pointer/enum").values().filterNot { it.isNull }.map { it.asString() }
+        assertEquals(UsageUnit.entries.map { it.name }, values("UsageUnit"))
+        assertEquals(SourceMode.entries.map { it.name }, values("SourceMode"))
+        assertEquals(BlockReason.entries.map { it.name }, values("QuotaPool/properties/blockedReason"))
+        val open = RequestState.entries - setOf(RequestState.SETTLED, RequestState.RELEASED)
+        assertEquals(open.map { it.name }, values("UnresolvedProviderRequest/properties/state"))
     }
 
     /** 보안 필터가 비동기 디스패치를 인증하지 않아, 비동기 응답은 보내던 파일이 401 로 끝난다(ADR-033). */

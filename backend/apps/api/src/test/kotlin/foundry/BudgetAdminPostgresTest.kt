@@ -119,6 +119,13 @@ class BudgetAdminPostgresTest @Autowired constructor(
             assertEquals(201, observe(account.id, pool, "1", session = stale).statusCode())
             assertEquals(200, get("/budgets", stale).statusCode())
         }
+        // 저장된 응답도 관리자에게만 다시 준다
+        val key = randomKey()
+        val at = now()
+        fun again() = observe(account.id, pool, "2", at, key, sessions.first())
+        assertEquals(201, again().statusCode())
+        jdbc.sql("UPDATE users SET is_admin = false WHERE id = ?").param(late.id).update()
+        assertError(403, "CHANNEL_ACCESS_DENIED", again())
         assertEquals("1/0" to 1, jdbc.poolUsage(pool) to poolRow(pool)["version"].asInt())
     }
 
@@ -251,12 +258,12 @@ class BudgetAdminPostgresTest @Autowired constructor(
         fun OverviewList.assertHonest() = assertEquals(open() > BudgetAdmin.MAX_UNRESOLVED, truncated)
         unresolved().assertHonest()
         val account = TestAccount(jdbc)
-        // 하나씩 예약하면 느려 요청 행만 넣는다. 목록은 예약을 보지 않는다
+        // 하나씩 예약하면 느려 요청 행만 넣는다. 목록은 예약을 보지 않는다. 새 버전의 worker 가 쓴 기능 이름도 그대로 보인다
         jdbc.sql(
             """
             INSERT INTO provider_requests
                 (id, request_key, account_id, price_version_id, model, capability, unit, estimated_max, input_hash, created_at)
-            SELECT gen_random_uuid(), 'many:' || a.id || ':' || i, a.id, p.id, p.model, p.capability, p.unit, 1,
+            SELECT gen_random_uuid(), 'many:' || a.id || ':' || i, a.id, p.id, p.model, 'NEWER_THAN_THIS_BUILD', p.unit, 1,
                 repeat('0', 64), TIMESTAMPTZ '2019-01-01 00:00:00Z' + i * INTERVAL '1 second'
             FROM provider_accounts a, provider_price_versions p, generate_series(1, ?) i WHERE a.id = ? AND p.model = ?
             """,
@@ -349,6 +356,8 @@ class BudgetAdminPostgresTest @Autowired constructor(
         assertNotEquals(past, current)
         assertEquals("$current" to "3", seen["poolId"].asString() to seen["available"].asString())
         assertEquals(setOf("$current"), account.shownPools())
+        val audited = audited("QUOTA_OBSERVATION_RECORDED", UUID.fromString(seen["id"].asString())).single()
+        assertEquals("$current" to "$past", audited["poolId"].asString() to audited["requestedPoolId"].asString())
         assertError(422, "UNPROCESSABLE_REQUEST", observe(account.id, past, "3"), "/poolId")
     }
 
@@ -439,7 +448,7 @@ class BudgetAdminPostgresTest @Autowired constructor(
             json(
                 """
                 {"settlement":"APPLIED","from":"$from","outcome":"$outcome","actual":"$actual","cashAmount":"0",
-                 "currency":"USD","confirmedNotAccepted":"$confirmed"}
+                 "currency":"USD","observedAt":"2026-12-15T03:00:00Z","confirmedNotAccepted":"$confirmed"}
                 """,
             ),
             audited("PROVIDER_REQUEST_RECONCILED", sent.id).single(),

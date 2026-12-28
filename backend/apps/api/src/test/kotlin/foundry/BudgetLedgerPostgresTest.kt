@@ -29,10 +29,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal
@@ -232,7 +235,8 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
 
     /** 사람이 닫은 뒤에 멈춰 있던 실행이 깨어나 적는다. */
     @Test
-    fun `a late record does not reopen a closed request`() {
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `a late record does not reopen a closed request`(output: CapturedOutput) {
         val account = TestAccount(jdbc).also { it.pool("5") }
         val request = submitted(account.command())
         ledger.release(request.id, now)
@@ -241,6 +245,14 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertFalse(ledger.markSubmitting(request.id, now))
         assertEquals(listOf("RELEASED"), account.states())
         assertEquals(0, jdbc.count("provider_requests WHERE id = ? AND external_id IS NOT NULL", request.id))
+        // 풀었으니 다시 살 수 있다. 참조를 아는 곳은 로그뿐이다
+        assertEquals(1, notifications("provider-request:${request.id}:accepted-late"))
+        assertTrue("requestId=${request.id} ref=late" in output.out, output.out)
+
+        val paid = submitted(account.command())
+        assertEquals(Settlement.APPLIED, ledger.settle(paid.id, account.receipt(paid, "1"), now))
+        ledger.recordSubmission(paid.id, ProviderRequestRef("late"))
+        assertEquals(0, notifications("provider-request:${paid.id}:accepted-late"))
     }
 
     @Test
@@ -616,7 +628,7 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
 
     private fun TestAccount.receipt(request: BudgetRequest, actual: String?, outcome: UsageOutcome = UsageOutcome.SETTLED) =
         UsageReceipt(
-            request.requestKey, "FAKE", request.capability, request.unit, request.estimatedMax, actual?.let(::BigDecimal),
+            request.requestKey, "FAKE", Capability.valueOf(request.capability), request.unit, request.estimatedMax, actual?.let(::BigDecimal),
             outcome, sourceMode, now,
             cashAmount = if (sourceMode == SourceMode.MOCK) BigDecimal.ZERO else null,
             currency = if (sourceMode == SourceMode.MOCK) "USD" else null,
