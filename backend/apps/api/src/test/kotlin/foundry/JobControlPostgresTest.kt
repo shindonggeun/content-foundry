@@ -9,6 +9,7 @@ import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.IgnoreReason
+import foundry.application.job.InboxStore
 import foundry.application.job.Job
 import foundry.application.job.JobAcceptance
 import foundry.application.job.JobCompletion
@@ -16,6 +17,11 @@ import foundry.application.job.JobRecovery
 import foundry.application.job.JobRunner
 import foundry.application.job.JobService
 import foundry.application.job.JobStateConflictException
+import foundry.application.job.JobStatus
+import foundry.application.job.JobStatus.FAILED
+import foundry.application.job.JobStatus.NEEDS_RECONCILIATION
+import foundry.application.job.JobStatus.READY
+import foundry.application.job.JobStatus.RETRY_WAIT
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.application.job.PermanentJobException
@@ -37,18 +43,27 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.jdbc.datasource.DataSourceUtils
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.sql.DataSource
 
 /** 사람이 하는 재시도, 취소, 대조와 worker 의 경합. P1-11 의 이전 generation 재처리와 감사, P1-13 */
 @WorkflowTest
+@ExtendWith(OutputCaptureExtension::class)
 class JobControlPostgresTest @Autowired constructor(
     private val workflow: Workflow,
     private val service: JobService,
@@ -56,14 +71,25 @@ class JobControlPostgresTest @Autowired constructor(
     private val completion: JobCompletion,
     private val recovery: JobRecovery,
     private val transactions: TransactionTemplate,
+    private val dataSource: DataSource,
+    private val jobs: JobStore,
+    private val inbox: InboxStore,
+    private val outbox: OutboxStore,
     access: ChannelAccess,
     requests: IdempotentRequests,
-    jobs: JobStore,
-    outbox: OutboxStore,
     audit: AuditStore,
 ) {
     /** 작업의 종류를 외부 효과가 있는 것으로 다룬다. Spring 빈이 아니라 트랜잭션은 부르는 쪽이 연다. */
     private val external = JobService(access, requests, jobs, outbox, audit) { true }
+    private val externalCompletion = JobCompletion(jobs, outbox, Duration.ofSeconds(60)) { true }
+
+    /** 취소와 같은 작업을 다투는 쪽. [after], [generation], [outcome] 은 이쪽이 먼저 잡았을 때 남는 값이다. */
+    enum class Rival(val after: JobStatus, val generation: Int, val outcome: String) {
+        RECLAIM(READY, 2, "LEASE_EXPIRED"),
+        DUE_SCAN(READY, 2, "RETRYABLE_ERROR"),
+        RETRYABLE_FAILURE(RETRY_WAIT, 1, "RETRYABLE_ERROR"),
+        PERMANENT_FAILURE(FAILED, 1, "PERMANENT_ERROR"),
+    }
 
     @BeforeEach
     fun reset() = workflow.reset()
@@ -127,6 +153,39 @@ class JobControlPostgresTest @Autowired constructor(
             assertRefused(job, (result as AcceptResult.Accepted).job)
             assertEquals(listOf("CANCELLED"), workflow.outcomes(job))
         }
+    }
+
+    /** 앞의 트랜잭션이 커밋하기 전에 뒤의 쪽을 시작한다. 스캔은 잠긴 행을 건너뛰고 나머지는 기다린다. */
+    @ParameterizedTest
+    @EnumSource(Rival::class)
+    fun `a cancellation and a rival apply in the order they lock the job`(rival: Rival) = listOf(true, false).forEach { cancelFirst ->
+        val contest = Contest(rival)
+        val scan = rival == Rival.RECLAIM || rival == Rival.DUE_SCAN
+        val (first, second) = if (cancelFirst) contest::cancelled to contest::moved else contest::moved to contest::cancelled
+        Executors.newSingleThreadExecutor().use { pool ->
+            val (applied, waiting) = checkNotNull(
+                transactions.execute {
+                    val applied = first()
+                    val waiting = pool.submit(Callable { second() })
+                    if (cancelFirst && scan) waiting.get(10, TimeUnit.SECONDS)
+                    else workflow.awaitBlocked(DataSourceUtils.getConnection(dataSource), 1)
+                    applied to waiting
+                },
+            )
+            assertTrue(applied)
+            val late = waiting.get(10, TimeUnit.SECONDS)
+            contest.assertSettled(moved = if (cancelFirst) late else applied, cancelled = if (cancelFirst) applied else late)
+            if (cancelFirst) assertFalse(contest.moved(), "취소한 작업은 다음에도 움직이지 않는다")
+        }
+    }
+
+    /** 순서를 정하지 않는다. */
+    @ParameterizedTest
+    @EnumSource(Rival::class)
+    fun `a cancellation and a rival at once leave one history`(rival: Rival) = repeat(20) {
+        val contest = Contest(rival)
+        val (cancelled, moved) = concurrently(2) { index -> if (index == 0) contest.cancelled() else contest.moved() }
+        contest.assertSettled(moved, cancelled)
     }
 
     @Test
@@ -200,20 +259,38 @@ class JobControlPostgresTest @Autowired constructor(
     fun `a lost command is replaced only for the generation that was checked`() {
         val job = workflow.startRun()
         val before = state(job)
-        listOf(0, 2).forEach { assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, it) } }
-        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.ABANDON, 1) }
+        listOf(0, 2).forEach { assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, READY, it) } }
+        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.ABANDON, READY, 1) }
         assertThrows(JobStateConflictException::class.java) { retry(job) }
         assertEquals(before, state(job))
 
-        assertEquals(2, reconcile(job, Resolution.REDISPATCH, 1).dispatchGeneration)
+        assertEquals(2, reconcile(job, Resolution.REDISPATCH, READY, 1).dispatchGeneration)
         val after = state(job)
-        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, 1) }
+        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, READY, 1) }
         assertEquals(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), acceptance.accept(workflow.command(job)))
         assertEquals(after, state(job))
         assertEquals(
             listOf(mapOf("resolution" to "REDISPATCH", "from" to "READY", "generation" to "2")), audits(job, "JOB_RECONCILED"),
         )
         accept(job, generation = 2)
+    }
+
+    /**
+     * READY 를 보고 결정하는 사이에 밀린 명령이 실행되면 generation 은 그대로인 채 상태만 바뀐다.
+     * 그 결정으로 다시 내면 아무도 공급사를 확인하지 않은 채 요청이 두 번 나간다.
+     */
+    @ParameterizedTest
+    @EnumSource(JobStatus::class, names = ["NEEDS_RECONCILIATION", "FAILED"])
+    fun `a decision about a waiting command does not apply once the command has run`(end: JobStatus) {
+        val job = workflow.startRun()
+        val running = accept(job)
+        val failure = if (end == FAILED) PermanentJobException("REQUEST_FAILED") else IllegalStateException("응답을 잃음")
+        transactions.execute { externalCompletion.fail(running, failure) }
+        val before = state(job)
+        assertEquals(listOf("$end", 1), listOf(workflow.status(job), workflow.jobRow(job)["dispatch_generation"].asInt()))
+        assertThrows(JobStateConflictException::class.java) { external { reconcile(job, Resolution.REDISPATCH, READY, 1, it) } }
+        assertEquals(before, state(job))
+        assertEquals(2, external { reconcile(job, Resolution.REDISPATCH, end, 1, it) }.dispatchGeneration)
     }
 
     /** 같은 사람이 두 번 누르면 키가 다르다. */
@@ -223,7 +300,7 @@ class JobControlPostgresTest @Autowired constructor(
         val job = workflow.startRun()
         if (action == "retry") assertTrue(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
         val results = concurrently(4) {
-            runCatching { if (action == "retry") retry(job) else reconcile(job, Resolution.REDISPATCH, 1) }
+            runCatching { if (action == "retry") retry(job) else reconcile(job, Resolution.REDISPATCH, READY, 1) }
         }
         assertEquals(1, results.count { it.isSuccess })
         results.mapNotNull { it.exceptionOrNull() }.forEach { assertInstanceOf(JobStateConflictException::class.java, it) }
@@ -240,7 +317,9 @@ class JobControlPostgresTest @Autowired constructor(
         assertEquals("NEEDS_RECONCILIATION", external { cancel(job, it) }.status.name)
         assertEquals("CANCEL_REQUESTED", workflow.jobRow(job)["last_error_code"].asString())
         assertEquals(listOf("CANCELLED"), workflow.outcomes(job))
-        assertEquals(listOf(mapOf("from" to "RUNNING", "to" to "NEEDS_RECONCILIATION")), audits(job, "JOB_CANCELLED"))
+        assertEquals(
+            listOf(mapOf("from" to "RUNNING", "to" to "NEEDS_RECONCILIATION", "generation" to "1")), audits(job, "JOB_CANCELLED"),
+        )
         assertRefused(job, running)
 
         // 저절로 다시 실행되지 않고, 두 번 취소할 수도 없다
@@ -250,9 +329,84 @@ class JobControlPostgresTest @Autowired constructor(
         assertThrows(JobStateConflictException::class.java) { cancel(job) }
         assertEquals(before, state(job))
 
-        assertEquals("CANCELLED", reconcile(job, Resolution.ABANDON, 1).status.name)
+        // 끝내는 결정은 앞의 lease 를 기다리지 않는다
+        assertEquals("CANCELLED", reconcile(job, Resolution.ABANDON, NEEDS_RECONCILIATION, 1).status.name)
         assertEquals("CANCEL_REQUESTED", workflow.jobRow(job)["last_error_code"].asString())
         assertEquals(1, workflow.commands(job).size)
+        val details = mapOf(
+            "resolution" to "ABANDON", "from" to "NEEDS_RECONCILIATION", "generation" to "1", "lastErrorCode" to "CANCEL_REQUESTED",
+        )
+        assertEquals(listOf(details), audits(job, "JOB_RECONCILED"))
+    }
+
+    /** 앞의 실행은 취소된 줄 모르고 요청을 보낼 수 있다. */
+    @Test
+    fun `a cancelled external request is not sent again before its lease ends`() {
+        val job = workflow.startRun()
+        accept(job)
+        external { cancel(job, it) }
+        val before = state(job)
+        assertThrows(JobStateConflictException::class.java) {
+            external { reconcile(job, Resolution.REDISPATCH, NEEDS_RECONCILIATION, 1, it) }
+        }
+        assertEquals(before, state(job))
+        assertEquals(1, workflow.change(job, "next_run_at = clock_timestamp()", "next_run_at > clock_timestamp()"))
+        assertEquals(2, external { reconcile(job, Resolution.REDISPATCH, NEEDS_RECONCILIATION, 1, it) }.dispatchGeneration)
+    }
+
+    /** heartbeat 가 막혀 취소를 듣지 못하는 worker 도 자기 시계로 lease 를 먼저 잃는다. 새 명령은 그 뒤에만 나간다. */
+    @Test
+    fun `a cancelled run that never hears of it has stopped when the new command goes out`() {
+        val ttl = Duration.ofSeconds(2)
+        val completion = JobCompletion(jobs, outbox, ttl) { true }
+        val job = workflow.startRun()
+        val running = checkNotNull(
+            transactions.execute { JobAcceptance(jobs, inbox, "test-worker", ttl).accept(workflow.command(job)) },
+        ) as AcceptResult.Accepted
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val handler = RecordingHandler { _, lease ->
+            started.countDown()
+            try {
+                Thread.sleep(30_000)
+            } catch (_: InterruptedException) {
+                if (lease.lost) stopped.countDown()
+            }
+        }
+        val beats = AtomicInteger()
+        JobRunner(
+            heartbeat = { owner ->
+                check(beats.getAndIncrement() == 0) { "DB 에 닿지 못함" }
+                transactions.execute { completion.heartbeat(owner) } == true
+            },
+            completion::succeed, completion::fail,
+            leaseTtl = ttl, heartbeatInterval = Duration.ofMillis(200),
+            shutdownGrace = Duration.ofSeconds(10), heartbeatThreads = 1,
+        ).use { runner ->
+            runner.start(running.job, handler, checkNotNull(ExecutionSlots(1).tryReserve()))
+            assertTrue(started.await(10, TimeUnit.SECONDS))
+            val leaseUntil = checkNotNull(workflow.leaseUntil(job))
+            external { cancel(job, it) }
+            eventually {
+                runCatching { external { reconcile(job, Resolution.REDISPATCH, NEEDS_RECONCILIATION, 1, it) } }.isSuccess
+            }
+            assertTrue(stopped.await(1, TimeUnit.SECONDS), "새 명령이 나갔는데 앞의 실행이 멈추지 않았다")
+            val sent = Contracts.json.readTree(workflow.envelope(workflow.eventId(job, 2)))["occurredAt"].asString()
+            assertTrue(OffsetDateTime.parse(sent).toInstant() >= leaseUntil, "$sent $leaseUntil")
+        }
+    }
+
+    /** 어긋난 작업도 멈출 수 있어야 한다. */
+    @Test
+    fun `cancelling a job whose attempt is already closed is reported`(output: CapturedOutput) {
+        val job = workflow.startRun()
+        accept(job)
+        workflow.jdbc.sql("UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = 'SUCCEEDED' WHERE job_id = ?")
+            .param(job.id).update()
+        assertEquals("CANCELLED", cancel(job).status.name)
+        assertEquals(listOf("SUCCEEDED"), workflow.outcomes(job))
+        val errors = output.all.lines().filter { " ERROR " in it }
+        assertTrue("jobId=${job.id}" in errors.single(), errors.toString())
     }
 
     /** 아직 요청을 보내지 않았다. */
@@ -274,19 +428,62 @@ class JobControlPostgresTest @Autowired constructor(
         val before = state(job)
         listOf<(JobService) -> Job>(
             { retry(job, it) },
-            { reconcile(job, Resolution.ABANDON, 1, it) },
-            { reconcile(job, Resolution.REDISPATCH, 2, it) },
+            { reconcile(job, Resolution.ABANDON, FAILED, 1, it) },
+            { reconcile(job, Resolution.REDISPATCH, FAILED, 2, it) },
         ).forEach { refused -> assertThrows(JobStateConflictException::class.java) { external(refused) } }
         // 외부 효과가 없는 작업은 거꾸로 재시도만 받는다
-        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, 1) }
+        assertThrows(JobStateConflictException::class.java) { reconcile(job, Resolution.REDISPATCH, FAILED, 1) }
         assertEquals(before, state(job))
 
-        val reopened = external { reconcile(job, Resolution.REDISPATCH, 1, it) }
+        val reopened = external { reconcile(job, Resolution.REDISPATCH, FAILED, 1, it) }
         assertEquals(listOf("READY", 2), listOf(reopened.status.name, reopened.dispatchGeneration))
-        assertEquals(
-            listOf(mapOf("resolution" to "REDISPATCH", "from" to "FAILED", "generation" to "2")), audits(job, "JOB_RECONCILED"),
-        )
+        val details = mapOf("resolution" to "REDISPATCH", "from" to "FAILED", "generation" to "2", "lastErrorCode" to "REQUEST_FAILED")
+        assertEquals(listOf(details), audits(job, "JOB_RECONCILED"))
         assertEquals(2, accept(job, generation = 2).attempt)
+    }
+
+    /** [rival] 이 움직일 수 있는 작업 하나. */
+    private inner class Contest(private val rival: Rival) {
+        private val job = workflow.startRun()
+        private val running = accept(job)
+        private val before: String
+
+        init {
+            if (rival == Rival.RECLAIM) workflow.expireLease(job)
+            if (rival == Rival.DUE_SCAN) {
+                check(completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE")))
+                workflow.makeDue(job)
+            }
+            before = workflow.status(job)
+        }
+
+        fun cancelled(): Boolean = runCatching { cancel(job) }
+            .onFailure { assertInstanceOf(JobStateConflictException::class.java, it) }.isSuccess
+
+        fun moved(): Boolean = when (rival) {
+            Rival.RECLAIM -> recovery.reclaimExpired().isNotEmpty()
+            Rival.DUE_SCAN -> recovery.releaseDueRetries().isNotEmpty()
+            Rival.RETRYABLE_FAILURE -> completion.fail(running, RetryableJobException("SOURCE_UNAVAILABLE"))
+            Rival.PERMANENT_FAILURE -> completion.fail(running, PermanentJobException("INPUT_REJECTED"))
+        }
+
+        /** 상태와 시도, 명령, 이벤트, 감사가 모두 같은 순서를 가리킨다. */
+        fun assertSettled(moved: Boolean, cancelled: Boolean) {
+            val from = if (moved) "${rival.after}" else before
+            val generation = if (moved) rival.generation else 1
+            assertEquals(from != "FAILED", cancelled)
+            val row = workflow.jobRow(job)
+            assertEquals(if (cancelled) "CANCELLED" else "FAILED", row["status"].asString())
+            assertEquals(generation, row["dispatch_generation"].asInt())
+            assertTrue(listOf("lease_token", "lease_until", "worker_id").all { row[it].isNull })
+            assertEquals(listOf(if (moved || rival == Rival.DUE_SCAN) rival.outcome else "CANCELLED"), workflow.outcomes(job))
+            assertEquals((1..generation).toList(), workflow.commands(job).map { it.generation })
+            val events = List(generation) { "DISCOVERY_RUN_REQUESTED" } + listOf("JOB_FAILED").filterNot { cancelled }
+            assertEquals(events, workflow.outbox(job))
+            val audit = mapOf("from" to from, "to" to "CANCELLED", "generation" to "$generation")
+            assertEquals(listOf(audit).filter { cancelled }, audits(job, "JOB_CANCELLED"))
+            assertRefused(job, running)
+        }
     }
 
     private fun external(action: (JobService) -> Job): Job = checkNotNull(transactions.execute { action(external) })
@@ -297,8 +494,11 @@ class JobControlPostgresTest @Autowired constructor(
     private fun cancel(job: Job, service: JobService = this.service): Job =
         applied { service.cancel(workflow.actor, job.id, request("cancelJob"), "trace", it) }
 
-    private fun reconcile(job: Job, resolution: Resolution, generation: Int, service: JobService = this.service): Job =
-        applied { service.reconcile(workflow.actor, job.id, resolution, generation, request("reconcileJob"), "trace", it) }
+    private fun reconcile(
+        job: Job, resolution: Resolution, status: JobStatus, generation: Int, service: JobService = this.service,
+    ): Job = applied {
+        service.reconcile(workflow.actor, job.id, resolution, status, generation, request("reconcileJob"), "trace", it)
+    }
 
     /** 응답을 만들 때 받은 작업. */
     private fun applied(action: ((Job) -> StoredResponse) -> StoredResponse): Job {
@@ -320,7 +520,8 @@ class JobControlPostgresTest @Autowired constructor(
         assertTrue(listOf("lease_token", "lease_until", "worker_id").all { row[it].isNull })
         assertEquals(listOf(end), workflow.outcomes(job))
         assertEquals(listOf("DISCOVERY_RUN_REQUESTED") + listOf("JOB_SUCCEEDED").filterNot { cancelled }, workflow.outbox(job))
-        assertEquals(if (cancelled) listOf(mapOf("from" to "RUNNING", "to" to "CANCELLED")) else emptyList(), audits(job, "JOB_CANCELLED"))
+        val audit = mapOf("from" to "RUNNING", "to" to "CANCELLED", "generation" to "1")
+        assertEquals(listOf(audit).filter { cancelled }, audits(job, "JOB_CANCELLED"))
         assertRefused(job, owner)
         assertThrows(JobStateConflictException::class.java) { cancel(job) }
         // 거절된 요청은 키를 쓰지 않는다

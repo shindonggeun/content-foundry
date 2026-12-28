@@ -53,6 +53,7 @@ private const val RETRY = "retry"
 private const val CANCEL = "cancel"
 private const val REDISPATCH = "REDISPATCH"
 private const val ABANDON = "ABANDON"
+private val RECONCILABLE = listOf(JobStatus.NEEDS_RECONCILIATION, JobStatus.READY, JobStatus.FAILED)
 
 /** 작업의 재시도, 취소, 대조 API. P1-17 의 관리자 대조와 P1-15, P1-23 의 작업 제어 부분 */
 @PostgresApiTest
@@ -89,7 +90,7 @@ class JobControlApiTest @Autowired constructor(
         JobStatus.entries.forEach { status ->
             val job = jobIn(status)
             val before = state(job)
-            val response = control(job, action)
+            val response = control(job, action, seen = status.takeIf { it in RECONCILABLE } ?: JobStatus.READY)
             if (status in from) {
                 assertAccepted(job, end, response)
                 assertApplied(job, action, status, end)
@@ -100,14 +101,16 @@ class JobControlApiTest @Autowired constructor(
         }
     }
 
-    /** 확인한 뒤에 작업이 다시 배정됐으면 그 확인은 지금 작업의 것이 아니다. */
+    /** 확인한 뒤에 작업이 움직였으면 그 확인은 지금 작업의 것이 아니다. */
     @ParameterizedTest
     @ValueSource(strings = [REDISPATCH, ABANDON])
-    fun `a decision about another generation is refused`(resolution: String) {
+    fun `a decision about another generation or status is refused`(resolution: String) {
         val job = jobIn(JobStatus.NEEDS_RECONCILIATION)
         jdbc.sql("UPDATE jobs SET dispatch_generation = 3 WHERE id = ?").param(job).update()
         val before = state(job)
         listOf(1, 2, 4).forEach { assertError(409, "JOB_STATE_CONFLICT", control(job, resolution, generation = it)) }
+        listOf(JobStatus.READY, JobStatus.FAILED)
+            .forEach { assertError(409, "JOB_STATE_CONFLICT", control(job, resolution, generation = 3, seen = it)) }
         assertEquals(before, state(job))
         assertAccepted(job, if (resolution == ABANDON) "CANCELLED" else "READY", control(job, resolution, generation = 3))
     }
@@ -128,7 +131,7 @@ class JobControlApiTest @Autowired constructor(
         expected.forEach { (action, status) ->
             val job = jobIn(status)
             val before = state(job)
-            val response = control(job, action, session = theirs)
+            val response = control(job, action, seen = status, session = theirs)
             when (if (action == RETRY || action == CANCEL) control else reconcile) {
                 202 -> assertEquals(202, response.statusCode(), response.body())
                 403 -> assertError(403, "CHANNEL_ACCESS_DENIED", response).also { assertEquals(before, state(job)) }
@@ -146,16 +149,36 @@ class JobControlApiTest @Autowired constructor(
     fun `the same key applies the action once`(action: String, status: JobStatus) {
         val job = jobIn(status)
         val key = randomKey()
-        val first = control(job, action, key = key)
+        val first = control(job, action, key = key, seen = status)
         assertEquals(202, first.statusCode(), first.body())
         // 그 뒤에 상태가 바뀌어도 처음 응답을 돌려준다
         jdbc.sql("UPDATE jobs SET status = 'SUCCEEDED' WHERE id = ?").param(job).update()
         val after = state(job)
-        val again = control(job, action, key = key)
+        val again = control(job, action, key = key, seen = status)
         assertEquals(listOf(202, first.body()), listOf(again.statusCode(), again.body()))
         assertEquals(first.headers().firstValue("Location"), again.headers().firstValue("Location"))
         assertEquals(after, state(job))
-        assertError(409, "IDEMPOTENCY_CONFLICT", control(jobIn(status), action, key = key))
+        assertError(409, "IDEMPOTENCY_CONFLICT", control(jobIn(status), action, key = key, seen = status))
+    }
+
+    /** 저장한 응답도 지금 권한이 있어야 돌려준다. */
+    @ParameterizedTest
+    @CsvSource(
+        "retry, FAILED, EDITOR, VIEWER", "cancel, READY, EDITOR, VIEWER",
+        "REDISPATCH, READY, OWNER, REVIEWER", "ABANDON, NEEDS_RECONCILIATION, OWNER, EDITOR",
+    )
+    fun `the stored response is not for a member who lost the role`(action: String, status: JobStatus, role: String, demoted: String) {
+        val user = jdbc.addUser(passwords)
+        jdbc.addMember(channel, user, role)
+        val theirs = user.openSession(port)
+        val job = jobIn(status)
+        val key = randomKey()
+        assertEquals(202, control(job, action, key = key, seen = status, session = theirs).statusCode())
+        jdbc.sql("UPDATE channel_members SET role = ? WHERE channel_id = ? AND user_id = ?")
+            .params(demoted, channel, user.id).update()
+        val before = state(job)
+        assertError(403, "CHANNEL_ACCESS_DENIED", control(job, action, key = key, seen = status, session = theirs))
+        assertEquals(before, state(job))
     }
 
     @Test
@@ -165,6 +188,7 @@ class JobControlApiTest @Autowired constructor(
         assertAccepted(job, "CANCELLED", control(job, ABANDON, key = key))
         assertError(409, "IDEMPOTENCY_CONFLICT", control(job, REDISPATCH, key = key))
         assertError(409, "IDEMPOTENCY_CONFLICT", control(job, ABANDON, key = key, generation = 2))
+        assertError(409, "IDEMPOTENCY_CONFLICT", control(job, ABANDON, key = key, seen = JobStatus.READY))
         // 동작마다 키를 따로 센다
         assertError(409, "JOB_STATE_CONFLICT", control(job, CANCEL, key = key))
     }
@@ -187,10 +211,10 @@ class JobControlApiTest @Autowired constructor(
         val before = state(job)
         val key = randomKey()
         jdbc.whileFailing(event, table, "NEW.$column = '$job'") {
-            assertError(500, "INTERNAL_ERROR", control(job, action, key = key))
+            assertError(500, "INTERNAL_ERROR", control(job, action, key = key, seen = status))
         }
         assertEquals(before, state(job))
-        assertEquals(202, control(job, action, key = key).statusCode())
+        assertEquals(202, control(job, action, key = key, seen = status).statusCode())
     }
 
     /** 응답을 저장하는 마지막 쓰기가 실패해도 작업은 그대로다. */
@@ -242,6 +266,8 @@ class JobControlApiTest @Autowired constructor(
         val before = state(job)
         assertError(409, "JOB_STATE_CONFLICT", control(job, RETRY))
         assertError(409, "JOB_STATE_CONFLICT", control(job, CANCEL))
+        // 접수를 보고 명령이 사라졌다고 판단한 사이에 실행된 것이다
+        assertError(409, "JOB_STATE_CONFLICT", control(job, REDISPATCH, seen = JobStatus.READY))
         val editor = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "EDITOR") }.openSession(port)
         listOf(REDISPATCH, ABANDON).forEach { assertError(403, "CHANNEL_ACCESS_DENIED", control(job, it, session = editor)) }
         assertEquals(before, state(job))
@@ -283,11 +309,16 @@ class JobControlApiTest @Autowired constructor(
     }
 
     private fun control(
-        job: UUID, action: String, key: String = randomKey(), generation: Int = 1, session: TestSession = this.session,
+        job: UUID,
+        action: String,
+        key: String = randomKey(),
+        generation: Int = 1,
+        seen: JobStatus = JobStatus.NEEDS_RECONCILIATION,
+        session: TestSession = this.session,
     ): HttpResponse<String> {
         val headers = arrayOf(*session.headers, "Idempotency-Key", key)
         if (action == RETRY || action == CANCEL) return request(port, "POST", "/api/v1/jobs/$job/$action", *headers)
-        val body = Contracts.json.createObjectNode().put("resolution", action).put("dispatchGeneration", generation)
+        val body = Contracts.json.createObjectNode().put("resolution", action).put("status", "$seen").put("dispatchGeneration", generation)
         assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("JobReconcile"), body))
         return request(port, "POST", "/api/v1/jobs/$job/reconcile", *headers, body = "$body")
     }
@@ -318,7 +349,7 @@ class JobControlApiTest @Autowired constructor(
         }
         val (name, details) = when (action) {
             RETRY -> "JOB_RETRIED" to mapOf("from" to "$from", "generation" to "2")
-            CANCEL -> "JOB_CANCELLED" to mapOf("from" to "$from", "to" to to)
+            CANCEL -> "JOB_CANCELLED" to mapOf("from" to "$from", "to" to to, "generation" to "1")
             else -> "JOB_RECONCILED" to mapOf("resolution" to action, "from" to "$from", "generation" to "$generation")
         }
         val audit = row("SELECT to_jsonb(a) FROM audit_log a WHERE entity_id = ? AND action <> 'JOB_REQUESTED'", job)

@@ -1,5 +1,6 @@
 # 토픽 이름과 보존 기간(ms). 실제 이름은 content-foundry.<env>.<이름> 이다.
-# 실제 생성과 권한은 Infra 레포가 맡는다. 토픽마다 <이름>.dlt 를 함께 만들고 보존 기간은 두 배(14일)로 둔다.
+# 실제 생성과 권한은 Infra 레포가 맡는다. 작업 토픽(job.*)과 workflow.events.v1 은 <이름>.dlt 를 함께 만들고 보존 기간은
+# 두 배(14일)로 둔다. 알림 토픽의 .dlt 는 쓰지 않는다. .dlt 는 앱 계정에 쓰기만, 운영자에게만 읽기를 준다.
 # key 와 consumer group 은 docs/workflow-design.md 를 따른다.
 workflow.events.v1 604800000
 workflow.notifications.v1 604800000

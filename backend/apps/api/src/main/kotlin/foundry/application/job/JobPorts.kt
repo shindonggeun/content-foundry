@@ -43,10 +43,11 @@ interface JobStore {
     fun redispatch(jobId: UUID): Job
 
     /**
-     * [lock] 으로 잠근 작업을 실행하지 않는 [status] 로 바꾸고, 실행 중이었으면 lease 와 열린 시도도 닫는다.
+     * [lock] 으로 잠근 작업을 [from] 에서 실행하지 않는 [to] 로 바꾸고, 실행 중이었으면 lease 와 열린 시도도 닫는다.
+     * 그 실행은 lease 가 끝날 때까지 취소된 줄 모를 수 있어, 끝날 시각을 다음 실행 시각으로 남긴다.
      * [errorCode] 가 null 이면 앞의 오류를 그대로 둔다.
      */
-    fun stop(jobId: UUID, status: JobStatus, errorCode: String? = null): Job
+    fun stop(jobId: UUID, from: JobStatus, to: JobStatus, errorCode: String? = null): Job
 
     /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. */
     fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job>

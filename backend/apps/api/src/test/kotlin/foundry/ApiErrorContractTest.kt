@@ -119,7 +119,7 @@ class ApiErrorContractTest @Autowired constructor(
     fun `path ids are lower case uuids`(id: String) {
         assertError(400, "VALIDATION_FAILED", request(port, "GET", "/api/v1/jobs/$id", *admin.headers), "jobId")
         listOf("retry", "cancel", "reconcile").forEach {
-            assertError(400, "VALIDATION_FAILED", postJob("$id/$it", """{"resolution":"ABANDON","dispatchGeneration":1}"""), "jobId")
+            assertError(400, "VALIDATION_FAILED", postJob("$id/$it", """{"resolution":"ABANDON","status":"READY","dispatchGeneration":1}"""), "jobId")
         }
         assertError(400, "VALIDATION_FAILED", startDiscovery(port, admin, id), "channelId")
         listOf("GET" to "", "GET" to "/content", "PUT" to "/content", "POST" to "/complete").forEach { (method, path) ->
@@ -269,15 +269,17 @@ class ApiErrorContractTest @Autowired constructor(
     @CsvSource(
         delimiter = '|',
         value = [
-            """'{}' | '/resolution,/dispatchGeneration'""",
-            """'{"resolution":"RETRY","dispatchGeneration":0}' | '/resolution,/dispatchGeneration'""",
-            """'{"resolution":null,"dispatchGeneration":null}' | '/resolution,/dispatchGeneration'""",
-            """'{"resolution":"ABANDON","dispatchGeneration":"1"}' | '/dispatchGeneration'""",
-            """'{"resolution":"ABANDON","dispatchGeneration":2147483648}' | '/dispatchGeneration'""",
-            """'{"resolution":"ABANDON","dispatchGeneration":1,"reason":"a"}' | '/reason'""",
+            """'{}' | '/resolution,/status,/dispatchGeneration'""",
+            """'{"resolution":"RETRY","status":"ready","dispatchGeneration":0}' | '/resolution,/status,/dispatchGeneration'""",
+            """'{"resolution":null,"status":null,"dispatchGeneration":null}' | '/resolution,/status,/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","status":"RUNNING","dispatchGeneration":1}' | '/status'""",
+            """'{"resolution":"ABANDON","dispatchGeneration":1}' | '/status'""",
+            """'{"resolution":"ABANDON","status":"READY","dispatchGeneration":"1"}' | '/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","status":"READY","dispatchGeneration":2147483648}' | '/dispatchGeneration'""",
+            """'{"resolution":"ABANDON","status":"READY","dispatchGeneration":1,"reason":"a"}' | '/reason'""",
         ],
     )
-    fun `a decision on a job names its generation`(body: String, paths: String) =
+    fun `a decision on a job names the status and generation it is about`(body: String, paths: String) =
         assertError(400, "VALIDATION_FAILED", postJob("${UUID.randomUUID()}/reconcile", body), *paths.split(",").toTypedArray())
 
     /** 제목과 설명은 사람이 쓴 문구다. DB 가 거절할 값이 여기서 걸리지 않으면 500 이 된다. */

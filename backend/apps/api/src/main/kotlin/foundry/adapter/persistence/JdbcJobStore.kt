@@ -138,7 +138,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .sql(
             """
             SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
-                next_run_at <= CURRENT_TIMESTAMP AS due
+                next_run_at <= CURRENT_TIMESTAMP AS due, last_error_code
             FROM jobs WHERE id = :jobId FOR UPDATE
             """,
         )
@@ -153,6 +153,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 attempt = rs.getInt("attempt"),
                 maxAttempts = rs.getInt("max_attempts"),
                 due = rs.getBoolean("due"),
+                lastErrorCode = rs.getString("last_error_code"),
             )
         }
         .optional().orElse(null)
@@ -276,28 +277,31 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .query { rs, _ -> rs.toJob() }
         .single()
 
-    override fun stop(jobId: UUID, status: JobStatus, errorCode: String?): Job {
+    override fun stop(jobId: UUID, from: JobStatus, to: JobStatus, errorCode: String?): Job {
         val stopped = jdbc
             .sql(
                 """
                 UPDATE jobs AS j
                 SET status = :status, last_error_code = COALESCE(CAST(:errorCode AS text), j.last_error_code),
+                    next_run_at = COALESCE(j.lease_until, j.next_run_at),
                     lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
                 WHERE j.id = :jobId
                 RETURNING $JOB_COLUMNS
                 """,
             )
-            .param("status", status.name)
+            .param("status", to.name)
             .param("errorCode", errorCode)
             .param("jobId", jobId)
             .query { rs, _ -> rs.toJob() }
             .single()
-        jdbc.sql(
+        val closed = jdbc.sql(
             """
             UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = :outcome
             WHERE job_id = :jobId AND ended_at IS NULL
             """,
         ).param("outcome", AttemptOutcome.CANCELLED.name).param("jobId", jobId).update()
+        // 던지면 어긋난 작업은 취소할 수 없다
+        if (from == JobStatus.RUNNING && closed != 1) log.error("취소한 작업의 열린 시도가 하나가 아니었습니다 jobId={}", jobId)
         return stopped
     }
 
