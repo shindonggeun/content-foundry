@@ -1,6 +1,6 @@
 # 기존 인프라 재사용과 격리
 
-API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
+API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에, 작업을 전달하고 실행하는 역할은 [orchestrator와 worker 배포](#orchestrator와-worker-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
 
 설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행하며 공유 dev와 prod 도입은 승인 이후 계획한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
 
@@ -22,7 +22,7 @@ API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 
 
 | 경계 | Local · CI | 공유 Dev 제안 | Prod 제안 |
 | --- | --- | --- | --- |
-| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | 모듈별 Compose(`content-foundry-api`, `content-foundry-web`), 전용 네트워크 `content-foundry` | `content-foundry-prod` Compose, 별도 host 및 배포 프로필 |
+| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | 역할별 Compose(`content-foundry-api`, `-web`, `-orchestrator`, `-worker`). API와 화면 서버만 전용 네트워크 `content-foundry`를 함께 쓴다 | `content-foundry-prod` Compose, 별도 host 및 배포 프로필 |
 | Kafka | `content-foundry.local.` 또는 테스트별 격리 prefix, RF1 | `content-foundry.dev.`, 전용 SCRAM·topic/group ACL | `content-foundry.prod.`, 별도 인증·토픽·그룹 |
 | PostgreSQL | 테스트별 격리 DB/볼륨 | `content_foundry_dev`, migration/runtime 별도 role | 전용 PostgreSQL, `content_foundry_prod` 사용자와 backup |
 | MinIO | fixture 및 결과 전용 테스트 bucket | `content-foundry-dev`의 private object만 허용 | `content-foundry-prod`, 독립 정책·보존 |
@@ -34,7 +34,7 @@ DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 �
 
 ## 렌더 이미지
 
-`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. 실행 구성과, 렌더 작업을 받는 Kotlin worker를 붙이는 일은 아직 없다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 아래 태그는 로컬 확인용이고, 배포용 태그는 [다른 이미지](#파일과-이미지)와 같이 커밋 SHA로 쓴다.
+`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. [실행 구성](#렌더-실행-구성)은 `workers/render/docker-compose-render.yml`이고, 렌더 작업을 받는 Kotlin worker를 붙이는 일은 아직 없다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 아래 태그는 로컬 확인용이고, 배포용 태그는 [다른 이미지](#파일과-이미지)와 같이 커밋 SHA로 쓴다.
 
 ```bash
 docker build -f workers/render/render.Dockerfile -t content-foundry-render .
@@ -52,6 +52,22 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 - 읽기 전용으로 띄우면 번들 캐시를 쓰지 못한다는 경고가 나오지만 결과에는 영향이 없다.
 - Remotion은 Chromium을 `--no-sandbox`로 실행한다. 컨테이너가 유일한 격리이므로 위의 네트워크 차단과 권한 제한을 함께 쓴다. 이 격리는 비밀값과 네트워크가 없는 렌더 전용 컨테이너에서만 성립한다. 같은 UID의 프로세스는 서로의 환경변수를 읽을 수 있으므로, DB와 Kafka, MinIO에 접속하는 Kotlin worker를 붙일 때는 컨테이너를 나누는 방법을 먼저 검토하고 격리를 다시 확인한다.
 
+### 렌더 실행 구성
+
+`docker-compose-render.yml`은 위 명령과 같은 격리와 한도를 담는다. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 프로젝트 이름을 작업마다 다르게 줘서 컨테이너와 볼륨을 새로 만들고, 결과를 꺼낸 뒤 함께 지운다. 이름이 같으면 앞 작업의 볼륨을 다시 쓴다.
+
+```bash
+export RENDER_IMAGE=content-foundry-render:<커밋 SHA>
+render() { docker compose -p content-foundry-render-<작업 ID> -f docker-compose-render.yml "$@"; }
+render up --exit-code-from render   # 렌더의 종료 코드로 끝난다
+render cp render:/app/workers/render/out ./out
+render down -v
+```
+
+- `RENDER_CPUSET`의 기본값은 `0-3`이다. 코어가 4개보다 적거나 다른 앱과 나눠 쓰는 서버에서는 비어 있는 코어 번호를 적는다. 없는 번호를 적으면 컨테이너가 시작하지 않는다.
+- 파일 하나가 2GiB를 넘으면 쓰기가 실패하고 렌더도 실패로 끝난다. `out`과 `/tmp`의 합계는 Compose로 막지 못한다. Docker 볼륨의 `size` 옵션은 Docker 폴더가 프로젝트 쿼터를 켠 xfs에 있을 때만 동작하고, ext4에서는 볼륨 생성이 거절된다. 렌더 서버의 Docker 데이터 폴더를 전용 파티션에 두어 다른 서비스의 디스크를 채우지 못하게 하고, 렌더마다 4GiB가 비어 있는지 확인한 뒤 시작한다.
+- 동시 실행 수는 이 파일이 막지 못한다. 처음에는 한 번에 하나만 돌린다.
+
 ### 권장 한도
 
 렌더 하나를 기준으로 한 시작값이다. 실제 서버에서 다시 잰 뒤 정한다.
@@ -60,7 +76,7 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 | --- | --- | --- |
 | CPU | 4코어, `cpuset`으로 지정 | 45초 영상에 4코어 60초대, 2코어 90초 안팎. Remotion은 보이는 코어 수만큼 탭을 연다. cgroup v1 호스트에서 `--cpus 2`를 줘도 4코어로 인식했고 `--cpuset-cpus`는 인식했다. cgroup v2는 확인하지 않음 |
 | 메모리 | 4GiB | 탭 4개에서 최대 2.3GiB, 379MiB 영상을 넣으면 2.5GiB. 작은 영상은 3GiB에서 성공하고 2GiB에서 메모리 초과로 실패했다. 남는 부분은 큰 입력과 재지 못한 순간값의 몫이고, 같은 컨테이너에 다른 프로세스를 더하면 다시 잰다. 코어를 늘리면 탭도 늘어 다시 재야 한다 |
-| 임시 디스크 | `out`과 `/tmp`를 합쳐 4GiB | 379MiB 영상을 넣으면 `out` 1,044MiB, `/tmp` 621MiB로 입력의 약 4.4배를 썼다. 입력 영상 하나의 상한은 512MiB다. 여러 개면 합계의 5배로 잡는데, 이 비율은 한 번 잰 값에서 추정했다. 작은 시험 영상은 합쳐서 113MiB였다. 위 명령은 용량을 제한하지 않으므로 배포 구성에서 제한한다 |
+| 임시 디스크 | `out`과 `/tmp`를 합쳐 4GiB | 379MiB 영상을 넣으면 `out` 1,044MiB, `/tmp` 621MiB로 입력의 약 4.4배를 썼다. 입력 영상 하나의 상한은 512MiB다. 여러 개면 합계의 5배로 잡는데, 이 비율은 한 번 잰 값에서 추정했다. 작은 시험 영상은 합쳐서 113MiB였다. 위 명령은 용량을 제한하지 않는다. 실행 구성은 파일 하나를 2GiB로 막지만 합계는 [디스크에서 제한한다](#렌더-실행-구성) |
 | 프로세스 | 512 | 최대 163개 |
 | 종료 대기 | 10초 | 렌더 중 SIGTERM을 보내면 0.2초 안에 Chromium과 FFmpeg까지 끝나고 종료 코드는 143이다. 작업을 마무리하는 시간은 Kotlin worker를 넣을 때 다시 정한다 |
 
@@ -79,7 +95,7 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 | x86_64 | 네트워크 없이 5초와 45초 영상을 렌더 | 렌더 서버의 기본값. 위의 한도는 여기에서 쟀다 |
 | ARM64 | QEMU 에뮬레이션에서 빌드하고 네트워크 없이 5초 영상을 렌더. 30번째 프레임이 x86_64와 픽셀까지 같음 | 동작은 하지만 실제 ARM64 장비의 속도와 메모리는 재지 않았다. 쓰기 전에 그 서버에서 45초 영상으로 다시 잰다 |
 
-두 아키텍처의 MP4 해시는 서로 다르다. 한 작업의 결과를 해시로 비교하려면 같은 아키텍처에서 렌더한다. 렌더는 CPU를 오래 쓰므로 다른 앱이 없는 x86_64 서버를 먼저 검토한다.
+두 아키텍처의 MP4 해시는 서로 다르다. 한 작업의 결과를 해시로 비교하려면 같은 아키텍처에서 렌더한다. 렌더는 CPU를 오래 쓰므로 다른 앱이 없는 x86_64 서버를 먼저 검토한다. 다른 역할은 [아키텍처별 역할](#아키텍처별-역할)에 있다.
 
 ## 공유 환경 연결의 종료 조건
 
@@ -91,7 +107,7 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 
 ## API와 웹 dev 배포
 
-폰에서 관리 화면을 쓰기 위해 API와 웹만 먼저 올리는 구성이다(#41, [ADR-041](decisions.md)). 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker, 렌더는 #77에서 다룬다.
+폰에서 관리 화면을 쓰기 위해 API와 웹만 먼저 올리는 구성이다(#41, [ADR-041](decisions.md)). 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker는 [따로 올린다](#orchestrator와-worker-배포).
 
 ```text
 폰 ─HTTPS─> nginx(기존 인그레스) ─내부망 HTTP─> 화면 서버:3000 ─content-foundry 네트워크─> API:18080 ──> PostgreSQL
@@ -143,6 +159,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `AUTH_TRUSTED_PROXIES` | | `content-foundry` 네트워크의 대역(CIDR). 비우면 모든 사용자의 로그인 시도를 한 주소로 센다 |
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
+| `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
@@ -152,10 +169,10 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 | 대상 | 요청할 내용 |
 | --- | --- |
-| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. API의 연결 풀은 4개이고 기동할 때 migration 연결이 잠깐 더해진다 |
+| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API, orchestrator, worker가 4개씩 모두 12개이고, 앱 계정의 한도 16은 여기에 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
 | Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. dev 배포용 AppRole은 이 경로만 읽는다 |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
-| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker(#77)도 같은 서버에서 이 볼륨을 쓴다 |
+| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker도 같은 서버에서 이 볼륨을 쓴다 |
 | 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
 | nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
 | fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
@@ -173,7 +190,7 @@ DB는 관리자 계정의 `psql`에서 만든다. `\password`는 입력을 숨�
 
 ```sql
 CREATE ROLE content_foundry_migrator LOGIN;
-CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 10;
+CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 16;
 \password content_foundry_migrator
 \password content_foundry_app
 CREATE DATABASE content_foundry_dev OWNER content_foundry_migrator;
@@ -360,9 +377,11 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
      | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_dev_restore
    ```
 
-3. 앱 서버에서 API를 멈춘다. 연결이 남아 있으면 이름을 바꿀 수 없다.
+3. 앱 서버에서 worker, orchestrator, API를 차례로 멈춘다. 연결이 남아 있으면 이름을 바꿀 수 없다. 올리지 않은 역할은 건너뛴다.
 
    ```bash
+   docker compose --env-file worker.env -f docker-compose-worker.yml stop
+   docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml stop
    docker compose --env-file api.env -f docker-compose-api.yml stop
    ```
 
@@ -377,7 +396,7 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
 5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다. ChatGPT를 연결해 뒀으면 `chatgpt status`로 토큰과 어긋나지 않는지 본다.
 6. [공개 조건](#외부-공개-조건)을 다시 확인하고 nginx 경로를 연다.
 
-파일과 Kafka까지 쓰기 시작하면 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)의 대조도 함께 한다.
+파일과 Kafka까지 쓰기 시작하면 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)의 대조도 함께 한다. orchestrator와 worker는 대조를 마친 뒤에 띄운다. 먼저 띄우면 백업에 남아 있던 명령과 푸시가 다시 나간다.
 
 ### 되돌리기
 
@@ -387,4 +406,138 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
 4. 데이터가 잘못됐을 때만 [백업에서 복원](#db-백업과-복원)한다. 백업 뒤에 쌓인 데이터는 사라진다.
 5. 확인 표를 다시 돌리고 원인, 시각, 결과를 기록한다.
 
-서비스를 내릴 때는 nginx 경로를 닫고 화면, API 순서로 `docker compose down`을 실행한다. DB와 네트워크는 남는다.
+서비스를 내릴 때는 nginx 경로를 닫고 worker, orchestrator, 화면, API 순서로 `docker compose down`을 실행한다. DB와 네트워크는 남는다.
+
+## orchestrator와 worker 배포
+
+작업 명령을 보내고 결과를 잇는 orchestrator와 작업을 실행하는 worker의 구성이다(#77, [ADR-049](decisions.md)). 파일과 절차만 있고 배포하지 않았다. 서버, Kafka, DB, Vault를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다.
+
+**아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
+
+worker는 실행할 작업이 아직 코드에 없어 토픽을 구독하지 않는다. 지금 올리면 떠 있기만 한다. 첫 실제 작업이 들어올 때 함께 올린다.
+
+### 구성
+
+| 파일 | 역할 | 프로필 |
+| --- | --- | --- |
+| `backend/apps/api/docker-compose-orchestrator.yml` | outbox 발행, 결과 이벤트와 알림 요청 소비, 푸시 전송 | `orchestrator,prod` |
+| `backend/apps/api/docker-compose-worker.yml` | 작업 실행 | `worker,prod` |
+
+- [API 이미지](#파일과-이미지)를 그대로 쓰고 프로필로 역할만 고른다. 세 역할의 `API_IMAGE`는 같은 커밋으로 맞춘다.
+- 역할마다 Compose 프로젝트와 기본 네트워크가 따로다. API는 `content-foundry` 네트워크에서 온 `X-Forwarded-For`를 믿으므로(`AUTH_TRUSTED_PROXIES`) 두 역할을 그 네트워크에 넣지 않는다.
+- 두 역할에는 웹 서버가 없어 healthcheck도 없다. `up --wait`는 컨테이너가 시작하기만 하면 성공으로 끝나고, 설정이 틀려 재시작을 되풀이해도 0을 돌려준다. [기동은 로그로 확인한다](#올리는-순서).
+- 하나씩만 띄운다.
+
+### 역할별 환경 변수
+
+env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계정과 TOTP 암호화 키가 있어 함께 쓰지 않는다. 다루는 방법은 [API의 환경 변수](#환경-변수)와 같다.
+
+| 이름 | 비밀 | orchestrator | worker | 내용 |
+| --- | --- | --- | --- | --- |
+| `API_IMAGE` | | O | O | API와 같은 이미지 |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | O | O | O | API와 같은 DB와 앱 계정. migration 계정은 주지 않는다 |
+| `KAFKA_BOOTSTRAP_SERVERS` | | O | O | `호스트:포트`를 쉼표로 잇는다 |
+| `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. dev는 `dev`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
+| `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
+| `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
+
+`CHATGPT_TOKEN_DIR`과 볼륨 `content-foundry-chatgpt`는 worker의 Compose에 고정했다. 토큰 갱신을 파일 잠금으로 묶으므로 worker는 API와 같은 서버에 둔다. orchestrator는 토큰을 쓰지 않아 볼륨을 붙이지 않는다.
+
+### 자원 한도
+
+| 항목 | orchestrator | worker | 근거와 확인 방법 |
+| --- | --- | --- | --- |
+| 메모리 | 512MiB, heap은 그 절반 | 512MiB, heap은 그 절반 | **가정.** 샌드박스에서 이벤트 3,020건을 발행하고 소비할 때 orchestrator의 최댓값은 226MiB였다. worker는 할 일 없이 149MiB였으므로 작업을 붙일 때마다 다시 잰다. 최댓값이 한도의 70%를 넘으면 늘린다 |
+| CPU | 0.5 | 1.0 | **가정.** x86_64에서 기동에 12초와 5초가 걸렸다 |
+| 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 파일을 만들지 않는다. 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
+| 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
+| 종료 대기 | 60초 | 60초 | orchestrator는 발행, 푸시, 구독 둘을 최대 10초씩 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 종류가 셋이면 50초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
+| DB 연결 | 4 | 4 | orchestrator는 스레드 네 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
+
+네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
+
+### 아키텍처별 역할
+
+| 역할 | x86_64 | ARM64 | 배치 |
+| --- | --- | --- | --- |
+| API, orchestrator, worker | 됨 | 됨. 에뮬레이션에서 orchestrator와 worker의 기동을 확인 | dev는 `backend-1`(ARM64) 후보. 세 역할을 같은 서버에 둔다 |
+| 화면 서버 | 됨 | 됨 | API와 같은 서버 |
+| 렌더 | 됨. 기본값 | 5초 렌더만 에뮬레이션으로 확인 | 다른 앱이 없는 x86_64 서버를 먼저 검토한다([렌더의 아키텍처](#아키텍처)) |
+
+실제 ARM64 서버의 속도와 메모리는 재지 않았다.
+
+### 필요한 권한
+
+토픽, 계정, 권한은 Infra 레포에서 만든다. 아래에 없는 권한은 주지 않는다.
+
+**Kafka** — 이름은 `content-foundry.<env>.` 뒤에 아래 값을 붙인다. 토픽 목록과 보존 기간의 정본은 [`contracts/kafka/topics.txt`](../contracts/kafka/topics.txt)다. 토픽마다 `.dlt`를 함께 만든다. 계정은 환경과 역할마다 따로 둔다.
+
+| 계정 | 권한 | 대상 |
+| --- | --- | --- |
+| orchestrator | 토픽 `Write` | `topics.txt`의 13개 토픽. 다른 역할이 남긴 이벤트도 orchestrator만 발행한다 |
+| orchestrator | 토픽 `Read`, 그룹 `Read` | `workflow.events.v1`은 그룹 `orchestrator-v1`, `workflow.notifications.v1`은 그룹 `notification-v1` |
+| worker | 토픽 `Read`, 그룹 `Read` | 아래 표의 토픽과 그룹. 코드에 작업이 들어온 것부터 준다 |
+| API, 화면 서버, 렌더 | 없음 | Kafka에 접속하지 않는다 |
+
+| 작업 토픽 | 그룹 | 작업 토픽 | 그룹 |
+| --- | --- | --- | --- |
+| `job.discovery.v1` | `discovery-v1` | `job.caption.v1` | `caption-v1` |
+| `job.research.v1` | `research-v1` | `job.visual-qa.v1` | `visual-qa-v1` |
+| `job.verify.v1` | `verify-v1` | `job.render.v1` | `render-v1` |
+| `job.text.v1` | `text-v1` | `job.publish.v1` | `publisher-v1` |
+| `job.asset.v1` | `asset-v1` | `job.analytics.v1` | `analytics-v1` |
+| `job.speech.v1` | `speech-v1` | | |
+
+- Kafka는 `Read`나 `Write`가 있으면 `Describe`도 허용한다. 토픽 생성, 설정 변경, `IdempotentWrite` 같은 클러스터 권한은 필요 없다.
+- `.dlt`에 쓰는 계정은 #21에서 정한다. 그 전에는 아무에게도 주지 않는다.
+- 토픽과 권한을 먼저 만들고 앱을 올린다. 토픽 하나만 빠져도 그 토픽의 행이 쌓이면서 다른 작업 명령의 발행까지 늦어진다([Relay](workflow-design.md#relay)). 권한이 없으면 앱은 끝나지 않고 30초마다 다시 구독하므로, 권한을 준 뒤 재시작하지 않아도 된다.
+
+**그 밖의 자원**
+
+| 자원 | orchestrator | worker |
+| --- | --- | --- |
+| PostgreSQL | API와 같은 앱 계정(`content_foundry_app`). 테이블을 만들지 않는다. `pg_hba`는 앱 서버에서 오는 접속만 받는다 | 같음 |
+| MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
+| Vault | `kv/content-foundry/orchestrator/dev/env` 후보. 위 표에서 이 역할의 변수만 둔다 | `kv/content-foundry/worker/dev/env` 후보 |
+| Docker 볼륨 | 없음 | `content-foundry-chatgpt`. API와 함께 쓴다 |
+| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka. 공급사는 연결을 승인할 때 더한다 |
+| 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
+
+### 올리는 순서
+
+새 버전으로 바꿀 때는 작업을 먼저 멈추고 API, orchestrator, worker 순서로 올린다. API가 migration을 맡고, 새 종류의 이벤트를 이전 orchestrator가 받으면 처리하지 않고 넘겨 버리기 때문이다. 멈춘 동안 만든 명령은 DB의 outbox와 Kafka에 남아 다시 띄우면 이어진다.
+
+```bash
+# compose 파일과 역할별 env 파일이 있는 폴더에서 실행한다. 처음 올릴 때는 stop 두 줄을 건너뛴다
+docker compose --env-file worker.env -f docker-compose-worker.yml stop
+docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml stop
+docker compose --env-file api.env -f docker-compose-api.yml up -d --wait
+docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml up -d
+# 아래 확인을 마친 뒤 worker 를 올린다
+docker compose --env-file worker.env -f docker-compose-worker.yml up -d
+```
+
+worker를 멈추기 전에 `SELECT count(*) FROM jobs WHERE status = 'RUNNING'`이 0인지 본다. 20초 안에 끝나지 않은 작업은 중단되고 `RUNNING`으로 남는데, 되살리는 기능은 #21에서 들어온다.
+
+올릴 때마다 1분 뒤에 확인한다.
+
+| 확인 | 기대 결과 |
+| --- | --- |
+| `docker inspect -f '{{.State.Status}} {{.RestartCount}}' <컨테이너>` | `running 0` |
+| 로그 | `Started ContentFoundryApplicationKt`가 있다. 이 줄은 DB와 Kafka 연결까지 뜻하지는 않는다 |
+| orchestrator 로그 | `HikariPool-1 - Start completed`가 있고 `Authorization Exception`이나 연결 실패 경고가 이어지지 않는다 |
+| `kafka-consumer-groups`로 본 `orchestrator-v1`, `notification-v1`(Kafka 운영자) | 멤버가 있고 lag가 줄어든다 |
+| `SELECT status, count(*) FROM outbox_events GROUP BY status` | `PENDING`이 쌓이지 않는다 |
+| `docker stats`와 기존 서비스의 상태 | 한도의 70% 아래이고 배포 전 기록과 차이가 없다 |
+
+**되돌리기**: worker와 orchestrator를 멈추고 세 역할의 `API_IMAGE`를 직전 SHA로 바꿔 같은 순서로 올린다. DB는 그대로 둔다. 새 버전이 보낸 새 종류의 이벤트는 이전 orchestrator가 넘기고 다시 처리하지 않으므로 그 PR의 호환성 절을 먼저 확인한다. 작업만 멈추려면 worker와 orchestrator를 `stop`한다. API와 화면은 계속 쓸 수 있고, 새 작업은 접수만 된다.
+
+### 남은 조건
+
+| 조건 | 맡을 곳 |
+| --- | --- |
+| 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
+| 메모리 한도를 넘어 죽은 worker의 작업 복구 | #21. 그 전에는 작업이 `RUNNING`으로 남는다 |
+| Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
+| CI에서 이미지 빌드와 역할별 기동 확인 | #41과 #77의 댓글에 제안. 워크플로는 바꾸지 않음 |
+| 대상 서버의 자원 측정과 실제 배포 | 운영자 승인 뒤 |
