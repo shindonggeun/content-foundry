@@ -15,6 +15,9 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
+/** 답변 하나가 100,000자까지라 메시지 수만으로는 한 쪽의 크기를 막지 못한다. 느리게 읽는 연결마다 한 쪽이 메모리에 남는다. */
+private const val MAX_PAGE_CHARS = 400_000
+
 /** [next] 는 이 쪽의 마지막 자리다. 다음 쪽이 없으면 null. */
 class ConversationPage(val items: List<Conversation>, val next: ConversationPosition?)
 
@@ -63,13 +66,13 @@ class ConversationService(
         return ConversationPage(items, last?.let { ConversationPosition(it.createdAt, it.id) })
     }
 
-    /** 최근 메시지부터 [limit] 개. [before] 가 있으면 그 `seq` 보다 앞쪽을 읽는다. */
+    /** 최근 메시지부터 [limit] 개까지. 글이 길면 더 적다. [before] 가 있으면 그 `seq` 보다 앞쪽을 읽는다. */
     fun get(actor: Actor, conversationId: UUID, before: Int?, limit: Int): ConversationDetail {
         val conversation = findReadable(actor, conversationId)
         conversations.expireStale(conversationId)
-        val found = conversations.findMessages(conversationId, before, limit + 1)
-        val messages = found.take(limit).reversed()
-        return ConversationDetail(conversation, messages, messages.firstOrNull()?.seq?.takeIf { found.size > limit })
+        val messages = conversations.findMessages(conversationId, before, limit, MAX_PAGE_CHARS).reversed()
+        // seq 는 1부터 빈칸 없이 이어진다
+        return ConversationDetail(conversation, messages, messages.firstOrNull()?.seq?.takeIf { it > 1 })
     }
 
     /**

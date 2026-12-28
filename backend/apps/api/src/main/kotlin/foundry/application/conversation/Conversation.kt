@@ -55,6 +55,9 @@ class Answer(
     val importedFrom: ImportedFrom? = null,
 )
 
+/** 가져온 답변을 만든 서비스. 사용자가 고른 값이고 확인하지 않는다. */
+enum class ImportedFrom { CHATGPT, GEMINI, OTHER }
+
 /** 끝난 상태는 다시 바뀌지 않는다. */
 enum class AnswerState {
     STREAMING,
@@ -106,7 +109,7 @@ class Turn(val question: Message, val answer: Message)
 /** 목록에서의 자리. 최근에 만든 것이 앞이고, 같은 시각은 ID 로 가른다. */
 class ConversationPosition(val createdAt: Instant, val id: UUID)
 
-/** 앞 답변이 끝나지 않았거나 서버가 만드는 답변이 많다. [message] 를 그대로 응답에 적는다. */
+/** 앞 답변이 끝나지 않았거나, 서버가 만들거나 가져오는 답변이 많다. [message] 를 그대로 응답에 적는다. */
 class AnswerInProgressException(override val message: String) : RuntimeException(message)
 
 /** 공급사가 한도에 닿아 [retryAfter] 동안 새 요청을 보내지 않는다. */
@@ -134,8 +137,11 @@ interface ConversationStore {
     /** 트랜잭션이 끝날 때까지 대화를 잠그고 읽는다. */
     fun lock(conversationId: UUID): Conversation
 
-    /** 최근 것부터 [limit] 개까지. [before] 가 있으면 그 `seq` 보다 앞의 메시지만 읽는다. */
-    fun findMessages(conversationId: UUID, before: Int?, limit: Int): List<Message>
+    /**
+     * 최근 것부터 [limit] 개까지. [before] 가 있으면 그 `seq` 보다 앞의 메시지만 읽는다.
+     * 앞서 고른 글의 합이 [maxChars] 자에 닿으면 더 고르지 않는다. 적어도 한 건은 돌려준다.
+     */
+    fun findMessages(conversationId: UUID, before: Int?, limit: Int, maxChars: Int = Int.MAX_VALUE): List<Message>
 
     fun findMessage(conversationId: UUID, messageId: UUID): Message?
 
@@ -151,6 +157,15 @@ interface ConversationStore {
         provider: TextProvider,
         model: String,
         omittedMessages: Int,
+    ): Turn
+
+    /** 질문과 가져온 답변을 이어 붙인다. [lock] 으로 읽은 [conversation] 만 받는다. [title] 은 [appendTurn] 과 같다. */
+    fun appendImportedTurn(
+        conversation: Conversation,
+        text: String,
+        title: String,
+        answer: String,
+        importedFrom: ImportedFrom,
     ): Turn
 
     /** 진행 중인 답변에 중지를 표시한다. 끝내는 것은 스트리밍하는 쪽이 한다. */

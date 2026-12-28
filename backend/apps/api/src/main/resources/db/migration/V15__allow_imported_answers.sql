@@ -30,4 +30,5 @@ ALTER TABLE conversation_messages
         role = 'ASSISTANT'
         AND state = 'COMPLETED'
         AND num_nonnulls(provider, model, omitted_messages) = 0
+        AND stop_requested_at IS NULL
         AND imported_from ~ '^[A-Z][A-Z0-9_]+$'));

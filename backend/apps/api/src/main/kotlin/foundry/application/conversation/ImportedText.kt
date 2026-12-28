@@ -13,14 +13,19 @@ internal fun normalizeImported(raw: String): String =
 internal fun importedProblem(text: String): String? {
     val length = text.codePointCount(0, text.length)
     if (length > MAX_IMPORTED_CHARS) return "줄바꿈을 맞춘 뒤 ${MAX_IMPORTED_CHARS}자까지입니다. 지금 ${length}자입니다"
-    if (MULTI_LINE_TEXT_WITH_TABS.matches(text)) return null
     var line = 1
     for (code in text.codePoints()) {
-        if (code == '\n'.code) line++ else if (isRefused(code)) return "${line}번째 줄에 저장할 수 없는 글자 U+%04X 가 있습니다".format(code)
+        if (code == '\n'.code) line++ else if (isRefused(code)) return "${line}번째 줄에 받지 않는 글자 U+%04X 가 있습니다".format(code)
     }
-    return "글이 없습니다"
+    return if (MULTI_LINE_TEXT_WITH_TABS.matches(text)) null else "글이 없습니다"
 }
 
-/** `codePoints` 는 짝 없는 surrogate 를 그대로 준다. */
-private fun isRefused(code: Int): Boolean =
-    code != '\t'.code && Character.getType(code).toByte() in setOf(Character.CONTROL, Character.SURROGATE)
+/**
+ * 방향 제어 문자와 태그 문자는 화면에 보이지 않는다. 붙여 넣은 사람이 모르는 지시가 다음 메시지의 문맥으로 나가지 않게 막는다.
+ * 폭 없는 글자는 이모지가 쓰므로 받는다. `codePoints` 는 짝 없는 surrogate 를 그대로 준다.
+ */
+private fun isRefused(code: Int): Boolean = when (code) {
+    '\t'.code -> false
+    in 0x202A..0x202E, in 0x2066..0x2069, in 0xE0000..0xE007F -> true
+    else -> Character.getType(code).toByte().let { it == Character.CONTROL || it == Character.SURROGATE }
+}

@@ -132,9 +132,10 @@ class AnswerService(
 
     private class Accepted(val turn: Turn, val request: TextRequest)
 
-    private companion object {
-        const val MAX_CONCURRENT_ANSWERS = 8
+    internal companion object {
+        private const val MAX_CONCURRENT_ANSWERS = 8
 
+        /** 내보내는 글([exportText])에도 넣는다. */
         const val INSTRUCTIONS =
             "당신은 한국어 콘텐츠 제작을 돕는 도우미입니다. 사용자의 언어로 간결하게 답합니다. " +
                 "확인하지 못한 사실은 추측이라고 밝히고, 출처를 지어내지 않습니다."
