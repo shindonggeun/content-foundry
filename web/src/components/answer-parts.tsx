@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import type { AnswerReason, AnswerState, Message } from '@/api/conversations';
+import type { AnswerReason, AnswerState, ImportedFrom, Message } from '@/api/conversations';
 import { localTime } from './file-parts';
 
 // 계약에 값이 늘면 여기서 타입 검사가 실패한다
@@ -33,6 +33,19 @@ const REASONS: Record<AnswerReason, Reason> = {
   SERVER_STOPPED: { text: '서버가 멈췄습니다' },
 };
 
+/** 가져온 사람이 고른 값이다. 서버도 확인하지 않는다. */
+const IMPORTED_FROM: Record<ImportedFrom, string> = {
+  CHATGPT: '사람이 ChatGPT 에서 가져온 답변',
+  GEMINI: '사람이 Gemini 에서 가져온 답변',
+  OTHER: '사람이 다른 서비스에서 가져온 답변',
+};
+
+/** 가져온 답변의 공급사와 모델은 모르는 값이라 null 이다. */
+const sourceOf = (answer: NonNullable<Message['answer']>) => {
+  if (answer.importedFrom) return IMPORTED_FROM[answer.importedFrom];
+  return answer.provider === 'FAKE' ? '시험용 답변. GPT 가 아닙니다' : answer.model;
+};
+
 export const mayHaveUsedQuota = ({ answer }: Message) => !(answer?.reason && REASONS[answer.reason].unused);
 
 /** 이어 받는 중에는 마지막 답변만 다시 그린다. */
@@ -43,7 +56,7 @@ export const MessageItem = memo(function MessageItem({ message }: { message: Mes
       <p className="text-sm text-muted">
         <span className="font-semibold">{role === 'USER' ? '질문' : '답변'}</span> <time dateTime={createdAt}>{localTime(createdAt)}</time>
       </p>
-      {answer && answer.omittedMessages > 0 && (
+      {answer && answer.omittedMessages !== null && answer.omittedMessages > 0 && (
         <p className="text-sm text-muted">앞 메시지 {answer.omittedMessages}개는 길이나 빈 답변 때문에 함께 보내지 않았습니다</p>
       )}
       {text && <div className="leading-7 break-words whitespace-pre-wrap">{text}</div>}
@@ -53,9 +66,7 @@ export const MessageItem = memo(function MessageItem({ message }: { message: Mes
             {ANSWER_STATES[answer.state]}
             {answer.reason && `. ${REASONS[answer.reason].text}`}
           </p>
-          <p className="text-sm break-all text-muted">
-            {answer.provider === 'FAKE' ? '시험용 답변. GPT 가 아닙니다' : answer.model}
-          </p>
+          <p className="text-sm break-all text-muted">{sourceOf(answer)}</p>
         </>
       )}
     </li>

@@ -189,7 +189,7 @@ test.describe('화면 서버를 거친 조각', () => {
     role: state ? 'ASSISTANT' : 'USER',
     text,
     createdAt: at,
-    answer: state && { state, reason: null, provider: 'CHATGPT', model: 'gpt-test', omittedMessages: 0, stopRequested: false, finishedAt: state === 'STREAMING' ? null : at },
+    answer: state && { state, reason: null, provider: 'CHATGPT', model: 'gpt-test', omittedMessages: 0, stopRequested: false, finishedAt: state === 'STREAMING' ? null : at, importedFrom: null },
   });
   const stored = Array.from({ length: 40 }, (_, index) => message(index + 1, `메시지 ${index + 1} `.repeat(20), index % 2 ? 'COMPLETED' : null));
 

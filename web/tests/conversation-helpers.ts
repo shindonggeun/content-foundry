@@ -42,6 +42,7 @@ export const answer = (seq: number, text: string, values: Partial<NonNullable<Me
     omittedMessages: 0,
     stopRequested: false,
     finishedAt: AT,
+    importedFrom: null,
     ...values,
   },
 });

@@ -644,6 +644,16 @@ describe('대화 읽기', () => {
     expect(screen.getByText(/시험용 공급사를 쓰고 있습니다/)).not.toBeNull();
   });
 
+  it('사람이 가져온 답변은 가져온 곳을 적고, 모르는 값을 지어내지 않는다', async () => {
+    const imported = answer(2, '가져온 답', { provider: null, model: null, omittedMessages: null, importedFrom: 'GEMINI' });
+    stubApi({ [SESSION]: member, [READ]: () => detailReply([question(1), imported]) });
+    renderApp(<ConversationView />);
+    await screen.findByText('사람이 Gemini 에서 가져온 답변');
+    expect(screen.getByText('가져온 답')).not.toBeNull();
+    expect(screen.queryByText(/앞 메시지 .*개는/)).toBeNull();
+    expect(screen.queryByText(/null|시험용/)).toBeNull();
+  });
+
   it.each([
     ['CONNECTED', 'ChatGPT 연결됨'],
     ['RELOGIN_REQUIRED', 'ChatGPT 에 다시 로그인해야 합니다'],
