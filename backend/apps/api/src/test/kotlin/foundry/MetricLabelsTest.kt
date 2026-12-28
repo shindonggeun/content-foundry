@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.ConfigurableApplicationContext
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** P5-02. 라벨에는 코드에 있는 값만 있다. ID 나 사용자 값이 들어가면 series 가 끝없이 늘고 밖으로 새어 나간다. */
 @WorkflowTest
@@ -45,18 +47,26 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
     @Test
     fun `labels hold only values that exist in the code`() {
         val planted = "label-canary-${UUID.randomUUID()}"
-        val handler = RecordingHandler { _, _ -> error(planted) }
+        val extended = CountDownLatch(1)
+        val handler = RecordingHandler { _, _ ->
+            extended.await(60, TimeUnit.SECONDS)
+            error(planted)
+        }
         startWorkflowApi { api ->
             startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms", "--METRICS_PORT=0", "--foundry.metrics.state-interval=5s")
                 .use { orchestrator ->
-                    startRole(env, "worker", "--METRICS_PORT=0", handler = handler).use { worker ->
+                    startRole(env, "worker", "--METRICS_PORT=0", "--foundry.worker.heartbeat-interval=200ms", handler = handler).use { worker ->
                         val channel = useApi(api, planted)
                         insertJobOfUnknownType(channel)
-                        eventually { handler.received.isNotEmpty() && worker.runs("threw") == 1.0 }
-                        eventually { orchestrator.series().value("foundry_jobs", "job_type" to "other", "status" to "ready") == 1.0 }
+                        eventually {
+                            worker.series().value("foundry_job_heartbeats_total", "job_type" to "discovery_run", "result" to "extended") >= 1.0
+                        }
+                        extended.countDown()
+                        eventually { worker.runs("threw") == 1.0 }
+                        // 같은 표본에서 읽어야 한다. 앞의 표본에는 아직 실행 중인 작업이 없을 수 있다
+                        eventually { orchestrator.series().run { jobs("other", "ready") == 1.0 && jobs("discovery_run", "running") == 1.0 } }
 
                         val (web, state, work) = listOf(api, orchestrator, worker).map { it.series() }
-                        assertEquals(1.0, state.value("foundry_jobs", "job_type" to "discovery_run", "status" to "running"))
                         assertEquals(1.0, state.value("foundry_outbox_published_total", "result" to "acked"))
                         assertEquals(1.0, work.value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run"))
                         val uris = web.filter { it.name == "http_server_requests_seconds_count" }.map { it.labels.getValue("uri") }.toSet()
@@ -105,6 +115,8 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
     }
 
     private fun ConfigurableApplicationContext.series() = parseScrape(scrape())
+
+    private fun List<Series>.jobs(type: String, status: String) = value("foundry_jobs", "job_type" to type, "status" to status)
 
     private fun ConfigurableApplicationContext.runs(outcome: String) =
         series().value("foundry_job_run_seconds_count", "job_type" to "discovery_run", "outcome" to outcome)

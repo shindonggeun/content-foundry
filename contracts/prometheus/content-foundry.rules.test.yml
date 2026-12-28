@@ -1,0 +1,122 @@
+# 경고가 울려야 할 때 울리는지 본다. AlertRulesPromtoolTest 가 실행한다. 직접 돌릴 때는 이 폴더에서
+#   promtool test rules content-foundry.rules.test.yml
+rule_files:
+  - content-foundry.rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: 정상이면 아무것도 울리지 않는다
+    interval: 15s
+    input_series:
+      - series: foundry_state_sample_timestamp_seconds{instance="a"}
+        values: 0+15x80
+      - series: foundry_outbox_oldest_pending_age_seconds{instance="a"}
+        values: 2x80
+      - series: foundry_jobs_oldest_age_seconds{instance="a",job_type="discovery_run",status="ready"}
+        values: 5x80
+      - series: foundry_jobs_oldest_age_seconds{instance="a",job_type="discovery_run",status="running"}
+        values: 600x80
+      - series: foundry_jobs_lease_expired{instance="a",job_type="discovery_run"}
+        values: 0x80
+      - series: foundry_job_commands_total{instance="a",job_type="discovery_run",result="error"}
+        values: 0x80
+      - series: foundry_job_run_seconds_count{instance="a",job_type="discovery_run",outcome="threw"}
+        values: 0x20 2x60
+      - series: foundry_external_call_seconds_count{instance="a",target="storage",operation="open",outcome="ok"}
+        values: 0+10x80
+      - series: foundry_external_call_seconds_count{instance="a",target="storage",operation="open",outcome="unavailable"}
+        values: 0x20 1x60
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 20m
+        exp_samples: []
+
+  # 읽지 못한 표본은 NaN 이다. for 가 매번 처음부터 다시 세면 영영 울리지 않는다
+  - name: 상태를 가끔 읽지 못해도 막힌 것을 알린다
+    interval: 15s
+    input_series:
+      - series: foundry_state_sample_timestamp_seconds{instance="a"}
+        values: 0+15x80
+      - series: foundry_outbox_oldest_pending_age_seconds{instance="a"}
+        values: 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN
+      - series: foundry_jobs_oldest_age_seconds{instance="a",job_type="discovery_run",status="ready"}
+        values: 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN
+      - series: foundry_jobs_oldest_age_seconds{instance="a",job_type="discovery_run",status="running"}
+        values: 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN 3600x6 NaN
+      - series: foundry_jobs_lease_expired{instance="a",job_type="discovery_run"}
+        values: 1x6 NaN 1x6 NaN 1x6 NaN 1x6 NaN 1x6 NaN 1x6 NaN 1x6 NaN
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - labels: '{alertname="FoundryOutboxDelayed"}'
+            value: 1
+          - labels: '{alertname="FoundryOutboxStuck"}'
+            value: 1
+          - labels: '{alertname="FoundryJobReadyTooLong"}'
+            value: 1
+          - labels: '{alertname="FoundryJobRunningTooLong"}'
+            value: 1
+          - labels: '{alertname="FoundryJobLeaseExpired"}'
+            value: 1
+
+  - name: 다른 환경의 새 값이 멈춘 환경을 가리지 않는다
+    interval: 15s
+    input_series:
+      - series: foundry_state_sample_timestamp_seconds{env="dev",instance="a"}
+        values: 0+15x80
+      - series: foundry_state_sample_timestamp_seconds{env="prod",instance="a"}
+        values: 0+15x8 120x72
+      # 같은 환경의 다른 orchestrator 가 읽고 있으면 울리지 않는다
+      - series: foundry_state_sample_timestamp_seconds{env="dev",instance="b"}
+        values: 0x80
+    promql_expr_test:
+      - expr: count by (alertname, env) (ALERTS{alertstate="firing"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{alertname="FoundryStateSampleStale", env="prod"}'
+            value: 1
+
+  - name: 상태 지표가 없으면 알린다
+    interval: 15s
+    input_series:
+      - series: up{instance="a"}
+        values: 1x80
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 10m
+        exp_samples:
+          - labels: '{alertname="FoundryStateSampleMissing"}'
+            value: 1
+
+  - name: 계속 실패하는 수락, 되풀이된 작업 실패, 성공한 poll 에 묻히지 않는 제출 유실
+    interval: 15s
+    input_series:
+      - series: foundry_state_sample_timestamp_seconds{instance="a"}
+        values: 0+15x80
+      - series: foundry_job_commands_total{instance="a",job_type="discovery_run",result="error"}
+        values: 0+3x80
+      - series: foundry_job_run_seconds_count{instance="a",job_type="discovery_run",outcome="threw"}
+        values: 0x20 1x10 2x10 4x40
+      - series: foundry_external_call_seconds_count{instance="a",target="provider_fake",operation="submit",outcome="ok"}
+        values: 0+1x80
+      - series: foundry_external_call_seconds_count{instance="a",target="provider_fake",operation="submit",outcome="lost"}
+        values: 0+1x80
+      - series: foundry_external_call_seconds_count{instance="a",target="provider_fake",operation="poll",outcome="ok"}
+        values: 0+60x80
+    promql_expr_test:
+      - expr: count by (alertname, job_type, target, operation) (ALERTS{alertstate="firing"})
+        eval_time: 15m
+        exp_samples:
+          - labels: '{alertname="FoundryJobCommandErrors", job_type="discovery_run"}'
+            value: 1
+          - labels: '{alertname="FoundryJobRepeatedFailure", job_type="discovery_run"}'
+            value: 1
+          - labels: '{alertname="FoundryExternalCallErrors", target="provider_fake", operation="submit"}'
+            value: 1

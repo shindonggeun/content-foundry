@@ -6,6 +6,7 @@ import java.util.UUID
 class AuditEvent(
     val actorId: UUID,
     val channelId: UUID?,
+    /** `CONTENT` 와 `CONTENT_REVISION` 의 이름은 채널의 모든 멤버가 제작 기록에서 본다. 판정 이유나 내부 정보를 넣지 않는다. */
     val action: String,
     val entityType: String,
     val entityId: UUID,

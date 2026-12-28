@@ -60,9 +60,7 @@ class JobMetrics(private val registry: MeterRegistry) {
     /** 실행을 시작한 것을 로그에 남기고 걸린 시간을 잰다. */
     fun running(handler: JobHandler): JobHandler {
         listOf("returned", "threw", "lease_lost").forEach { runs(handler.type, it) }
-        return object : JobHandler {
-            override val type = handler.type
-
+        return object : JobHandler by handler {
             override fun run(job: AcceptedJob, lease: Lease) {
                 log.info("작업을 시작합니다 type={} attempt={}", job.type, job.attempt)
                 val started = System.nanoTime()

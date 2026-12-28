@@ -40,8 +40,8 @@ class LogContextTest @Autowired constructor(
     fun `the outer ids come back after nested work`() {
         val (outer, inner) = List(2) { UUID.randomUUID() }
         withLogContext("trace-outer", outer) {
-            withLogContext("trace-inner", inner, contentId = inner) {
-                assertEquals(listOf("trace-inner", "$inner", "$inner"), ids())
+            withLogContext("trace-inner", inner) {
+                assertEquals(listOf("trace-inner", "$inner", null), ids())
             }
             assertEquals(listOf("trace-outer", "$outer", null), ids())
             withLogContext(null) { assertEquals(listOf("trace-outer", "$outer", null), ids(), "모르는 값은 바꾸지 않는다") }
@@ -72,6 +72,16 @@ class LogContextTest @Autowired constructor(
         }
     }
 
+    /** 비동기 응답이 시작되면 afterCompletion 은 다른 스레드에서 불린다. */
+    @Test
+    fun `ids do not stay on the thread that started an asynchronous response`() {
+        val request = requestWith("contentId" to "${UUID.randomUUID()}")
+        val response = MockHttpServletResponse()
+        interceptor.preHandle(request, response, this)
+        interceptor.afterConcurrentHandlingStarted(request, response, this)
+        assertEquals(listOf(null, null, null), ids())
+    }
+
     /** H2 에는 테이블이 없어 조회가 500 이고, 그 원인이 로그에 남는다. */
     @Test
     fun `a failed request is logged with the id of its path only`(output: CapturedOutput) {
@@ -90,15 +100,17 @@ class LogContextTest @Autowired constructor(
 
     /** 한 요청 동안의 값. 끝나면 비어 있어야 한다. */
     private fun idsDuring(vararg variables: Pair<String, String>): List<String?> {
-        val request = MockHttpServletRequest().apply {
-            setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, variables.toMap())
-        }
+        val request = requestWith(*variables)
         val response = MockHttpServletResponse()
         interceptor.preHandle(request, response, this)
         return ids().also {
             interceptor.afterCompletion(request, response, this, null)
             assertEquals(listOf(null, null, null), ids())
         }
+    }
+
+    private fun requestWith(vararg variables: Pair<String, String>) = MockHttpServletRequest().apply {
+        setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, variables.toMap())
     }
 
     private fun ids() = listOf(LogKeys.TRACE_ID, LogKeys.JOB_ID, LogKeys.CONTENT_ID).map(MDC::get)

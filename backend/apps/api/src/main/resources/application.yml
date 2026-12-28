@@ -46,6 +46,10 @@ management:
     web:
       exposure:
         include: health
+  metrics:
+    enable:
+      # 라벨에 실행 폴더의 절대 경로가 들어간다
+      disk: false
 logging:
   pattern:
     # 오류 응답의 traceId 로 로그를 찾는다. 이름은 LogKeys 와 같다

@@ -6,7 +6,7 @@ import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.MDC
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component
-import org.springframework.web.servlet.HandlerInterceptor
+import org.springframework.web.servlet.AsyncHandlerInterceptor
 import org.springframework.web.servlet.HandlerMapping
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
@@ -14,7 +14,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 /** 경로의 작업과 콘텐츠 ID 를 그 요청의 로그에 붙인다. 형식이 틀린 값은 사용자가 적은 글자라 넣지 않는다. */
 @Component
 @Profile("api")
-class LogContextInterceptor : HandlerInterceptor, WebMvcConfigurer {
+class LogContextInterceptor : AsyncHandlerInterceptor, WebMvcConfigurer {
     override fun addInterceptors(registry: InterceptorRegistry) {
         registry.addInterceptor(this)
     }
@@ -27,6 +27,10 @@ class LogContextInterceptor : HandlerInterceptor, WebMvcConfigurer {
 
     /** 예외를 응답으로 바꾸며 남긴 로그까지 끝난 뒤다. 스레드는 다음 요청이 다시 쓴다. */
     override fun afterCompletion(request: HttpServletRequest, response: HttpServletResponse, handler: Any, ex: Exception?) =
+        KEYS.forEach(MDC::remove)
+
+    /** 비동기 응답(SSE)이 시작되면 이 스레드에서는 [afterCompletion] 이 불리지 않는다. */
+    override fun afterConcurrentHandlingStarted(request: HttpServletRequest, response: HttpServletResponse, handler: Any) =
         KEYS.forEach(MDC::remove)
 
     private companion object {

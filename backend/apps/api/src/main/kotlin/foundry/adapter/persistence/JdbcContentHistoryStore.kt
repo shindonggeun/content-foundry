@@ -10,7 +10,12 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** revision 의 감사 기록은 revision ID 를 가리키므로 `content_revisions` 를 거쳐 찾는다. */
+/**
+ * revision 의 감사 기록은 revision ID 를 가리키므로 `content_revisions` 를 거쳐 찾는다.
+ *
+ * `created_at` 은 트랜잭션을 시작한 시각이다. 지금은 늦게 커밋한 쪽이 버전 비교에서 거절되어 순서가 어긋나지 않는다.
+ * 버전을 비교하지 않고 콘텐츠의 기록을 남기면 이미 읽은 쪽 앞에 끼어 빠질 수 있다.
+ */
 internal const val FIND_CONTENT_HISTORY_SQL = """
     SELECT e.id, e.created_at, e.action, e.trace_id, e.revision_no FROM (
         SELECT a.id, a.created_at, a.action, a.trace_id, CAST(NULL AS integer) AS revision_no
