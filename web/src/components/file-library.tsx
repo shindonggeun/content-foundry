@@ -15,7 +15,7 @@ import { button, heading } from './styles';
 import { useSlug } from './use-channels';
 
 /** 주소는 사람이 고칠 수 있다. 모르는 값은 전체로 본다. */
-function known<T extends string>(names: Record<T, string>, value: string | null | undefined): T | null {
+export function known<T extends string>(names: Record<T, string>, value: string | null | undefined): T | null {
   return value && Object.hasOwn(names, value) ? (value as T) : null;
 }
 
@@ -48,7 +48,7 @@ export function FileLibrary() {
 }
 
 /** 주소가 원본이라 파일을 열어 보고 뒤로 와도 찾던 조건이 남는다. router.replace 는 누를 때마다 화면 서버에 다녀온다. */
-function filterBy(name: 'kind' | 'rights', value: string | null) {
+export function filterBy(name: 'kind' | 'rights' | 'group', value: string | null) {
   const query = new URLSearchParams(window.location.search);
   if (value) query.set(name, value);
   else query.delete(name);
@@ -157,7 +157,7 @@ function Usage({ usage }: { usage: StorageUsage }) {
   );
 }
 
-function Filter<T extends string>({
+export function Filter<T extends string>({
   label,
   names,
   value,
