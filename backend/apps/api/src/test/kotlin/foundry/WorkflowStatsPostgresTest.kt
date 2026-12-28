@@ -158,7 +158,7 @@ class WorkflowStatsPostgresTest @Autowired constructor(private val workflow: Wor
     @Test
     fun `a failure does not end the sampling`() {
         var reads = 0
-        val fast = MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(5))
+        val fast = MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(1))
         val gauges = WorkflowStateGauges(fast, SimpleMeterRegistry(), { if (reads++ == 0) error("down") else stats.read() })
         gauges.start()
         try {

@@ -53,7 +53,7 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
             error(planted)
         }
         startWorkflowApi { api ->
-            startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms", "--METRICS_PORT=0", "--foundry.metrics.state-interval=5s")
+            startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms", "--METRICS_PORT=0", "--foundry.metrics.state-interval=1s")
                 .use { orchestrator ->
                     startRole(env, "worker", "--METRICS_PORT=0", "--foundry.worker.heartbeat-interval=200ms", handler = handler).use { worker ->
                         val channel = useApi(api, planted)

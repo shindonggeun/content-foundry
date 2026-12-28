@@ -103,7 +103,7 @@ class MetricsServerTest {
         "--METRICS_BIND_ADDRESS=, METRICS_BIND_ADDRESS",
         "--METRICS_ALLOWED_HOSTS=localhost:9464, METRICS_ALLOWED_HOSTS",
         "--METRICS_ALLOWED_HOSTS=*, METRICS_ALLOWED_HOSTS",
-        "--foundry.metrics.state-interval=4s, state-interval",
+        "--foundry.metrics.state-interval=999ms, state-interval",
     )
     fun `wrong settings stop the start`(setting: String, name: String) = assertStops(name, setting)
 
