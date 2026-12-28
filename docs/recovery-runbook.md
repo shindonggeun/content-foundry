@@ -16,10 +16,11 @@ P1부터 로컬 회복 훈련에 사용한다. 공유 환경에서 실행하는 
 | 화면이 모든 요청에 500 | 화면 서버 로그에서 `WEB_ALLOWED_HOSTS`, `API_ORIGIN` 형식 오류 확인. 이름은 포트와 스킴 없이, 주소는 origin만 적고 재기동 | 로그인 화면 표시 |
 | outbox 지연 증가 | broker health, relay 오류, oldest age와 만료 claim 확인. 장애 해소 뒤 relay가 원래 eventId로 재발행 | 중복 전달이 inbox no-op, outbox backlog 감소 |
 | DB 장애 또는 worker 포화 | 해당 consumer만 pause. DB pool과 오류, 슬롯·on-hold offset 확인 후 제한 재개 | 미커밋 레코드 복귀, poison DLT 증가 없음 |
-| `RUNNING` 정체 | job generation과 heartbeat를 기록. 로컬 작업은 만료 복구, 외부 작업은 제출 여부 대조. 자동 회수는 #21에서 들어오며, 그전에는 `SELECT id, worker_id, lease_until FROM jobs WHERE status = 'RUNNING' AND lease_until < CURRENT_TIMESTAMP`로 찾기만 하고 손으로 상태를 바꾸지 않는다 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
-| poison DLT | 원본 topic/partition/offset, schema, 오류 및 DLT 발행 상태 확인. 계약 또는 데이터 오류 수정. DLT가 들어오는 #21 전에는 worker가 그 토픽의 소비를 멈추고 ERROR 로그에 위치를 남긴다 | 현재 주체·채널·revision·generation 검증 및 승인된 재처리 |
-| 업무 실패 DLT | retry 소진 원인과 현재 승인 상태 확인. 조치 후 re-drive는 새 event ID/generation으로 기록 | retry가 합법적인 상태이고 중복 외부 효과 없음 |
-| 외부 효과 불명 | reconciliation 상태 유지. 요청 키, remote ID, 공급사·업로드 상태 확인 | 이미 반영된 효과를 연결하거나 미반영 증거와 승인으로 재실행 |
+| `RUNNING` 정체 | lease가 만료된 작업은 `orchestrator`가 5초마다 회수한다. `SELECT id, type, worker_id, lease_until FROM jobs WHERE status = 'RUNNING' AND lease_until < CURRENT_TIMESTAMP - INTERVAL '1 minute'`에 행이 있으면 회수가 멈춘 것이다. `orchestrator`가 떠 있는지, 로그에 `job-recovery` 스레드의 WARN이 있는지, 그 버전이 아는 작업 종류인지 본다. 손으로 상태를 바꾸지 않는다. 만료되지 않은 채 오래 도는 작업은 돌아오지 않는 handler일 수 있으므로 worker를 재시작한다 | 새 작업 시도가 하나로 수렴하고 오래된 token으로 결과를 쓸 수 없음 |
+| poison DLT | 원본 topic/partition/offset, schema, 오류 및 DLT 발행 상태 확인. 계약 또는 데이터 오류 수정. DLT는 다음 PR(#21)에서 들어온다. 그전에는 worker가 그 토픽의 소비를 멈추고 ERROR 로그에 위치를 남긴다 | 현재 주체·채널·revision·generation 검증 및 승인된 재처리 |
+| 업무 실패(`FAILED`) | DLT에는 없다. `jobs.last_error_code`와 `job_attempts`의 `outcome`, `error_code`로 원인과 현재 승인 상태 확인. 조치 후 재시도는 새 event ID/generation으로 기록하며, 그 API는 다음 PR(#21)에서 들어온다 | retry가 합법적인 상태이고 중복 외부 효과 없음 |
+| `WAITING_DEPENDENCY` 정체 | `job_dependencies`에서 필요한 작업의 상태 확인. 모두 `SUCCEEDED`면 마지막 성공에서 5~6분 뒤 `orchestrator`가 연다. 실패한 작업이 있으면 그 작업의 원인부터 해결 | 후속 작업의 명령이 한 번만 나감 |
+| 외부 효과 불명(`NEEDS_RECONCILIATION`) | 상태 유지. 자동으로 풀리지 않고, 대조 결과를 적는 API는 다음 PR(#21)에서 들어온다. 요청 키, remote ID, 공급사·업로드 상태 확인 | 이미 반영된 효과를 연결하거나 미반영 증거와 승인으로 재실행 |
 | object 저장과 DB 반영 불일치 | object hash·attempt·최종 참조 대조. 검증된 object만 연결. 정리 전 유예·역참조 검사 | 승인 hash와 실제 파일 일치 |
 | 파일은 `EXPIRED`인데 최종 object가 있음 | 확정 도중 멈춘 뒤 다시 요청하지 않은 파일. 후보는 `assets`에서 `status = 'EXPIRED' AND temp_key IS NOT NULL`인 행이고, 그 `object_key`가 저장소에 있는지 확인. 자동으로 지우지 않으므로 `assets.object_key`와 해시를 기록하고 필요하면 새로 접수 | 새 파일이 `READY`. 남은 object는 참조가 없음을 확인한 뒤 수동 삭제 |
 | 파일은 `READY`인데 object가 없거나 해시가 다름 | 버킷 복원 시점과 `assets`의 해시·크기를 대조. 같은 해시의 백업만 같은 키로 복원 | 조회가 200이고 해시 일치. 복원할 수 없으면 새 파일로 접수하고 이전 승인 무효화 |

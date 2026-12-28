@@ -1,6 +1,6 @@
 # Kafka 기반 비동기 워크플로 설계
 
-전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구, 푸시 전송, 오래된 알림 정리로 한정한다.
+전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구, 잃은 결합 복구, 푸시 전송, 오래된 알림 정리로 한정한다.
 
 ## 토픽과 병렬 실행
 
@@ -77,17 +77,49 @@ sequenceDiagram
 
 ### 실행과 완료
 
-작업 종류마다 handler 하나가 업무를 맡고, 스레드, heartbeat, 완료는 공통 실행기가 맡는다. handler는 정상으로 돌아오면 성공, 예외를 던지면 실패다.
+작업 종류마다 handler 하나가 업무를 맡고, 스레드, heartbeat, 결과 기록은 공통 실행기가 맡는다. handler는 정상으로 돌아오면 성공, 예외를 던지면 실패다.
 
 - **자리**: 작업 종류마다 `foundry.worker.slots`(기본 1)개다. 마지막 자리를 내주면 구독을 멈추고, 꽉 찼다가 비면 재개한다. 멈춘 동안에도 poll은 계속하므로 파티션을 잃지 않는다. 자리 수와 멈춤 요청은 한 잠금에서 바꿔 재개 신호를 잃지 않는다. 봉투 결함은 자리를 잡기 전에 걸러진다.
 - **heartbeat**: 실행 직전에 한 번, 그 뒤 15초마다 lease를 지금부터 60초로 늘린다. 시작 heartbeat가 거절되거나 실패하면 실행하지 않는다. 실행 중의 일시 실패는 다음 주기에 다시 보낸다. 한 번은 최대 약 25초(연결 대기 5초, 소켓 제한 15초와 취소 약 5초)라, 한 번 끝까지 막혀도 마지막 성공에서 약 55초 뒤에 다시 보낸다. 쿼리 제한 10초는 서버에 취소를 요청하는 방식이라 서버가 응답 없이 멈추면 듣지 않는다. 그래서 orchestrator와 worker의 연결에 `socketTimeout` 15초를 둔다. `api`가 함께 켜진 프로세스에는 두지 않는다. Flyway가 같은 연결로 더 오래 걸리는 migration을 돌린다.
 - **lease 상실**: heartbeat가 거절되거나, 마지막으로 성공한 heartbeat를 부르기 직전부터 60초가 지나면 handler에 알리고(`lease.lost`) 스레드를 interrupt한다. 그 뒤의 결과는 버린다. DB는 그 뒤의 시각부터 lease를 세므로 worker가 먼저 안다. 만료는 DB를 부르지 않는 스레드가 판정해, heartbeat가 모두 막혀 있어도 늦지 않는다. 막힌 heartbeat는 완료와 자리 반납을 막지 않고, 완료를 시작한 뒤에 온 거절은 무시한다.
 - **완료**: 작업 `SUCCEEDED`, 시도 마감, `JOB_SUCCEEDED` 이벤트를 함께 커밋한다. 결과 값은 `jobs`에 두지 않는다. 산출물은 그 테이블을 만드는 기능이 같은 트랜잭션에 더한다.
-- **조건**: heartbeat와 완료는 작업 행을 먼저 잠근 뒤 generation, token, `RUNNING`, 만료 전을 `clock_timestamp()`로 검사한다. 잠금과 검사를 한 `UPDATE`로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때 PostgreSQL이 조건을 다시 검사하지 않아 기다리는 동안 지난 만료를 놓친다.
-- **예외**: 작업을 `RUNNING`으로 두고 heartbeat만 멈춘다. worker가 죽은 것과 같은 상태라 lease 회수(#21) 하나로 복구한다. 분류하지 않은 예외는 결과를 모르는 것이므로 `FAILED`로 닫지 않는다.
+- **조건**: heartbeat, 완료, 실패 기록은 작업 행을 먼저 잠근 뒤 generation, token, `RUNNING`, 만료 전을 `clock_timestamp()`로 검사한다. 잠금과 검사를 한 `UPDATE`로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때 PostgreSQL이 조건을 다시 검사하지 않아 기다리는 동안 지난 만료를 놓친다.
+- **예외**: [실패 기록](#실패-기록)의 규칙으로 상태와 시도를 닫는다. lease를 잃었거나 종료 중이면 interrupt 때문에 난 예외일 수 있어 적지 않는다. 완료를 커밋하다 난 예외도 실패로 다시 적지 않는다. 이미 커밋됐을 수 있기 때문이다. 적지 못한 작업은 `RUNNING`으로 남고 heartbeat가 멈춘다. worker가 죽은 것과 같은 상태라 lease 회수가 되살린다.
 - **종료**: 구독을 작업 종류마다 차례로 멈추고(종류마다 최대 10초) 실행 중인 작업을 모두 합쳐 20초까지 기다린다. 그동안 heartbeat는 계속 보낸다. 끝나지 않은 작업은 interrupt하고, 그 뒤에는 정상으로 돌아와도 결과를 버리고 `RUNNING`으로 남긴다. 배포의 종료 유예는 이 시간의 합보다 길어야 한다.
 
-DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다. 막힌 heartbeat는 작업이 끝난 뒤에도 최대 25초 동안 하나를 더 잡는다. 자리나 종류를 늘리면 `maximum-pool-size`(4)도 올린다. `orchestrator`는 relay, 결과 이벤트, 알림 요청, 푸시의 스레드 넷이 하나씩 써서 4개를 모두 쓸 수 있다. 스레드를 더하면 함께 올린다. 푸시를 보내는 동안에는 연결을 잡지 않는다.
+DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다. 막힌 heartbeat는 작업이 끝난 뒤에도 최대 25초 동안 하나를 더 잡는다. 자리나 종류를 늘리면 `maximum-pool-size`(4)도 올린다. `orchestrator`는 relay, 결과 이벤트, 알림 요청, 푸시, 복구의 스레드 다섯이 하나씩 쓰므로 5로 올려 둔다. 스레드를 더하면 함께 올린다. 푸시를 보내는 동안에는 연결을 잡지 않는다.
+
+### 실패 기록
+
+handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 종류인지는 코드의 `JobType.externalEffect`가 정한다. 다시 실행하면 외부에 같은 효과나 비용이 두 번 생길 수 있는 종류만 `true`다.
+
+| handler가 던진 것 | 외부 효과 없음 | 외부 효과 있음 | 시도 `outcome` |
+| --- | --- | --- | --- |
+| `RetryableJobException`. 외부에 접수되지 않은 것이 확실한 일시 오류 | `RETRY_WAIT` | `RETRY_WAIT` | `RETRYABLE_ERROR` |
+| `PermanentJobException`. 다시 해도 같은 실패 | `FAILED` | `FAILED` | `PERMANENT_ERROR` |
+| 그 밖. 결과를 모름 | `RETRY_WAIT` | `NEEDS_RECONCILIATION` | `RETRYABLE_ERROR` / `OUTCOME_UNKNOWN` |
+
+- `RETRY_WAIT`로 갈 작업이 시도를 다 썼으면(`attempt >= max_attempts`, 기본 3) `FAILED`로 닫는다. 판정은 DB가 한다.
+- 다음 시도는 첫 실패 10초, 두 번째 30초, 그 뒤 2분 뒤다. 공급사가 알려 준 시간이 더 길면 그 시간을 따른다. 작업 종류마다 자리가 하나라 시각을 흩뜨리지 않는다.
+- `last_error_code`에는 예외가 가진 코드나 `UNCLASSIFIED_ERROR`를 적고, 성공하면 지운다. 예외 메시지는 DB와 로그 어디에도 남기지 않는다.
+- `FAILED`로 닫을 때만 `JOB_FAILED` 이벤트를 함께 커밋한다. 업무 실패는 DLT로 보내지 않는다. 상태, 시도, 이벤트가 DB에 있어 DLT에 옮길 것이 없다.
+
+### 복구 스캔
+
+`orchestrator`의 스레드 하나가 Kafka가 다시 깨워 주지 않는 작업을 DB에서 찾는다. 상태와 새 명령(outbox)만 함께 커밋하고 발행은 relay가 맡는다.
+
+| 스캔 | 주기 | 대상 | 바뀌는 상태 |
+| --- | --- | --- | --- |
+| 다시 시도 | 5초 | `RETRY_WAIT`이고 `next_run_at`이 지남 | `READY`, generation +1, 새 명령 |
+| lease 회수 | 5초 | `RUNNING`이고 `lease_until`이 지남 | 외부 효과가 있으면 `NEEDS_RECONCILIATION`, 시도를 다 썼으면 `FAILED`와 `JOB_FAILED`, 나머지는 `READY`, generation +1, 새 명령 |
+| 잃은 결합 | 60초 | 필요한 작업이 모두 `SUCCEEDED`가 된 지 5분이 지났는데 `WAITING_DEPENDENCY` | `READY`, 새 명령. generation은 그대로 |
+
+- 한 번에 20개씩 `FOR UPDATE SKIP LOCKED`로 잡는다. 프로세스가 여럿이어도 한 작업은 한 번만 바뀌고, 다른 트랜잭션이 잡은 작업은 다음 주기로 넘어간다. 묶음이 가득 차면 쉬지 않고 이어서 찾는다.
+- 회수한 시도는 `outcome`과 오류 코드를 `LEASE_EXPIRED`로 닫는다. 열린 시도가 하나가 아니면 ERROR 로그에 작업 ID를 남기고 회수는 계속한다. 예외를 던지면 어긋난 작업 하나가 매번 묶음을 되돌려 다른 작업까지 회수하지 못한다.
+- 만료와 시각은 `CURRENT_TIMESTAMP`로 비교한다. 트랜잭션을 시작한 시각이라 늦게 잡을 뿐 일찍 잡지 않는다. `clock_timestamp()`로 비교하면 부분 인덱스를 쓰지 못한다. 기다리지 않고 잠그므로 [실행과 완료](#실행과-완료)의 "조건"이 막는 문제도 생기지 않는다.
+- 잃은 결합 스캔은 받쳐 줄 인덱스가 없어 `jobs`를 모두 읽는다. 그래서 주기가 길다. `jobs`가 커지면 `WAITING_DEPENDENCY`의 부분 인덱스를 더한다. 5분 유예는 정상 결합을 앞지르지 않기 위한 것이고, 앞질러도 뒤에 온 이벤트는 열 작업이 없어 명령이 두 번 나가지 않는다.
+- 이 버전이 모르는 작업 종류는 건드리지 않는다.
+- 필요한 작업이 실패하면 후속 작업은 `WAITING_DEPENDENCY`로 남는다. 실패한 작업을 다시 실행해 성공하면 결합이 연다.
 
 ### 완료 결합
 
@@ -95,7 +127,7 @@ DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat
 
 | 이벤트 | inbox 기록(`orchestrator-v1`) |
 | --- | --- |
-| `JOB_SUCCEEDED` | `ACCEPTED`. 열 작업이 없어도 같다 |
+| `JOB_SUCCEEDED`, `JOB_FAILED` | `ACCEPTED`. 열 작업이 없어도 같다. 실패는 아무것도 열지 않는다 |
 | 모르는 종류 | `IGNORED` `UNKNOWN_EVENT_TYPE`. offset을 확정하고 넘긴다 |
 | 이미 처리한 `eventId` | 쓰지 않고 offset만 확정 |
 
@@ -140,16 +172,16 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 - 알림을 요청하는 기능은 아직 없다. 종류와 받는 쪽만 있고, 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 운영 handler가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 가짜 작업은 테스트에만 있다. 후속 작업을 만드는 운영 fan-out도 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
-- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. `orchestrator`도 결과 이벤트의 봉투 결함에 같은 방식으로 멈추며 relay는 계속 돈다. DLT는 #21이 더한다.
+- 봉투가 깨졌거나 지원하지 않는 버전이면 그 worker가 토픽 소비를 멈추고 offset을 확정하지 않는다. 레코드는 같은 그룹의 다른 worker로 넘어가 그 worker도 멈추고, 다시 시작해도 같은 레코드에서 멈춘다. `orchestrator`도 결과 이벤트의 봉투 결함에 같은 방식으로 멈추며 relay와 복구 스캔은 계속 돈다. DLT는 다음 PR(#21)이 더한다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
-- 만료된 lease를 회수하지 않는다. worker가 죽거나, 업무가 예외로 끝나거나, 완료를 커밋하지 못하면 작업이 `RUNNING`으로 남고 기다리던 후속 작업도 `WAITING_DEPENDENCY`로 남는다(#21).
-- offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수(#21)가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
+- 외부 효과가 있는 작업 종류는 아직 없다. 실패한 작업의 재시도, 취소, `NEEDS_RECONCILIATION`의 대조는 다음 PR(#21)의 API가 더한다. 그전에는 `FAILED`와 `NEEDS_RECONCILIATION`에서 움직이지 않는다.
+- 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없다.
+- offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
 - 결합은 승인과 revision을 아직 보지 않는다. 지금 작업의 대상은 채널뿐이다.
-- 결과 이벤트를 잃으면 후속 작업을 다시 여는 경로가 없어 `WAITING_DEPENDENCY`로 남는다.
 - 이벤트별 `payload` 검사는 아직 없다.
 - 구독은 Kafka 기본 assignor와 `group.protocol`을 쓴다. 바꾸면 rebalance 중의 offset 확정과 재전달을 다시 확인해야 한다.
 - 구독 재개가 진행 중인 poll과 겹치면 다음 레코드의 offset 확정이 한 번 조용히 빠질 수 있다(spring-kafka가 poll을 깨우는 신호를 확정 중에 받으면 무시한다). 같은 파티션의 뒤 레코드가 함께 확정하고, 그 전에 다시 받아도 inbox가 중복으로 거른다. 앞 레코드를 건너뛰지는 않는다.
-- 돌아오지 않는 handler는 자리를 계속 잡는다. 최대 실행 시간은 아직 없다.
+- 돌아오지 않는 handler는 heartbeat를 계속 보내므로 회수되지 않고 자리를 계속 잡는다. 최대 실행 시간은 아직 없다.
 - 수락은 `CURRENT_TIMESTAMP`를 쓴다. 트랜잭션을 시작한 시각이라 잠금을 기다린 만큼 lease가 짧지만, 시작 heartbeat가 실제 시각으로 다시 잡는다. 잠금을 기다린 뒤 lease를 검사하는 코드는 `clock_timestamp()`를 쓴다.
 
 ## Lease · 실패 분류
@@ -159,13 +191,13 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 | 배치 직후 포화 또는 일시 DB 불가 | durable acceptance 이전이면 해당 offset을 보존하고 간격을 둔 재시도·알림. 횟수를 다 써도 레코드를 건너뛰지 않는다 |
 | 명령 주소/스키마 손상, 지원하지 않는 버전 | 원인과 원본 위치를 안전한 메타데이터로 남기고 DLT 발행 확인 후 ACK |
 | 업무의 일시 오류 | `RETRY_WAIT` + `next_run_at`. due scheduler가 `READY`와 새 generation/eventId를 같은 트랜잭션으로 발행 |
-| 로컬 작업 lease 만료 | 만료 여부를 원자적으로 확인해 회수. 이전 token의 heartbeat/완료는 거절 |
+| 로컬 작업 lease 만료 | 만료 여부를 원자적으로 확인해 회수. 이전 token의 heartbeat/완료/실패 기록은 거절 |
 | 사람 작업 대기 | `AWAITING_INPUT`. 슬롯과 lease 해제, 재개 시 변경된 입력과 승인을 다시 확인 |
-| 외부 효과 또는 비용 결과 불명 | `NEEDS_RECONCILIATION`. 외부 식별자와 요청 기록을 대조한 후 승인된 조치 |
-| 최대 시도 소진 | `FAILED` + terminal event 및 DLT. 관리자 re-drive는 현재 DB 상태로 재검증 후 새 generation |
+| 외부 효과 또는 비용 결과 불명. 그런 종류의 lease 만료도 같다 | `NEEDS_RECONCILIATION`. 외부 식별자와 요청 기록을 대조한 후 승인된 조치 |
+| 최대 시도 소진, 다시 해도 같은 실패 | `FAILED` + `JOB_FAILED`. DLT에는 보내지 않는다. 관리자 re-drive는 현재 DB 상태로 재검증 후 새 generation |
 | 취소 | 대기·수락 상태는 현재 lease/generation을 무효화. 외부 요청 진행 중이면 대조가 끝날 때까지 결과 확정 보류 |
 
-업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. `attempt`는 되돌리지 않으며, 재처리와 실패가 아닌 중단 뒤의 재개는 `max_attempts`를 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
+업무 retry는 논리 job ID를 유지한다. 원본 relay 재전송은 이벤트 ID도 유지한다. 업무 재배정은 generation을 증가시키고 새 이벤트 ID를 사용한다. generation은 새 명령을 낼 때만 오르고, `FAILED`처럼 끝내는 전이에서는 오르지 않는다. 외부에 보내는 요청의 키는 `<jobId>:<generation>`으로 만든다. 외부 효과가 있는 종류의 generation은 앞의 요청이 접수되지 않은 것이 확실할 때만 오르므로, 키마다 한 번만 보내면 중복 요청이 없다. `attempt`는 되돌리지 않으며, 재처리와 실패가 아닌 중단 뒤의 재개는 `max_attempts`를 늘린다. 이벤트가 다른 partition이나 순서로 도착해도 상태의 단조 전이와 현재 승인 조건을 확인한다.
 
 heartbeat 15초, lease 60초로 시작한다. heartbeat 주기는 lease의 1/3을 넘지 못하고, 넘으면 worker가 뜨지 않는다. worker 또는 relay가 생긴 효과를 잃지 않도록 파일은 attempt별 임시 경로에 쓴 뒤 checksum을 검사하고, 유효 token이 확보한 결과만 참조한다.
 
