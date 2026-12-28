@@ -23,6 +23,7 @@ export const question = (seq: number, text = `질문 ${seq}`): Message => ({
   role: 'USER',
   text,
   createdAt: AT,
+  template: null,
   answer: null,
 });
 
@@ -32,6 +33,7 @@ export const answer = (seq: number, text: string, values: Partial<NonNullable<Me
   role: 'ASSISTANT',
   text,
   createdAt: AT,
+  template: null,
   answer: {
     state: 'COMPLETED',
     reason: null,
