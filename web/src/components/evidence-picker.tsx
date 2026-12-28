@@ -15,7 +15,7 @@ export type Evidence = { assetId: string; label: string };
 const isImageOf = (channelId: string, { channel, upload }: ImportItem) =>
   channel.channelId === channelId && upload.kind === 'IMAGE';
 
-/** 고를 수 있는 증빙. 이 채널에서 이번에 가져온 이미지와 앞 기록의 증빙뿐이다. 채널의 파일 목록을 주는 API 는 없다. */
+/** 고를 수 있는 증빙. 이 채널에서 이번에 가져온 이미지와 앞 기록의 증빙뿐이다. 파일 보관함의 파일은 고르지 않는다. */
 export function useEvidence(channelId: string, previous: string | null): { options: Evidence[]; uploading: boolean } {
   const { items } = useImports();
   const imported = items.flatMap(({ file, step, asset, upload }) =>

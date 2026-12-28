@@ -54,7 +54,14 @@ export function ImportsProvider({ children }: { children: ReactNode }) {
     if (!currentId) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const update: Update = (change) => !signal.aborted && setItems(withChange(currentId, change));
+    const update: Update = (change) => {
+      if (signal.aborted) return;
+      setItems(withChange(currentId, change));
+      if (change.step !== 'done') return;
+      // 보관함을 보는 동안 뒤에서 끝난 파일이 보이게 한다
+      void client.invalidateQueries({ queryKey: ['assets'] });
+      void client.invalidateQueries({ queryKey: ['storage-usage'] });
+    };
     start(update, signal)?.catch((failure: unknown) => {
       if (signal.aborted) return;
       const error = failure instanceof ApiError ? failure : null;

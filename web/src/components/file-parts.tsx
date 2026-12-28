@@ -9,11 +9,13 @@ export function localTime(instant: string): string {
 
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes}B`;
-  const [value, unit] = bytes < 1024 * 1024 ? [bytes / 1024, 'KiB'] : [bytes / 1024 / 1024, 'MiB'];
+  let [value, unit] = [bytes / 1024, 'KiB'];
+  if (value >= 1024) [value, unit] = [value / 1024, 'MiB'];
+  if (value >= 1024) [value, unit] = [value / 1024, 'GiB'];
   return `${value.toLocaleString('ko-KR', { maximumFractionDigits: 1 })}${unit}`;
 }
 
-const RIGHTS: Record<Asset['rightsStatus'], string> = {
+export const RIGHTS: Record<Asset['rightsStatus'], string> = {
   REVIEW_REQUIRED: '이용 권리 확인 안 됨',
   CLEARED: '이용 권리 확인됨',
   NOT_PUBLISHABLE: '공개할 수 없음',
