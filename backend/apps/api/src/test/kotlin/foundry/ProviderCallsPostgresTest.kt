@@ -1,0 +1,397 @@
+package foundry
+
+import foundry.adapter.provider.FakeProvider
+import foundry.adapter.provider.FakeProvider.Scenario
+import foundry.application.budget.BudgetLedger
+import foundry.application.budget.OpenRequest
+import foundry.application.budget.ProviderCall
+import foundry.application.budget.ProviderCalls
+import foundry.application.budget.ProviderRequestUnresolvedException
+import foundry.application.budget.Reservation
+import foundry.application.budget.ReserveCommand
+import foundry.application.job.JobStatus
+import foundry.application.job.PermanentJobException
+import foundry.application.job.RetryableJobException
+import foundry.application.job.attemptEnd
+import foundry.application.provider.ImageInput
+import foundry.application.provider.PreparedRequest
+import foundry.application.provider.ProviderPort
+import foundry.application.provider.ProviderRequest
+import foundry.application.provider.ProviderRequestRef
+import foundry.application.provider.ProviderResponseLostException
+import foundry.application.provider.ProviderUnavailableException
+import foundry.application.provider.SourceMode
+import foundry.application.provider.UsageOutcome
+import foundry.application.provider.UsageReceipt
+import foundry.support.BUDGET_NOW
+import foundry.support.PostgresApiTest
+import foundry.support.TestAccount
+import foundry.support.poolUsage
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import org.springframework.transaction.support.TransactionTemplate
+import java.io.IOException
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+/** 예약, 제출 표시, 제출, 정산의 순서와 중간에 멈춘 실행. P1-20. 실행이 멈춘 것은 앞의 단계만 불러서 만든다. */
+@PostgresApiTest
+class ProviderCallsPostgresTest @Autowired constructor(
+    private val jdbc: JdbcClient,
+    private val ledger: BudgetLedger,
+    transactions: PlatformTransactionManager,
+) {
+    private val transaction = TransactionTemplate(transactions)
+    private val job = UUID.randomUUID()
+    private lateinit var account: TestAccount
+    private lateinit var pool: UUID
+
+    @BeforeEach
+    fun openAccount() {
+        account = TestAccount(jdbc)
+        pool = account.pool("5")
+    }
+
+    @Test
+    fun `a successful call settles the actual usage`() {
+        val fake = FakeProvider()
+        val calls = calls(fake) {
+            // 커밋하지 않은 표시는 트랜잭션 밖에서 보이지 않는다
+            assertEquals(listOf("SUBMITTED"), account.states())
+            assertEquals("1/0", jdbc.poolUsage(pool))
+        }
+        val open = calls.submit(call(1))
+        assertEquals("1/0", jdbc.poolUsage(pool))
+        assertEquals(1, calls.collect(open)?.artifacts?.size)
+        assertEquals("0/1", jdbc.poolUsage(pool))
+        assertEquals(listOf("SETTLED"), account.states())
+        assertEquals(1, fake.submitCount(call(1).requestKey))
+    }
+
+    @Test
+    fun `an unfinished request is not settled and nothing is called inside a transaction`() {
+        val fake = FakeProvider(Scenario.STAY_ACCEPTED)
+        val calls = calls(fake)
+        assertThrows(IllegalStateException::class.java) { transaction.execute { calls.submit(call(1)) } }
+        assertEquals(emptyList<String>(), account.states())
+        val open = calls.submit(call(1))
+        assertThrows(IllegalStateException::class.java) { transaction.execute { calls.collect(open) } }
+        assertNull(calls.collect(open))
+        assertEquals(listOf("SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    @Test
+    fun `a call over the budget sends nothing and fails the job`() {
+        val fake = FakeProvider()
+        ledger.changePolicy(pool, 1, BigDecimal.ZERO, blocked = false)
+        val failure = assertThrows(PermanentJobException::class.java) { calls(fake).submit(call(1)) }
+        assertEquals("BUDGET_EXHAUSTED" to JobStatus.FAILED, failure.errorCode to statusAfter(failure))
+        assertEquals(0, fake.submitCount(call(1).requestKey))
+    }
+
+    /** 접수되지 않은 것이 확실한 유일한 경우다. 다음 실행은 새 키로 새로 예약한다. */
+    @Test
+    fun `a rejected request releases its reservation`() {
+        val failure = assertThrows(RetryableJobException::class.java) { calls(FakeProvider(Scenario.REJECT)).submit(call(1)) }
+        assertEquals("PROVIDER_REJECTED" to Duration.ofSeconds(30), failure.errorCode to failure.retryAfter)
+        assertEquals(JobStatus.RETRY_WAIT, statusAfter(failure))
+        assertEquals(listOf("RELEASED") to "0/0", account.states() to jdbc.poolUsage(pool))
+        calls(FakeProvider()).submit(call(2))
+        assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    /** 요청이 닿기 전에 끊겼는지 응답만 잃었는지 구분할 수 없다. */
+    @ParameterizedTest
+    @EnumSource(Scenario::class, names = ["LOSE_REQUEST", "LOSE_RESPONSE"])
+    fun `a lost response keeps the reservation and is never sent again`(scenario: Scenario) {
+        val fake = FakeProvider(scenario)
+        val calls = calls(fake)
+        val failure = assertThrows(ProviderResponseLostException::class.java) { calls.submit(call(1)) }
+        assertEquals(JobStatus.NEEDS_RECONCILIATION, statusAfter(failure))
+        assertEquals(listOf("UNKNOWN") to "1/0", account.states() to jdbc.poolUsage(pool))
+
+        val again = listOf(1, 2, 2).map { runCatching { calls.submit(call(it)) } }
+        if (scenario == Scenario.LOSE_RESPONSE) {
+            // 접수 기록을 찾아 잇는다
+            assertEquals(1, again.map { it.getOrThrow() }.toSet().size)
+            assertEquals(1, calls.collect(again.first().getOrThrow())?.artifacts?.size)
+            assertEquals(listOf("SETTLED") to "0/1", account.states() to jdbc.poolUsage(pool))
+        } else {
+            again.forEach { assertUnresolved(it) }
+            assertEquals(listOf("UNKNOWN") to "1/0", account.states() to jdbc.poolUsage(pool))
+        }
+        assertEquals(listOf(1, 0), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+    }
+
+    /** 응답을 기다리다 종료됐다. 적지 못해도 제출 표시가 남는다. */
+    @Test
+    fun `an interrupted submit is never sent again`() {
+        val fake = FakeProvider()
+        val calls = calls(fake) {
+            Thread.currentThread().interrupt()
+            throw InterruptedException()
+        }
+        try {
+            assertThrows(InterruptedException::class.java) { calls.submit(call(1)) }
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals("1/0", jdbc.poolUsage(pool))
+        assertUnresolved(runCatching { calls(fake).submit(call(2)) })
+        assertEquals(listOf("UNKNOWN"), account.states())
+        assertEquals(listOf(0, 0), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+    }
+
+    /** 보냈는지 알 수 없으므로 공급사에 기록이 없어도 다시 내지 않는다. 사람이 보내지 않은 것을 확인하면 열린다. */
+    @Test
+    fun `a crash after the submit mark stays unresolved until a person closes it`() {
+        val stopped = reserve(call(1))
+        assertTrue(ledger.markSubmitting(stopped, clock.instant()))
+        val fake = FakeProvider()
+        (2..3).forEach { generation ->
+            val answer = runCatching { calls(fake).submit(call(generation)) }
+            assertUnresolved(answer)
+            assertEquals(JobStatus.NEEDS_RECONCILIATION, statusAfter(answer.exceptionOrNull()!!))
+        }
+        assertEquals(listOf("UNKNOWN") to "1/0", account.states() to jdbc.poolUsage(pool))
+
+        ledger.settle(stopped, released(call(1)), clock.instant())
+        calls(fake).submit(call(4))
+        assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+        assertEquals(listOf(0, 0, 0, 1), (1..4).map { fake.submitCount(call(it).requestKey) })
+    }
+
+    /** 표시가 없으면 보낸 적이 없다. 풀지 않으면 한도가 묶인 채 남는다. */
+    @Test
+    fun `a crash before the submit mark is released by the next generation`() {
+        reserve(call(1))
+        calls(FakeProvider()).submit(call(2))
+        assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    @Test
+    fun `a stale run that wakes up after its reservation was released sends nothing`() {
+        val stale = reserve(call(1))
+        val fake = FakeProvider(Scenario.STAY_ACCEPTED)
+        calls(fake).submit(call(2))
+        assertFalse(ledger.markSubmitting(stale, clock.instant()))
+        assertUnresolved(runCatching { calls(fake).submit(call(1)) })
+        assertEquals(listOf(0, 1), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+        assertEquals(listOf("RELEASED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    /** 풀려는 순간 옛 실행이 제출 표시를 커밋한다. 기다리기 전에 읽은 상태로 풀면 둘 다 보낸다. */
+    @Test
+    fun `a reservation that is being submitted is not released`() {
+        val stopped = reserve(call(1))
+        val fake = FakeProvider()
+        val marking = "UPDATE provider_requests SET state = 'SUBMITTED', submit_started_at = now() WHERE id = '$stopped'"
+        val answer = account.race(1, holding = marking) { runCatching { calls(fake).submit(call(2)) } }.single()
+        assertUnresolved(answer)
+        assertEquals(listOf("UNKNOWN") to "1/0", account.states() to jdbc.poolUsage(pool))
+        assertEquals(0, submits(fake))
+    }
+
+    /** 다른 계정의 예약은 그 계정을 잠가야 풀 수 있어 사람에게 맡긴다. DB 도 작업의 열린 요청을 하나만 받는다. */
+    @Test
+    fun `a reservation left in another account stops the job from reserving again`() {
+        val stopped = reserve(call(1))
+        val other = TestAccount(jdbc).also { it.pool("5") }
+        val moved = call(2).copy(accountId = other.id, model = other.model)
+        assertUnresolved(runCatching { calls(FakeProvider()).submit(moved) })
+        assertEquals(listOf("RESERVED") to emptyList<String>(), account.states() to other.states())
+        val rejected = assertThrows(DataIntegrityViolationException::class.java) {
+            jdbc.sql(
+                """
+                INSERT INTO provider_requests (id, request_key, job_id, account_id, price_version_id, model, capability, unit,
+                    estimated_max, input_hash, created_at)
+                SELECT gen_random_uuid(), request_key || '-2', job_id, account_id, price_version_id, model, capability, unit,
+                    estimated_max, input_hash, created_at
+                FROM provider_requests WHERE id = ?
+                """,
+            ).param(stopped).update()
+        }
+        assertTrue("provider_requests_open_job_key" in rejected.message.orEmpty(), rejected.message)
+    }
+
+    /** 접수된 뒤 적기 전에 멈췄거나, 적은 뒤에 멈췄다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a redispatched job picks up the accepted request instead of sending a new one`(recorded: Boolean) {
+        val fake = FakeProvider()
+        val stopped = reserve(call(1))
+        ledger.markSubmitting(stopped, clock.instant())
+        val accepted = fake.submit(fake.prepare(ProviderRequest(call(1).requestKey, IMAGE, clock.instant())))
+        if (recorded) ledger.recordSubmission(stopped, accepted.ref)
+
+        // 입력이 바뀌었으면 그 결과를 쓸 수 없지만, 열린 요청이 있는 동안은 새로 보내지도 않는다
+        assertUnresolved(runCatching { calls(fake).submit(call(2).copy(input = IMAGE.copy(prompt = "산"))) })
+        val open = calls(fake).submit(call(2))
+        assertEquals(OpenRequest(stopped, accepted.ref), open)
+        assertEquals(1, calls(fake).collect(open)?.artifacts?.size)
+        assertEquals(listOf("SETTLED") to "0/1", account.states() to jdbc.poolUsage(pool))
+        assertEquals(listOf(1, 0), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+    }
+
+    /** 조회가 실패한 것은 기록이 없는 것과 다르다. */
+    @Test
+    fun `a provider that cannot be asked changes nothing`() {
+        val paid = FakeProvider()
+        val down = object : ProviderPort by paid {
+            override fun find(requestKey: String) = throw ProviderUnavailableException(IOException())
+            override fun poll(ref: ProviderRequestRef) = throw ProviderUnavailableException(IOException())
+        }
+        ledger.markSubmitting(reserve(call(1)), clock.instant())
+        assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(call(2)) }
+        assertEquals(listOf("SUBMITTED"), account.states())
+
+        val otherJob = ProviderCall(UUID.randomUUID(), 1, account.id, account.model, IMAGE)
+        calls(paid).run { collect(submit(otherJob)) }
+        assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(otherJob.copy(generation = 2)) }
+        assertEquals(listOf("SUBMITTED", "SETTLED"), account.states())
+    }
+
+    /** 정산한 뒤 작업의 결과를 적기 전에 멈췄다. */
+    @Test
+    fun `a redispatched job reuses the paid result instead of buying it again`() {
+        val fake = FakeProvider()
+        val calls = calls(fake)
+        val open = calls.submit(call(1))
+        val first = calls.collect(open)
+        // 한도가 끝났어도 이미 치른 결과는 받는다
+        ledger.changePolicy(pool, 1, BigDecimal.ZERO, blocked = true)
+        assertEquals(open, calls.submit(call(2)))
+        val second = calls.collect(open)
+        assertEquals(first?.artifacts?.map { it.sha256 }, second?.artifacts?.map { it.sha256 })
+        assertEquals(listOf("SETTLED") to "0/1", account.states() to jdbc.poolUsage(pool))
+        assertEquals(listOf(1, 0), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+    }
+
+    @Test
+    fun `a failed request is bought again only after a redispatch`() {
+        val fake = FakeProvider(Scenario.FAIL)
+        val calls = calls(fake)
+        assertEquals(0, calls.collect(calls.submit(call(1)))?.artifacts?.size)
+        assertEquals(listOf("SETTLED") to "0/0", account.states() to jdbc.poolUsage(pool))
+        assertUnresolved(runCatching { calls.submit(call(1)) })
+        calls.submit(call(2))
+        assertEquals(listOf(1, 1), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
+        assertEquals(listOf("SETTLED", "SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
+    /** 공급사가 기록을 지웠거나 입력이 바뀌어 앞의 결과를 쓸 수 없다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a paid result that is gone or for another input is bought again`(gone: Boolean) {
+        val first = FakeProvider()
+        calls(first).run { collect(submit(call(1))) }
+        val fake = if (gone) FakeProvider() else first
+        val next = if (gone) call(2) else call(2).copy(input = IMAGE.copy(prompt = "산"))
+        calls(fake).run { collect(submit(next)) }
+        assertEquals(1, fake.submitCount(next.requestKey))
+        assertEquals(listOf("SETTLED", "SETTLED") to "0/2", account.states() to jdbc.poolUsage(pool))
+    }
+
+    /** 보낸 직후, 접수되기 전에 다른 실행이 들어온다. 뒤의 실행이 불명으로 적어도 앞의 실행이 접수를 적는다. */
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `a run that overlaps an unanswered submit sends nothing`(generation: Int) {
+        val fake = FakeProvider()
+        var second: Result<OpenRequest>? = null
+        val first = calls(fake) { second = runCatching { calls(fake).submit(call(generation)) } }
+        val open = first.submit(call(1))
+        assertUnresolved(checkNotNull(second))
+        assertEquals(listOf("SUBMITTED"), account.states())
+        first.collect(open)
+        assertEquals(listOf("SETTLED") to "0/1", account.states() to jdbc.poolUsage(pool))
+        assertEquals(1, submits(fake))
+    }
+
+    /** lease 를 잃은 실행과 새 실행, 또는 같은 실행 둘이 함께 예약하러 온다. */
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2])
+    fun `two runs of one job submit once`(generation: Int) {
+        val fake = FakeProvider()
+        val answers = account.race(2) { runCatching { calls(fake).submit(call(if (it == 0) 1 else generation)) } }
+        assertEquals(1, submits(fake))
+        assertTrue(answers.any { it.isSuccess }, answers.toString())
+        answers.filter { it.isFailure }.forEach(::assertUnresolved)
+        calls(fake).collect(answers.firstNotNullOf { it.getOrNull() })
+        assertEquals("0/1", jdbc.poolUsage(pool))
+    }
+
+    private fun call(generation: Int) = ProviderCall(job, generation, account.id, account.model, IMAGE)
+
+    /** 외부 호출이 모두 트랜잭션 밖인지 본다. [beforeSubmit] 은 공급사가 접수하기 직전에 부른다. */
+    private fun calls(provider: ProviderPort, beforeSubmit: () -> Unit = {}) = ProviderCalls(
+        ledger,
+        object : ProviderPort by provider {
+            override fun submit(prepared: PreparedRequest) = outside { beforeSubmit(); provider.submit(prepared) }
+            override fun poll(ref: ProviderRequestRef) = outside { provider.poll(ref) }
+            override fun collect(ref: ProviderRequestRef) = outside { provider.collect(ref) }
+            override fun find(requestKey: String) = outside { provider.find(requestKey) }
+        },
+        clock,
+    )
+
+    private fun <T> outside(call: () -> T): T {
+        assertFalse(TransactionSynchronizationManager.isActualTransactionActive(), "외부 호출이 트랜잭션 안에 있다")
+        return call()
+    }
+
+    /** 예약한 뒤 보내기 전에 멈춘 실행. 요청 ID 를 돌려준다. */
+    private fun reserve(call: ProviderCall): UUID {
+        val prepared = FakeProvider().prepare(ProviderRequest(call.requestKey, call.input, clock.instant()))
+        val command = ReserveCommand(
+            call.requestKey, call.jobId, call.accountId, call.model, call.input.capability, prepared.unit,
+            prepared.estimatedMax, prepared.inputHash,
+        )
+        return (ledger.reserve(command, clock.instant()) as Reservation.Held).request.id
+    }
+
+    /** 사람이 보내지 않은 것을 확인하고 넣는 영수증. */
+    private fun released(call: ProviderCall) = FakeProvider().prepare(ProviderRequest(call.requestKey, IMAGE, BUDGET_NOW)).let {
+        UsageReceipt(
+            it.requestKey, "FAKE", IMAGE.capability, it.unit, it.estimatedMax, BigDecimal.ZERO, UsageOutcome.RELEASED,
+            SourceMode.MOCK, BUDGET_NOW, BigDecimal.ZERO, "USD",
+        )
+    }
+
+    private fun submits(fake: FakeProvider) = (1..2).sumOf { fake.submitCount(call(it).requestKey) }
+
+    private fun assertUnresolved(answer: Result<OpenRequest>) =
+        assertEquals(ProviderRequestUnresolvedException::class, answer.exceptionOrNull()?.let { it::class }, "$answer")
+
+    /** 외부 효과가 있는 작업이 [failure] 로 끝났을 때의 상태. */
+    private fun statusAfter(failure: Throwable) = attemptEnd(failure, externalEffect = true, attempt = 1, maxAttempts = 3).status
+
+    /** 읽을 때마다 1초씩 간다. 요청을 만든 순서가 시각에 남는다. */
+    private val clock = object : Clock() {
+        private val ticks = AtomicLong()
+        override fun instant(): Instant = BUDGET_NOW.plusSeconds(ticks.incrementAndGet())
+        override fun getZone(): ZoneId = ZoneId.of("UTC")
+        override fun withZone(zone: ZoneId) = this
+    }
+
+    private companion object {
+        val IMAGE = ImageInput("바다", 1080, 1920)
+    }
+}
