@@ -11,17 +11,19 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 수락한 작업을 실행 스레드에서 돌리고 lease 를 유지하다가 완료를 커밋한다.
+ * 수락한 작업을 실행 스레드에서 돌리고 lease 를 유지하다가 완료나 실패를 커밋한다.
  *
- * 실패는 DB 에 적지 않는다. heartbeat 가 멈춘 RUNNING 은 worker 가 죽은 것과 같아 lease 회수 하나로 복구한다(#21).
+ * 둘 다 적지 못하면 heartbeat 가 멈춘 RUNNING 으로 남는다. worker 가 죽은 것과 같아 lease 회수([JobRecovery])가 되살린다.
  *
  * @param heartbeat false 면 lease 를 잃었다
  * @param succeed false 면 lease 를 잃어 아무것도 쓰지 않았다
+ * @param fail handler 가 던진 예외를 적는다. false 는 [succeed] 와 같다
  * @param heartbeatThreads 동시에 실행할 수 있는 작업 수. 모자라면 막힌 heartbeat 하나가 다른 작업의 것을 늦춘다
  */
 class JobRunner(
     private val heartbeat: (AcceptedJob) -> Boolean,
     private val succeed: (AcceptedJob) -> Boolean,
+    private val fail: (AcceptedJob, Throwable) -> Boolean,
     private val leaseTtl: Duration,
     private val heartbeatInterval: Duration,
     private val shutdownGrace: Duration,
@@ -91,13 +93,12 @@ class JobRunner(
                         val interval = heartbeatInterval.toMillis()
                         beats = heartbeats.scheduleWithFixedDelay(::beat, interval, interval, TimeUnit.MILLISECONDS)
                         watchExpiry()
-                        handler.run(job, lease)
-                        complete()
+                        finish(runCatching { handler.run(job, lease) }.exceptionOrNull())
                     } else {
                         log.warn("시작하기 전에 lease 를 잃어 실행하지 않습니다 jobId={}", job.id)
                     }
                 } catch (failure: Throwable) {
-                    log.error("작업을 끝내지 못했습니다. RUNNING 으로 남습니다 jobId={} cause={}", job.id, failure.kinds())
+                    log.error("결과를 적지 못했습니다. RUNNING 으로 남습니다 jobId={} cause={}", job.id, failure.kinds())
                 } finally {
                     synchronized(this) {
                         ended = true
@@ -111,16 +112,20 @@ class JobRunner(
             }
         }
 
-        private fun complete() {
+        /**
+         * [failure] 가 null 이면 완료를 적는다. 완료를 적다가 난 예외는 커밋됐는지 알 수 없으므로 실패로 다시 적지 않는다.
+         * lease 를 잃거나 종료할 때의 예외는 interrupt 때문일 수 있어 업무 실패로 적지 않는다.
+         */
+        private fun finish(failure: Throwable?) {
+            if (failure != null) log.warn("작업이 예외로 끝났습니다 jobId={} cause={}", job.id, failure.kinds())
             val valid = synchronized(this) {
                 ended = true
                 !lease.lost && !closing
             }
-            when {
-                !valid -> log.warn("lease 를 잃었거나 종료 중이라 실행의 결과를 버립니다 jobId={}", job.id)
-                succeed(job) -> log.info("작업을 끝냈습니다 jobId={}", job.id)
-                else -> log.warn("끝내기 전에 lease 를 잃어 결과를 버립니다 jobId={}", job.id)
-            }
+            if (!valid) return log.warn("lease 를 잃었거나 종료 중이라 실행의 결과를 버립니다 jobId={}", job.id)
+            val recorded = if (failure == null) succeed(job) else fail(job, failure)
+            if (recorded) log.info("작업의 결과를 적었습니다 jobId={}", job.id)
+            else log.warn("적기 전에 lease 를 잃어 결과를 버립니다 jobId={}", job.id)
         }
 
         /** 부르기 전의 시각을 남긴다. DB 는 그 뒤의 시각부터 lease 를 세므로 여기서 먼저 만료된다. */

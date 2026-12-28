@@ -35,7 +35,7 @@ class WorkflowEventListener(
 internal fun JsonMapper.readWorkflowEvent(value: String?): WorkflowEvent {
     val envelope = EnvelopeReader(this, value)
     val jobId = envelope.uuidOrNull("jobId")
-    if (envelope.eventType == WorkflowEvents.JOB_SUCCEEDED && jobId == null) throw RejectedEnvelopeException("jobId")
+    if (envelope.eventType in WorkflowEvents.JOB_RESULTS && jobId == null) throw RejectedEnvelopeException("jobId")
     return WorkflowEvent(envelope.eventId, envelope.eventType, envelope.traceId, envelope.channelId, jobId)
 }
 
