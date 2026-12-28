@@ -1,13 +1,11 @@
 package foundry.api.search
 
 import foundry.api.parseUuid
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.Session
 import foundry.application.conversation.ConversationService
 import foundry.application.search.PageProvider
 import foundry.application.search.PageVersion
 import foundry.application.search.ReadRecord
-import foundry.application.search.SearchLog
 import foundry.application.search.SearchProvider
 import foundry.application.search.SearchRecord
 import foundry.application.search.ToolFailure
@@ -61,18 +59,16 @@ class WebPageVersionResponse(
 /** 답변이 검색하고 읽은 기록. 저장한 본문은 내보내지 않는다. */
 @RestController
 @Profile("api")
-class WebActivityController(private val conversations: ConversationService, private val log: SearchLog) {
-    /** 대화를 읽을 수 있으면 이 기록도 읽는다. */
+class WebActivityController(private val conversations: ConversationService) {
     @GetMapping("/api/v1/conversations/{conversationId}/messages/{messageId}/web-activity")
     fun get(
         @AuthenticationPrincipal session: Session,
         @PathVariable conversationId: String,
         @PathVariable messageId: String,
     ): WebActivityResponse {
-        val conversation = parseUuid("conversationId", conversationId)
-        val message = parseUuid("messageId", messageId)
-        conversations.get(session.actor, conversation, before = null, limit = 1)
-        val activity = log.findByAnswer(conversation, message) ?: throw ResourceNotFoundException()
+        val activity = conversations.webActivity(
+            session.actor, parseUuid("conversationId", conversationId), parseUuid("messageId", messageId),
+        )
         return WebActivityResponse(activity.searches.map { it.toResponse() }, activity.reads.map { it.toResponse() })
     }
 

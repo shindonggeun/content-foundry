@@ -18,6 +18,9 @@ private val NOT_ASCII = Regex("[^!-~]")
 /** 문장 부호를 이만큼까지 하나씩 떼어 본다. 괄호가 주소의 일부일 수도 있다. */
 private const val MAX_TRAILING_MARKS = 5
 
+/** 한글 주소 바로 뒤에 붙은 조사("을", "에서", "까지는")의 길이. */
+private const val MAX_TRAILING_HANGUL = 3
+
 /**
  * 서버가 읽어도 되는 모양의 웹 주소. http 나 https 의 기본 포트와 DNS 이름만 있고 사용자 정보와 fragment 는 없다.
  * 이름이 내부 주소로 풀리는지는 [PublicAddresses] 가 접속할 때 본다.
@@ -72,10 +75,16 @@ class WebUrl private constructor(val secure: Boolean, val host: String, val targ
         /** [text] 에 글자 그대로 적힌 주소. 뒤에 붙은 문장 부호나 조사가 주소의 일부인지 알 수 없어 뗀 것도 함께 준다. */
         fun findIn(text: String): Set<WebUrl> = WRITTEN_URL.findAll(text).flatMap { match ->
             val ascii = match.value.split(NOT_ASCII, limit = 2).first()
-            listOf(match.value, ascii).flatMap { written ->
-                generateSequence(written) { url -> url.dropLast(1).takeIf { !url.last().isLetterOrDigit() } }
-                    .take(MAX_TRAILING_MARKS + 1)
-            }
+            // "(…/위키)를." 처럼 부호와 조사가 번갈아 붙는다
+            listOf(match.value, ascii).flatMap(::withoutMarks).flatMap(::withoutHangul).flatMap(::withoutMarks)
         }.mapNotNull(::parse).toSet()
+
+        private fun withoutMarks(text: String) = cutFromEnd(text, MAX_TRAILING_MARKS) { !it.isLetterOrDigit() }
+
+        private fun withoutHangul(text: String) = cutFromEnd(text, MAX_TRAILING_HANGUL) { it in '가'..'힣' }
+
+        /** [text] 와, 끝에서 [cut] 인 글자를 하나씩 [max] 개까지 뗀 것. */
+        private fun cutFromEnd(text: String, max: Int, cut: (Char) -> Boolean): Sequence<String> =
+            generateSequence(text) { rest -> rest.dropLast(1).takeIf { cut(rest.last()) } }.take(max + 1)
     }
 }

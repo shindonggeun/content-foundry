@@ -2,8 +2,15 @@ package foundry.application.search
 
 import java.text.Normalizer
 
-/** 저장할 수 없거나, 사람에게는 보이지 않고 모델만 읽는 글자. 글의 방향을 바꾸는 글자와 태그 글자가 뒤의 것이다. */
-private val REMOVED = Regex("""(?U)[\p{Cc}\p{Cs}&&\S]|[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{E0000}-\x{E007F}]""")
+/**
+ * 저장할 수 없거나, 사람에게는 보이지 않고 모델만 읽는 글자. 뒤의 것은 폭이 없는 글자, 글의 방향을 바꾸는 글자,
+ * 태그 글자와 이체자 선택자다. 글자를 잇거나 가르는 U+200C, U+200D 와 이모지 모양의 U+FE0F 는 글의 일부라 남긴다.
+ */
+private val REMOVED = Regex(
+    """(?U)[\p{Cc}\p{Cs}&&\S]|""" +
+        """[\x{AD}\x{200B}\x{202A}-\x{202E}\x{2060}-\x{2064}\x{2066}-\x{2069}\x{FEFF}\x{FFF9}-\x{FFFB}""" +
+        """\x{E0000}-\x{E007F}\x{E0100}-\x{E01EF}]""",
+)
 private val SPACES = Regex("""(?U)\s+""")
 
 /** NFC 는 이어진 결합 문자를 정렬하는 데 제곱 시간을 쓰고 중간에 멈추지도 않는다. 실제 글은 몇 개를 넘지 않는다. */

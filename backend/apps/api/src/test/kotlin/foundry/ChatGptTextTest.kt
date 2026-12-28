@@ -25,6 +25,7 @@ import foundry.support.reply
 import foundry.support.sendEvents
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -132,8 +133,10 @@ class ChatGptTextTest : ChatGptFixture() {
         respond(COMPLETED)
         val result = ToolResult(asked.id, mapOf("text" to "본문 \"canary\"", "title" to null, "truncated" to false))
         read(text.start(request(turns = listOf(ToolTurn(round.carry, listOf(result))))))
-        val input = server.responseRequests.last().second["input"].values().toList()
+        val body = server.responseRequests.last().second
+        val input = body["input"].values().toList()
         assertEquals(6, input.size)
+        assertFalse(listOf("tools", "include").any(body::has), "도구를 더 주지 않는 마지막 왕복이다")
         assertEquals(listOf(reasoning, call).map(Contracts.json::readTree), input.subList(3, 5))
         assertEquals(listOf("function_call_output", "call_1"), listOf(input[5]["type"], input[5]["call_id"]).map { it.asString() })
         assertEquals(
@@ -441,7 +444,7 @@ class ChatGptTextTest : ChatGptFixture() {
                 is TextEvent.Completed -> return seen + "completed"
                 is TextEvent.Failed -> return seen + "failed ${event.reason}"
                 is TextEvent.Lost -> return seen + "lost"
-                is TextEvent.Tool, is TextEvent.ToolCalls -> error("도구를 주지 않았다")
+                is TextEvent.Tool, is TextEvent.NextRound, is TextEvent.ToolCalls -> error("도구를 주지 않았다")
             }
         }
     }

@@ -1,6 +1,10 @@
 package foundry
 
+import foundry.adapter.search.FakePages
+import foundry.adapter.search.FakeSearch
 import foundry.adapter.search.SearchConfig
+import foundry.adapter.search.SearxngSearch
+import foundry.adapter.search.pageFetcher
 import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.ConversationStore
 import foundry.application.search.PageOutcome
@@ -13,6 +17,7 @@ import foundry.application.search.SearchProvider
 import foundry.application.search.SearchQuery
 import foundry.application.search.SearchTools
 import foundry.application.search.ToolFailure
+import foundry.application.search.WebUrl
 import foundry.application.text.LimitKind
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextPort
@@ -25,6 +30,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -35,6 +41,8 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.core.env.EnumerablePropertySource
 import org.springframework.core.io.ClassPathResource
+import org.springframework.transaction.support.TransactionSynchronizationManager
+import java.net.URI
 import java.time.Duration
 
 /** 검색과 읽기는 설정으로만 정해지고, 모르는 값이나 주소가 없는 searxng 는 기동에 실패한다. */
@@ -110,6 +118,20 @@ class SearchConfigTest {
     @ValueSource(strings = ["", "google", "none"])
     fun `unknown provider stops startup`(provider: String) {
         api().withPropertyValues("SEARCH_PROVIDER=$provider").run { assertNotNull(it.startupFailure) }
+    }
+
+    /** 20초까지 걸리는 동안 DB 연결을 잡고 있지 않게 한다. */
+    @Test
+    fun `no search or read starts inside a transaction`() {
+        val query = SearchQuery.parse("바다")!!
+        val url = WebUrl.parse("https://example.com/")!!
+        TransactionSynchronizationManager.setActualTransactionActive(true)
+        try {
+            listOf(FakeSearch(), SearxngSearch(URI("http://127.0.0.1:1"))).forEach { assertThrows<IllegalStateException> { it.search(query) } }
+            listOf(FakePages(), pageFetcher()).forEach { assertThrows<IllegalStateException> { it.read(url) } }
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false)
+        }
     }
 
     @Test

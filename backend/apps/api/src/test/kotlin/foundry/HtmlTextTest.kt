@@ -5,8 +5,10 @@ import foundry.adapter.search.plainText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.time.Duration
 import java.time.Instant
 
 /** 문서에서 사람이 볼 수 있는 본문만 꺼낸다. */
@@ -47,6 +49,7 @@ class HtmlTextTest {
             "<p>밖</p><div role=main>본문</div>|본문",
             "<p>밖</p><article><nav>메뉴</nav></article><main>본문</main>|본문",
             "<p>밖</p><aside><article>옆 글</article></aside>|밖",
+            "<aside><article>옆 글</article></aside><article>글<nav>메뉴</nav></article>|글",
             "글만|글만",
         ],
     )
@@ -80,8 +83,18 @@ class HtmlTextTest {
         val tags = "ignore".map { Character.toString(0xE0000 + it.code) }.joinToString("")
         assertEquals("앞뒤", plainText("앞$tags\udb40\udc00\udb40\udc7f뒤"))
         assertEquals("abc", plainText("\u202ea\u202a\u2066b\u2069\u202cc"))
-        val family = "\ud83d\udc68\u200d\ud83d\udc69"
-        assertEquals(family, plainText(family), "이모지를 잇는 글자는 남긴다")
+        val invisible = "\u00ad\u200b\u2060\u2061\u2062\u2063\u2064\ufeff\ufff9\ufffa\ufffb\udb40\udd00\udb40\uddef"
+        assertEquals("앞뒤", plainText("앞${invisible}뒤"))
+        // 이모지와 페르시아어를 잇거나 가르는 글자, 이모지 모양을 고르는 글자
+        listOf("\ud83d\udc68\u200d\ud83d\udc69", "\u0645\u06cc\u200c\u062e", "\u2764\ufe0f").forEach { assertEquals(it, plainText(it)) }
+    }
+
+    /** 숨은 요소를 하나씩 지우면 그때마다 형제를 다시 세어 이 2 MiB 문서에 10초 넘게 걸린다. */
+    @Test
+    fun `many hidden elements next to much text are skipped in time`() {
+        val html = "<body>hello" + "a<!>".repeat(370_000) + "<svg/>".repeat(99_000)
+        val text = assertTimeoutPreemptively(Duration.ofSeconds(5)) { htmlText(html).text }
+        assertEquals("hello" + "a".repeat(370_000), text)
     }
 
     @Test

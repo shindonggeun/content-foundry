@@ -1,5 +1,6 @@
 package foundry.adapter.search
 
+import foundry.application.connection.requireNoTransaction
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
 import foundry.application.search.PageProvider
@@ -19,15 +20,18 @@ import foundry.application.search.WebUrl
 class FakeSearch : SearchPort {
     override val provider = SearchProvider.FAKE
 
-    override fun search(query: SearchQuery): SearchOutcome = when {
-        "실패" in query.value -> SearchOutcome.Failed(ToolFailure.SEARCH_UNAVAILABLE)
-        "없음" in query.value -> SearchOutcome.Found(emptyList())
-        else -> SearchOutcome.Found(
-            (1..3).map {
-                val url = checkNotNull(WebUrl.parse("https://fake.example.test/$it"))
-                SearchResult(url, "가짜 검색 결과 $it", "가짜 요약입니다. 검색 서버를 부르지 않았습니다.", "fake")
-            },
-        )
+    override fun search(query: SearchQuery): SearchOutcome {
+        requireNoTransaction()
+        return when {
+            "실패" in query.value -> SearchOutcome.Failed(ToolFailure.SEARCH_UNAVAILABLE)
+            "없음" in query.value -> SearchOutcome.Found(emptyList())
+            else -> SearchOutcome.Found(
+                (1..3).map {
+                    val url = checkNotNull(WebUrl.parse("https://fake.example.test/$it"))
+                    SearchResult(url, "가짜 검색 결과 $it", "가짜 요약입니다. 검색 서버를 부르지 않았습니다.", "fake")
+                },
+            )
+        }
     }
 }
 
@@ -35,14 +39,17 @@ class FakeSearch : SearchPort {
 class FakePages : PagePort {
     override val provider = PageProvider.FAKE
 
-    override fun read(url: WebUrl): PageOutcome = PageOutcome.Read(
-        WebPage(
-            finalUrl = url,
-            mediaType = "text/plain",
-            title = "가짜 문서",
-            publishedAt = null,
-            text = "가짜 원문입니다. 외부에 접속하지 않았습니다.",
-            truncated = false,
-        ),
-    )
+    override fun read(url: WebUrl): PageOutcome {
+        requireNoTransaction()
+        return PageOutcome.Read(
+            WebPage(
+                finalUrl = url,
+                mediaType = "text/plain",
+                title = "가짜 문서",
+                publishedAt = null,
+                text = "가짜 원문입니다. 외부에 접속하지 않았습니다.",
+                truncated = false,
+            ),
+        )
+    }
 }

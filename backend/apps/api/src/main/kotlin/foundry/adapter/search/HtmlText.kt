@@ -8,7 +8,8 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 import org.jsoup.parser.StreamParser
-import org.jsoup.select.NodeVisitor
+import org.jsoup.select.NodeFilter
+import org.jsoup.select.NodeFilter.FilterResult
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -33,10 +34,9 @@ internal fun htmlText(html: String): HtmlText {
     val document = parse(html)
     val title = document.meta("og:title") ?: document.title()
     val publishedAt = document.meta("article:published_time")?.let(::instantOrNull)
-    document.select(NOT_CONTENT).remove()
-    document.select("[style]").filter { HIDDEN_STYLE.containsMatchIn(it.attr("style")) }.forEach { it.remove() }
+    val hidden = document.hidden()
     val text = ROOTS.firstNotNullOfOrNull { root ->
-        document.selectFirst(root)?.let { plainText(it.lines()) }?.ifEmpty { null }
+        document.firstVisible(root, hidden)?.let { plainText(it.lines(hidden)) }?.ifEmpty { null }
     }
     return HtmlText(oneLine(title, MAX_TITLE_CHARS).ifEmpty { null }, publishedAt, text.orEmpty())
 }
@@ -61,16 +61,39 @@ private fun instantOrNull(text: String): Instant? = try {
     null
 }
 
+/** 지우지 않고 건너뛸 요소. 하나를 지울 때마다 jsoup 이 형제의 번호를 다시 매겨 문서 크기의 제곱만큼 걸린다. */
+private fun Document.hidden(): Set<Node> {
+    val hidden = select(NOT_CONTENT).toHashSet<Node>()
+    return select("[style]").filterTo(hidden) { HIDDEN_STYLE.containsMatchIn(it.attr("style")) }
+}
+
+private fun Document.firstVisible(query: String, hidden: Set<Node>): Element? {
+    val matches = select(query).toHashSet<Node>()
+    var found: Element? = null
+    filter { node, _ ->
+        when (node) {
+            in hidden -> FilterResult.SKIP_ENTIRELY
+            in matches -> FilterResult.STOP.also { found = node as Element }
+            else -> FilterResult.CONTINUE
+        }
+    }
+    return found
+}
+
 /** 블록의 경계만 줄바꿈으로 남긴다. HTML 원문의 줄바꿈은 공백이다. */
-private fun Element.lines(): String {
+private fun Element.lines(hidden: Set<Node>): String {
     val text = StringBuilder()
-    traverse(object : NodeVisitor {
-        override fun head(node: Node, depth: Int) {
-            if (node is TextNode) text.append(node.wholeText.replace(LINE_BREAK, " "))
-            else breakLine(node)
+    filter(object : NodeFilter {
+        override fun head(node: Node, depth: Int): FilterResult {
+            if (node in hidden) return FilterResult.SKIP_ENTIRELY
+            if (node is TextNode) text.append(node.wholeText.replace(LINE_BREAK, " ")) else breakLine(node)
+            return FilterResult.CONTINUE
         }
 
-        override fun tail(node: Node, depth: Int) = breakLine(node)
+        override fun tail(node: Node, depth: Int): FilterResult {
+            breakLine(node)
+            return FilterResult.CONTINUE
+        }
 
         private fun breakLine(node: Node) {
             if (node is Element && (node.isBlock || node.normalName() == "br")) text.append('\n')

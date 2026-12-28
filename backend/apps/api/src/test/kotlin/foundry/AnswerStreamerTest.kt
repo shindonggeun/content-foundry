@@ -313,7 +313,7 @@ class AnswerStreamerTest {
     /** P2-12. 도구를 써도 답변은 하나이고, 앞뒤의 글과 알림이 한 스트림으로 온다. */
     @Test
     fun `tool notices and the text around them are one answer`() {
-        withTools { SearchOutcome.Found(emptyList()) }
+        withTools { NOTHING_FOUND }
         run(text("찾아볼게요."), search, text("없습니다."), event(TextEvent.Completed))
         assertEnded(AnswerState.COMPLETED, null, "찾아볼게요.\n\n없습니다.")
         assertEquals(
@@ -340,10 +340,91 @@ class AnswerStreamerTest {
 
     @Test
     fun `client that leaves at a tool notice ends the answer`() {
-        withTools { SearchOutcome.Found(emptyList()) }
+        withTools { NOTHING_FOUND }
         client.disconnectAt = "tool"
         run(text("부분"), search, text("답"))
         assertEnded(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED, "부분")
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `requests are counted in the log when tools were used`(output: CapturedOutput) {
+        withTools { NOTHING_FOUND }
+        run(text("비밀 글"), search, search, text("답"), event(TextEvent.Completed))
+        assertTrue("답변 ${store.lastAnswer.id} 공급사 요청 3번 상태 COMPLETED" in output, output.all)
+        run(text("비밀 글"), event(TextEvent.Completed))
+        assertFalse("${store.lastAnswer.id}" in output, output.all)
+        assertFalse("비밀 글" in output || "바다" in output, output.all)
+    }
+
+    /** 도구를 쓰기 전의 글만 남은 답변을 완료로 보이지 않는다. */
+    @Test
+    fun `completion without new text after a tool is a provider error`() {
+        withTools { NOTHING_FOUND }
+        run(text("찾아볼게요."), search, event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.PROVIDER_ERROR, "찾아볼게요.")
+        run(text("찾아볼게요."), search, text("답"), search, text(" \n"), event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.PROVIDER_ERROR, "찾아볼게요.\n\n답\n\n \n")
+        run(search, event(TextEvent.Completed))
+        assertEnded(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR, "")
+    }
+
+    /** P2-12. 저장 주기가 오기 전에 도구가 끝나도, 그사이 커밋된 중지를 보고 보내지 않는다. */
+    @Test
+    fun `stop saved while a tool ran is seen before the next round`() {
+        var stopped = false
+        store.onKeepAlive = { if (stopped) KeepAlive.STOP_REQUESTED else KeepAlive.KEPT }
+        withTools { stopped = true; NOTHING_FOUND }
+        run(text("부분"), search, text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.STOPPED, null, "부분")
+        assertEquals(1, starts)
+    }
+
+    /** 중지됐는지, 만료됐는지 모르는 동안에는 보내지 않는다. */
+    @Test
+    fun `next round is not sent while the database does not answer`() {
+        var down = false
+        store.onKeepAlive = {
+            if (down) {
+                time += 3.minutes
+                throw DataAccessResourceFailureException("테스트 장애")
+            }
+            KeepAlive.KEPT
+        }
+        withTools { down = true; NOTHING_FOUND }
+        run(text("부분"), search, text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "부분")
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `next round is sent when the database answers again`() {
+        withTools { NOTHING_FOUND }
+        var failures = 1
+        limits.remaining = { if (failures-- > 0) throw DataAccessResourceFailureException("테스트 장애") else null }
+        run(text("부분"), search, text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "부분\n\n답")
+        assertEquals(-1, failures, "다시 확인한 뒤에 한 번 보낸다")
+        assertEquals(2, starts)
+    }
+
+    /** 도구를 쓰는 동안 다른 답변이 한도에 닿았다. */
+    @Test
+    fun `next round is not sent while the provider is paused`() {
+        withTools { NOTHING_FOUND }
+        limits.remaining = { Duration.ofMinutes(5) }
+        run(text("부분"), search, text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.LIMIT_REACHED, "부분")
+        assertEquals(1, starts)
+        assertEquals(emptyList<String>(), limits.pauses)
+    }
+
+    @Test
+    fun `server that stops right before the next round sends nothing more`() {
+        withTools { NOTHING_FOUND }
+        limits.remaining = { streamer.stopping = true; null }
+        run(text("부분"), search, text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED, "부분")
         assertEquals(1, starts)
     }
 
@@ -450,11 +531,18 @@ class AnswerStreamerTest {
         val pauses = mutableListOf<String>()
         var failing = false
 
-        override fun remainingPause(provider: TextProvider): Duration? = null
+        /** 다른 답변이 적은 멈춤. 던지면 DB 장애다. */
+        var remaining: () -> Duration? = { null }
+
+        override fun remainingPause(provider: TextProvider): Duration? = remaining()
 
         override fun pause(provider: TextProvider, kind: LimitKind, duration: Duration) {
             if (failing) throw DataAccessResourceFailureException("테스트 장애")
             pauses += "$provider $kind $duration"
         }
+    }
+
+    private companion object {
+        val NOTHING_FOUND = SearchOutcome.Found(emptyList())
     }
 }
