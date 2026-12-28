@@ -207,6 +207,11 @@ class JobMetricsTest {
         val heartbeat = metrics.heartbeating { true }
         val handler = RecordingHandler()
         val running = metrics.running(handler)
+        val fail = metrics.failing { _, _ -> JobStatus.FAILED }
+        val changed = listOf(recovered(JobStatus.READY))
+        val scans = listOf(metrics.retrying { changed }, metrics.reclaiming { changed })
+        val sent = mutableListOf<String>()
+        val deadLetter = metrics.deadLettering("discovery-v1") { _, _, field -> sent += field }
         registry.clear()
         registry.config().meterFilter(object : MeterFilter {
             override fun map(id: Meter.Id) = error("broken")
@@ -215,6 +220,10 @@ class JobMetricsTest {
         assertTrue(heartbeat(job))
         running.run(job, Lease())
         assertEquals(listOf(job), handler.received)
+        assertTrue(fail(job, IllegalStateException()))
+        scans.forEach { assertEquals(changed, it()) }
+        deadLetter(ConsumerRecord("topic", 0, 0L, "key", "{}"), "discovery-v1", "body")
+        assertEquals(listOf("body"), sent)
         assertTrue("지표를 기록하지 못했습니다" in output.all)
     }
 

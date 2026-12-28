@@ -71,7 +71,7 @@ groups:
     rules:
       # 수락에 실패한 명령은 성공할 때까지 5초마다 다시 처리한다
       - alert: FoundryJobCommandErrors
-        expr: sum by (job_type) (rate(foundry_job_commands_total{result="error"}[5m])) > 0
+        expr: sum by (job_type) (rate(foundry_job_commands_total{result="error"}[2m])) > 0
         for: 5m
         labels:
           severity: warning
@@ -86,7 +86,6 @@ groups:
           service: content-foundry
         annotations:
           summary: "{{ $labels.job_type }} 작업이 15분에 3번 이상 예외로 끝났습니다"
-      # 동작별로 나눈다. 합치면 성공한 poll 이 제출의 유실을 묽힌다
       - alert: FoundryJobRetriesSurge
         expr: sum by (job_type) (increase(foundry_job_retries_total[15m])) >= 10
         for: 0m
@@ -95,7 +94,8 @@ groups:
           service: content-foundry
         annotations:
           summary: "{{ $labels.job_type }} 작업을 15분에 10번 이상 다시 시도했습니다"
-      # 회수되면 FoundryJobLeaseExpired 는 울리지 않는다. worker 가 되풀이해 죽는 것은 여기서 드러난다
+      # 회수되면 FoundryJobLeaseExpired 는 울리지 않는다. worker 가 되풀이해 죽는 것은 여기서 드러난다.
+      # 6분 넘게 돌다 죽으면 15분에 3번을 채우지 못한다. 긴 작업을 더하는 이슈(#53)가 다시 정한다
       - alert: FoundryJobLeaseReclaimed
         expr: sum by (job_type) (increase(foundry_job_lease_reclaimed_total[15m])) >= 3
         for: 0m
@@ -113,15 +113,17 @@ groups:
           service: content-foundry
         annotations:
           summary: "{{ $labels.consumer_role }} 가 결함 레코드를 DLT 로 옮겼습니다"
-      # 확인하지 못하면 그 파티션의 뒤 레코드가 모두 기다린다. 발행 제한 20초와 재시도 간격 5초보다 넉넉히 본다
+      # 확인하지 못하면 그 파티션의 뒤 레코드가 모두 기다린다. 발행 제한 20초와 재시도 간격 5초보다 넉넉히
+      # 보되, for 보다 짧아야 이미 풀린 파티션에 울리지 않는다
       - alert: FoundryDeadLetterUnconfirmed
-        expr: sum by (consumer_role) (increase(foundry_dead_letters_total{result="unconfirmed"}[5m])) > 0
+        expr: sum by (consumer_role) (increase(foundry_dead_letters_total{result="unconfirmed"}[2m])) > 0
         for: 5m
         labels:
           severity: warning
           service: content-foundry
         annotations:
           summary: "{{ $labels.consumer_role }} 가 결함 레코드를 DLT 로 옮기지 못해 파티션이 막혔습니다"
+      # 동작별로 나눈다. 합치면 성공한 poll 이 제출의 유실을 묽힌다
       - alert: FoundryExternalCallErrors
         expr: |
           sum by (target, operation) (rate(foundry_external_call_seconds_count{outcome=~"lost|unavailable|error"}[10m]))

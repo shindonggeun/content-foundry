@@ -97,7 +97,7 @@ class RoleStartupTest {
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
         assertTrue(context.getBean(JobRecoveryLoop::class.java).isRunning)
         // relay, 결과 구독, 알림 구독, 푸시, 복구의 스레드가 하나씩 쓴다
-        assertEquals(5, context.getBean(HikariDataSource::class.java).maximumPoolSize)
+        assertEquals(6, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         val containers = context.getBeansOfType(KafkaMessageListenerContainer::class.java).values
         assertTrue(containers.all { it.isRunning && it.isInExpectedState })
         assertEquals(

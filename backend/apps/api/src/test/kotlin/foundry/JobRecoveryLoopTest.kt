@@ -43,7 +43,8 @@ class JobRecoveryLoopTest {
     /** 부른 스캔의 이름. 순서대로다. */
     private val calls = CopyOnWriteArrayList<String>()
     private var grace: Duration? = null
-    private val outbox = proxy<OutboxStore> { _, _ -> }
+    private var refusing = false
+    private val outbox = proxy<OutboxStore> { _, _ -> check(!refusing) { "outbox is down" } }
     private val registry = SimpleMeterRegistry()
 
     /** 하나가 계속 실패해도 나머지를 막지 않고, DB 가 끊겼다 돌아와도 계속 돈다. */
@@ -76,15 +77,12 @@ class JobRecoveryLoopTest {
         assertEquals(listOf(DUE, DUE, DUE, EXPIRED), calls.take(4))
     }
 
-    /** 스캔이 돌아온 뒤에 세므로 되돌아간 묶음은 들어가지 않는다. 열린 결합은 재시도가 아니다. */
+    /** 작업을 바꾼 뒤 outbox 에서 실패하면 묶음이 되돌아가므로 세지 않는다. 열린 결합은 재시도가 아니다. */
     @Test
     fun `retries and reclaimed leases are counted where they are committed`(output: CapturedOutput) {
         val loop = started(OFTEN, OFTEN) {
-            when (calls.size) {
-                1, 2, 3 -> listOf(job())
-                4, 5, 6 -> error("rolled back")
-                else -> emptyList()
-            }
+            refusing = calls.size in 4..6
+            if (calls.size <= 6) listOf(job()) else emptyList()
         }
         eventually { calls.size >= 7 }
         loop.stop()

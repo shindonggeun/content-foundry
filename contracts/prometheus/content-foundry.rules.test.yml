@@ -18,8 +18,9 @@ tests:
         values: 600x80
       - series: foundry_jobs_lease_expired{instance="a",job_type="discovery_run"}
         values: 0x80
+      # DB 가 1분 끊겼다가 돌아왔다
       - series: foundry_job_commands_total{instance="a",job_type="discovery_run",result="error"}
-        values: 0x80
+        values: 0x20 3 6 9 12x57
       - series: foundry_job_run_seconds_count{instance="a",job_type="discovery_run",outcome="threw"}
         values: 0x20 2x60
       - series: foundry_external_call_seconds_count{instance="a",target="storage",operation="open",outcome="ok"}
@@ -32,15 +33,24 @@ tests:
         values: 0x20 1x60
       - series: foundry_dead_letters_total{instance="a",consumer_role="discovery-v1",reason="envelope_invalid",result="published"}
         values: 0x80
-      # 한 번 놓치고 바로 옮겼다
+      # 세 번 놓친 뒤 옮겼다. 풀린 뒤에 막혔다고 알리지 않는다
       - series: foundry_dead_letters_total{instance="a",consumer_role="discovery-v1",reason="envelope_invalid",result="unconfirmed"}
-        values: 0x20 1x60
+        values: 0x20 1x2 2x2 3x54
     promql_expr_test:
       - expr: ALERTS
         eval_time: 4m
         exp_samples: []
       - expr: ALERTS{alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
         eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 10m30s
+        exp_samples: []
+      - expr: ALERTS{alertstate="firing"}
+        eval_time: 11m
         exp_samples: []
       - expr: ALERTS{alertstate="firing"}
         eval_time: 20m
