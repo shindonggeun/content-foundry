@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelList } from '@/components/channel-list';
+import { sessionQuery } from '@/session/session';
 import { failure, loginScreen, networkError, page, renderApp, reply, session, stubApi } from './helpers';
 
 const SESSION = 'GET /api/v1/auth/session';
@@ -147,6 +148,15 @@ describe('세션이 끝남', () => {
     await pass(100);
     screen.getByText('세션이 끝났습니다. 다시 로그인하세요');
     expect(screen.queryByText('history')).toBeNull();
+  });
+
+  it('만료 직후에 화면이 다시 그려져도 확인을 미루지 않는다', () => {
+    vi.useFakeTimers();
+    const wait = (expiresIn: number) => {
+      const data = { ...session(), expiresAt: new Date(Date.now() + expiresIn).toISOString() };
+      return (sessionQuery.refetchInterval as (query: object) => number | false)({ state: { data } });
+    };
+    expect([1000, 1, 0, -49, -50, -1000].map(wait)).toEqual([1050, 51, 50, 1, 60_000, 60_000]);
   });
 });
 
