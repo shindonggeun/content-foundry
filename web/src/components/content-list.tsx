@@ -16,6 +16,7 @@ import { button, heading, primaryButton } from './styles';
 import { useSlug } from './use-channels';
 
 const NOTES: Partial<Record<Group, string>> = {
+  review: '정정이 필요한 콘텐츠는 여기 없고 전체에서만 보입니다.',
   blocked: '작업이 실패해 멈춘 것은 콘텐츠 상태에 나타나지 않아 여기 보이지 않습니다.',
   scheduled: '언제 공개되도록 예약했는지는 아직 이 화면에서 볼 수 없습니다.',
   published: '언제 공개했는지는 아직 이 화면에서 볼 수 없습니다.',
@@ -56,7 +57,8 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
       return left.length > 0 ? left.map(({ state, nextCursor }) => ({ state, cursor: nextCursor })) : null;
     },
   });
-  const loaded = contents.data?.pages.flat();
+  // 볼 수 없게 됐으면 보던 목록도 지운다
+  const loaded = contents.error?.status === 404 ? undefined : contents.data?.pages.flat();
   const sections = states
     .map((state) => ({ state, items: loaded?.filter((page) => page.state === state).flatMap(({ items }) => items) ?? [] }))
     .filter(({ items }) => items.length > 0);
@@ -99,7 +101,7 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
           )}
         </ErrorNotice>
       )}
-      {contents.hasNextPage && (
+      {loaded && contents.hasNextPage && (
         <button
           type="button"
           className={button}
