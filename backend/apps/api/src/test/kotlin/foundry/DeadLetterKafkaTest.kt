@@ -74,6 +74,32 @@ class DeadLetterKafkaTest @Autowired constructor(
         assertErrors(output, env, "JobCommandListener", TOPIC, listOf(1 to "body", 2 to "schemaVersion", 3 to "eventType"))
     }
 
+    /** 옮길 수 없는 크기로 막히면 다시 보내도 풀리지 않는다. 깨진 UTF-8 은 문자열로 읽으며 3배가 된다. */
+    @Test
+    fun `records too big for the dead letter topic leave only their position`(output: CapturedOutput) {
+        val env = KafkaEnv("$TOPIC.dlt")
+        env.create(TOPIC, configs = mapOf("max.message.bytes" to "2000000"))
+        val (first, last) = List(2) { workflow.startRun() }
+        val largest = 900 * 1024 - "key".length
+        val broken = listOf(largest, largest + 1, 1_100_000).map { PRIVATE.padEnd(it, 'x').toByteArray() } +
+            ByteArray(400_000) { 0xFF.toByte() }
+        env.sendBytes(TOPIC, 0, listOf(workflow.envelope(first).toByteArray()) + broken + workflow.envelope(last).toByteArray())
+        startRole(env, "worker", handler = RecordingHandler()).use {
+            eventually { env.committed(ROLE) == listOf(6L, 0L) && workflow.status(last) == "SUCCEEDED" }
+        }
+
+        // key 가 없으면 파티션이 흩어진다
+        val letters = env.records("$TOPIC.dlt").sortedBy { headers(it).getValue("dlt-original-offset").toInt() }
+        assertEquals(listOf("key") + List(3) { null }, letters.map { it.key() })
+        assertEquals(listOf(String(broken.first())) + List(3) { null }, letters.map { it.value() })
+        val originals = env.records(TOPIC).subList(1, 5).map { headers(it, ROLE, "ENVELOPE_INVALID" to "body") }
+        val omitted = originals.zip(broken) { headers, body ->
+            headers + mapOf("dlt-body" to "OMITTED", "dlt-body-bytes" to "${body.size}")
+        }
+        assertEquals(originals.take(1) + omitted.drop(1), letters.map(::headers))
+        assertErrors(output, env, "JobCommandListener", TOPIC, (1..4).map { it to "body" })
+    }
+
     /** 확인하지 못한 레코드를 넘기면 어디에도 남지 않는다. */
     @Test
     fun `an unconfirmed dead letter keeps the offset and holds back the commands behind it`(output: CapturedOutput) {

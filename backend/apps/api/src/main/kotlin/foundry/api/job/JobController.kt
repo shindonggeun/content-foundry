@@ -30,6 +30,7 @@ import java.time.Instant
 import java.util.UUID
 
 private val RESOLUTION = TextField("resolution", 1..16, Regex(Resolution.entries.joinToString("|")))
+private val STATUS = TextField("status", 1..20, Regex("NEEDS_RECONCILIATION|READY|FAILED"))
 private val DISPATCH_GENERATION = IntegerField("dispatchGeneration", 1L..Int.MAX_VALUE)
 
 class JobAcceptedResponse(val jobId: UUID, val status: JobStatus, val statusUrl: String)
@@ -105,11 +106,12 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
     ): ResponseEntity<String> {
         val job = parseUuid("jobId", jobId)
         val key = request.idempotencyKey()
-        val body = request.readTextFields(RESOLUTION, DISPATCH_GENERATION)
+        val body = request.readTextFields(RESOLUTION, STATUS, DISPATCH_GENERATION)
         return jobs.reconcile(
             session.actor,
             job,
             Resolution.valueOf(body.getValue("resolution")),
+            JobStatus.valueOf(body.getValue("status")),
             body.getValue("dispatchGeneration").toInt(),
             IdempotentRequest("reconcileJob", key, requestHash("POST", "/api/v1/jobs/$job/reconcile", body)),
             request.traceId,

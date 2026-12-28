@@ -11,6 +11,7 @@ import org.apache.kafka.clients.producer.KafkaProducer
 import org.apache.kafka.clients.producer.ProducerRecord
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.serialization.ByteArraySerializer
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.apache.kafka.common.serialization.StringSerializer
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -59,8 +60,12 @@ class KafkaEnv(vararg topics: String) {
     }
 
     /** relay 를 거치지 않고 정한 파티션에 넣는다. */
-    fun send(topic: String, partition: Int, values: List<String>) {
-        KafkaProducer(connection, StringSerializer(), StringSerializer()).use { producer ->
+    fun send(topic: String, partition: Int, values: List<String>) = sendBytes(topic, partition, values.map(String::toByteArray))
+
+    /** 크기는 토픽의 상한만 막는다. */
+    fun sendBytes(topic: String, partition: Int, values: List<ByteArray>) {
+        val unlimited = connection + ("max.request.size" to Int.MAX_VALUE)
+        KafkaProducer(unlimited, StringSerializer(), ByteArraySerializer()).use { producer ->
             values.map { producer.send(ProducerRecord(settings.topic(topic), partition, "key", it)) }
                 .forEach { it.get(10, TimeUnit.SECONDS) }
         }

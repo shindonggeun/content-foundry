@@ -46,7 +46,7 @@ class JobCommandListenerTest {
     )
     private val row = LockedJob(
         command.channelId, command.type, subjectVersion = 0, JobStatus.READY, generation = 1, attempt = 0, maxAttempts = 3,
-        due = true,
+        due = true, lastErrorCode = null,
     )
     private val job = AcceptedJob(
         command.jobId, command.channelId, command.type, generation = 1, attempt = 1, maxAttempts = 3, UUID.randomUUID(),

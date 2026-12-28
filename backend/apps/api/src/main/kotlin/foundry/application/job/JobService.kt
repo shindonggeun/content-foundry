@@ -82,8 +82,8 @@ class JobService(
         actor: Actor, jobId: UUID, request: IdempotentRequest, traceId: String, respond: (Job) -> StoredResponse,
     ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
         val next = cancelled(job.status, externalEffect(job.type)) ?: throw JobStateConflictException()
-        val stopped = jobs.stop(jobId, next, "CANCEL_REQUESTED".takeIf { next == JobStatus.NEEDS_RECONCILIATION })
-        record(actor, "JOB_CANCELLED", stopped, traceId, "from" to job.status, "to" to next)
+        val stopped = jobs.stop(jobId, job.status, next, "CANCEL_REQUESTED".takeIf { next == JobStatus.NEEDS_RECONCILIATION })
+        record(actor, "JOB_CANCELLED", stopped, traceId, "from" to job.status, "to" to next, "generation" to job.generation)
         respond(stopped)
     }
 
@@ -91,32 +91,37 @@ class JobService(
      * DB 로는 알 수 없는 사실을 사람이 확인하고 푼다. 결과를 모르는 작업은 둘 다 할 수 있고, 명령이 사라진 READY 와
      * 외부 효과가 있는 작업의 FAILED 는 다시 내기만 할 수 있다.
      *
-     * @param generation 확인한 작업의 generation. 그 사이 다시 배정됐으면 확인한 내용이 지금 작업의 것이 아니다
+     * 취소한 외부 요청은 앞의 lease 가 끝난 뒤에만 다시 낸다. 그때까지는 앞의 실행이 취소된 줄 모르고 요청을 보낼 수 있다.
+     *
+     * @param status 확인한 작업의 상태. 밀린 명령이 실행돼 응답을 잃으면 generation 은 그대로인 채 상태만 바뀐다
+     * @param generation 확인한 작업의 generation. 둘 중 하나라도 다르면 확인한 내용이 지금 작업의 것이 아니다
      */
     @Transactional
     fun reconcile(
         actor: Actor,
         jobId: UUID,
         resolution: Resolution,
+        status: JobStatus,
         generation: Int,
         request: IdempotentRequest,
         traceId: String,
         respond: (Job) -> StoredResponse,
     ): StoredResponse = control(actor, jobId, ChannelAction.RECONCILE_JOB, request) { job ->
         val allowed = when (job.status) {
-            JobStatus.NEEDS_RECONCILIATION -> true
+            JobStatus.NEEDS_RECONCILIATION -> resolution == Resolution.ABANDON || job.due
             JobStatus.READY -> resolution == Resolution.REDISPATCH
             JobStatus.FAILED -> resolution == Resolution.REDISPATCH && externalEffect(job.type)
             else -> false
         }
-        if (job.generation != generation || !allowed) throw JobStateConflictException()
+        if (job.status != status || job.generation != generation || !allowed) throw JobStateConflictException()
         val resolved = when (resolution) {
             Resolution.REDISPATCH -> redispatch(jobId)
-            Resolution.ABANDON -> jobs.stop(jobId, JobStatus.CANCELLED)
+            Resolution.ABANDON -> jobs.stop(jobId, job.status, JobStatus.CANCELLED)
         }
         record(
             actor, "JOB_RECONCILED", resolved, traceId,
             "resolution" to resolution, "from" to job.status, "generation" to resolved.dispatchGeneration,
+            "lastErrorCode" to job.lastErrorCode,
         )
         respond(resolved)
     }
@@ -138,10 +143,11 @@ class JobService(
 
     private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }
 
-    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any>) =
+    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any?>) =
         audit.record(
             AuditEvent(
-                actor.userId, job.channelId, action, "JOB", job.id, traceId, details.associate { (name, value) -> name to "$value" },
+                actor.userId, job.channelId, action, "JOB", job.id, traceId,
+                details.filter { it.second != null }.associate { (name, value) -> name to "$value" },
             ),
         )
 

@@ -23,6 +23,7 @@ data class LockedJob(
     val attempt: Int,
     val maxAttempts: Int,
     val due: Boolean,
+    val lastErrorCode: String?,
 )
 
 /** 수락을 커밋한 작업. 결과는 [leaseToken] 과 [generation] 이 그대로일 때만 쓸 수 있다. */
