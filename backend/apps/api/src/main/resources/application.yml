@@ -109,6 +109,12 @@ foundry:
     allowed-hosts: ${METRICS_ALLOWED_HOSTS:127.0.0.1,localhost}
     # orchestrator 가 작업과 outbox 상태를 읽는 간격
     state-interval: 15s
+  # GPT 대화가 쓰는 검색과 원문 읽기. API 만 읽는다
+  search:
+    # off, fake, searxng. 모르는 값이면 기동하지 않는다. fake 는 가짜 글 공급사에만 붙는다
+    provider: ${SEARCH_PROVIDER:fake}
+    # searxng 일 때 부를 주소. 내부 주소여도 된다. 없으면 기동하지 않는다
+    searxng-url: ${SEARXNG_URL:}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

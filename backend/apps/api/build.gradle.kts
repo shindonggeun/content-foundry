@@ -39,6 +39,8 @@ dependencies {
         exclude(group = "software.amazon.awssdk", module = "apache5-client")
     }
     implementation("software.amazon.awssdk:url-connection-client")
+    // 대화가 읽은 웹 문서에서 본문을 꺼낸다
+    implementation("org.jsoup:jsoup:1.24.1")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-test")

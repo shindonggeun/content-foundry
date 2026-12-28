@@ -32,6 +32,8 @@ import org.springframework.test.context.ActiveProfiles
         "PUSH_VAPID_SUBJECT=",
         "TEXT_PROVIDER=fake",
         "CHATGPT_MODEL=",
+        "SEARCH_PROVIDER=fake",
+        "SEARXNG_URL=",
         "spring.flyway.enabled=false",
     ],
 )
