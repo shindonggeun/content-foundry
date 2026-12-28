@@ -174,7 +174,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 6개로 모두 14개이고, 앱 계정의 한도 22는 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
 | Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
-| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. worker도 같은 서버에서 이 볼륨을 쓴다 |
+| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. API만 쓴다 |
 | 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. 같은 서버의 다른 컨테이너도 막는다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
 | SearXNG | `content-foundry` 네트워크에서 API가 닿게 하고 외부에는 열지 않는다. `search.formats`에 `json`을 넣는다. 없으면 검색이 403이다. limiter를 쓰면 API의 주소는 예외로 둔다 |
 | 원문 읽기의 바깥 접속 | API 컨테이너에서 DNS와 바깥의 80, 443 포트로 나갈 수 있어야 한다. API 컨테이너에서 내부 대역과 자기 공인 IP로 나가는 연결은 막고 SearXNG, DB, 파일 저장소처럼 필요한 곳만 예외로 둔다. 앱도 사설 대역을 막지만 자기 공인 IP는 구별하지 못한다 |
@@ -419,7 +419,7 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**첫 실제 작업이 코드에 들어오기 전에도 올리지 않는다.** 지금 worker는 실행할 작업이 없어 토픽을 구독하지 않는데, 발굴 접수 API는 이미 명령을 만든다. orchestrator만 띄우면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. 지금 worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47) 하나다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -447,7 +447,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 
-`CHATGPT_TOKEN_DIR`과 볼륨 `content-foundry-chatgpt`는 worker의 Compose에 고정했다. 토큰 갱신을 파일 잠금으로 묶으므로 worker는 API와 같은 서버에 둔다. 토큰을 쓰는 작업은 아직 없지만, 첫 작업과 함께 올리므로 자리를 미리 맞췄다. 첫 작업이 토큰을 쓰지 않으면 그 PR에서 볼륨을 뺀다. orchestrator는 토큰을 쓰지 않아 볼륨을 붙이지 않는다.
+두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않고 외부 피드를 읽으므로 worker에서 뺐다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
 
 ### 자원 한도
 
@@ -458,7 +458,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 파일을 만들지 않는다. 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
 | 종료 대기 | 90초 | 90초 | orchestrator는 발행과 푸시를 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 4 | 4 | orchestrator는 스레드 네 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
+| DB 연결 | 6 | 4 | orchestrator는 스레드 여섯 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -505,7 +505,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | PostgreSQL | 지금은 API와 같은 앱 계정(`content_foundry_app`)이다. 로그인과 승인 테이블까지 쓸 수 있으므로, 외부 자료를 다루는 첫 작업 전에 역할별 계정으로 나눈다([남은 조건](#남은-조건)). 테이블을 만들지 않는다. `pg_hba`는 앱 서버에서 오는 접속만 받는다 | 같음 |
 | MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
 | Vault | `kv/content-foundry/orchestrator/dev/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/dev/env` 후보. AppRole도 따로 만든다 |
-| Docker 볼륨 | 없음 | `content-foundry-chatgpt`. API와 함께 쓴다 |
+| Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
 | 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
 
