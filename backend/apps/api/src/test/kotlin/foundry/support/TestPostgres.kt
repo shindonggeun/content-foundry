@@ -45,6 +45,8 @@ import java.util.UUID
         "PUSH_VAPID_SUBJECT=",
         "TEXT_PROVIDER=fake",
         "CHATGPT_MODEL=",
+        "SEARCH_PROVIDER=fake",
+        "SEARXNG_URL=",
     ],
 )
 annotation class PostgresApiTest
@@ -95,6 +97,8 @@ fun <T> startApi(vararg settings: String, check: (ConfigurableApplicationContext
         "PUSH_VAPID_SUBJECT=",
         "TEXT_PROVIDER=fake",
         "CHATGPT_MODEL=",
+        "SEARCH_PROVIDER=fake",
+        "SEARXNG_URL=",
     )
     // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
     val merged = (defaults + settings).associateBy { it.substringBefore('=') }.values

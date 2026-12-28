@@ -457,7 +457,8 @@ class PostgresMigrationTest @Autowired constructor(
         assertEquals(1, update(finish, answer["id"]))
         assertRejected(fixed) { update("body = '고침'", answer["id"]) }
         assertRejected(fixed) { jdbc.sql("DELETE FROM conversation_messages WHERE id = ?").param(answer["id"]).update() }
-        assertRejected(fixed) { jdbc.sql("TRUNCATE conversation_messages").update() }
+        // web_* 가 가리키므로 CASCADE 가 없으면 트리거보다 먼저 FK 에 걸린다
+        assertRejected(fixed) { jdbc.sql("TRUNCATE conversation_messages CASCADE").update() }
     }
 
     @Test
