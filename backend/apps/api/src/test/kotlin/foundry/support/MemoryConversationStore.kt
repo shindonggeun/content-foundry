@@ -14,6 +14,7 @@ import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.application.text.ToolNotice
 import java.io.IOException
 import java.time.Instant
 import java.util.Collections
@@ -141,6 +142,8 @@ class RecordingAnswerClient : AnswerClient {
     override fun accepted(turn: Turn) = write("accepted ${turn.answer.answer?.state}")
 
     override fun delta(text: String) = write("delta $text")
+
+    override fun tool(notice: ToolNotice) = write("tool ${notice.tool} ${notice.state}")
 
     override fun finished(answer: Message) = write("finished ${answer.answer?.state}")
 

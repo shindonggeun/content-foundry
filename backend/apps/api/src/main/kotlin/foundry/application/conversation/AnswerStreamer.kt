@@ -1,12 +1,16 @@
 package foundry.application.conversation
 
 import foundry.application.kinds
+import foundry.application.search.SearchTools
 import foundry.application.text.TextEvent
+import foundry.application.text.TextFailure
 import foundry.application.text.TextLimit
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextPort
 import foundry.application.text.TextRequest
 import foundry.application.text.TextStream
+import foundry.application.text.ToolLoop
+import foundry.application.text.ToolNotice
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
@@ -25,6 +29,9 @@ interface AnswerClient {
 
     fun delta(text: String)
 
+    /** 답변이 쓰는 도구의 시작이나 끝. */
+    fun tool(notice: ToolNotice)
+
     /** 저장까지 끝난 답변. */
     fun finished(answer: Message)
 
@@ -35,7 +42,8 @@ interface AnswerClient {
 /**
  * 커밋된 답변 하나를 공급사에서 받아 클라이언트에 보내고 저장한다. 요청 스레드에서 끝까지 돌고 DB 연결은 저장할 때만 잡는다.
  *
- * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
+ * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 도구를 쓰면 그 결과를 붙인 새 요청만 더 나간다([ToolLoop]).
+ * 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
  */
 @Service
 @Profile("api")
@@ -44,6 +52,7 @@ class AnswerStreamer(
     private val limits: TextLimitStore,
     private val provider: TextPort,
     private val time: TimeSource = TimeSource.Monotonic,
+    private val tools: SearchTools? = null,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -70,8 +79,12 @@ class AnswerStreamer(
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
-        return provider.start(request).use { relay(turn.answer.id, it, text, connection, committedAt) }
+        return open(turn.answer.id, request).use { relay(turn.answer.id, it, text, connection, committedAt) }
     }
+
+    private fun open(answerId: UUID, request: TextRequest): TextStream =
+        if (tools == null) provider.start(request)
+        else ToolLoop(provider, tools.offer(request), tools.session(answerId, request))
 
     /** 먼저 본 조건 하나로 끝낸다. 저장할 답변이 없어졌으면 null. */
     private fun relay(
@@ -109,20 +122,28 @@ class AnswerStreamer(
                     if (added.isNotEmpty() && !connection.send { delta(added) }) return DISCONNECTED
                     if (text.overflowed) return Ending(AnswerState.INTERRUPTED, AnswerReason.TOO_LONG)
                 }
+                is TextEvent.Tool -> {
+                    heardAt = time.markNow()
+                    if (!connection.send { tool(event.notice) }) return DISCONNECTED
+                }
                 is TextEvent.Completed ->
                     return if (text.value.isEmpty()) Ending(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR)
                     else Ending(AnswerState.COMPLETED)
                 is TextEvent.Failed -> {
                     event.limit?.let(::pause)
-                    val state = if (text.value.isEmpty()) AnswerState.FAILED else AnswerState.INTERRUPTED
-                    return Ending(state, AnswerReason.of(event.reason))
+                    return failed(text, event.reason)
                 }
+                // 도구를 주지 않았는데 불렀다
+                is TextEvent.ToolCalls -> return failed(text, TextFailure.PROVIDER_ERROR)
                 is TextEvent.Lost -> return LOST
             }
             if (heardAt.elapsedNow() >= MAX_SILENCE || startedAt.elapsedNow() >= MAX_TOTAL) return LOST
             if (connection.idle >= HEARTBEAT_AFTER && !connection.send { heartbeat() }) return DISCONNECTED
         }
     }
+
+    private fun failed(text: AnswerText, reason: TextFailure) =
+        Ending(if (text.value.isEmpty()) AnswerState.FAILED else AnswerState.INTERRUPTED, AnswerReason.of(reason))
 
     /** DB 가 잠시 답하지 않으면 null. 생존 표시가 만료되기 전에 여러 번 더 시도한다. */
     private fun keepAlive(answerId: UUID, text: String?): KeepAlive? = try {

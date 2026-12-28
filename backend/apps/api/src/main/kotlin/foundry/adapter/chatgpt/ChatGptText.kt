@@ -6,6 +6,7 @@ import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.requireNoTransaction
 import foundry.application.kinds
 import foundry.application.text.LimitKind
+import foundry.application.text.TextCarry
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
 import foundry.application.text.TextLimit
@@ -14,7 +15,11 @@ import foundry.application.text.TextProvider
 import foundry.application.text.TextRequest
 import foundry.application.text.TextRole
 import foundry.application.text.TextStream
+import foundry.application.text.ToolCall
+import foundry.application.text.ToolSpec
+import foundry.application.text.ToolTurn
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.JsonNode
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.time.Duration
@@ -74,20 +79,53 @@ internal class ChatGptText(
     }
 
     private fun requestBody(request: TextRequest): ByteArray = json.writeValueAsBytes(
-        mapOf(
-            "model" to model,
-            "store" to false,
-            "stream" to true,
-            "instructions" to request.instructions,
-            "input" to request.messages.map {
+        buildMap {
+            put("model", model)
+            put("store", false)
+            put("stream", true)
+            put("instructions", request.instructions)
+            val messages = request.messages.map {
                 val (role, type) = when (it.role) {
                     TextRole.USER -> "user" to "input_text"
                     TextRole.ASSISTANT -> "assistant" to "output_text"
                 }
                 mapOf("role" to role, "content" to listOf(mapOf("type" to type, "text" to it.text)))
+            }
+            put("input", messages + request.turns.flatMap(::turnItems))
+            if (request.tools.isNotEmpty()) {
+                put("tools", toolsJson(request.tools))
+                put("parallel_tool_calls", false)
+                // 서버에 대화가 남지 않으므로 추론을 암호문으로 받아 다음 요청에 돌려준다
+                put("include", listOf("reasoning.encrypted_content"))
+            }
+        },
+    )
+
+    /** 이 연결은 함수를 namespace 로 묶어야 한다고 보고 시험 도구와 같은 모양을 쓴다. 확인되면 여기만 고친다(#33). */
+    private fun toolsJson(specs: List<ToolSpec>) = listOf(
+        mapOf(
+            "type" to "namespace", "name" to "research", "description" to "조사에 쓰는 도구",
+            "tools" to specs.map { spec ->
+                val parameters = mapOf(
+                    "type" to "object",
+                    "additionalProperties" to false,
+                    "required" to spec.parameters.keys,
+                    "properties" to spec.parameters.mapValues { mapOf("type" to "string", "description" to it.value) },
+                )
+                mapOf(
+                    "type" to "function", "name" to spec.name, "description" to spec.description,
+                    "strict" to true, "parameters" to parameters,
+                )
             },
         ),
     )
+
+    /** 모델이 낸 항목은 추론까지 받은 그대로 돌려준다. */
+    private fun turnItems(turn: ToolTurn): List<Any> = (turn.carry as? Output)?.items.orEmpty() + turn.results.map {
+        mapOf("type" to "function_call_output", "call_id" to it.callId, "output" to json.writeValueAsString(it.output))
+    }
+
+    private class Output(val items: List<JsonNode>) : TextCarry
 
     /** HTTP 스레드는 [signals] 에 넣기만 하고, [next] 를 부르는 스레드가 해석한다. */
     private inner class ResponseStream : TextStream {
@@ -103,6 +141,7 @@ internal class ChatGptText(
         private val events = SseReader(::read)
         private val ready = ArrayDeque<TextEvent>()
         private val errorBody = ByteArrayOutputStream()
+        private val items = mutableListOf<JsonNode>()
         private var head: StreamSignal.Head? = null
         private var ended = false
 
@@ -172,12 +211,30 @@ internal class ChatGptText(
             when (event.text("type")) {
                 "response.output_text.delta" -> event.text("delta")?.let { ready += TextEvent.Delta(it) }
                 "response.refusal.delta", "response.refusal.done" -> ready += TextEvent.Failed(TextFailure.REFUSED)
-                "response.completed" -> ready += TextEvent.Completed
+                "response.output_item.done" -> {
+                    event.get("item")?.let(items::add)
+                    ready += TextEvent.Progress
+                }
+                "response.completed" -> ready += completed(event.get("response")?.get("output"))
                 "response.incomplete" -> ready += TextEvent.Failed(TextFailure.INCOMPLETE)
                 "response.failed" -> ready += failed(status = null, event.get("response")?.errorCode())
                 "error" -> ready += failed(status = null, event.errorCode() ?: safeErrorCode(event.text("code")))
                 else -> ready += TextEvent.Progress
             }
+        }
+
+        /** 완료 사건에 전체 출력이 있으면 그것을 쓴다. */
+        private fun completed(full: JsonNode?): TextEvent {
+            val output = full?.takeIf { it.isArray && !it.isEmpty }?.values()?.toList() ?: items
+            val calls = output.filter { it.text("type") == "function_call" }
+            return if (calls.isEmpty()) TextEvent.Completed else TextEvent.ToolCalls(calls.map(::toolCall), Output(output))
+        }
+
+        /** 읽지 못한 인자는 비워 둔다. 도구가 틀린 인자로 거절한다. */
+        private fun toolCall(item: JsonNode): ToolCall {
+            val arguments = item.text("arguments")?.let { parseJson(it.toByteArray()) }?.properties().orEmpty()
+                .filter { (_, value) -> value.isString }.associate { (name, value) -> name to value.stringValue() }
+            return ToolCall(item.text("call_id").orEmpty(), item.text("name").orEmpty(), arguments)
         }
 
         /** [status] 가 null 이면 이미 시작한 스트림 안에서 온 오류다. */

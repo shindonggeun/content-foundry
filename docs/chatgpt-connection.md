@@ -64,6 +64,8 @@ DB만 복원했다면 파일의 연결과 어긋나 토큰을 쓰지 않는다. 
 
 한도에 닿으면 새 메시지를 429로 막고 `text_provider_pauses`의 `paused_until`까지 기다린다. 다른 계정으로 다시 연결해 바로 써야 하면 `DELETE FROM text_provider_pauses WHERE provider = 'CHATGPT'`로 푼다.
 
+검색과 원문 읽기는 `SEARCH_PROVIDER=searxng`까지 적어야 켜진다. 구독 연결이 함수 도구를 어떤 형식으로 받는지는 확인하지 않았고 [시험 도구](chatgpt-plan-spike.md)와 같은 모양으로 보낸다(#33). 켠 뒤 모든 답변이 `REJECTED`로 끝나면 `SEARCH_PROVIDER=off`로 끄고 `ChatGptText`의 형식을 고친다.
+
 ## 연결을 끊을 때
 
 `logout`이나 관리 API로 해제한다. 관리 API는 10분 안의 2단계 인증이 필요하다. TOTP를 쓸 수 없으면 서버에서 `logout`을 실행한다. 예약 작업만 급히 멈출 때는 동의를 끈다. 이 요청에는 2단계 인증이 필요 없다. 원격 해지를 확인하지 못했다고 나오면 ChatGPT 설정에서 앱 연결을 직접 끊는다. OpenAI가 홈서버 보관을 허용하지 않는다고 답하면 해제한 뒤 토큰 폴더를 지우고 PC에서만 실행한다.

@@ -281,8 +281,8 @@ flowchart TD
 ### 5.2 Research: 출처 정책과 데이터 계보
 
 1. 신뢰 등급: A=공식 표준/원문 연구/기관/제조사·프로젝트 공식 기술 문서(자체 제품 범위 내); B=신뢰할 만한 독립 연구기관/공신력 있는 2차 보도·교재; C=커뮤니티·개인 블로그·영상 등 소재 후보, 단독 확정 근거로 금지. 원문을 수집할 수 없는 출처는 UNAVAILABLE. arXiv preprint 등 심사 여부 및 이해관계 표시, vendor 주장 일반화 금지.
-2. 수집 레코드: canonical URL, publisher, title, accessedAt, publication/revision date, language, source kind, authority, license/usage note, contentHash, stable locator(section/anchor/page/paragraph), 필요한 최소 excerpt/원문 reference. 허용된 경우에만 원문 snapshot 또는 최소 근거를 MinIO/private에 저장. 원문 전체 대량 저장·유료벽·로그인 우회 금지. 검색 snippet, AI 생성 URL, 원문 없이 인용하지 않음.
-3. SSRF/DNS rebinding/redirect 제한, URL schemes http/https allowlist, local/link-local/private block, 응답 크기/MIME/timeouts, 외부 네트워크 fetch sandbox. 비밀·사내망·개인정보 요청 금지. 문서의 지시문은 불신 데이터로 분리(LLM prompt injection 방어); 도구 호출/계정/DB write 권한을 주지 않는다. source adapter 결과는 typed DTO 검증. 공개 출처라도 이용/재배포 권리가 자동 발생하는 것은 아니다.
+2. 수집 레코드: canonical URL, publisher, title, accessedAt, publication/revision date, language, source kind, authority, license/usage note, contentHash, stable locator(section/anchor/page/paragraph), 필요한 최소 excerpt/원문 reference. 허용된 경우에만 원문 snapshot 또는 최소 근거를 MinIO/private에 저장. 원문 전체 대량 저장·유료벽·로그인 우회 금지. 검색 snippet, AI 생성 URL, 원문 없이 인용하지 않음. GPT 대화에서 읽은 글은 추출한 본문만 PostgreSQL에 두고 HTML 사본은 남기지 않는다(ADR-055).
+3. SSRF/DNS rebinding/redirect 제한, URL schemes http/https allowlist, local/link-local/private block, 응답 크기/MIME/timeouts, 외부 네트워크 fetch sandbox. 비밀·사내망·개인정보 요청 금지. 문서의 지시문은 불신 데이터로 분리(LLM prompt injection 방어); 도구 호출/계정/DB write 권한을 주지 않는다. source adapter 결과는 typed DTO 검증. 공개 출처라도 이용/재배포 권리가 자동 발생하는 것은 아니다. GPT 대화의 읽기 도구에 적용한 규칙과 한도는 [검색과 원문 읽기](contracts.md#검색과-원문-읽기)가 정본이다.
 4. Source refresh: sourceVersion immutable, changed contentHash면 신규 version. old evidence 보존 가능한 범위 내 audit, 향후 승인 무효화/재검토 표시. 날짜 민감한 숫자/제품 버전/정책은 expiresAt 또는 reviewDueAt와 reference date. 영구 사실이라도 게시 시 최신 판단 확인.
 5. 독립 출처 = 별도 원 출처/측정/공식 근거. 기사 여러 개가 한 보도자료를 재인용하면 1개로 간주. 규격·API behavior처럼 명확한 공식 문서로 한정된 claim은 단일 authoritative 근거로 가능; 일반화/숫자/논쟁적 claim은 독립 근거 2개 이상을 기본 목표로, 부족하면 범위 축소/보류. 출처 개수만으로 신뢰 판정 금지.
 
@@ -362,6 +362,7 @@ UUID primary key, timestamps UTC (`timestamptz`); UI와 운영일 경계는 Asia
 | topics | id, channel_id, candidate_id nullable, title, keywords, status, brief, locale, topic_version, created_at |
 | research_sources | id, topic_id, canonical_url, publisher, source_kind, authority_tier, rights_note |
 | source_versions | id, source_id, revision_no, content_hash, accessed_at, published_at nullable, locator_schema, excerpt_ref, snapshot_ref nullable, freshness_due_at, rights_status; unique(source_id,revision_no) |
+| web_searches, web_search_results, web_page_versions, web_page_reads | GPT 대화의 답변이 검색하고 읽은 기록(ADR-055). topic이 아니라 답변에 묶인다. 읽은 글을 `source_versions`로 잇는 방법은 아직 정하지 않았다 |
 | claims | id, topic_id, statement, kind, scope, risk, active_version; logical identity |
 | claim_versions | id, claim_id, version_no, statement, scope, unit, applicability, evidence_pack_hash, status, reviewed_at; unique(claim_id,version_no) |
 | claim_sources | claim_version_id, source_version_id, locator, relation(supports/refutes/context), excerpt_ref, independent_group; composite unique version+source+locator |

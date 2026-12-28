@@ -5,14 +5,15 @@ import foundry.application.search.SearchOutcome
 import foundry.application.search.SearchProvider
 import foundry.application.search.SearchQuery
 import foundry.support.FakePushServer
+import foundry.support.FakeWeb
 import foundry.support.answer
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -63,6 +64,8 @@ class SearxngSearchTest {
     fun `empty and long queries are refused`() {
         listOf("", " \n", "!! : <", "\ud800", "가".repeat(201)).forEach { assertNull(SearchQuery.parse(it), it.take(5)) }
         assertEquals(200, SearchQuery.parse("가".repeat(200))?.value?.length)
+        assertEquals("가".repeat(200), SearchQuery.parse("\u1100\u1161".repeat(200))?.value, "풀어 쓴 한글")
+        assertNull(SearchQuery.parse("가" + " ".repeat(2_000)), "정리하기 전에 거절한다")
         assertEquals("\ud83d\ude00".repeat(200), SearchQuery.parse("\ud83d\ude00".repeat(200))?.value)
     }
 
@@ -161,6 +164,22 @@ class SearxngSearchTest {
         }
         server.close()
         assertEquals("SEARCH_UNAVAILABLE", search.search(query).text(), "연결할 수 없음")
+    }
+
+    /** 원문 읽기와 달리 HttpClient 가 받는다. 데이터가 끊기지 않아도 제한 시간에 연결까지 끊는지 본다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["1\r\n \r\n", "1;확장\r\n \r\n"])
+    fun `server that never pauses is cut off at the limit`(chunk: String) = FakeWeb().use { web ->
+        val part = chunk.replace("확장", "x".repeat(1000))
+        web.answer = { _, out ->
+            out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+            val parts = part.repeat(100).toByteArray()
+            while (true) out.write(parts)
+        }
+        val search = SearxngSearch(URI("http://127.0.0.1:${web.port}"), Duration.ofMillis(500))
+        val outcome = assertTimeoutPreemptively(Duration.ofSeconds(4)) { search.search(SearchQuery.parse("검색어")!!) }
+        assertEquals("SEARCH_UNAVAILABLE", outcome.text())
+        assertTrue(web.awaitClosed(), "서버의 쓰기가 실패한다")
     }
 
     @Test

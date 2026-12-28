@@ -2,7 +2,9 @@ package foundry.adapter.search
 
 import foundry.application.search.PagePort
 import foundry.application.search.SearchPort
+import foundry.application.search.SearchLog
 import foundry.application.search.SearchProvider
+import foundry.application.search.SearchTools
 import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
 import org.slf4j.LoggerFactory
@@ -36,7 +38,7 @@ class SearchSettings(val provider: SearchMode, val searxngUrl: String) {
     }
 }
 
-/** 검색과 읽기는 함께 켜지고 함께 꺼진다. 꺼져 있으면 두 빈이 모두 null 이다. */
+/** 검색과 읽기는 함께 켜지고 함께 꺼진다. 꺼져 있으면 빈이 모두 null 이고 대화는 도구 없이 답한다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("api")
 @EnableConfigurationProperties(SearchSettings::class)
@@ -61,4 +63,8 @@ class SearchConfig {
         SearchProvider.FAKE -> FakePages()
         SearchProvider.SEARXNG -> pageFetcher()
     }
+
+    @Bean
+    fun searchTools(search: SearchPort?, pages: PagePort?, log: SearchLog): SearchTools? =
+        if (search == null || pages == null) null else SearchTools(search, pages, log)
 }

@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.persistence.JdbcSearchLog
 import foundry.application.auth.PasswordHasher
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
@@ -13,14 +14,18 @@ import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
 import foundry.application.sha256Hex
+import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
+import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.assertError
 import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.newChannel
 import foundry.support.newConversation
 import foundry.support.readEvents
+import foundry.support.request
 import foundry.support.sendMessage
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,15 +35,22 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import java.net.http.HttpResponse
 import java.time.Instant
 import java.util.UUID
 
 /** P2-10 과 V16: 검색 결과와 읽어 저장한 원문이 갈리고, 기록은 고칠 수 없다. */
 @PostgresApiTest
+@ExtendWith(OutputCaptureExtension::class)
 class SearchPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
@@ -71,7 +83,7 @@ class SearchPostgresTest @Autowired constructor(
                 listOf(UnresponsiveEngine("google", "access denied")),
             ),
         )
-        val activity = log.findByAnswer(conversation, answer)
+        val activity = activity()
         val search = activity.searches.single()
         assertEquals(listOf(SearchProvider.SEARXNG, "해저 케이블", null, null), search.run { listOf(provider, query, reason, httpStatus) })
         assertEquals(listOf(url.value to "제목", other.value to ""), search.results.map { it.url to it.title })
@@ -102,15 +114,15 @@ class SearchPostgresTest @Autowired constructor(
         read("본문 나", truncated = true)
         read("본문 가")
 
-        val versions = log.findByAnswer(conversation, answer).reads.map { checkNotNull(it.version) }
+        val reads = activity().reads
+        val versions = reads.map { checkNotNull(it.version) }
         assertEquals(listOf(1, 1, 2, 1), versions.map { it.versionNo })
         assertEquals(sha256Hex("본문 가".toByteArray()), versions.first().contentHash)
         assertEquals(sha256Hex("본문 나".toByteArray()), versions[2].contentHash)
+        assertEquals(listOf(PageProvider.HTTP to false, PageProvider.HTTP to true), listOf(0, 2).map { versions[it].provider to versions[it].truncated })
         assertEquals(
-            listOf(PageProvider.HTTP, moved.value, "제목", published, false),
-            versions.first().run { listOf(provider, finalUrl, title, publishedAt, truncated) },
+            listOf(PageProvider.HTTP, moved.value, "제목", published), reads.first().run { listOf(provider, finalUrl, title, publishedAt) },
         )
-        assertEquals(listOf(null, null, true), versions[2].run { listOf(title, publishedAt, truncated) })
         assertEquals(versions[0].id, versions[3].id)
         assertEquals(2, count("web_page_versions"))
         val body = jdbc.sql("SELECT body FROM web_page_versions WHERE id = ?").param(versions[0].id)
@@ -121,13 +133,43 @@ class SearchPostgresTest @Autowired constructor(
         val otherConversation = newConversation(port, session, otherChannel)
         val otherAnswer = newAnswer(otherConversation)
         read("본문 나", answerId = otherAnswer)
-        assertEquals(1, log.findByAnswer(otherConversation, otherAnswer).reads.single().version?.versionNo)
+        assertEquals(1, activity(otherConversation, otherAnswer).reads.single().version?.versionNo)
+    }
+
+    /** 이동 목적지, 제목, 게시일은 본문이 아니라 그때 본 값이다. 옛 버전의 값으로 보이면 안 된다. */
+    @Test
+    fun `same text read again keeps what was seen this time`() {
+        val (first, second) = listOf("https://b.example.test/", "https://c.example.test/").map { WebUrl.parse(it)!! }
+        val published = Instant.parse("2026-12-01T00:00:00Z")
+        read("본문", first, "옛 제목")
+        read("본문", second, "새 제목", published)
+        val reads = activity().reads
+        assertEquals(1, reads.map { it.version?.id }.toSet().size)
+        assertEquals(1, count("web_page_versions"))
+        assertEquals(
+            listOf(Triple(first.value, "옛 제목", null), Triple(second.value, "새 제목", published)),
+            reads.map { Triple(it.finalUrl, it.title, it.publishedAt) },
+        )
+    }
+
+    /** 결과를 먼저 읽으면 그 사이에 저장된 검색이 0건으로 보인다. */
+    @Test
+    fun `search saved while reading never looks empty`() {
+        val saving = object : JdbcClient by jdbc {
+            override fun sql(sql: String): JdbcClient.StatementSpec {
+                log.addSearch(answer, SearchProvider.FAKE, query, SearchOutcome.Found(listOf(SearchResult(url, "제목", "", null))))
+                return jdbc.sql(sql)
+            }
+        }
+        val searches = JdbcSearchLog(saving, Contracts.json).findByAnswer(conversation, answer)!!.searches
+        assertTrue(searches.isNotEmpty())
+        assertEquals(setOf(1), searches.map { it.results.size }.toSet())
     }
 
     @Test
     fun `same page read at once is one version`() {
         concurrently(4) { read(if (it % 2 == 0) "짝" else "홀") }
-        val versions = log.findByAnswer(conversation, answer).reads.map { checkNotNull(it.version) }
+        val versions = activity().reads.map { checkNotNull(it.version) }
         assertEquals(4, versions.size)
         assertEquals(setOf(1, 2), versions.map { it.versionNo }.toSet())
         assertEquals(2, count("web_page_versions"))
@@ -140,7 +182,7 @@ class SearchPostgresTest @Autowired constructor(
         log.addSearch(answer, SearchProvider.SEARXNG, query, SearchOutcome.Failed(ToolFailure.ENGINES_FAILED, unresponsive = engines))
         log.addRead(answer, PageProvider.HTTP, url, PageOutcome.Failed(ToolFailure.HTTP_STATUS, 999))
         log.addRead(answer, PageProvider.HTTP, url, PageOutcome.Failed(ToolFailure.BLOCKED_ADDRESS))
-        val activity = log.findByAnswer(conversation, answer)
+        val activity = activity()
         assertEquals(
             listOf(ToolFailure.SEARCH_REJECTED to 403, ToolFailure.ENGINES_FAILED to null),
             activity.searches.map { it.reason to it.httpStatus },
@@ -150,7 +192,7 @@ class SearchPostgresTest @Autowired constructor(
             listOf(ToolFailure.HTTP_STATUS to 999, ToolFailure.BLOCKED_ADDRESS to null),
             activity.reads.map { it.reason to it.httpStatus },
         )
-        activity.reads.forEach { assertNull(it.version) }
+        activity.reads.forEach { assertEquals(listOf(PageProvider.HTTP, null, null), listOf(it.provider, it.version, it.finalUrl)) }
         assertEquals(0, count("web_page_versions"))
     }
 
@@ -168,8 +210,9 @@ class SearchPostgresTest @Autowired constructor(
 
         log.addSearch(answer, SearchProvider.FAKE, query, SearchOutcome.Found(emptyList()))
         read("본문")
-        val other = log.findByAnswer(newConversation(port, session, channel), answer)
-        assertEquals(0, other.searches.size + other.reads.size)
+        assertNull(log.findByAnswer(newConversation(port, session, channel), answer))
+        assertNull(log.findByAnswer(conversation, question))
+        assertEquals(2, activity().run { searches.size + reads.size })
     }
 
     @Test
@@ -235,16 +278,103 @@ class SearchPostgresTest @Autowired constructor(
         copy("web_page_versions_body", "web_page_versions", *second, "body = ' '")
         copy("web_page_versions_body", "web_page_versions", *second, "body = repeat('a', 100001)")
         copy("web_page_versions_provider", "web_page_versions", *second, "provider = 'SEARXNG'")
-        copy("web_page_versions_url_format", "web_page_versions", *second, "final_url = 'ftp://a.example.test/'")
+        copy("web_page_versions_url_format", "web_page_versions", *second, "url = 'ftp://a.example.test/'")
         copy("web_page_reads_message_fk", "web_page_reads", "channel_id = '$other'")
+        copy("web_page_reads_provider", "web_page_reads", "provider = 'SEARXNG'")
+        copy("web_page_reads_url_format", "web_page_reads", "final_url = 'ftp://a.example.test/'")
         copy("web_page_reads_outcome", "web_page_reads", "version_id = NULL")
-        copy("web_page_reads_outcome", "web_page_reads", "outcome = 'FAILED'", "reason = 'TIMEOUT'")
-        copy("web_page_reads_outcome", "web_page_reads", "outcome = 'FAILED'", "version_id = NULL")
+        copy("web_page_reads_outcome", "web_page_reads", "final_url = NULL")
+        val failed = arrayOf("outcome = 'FAILED'", "reason = 'TIMEOUT'", "version_id = NULL", "final_url = NULL")
+        copy("web_page_reads_outcome", "web_page_reads", *failed, "version_id = version_id")
+        copy("web_page_reads_outcome", "web_page_reads", *failed, "final_url = url")
+        copy("web_page_reads_outcome", "web_page_reads", *failed, "reason = NULL")
+        copy("web_page_reads_outcome", "web_page_reads", *failed, "title = '제목'")
+        copy("web_page_reads_outcome", "web_page_reads", *failed, "published_at = now()")
 
         // 다른 채널의 답변이 이 채널의 원문을 가리키지 못한다
         val otherAnswer = newAnswer(newConversation(port, session, other))
         copy("web_page_reads_version_fk", "web_page_reads", "channel_id = '$other'", "message_id = '$otherAnswer'")
     }
+
+    /** PostgreSQL 은 제약이 거절한 행을 오류 문장에 그대로 적는다. 부른 쪽이 예외를 통째로 적어도 값은 나오지 않아야 한다. */
+    @ParameterizedTest
+    @CsvSource("web_searches, query", "web_search_results, title", "web_page_versions, body", "web_page_reads, title")
+    fun `record that is refused does not tell its values`(table: String, column: String, output: CapturedOutput) {
+        val constraint = "refuse_${UUID.randomUUID().toString().take(8)}"
+        jdbc.sql("ALTER TABLE $table ADD CONSTRAINT $constraint CHECK ($column <> 'canary') NOT VALID").update()
+        val failure = try {
+            assertThrows(RuntimeException::class.java) {
+                log.addSearch(
+                    answer, SearchProvider.FAKE, SearchQuery.parse("canary")!!,
+                    SearchOutcome.Found(listOf(SearchResult(url, "canary", "canary", null))),
+                )
+                read("canary", title = "canary")
+            }
+        } finally {
+            jdbc.sql("ALTER TABLE $table DROP CONSTRAINT $constraint").update()
+        }
+        assertTrue("DataIntegrityViolationException" in failure.message.orEmpty(), "$failure")
+        assertFalse("canary" in failure.stackTraceToString(), failure.stackTraceToString())
+        assertFalse("canary" in output.all, output.all)
+    }
+
+    /** P2-07, P2-10. 외부에 접속하지 않는 가짜로 메시지부터 기록까지 이어 본다. */
+    @Test
+    fun `message that searches is answered and its activity is read by members`() {
+        val events = readEvents(sendMessage(port, session, conversation, text = "검색: 바다").body())
+        val notices = events.filter { it.first == "tool" }.map { it.second!! }
+        assertEquals(
+            listOf("search_web STARTED", "search_web DONE", "read_page STARTED", "read_page DONE"),
+            notices.map { "${it["tool"].asString()} ${it["state"].asString()}" },
+        )
+        notices.forEach { assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("AnswerToolEvent"), it)) }
+        val message = events.last().second!!["message"]
+        assertEquals("COMPLETED", message.at("/answer/state").asString())
+
+        val viewer = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "VIEWER") }.openSession(port)
+        listOf(session, viewer).forEach { reader ->
+            val response = activityOf(message["messageId"].asString(), reader)
+            assertEquals(200, response.statusCode(), response.body())
+            val body = Contracts.json.readTree(response.body())
+            assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("WebActivity"), body))
+            assertEquals(listOf("바다", 3), body.at("/searches/0").run { listOf(this["query"].asString(), this["results"].size()) })
+            assertEquals(body.at("/searches/0/results/0/url"), body.at("/reads/0/url"))
+            assertEquals("FAKE", body.at("/reads/0/version/provider").asString())
+            assertFalse("가짜 원문입니다" in response.body(), "본문은 내보내지 않는다")
+        }
+    }
+
+    @Test
+    fun `failed activity follows the contract too`() {
+        val answered = readEvents(sendMessage(port, session, conversation, text = "검색: 실패").body()).last().second!!
+        val id = answered.at("/message/messageId").asString()
+        log.addRead(UUID.fromString(id), PageProvider.HTTP, url, PageOutcome.Failed(ToolFailure.HTTP_STATUS, 404))
+        val body = Contracts.json.readTree(activityOf(id).body())
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("WebActivity"), body))
+        assertEquals("SEARCH_UNAVAILABLE", body.at("/searches/0/reason").asString())
+        assertEquals("HTTP_STATUS 404", body.at("/reads/0").run { "${this["reason"].asString()} ${this["httpStatus"].asInt()}" })
+    }
+
+    @Test
+    fun `activity is found only through a readable answer`() {
+        val question = jdbc.sql("SELECT id FROM conversation_messages WHERE conversation_id = ? AND role = 'USER'")
+            .param(conversation).query(UUID::class.java).single()
+        val stranger = jdbc.addUser(passwords).openSession(port)
+        val body = Contracts.json.readTree(activityOf(answer).body())
+        assertEquals(listOf(0, 0), listOf(body["searches"].size(), body["reads"].size()))
+        assertError(404, "RESOURCE_NOT_FOUND", activityOf(answer, stranger))
+        assertError(404, "RESOURCE_NOT_FOUND", activityOf(question))
+        assertError(404, "RESOURCE_NOT_FOUND", activityOf(UUID.randomUUID()))
+        assertError(404, "RESOURCE_NOT_FOUND", activityOf(answer, of = newConversation(port, session, channel)))
+        assertError(400, "VALIDATION_FAILED", activityOf("canary"), "messageId")
+        val anonymous = request(port, "GET", "/api/v1/conversations/$conversation/messages/$answer/web-activity")
+        assertEquals(401, anonymous.statusCode())
+    }
+
+    private fun activityOf(message: Any, reader: TestSession = session, of: UUID = conversation): HttpResponse<String> =
+        request(port, "GET", "/api/v1/conversations/$of/messages/$message/web-activity", *reader.headers)
+
+    private fun activity(of: UUID = conversation, answerId: UUID = answer) = checkNotNull(log.findByAnswer(of, answerId))
 
     private fun rejected(expected: String, sql: String) {
         val failure = assertThrows(RuntimeException::class.java, { jdbc.sql(sql).update() }, sql)

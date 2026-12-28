@@ -814,10 +814,11 @@ paths:
       tags: [conversations]
       summary: 메시지를 보내고 답변을 스트림으로 받기. 대화를 만든 사람만 할 수 있다
       description: |
-        메시지와 답변을 저장한 뒤 공급사를 한 번만 부른다. 응답은 `event:` 와 JSON 한 줄의 `data:` 로 된 사건이다.
+        메시지와 답변을 저장한 뒤 공급사를 부른다. 모델이 도구를 쓰면 그 결과를 붙여 이어 부르고, 실패한 요청은 다시 보내지 않는다(ADR-055). 응답은 `event:` 와 JSON 한 줄의 `data:` 로 된 사건이다. 모르는 이름의 사건은 무시한다.
 
         - `accepted` (AnswerAcceptedEvent): 항상 처음에 한 번
         - `delta` (AnswerDeltaEvent): 새로 받은 글 조각
+        - `tool` (AnswerToolEvent): 답변이 쓰는 도구의 시작이나 끝
         - `finished` (AnswerFinishedEvent): 저장까지 끝난 답변 전체
         - `:` 주석: 10초 동안 보낸 것이 없을 때
 
@@ -877,6 +878,27 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/conversations/{conversationId}/messages/{messageId}/web-activity:
+    get:
+      operationId: getWebActivity
+      tags: [conversations]
+      summary: 답변이 검색하고 읽은 기록
+      description: 대화를 읽을 수 있는 사람이 읽는다. searches 의 results 는 검색에 나왔을 뿐이고, 읽어서 저장한 원문은 reads 의 version 뿐이다. 저장한 본문은 내보내지 않는다. 답변을 받는 중이면 지금까지 끝난 것만 나온다. 도구를 쓰지 않은 답변은 두 목록이 비고, 사용자 메시지면 404 다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: 검색과 읽기의 기록. 오래된 순서
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebActivity' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
@@ -2711,7 +2733,7 @@ components:
       type: string
       enum: [STREAMING, COMPLETED, STOPPED, INTERRUPTED, FAILED]
     AnswerReason:
-      description: 앞에서부터 NOT_ELIGIBLE 까지와 NOT_SENT 는 공급사가 답을 만들지 않았다. RESPONSE_LOST 는 공급사가 어디까지 처리했는지 모른다
+      description: 앞에서부터 NOT_ELIGIBLE 까지와 NOT_SENT 는 공급사가 답을 만들지 않았다. TOOL_LIMIT 은 도구만 계속 불러 답을 끝내지 못했다. RESPONSE_LOST 는 공급사가 어디까지 처리했는지 모른다
       type: string
       enum:
         - NOT_CONNECTED
@@ -2727,6 +2749,7 @@ components:
         - REFUSED
         - INCOMPLETE
         - TOO_LONG
+        - TOOL_LIMIT
         - NOT_SENT
         - CLIENT_DISCONNECTED
         - RESPONSE_LOST
@@ -2814,12 +2837,124 @@ components:
       required: [text]
       properties:
         text: { type: string, minLength: 1 }
+    AnswerToolEvent:
+      description: 스트림의 tool 사건. 부르기 전에 거절하면 STARTED 없이 FAILED 만 온다. 도구는 하나씩 돌아 STARTED 다음의 DONE 이나 FAILED 가 그 끝이다
+      type: object
+      required: [tool, state, target, reason, count]
+      properties:
+        tool: { description: search_web 이나 read_page. 없는 도구를 부르면 모델이 적은 이름이다, type: string, maxLength: 200 }
+        state: { type: string, enum: [STARTED, DONE, FAILED] }
+        target: { description: 검색어나 주소. 모델이 만든 글이라 글자로만 보인다. 없는 도구면 빈 문자열이다, type: string, maxLength: 2048 }
+        reason:
+          description: FAILED 에만 있다
+          oneOf:
+            - $ref: '#/components/schemas/ToolFailure'
+            - type: 'null'
+        count: { description: 찾은 결과의 수. search_web 의 DONE 에만 있다, type: [integer, 'null'], minimum: 0 }
     AnswerFinishedEvent:
       description: 스트림의 finished 사건
       type: object
       required: [message]
       properties:
         message: { $ref: '#/components/schemas/Message' }
+    ToolFailure:
+      description: |
+        앞의 넷은 두 도구에 공통이고, SEARCH_UNAVAILABLE 부터 셋은 검색, 나머지는 읽기의 이유다. INVALID_ARGUMENT, LIMIT_EXCEEDED, UNKNOWN_TOOL 은 부르지 않았으므로 기록에 없다. TOOL_ERROR 는 결과를 저장하지 못한 것도 포함한다. SEARCH_REJECTED 의 403 은 검색 서버의 JSON 형식이 꺼져 있다는 뜻이다. ENGINES_FAILED 는 답한 검색 엔진이 없다는 뜻이고 결과 0건과 다르다. URL_NOT_ALLOWED 는 사용자가 적은 주소도 이 대화의 검색 결과도 아니다. BLOCKED_ADDRESS 는 내부망이거나 읽을 수 없는 모양의 주소로 옮겨 갔다.
+      type: string
+      enum:
+        - INVALID_ARGUMENT
+        - LIMIT_EXCEEDED
+        - UNKNOWN_TOOL
+        - TOOL_ERROR
+        - SEARCH_UNAVAILABLE
+        - SEARCH_REJECTED
+        - ENGINES_FAILED
+        - URL_NOT_ALLOWED
+        - BLOCKED_ADDRESS
+        - UNREACHABLE
+        - TIMEOUT
+        - TOO_MANY_REDIRECTS
+        - HTTP_STATUS
+        - UNSUPPORTED_TYPE
+        - TOO_LARGE
+        - NO_TEXT
+    WebActivity:
+      type: object
+      required: [searches, reads]
+      properties:
+        searches: { type: array, items: { $ref: '#/components/schemas/WebSearch' } }
+        reads: { type: array, items: { $ref: '#/components/schemas/WebPageRead' } }
+    WebSearch:
+      type: object
+      required: [searchId, provider, query, reason, httpStatus, unresponsive, results, createdAt]
+      properties:
+        searchId: { $ref: '#/components/schemas/Uuid' }
+        provider: { description: FAKE 는 외부를 부르지 않은 가짜 결과다, type: string, enum: [FAKE, SEARXNG] }
+        query: { description: 검색 서버에 보낸 그대로, type: string, minLength: 1, maxLength: 200 }
+        reason:
+          description: 성공이면 null
+          oneOf:
+            - $ref: '#/components/schemas/ToolFailure'
+            - type: 'null'
+        httpStatus: { description: 검색 서버가 200 이 아닌 상태로 답했을 때만, type: [integer, 'null'] }
+        unresponsive:
+          description: 답하지 않은 검색 엔진. 성공한 검색에도 있을 수 있다
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            required: [engine, message]
+            properties:
+              engine: { type: string, maxLength: 64 }
+              message: { type: string, maxLength: 120 }
+        results:
+          description: 검색에 나온 주소. 읽은 것이 아니다
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            required: [url, title]
+            properties:
+              url: { type: string, maxLength: 2048 }
+              title: { description: 비어 있을 수 있다, type: string, maxLength: 200 }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    WebPageRead:
+      type: object
+      required: [readId, provider, url, reason, httpStatus, version, finalUrl, title, publishedAt, createdAt]
+      properties:
+        readId: { $ref: '#/components/schemas/Uuid' }
+        provider: { description: FAKE 는 외부에 접속하지 않은 가짜 원문이다, type: string, enum: [FAKE, HTTP] }
+        url: { type: string, maxLength: 2048 }
+        reason:
+          description: 성공이면 null
+          oneOf:
+            - $ref: '#/components/schemas/ToolFailure'
+            - type: 'null'
+        httpStatus: { description: reason 이 HTTP_STATUS 일 때만, type: [integer, 'null'] }
+        version:
+          description: 저장한 본문. 실패면 null
+          oneOf:
+            - $ref: '#/components/schemas/WebPageVersion'
+            - type: 'null'
+        finalUrl: { description: 이번에 옮겨 간 끝의 주소. 실패면 null, type: [string, 'null'], maxLength: 2048 }
+        title: { description: 이번에 본 제목, type: [string, 'null'], maxLength: 300 }
+        publishedAt:
+          description: 문서가 적은 게시 시각. 없거나 읽을 수 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+    WebPageVersion:
+      description: 읽어서 저장한 본문의 설명. 같은 주소에서 내용이 바뀌면 새 버전이고, 같으면 있던 버전을 다시 가리킨다
+      type: object
+      required: [versionId, versionNo, contentHash, provider, truncated, fetchedAt]
+      properties:
+        versionId: { $ref: '#/components/schemas/Uuid' }
+        versionNo: { type: integer, minimum: 1 }
+        contentHash: { description: 저장한 본문의 SHA-256, $ref: '#/components/schemas/Sha256' }
+        provider: { description: 처음 읽은 공급사. FAKE 는 근거가 될 수 없다, type: string, enum: [FAKE, HTTP] }
+        truncated: { description: 100000자를 넘어 뒤를 버렸다, type: boolean }
+        fetchedAt: { description: 이 본문을 처음 저장한 시각, $ref: '#/components/schemas/UtcInstant' }
 
     PromptTemplateValues:
       type: object

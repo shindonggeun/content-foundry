@@ -4,6 +4,7 @@ import foundry.application.search.ToolFailure
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.ProtocolException
 import java.util.zip.GZIPInputStream
@@ -12,6 +13,9 @@ private const val MAX_HEAD_BYTES = 32 * 1024
 private const val MAX_HEADERS = 200
 private const val MAX_BODY_BYTES = 2 * 1024 * 1024
 private const val MAX_CHUNK_LINE_BYTES = 1024
+
+/** 헤더, chunk 의 크기 줄, 본문을 합친 것. 본문은 한 바이트씩 오고 크기 줄만 긴 응답을 끊는다. */
+private const val MAX_TOTAL_BYTES = 4 * 1024 * 1024
 
 private val STATUS_LINE = Regex("""HTTP/1\.[01] ([1-9][0-9]{2})(?: .*)?""")
 private val HEADER_NAME = Regex("""[!#$%&'*+.^_`|~0-9A-Za-z-]+""")
@@ -83,7 +87,7 @@ internal class HttpReply private constructor(
     companion object {
         /** 중간 응답(1xx)은 건너뛴다. 헤더의 한도는 건너뛴 것까지 합쳐 센다. */
         fun read(stream: InputStream): HttpReply {
-            val input = BufferedInputStream(stream)
+            val input = BufferedInputStream(Counted(stream))
             var bytes = MAX_HEAD_BYTES
             var lines = MAX_HEADERS
             fun line(): String {
@@ -119,6 +123,20 @@ internal class HttpReply private constructor(
                 return text
             }
             throw tooLarge()
+        }
+
+        private class Counted(stream: InputStream) : FilterInputStream(stream) {
+            private var left = MAX_TOTAL_BYTES
+
+            override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+
+            override fun read(bytes: ByteArray, offset: Int, length: Int): Int =
+                super.read(bytes, offset, length).also { if (it > 0) count(it) }
+
+            private fun count(bytes: Int) {
+                left -= bytes
+                if (left < 0) throw tooLarge()
+            }
         }
 
         private fun tooLarge() = ReadFailure(ToolFailure.TOO_LARGE)

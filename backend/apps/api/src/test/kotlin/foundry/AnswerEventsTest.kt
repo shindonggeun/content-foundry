@@ -8,6 +8,8 @@ import foundry.application.conversation.Message
 import foundry.application.conversation.Turn
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.application.text.ToolNotice
+import foundry.application.text.ToolState
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readEvents
@@ -35,15 +37,20 @@ class AnswerEventsTest @Autowired constructor(private val json: JsonMapper) {
         assertTrue(response.isCommitted, "기다리지 않고 바로 내보낸다")
         events.delta("줄\n바꿈 \uD83C\uDFAC")
         events.heartbeat()
+        events.tool(ToolNotice("search_web", ToolState.DONE, "해저\n케이블", count = 0))
+        events.tool(ToolNotice("read_page", ToolState.FAILED, "https://a.example.test/", "URL_NOT_ALLOWED"))
         events.finished(answer(AnswerState.INTERRUPTED, "줄\n바꿈", AnswerReason.RESPONSE_LOST))
 
         assertEquals(200, response.status)
         assertEquals("text/event-stream;charset=UTF-8", response.contentType)
         assertEquals("private, no-store, no-transform", response.getHeader("Cache-Control"))
         val seen = readEvents(response.contentAsString)
-        assertEquals(listOf("accepted", "delta", ":", "finished"), seen.map { it.first })
+        assertEquals(listOf("accepted", "delta", ":", "tool", "tool", "finished"), seen.map { it.first })
         assertEquals("줄\n바꿈 \uD83C\uDFAC", seen[1].second!!["text"].asString())
-        mapOf(0 to "AnswerAcceptedEvent", 1 to "AnswerDeltaEvent", 3 to "AnswerFinishedEvent").forEach { (index, schema) ->
+        mapOf(
+            0 to "AnswerAcceptedEvent", 1 to "AnswerDeltaEvent", 3 to "AnswerToolEvent", 4 to "AnswerToolEvent",
+            5 to "AnswerFinishedEvent",
+        ).forEach { (index, schema) ->
             val data = checkNotNull(seen[index].second)
             assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema(schema), data), schema)
         }

@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.adapter.search.PageFetcher
+import foundry.adapter.search.parsing
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
 import foundry.application.search.ToolFailure
@@ -14,9 +15,9 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -35,6 +36,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
 import java.util.zip.GZIPOutputStream
 import javax.net.ssl.SSLContext
 
@@ -75,9 +77,9 @@ class PageFetcherTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "10.0.0.5", "127.0.0.1", "169.254.169.254", "::1", "fd00::1", "64:ff9b::a00:5",
+            "10.0.0.5", "127.0.0.1", "169.254.169.254", "::ffff:10.0.0.5",
             // 공인 주소가 섞여 있어도 막는다
-            "93.184.216.34,10.0.0.5", "10.0.0.5,93.184.216.34", "2606:4700::1111,fe80::1",
+            "93.184.216.34,10.0.0.5", "10.0.0.5,93.184.216.34", "2606:4700::1111,10.0.0.5",
         ],
     )
     fun `name that points inside is never connected`(addresses: String) {
@@ -85,6 +87,15 @@ class PageFetcherTest {
         assertEquals("BLOCKED_ADDRESS", read())
         assertEquals(0, dialed.size)
         assertEquals(0, web.requests.size)
+    }
+
+    /** 통신사가 준 IPv6 를 가진 내부 기기는 주소만으로 가려낼 수 없다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["2606:4700::1111", "::1", "fd00::1,fe80::1"])
+    fun `ipv6 is never connected`(addresses: String) {
+        names[HOST] = addresses.split(',')
+        assertEquals("UNREACHABLE", read())
+        assertEquals(0, dialed.size)
     }
 
     /** 이름을 다시 풀면 둘째 답이 내부 주소일 수 있다. */
@@ -101,9 +112,9 @@ class PageFetcherTest {
     }
 
     @Test
-    fun `ipv4 is tried first and two addresses at most`() {
+    fun `two ipv4 addresses are tried at most`() {
         val refused = ServerSocket(0).use { InetSocketAddress(InetAddress.getLoopbackAddress(), it.localPort) }
-        names[HOST] = listOf("2606:4700::1111", "93.184.216.34", "93.184.216.36")
+        names[HOST] = listOf("2606:4700::1111", "93.184.216.34", "93.184.216.36", "93.184.216.37")
         assertEquals("UNREACHABLE", fetcher(dial = { refused }).read(url("http://$HOST/")).text())
         assertEquals(listOf("93.184.216.34", "93.184.216.36"), dialed.map { it.hostAddress })
 
@@ -243,6 +254,29 @@ class PageFetcherTest {
         assertEquals("TOO_LARGE", read())
     }
 
+    /** NFC 는 이어진 결합 문자를 정렬하는 데 제곱 시간을 쓴다. 자르지 않으면 이 2 MiB 가 CPU 를 몇 분 동안 잡는다. */
+    @Test
+    fun `run of combining marks is cut before it costs`() {
+        val marks = "a" + "\u0315".repeat(MAX_BYTES / 4 - 1) + "\u0316".repeat(MAX_BYTES / 4 - 1)
+        val packed = gzip(marks.toByteArray())
+        web.answer = { _, out ->
+            out.write("${OK}Content-Encoding: gzip\r\nContent-Length: ${packed.size}\r\n\r\n".toByteArray() + packed)
+        }
+        val text = assertTimeoutPreemptively(Duration.ofSeconds(3)) { read() }
+        assertEquals("a" + "\u0315".repeat(30), text)
+    }
+
+    /** 데이터가 끊기지 않으면 가상 스레드의 읽기는 interrupt 를 보지 않는다. TLS 가 스스로 버리는 레코드라 받은 크기로도 막지 못한다. */
+    @Test
+    fun `server that never pauses is cut off at the limit`() {
+        // user_canceled 경고
+        val warnings = byteArrayOf(21, 3, 3, 0, 2, 1, 90).let { record -> ByteArray(70_000) { record[it % record.size] } }
+        web.serve = { while (true) it.outputStream.write(warnings) }
+        val outcome = assertTimeoutPreemptively(Duration.ofSeconds(4)) { fetcher(limit = SHORT).read(url("https://$HOST/")) }
+        assertEquals("TIMEOUT", outcome.text())
+        assertTrue(web.awaitClosed(), "서버의 쓰기가 실패한다")
+    }
+
     /** 한 바이트씩 계속 오면 읽기마다 거는 제한으로는 끝나지 않는다. */
     @ParameterizedTest
     @ValueSource(strings = ["DNS", "TLS", "TLS 조각", "응답 없음", "헤더 조각", "1xx 반복", "본문 조각", "chunk 조각"])
@@ -275,6 +309,31 @@ class PageFetcherTest {
         } finally {
             release.countDown()
         }
+    }
+
+    /** 해석은 둘까지만 함께 돌고, 자리를 기다리는 시간도 전체 제한에 든다. */
+    @Test
+    fun `parsing waits for a place within the limit`() {
+        val (busy, release) = CountDownLatch(2) to CountDownLatch(1)
+        val virtual = CopyOnWriteArrayList<Boolean>()
+        val holders = List(2) {
+            Thread.ofVirtual().start {
+                parsing {
+                    virtual += Thread.currentThread().isVirtual
+                    busy.countDown()
+                    release.await()
+                }
+            }
+        }
+        try {
+            assertTrue(busy.await(5, SECONDS))
+            assertEquals("TIMEOUT", fetcher(limit = SHORT).read(url("http://$HOST/")).text())
+        } finally {
+            release.countDown()
+        }
+        holders.forEach { it.join() }
+        assertEquals("본문", read())
+        assertEquals(listOf(false, false), virtual)
     }
 
     /** 답변을 중지하면 도구를 돌리던 스레드를 interrupt 한다. */
@@ -455,6 +514,7 @@ class PageFetcherTest {
                 case("int 를 넘는 chunk") { it.write("${CHUNKED}100000005\r\nhello".toByteArray()) },
                 case("long 을 넘는 chunk") { it.write("${CHUNKED}10000000000000005\r\nhello".toByteArray()) },
                 case("긴 chunk 확장", forever("${CHUNKED}5;", block)),
+                case("본문 한 바이트마다 긴 확장", forever(CHUNKED, "1;${"x".repeat(1000)}\r\na\r\n")),
                 case("압축 폭탄") {
                     it.write("${OK}Content-Encoding: gzip\r\nContent-Length: ${zeros.size}\r\n\r\n".toByteArray() + zeros)
                 },
