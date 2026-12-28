@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { addMessages, merge, type Thread } from '@/conversations/thread';
-import { answer, conversation, detail, question, streaming } from './conversation-helpers';
+import { addMessages, merge, toThread, type Thread } from '@/conversations/thread';
+import { answer, conversation, detail as page, question, streaming } from './conversation-helpers';
 
 const thread = (messages: Thread['messages'], olderCursor: string | null = null): Thread => ({
   conversation: conversation(),
   messages,
   olderCursor,
 });
+const detail = (...args: Parameters<typeof page>) => toThread(page(...args));
 const seqs = ({ messages }: Thread) => messages.map(({ seq }) => seq);
 
 describe('대화 합치기', () => {
