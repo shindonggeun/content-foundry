@@ -24,6 +24,8 @@ type Draft = Record<Field, string>;
 /** base 는 고치기 시작할 때 읽은 설정이다. 그 뒤 다시 읽은 버전으로 저장하면 남의 변경을 덮는다. */
 type Editing = { base: ProductionSettings; edits: Partial<Draft> };
 type Outcome = 'saved' | 'same' | 'unchanged' | 'not-saved' | 'unknown';
+/** version 은 그 결과를 알았을 때의 버전이다. */
+type Notice = { outcome: Outcome; version: number };
 
 const LABELS: Draft = {
   voiceId: '음색 ID',
@@ -147,8 +149,10 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   const { queryKey, data: latest = loaded, error: readError, isFetching, refetch } = useSettings(channelId, false);
   // 고친 것이 없으면 null 이고, 그동안 화면은 언제나 최신 값을 보인다
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const outcome = notice?.outcome;
   const sending = useRef(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
 
   const base = editing?.base ?? latest;
   const current = toDraft(latest);
@@ -164,9 +168,10 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
     onSuccess: async (saved) => {
       // 저장하기 전 값을 읽던 요청이 늦게 끝나 새 값을 덮지 않게 한다
       await client.cancelQueries({ queryKey });
-      client.setQueryData(queryKey, saved);
+      // 응답이 늦게 오는 사이 더 새로운 설정을 읽었을 수 있다
+      client.setQueryData<ProductionSettings>(queryKey, (now) => (now && now.version > saved.version ? now : saved));
       setEditing(null);
-      setOutcome('saved');
+      setNotice({ outcome: 'saved', version: saved.version });
     },
     // 다시 읽는 동안에도 저장 중으로 남아, 결과를 알기 전에 고치거나 또 보내지 못한다
     onError: async (error, { base, sent }) => {
@@ -177,16 +182,18 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
     },
   });
 
+  // 앞 저장의 결과를 모르는데 고치거나 또 보내면 무엇이 저장됐는지 견줄 수 없다
+  const locked = save.isPending || outcome === 'unknown';
+
   /** 저장된 값을 다시 읽어 보낸 값과 견준다. 둘 다 아니면 충돌이고 conflict 가 보인다. */
   async function compare(base: ProductionSettings, sent: Draft) {
     const { data, error } = await refetch();
-    if (error || !data) return setOutcome('unknown');
+    if (error || !data) return setNotice({ outcome: 'unknown', version: base.version });
     if (differing(toDraft(data), toDraft({ ...base, settings: toValues(sent) })).length === 0) {
-      // 확인하는 사이 더 고친 것은 방금 저장된 값 위에 남긴다
-      setEditing((now) => now && editingOf(data, now.edits));
-      return setOutcome('same');
+      setEditing(null);
+      return setNotice({ outcome: 'same', version: data.version });
     }
-    setOutcome(data.version === base.version ? 'not-saved' : null);
+    setNotice(data.version === base.version ? { outcome: 'not-saved', version: data.version } : null);
   }
 
   function change({ target }: ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
@@ -196,23 +203,23 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // isPending 은 다음 렌더에야 바뀌어 연달아 누른 두 번째 제출을 막지 못한다
-    if (sending.current) return;
+    if (sending.current || locked) return;
     if (!editing) {
-      // 앞 저장의 결과를 아직 모르면 그 안내를 지우지 않는다
-      if (outcome === 'unknown') return;
       save.reset();
-      return setOutcome('unchanged');
+      return setNotice({ outcome: 'unchanged', version: latest.version });
     }
     sending.current = true;
-    setOutcome(null);
+    setNotice(null);
     save.mutate({ base, sent: draft });
   }
 
   /** 저장하지 않는다. 값을 보고 다시 눌러야 보낸다. */
   function resolve(edits: Partial<Draft>) {
     setEditing(editingOf(latest, edits));
-    setOutcome(null);
+    setNotice(null);
     save.reset();
+    // 누른 버튼은 충돌 안내와 함께 사라진다
+    saveButton.current?.focus();
   }
 
   const saveError = outcome === 'same' ? null : save.error;
@@ -231,6 +238,8 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   const measurable = Number.isFinite(average) && average > 0;
   const sceneCount = field('targetSceneCount');
   if (measurable && (average < 3 || average > 15)) sceneCount.errors = ['장면 하나의 평균이 3~15초여야 저장할 수 있습니다'];
+  // 서버의 이유는 목표 길이와 견준 것이라, 길이를 고쳤으면 더는 맞지 않는다
+  else if (save.variables?.sent.targetDurationSeconds !== draft.targetDurationSeconds) sceneCount.errors = [];
   const mode = field('productionModePriority');
   const zone = `채널 시간대(${latest.zoneId}) 기준.`;
   const id64 = { pattern: '[a-z0-9]+(-[a-z0-9]+)*', maxLength: 64, title: '영문 소문자와 숫자, 사이의 하이픈' };
@@ -261,8 +270,8 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
         </p>
       )}
 
-      <form method="post" onSubmit={submit}>
-        <fieldset disabled={save.isPending} className="flex min-w-0 flex-col gap-4">
+      <form method="post" onSubmit={submit} className="flex flex-col gap-4">
+        <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4">
           <TextField
             {...field('voiceId')}
             {...id64}
@@ -319,13 +328,19 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
           <TextField {...field('discoveryTime')} hint={`${zone} 비우면 예약 수집을 하지 않습니다`} type="time" />
           <TextField {...field('dailyTopicCount')} hint="1~3개" type="number" min={1} max={3} required />
           <TextField {...field('defaultPublishTime')} hint={`${zone} 비우면 공개할 때 직접 고릅니다`} type="time" />
-          <button type="submit" className={primaryButton}>
-            {save.isPending ? '저장하는 중' : '저장'}
-          </button>
         </fieldset>
+        {/* disabled 로 두면 누른 뒤 포커스를 잃는다 */}
+        <button ref={saveButton} type="submit" className={`${primaryButton} aria-disabled:opacity-60`} aria-disabled={locked}>
+          {save.isPending ? '저장하는 중' : '저장'}
+        </button>
       </form>
 
-      {!editing && outcome && STATUSES[outcome] && <p role="status">{STATUSES[outcome]}</p>}
+      {!editing && notice && STATUSES[notice.outcome] && (
+        <p role="status">
+          {STATUSES[notice.outcome]}
+          {notice.version !== latest.version && '. 그 뒤 다른 곳에서 바꾼 값을 보이고 있습니다'}
+        </p>
+      )}
       {saveError && !save.isPending && (
         <ErrorNotice error={saveError}>
           {saveError.status === 403 && saveError.code === 'CHANNEL_ACCESS_DENIED' && (
