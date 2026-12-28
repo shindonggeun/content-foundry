@@ -96,6 +96,7 @@
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
 | 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
+| 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
 | 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
@@ -147,6 +148,8 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 2. **올리기** `PUT /assets/{id}/content`는 파일 바이트를 그대로 받는다. JSON 본문 규칙과 64KiB 한도, `Idempotency-Key`는 적용하지 않는다. `Content-Length`가 있어야 하고 신고한 크기와 같아야 한다. 형식, 크기, 해시가 하나라도 다르면 저장하지 않는다. 다시 올리면 새 임시 키에 쓴다. 본문이 끊기거나 제한 시간을 넘기면 400 `VALIDATION_FAILED`(`details.path`는 `Content-Length`)다. 연결이 먼저 끊겨 응답을 받지 못할 수도 있다.
 3. **확정** `POST /assets/{id}/complete`는 임시 파일을 다시 읽어 확인하면서 최종 키로 옮긴다. 이미 확정한 파일이면 같은 결과를 돌려준다. 응답을 받지 못했으면 다시 부른다.
 4. **조회** `GET /assets/{id}/content`는 `READY`만 돌려준다. 단일 `Range`를 지원하고 여러 구간은 무시한다. 형식이 이미지, 영상, 음성이 아니거나 `?download`가 있으면 첨부로 보낸다. `ETag`는 큰따옴표로 묶은 SHA-256이고, 범위를 벗어난 구간은 `Content-Range: bytes */크기`와 416이다. 캐시하지 않게 하고(`private, no-store`), 브라우저가 내용을 실행하거나 다른 origin이 불러 쓰지 못하게 `nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`을 붙인다.
+5. **목록** `GET /channels/{id}/assets`는 채널의 `READY` 파일을 최근에 확정한 것부터 준다. 접수만 했거나 만료된 파일은 ID로만 조회한다. 읽는 도중 확정한 파일은 맨 앞에 붙으므로 이어 읽는 쪽에는 나오지 않고, 이미 읽은 파일이 다시 나오거나 있던 파일이 빠지지 않는다. `rightsStatus`로 거르는 동안 권리 판정이 바뀐 파일은 바뀐 값을 따른다.
+6. **저장 용량** `GET /channels/{id}/storage-usage`는 `READY` 파일의 개수와 `sizeBytes` 합계를 전체와 종류별로 준다. 종류는 파일이 없어도 네 가지를 모두 준다. DB에 적힌 값의 합이라 임시 파일과 저장소의 부가 용량은 들어 있지 않다.
 
 - 임시 키는 `uploads/<channelId>/<assetId>/<uuid>`, 최종 키는 `contracts/asset-ref.schema.json`의 모양이다. 최종 키는 이미 있으면 쓰지 않는다. REST 응답에는 저장소 키를 넣지 않는다.
 - 확정은 [요청 멱등 처리](#요청-멱등-처리)의 순서에서 하나만 다르다. 긴 파일 전송을 트랜잭션 밖에 두려고 최종 object를 멱등 기록보다 먼저 쓴다. 내용이 접수한 해시로 정해져 있어 여러 번 해도 결과가 같고, `READY` 전환, 감사, 멱등 기록은 함께 커밋한다.
@@ -165,7 +168,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 4. **소리 계획** 분위기, 영상 길이, 내레이션 음량, 전환과 강조 시각을 받아 음악 하나와 효과음을 고르고 revision에 기록한다(`SoundPlanService.plan`). REST는 없고 타임라인을 만드는 작업이 부른다. 고를 음악이 없으면 음악 없는 계획을 남긴다.
 5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 바로 공개하면 시각을 비운다. 이미 지난 시각이면 지금을 기준으로 본다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구와 최종 영상 승인 해시에 넣을 권리 기록 ID도 여기서 받는다.
 
-- `assets.rights_status`에는 마지막 판정만 옮겨 적고 만료는 반영하지 않는다. 음악과 효과음은 이 컬럼이나 파일 API의 `rightsStatus`만 보고 공개해도 된다고 판단하지 않는다.
+- `assets.rights_status`에는 마지막 판정만 옮겨 적고 만료는 반영하지 않는다. 음악과 효과음은 이 컬럼이나 파일 API의 `rightsStatus`만 보고 공개해도 된다고 판단하지 않는다. 파일 목록의 `rightsStatus=CLEARED`에도 기한이 지난 소리가 나올 수 있다.
 - 음악은 분위기가 같고 영상보다 짧지 않은 것 중에서 고른다. 그 콘텐츠가 마지막으로 쓴 음악이 아직 유효하면 유지하고, 아니면 채널의 다른 콘텐츠가 쓴 적 없는 것, 쓴 지 오래된 것, 등록 ID 순서로 고른다. 사용 이력은 콘텐츠마다 마지막 계획만 센다.
 - 같은 revision에 같은 입력을 다시 넣으면 저장한 계획을 그대로 돌려준다. 들어간 소리의 권리가 그 사이 무효가 됐거나 비어 있던 자리에 쓸 소리가 생겼으면, 나머지 소리는 유지하고 새 계획을 만든다.
 - 음악의 `gainDb`는 내레이션보다 15 LU 작게 정한다. 효과음은 자리마다 가장 먼저 등록한 것을 쓰고 -12dB다. 앞 효과음과 겹치거나 영상 끝까지 100ms가 남지 않는 자리의 효과음은 넣지 않고, 같은 시각이면 강조를 먼저 넣는다.
@@ -226,7 +229,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 콘텐츠와 revision 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
-| 파일 조회·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 파일 조회·목록·저장 용량·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
 | 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |

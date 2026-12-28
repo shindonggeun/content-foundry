@@ -56,6 +56,12 @@ class NewAsset(
 
 class AssetLocation(val channelId: UUID, val assetId: UUID)
 
+/** 목록에서 한 파일의 자리. 확정한 시각이 같으면 [id] 로 가른다. */
+class AssetPosition(val readyAt: Instant, val id: UUID)
+
+/** 확정한 파일의 수와 크기의 합. */
+class KindUsage(val kind: AssetKind, val fileCount: Long, val totalBytes: Long)
+
 /** 지금 상태에서 할 수 없는 요청. [message] 를 그대로 응답에 적는다. */
 class AssetStateConflictException(override val message: String) : RuntimeException(message)
 
@@ -68,6 +74,18 @@ interface AssetStore {
 
     /** 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(assetId: UUID, userId: UUID): Asset?
+
+    /** READY 를 최근에 확정한 것부터 [after] 다음 자리에서 [limit] 개까지. */
+    fun findReady(
+        channelId: UUID,
+        kind: AssetKind?,
+        rightsStatus: RightsStatus?,
+        after: AssetPosition?,
+        limit: Int,
+    ): List<Asset>
+
+    /** READY 의 합계. 파일이 없는 종류는 빠진다. */
+    fun usageByKind(channelId: UUID): List<KindUsage>
 
     /** PENDING 이 아니면 아무것도 바꾸지 않고 false. */
     fun attachUpload(assetId: UUID, key: TempKey): Boolean

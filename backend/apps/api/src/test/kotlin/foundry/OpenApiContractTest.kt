@@ -74,6 +74,9 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(SourceMode.entries.map { it.name }, values("Asset/properties/sourceMode"))
         assertEquals(RightsStatus.entries.map { it.name }, values("Asset/properties/rightsStatus"))
         assertEquals(RightsStatus.entries.map { it.name }, values("AudioTrack/properties/rightsStatus"))
+        val filter = operations.single { it.node["operationId"].asString() == "listChannelAssets" }
+            .node["parameters"].values().single { it.path("name").asString() == "rightsStatus" }
+        assertEquals(RightsStatus.entries.map { it.name }, filter.at("/schema/enum").values().map { it.asString() })
         assertEquals(AudioTrackKind.entries.map { it.name }, values("AudioTrackKind"))
         assertEquals(EffectPurpose.entries.map { it.name }, values("EffectPurpose"))
         assertEquals(RightsDecision.entries.map { it.name }, values("RightsDecision"))

@@ -991,6 +991,58 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/StorageUnavailable' }
 
+  /api/v1/channels/{channelId}/assets:
+    get:
+      operationId: listChannelAssets
+      tags: [assets]
+      summary: 채널에 확정한 파일 목록. 최근에 확정한 것부터
+      description: |
+        READY 인 파일만 준다. 접수만 했거나 만료된 파일은 나오지 않는다.
+        음악과 효과음의 권리 만료는 rightsStatus 에 반영되지 않으므로 이 값만으로 공개를 판단하지 않는다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: kind
+          in: query
+          description: 이 종류만. 하나만 받는다
+          schema: { $ref: '#/components/schemas/AssetKind' }
+        - name: rightsStatus
+          in: query
+          description: 이 권리 상태만. 하나만 받는다
+          schema: { type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 한 쪽
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/storage-usage:
+    get:
+      operationId: getChannelStorageUsage
+      tags: [assets]
+      summary: 채널에 확정한 파일의 수와 크기 합계
+      description: READY 인 파일만 센다. 올리는 중에 남는 임시 파일은 세지 않는다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: 지금 합계
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageUsage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/channels/{channelId}/audio-tracks:
     get:
       operationId: listAudioTracks
@@ -2339,6 +2391,33 @@ components:
             - type: 'null'
         uploadUrl: { description: PENDING 일 때 파일을 올릴 경로. 아니면 null, type: [string, 'null'] }
         contentUrl: { description: READY 일 때 내용을 받을 경로. 아니면 null, type: [string, 'null'] }
+    AssetPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Asset' }
+        nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
+    StorageUsage:
+      type: object
+      required: [fileCount, totalBytes, byKind]
+      properties:
+        fileCount: { type: integer, minimum: 0 }
+        totalBytes: { description: 파일 크기(sizeBytes)의 합, type: integer, minimum: 0 }
+        byKind:
+          description: 네 종류를 AssetKind 순서로 모두 준다. 파일이 없는 종류는 0
+          type: array
+          minItems: 4
+          maxItems: 4
+          items: { $ref: '#/components/schemas/StorageUsageByKind' }
+    StorageUsageByKind:
+      type: object
+      required: [kind, fileCount, totalBytes]
+      properties:
+        kind: { $ref: '#/components/schemas/AssetKind' }
+        fileCount: { type: integer, minimum: 0 }
+        totalBytes: { type: integer, minimum: 0 }
 
     AudioTrackKind:
       type: string

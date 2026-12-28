@@ -4,6 +4,8 @@ import foundry.api.IntegerField
 import foundry.api.TextField
 import foundry.api.UUID_TEXT
 import foundry.api.idempotencyKey
+import foundry.api.invalid
+import foundry.api.parseLimit
 import foundry.api.parseUuid
 import foundry.api.readTextFields
 import foundry.api.toResponseEntity
@@ -12,6 +14,8 @@ import foundry.application.asset.Asset
 import foundry.application.asset.AssetContentService
 import foundry.application.asset.AssetImportService
 import foundry.application.asset.AssetKind
+import foundry.application.asset.AssetLibraryService
+import foundry.application.asset.AssetPosition
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.NewUpload
 import foundry.application.asset.RightsStatus
@@ -29,9 +33,11 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 private const val UPLOADS_PATH = "/api/v1/assets/uploads"
@@ -66,11 +72,18 @@ class AssetResponse(
     val contentUrl: String?,
 )
 
+class AssetPageResponse(val items: List<AssetResponse>, val nextCursor: String?)
+
+class StorageUsageResponse(val fileCount: Long, val totalBytes: Long, val byKind: List<KindUsageResponse>)
+
+class KindUsageResponse(val kind: AssetKind, val fileCount: Long, val totalBytes: Long)
+
 @RestController
 @Profile("api")
 class AssetController(
     private val imports: AssetImportService,
     private val contents: AssetContentService,
+    private val library: AssetLibraryService,
     private val json: JsonMapper,
 ) {
     @PostMapping(UPLOADS_PATH, consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -115,6 +128,50 @@ class AssetController(
     fun get(@AuthenticationPrincipal session: Session, @PathVariable assetId: String): AssetResponse =
         contents.get(session.actor, parseUuid("assetId", assetId)).toResponse()
 
+    @GetMapping("/api/v1/channels/{channelId}/assets")
+    fun list(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable channelId: String,
+        @RequestParam(required = false) kind: String?,
+        @RequestParam(required = false) rightsStatus: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false) limit: String?,
+    ): AssetPageResponse {
+        val page = library.list(
+            session.actor,
+            parseUuid("channelId", channelId),
+            kind?.let(::parseKind),
+            rightsStatus?.let(::parseRightsStatus),
+            cursor?.let(::parseCursor),
+            parseLimit(limit),
+        )
+        return AssetPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())
+    }
+
+    @GetMapping("/api/v1/channels/{channelId}/storage-usage")
+    fun storageUsage(@AuthenticationPrincipal session: Session, @PathVariable channelId: String): StorageUsageResponse {
+        val usage = library.usage(session.actor, parseUuid("channelId", channelId))
+        return StorageUsageResponse(
+            fileCount = usage.sumOf { it.fileCount },
+            totalBytes = usage.sumOf { it.totalBytes },
+            byKind = usage.map { KindUsageResponse(it.kind, it.fileCount, it.totalBytes) },
+        )
+    }
+
+    private fun parseKind(value: String): AssetKind =
+        AssetKind.entries.find { it.name == value } ?: invalid("kind", "모르는 종류입니다")
+
+    private fun parseRightsStatus(value: String): RightsStatus =
+        RightsStatus.entries.find { it.name == value } ?: invalid("rightsStatus", "모르는 권리 상태입니다")
+
+    private fun parseCursor(value: String): AssetPosition {
+        val (micros, id) = CURSOR.matchEntire(value)?.destructured ?: invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
+        return AssetPosition(Instant.EPOCH.plus(micros.toLong(), ChronoUnit.MICROS), parseUuid("cursor", id))
+    }
+
+    /** DB 시각은 마이크로초까지라 잃는 값이 없다. */
+    private fun AssetPosition.toCursor() = "${ChronoUnit.MICROS.between(Instant.EPOCH, readyAt)}_$id"
+
     private fun Asset.toJson(): String = json.writeValueAsString(toResponse())
 
     private val Asset.url get() = "/api/v1/assets/$id"
@@ -138,4 +195,8 @@ class AssetController(
         uploadUrl = "$url/content".takeIf { status == AssetStatus.PENDING },
         contentUrl = "$url/content".takeIf { status == AssetStatus.READY },
     )
+
+    private companion object {
+        val CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
+    }
 }
