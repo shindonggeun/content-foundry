@@ -87,9 +87,15 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
     @ExceptionHandler
     fun handle(e: Exception, request: HttpServletRequest, response: HttpServletResponse) {
         if (response.isCommitted) {
-            // 요청 본문이 끊기거나 멈추면 Tomcat 이 먼저 400 이나 408 로 정하고 응답을 닫아 둔다. 던지면 500 이 되므로 /error 에 맡긴다
-            if (request.getAttribute(RequestDispatcher.ERROR_EXCEPTION) is IOException) return
-            throw e
+            if (request.getAttribute(RequestDispatcher.ERROR_EXCEPTION) !is IOException) throw e
+            // 요청 본문이 끊기거나 멈추면 Tomcat 이 먼저 400 이나 408 로 정하고 응답을 닫아 둔다. 던지면 500 이 되므로 /error 에
+            // 맡긴다. 응답을 받던 클라이언트가 끊겨도 여기로 온다
+            when (e) {
+                is InvalidRequestException, is UploadInterruptedException, is IOException ->
+                    log.debug("연결이 끊겨 요청을 끝내지 못했습니다", e)
+                else -> log.error("연결이 끊긴 요청에서 처리하지 못한 오류가 났습니다", e)
+            }
+            return
         }
         when (e) {
             is InvalidRequestException ->

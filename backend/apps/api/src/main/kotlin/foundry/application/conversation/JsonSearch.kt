@@ -31,12 +31,12 @@ internal fun findJsonObject(text: String): JsonSearch {
     val objects = blocks.filter { text[it.first] == '{' }
     if (objects.size > 1) return JsonSearch.Missing("`{` 로 시작하는 코드 블록이 ${objects.size}개입니다. 하나만 남겨 주세요")
     val block = objects.singleOrNull()
-    if (block == null) {
-        blocks.find { text[it.first] == '[' }?.let {
-            return JsonSearch.Missing("${text.lineAt(it.first)}번째 줄의 코드 블록이 `[` 로 시작합니다. JSON 객체 하나가 필요합니다")
-        }
-    }
     val start = block?.first ?: text.indexOf('{')
+    val array = if (block == null) blocks.find { text[it.first] == '[' } else null
+    // `[장면 1]` 로 시작하는 글은 배열이 아니다
+    if (array != null && (start in array || isArray(text.substring(array)))) {
+        return JsonSearch.Missing("${text.lineAt(array.first)}번째 줄의 코드 블록은 배열입니다. JSON 객체 하나가 필요합니다")
+    }
     if (start < 0) return JsonSearch.Missing("JSON 객체를 찾지 못했습니다")
     val source = text.substring(start, block?.let { it.last + 1 } ?: text.length)
     val line = text.lineAt(start)
@@ -60,6 +60,12 @@ internal fun findJsonObject(text: String): JsonSearch {
             JsonSearch.Missing("JSON 객체가 둘 이상 이어져 있습니다. 하나만 남겨 주세요")
         else -> JsonSearch.Found(json)
     }
+}
+
+private fun isArray(text: String): Boolean = try {
+    firstValue.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(text).isArray
+} catch (_: JacksonException) {
+    false
 }
 
 private fun String.lineAt(index: Int): Int = substring(0, index).count { it == '\n' } + 1

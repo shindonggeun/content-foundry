@@ -113,7 +113,8 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         .sql(
             """
             SELECT $MESSAGE_COLUMNS FROM (
-                SELECT *, sum(char_length(body)) OVER (ORDER BY seq DESC) - char_length(body) AS newer_chars
+                SELECT *, COALESCE(sum(char_length(body)) OVER (
+                    ORDER BY seq DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS newer_chars
                 FROM conversation_messages
                 WHERE conversation_id = :conversationId AND seq < :before
                 ORDER BY seq DESC
