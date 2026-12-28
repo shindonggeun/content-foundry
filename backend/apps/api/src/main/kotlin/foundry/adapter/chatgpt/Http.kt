@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLHandshakeException
+import kotlin.jvm.optionals.getOrNull
 
 internal val json: JsonMapper = JsonMapper.builder().build()
 
@@ -37,14 +38,22 @@ class Reply(val status: Int, private val body: ByteArray) {
     fun json(): JsonNode? = parseJson(body)?.takeIf { status == 200 && it.isObject }
 
     /** `{"error":{"code"}}`, OAuth 의 `{"error":"..."}`, `{"detail"}` 에서 코드만 꺼낸다. */
-    fun errorCode(): String? {
-        val root = parseJson(body)
-        val error = root?.get("error") ?: root?.get("detail") ?: return null
-        return safeErrorCode(if (error.isString) error.stringValue() else error.text("code") ?: error.text("type"))
-    }
+    fun errorCode(): String? = parseJson(body)?.errorCode()
 }
 
-/** 리디렉션을 따라가지 않고, 호출마다 전체 시간과 응답 크기를 제한한다. */
+/** 스트림 응답에서 차례로 오는 것. [End] 나 [TooLarge] 뒤에는 쓸 것이 없다. */
+internal sealed interface StreamSignal {
+    class Head(val status: Int, val retryAfter: String?) : StreamSignal
+
+    class Chunk(val bytes: ByteArray) : StreamSignal
+
+    /** 끝까지 받았으면 [failure] 가 null. */
+    class End(val failure: ConnectionException?) : StreamSignal
+
+    data object TooLarge : StreamSignal
+}
+
+/** 리디렉션을 따라가지 않고, 응답 크기를 제한한다. 스트림이 아니면 호출마다 전체 시간도 제한한다. */
 internal class Http(connectTimeout: Duration) {
     private val client by lazy {
         HttpClient.newBuilder().connectTimeout(connectTimeout).followRedirects(HttpClient.Redirect.NEVER).build()
@@ -57,6 +66,24 @@ internal class Http(connectTimeout: Duration) {
             .POST(BodyPublishers.ofString(formEncode(form))).build(),
         timeout,
     )
+
+    /**
+     * 기다리지 않고 [receive] 로 넘긴다. HTTP 클라이언트의 스레드가 부르므로 바로 돌아와야 한다.
+     * 전체 시간은 부르는 쪽이 정하고, 돌려받은 호출을 취소해 끊는다.
+     */
+    fun postStream(uri: URI, bearer: String, body: ByteArray, receive: (StreamSignal) -> Unit): CompletableFuture<*> {
+        val request = request(uri)
+            .header("Authorization", "Bearer $bearer")
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .POST(BodyPublishers.ofByteArray(body)).build()
+        val call = client.sendAsync(request) { head ->
+            receive(StreamSignal.Head(head.statusCode(), head.headers().firstValue("Retry-After").getOrNull()))
+            ForwardedBody(receive)
+        }
+        call.whenComplete { _, e -> receive(StreamSignal.End(e?.let(::failure))) }
+        return call
+    }
 
     private fun request(uri: URI) = HttpRequest.newBuilder(uri).header("User-Agent", "content-foundry")
 
@@ -80,8 +107,8 @@ internal class Http(connectTimeout: Duration) {
         }
     }
 
-    private fun failure(e: ExecutionException): ConnectionException {
-        val causes = generateSequence<Throwable>(e) { it.cause }.take(8).toList()
+    private fun failure(e: Throwable): ConnectionException {
+        val causes = generateSequence(e) { it.cause }.take(8).toList()
         return when {
             causes.any { it is ConnectException || it is HttpConnectTimeoutException } -> NotSentException("connect_failed")
             // 연결된 뒤의 SSLException 은 요청이 나간 뒤일 수 있어 넣지 않는다
@@ -120,8 +147,43 @@ internal class Http(connectTimeout: Duration) {
         }
     }
 
+    /** 읽는 쪽이 느려도 메모리가 늘지 않게 넘기기 전에 센다. */
+    private class ForwardedBody(private val receive: (StreamSignal) -> Unit) : BodySubscriber<Unit> {
+        private val result = CompletableFuture<Unit>()
+        private var received = 0
+        private lateinit var subscription: Flow.Subscription
+
+        override fun getBody() = result
+
+        override fun onSubscribe(subscription: Flow.Subscription) {
+            this.subscription = subscription
+            subscription.request(Long.MAX_VALUE)
+        }
+
+        override fun onNext(chunks: List<ByteBuffer>) {
+            if (result.isDone) return
+            received += chunks.sumOf { it.remaining() }
+            if (received > MAX_STREAM_BYTES) {
+                subscription.cancel()
+                receive(StreamSignal.TooLarge)
+                result.complete(Unit)
+            } else {
+                chunks.forEach { chunk -> receive(StreamSignal.Chunk(ByteArray(chunk.remaining()).also(chunk::get))) }
+            }
+        }
+
+        override fun onError(failure: Throwable) {
+            result.completeExceptionally(failure)
+        }
+
+        override fun onComplete() {
+            result.complete(Unit)
+        }
+    }
+
     private companion object {
         const val MAX_BODY_BYTES = 1024 * 1024
+        const val MAX_STREAM_BYTES = 8 * 1024 * 1024
     }
 }
 
@@ -134,6 +196,12 @@ internal fun parseJson(bytes: ByteArray): JsonNode? = try {
     json.readTree(bytes)
 } catch (_: JacksonException) {
     null
+}
+
+/** `error` 나 `detail` 에서 코드만 읽고 문장은 버린다. */
+internal fun JsonNode.errorCode(): String? {
+    val error = get("error") ?: get("detail") ?: return null
+    return safeErrorCode(if (error.isString) error.stringValue() else error.text("code") ?: error.text("type"))
 }
 
 /** 문자열 필드만 읽는다. 없거나 다른 형이면 null. */

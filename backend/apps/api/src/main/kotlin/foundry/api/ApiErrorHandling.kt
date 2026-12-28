@@ -13,6 +13,8 @@ import foundry.application.auth.MfaStateConflictException
 import foundry.application.auth.RecentMfaRequiredException
 import foundry.application.auth.SessionEndedException
 import foundry.application.auth.TooManyAttemptsException
+import foundry.application.conversation.AnswerInProgressException
+import foundry.application.conversation.ProviderPausedException
 import foundry.application.storage.StorageUnavailableException
 import jakarta.servlet.RequestDispatcher
 import jakarta.servlet.http.HttpServletRequest
@@ -121,6 +123,10 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             }
             is AssetStateConflictException ->
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
+            is AnswerInProgressException ->
+                errors.write(request, response, ErrorCode.ANSWER_IN_PROGRESS, message = e.message)
+            is ProviderPausedException ->
+                errors.write(request, response, ErrorCode.PROVIDER_LIMIT_REACHED, retryAfter = e.retryAfter)
             is UploadInterruptedException ->
                 errors.write(
                     request, response, ErrorCode.VALIDATION_FAILED,

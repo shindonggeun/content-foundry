@@ -1,0 +1,40 @@
+package foundry.adapter.text
+
+import foundry.adapter.chatgpt.ChatGptText
+import foundry.adapter.chatgpt.Endpoints
+import foundry.application.connection.ChatGptAccess
+import foundry.application.text.TextPort
+import foundry.application.text.TextProvider
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Profile
+
+/** 모르는 공급사면 기동하지 않는다. */
+@ConfigurationProperties("foundry.text")
+class TextSettings(val provider: TextProvider, val chatgptModel: String) {
+    init {
+        // 다른 자리의 값을 잘못 적었을 수 있어 문장에 넣지 않는다
+        require(provider != TextProvider.CHATGPT || MODEL_NAME.matches(chatgptModel)) {
+            "TEXT_PROVIDER 가 chatgpt 면 CHATGPT_MODEL 에 모델 이름이 필요합니다"
+        }
+    }
+
+    private companion object {
+        /** `conversation_messages_answer` 와 같다. */
+        val MODEL_NAME = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+    }
+}
+
+/** 공급사는 설정으로만 바뀐다. 실패나 한도에 다른 공급사로 넘어가는 코드는 두지 않는다. */
+@Configuration(proxyBeanMethods = false)
+@Profile("api")
+@EnableConfigurationProperties(TextSettings::class)
+class TextConfig {
+    @Bean
+    fun textPort(settings: TextSettings, endpoints: Endpoints, access: ChatGptAccess): TextPort = when (settings.provider) {
+        TextProvider.FAKE -> FakeText()
+        TextProvider.CHATGPT -> ChatGptText(endpoints, access, settings.chatgptModel)
+    }
+}

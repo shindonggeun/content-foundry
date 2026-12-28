@@ -1,0 +1,177 @@
+package foundry.application.conversation
+
+import foundry.application.kinds
+import foundry.application.text.TextEvent
+import foundry.application.text.TextLimit
+import foundry.application.text.TextLimitStore
+import foundry.application.text.TextPort
+import foundry.application.text.TextRequest
+import foundry.application.text.TextStream
+import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Service
+import java.util.UUID
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlin.time.toJavaDuration
+
+/** 답변을 받는 클라이언트. 쓰지 못하면 예외를 던진다. */
+interface AnswerClient {
+    fun accepted(turn: Turn)
+
+    fun delta(text: String)
+
+    /** 저장까지 끝난 답변. */
+    fun finished(answer: Message)
+
+    /** 오래 쓴 것이 없을 때 중간의 프록시가 끊지 않게 보낸다. */
+    fun heartbeat()
+}
+
+/**
+ * 커밋된 답변 하나를 공급사에서 받아 클라이언트에 보내고 저장한다. 요청 스레드에서 끝까지 돌고 DB 연결은 저장할 때만 잡는다.
+ *
+ * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
+ */
+@Service
+@Profile("api")
+class AnswerStreamer(
+    private val conversations: ConversationStore,
+    private val limits: TextLimitStore,
+    private val provider: TextPort,
+    private val time: TimeSource = TimeSource.Monotonic,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    /** 서버가 멈추는 중이면 받던 글까지만 저장하고 끝낸다. */
+    @Volatile
+    var stopping = false
+
+    /** 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. */
+    fun stream(turn: Turn, request: TextRequest, client: AnswerClient) {
+        val answerId = turn.answer.id
+        val connection = Connection(client)
+        val text = AnswerText()
+        val ending = try {
+            receive(turn, request, text, connection)
+        } catch (e: Exception) {
+            log.error("답변을 받다가 실패했습니다. 답변 {} cause={}", answerId, e.kinds())
+            Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
+        } ?: return
+        val finished = finish(answerId, ending, text.value) ?: return
+        connection.send { finished(finished) }
+    }
+
+    private fun receive(turn: Turn, request: TextRequest, text: AnswerText, connection: Connection): Ending? {
+        if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
+        if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
+        return provider.start(request).use { relay(turn.answer.id, it, text, connection) }
+    }
+
+    /** 먼저 본 조건 하나로 끝낸다. 저장할 답변이 없어졌으면 null. */
+    private fun relay(answerId: UUID, stream: TextStream, text: AnswerText, connection: Connection): Ending? {
+        val startedAt = time.markNow()
+        var heardAt = startedAt
+        var savedAt = startedAt
+        var saved = ""
+        while (true) {
+            if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
+            val wait = (SAVE_EVERY - savedAt.elapsedNow()).coerceAtLeast(Duration.ZERO)
+            when (val event = stream.next(wait.toJavaDuration())) {
+                null -> Unit
+                is TextEvent.Delta -> {
+                    heardAt = time.markNow()
+                    val added = text.append(event.text)
+                    if (added.isNotEmpty() && !connection.send { delta(added) }) return DISCONNECTED
+                    if (text.overflowed) return Ending(AnswerState.INTERRUPTED, AnswerReason.TOO_LONG)
+                }
+                is TextEvent.Completed ->
+                    return if (text.value.isEmpty()) Ending(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR)
+                    else Ending(AnswerState.COMPLETED)
+                is TextEvent.Failed -> {
+                    event.limit?.let(::pause)
+                    val state = if (text.value.isEmpty()) AnswerState.FAILED else AnswerState.INTERRUPTED
+                    return Ending(state, AnswerReason.of(event.reason))
+                }
+                is TextEvent.Lost -> return LOST
+            }
+            if (savedAt.elapsedNow() >= SAVE_EVERY) {
+                // 받은 글이 없어도 한다. 토큰이나 첫 글자를 기다리는 답변을 다른 요청이 죽은 것으로 보지 않게 한다
+                val value = text.value
+                when (keepAlive(answerId, value.takeIf { it != saved })) {
+                    KeepAlive.KEPT -> saved = value
+                    KeepAlive.STOP_REQUESTED -> return Ending(AnswerState.STOPPED)
+                    KeepAlive.ENDED -> return null
+                    null -> Unit
+                }
+                savedAt = time.markNow()
+            }
+            if (heardAt.elapsedNow() >= MAX_SILENCE || startedAt.elapsedNow() >= MAX_TOTAL) return LOST
+            if (connection.idle >= HEARTBEAT_AFTER && !connection.send { heartbeat() }) return DISCONNECTED
+        }
+    }
+
+    /** DB 가 잠시 답하지 않으면 null. 생존 표시가 만료되기 전에 여러 번 더 시도한다. */
+    private fun keepAlive(answerId: UUID, text: String?): KeepAlive? = try {
+        conversations.keepAlive(answerId, text)
+    } catch (e: RuntimeException) {
+        log.warn("받는 중인 답변을 저장하지 못했습니다. 계속 받습니다. 답변 {} cause={}", answerId, e.kinds())
+        null
+    }
+
+    /** 답변을 끝내지 못하더라도 멈춤은 남긴다. 적지 못하면 다음 메시지가 한 번 더 부르고 다시 적는다. */
+    private fun pause(limit: TextLimit) = try {
+        limits.pause(provider.provider, limit.kind, limit.pause)
+    } catch (e: RuntimeException) {
+        log.warn("공급사 {} 의 멈춤을 저장하지 못했습니다 cause={}", provider.provider, e.kinds())
+    }
+
+    /** 끝내 저장하지 못하면 생존 표시가 만료된 뒤 다른 요청이 서버 중단으로 끝낸다. */
+    private fun finish(answerId: UUID, ending: Ending, text: String): Message? {
+        repeat(FINISH_ATTEMPTS) { attempt ->
+            if (attempt > 0) Thread.sleep(FINISH_RETRY_DELAY.inWholeMilliseconds)
+            try {
+                return conversations.finish(answerId, ending.state, ending.reason, text)
+            } catch (e: RuntimeException) {
+                log.warn("답변을 끝내지 못했습니다. 답변 {} cause={}", answerId, e.kinds())
+            }
+        }
+        return null
+    }
+
+    private class Ending(val state: AnswerState, val reason: AnswerReason? = null)
+
+    private inner class Connection(private val client: AnswerClient) {
+        private var wroteAt = time.markNow()
+
+        val idle: Duration get() = wroteAt.elapsedNow()
+
+        /** 보내지 못했으면 false. */
+        fun send(write: AnswerClient.() -> Unit): Boolean = try {
+            client.write()
+            wroteAt = time.markNow()
+            true
+        } catch (e: Exception) {
+            log.debug("답변을 받던 클라이언트가 끊겼습니다 cause={}", e.kinds())
+            false
+        }
+    }
+
+    private companion object {
+        /** 저장, 생존 표시, 중지 확인의 간격. 갑자기 죽으면 이만큼의 글을 잃는다. */
+        val SAVE_EVERY = 2.seconds
+
+        /** 화면 서버의 프록시가 30초 침묵에서 끊는다(ADR-030). */
+        val HEARTBEAT_AFTER = 10.seconds
+        val MAX_SILENCE = 3.minutes
+        val MAX_TOTAL = 10.minutes
+        const val FINISH_ATTEMPTS = 3
+        val FINISH_RETRY_DELAY = 300.milliseconds
+
+        val DISCONNECTED = Ending(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED)
+        val LOST = Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
+    }
+}

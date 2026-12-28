@@ -87,6 +87,12 @@ foundry:
       public-key: ${PUSH_VAPID_PUBLIC_KEY:}
       private-key: ${PUSH_VAPID_PRIVATE_KEY:}
       subject: ${PUSH_VAPID_SUBJECT:}
+  # GPT 대화의 공급사. API 만 읽는다
+  text:
+    # fake 나 chatgpt. 모르는 값이면 기동하지 않는다
+    provider: ${TEXT_PROVIDER:fake}
+    # chatgpt 일 때 부를 모델. 없으면 기동하지 않는다
+    chatgpt-model: ${CHATGPT_MODEL:}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

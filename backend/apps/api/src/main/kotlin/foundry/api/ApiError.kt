@@ -34,9 +34,15 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "같은 Idempotency-Key 를 다른 요청에 썼습니다"),
     JOB_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 작업 상태에서는 할 수 없습니다"),
     ASSET_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 파일 상태에서는 할 수 없습니다"),
+
+    /** 앞 답변이 끝나지 않았거나, 서버가 동시에 만드는 답변이 한도에 닿았다. 문구로 구분한다. */
+    ANSWER_IN_PROGRESS(HttpStatus.CONFLICT, "앞 답변이 아직 끝나지 않았습니다"),
     RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 구간이 파일 크기를 벗어났습니다"),
     MFA_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 2단계 인증 상태에서는 할 수 없습니다"),
     TOO_MANY_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "시도가 많아 잠시 막혔습니다"),
+
+    /** 글 공급사가 사용 한도에 닿아 새 요청을 멈췄다. 저장한 것은 없다. */
+    PROVIDER_LIMIT_REACHED(HttpStatus.TOO_MANY_REQUESTS, "공급사의 사용 한도에 닿아 잠시 멈췄습니다"),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "서버 오류가 발생했습니다"),
 
     /** 저장소가 없거나 답하지 않거나 동시 전송 한도에 닿았다. */

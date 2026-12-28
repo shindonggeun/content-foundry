@@ -125,6 +125,40 @@ fun newContent(port: Int, session: TestSession, topic: UUID): UUID {
     return UUID.fromString(Contracts.json.readTree(response.body())["contentId"].asString())
 }
 
+fun createConversation(
+    port: Int,
+    session: TestSession,
+    channel: Any,
+    key: String = randomKey(),
+    contentId: Any? = null,
+    title: String? = null,
+): HttpResponse<String> = request(
+    port, "POST", "/api/v1/channels/$channel/conversations", *session.headers, "Idempotency-Key", key,
+    body = Contracts.json.writeValueAsString(mapOf("contentId" to contentId?.toString(), "title" to title)),
+)
+
+/** 만든 대화의 ID. */
+fun newConversation(port: Int, session: TestSession, channel: UUID): UUID {
+    val response = createConversation(port, session, channel)
+    assertEquals(201, response.statusCode(), response.body())
+    return UUID.fromString(Contracts.json.readTree(response.body())["conversationId"].asString())
+}
+
+/** 답변 스트림이 끝날 때까지 기다린다. */
+fun sendMessage(
+    port: Int,
+    session: TestSession,
+    conversation: Any,
+    key: String = randomKey(),
+    text: String = "질문",
+): HttpResponse<String> = request(
+    port, "POST", "/api/v1/conversations/$conversation/messages", *session.headers, "Idempotency-Key", key,
+    body = Contracts.json.writeValueAsString(mapOf("text" to text)),
+)
+
+fun stopAnswer(port: Int, session: TestSession, conversation: Any, message: Any): HttpResponse<String> =
+    request(port, "PUT", "/api/v1/conversations/$conversation/messages/$message/stop", *session.headers)
+
 /** [action] 을 스레드 [count] 개에서 동시에 시작하고 번호 순서대로 결과를 돌려준다. */
 fun <T> concurrently(count: Int, action: (Int) -> T): List<T> {
     val barrier = CyclicBarrier(count)

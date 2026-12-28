@@ -10,10 +10,15 @@ import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.EffectPurpose
 import foundry.application.audio.RightsDecision
 import foundry.application.content.ContentState
+import foundry.application.conversation.AnswerReason
+import foundry.application.conversation.AnswerState
 import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
 import foundry.application.provider.SourceMode
+import foundry.application.text.TextFailure
+import foundry.application.text.TextProvider
+import foundry.application.text.TextRole
 import foundry.application.topic.TopicStatus
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
@@ -81,11 +86,38 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(SubjectType.entries.map { it.name }, values("Notification/properties/subjectType"))
     }
 
+    @Test
+    fun `conversation values match the code`() {
+        val enums = mapOf(
+            "MessageRole" to TextRole.entries,
+            "AnswerState" to AnswerState.entries,
+            "AnswerReason" to AnswerReason.entries,
+            "TextProvider" to TextProvider.entries,
+        )
+        enums.forEach { (schema, entries) ->
+            val values = document.at("/components/schemas/$schema/enum").values().map { it.asString() }
+            assertEquals(entries.map { it.name }, values, schema)
+        }
+        // 공급사의 실패는 모두 답변의 이유가 된다
+        assertEquals(TextFailure.entries.map { it.name }, TextFailure.entries.map { AnswerReason.of(it).name })
+    }
+
     /** 보안 필터가 비동기 디스패치를 인증하지 않아, 비동기 응답은 보내던 파일이 401 로 끝난다(ADR-033). */
     @Test
     fun `file content is written on the request thread`() {
         val handlers = mappings.handlerMethods.filterKeys { "/api/v1/assets/{assetId}/content" in it.patternValues }
         assertEquals(listOf(Void.TYPE, Void.TYPE), handlers.values.map { it.returnType.parameterType })
+    }
+
+    /** 답변 스트림도 같은 이유로 요청 스레드에서 쓴다. */
+    @Test
+    fun `answers are streamed on the request thread`() {
+        val path = "/api/v1/conversations/{conversationId}/messages"
+        val handlers = mappings.handlerMethods.filterKeys { path in it.patternValues }
+        assertEquals(listOf(Void.TYPE), handlers.values.map { it.returnType.parameterType })
+        assertEquals(emptySet<Any>(), handlers.keys.single().producesCondition.producibleMediaTypes, "오류 본문까지 막는다")
+        val content = operations.single { it.path == path }.node.at("/responses/200/content")
+        assertEquals(setOf("text/event-stream"), content.propertyNames().toSet())
     }
 
     @Test

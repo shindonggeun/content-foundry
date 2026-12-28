@@ -30,6 +30,8 @@ import org.springframework.test.context.ActiveProfiles
         "PUSH_VAPID_PUBLIC_KEY=",
         "PUSH_VAPID_PRIVATE_KEY=",
         "PUSH_VAPID_SUBJECT=",
+        "TEXT_PROVIDER=fake",
+        "CHATGPT_MODEL=",
         "spring.flyway.enabled=false",
     ],
 )

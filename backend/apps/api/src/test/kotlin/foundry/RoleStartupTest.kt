@@ -7,6 +7,7 @@ import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
+import foundry.adapter.text.FakeText
 import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
 import foundry.application.auth.RecentMfa
@@ -14,6 +15,7 @@ import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.TokenFile
+import foundry.application.conversation.AnswerService
 import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
@@ -21,6 +23,8 @@ import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushKeys
 import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
+import foundry.application.text.TextPort
+import foundry.application.text.TextProvider
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve
@@ -61,6 +65,7 @@ class RoleStartupTest {
             assertEquals(1, context.count<SecurityFilterChain>())
             assertEquals(0, context.count<UserDetailsService>(), "임시 비밀번호 사용자가 없어야 한다")
             assertEquals(0, context.count<ProviderPort>())
+            assertEquals(FakeText::class, context.getBean(TextPort::class.java)::class)
             assertEquals(false, context.getBean(ObjectStorage::class.java).enabled, "저장소 설정이 없어도 뜬다")
         }
 
@@ -162,6 +167,21 @@ class RoleStartupTest {
             context.getBean(TokenFile::class.java).locked(Duration.ofSeconds(5)) {}
             assertTrue(Files.exists(context.getBean(TestTokenDir::class.java).path.resolve("credentials.lock")))
         }
+
+    @Test
+    fun `api can use the chatgpt subscription`() =
+        start("api", "--TEXT_PROVIDER=chatgpt", "--CHATGPT_MODEL=gpt-test-1", "--spring.flyway.enabled=false").use { context ->
+            assertEquals(TextProvider.CHATGPT, context.getBean(TextPort::class.java).provider)
+        }
+
+    @ParameterizedTest
+    @CsvSource("openai, gpt-test-1", "chatgpt,", "chatgpt, not valid")
+    fun `api does not start with an unknown text provider or without a model`(provider: String, model: String?) {
+        val failure = assertThrows(Exception::class.java) {
+            start("api", "--TEXT_PROVIDER=$provider", "--CHATGPT_MODEL=${model.orEmpty()}", "--spring.flyway.enabled=false").close()
+        }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.text" in it.message.orEmpty() }, "$failure")
+    }
 
     /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */
     @Test
@@ -362,6 +382,7 @@ class RoleStartupTest {
         assertEquals(0, context.count<SecurityFilterChain>())
         assertEquals(0, context.count<Flyway>(), "migration 은 API 만 실행한다")
         assertEquals(0, context.count<ObjectStorage>() + context.count<TempUploadSweeper>())
+        assertEquals(0, context.count<TextPort>() + context.count<AnswerService>(), "GPT 대화는 API 만 한다")
         // 예약 작업이 있으면 할 일이 없는 역할이 끝나지 않는다
         assertEquals(0, context.count<ScheduledAnnotationBeanPostProcessor>())
     }
@@ -396,6 +417,8 @@ class RoleStartupTest {
             "--PUSH_VAPID_SUBJECT=",
             // H2 에는 테이블이 없다. 푸시도 첫 주기를 기다리는 동안 끝난다
             "--foundry.push.poll-interval=1h",
+            "--TEXT_PROVIDER=fake",
+            "--CHATGPT_MODEL=",
         )
         // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
         val merged = (defaults + args).associateBy { it.substringBefore('=') }.values

@@ -32,7 +32,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -307,6 +307,64 @@ class PostgresMigrationTest @Autowired constructor(
         insert("provider_connections", connection + consent)
         rejected("provider_connections_pkey", "connection_id" to UUID.randomUUID())
         jdbc.sql("DELETE FROM provider_connections").update()
+    }
+
+    @Test
+    fun `conversations and messages are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val conversation = conversationRow(channel)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected(constraint) { insert("conversations", conversation + changes) }
+        rejected("conversations_content_fk", "content_id" to content(other))
+        rejected("conversations_title_not_blank", "title" to " ")
+        rejected("conversations_message_count", "message_count" to 2)
+        insert("conversations", conversation)
+
+        val (question, answer) = turnRows(conversation)
+        val ended = answer + mapOf("id" to UUID.randomUUID(), "alive_until" to null, "finished_at" to OffsetDateTime.now())
+        fun refused(constraint: String, row: Map<String, Any?>, vararg changes: Pair<String, Any?>) =
+            assertRejected("conversation_messages_$constraint") { insert("conversation_messages", row + changes) }
+        refused("conversation_fk", question, "channel_id" to other)
+        refused("role", question, "role" to "SYSTEM")
+        refused("seq", question, "seq" to 0)
+        refused("user", question, "body" to " ")
+        refused("user", question, "body" to "가".repeat(10_001))
+        refused("user", question, "provider" to "FAKE")
+        refused("answer", answer, "provider" to "OTHER")
+        refused("answer", answer, "model" to null)
+        refused("answer", answer, "alive_until" to null)
+        refused("answer", answer, "reason" to "RESPONSE_LOST")
+        refused("answer", ended, "state" to "STREAMING")
+        refused("answer", ended, "state" to "COMPLETED", "body" to " ")
+        refused("answer", ended, "state" to "STOPPED")
+        refused("answer", ended, "state" to "INTERRUPTED")
+        refused("answer", ended, "state" to "FAILED", "reason" to "NOT_SENT", "body" to "부분")
+        refused("answer", ended, "state" to "COMPLETED", "body" to "가".repeat(100_001))
+
+        insert("conversation_messages", question)
+        insert("conversation_messages", answer)
+        refused("conversation_seq_key", ended, "state" to "COMPLETED", "body" to "답")
+        refused("streaming_key", answer, "id" to UUID.randomUUID(), "seq" to 4)
+    }
+
+    /** 공급사에 보낸 질문과 끝난 답변은 나중에 고칠 수 없다. */
+    @Test
+    fun `questions and ended answers never change`() {
+        val conversation = conversationRow(channel()).also { insert("conversations", it) }
+        val (question, answer) = turnRows(conversation)
+        listOf(question, answer).forEach { insert("conversation_messages", it) }
+        val fixed = "append-only table: conversation_messages"
+        fun update(set: String, id: Any?) =
+            jdbc.sql("UPDATE conversation_messages SET $set WHERE id = ?").param(id).update()
+
+        assertRejected(fixed) { update("body = '고침'", question["id"]) }
+        listOf("model = 'other'", "seq = 3", "omitted_messages = 1").forEach { assertRejected(fixed) { update(it, answer["id"]) } }
+        assertEquals(1, update("body = '받는 중'", answer["id"]))
+        val finish = "state = 'COMPLETED', body = '답', alive_until = NULL, finished_at = clock_timestamp()"
+        assertEquals(1, update(finish, answer["id"]))
+        assertRejected(fixed) { update("body = '고침'", answer["id"]) }
+        assertRejected(fixed) { jdbc.sql("DELETE FROM conversation_messages WHERE id = ?").param(answer["id"]).update() }
+        assertRejected(fixed) { jdbc.sql("TRUNCATE conversation_messages").update() }
     }
 
     @Test
@@ -805,6 +863,21 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun content(channel: UUID): UUID =
         contentRow(channel, topic(channel)).let { insert("contents", it); it["id"] as UUID }
+
+    private fun conversationRow(channel: UUID) =
+        mapOf("id" to UUID.randomUUID(), "channel_id" to channel, "created_by" to user())
+
+    /** 질문과 받는 중인 답변. */
+    private fun turnRows(conversation: Map<String, Any?>): Pair<Map<String, Any?>, Map<String, Any?>> {
+        val question = mapOf(
+            "id" to UUID.randomUUID(), "channel_id" to conversation["channel_id"], "conversation_id" to conversation["id"],
+            "seq" to 1, "role" to "USER", "body" to "질문",
+        )
+        return question to question + mapOf(
+            "id" to UUID.randomUUID(), "seq" to 2, "role" to "ASSISTANT", "body" to "", "state" to "STREAMING",
+            "provider" to "FAKE", "model" to "fake-text-1", "omitted_messages" to 0, "alive_until" to OffsetDateTime.now(),
+        )
+    }
 
     private fun revisionRow(channel: UUID, content: UUID) = mapOf(
         "id" to UUID.randomUUID(), "channel_id" to channel, "content_id" to content, "revision_no" to 1,

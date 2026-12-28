@@ -10,3 +10,6 @@ val ONE_LINE_TEXT = Regex("""(?sU)(?=.*\S)[^\p{Cc}\p{Cs}]+""")
 
 /** [ONE_LINE_TEXT] 에 줄바꿈(`\n`)만 더 받는다. */
 val MULTI_LINE_TEXT = Regex("""(?sU)(?=.*\S)[\n[^\p{Cc}\p{Cs}]]+""")
+
+/** [MULTI_LINE_TEXT] 에 탭도 받는다. 대화에는 표나 코드를 붙여 넣는다. */
+val MULTI_LINE_TEXT_WITH_TABS = Regex("""(?sU)(?=.*\S)[\n\t[^\p{Cc}\p{Cs}]]+""")

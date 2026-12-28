@@ -47,10 +47,12 @@ describe('ErrorNotice', () => {
     [404, 'RESOURCE_NOT_FOUND', '찾을 수 없습니다'],
     [409, 'IDEMPOTENCY_CONFLICT', '앞서 보낸 요청이 이미 처리됐습니다'],
     [409, 'ASSET_STATE_CONFLICT', '파일 상태가 맞지 않습니다'],
+    [409, 'ANSWER_IN_PROGRESS', '앞 답변이 아직 끝나지 않았습니다'],
     [409, 'MFA_STATE_CONFLICT', '2단계 인증 상태가 맞지 않습니다'],
     [416, 'RANGE_NOT_SATISFIABLE', '파일에 없는 구간입니다'],
     [422, 'UNPROCESSABLE_REQUEST', '쓸 수 없는 값이 있습니다'],
     [429, 'TOO_MANY_ATTEMPTS', '시도가 많아 잠시 막혔습니다. 조금 뒤 다시 해 주세요'],
+    [429, 'PROVIDER_LIMIT_REACHED', 'GPT 사용 한도에 닿았습니다'],
     [503, 'STORAGE_UNAVAILABLE', '파일 저장소를 쓸 수 없습니다'],
   ])('%i %s', (status, code, title) => {
     const details = [{ path: '/slug', reason: '이유' }];

@@ -1,0 +1,337 @@
+package foundry
+
+import foundry.api.conversation.AnswerShutdown
+import foundry.application.connection.UsePurpose
+import foundry.application.conversation.AnswerReason
+import foundry.application.conversation.AnswerState
+import foundry.application.conversation.AnswerStreamer
+import foundry.application.conversation.KeepAlive
+import foundry.application.text.LimitKind
+import foundry.application.text.TextEvent
+import foundry.application.text.TextFailure
+import foundry.application.text.TextLimit
+import foundry.application.text.TextLimitStore
+import foundry.application.text.TextPort
+import foundry.application.text.TextProvider
+import foundry.application.text.TextRequest
+import foundry.application.text.TextStream
+import foundry.support.MemoryConversationStore
+import foundry.support.RecordingAnswerClient
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.ExtendWith
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.springframework.boot.test.system.CapturedOutput
+import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.boot.web.server.context.WebServerApplicationContext
+import org.springframework.dao.DataAccessResourceFailureException
+import java.time.Duration
+import java.util.UUID
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
+import kotlin.time.toKotlinDuration
+
+/** 답변 하나가 끝나는 모든 길과 저장, 생존 표시, heartbeat 의 간격. 시계는 테스트가 돌린다. */
+@ExtendWith(OutputCaptureExtension::class)
+class AnswerStreamerTest {
+    private val time = TestTimeSource()
+    private val store = MemoryConversationStore()
+    private val conversation = store.add()
+    private val limits = RecordingLimits()
+    private val client = RecordingAnswerClient()
+
+    private var starts = 0
+    private var closed = false
+
+    @Test
+    fun `completed answer is saved before it is announced`() {
+        store.beforeFinish = { assertFalse(client.events.any { it.startsWith("finished") }) }
+        run(text("안녕"), text("하세요"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "안녕하세요")
+        assertEquals(listOf("accepted STREAMING", "delta 안녕", "delta 하세요", "finished COMPLETED"), client.events)
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `completion without text is a provider error`() {
+        run(text(" \n"), event(TextEvent.Completed))
+        assertEnded(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR, "")
+    }
+
+    @ParameterizedTest
+    @EnumSource(TextFailure::class)
+    fun `failure keeps its reason and the state depends on the received text`(failure: TextFailure) {
+        run(event(TextEvent.Failed(failure)))
+        assertEnded(AnswerState.FAILED, AnswerReason.valueOf(failure.name), "")
+
+        run(text("부분"), event(TextEvent.Failed(failure)))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.valueOf(failure.name), "부분")
+        assertEquals(emptyList<String>(), limits.pauses)
+    }
+
+    @Test
+    fun `lost response is interrupted with or without text`() {
+        run(event(TextEvent.Lost))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "")
+        run(text("부분"), event(TextEvent.Lost))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "부분")
+    }
+
+    @Test
+    fun `three minutes of silence is a lost response`() {
+        run(text("부분"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "부분")
+        assertEquals(3.minutes, elapsed)
+    }
+
+    @Test
+    fun `an answer never takes more than ten minutes`() {
+        run(*Array(100) { { time += 60.seconds; TextEvent.Delta("$it ") } })
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, (0..9).joinToString("") { "$it " })
+        assertEquals(10.minutes, elapsed)
+    }
+
+    @Test
+    fun `text over the limit is cut and the call is closed`() {
+        run(text("가".repeat(99_999)), text("나다"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.TOO_LONG, "가".repeat(99_999) + "나")
+        assertEquals("delta 나", client.events[2])
+    }
+
+    @Test
+    fun `stop is noticed at the next save even without text`() {
+        store.onKeepAlive = { KeepAlive.STOP_REQUESTED }
+        run()
+        assertEnded(AnswerState.STOPPED, null, "")
+        assertEquals(2.seconds, elapsed)
+        assertEquals("finished STOPPED", client.events.last())
+    }
+
+    @Test
+    fun `completion that arrives before the stop is seen wins`() {
+        store.onKeepAlive = { KeepAlive.STOP_REQUESTED }
+        run(text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+    }
+
+    @Test
+    fun `text and the sign of life are saved every two seconds`() {
+        run(text("가"), text("나"), silence(5), text("다"), silence(2), event(TextEvent.Completed))
+        // 마지막 글은 끝내면서 저장한다
+        assertEquals(listOf("가나", null, "가나다"), store.kept)
+        assertEnded(AnswerState.COMPLETED, null, "가나다")
+    }
+
+    /** 토큰이나 첫 글자를 기다리는 동안에도 살아 있다고 적고, 프록시가 끊지 않게 보낸다. */
+    @Test
+    fun `waiting for the first text sends heartbeats and signs of life`() {
+        run(silence(60), text("답"), event(TextEvent.Completed))
+        assertEquals(30, store.kept.size)
+        assertEquals(6, client.events.count { it == "heartbeat" })
+    }
+
+    @Test
+    fun `text postpones the heartbeat`() {
+        run(*Array(20) { if (it % 2 == 0) silence(8) else text("가") }, event(TextEvent.Completed))
+        assertEquals(0, client.events.count { it == "heartbeat" })
+    }
+
+    @Test
+    fun `answer ended by another request closes the call without finished`() {
+        store.onKeepAlive = { KeepAlive.ENDED }
+        run(text("부분"))
+        assertEquals(AnswerState.STREAMING, store.lastAnswer.answer?.state, "이미 끝난 답변을 다시 끝내지 않는다")
+        assertEquals(listOf("accepted STREAMING", "delta 부분"), client.events)
+        assertTrue(closed)
+    }
+
+    @Test
+    fun `database trouble while saving does not stop the answer`(output: CapturedOutput) {
+        var failures = 2
+        store.onKeepAlive = { if (failures-- > 0) throw DataAccessResourceFailureException("비밀 글") else KeepAlive.KEPT }
+        run(text("비밀 글"), silence(6), event(TextEvent.Completed))
+        assertEquals(listOf<String?>("비밀 글"), store.kept)
+        assertEnded(AnswerState.COMPLETED, null, "비밀 글")
+        assertFalse("비밀 글" in output.all, output.all)
+    }
+
+    @Test
+    fun `ending is retried and finished is sent once`() {
+        var failures = 2
+        store.beforeFinish = { if (failures-- > 0) throw DataAccessResourceFailureException("테스트 장애") }
+        run(text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+        assertEquals(1, client.events.count { it.startsWith("finished") })
+    }
+
+    @Test
+    fun `answer that cannot be saved is not announced`() {
+        store.beforeFinish = { throw DataAccessResourceFailureException("테스트 장애") }
+        run(text("답"), event(TextEvent.Completed))
+        assertEquals(listOf("accepted STREAMING", "delta 답"), client.events)
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun `client that is gone before the call means nothing was sent`() {
+        client.disconnectAt = "accepted"
+        run(text("답"))
+        assertEnded(AnswerState.FAILED, AnswerReason.NOT_SENT, "")
+        assertEquals(0, starts)
+    }
+
+    @Test
+    fun `client that leaves closes the call and keeps the received text`() {
+        client.disconnectAt = "delta 둘"
+        run(text("하나"), text("둘"), text("셋"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED, "하나둘")
+    }
+
+    @Test
+    fun `silent client is noticed by the heartbeat`() {
+        client.disconnectAt = "heartbeat"
+        run()
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED, "")
+        assertEquals(10.seconds, elapsed)
+    }
+
+    @Test
+    fun `client that leaves at the end does not change the answer`() {
+        client.disconnectAt = "finished"
+        run(text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+    }
+
+    @Test
+    fun `stopping server keeps the received text`() {
+        run(text("부분"), { streamer.stopping = true; null })
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED, "부분")
+    }
+
+    @Test
+    fun `stopping server does not start a call`() {
+        streamer.stopping = true
+        run(text("답"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED, "")
+        assertEquals(0, starts)
+    }
+
+    @Test
+    fun `limit is recorded even when the answer cannot be ended`() {
+        store.beforeFinish = { throw DataAccessResourceFailureException("테스트 장애") }
+        run(event(TextEvent.Failed(TextFailure.LIMIT_REACHED, TextLimit(LimitKind.USAGE_LIMIT, Duration.ofMinutes(7)))))
+        assertEquals(listOf("FAKE USAGE_LIMIT PT7M"), limits.pauses)
+    }
+
+    @Test
+    fun `answer is ended even when the limit cannot be recorded`() {
+        limits.failing = true
+        run(text("부분"), event(TextEvent.Failed(TextFailure.LIMIT_REACHED, TextLimit(LimitKind.RATE_LIMIT))))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.LIMIT_REACHED, "부분")
+    }
+
+    @Test
+    fun `pause is kept between one minute and a day`() {
+        fun pause(kind: LimitKind, seconds: Long?) = TextLimit(kind, seconds?.let(Duration::ofSeconds)).pause
+        assertEquals(Duration.ofHours(1), pause(LimitKind.USAGE_LIMIT, null))
+        assertEquals(Duration.ofMinutes(1), pause(LimitKind.RATE_LIMIT, null))
+        assertEquals(Duration.ofMinutes(1), pause(LimitKind.USAGE_LIMIT, 0))
+        assertEquals(Duration.ofSeconds(61), pause(LimitKind.RATE_LIMIT, 61))
+        assertEquals(Duration.ofHours(24), pause(LimitKind.USAGE_LIMIT, Long.MAX_VALUE / 1000))
+    }
+
+    /** 큰 phase 가 먼저 멈춘다. 순서가 바뀌면 웹 서버가 끝나지 않는 답변을 30초 기다린다. */
+    @Test
+    fun `answers are told before the web server waits for them`() {
+        val shutdown = AnswerShutdown(streamer)
+        assertTrue(shutdown.phase > WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE)
+        shutdown.start()
+        shutdown.stop()
+        run(text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED, "")
+
+        shutdown.start()
+        run(text("답"), event(TextEvent.Completed))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+    }
+
+    /** 어댑터가 약속과 다르게 예외를 던져도 답변을 끝내고 밖으로 던지지 않는다. */
+    @Test
+    fun `unexpected failure is an unknown result`(output: CapturedOutput) {
+        run(text("비밀 글"), { error("비밀 글") })
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "비밀 글")
+        assertFalse("비밀 글" in output.all, output.all)
+    }
+
+    private val provider = object : TextPort {
+        override val provider = TextProvider.FAKE
+        override val model = "scripted"
+        override fun start(request: TextRequest): TextStream = Script().also { starts++ }
+    }
+    private val streamer = AnswerStreamer(store, limits, provider, time)
+    private var steps = ArrayDeque<() -> TextEvent?>()
+    private var elapsed = kotlin.time.Duration.ZERO
+
+    /** 차례로 내고, 다 내면 기다린 만큼 시계를 돌리며 침묵한다. */
+    private inner class Script : TextStream {
+        private var waited = 0L
+
+        override fun next(wait: Duration): TextEvent? {
+            check(!closed) { "닫은 뒤에 읽었다" }
+            // 끝나지 않는 고리에서 테스트가 멈춰 있지 않게 한다
+            check(waited++ < 10_000)
+            val step = steps.removeFirstOrNull()
+            if (step == null) time += wait.toKotlinDuration()
+            return step?.invoke()
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private fun event(event: TextEvent): () -> TextEvent? = { event }
+
+    private fun text(text: String) = event(TextEvent.Delta(text))
+
+    /** 1초씩 [seconds] 번 사건 없이 지나간다. */
+    private fun silence(seconds: Int): () -> TextEvent? = {
+        time += 1.seconds
+        if (seconds > 1) steps.addFirst(silence(seconds - 1))
+        null
+    }
+
+    private fun run(vararg script: () -> TextEvent?) {
+        steps = ArrayDeque(script.toList())
+        closed = false
+        val turn = store.appendTurn(conversation, "질문", "질문", TextProvider.FAKE, "scripted", 0)
+        val startsBefore = starts
+        val startedAt = time.markNow()
+        streamer.stream(turn, TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", emptyList()), client)
+        elapsed = startedAt.elapsedNow()
+        assertEquals(starts > startsBefore, closed, "시작한 호출은 어떻게 끝나도 닫는다")
+    }
+
+    private fun assertEnded(state: AnswerState, reason: AnswerReason?, text: String) {
+        val answer = store.lastAnswer
+        assertEquals(state, answer.answer?.state)
+        assertEquals(reason, answer.answer?.reason)
+        assertEquals(text, answer.text)
+    }
+
+    private class RecordingLimits : TextLimitStore {
+        val pauses = mutableListOf<String>()
+        var failing = false
+
+        override fun remainingPause(provider: TextProvider): Duration? = null
+
+        override fun pause(provider: TextProvider, kind: LimitKind, duration: Duration) {
+            if (failing) throw DataAccessResourceFailureException("테스트 장애")
+            pauses += "$provider $kind $duration"
+        }
+    }
+}
