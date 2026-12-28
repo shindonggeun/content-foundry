@@ -1,0 +1,43 @@
+import { postJson, request } from './client';
+import type { components } from './schema.gen';
+
+type Schemas = components['schemas'];
+export type Content = Schemas['Content'];
+export type Conversation = Schemas['Conversation'];
+export type ConversationDetail = Schemas['ConversationDetail'];
+export type Message = Schemas['Message'];
+export type AnswerState = Schemas['AnswerState'];
+export type AnswerReason = Schemas['AnswerReason'];
+export type AnswerAccepted = Schemas['AnswerAcceptedEvent'];
+
+const search = (values: Record<string, string | null>) => {
+  const query = new URLSearchParams(Object.entries(values).filter((entry): entry is [string, string] => entry[1] !== null)).toString();
+  return query && `?${query}`;
+};
+
+export const listContents = (channelId: string, cursor: string | null, signal: AbortSignal) =>
+  request<Schemas['ContentPage']>(`/api/v1/channels/${channelId}/contents${search({ cursor })}`, { signal });
+
+export const getContent = (contentId: string, signal: AbortSignal) =>
+  request<Content>(`/api/v1/contents/${contentId}`, { signal });
+
+/** 최근에 만든 것부터 온다. */
+export const listConversations = (channelId: string, contentId: string | null, cursor: string | null, signal: AbortSignal) =>
+  request<Schemas['ConversationPage']>(`/api/v1/channels/${channelId}/conversations${search({ contentId, cursor })}`, { signal });
+
+export const createConversation = (channelId: string, contentId: string | null, csrfToken: string, idempotencyKey: string) =>
+  request<Conversation>(
+    `/api/v1/channels/${channelId}/conversations`,
+    postJson({ contentId }, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+  );
+
+/** 최근 메시지 한 쪽. 쪽 안에서는 오래된 순이고 nextCursor 는 더 앞쪽이다. */
+export const getConversation = (conversationId: string, cursor: string | null, signal?: AbortSignal) =>
+  request<ConversationDetail>(`/api/v1/conversations/${conversationId}${search({ cursor })}`, { signal });
+
+/** 몇 번을 보내도 같다. 이미 끝난 답변이면 그대로 온다. */
+export const stopAnswer = (conversationId: string, messageId: string, csrfToken: string) =>
+  request<Message>(`/api/v1/conversations/${conversationId}/messages/${messageId}/stop`, {
+    method: 'PUT',
+    headers: { 'X-CSRF-Token': csrfToken },
+  });

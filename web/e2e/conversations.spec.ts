@@ -1,0 +1,274 @@
+import { randomUUID } from 'node:crypto';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import { expect, test, type Page } from '@playwright/test';
+import { createChannel, expectNoOverflow, loginHeading, logIn, newSlug, notice } from './support';
+
+const PHONE = { width: 360, height: 740 };
+const PC = { width: 1280, height: 800 };
+/** 키보드가 올라온 폰. */
+const KEYBOARD = { width: 360, height: 380 };
+
+const box = (page: Page) => page.getByLabel('메시지');
+const sendButton = (page: Page) => page.getByRole('button', { name: '보내기', exact: true });
+const messages = (page: Page) => page.locator('main ol > li');
+const completed = (page: Page) => messages(page).getByText('답변 완료');
+const isMessagePost = (url: string, method: string) => method === 'POST' && url.endsWith('/messages');
+
+function countPosts(page: Page) {
+  const posts: string[] = [];
+  page.on('request', (request) => {
+    if (isMessagePost(request.url(), request.method())) posts.push(request.headers()['idempotency-key']);
+  });
+  return posts;
+}
+
+async function startConversation(page: Page) {
+  const slug = newSlug();
+  await createChannel(page, slug);
+  await page.getByRole('link', { name: `${slug} GPT 작업실` }).click();
+  await expect(page.getByText('대화가 없습니다')).toBeVisible();
+  await page.getByRole('button', { name: '새 자유 메모' }).click();
+  await expect(page.getByRole('heading', { name: '제목 없는 대화' })).toBeVisible();
+}
+
+test('폰에서 묻고 답을 받은 뒤 PC 에서 같은 대화를 이어 간다', async ({ page, browser }) => {
+  const posts = countPosts(page);
+  await logIn(page);
+  await startConversation(page);
+  const html = '첫 질문 <img src=x onerror="document.title=\'실행됨\'"><script>document.title="실행됨"</script>';
+  await box(page).fill(html);
+  await sendButton(page).dblclick();
+  await expect(completed(page)).toHaveCount(1);
+  await expect(messages(page)).toHaveCount(2);
+  expect(posts).toHaveLength(1);
+  await expect(messages(page).first()).toContainText(html);
+  await expect(page.locator('main img, main script')).toHaveCount(0);
+  expect(await page.title()).toBe('Content Foundry');
+  await expect(messages(page).last()).toContainText('시험용 답변. GPT 가 아닙니다');
+  await expect(page.getByRole('heading', { name: '첫 질문' })).toBeVisible();
+  await expect(box(page)).toHaveValue('');
+  await expectNoOverflow(page);
+
+  const { url, storage } = { url: page.url(), storage: await page.context().storageState() };
+  const pc = await browser.newContext({ viewport: PC, storageState: storage });
+  const desktop = await pc.newPage();
+  await desktop.goto(url);
+  await expect(messages(desktop)).toHaveCount(2);
+  expect(await messages(desktop).allTextContents()).toEqual(await messages(page).allTextContents());
+  await box(desktop).fill('PC 에서 이어 쓴 질문');
+  await box(desktop).press('Control+Enter');
+  await expect(completed(desktop)).toHaveCount(2);
+  await expectNoOverflow(desktop);
+
+  await page.reload();
+  await expect(messages(page)).toHaveCount(4);
+  await expect(messages(page).nth(2)).toContainText('PC 에서 이어 쓴 질문');
+  for (const view of [page, desktop]) {
+    await view.getByRole('link', { name: '대화 목록' }).click();
+    await expect(view.getByRole('link', { name: /첫 질문.*자유 메모.*메시지 4개/ })).toBeVisible();
+    await expectNoOverflow(view);
+  }
+  await pc.close();
+});
+
+test('쓰던 글은 새로고침해도 남고, 키보드가 올라와도 입력창과 버튼이 보이며, 로그아웃하면 지운다', async ({ page }) => {
+  await logIn(page);
+  await startConversation(page);
+  await box(page).fill('질문');
+  await sendButton(page).click();
+  await expect(completed(page)).toHaveCount(1);
+  await box(page).fill('쓰던 글\n둘째 줄');
+  await page.reload();
+  await expect(box(page)).toHaveValue('쓰던 글\n둘째 줄');
+  await expect(page.locator('meta[name=viewport]')).toHaveAttribute('content', /interactive-widget=resizes-content/);
+  await expect(page.locator('meta[name=theme-color]')).toHaveCount(2);
+
+  await page.setViewportSize(KEYBOARD);
+  await box(page).fill(Array.from({ length: 40 }, (_, line) => `긴 글 ${line}`).join('\n'));
+  for (const element of [box(page), sendButton(page)]) await expect(element).toBeInViewport({ ratio: 1 });
+  // 입력창이 화면을 덮지 않아 답변을 보면서 쓸 수 있다
+  expect((await box(page).boundingBox())!.height).toBeLessThan(KEYBOARD.height / 2);
+  await expect(messages(page).last()).toBeInViewport();
+  for (const control of [sendButton(page), box(page)]) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await box(page).evaluate((element) => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+  await expectNoOverflow(page);
+  await page.setViewportSize(PHONE);
+
+  await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+  await expect(loginHeading(page)).toBeVisible();
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
+});
+
+test('답변 중에 끊기면 완료로 보이지 않고, 다시 보내지 않으며, 저장된 상태를 읽어 보인다', async ({ page }) => {
+  const posts = countPosts(page);
+  await logIn(page);
+  await startConversation(page);
+  await page.route(
+    ({ pathname }) => pathname.endsWith('/messages'),
+    async (route) => {
+      const response = await route.fetch();
+      const whole = await response.text();
+      const body = whole.slice(0, whole.indexOf('event: finished'));
+      await route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+    },
+  );
+  // 서버에는 끝난 답변이 있다. 끊긴 직후의 조회를 막아 화면이 스스로 완료로 바꾸지 않는지 본다
+  let blocked = true;
+  await page.route(
+    ({ pathname }) => /\/conversations\/[^/]+$/.test(pathname),
+    (route) => (blocked ? route.abort() : route.continue()),
+  );
+  await box(page).fill('끊길 질문');
+  await sendButton(page).click();
+  await expect(page.getByText(/서버에 저장된 답변을 확인하고 있습니다/)).toBeVisible();
+  await expect(messages(page).last()).toContainText('가짜 공급사의 답변입니다');
+  await expect(completed(page)).toHaveCount(0);
+  blocked = false;
+  await expect(completed(page)).toHaveCount(1);
+  expect(posts).toHaveLength(1);
+});
+
+test('보내기의 응답을 잃으면 글이 남고, 사람이 다시 눌러도 메시지는 하나다', async ({ page }) => {
+  const posts = countPosts(page);
+  await logIn(page);
+  await startConversation(page);
+  const isMessages = ({ pathname }: URL) => pathname.endsWith('/messages');
+  await page.route(isMessages, async (route) => {
+    // 서버는 처리했지만 브라우저는 답을 받지 못한다
+    await route.fetch();
+    await route.abort();
+  });
+  await box(page).fill('한 번만 저장할 질문');
+  await sendButton(page).click();
+  await expect(notice(page)).toContainText('저장됐는지 확인하지 못했습니다');
+  await expect(box(page)).toHaveValue('한 번만 저장할 질문');
+  expect(posts).toHaveLength(1);
+  await page.unroute(isMessages);
+  await page.reload();
+  await sendButton(page).click();
+  await expect(box(page)).toHaveValue('');
+  await expect(completed(page)).toHaveCount(1);
+  await expect(messages(page)).toHaveCount(2);
+  expect(posts).toEqual([posts[0], posts[0]]);
+});
+
+test.describe('화면 서버를 거친 조각', () => {
+  // 실제 프록시 뒤에 조각을 하나씩 내보내는 가짜 API 를 둔다
+  test.use({ baseURL: 'http://127.0.0.1:3001' });
+
+  const at = '2026-10-01T03:04:05Z';
+  const user = { userId: randomUUID(), loginId: 'fake', admin: false };
+  const conversation = {
+    conversationId: randomUUID(),
+    channelId: randomUUID(),
+    contentId: null,
+    title: '긴 대화',
+    createdBy: user.userId,
+    messageCount: 40,
+    createdAt: at,
+    lastMessageAt: at,
+  };
+  const session = { user, csrfToken: 'fake-csrf', expiresAt: new Date(Date.now() + 3_600_000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null } };
+  const message = (seq: number, text: string, state: string | null) => ({
+    messageId: `00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`,
+    seq,
+    role: state ? 'ASSISTANT' : 'USER',
+    text,
+    createdAt: at,
+    answer: state && { state, reason: null, provider: 'CHATGPT', model: 'gpt-test', omittedMessages: 0, stopRequested: false, finishedAt: state === 'STREAMING' ? null : at },
+  });
+  const stored = Array.from({ length: 40 }, (_, index) => message(index + 1, `메시지 ${index + 1} `.repeat(20), index % 2 ? 'COMPLETED' : null));
+
+  let server: Server;
+  let live: ServerResponse | null;
+  let closed: boolean;
+  let current: ReturnType<typeof message>[];
+  const event = (name: string, data: unknown) => live!.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+
+  test.beforeEach(async () => {
+    live = null;
+    closed = false;
+    current = [...stored];
+    server = createServer((req, res) => {
+      const { pathname, searchParams } = new URL(req.url!, 'http://fake');
+      const json = (body: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+      if (pathname === '/api/v1/auth/session') return json(session);
+      if (pathname.endsWith('/messages')) {
+        live = res;
+        res.on('close', () => (closed = true));
+        res.writeHead(200, { 'Content-Type': 'text/event-stream;charset=UTF-8', 'Cache-Control': 'private, no-store, no-transform' });
+        current.push(message(41, '새 질문', null), message(42, '', 'STREAMING'));
+        return event('accepted', { userMessage: current[40], answer: current[41] });
+      }
+      if (pathname.endsWith(conversation.conversationId)) {
+        const end = Number(searchParams.get('cursor') ?? current.length + 1) - 1;
+        const start = Math.max(0, end - 20);
+        return json({ conversation, messages: current.slice(start, end), nextCursor: start > 0 ? String(start + 1) : null });
+      }
+      return json({ items: [], nextCursor: null });
+    });
+    await new Promise<void>((resolve) => server.listen(18081, '127.0.0.1', resolve));
+  });
+  test.afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const fromBottom = (page: Page) =>
+    page.evaluate(() => {
+      const { scrollHeight, scrollTop, clientHeight } = document.documentElement;
+      return Math.round(scrollHeight - scrollTop - clientHeight);
+    });
+
+  test('조각이 하나씩 보이고, 위를 읽는 중이면 움직이지 않으며, 화면을 옮겨도 이어 받는다', async ({ page }) => {
+    await page.goto(`/conversations/view?id=${conversation.conversationId}`);
+    await expect(messages(page)).toHaveCount(20);
+    await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+
+    await box(page).fill('새 질문');
+    await sendButton(page).click();
+    await expect(messages(page)).toHaveCount(22);
+    const last = messages(page).last();
+    for (const piece of ['하나', '둘', '셋']) {
+      event('delta', { text: `${piece}\n`.repeat(15) });
+      await expect(last).toContainText(piece);
+      await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+    }
+
+    // 위로 올려 읽는 동안에는 새 글이 와도 읽던 자리에 있다
+    await page.mouse.move(180, 300);
+    await page.mouse.wheel(0, -900);
+    await expect(page.getByRole('button', { name: '맨 아래로' })).toBeVisible();
+    const before = await page.evaluate(() => document.documentElement.scrollTop);
+    event('delta', { text: '넷\n'.repeat(15) });
+    await expect(last).toContainText('넷');
+    expect(await page.evaluate(() => document.documentElement.scrollTop)).toBe(before);
+    await page.getByRole('button', { name: '맨 아래로' }).click();
+    await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+
+    // 이전 메시지를 넣어도 보던 메시지가 제자리에 있다
+    const first = messages(page).first();
+    const older = page.getByRole('button', { name: '이전 메시지 보기' });
+    await older.scrollIntoViewIfNeeded();
+    const anchor = messages(page).filter({ has: page.getByText(stored[20].text.trim()) });
+    const y = (await first.boundingBox())!.y;
+    await older.click();
+    await expect(messages(page)).toHaveCount(42);
+    // 읽을 것이 더 없으면 버튼이 사라져도 자리는 그대로다
+    expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThan(3);
+
+    await page.getByRole('link', { name: '대화 목록' }).click();
+    await expect(page.getByText('대화가 없습니다')).toBeVisible();
+    event('delta', { text: '다섯' });
+    await page.goBack();
+    await expect(messages(page).last()).toContainText('다섯');
+    await expect.poll(() => fromBottom(page)).toBeLessThan(5);
+    expect(closed).toBe(false);
+
+    current[41] = message(42, '끝난 답변', 'COMPLETED');
+    event('finished', { message: current[41] });
+    live!.end();
+    await expect(messages(page).last()).toContainText('끝난 답변');
+    await expect(messages(page).last()).toContainText('답변 완료');
+  });
+});
