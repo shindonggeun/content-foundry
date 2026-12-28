@@ -18,6 +18,13 @@ const nextConfig: NextConfig = {
   agentRules: false,
   experimental: { agentUpgrade: false },
   headers: async () => [{ source: '/:path*', headers: securityHeaders }],
+  // [id] 폴더로 만들면 알림마다 화면 파일이 캐시에 쌓인다. 정적 화면 하나가 브라우저 주소에서 ID 를 읽는다
+  rewrites: async () => [
+    {
+      source: '/notifications/:id([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})',
+      destination: '/notifications/view',
+    },
+  ],
 };
 
 export default nextConfig;

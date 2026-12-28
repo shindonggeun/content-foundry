@@ -41,7 +41,7 @@ function isErrorBody(body: unknown): body is ErrorBody {
 
 const errorFrom = (status: number, body: unknown) => new ApiError(status, isErrorBody(body) ? body : null);
 
-async function request<T>(path: string, init: RequestInit): Promise<T> {
+export async function request<T>(path: string, init: RequestInit): Promise<T> {
   let status: number | null = null;
   try {
     const response = await fetch(path, init);
@@ -60,7 +60,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
 export const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-function postJson(body: unknown, headers: Record<string, string> = {}): RequestInit {
+export function postJson(body: unknown, headers: Record<string, string> = {}): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) };
 }
 
