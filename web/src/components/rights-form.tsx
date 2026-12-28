@@ -11,15 +11,16 @@ import {
   type AudioTrackRightsCreate,
 } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
+import { attemptsOf } from '@/sounds/attempts';
 import {
   dayOf,
   DECISIONS,
-  lengthErrors,
   recordOf,
   recordTime,
   rightsBody,
   rightsDraft,
   sameRights,
+  textErrors,
   type RightsDraft,
 } from '@/sounds/track';
 import { ConfirmStep, settle, useConfirmStep } from './confirm-step';
@@ -27,7 +28,7 @@ import { EvidencePicker, useEvidence } from './evidence-picker';
 import { localTime } from './file-parts';
 import { RightsNotice, type Notice } from './rights-notice';
 import { Choices, RightsDisclaimer, type Fact } from './sound-parts';
-import { input, primaryButton } from './styles';
+import { button, input, primaryButton } from './styles';
 import { TextField } from './text-field';
 
 type Body = AudioTrackRightsCreate;
@@ -35,7 +36,7 @@ type Errors = Partial<Record<keyof RightsDraft, string[]>>;
 
 const LIMITS = { licenseName: 100, source: 500, attributionText: 300, note: 500 };
 
-type Props = { track: AudioTrack; queryKey: string[]; now: number; onRecorded: () => void };
+type Props = { track: AudioTrack; queryKey: string[]; now: number; onRecorded: (record: string | null) => void };
 
 /** 권리 기록은 더해질 뿐 고치거나 지울 수 없다. 자동으로 다시 보내지 않고, 결과를 모르면 먼저 다시 읽는다. */
 export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
@@ -43,29 +44,36 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
   const id = useId();
   const client = useQueryClient();
   const { user, csrfToken } = useSession();
-  const { body, setBody, notice, setNotice, busy, once, heading } = useConfirmStep<Body, Notice>();
-  const [draft, setDraft] = useState(() => rightsDraft(track.rights));
+  const attempts = attemptsOf(client);
+  const attemptId = `${user.userId}/${trackId}`;
+  /** 앞서 이 화면을 떠날 때 결과를 몰랐던 요청. 그 내용의 확인 단계부터 다시 연다. */
+  const [left] = useState(() => {
+    const attempt = attempts.get(attemptId);
+    return attempt?.unsettled ? attempt : null;
+  });
+  const { body, setBody, notice, setNotice, busy, once, heading } = useConfirmStep<Body, Notice>(
+    left && { body: left.body, notice: { is: 'left' } },
+  );
+  const [draft, setDraft] = useState(() => left?.draft ?? rightsDraft(track.rights));
   /** 사람이 보고 판단한 마지막 기록. 보내기 직전의 기록과 다르면 보내지 않는다. */
-  const [base, setBase] = useState(() => recordOf(track));
+  const [base, setBase] = useState(() => (left ? left.base : recordOf(track)));
   /** 틀린 칸의 이유. 그 뒤 고친 칸에는 보이지 않는다. */
   const [wrong, setWrong] = useState<{ draft: RightsDraft; errors: Errors } | null>(null);
-  const idempotencyKey = useRef<string | null>(null);
-  /** 응답을 잃은 요청이 있다. 뒤늦게 기록될 수 있다. */
-  const lost = useRef(false);
+  /** 이미지를 골라 놓고 올리지 않았거나 아직 올리는 중에 확인 단계로 왔다. */
+  const [unsentImage, setUnsentImage] = useState(false);
+  const [seenEvidence, setSeenEvidence] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
-  const evidence = useEvidence(channelId, track.rights?.evidenceAssetId ?? null);
+  const { options: evidence, uploading } = useEvidence(channelId, track.rights?.evidenceAssetId ?? null);
 
   const read = useMutation({ mutationFn: () => getAudioTrack(trackId) });
   const send = useMutation({
     mutationFn: ({ key, body }: { key: string; body: Body }) => confirmAudioTrackRights(trackId, body, csrfToken, key),
   });
 
-  /** 늦게 끝난 조회나 앞 기록의 응답이 더 새로운 기록을 덮지 않게 한다. */
+  /** 늦게 끝난 조회가 새 기록을 덮지 않게 한다. */
   async function show(next: AudioTrack) {
     await client.cancelQueries({ queryKey });
-    client.setQueryData<AudioTrack>(queryKey, (now) =>
-      now && recordTime(recordOf(now)) > recordTime(recordOf(next)) ? now : next,
-    );
+    client.setQueryData<AudioTrack>(queryKey, next);
   }
 
   async function readAgain() {
@@ -74,9 +82,10 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
     return latest;
   }
 
-  function recorded() {
+  function recorded(saved: AudioTrack) {
+    attempts.delete(attemptId);
     void client.invalidateQueries({ queryKey: ['audio-tracks'] });
-    onRecorded();
+    onRecorded(recordOf(saved));
   }
 
   /** 새 기록을 보인 뒤 입력부터 다시 확인받는다. */
@@ -89,11 +98,11 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
   const isMine = ({ rights }: AudioTrack, body: Body) => sameRights(rights, body) && rights?.confirmedBy === user.userId;
 
   /** 보낸 요청의 응답을 잃었다. 다시 보내지 않고 기록을 읽어 견준다. */
-  async function check(body: Body, error: ApiError) {
+  async function check(body: Body, error: ApiError | null) {
     const { value: latest } = await readAgain();
-    if (!latest) return setNotice({ is: 'unknown', error });
+    if (!latest) return setNotice(error ? { is: 'unknown', error } : { is: 'left' });
     if (recordOf(latest) === base) return setNotice({ is: 'absent', error });
-    if (isMine(latest, body)) return recorded();
+    if (isMine(latest, body)) return recorded(latest);
     reconsider(latest, { is: 'other', error, record: latest.rights });
   }
 
@@ -103,33 +112,34 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
     if (before.error) return setNotice({ is: 'unread', error: before.error });
     if (recordOf(before.value) !== base) {
       // 앞서 응답을 잃은 요청이 그 사이 기록됐다
-      if (lost.current && isMine(before.value, body)) return recorded();
+      if (attempts.get(attemptId)?.unsettled && isMine(before.value, body)) return recorded(before.value);
       return reconsider(before.value, { is: 'changed', record: before.value.rights });
     }
 
     // 실패한 뒤 내용을 고쳐도 같은 키를 쓴다. 앞 요청이 처리됐는데 응답만 잃었다면 409 로 알 수 있다
-    idempotencyKey.current ??= newKey();
-    const { value: saved, error } = await settle(send.mutateAsync({ key: idempotencyKey.current, body }));
+    const earlier = attempts.get(attemptId);
+    const idempotencyKey = earlier?.idempotencyKey ?? newKey();
+    attempts.set(attemptId, { idempotencyKey, body, draft, base, unsettled: true });
+    const { value: saved, error } = await settle(send.mutateAsync({ key: idempotencyKey, body }));
     if (saved) {
-      idempotencyKey.current = null;
-      lost.current = false;
-      await show(saved);
-      // 같은 키의 앞 요청이 이미 기록됐으면 서버는 그때의 응답을 다시 준다. 새로 기록된 것이 아니다
-      if (recordTime(recordOf(saved)) <= recordTime(base)) {
-        return reconsider(before.value, { is: 'replayed', record: before.value.rights });
+      // 같은 키의 앞 요청이 이미 기록됐으면 서버는 그때의 응답을 다시 준다. 그 뒤의 기록이 있는지 다시 본다
+      if (recordTime(recordOf(saved)) < recordTime(base)) {
+        attempts.delete(attemptId);
+        const { value: latest } = await readAgain();
+        if (latest && recordOf(latest) === recordOf(saved)) return recorded(latest);
+        return reconsider(latest ?? before.value, { is: 'replayed', record: latest?.rights });
       }
-      return recorded();
+      await show(saved);
+      return recorded(saved);
     }
-    if (error.outcomeUnknown) {
-      lost.current = true;
-      return check(body, error);
-    }
+    if (error.outcomeUnknown) return check(body, error);
     if (error.code === 'IDEMPOTENCY_CONFLICT') {
-      idempotencyKey.current = null;
-      lost.current = false;
+      attempts.delete(attemptId);
       const { value: latest } = await readAgain();
       return reconsider(latest ?? before.value, { is: 'conflict', error, record: latest?.rights });
     }
+    // 이 요청은 거절됐지만 같은 키로 앞서 보낸 것의 결과는 여전히 모를 수 있다
+    attempts.set(attemptId, { idempotencyKey, body, draft, base, unsettled: earlier?.unsettled ?? false });
     // 세션 문제는 그대로 다시 누르면 된다. 나머지는 고칠 수 있게 입력으로 돌아간다
     if (error.status !== 401 && error.code !== 'CSRF_TOKEN_INVALID') {
       const errors: Errors = {};
@@ -144,23 +154,28 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
   }
 
   const cleared = draft.decision === 'CLEARED';
-  // 고른 이미지를 목록에서 지웠으면 고르지 않은 것이다
+  // 다른 사람이 새로 기록하면 앞 기록의 증빙이 선택지에서 빠진다. 그러면 고르지 않은 것이다
   const chosen = evidence.find(({ assetId }) => assetId === draft.evidenceAssetId);
 
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const errors: Errors = { note: lengthErrors(draft.note, LIMITS.note) };
+    const errors: Errors = {};
     if (cleared) {
       for (const name of ['licenseName', 'source', 'attributionText'] as const) {
-        errors[name] = lengthErrors(draft[name], LIMITS[name]);
+        errors[name] = textErrors(draft[name], LIMITS[name]);
       }
       if (!chosen) errors.evidenceAssetId = ['증빙 이미지를 고르세요'];
     }
-    if (Object.values(errors).some((reasons) => reasons.length > 0)) {
+    errors.note = textErrors(draft.note, LIMITS.note);
+    const first = Object.entries(errors).find(([, reasons]) => reasons.length > 0)?.[0];
+    const image = form.current?.querySelector<HTMLInputElement>('input[type=file]');
+    if (first) {
       flushSync(() => setWrong({ draft, errors }));
-      const first = form.current?.querySelector<HTMLElement>('[aria-invalid=true]');
-      return (first?.matches('[role=radiogroup]') ? first.querySelector('input') : first)?.focus();
+      // 고를 증빙이 하나도 없으면 올릴 이미지를 고르는 칸으로 간다
+      return (form.current?.querySelector<HTMLElement>(`[name=${first}]`) ?? image)?.focus();
     }
+    setUnsentImage(uploading || Boolean(image?.files?.length));
+    setSeenEvidence(null);
     setNotice(null);
     setBody(rightsBody(draft));
   }
@@ -187,7 +202,7 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
           ['출처', body.source],
           ['설명란 표시 문구', body.attributionText ?? '적지 않음'],
           ['만료', body.expiresAt ? `${localTime(body.expiresAt)}부터 만료로 봅니다 (${zone})` : '기한 없음'],
-          ['증빙', chosen?.label],
+          ['증빙', chosen?.label ?? body.evidenceAssetId],
         ] as Fact[])
       : []),
     ['메모', body.note ?? '없음'],
@@ -201,7 +216,7 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
       <RightsNotice
         notice={notice}
         busy={busy}
-        onCheck={() => body && notice?.is === 'unknown' && void once(() => check(body, notice.error))}
+        onCheck={() => body && void once(() => check(body, notice?.is === 'unknown' ? notice.error : null))}
       />
 
       {body && (
@@ -209,14 +224,29 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
           facts={facts(body)}
           action="기록"
           busy={busy}
-          locked={notice?.is === 'unknown'}
+          locked={notice?.is === 'unknown' || notice?.is === 'left'}
+          ready={!body.evidenceAssetId || seenEvidence === body.evidenceAssetId}
           onBack={() => {
             setNotice(null);
             setBody(null);
           }}
           onConfirm={() => void once(() => record(body))}
         >
-          {body.evidenceAssetId && <EvidencePreview key={body.evidenceAssetId} assetId={body.evidenceAssetId} />}
+          {body.evidenceAssetId && (
+            <EvidencePreview
+              key={body.evidenceAssetId}
+              assetId={body.evidenceAssetId}
+              onSeen={() => setSeenEvidence(body.evidenceAssetId ?? null)}
+            />
+          )}
+          {body.evidenceAssetId && seenEvidence !== body.evidenceAssetId && (
+            <p className="text-sm text-muted">증빙 이미지가 보인 뒤에 기록할 수 있습니다.</p>
+          )}
+          {body.evidenceAssetId && unsentImage && (
+            <p className="font-semibold text-danger">
+              올리지 않았거나 올리는 중인 이미지가 있습니다. 위의 이미지가 쓸 증빙이 맞는지 확인하세요.
+            </p>
+          )}
           {body.decision === 'NOT_PUBLISHABLE' && <BlockedWarning />}
           <RightsDisclaimer />
           <p className="font-semibold">기록한 내용은 고치거나 지울 수 없습니다. 바꾸려면 새 기록을 더해야 합니다.</p>
@@ -298,9 +328,18 @@ function BlockedWarning() {
   return <p className="font-semibold text-danger">이 소리를 쓴 영상도 공개할 수 없게 됩니다.</p>;
 }
 
-function EvidencePreview({ assetId }: { assetId: string }) {
+function EvidencePreview({ assetId, onSeen }: { assetId: string; onSeen: () => void }) {
   const [broken, setBroken] = useState(false);
-  if (broken) return <p role="alert">증빙 이미지를 불러오지 못했습니다. 맞는 이미지인지 확인하지 못했습니다.</p>;
+  if (broken) {
+    return (
+      <div role="alert" className="flex flex-col items-start gap-2">
+        <p>증빙 이미지를 불러오지 못했습니다. 맞는 이미지인지 확인하지 못했습니다.</p>
+        <button type="button" className={button} onClick={() => setBroken(false)}>
+          다시 불러오기
+        </button>
+      </div>
+    );
+  }
   return (
     // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
     // eslint-disable-next-line @next/next/no-img-element
@@ -308,6 +347,7 @@ function EvidencePreview({ assetId }: { assetId: string }) {
       src={assetContentPath(assetId)}
       alt="고른 증빙 이미지"
       className="max-h-[50dvh] w-full rounded-lg object-contain"
+      onLoad={onSeen}
       onError={() => setBroken(true)}
     />
   );

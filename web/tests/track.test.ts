@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   dayOf,
   expiryOf,
-  lengthErrors,
+  textErrors,
   needsCheck,
   rightsBody,
   rightsDraft,
@@ -97,9 +97,11 @@ describe('보낼 값', () => {
   });
 
   it('길이는 NFC 로 바꾼 글자 수로 센다', () => {
-    expect(lengthErrors('가'.repeat(100).normalize('NFD'), 100)).toEqual([]);
-    expect(lengthErrors('🎵'.repeat(100), 100)).toEqual([]);
-    expect(lengthErrors('가'.repeat(101), 100)[0]).toContain('지금 101자');
+    expect(textErrors('가'.repeat(100).normalize('NFD'), 100)).toEqual([]);
+    expect(textErrors('🎵'.repeat(100), 100)).toEqual([]);
+    expect(textErrors('가'.repeat(101), 100)[0]).toContain('지금 101자');
+    expect(textErrors('CC BY\t4.0', 100)[0]).toContain('제어 문자');
+    expect(textErrors('한 줄\n두 줄', 100)).toEqual([]);
   });
 });
 

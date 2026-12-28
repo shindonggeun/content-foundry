@@ -45,9 +45,14 @@ export const needsCheck = ({ is }: RightsState) => is === 'none' || is === 'expi
 export const tidy = (value: string) => value.trim().normalize('NFC');
 
 /** maxLength 를 쓰면 붙여 넣은 글자가 말없이 잘린다. 서버처럼 글자 수를 코드 포인트로 센다. */
-export function lengthErrors(value: string, max: number): string[] {
-  const length = [...tidy(value)].length;
-  return length > max ? [`${max}자까지 적을 수 있습니다. 지금 ${length}자입니다`] : [];
+export function textErrors(value: string, max: number): string[] {
+  const text = tidy(value);
+  const length = [...text].length;
+  return [
+    ...(length > max ? [`${max}자까지 적을 수 있습니다. 지금 ${length}자입니다`] : []),
+    // 표에서 복사하면 눈에 띄지 않는 탭이 딸려 온다
+    ...(/[^\P{Cc}\n]/u.test(text) ? ['탭 같은 제어 문자는 쓸 수 없습니다. 지우고 띄어쓰기로 바꾸세요'] : []),
+  ];
 }
 
 /** 이 기기 시간대의 날짜. date 입력칸의 형식이다. */
