@@ -18,7 +18,7 @@
 
 토픽은 manifest로 명시하고 앱 자동 생성을 끈다. 로컬 단일 브로커는 RF 1/minISR 1이다. 통합 테스트에서 테스트 토픽의 파티션을 2개 이상 두고, 브로커 1대에서도 그룹 재분배와 작업 병렬화를 확인한다. 공유 환경 초기 가설은 dev 3/prod 6 파티션, RF 3/minISR 2, 토픽 7일/DLT 14일이다. 적용 조건은 [인프라 통합](infra-integration.md)에 따른다.
 
-구독하는 토픽마다 `.dlt` 토픽이 먼저 있어야 한다. worker 계정에는 자기 작업 토픽의 `.dlt`, orchestrator 계정에는 `workflow.events.v1.dlt`의 쓰기 권한이 필요하다. 토픽이나 권한이 없으면 결함 레코드 하나가 그 파티션을 막는다([봉투 결함과 DLT](#봉투-결함과-dlt)).
+작업 토픽과 `workflow.events.v1`은 구독하기 전에 `.dlt` 토픽이 있어야 한다. worker 계정에는 자기 작업 토픽의 `.dlt`, orchestrator 계정에는 `workflow.events.v1.dlt`의 쓰기 권한만 준다. 받은 본문이 들어 있으므로 읽기는 운영자에게만 준다. 토픽이나 권한이 없으면 결함 레코드 하나가 그 파티션을 막는다([봉투 결함과 DLT](#봉투-결함과-dlt)).
 
 같은 역할의 consumer는 파티션을 나눠 수신한다. 장면별 `jobId`로 분산하고 worker 실행 슬롯과 provider 계정 한도를 함께 적용한다. 기록의 전달 순서와 실제 작업 완료 순서는 다를 수 있다. Publish의 채널별 실행 순서는 `channelId` key에 더해 DB 채널 lease와 활성 작업 제약으로 보장한다.
 
@@ -136,16 +136,17 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 | retry | `FAILED`, 외부 효과 없음 | `READY`, generation +1, 새 명령 |
 | cancel | `WAITING_DEPENDENCY`, `READY`, `RETRY_WAIT`, `AWAITING_INPUT`, `BLOCKED` | `CANCELLED` |
 | cancel | `RUNNING`, 외부 효과 없음 | `CANCELLED`. lease를 지우고 시도를 `CANCELLED`로 닫음 |
-| cancel | `RUNNING`, 외부 효과 있음 | `NEEDS_RECONCILIATION`, `last_error_code`는 `CANCEL_REQUESTED`. 시도는 위와 같이 닫음 |
-| reconcile `REDISPATCH` | `NEEDS_RECONCILIATION`, `READY`, 외부 효과가 있는 작업의 `FAILED` | `READY`, generation +1, 새 명령 |
+| cancel | `RUNNING`, 외부 효과 있음 | `NEEDS_RECONCILIATION`, `last_error_code`는 `CANCEL_REQUESTED`, `next_run_at`은 앞의 `lease_until`. 시도는 위와 같이 닫음 |
+| reconcile `REDISPATCH` | `NEEDS_RECONCILIATION`(`next_run_at`이 지난 뒤), `READY`, 외부 효과가 있는 작업의 `FAILED` | `READY`, generation +1, 새 명령 |
 | reconcile `ABANDON` | `NEEDS_RECONCILIATION` | `CANCELLED` |
 
 - 새 명령을 낼 때 남은 시도가 없으면 `max_attempts`를 하나 늘린다. 늘리지 않으면 새 명령이 `ATTEMPTS_EXHAUSTED`로 무시된다. `last_error_code`는 다음 실행이 끝날 때까지 남는다.
-- 취소와 완료가 겹치면 행을 먼저 잠근 쪽만 적용된다. 취소가 먼저면 완료는 lease가 없어 아무것도 쓰지 못하고, 완료가 먼저면 취소가 409다. 실행 중이던 handler는 다음 heartbeat(최대 15초)가 거절될 때 중단된다. interrupt에 반응하지 않는 handler는 끝날 때까지 자리를 잡고 있지만 결과는 버려진다.
+- 취소와 완료가 겹치면 행을 먼저 잠근 쪽만 적용된다. 취소가 먼저면 완료는 lease가 없어 아무것도 쓰지 못하고, 완료가 먼저면 취소가 409다. 실행 중이던 handler는 다음 heartbeat(최대 15초)가 거절될 때 중단된다. interrupt에 반응하지 않는 handler는 끝날 때까지 자리를 잡고 있지만 결과는 버려진다. 실행 중이던 작업의 열린 시도가 하나가 아니면 회수처럼 ERROR 로그만 남기고 취소한다.
 - 외부 효과가 있는 작업은 실행 중에 취소해도 요청이 이미 접수됐을 수 있다. 끝난 것으로 적지 않고 사람이 대조하게 한다.
 - 외부 효과가 있는 작업의 `FAILED`는 retry로 열지 않는다. 공급사가 접수한 뒤 실패로 끝낸 요청일 수 있어 다시 보내면 비용이 또 든다. OWNER가 외부 상태를 확인하고 `REDISPATCH`한다.
-- `reconcile`은 DB로 알 수 없는 사실을 OWNER가 확인하고 책임지는 요청이다. `NEEDS_RECONCILIATION`은 공급사에서 요청 키 `<jobId>:<generation>`을 찾아, 접수되지 않았으면 `REDISPATCH`, 접수됐거나 그만두려면 `ABANDON`이다. lease를 잃은 실행이 멈추지 않았으면 뒤늦게 요청을 보낼 수 있으므로, worker 로그에서 그 실행이 끝난 것도 확인한다. `READY`는 명령이 토픽에 없는 것을 확인했을 때만 `REDISPATCH`한다. 명령이 밀려 있을 뿐이어도 앞의 명령은 `STALE_GENERATION`으로 무시되므로 두 번 실행되지는 않는다.
-- `reconcile`은 확인한 작업의 `dispatchGeneration`을 함께 받는다. 그 사이 다른 사람이나 스캔이 다시 배정했으면 확인한 내용이 지금 작업의 것이 아니므로 409다.
+- `reconcile`은 DB로 알 수 없는 사실을 OWNER가 확인하고 책임지는 요청이다. `NEEDS_RECONCILIATION`은 공급사에서 요청 키 `<jobId>:<generation>`을 찾아, 접수되지 않았으면 `REDISPATCH`, 접수됐거나 그만두려면 `ABANDON`이다. `READY`는 명령이 토픽에 없는 것을 확인했을 때만 `REDISPATCH`한다. 명령이 밀려 있을 뿐이어도 앞의 명령은 `STALE_GENERATION`으로 무시되므로 두 번 실행되지는 않는다.
+- `reconcile`은 확인할 때 본 `status`와 `dispatchGeneration`을 함께 받고, 잠근 행의 값과 하나라도 다르면 409다. generation만으로는 모자란다. `READY`를 보고 결정하는 사이에 밀린 명령이 실행돼 응답을 잃으면, generation은 그대로인 채 `NEEDS_RECONCILIATION`이 된다. 그 결정으로 다시 내면 공급사를 확인하지 않은 채 요청이 두 번 나간다.
+- 실행 중에 취소한 외부 작업은 앞의 lease가 끝날 때까지(최대 60초) `REDISPATCH`가 409다. 앞의 실행은 그때까지 취소된 줄 모르고 요청을 보낼 수 있다. 60초 뒤에 공급사 기록부터 다시 확인하고 보낸다. `ABANDON`은 바로 받는다. interrupt를 무시하는 handler는 그 뒤에도 요청을 보낼 수 있으므로, worker 로그에서 그 실행이 끝난 것도 확인한다.
 - 취소는 결과 이벤트를 만들지 않는다. 취소한 작업을 기다리던 후속 작업은 `WAITING_DEPENDENCY`로 남으므로 필요 없으면 따로 취소한다. `CANCELLED`에서 나가는 전이는 없다.
 
 ### 봉투 결함과 DLT
@@ -153,8 +154,9 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 작업 명령과 결과 이벤트의 봉투가 깨졌거나 지원하지 않는 버전이면 다시 읽어도 결과가 같다. 어느 작업의 것인지도 믿을 수 없어 DB에는 아무것도 적지 않는다. listener가 레코드를 `<원본 토픽>.dlt`로 보내고, broker의 확인을 받은 뒤 offset을 확정하고, 다음 레코드로 간다.
 
 - 확인하지 못하면(실패, 시간 초과) offset을 그대로 두고 5초 간격으로 다시 보낸다. 그동안 그 파티션의 뒤 레코드는 처리되지 않는다.
-- 확인은 받았는데 offset을 확정하기 전에 중단되면 같은 레코드가 DLT에 두 번 들어간다. 원본의 파티션과 offset이 같으면 같은 레코드다.
-- key와 본문은 받은 그대로 두고 아래 헤더를 더한다. 원인은 필드 이름으로만 적는다. 예외 메시지와 받은 값은 헤더와 로그에 넣지 않는다. ERROR 로그에는 레코드 위치와 필드를 남긴다.
+- 같은 레코드가 DLT에 여러 번 들어갈 수 있다. broker의 확인을 잃거나, offset을 확정하기 전에 중단되거나, 확정이 계속 실패하면 다시 보낸다. 원본의 토픽, 파티션, offset이 같으면 같은 레코드다.
+- key와 본문은 문자열로 읽은 그대로 두고 아래 헤더를 더한다. 깨진 UTF-8은 대체 문자(U+FFFD)로 바뀐다. 원인은 필드 이름으로만 적는다. 예외 메시지와 받은 값은 헤더와 로그에 넣지 않는다. ERROR 로그에는 레코드 위치와 필드를 남긴다.
+- key와 본문의 UTF-8 크기 합이 900KiB를 넘으면 둘 다 비우고 헤더로 알린다. 토픽과 producer의 기본 상한이 1MiB라, 그대로 보내면 다시 보내도 거절돼 파티션이 계속 막힌다. 깨진 UTF-8은 대체 문자로 바뀌며 최대 3배가 되므로 받은 크기가 아니라 보낼 크기로 잰다. 원본은 헤더의 위치로 원본 토픽의 보존 기간(7일) 안에 찾는다. `.dlt` 토픽의 `max.message.bytes`는 기본보다 줄이지 않는다.
 - DLT는 자동으로 다시 넣지 않는다. 결함 레코드를 넘긴 작업은 `READY`로 남으므로 원인을 고친 뒤 `reconcile`의 `REDISPATCH`로 새 명령을 낸다. 결과 이벤트를 넘겼으면 [복구 스캔](#복구-스캔)이 후속 작업을 연다. 절차는 [복구 절차](recovery-runbook.md)에 있다.
 
 | 헤더(문자열) | 값 |
@@ -163,6 +165,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 | `dlt-consumer-role` | 받은 쪽의 group suffix |
 | `dlt-reason` | `UNSUPPORTED_VERSION`(`schemaVersion`이 1이 아니거나 읽을 수 없음), `ENVELOPE_INVALID`(그 밖) |
 | `dlt-field` | 결함이 있는 필드. JSON으로 읽지 못하면 `body` |
+| `dlt-body`, `dlt-body-bytes` | key와 본문을 비웠을 때만 있다. `OMITTED`와 원본 본문의 바이트 수 |
 
 알림 토픽은 이 방식을 쓰지 않는다. 결함이 있는 요청은 [알림 요청](#알림-요청)의 표대로 넘긴다.
 
@@ -217,7 +220,6 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 - 알림을 요청하는 기능은 아직 없다. 종류와 받는 쪽만 있고, 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 운영 handler가 아직 없어 worker는 떠 있기만 하고, 명령은 토픽에 남는다. 가짜 작업은 테스트에만 있다. 후속 작업을 만드는 운영 fan-out도 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
-- 본문이 토픽의 `max.message.bytes`에 거의 닿는 결함 레코드는 헤더를 더하면 `.dlt`에 들어가지 않아 그 파티션을 막는다. 앱이 만드는 봉투는 이 크기에 닿지 않는다. 이런 레코드가 오면 `.dlt` 토픽의 상한을 늘린다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
 - 외부 효과가 있는 작업 종류는 아직 없다. 그래서 `NEEDS_RECONCILIATION`은 테스트에서만 생긴다. 공급사에서 받은 결과를 다시 쓰는 대조와 영수증 정산은 그런 종류를 만드는 기능이 더한다.
 - 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없어 사람이 확인하고 [다시 낸다](#사람이-하는-재처리).

@@ -556,7 +556,7 @@ fun consume(command: JobCommand, ack: Acknowledgment) {
 
 - 업무 일시 실패(429/5xx/network): DB RETRY_WAIT + next_run_at + error. Retry-After 또는 exponential backoff(10s/30s/2m). jitter는 실제 공급사 한도가 생기는 단계에서 정한다. scheduler는 due retry에 대해서만 READY 상태 전환 + generation 증가 + outbox 삽입. partition sleep이나 새로운 DB polling queue 금지.
 - recovery scheduler는 expired RUNNING lease 확인. pure render/local 작업은 retry; 생성/업로드 제출 여부 불명은 NEEDS_RECONCILIATION, 자동 재제출 금지. max_attempts 소진은 FAILED + terminal error event. 업무 실패는 DLT에 보내지 않는다(ADR-046).
-- malformed/unsupported schema/deserialization은 listener가 재시도 없이 DLT로 보내고, 발행 성공 확인 후 original offset commit. 확인하지 못하면 offset 유지. 헤더에는 원본 topic/partition/offset/timestamp, 받은 역할, 원인 코드와 필드 이름만 기록(ADR-046). DB 장애/포화는 recoverable infra 장애, pause/retry/alert 우선.
+- malformed/unsupported schema/deserialization은 listener가 재시도 없이 DLT로 보내고, 발행 성공 확인 후 original offset commit. 확인하지 못하면 offset 유지. 헤더에는 원본 topic/partition/offset/timestamp, 받은 역할, 원인 코드와 필드 이름만 기록. key와 본문이 900KiB를 넘으면 비우고 크기를 기록(ADR-046). DB 장애/포화는 recoverable infra 장애, pause/retry/alert 우선.
 - DLT re-drive는 원인 수정 후 채널 OWNER의 reconcile 요청, DB state 및 generation 검사, 새 eventId/dispatch_generation으로 outbox 재발행. 무작정 재게시/외부 부작용 반복하지 않는다.
 - Kafka EOS가 DB·Flow·YouTube까지 exactly-once를 보장하지 않는다. **at-least-once 배송 + 멱등 업무 상태 + 외부 결과 불명 reconciliation**. deterministic channel+revision+scene+step+parameter_hash; 외부 요청 전에 예산 reserve/request 기록 영속화; remote id/idem 지원이 없으면 확인 후 수동 재처리.
 - immutable asset finalization temp→검증→object 저장→DB 결과. attempt별 경로 사용, stale 결과 overwrite 금지; orphan grace period 및 참조 검사.
