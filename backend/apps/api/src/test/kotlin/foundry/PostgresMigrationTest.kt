@@ -27,12 +27,13 @@ import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -923,6 +924,124 @@ class PostgresMigrationTest @Autowired constructor(
             assertRejected("append-only table: ") { jdbc.sql("TRUNCATE $table CASCADE").update() }
         }
     }
+
+    @Test
+    fun `discovery runs and source results are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val job = insertJob(channel)
+        val run = mapOf("id" to job, "channel_id" to channel, "run_date" to LocalDate.EPOCH)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("discovery_runs_$constraint") { insert("discovery_runs", run + changes) }
+        rejected("job_fk", "id" to UUID.randomUUID())
+        rejected("job_fk", "channel_id" to other)
+        rejected("outcome", "pick_outcome" to "DONE", "waiting_count" to 0, "picked_at" to EPOCH)
+        rejected("picked", "waiting_count" to 0)
+        rejected("picked", "pick_outcome" to "PICKED", "waiting_count" to 0)
+        rejected("picked", "pick_outcome" to "PICKED", "picked_at" to EPOCH)
+        rejected("picked", "pick_outcome" to "SUPERSEDED", "waiting_count" to 0, "picked_at" to EPOCH)
+        rejected("waiting", "pick_outcome" to "PICKED", "waiting_count" to -1, "picked_at" to EPOCH)
+        insert("discovery_runs", run)
+        rejected("channel_date_key", "id" to insertJob(channel))
+
+        val source = sourceRow(channel).also { insert("topic_sources", it) }
+        val result = mapOf(
+            "job_id" to job, "channel_id" to channel, "source_id" to source["id"], "status" to "SUCCEEDED", "item_count" to 1,
+        )
+        fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("discovery_source_results_$constraint") { insert("discovery_source_results", result + changes) }
+        refused("job_fk", "job_id" to UUID.randomUUID())
+        refused("source_fk", "source_id" to sourceRow(other).also { insert("topic_sources", it) }["id"])
+        refused("status", "error_code" to "FEED_HTTP_ERROR")
+        refused("status", "status" to "FAILED")
+        refused("status", "item_count" to null)
+        refused("error_format", "status" to "FAILED", "item_count" to null, "error_code" to "https://news.example")
+        refused("items", "item_count" to -1)
+        insert("discovery_source_results", result)
+        refused("pkey")
+    }
+
+    @Test
+    fun `topic sources and candidates are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val source = sourceRow(channel).also { insert("topic_sources", it) }
+        fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("topic_sources_$constraint") { insert("topic_sources", source + ("id" to UUID.randomUUID()) + changes) }
+        refused("name_not_blank", "name" to " ")
+        refused("url_format", "url" to "http://news.example/rss")
+        refused("hash_format", "url_hash" to "a")
+        refused("active_url_key")
+        insert("topic_sources", source + mapOf("id" to UUID.randomUUID(), "archived_at" to EPOCH))
+
+        val candidate = candidateRow(channel)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("topic_candidates_$constraint") { insert("topic_candidates", candidate + changes) }
+        val chosen = arrayOf("status" to "SELECTED", "topic_id" to topic(channel), "selected_at" to EPOCH, "selected_by" to user())
+        rejected("text_not_blank", "question" to " ")
+        rejected("text_not_blank", "memo" to "\n")
+        rejected("hash_format", "question_hash" to "a")
+        rejected("status", "status" to "PICKED")
+        rejected("score", "known_points" to 26)
+        rejected("score", "known_maximum" to 101)
+        rejected("score", "score_components" to Json("[]"))
+        rejected("selection", "status" to "SELECTED")
+        rejected("selection", "selected_at" to EPOCH)
+        rejected("selection", *chosen, "status" to "OPEN")
+        rejected("selection", *chosen, "selected_at" to null)
+        rejected("selection", *chosen, "selected_by" to null)
+        rejected("selection", *chosen, "selected_run_id" to UUID.randomUUID())
+        rejected("topic_fk", *chosen, "topic_id" to topic(other))
+        rejected("run_fk", *chosen, "selected_by" to null, "selected_run_id" to UUID.randomUUID())
+        insert("topic_candidates", candidate + chosen)
+        rejected("question_key", "id" to UUID.randomUUID())
+        rejected("topic_key", *chosen, "id" to UUID.randomUUID(), "question_hash" to stableHash("다른 질문"))
+        // 확인한 10/25 는 50, 남은 75 는 만점의 40% 로 본다
+        assertEquals(200, jdbc.sql("SELECT rank_points FROM topic_candidates WHERE id = ?").param(candidate["id"]).query(Int::class.java).single())
+    }
+
+    @Test
+    fun `discovery signals are checked and never change`() {
+        val (channel, other) = List(2) { channel() }
+        val candidate = candidateRow(channel).also { insert("topic_candidates", it) }
+        val source = sourceRow(channel).also { insert("topic_sources", it) }
+        val rss = mapOf(
+            "id" to UUID.randomUUID(), "channel_id" to channel, "candidate_id" to candidate["id"], "kind" to "RSS",
+            "source_id" to source["id"], "item_hash" to stableHash("1"), "title" to "제목",
+        )
+        val manual = rss + mapOf("kind" to "MANUAL", "source_id" to null, "item_hash" to null, "created_by" to user())
+        fun rejected(constraint: String, row: Map<String, Any?>, vararg changes: Pair<String, Any?>) =
+            assertRejected("discovery_signals_$constraint") { insert("discovery_signals", row + changes) }
+        rejected("candidate_fk", rss, "candidate_id" to candidateRow(other).also { insert("topic_candidates", it) }["id"])
+        rejected("source_fk", rss, "source_id" to sourceRow(other).also { insert("topic_sources", it) }["id"])
+        rejected("kind", manual, "kind" to "TREND")
+        rejected("origin", rss, "item_hash" to null)
+        rejected("origin", rss, "created_by" to user())
+        rejected("origin", manual, "source_id" to source["id"], "item_hash" to stableHash("1"))
+        rejected("origin", manual, "created_by" to null)
+        rejected("hash_format", rss, "item_hash" to "a")
+        rejected("title_not_blank", rss, "title" to " ")
+        rejected("link_format", rss, "link" to "javascript:alert(1)")
+        rejected("ratings", rss, "ratings" to Json("""{"INTEREST":1}"""))
+        listOf("""{"INTEREST":6}""", """{"INTEREST":null}""", """{"INTEREST":"5"}""", "[5]").forEach {
+            rejected("ratings", manual, "ratings" to Json(it))
+        }
+        insert("discovery_signals", rss)
+        rejected("item_key", rss, "id" to UUID.randomUUID())
+        insert("discovery_signals", manual + mapOf("id" to UUID.randomUUID(), "ratings" to Json("""{"INTEREST":0}""")))
+        listOf("UPDATE discovery_signals SET title = '고침'", "DELETE FROM discovery_signals").forEach {
+            assertRejected("append-only table: discovery_signals") { jdbc.sql("$it WHERE channel_id = ?").param(channel).update() }
+        }
+        assertRejected("append-only table: discovery_signals") { jdbc.sql("TRUNCATE discovery_signals").update() }
+    }
+
+    private fun sourceRow(channel: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "name" to "출처", "url" to "https://news.example/rss",
+        "url_hash" to stableHash("url"), "created_by" to user(),
+    )
+
+    private fun candidateRow(channel: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "question" to "질문", "question_hash" to stableHash("질문"),
+        "score_version" to "score-v1", "score_components" to Json("{}"), "known_points" to 10, "known_maximum" to 25,
+    )
 
     /** 의도한 제약이 거절했는지 이름으로 확인한다. */
     private fun assertRejected(constraint: String, change: () -> Any?) {

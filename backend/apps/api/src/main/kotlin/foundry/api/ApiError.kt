@@ -34,6 +34,7 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "같은 Idempotency-Key 를 다른 요청에 썼습니다"),
     JOB_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 작업 상태에서는 할 수 없습니다"),
     ASSET_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 파일 상태에서는 할 수 없습니다"),
+    TOPIC_CANDIDATE_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 소재 상태에서는 할 수 없습니다"),
 
     /** 앞 답변이 끝나지 않았거나, 서버가 동시에 만드는 답변이 한도에 닿았다. 문구로 구분한다. */
     ANSWER_IN_PROGRESS(HttpStatus.CONFLICT, "앞 답변이 아직 끝나지 않았습니다"),

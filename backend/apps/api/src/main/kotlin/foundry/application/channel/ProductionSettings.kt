@@ -59,6 +59,9 @@ interface ProductionSettingsStore {
 
     fun find(channelId: UUID, version: Int): ProductionSettings?
 
+    /** 현재 버전에 소재를 찾는 시각이 있는 모든 채널의 것. */
+    fun findWithDiscoveryTime(): List<ProductionSettings>
+
     /** [version] 이 이미 있으면 쓰지 않고 false. */
     fun insert(channelId: UUID, version: Int, values: ProductionSettingsValues, actorId: UUID): Boolean
 }

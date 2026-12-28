@@ -11,11 +11,12 @@ import java.time.LocalTime
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
-private const val SELECT_BY_CHANNEL = """
+private const val SELECT_SETTINGS = """
     SELECT s.*, array_to_string(s.production_mode_priority, ',') AS modes, c.zone_id
     FROM channel_production_settings s JOIN channels c ON c.id = s.channel_id
-    WHERE s.channel_id = :channelId
 """
+
+private const val SELECT_BY_CHANNEL = "$SELECT_SETTINGS WHERE s.channel_id = :channelId"
 
 /** `channel_production_settings` */
 @Repository
@@ -32,6 +33,18 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
         .param("version", version)
         .query { rs, _ -> rs.toSettings() }
         .optional().getOrNull()
+
+    /** 버전을 먼저 고른다. 시각을 먼저 보면 예약을 끈 채널에서 켜 두었던 옛 버전이 나온다. */
+    override fun findWithDiscoveryTime(): List<ProductionSettings> = jdbc
+        .sql(
+            """
+            $SELECT_SETTINGS
+            WHERE s.version = (SELECT max(version) FROM channel_production_settings WHERE channel_id = s.channel_id)
+              AND s.discovery_time IS NOT NULL
+            """,
+        )
+        .query { rs, _ -> rs.toSettings() }
+        .list()
 
     /** 다른 트랜잭션이 같은 버전을 쓰는 중이면 끝날 때까지 기다린다. */
     override fun insert(channelId: UUID, version: Int, values: ProductionSettingsValues, actorId: UUID): Boolean = jdbc

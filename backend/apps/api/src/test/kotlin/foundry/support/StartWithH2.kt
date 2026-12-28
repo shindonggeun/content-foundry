@@ -16,13 +16,14 @@ fun startWithH2(profiles: String, vararg args: String): ConfigurableApplicationC
         "--BOOTSTRAP_ADMIN_LOGIN_ID=",
         "--BOOTSTRAP_ADMIN_PASSWORD=",
         "--AUTH_COOKIE_SECURE=true",
-        // 연결할 브로커가 없고 H2 에는 테이블이 없다. relay, 복구, 푸시는 첫 주기를 기다리는 동안 끝난다
+        // 연결할 브로커가 없고 H2 에는 테이블이 없다. relay, 복구, 푸시, 소재 예약은 첫 주기를 기다리는 동안 끝난다
         "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
         "--KAFKA_ENV=test",
         "--foundry.relay.poll-interval=1h",
         "--foundry.recovery.poll-interval=1h",
         "--foundry.recovery.join-interval=1h",
         "--foundry.push.poll-interval=1h",
+        "--foundry.discovery.poll-interval=1h",
         "--STORAGE_ENDPOINT=",
         "--STORAGE_BUCKET=",
         "--STORAGE_ACCESS_KEY=",

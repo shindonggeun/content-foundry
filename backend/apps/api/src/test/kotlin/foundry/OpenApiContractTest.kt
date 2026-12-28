@@ -14,6 +14,10 @@ import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
 import foundry.application.conversation.ImportedFrom
+import foundry.application.discovery.CandidateStatus
+import foundry.application.discovery.PickOutcome
+import foundry.application.discovery.ScoreItem
+import foundry.application.discovery.SignalKind
 import foundry.application.job.JobStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
@@ -65,6 +69,10 @@ class OpenApiContractTest @Autowired constructor(
             "JobStatus" to JobStatus.entries,
             "TopicStatus" to TopicStatus.entries,
             "ContentState" to ContentState.entries,
+            "CandidateStatus" to CandidateStatus.entries,
+            "SignalKind" to SignalKind.entries,
+            "ScoreItem" to ScoreItem.entries,
+            "PickOutcome" to PickOutcome.entries,
         )
         enums.forEach { (schema, entries) ->
             val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

@@ -51,6 +51,7 @@ class MemoryPrompts {
             override fun findCurrent(channelId: UUID) =
                 ProductionSettings(channelId, 1, defaultSettings, "Asia/Seoul", usingDefaults = true, Instant.EPOCH)
             override fun find(channelId: UUID, version: Int) = unused()
+            override fun findWithDiscoveryTime() = unused()
             override fun insert(channelId: UUID, version: Int, values: ProductionSettingsValues, actorId: UUID) = unused()
         },
     )

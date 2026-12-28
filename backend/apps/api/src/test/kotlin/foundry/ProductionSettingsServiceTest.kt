@@ -80,6 +80,7 @@ class ProductionSettingsServiceTest {
         object : ProductionSettingsStore {
             override fun findCurrent(channelId: UUID) = rows.last()
             override fun find(channelId: UUID, version: Int) = rows.find { it.version == version }
+            override fun findWithDiscoveryTime() = error("이 테스트는 쓰지 않는다")
             override fun insert(channelId: UUID, version: Int, values: ProductionSettingsValues, actorId: UUID) =
                 !beaten && rows.add(row(version, values))
         },
