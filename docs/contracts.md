@@ -148,7 +148,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 2. **올리기** `PUT /assets/{id}/content`는 파일 바이트를 그대로 받는다. JSON 본문 규칙과 64KiB 한도, `Idempotency-Key`는 적용하지 않는다. `Content-Length`가 있어야 하고 신고한 크기와 같아야 한다. 형식, 크기, 해시가 하나라도 다르면 저장하지 않는다. 다시 올리면 새 임시 키에 쓴다. 본문이 끊기거나 제한 시간을 넘기면 400 `VALIDATION_FAILED`(`details.path`는 `Content-Length`)다. 연결이 먼저 끊겨 응답을 받지 못할 수도 있다.
 3. **확정** `POST /assets/{id}/complete`는 임시 파일을 다시 읽어 확인하면서 최종 키로 옮긴다. 이미 확정한 파일이면 같은 결과를 돌려준다. 응답을 받지 못했으면 다시 부른다.
 4. **조회** `GET /assets/{id}/content`는 `READY`만 돌려준다. 단일 `Range`를 지원하고 여러 구간은 무시한다. 형식이 이미지, 영상, 음성이 아니거나 `?download`가 있으면 첨부로 보낸다. `ETag`는 큰따옴표로 묶은 SHA-256이고, 범위를 벗어난 구간은 `Content-Range: bytes */크기`와 416이다. 캐시하지 않게 하고(`private, no-store`), 브라우저가 내용을 실행하거나 다른 origin이 불러 쓰지 못하게 `nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`을 붙인다.
-5. **목록** `GET /channels/{id}/assets`는 채널의 `READY` 파일을 최근에 확정한 것부터 준다. 접수만 했거나 만료된 파일은 ID로만 조회한다. 읽는 도중 확정한 파일은 맨 앞에 붙으므로 이어 읽는 쪽에는 나오지 않고, 이미 읽은 파일이 다시 나오거나 있던 파일이 빠지지 않는다. `rightsStatus`로 거르는 동안 권리 판정이 바뀐 파일은 바뀐 값을 따른다.
+5. **목록** `GET /channels/{id}/assets`는 채널의 `READY` 파일을 최근에 확정한 것부터 준다. 접수만 했거나 만료된 파일은 ID로만 조회한다. 읽는 도중 파일을 확정해도 이미 읽은 파일이 다시 나오거나 있던 파일이 빠지지 않는다. 새로 확정한 파일은 맨 앞에 붙으므로 처음부터 다시 읽어야 보인다. 거의 동시에 확정한 파일은 이어 읽는 쪽에 나올 수 있다. `rightsStatus`로 거르는 동안 권리 판정이 바뀐 파일은 바뀐 값을 따른다.
 6. **저장 용량** `GET /channels/{id}/storage-usage`는 `READY` 파일의 개수와 `sizeBytes` 합계를 전체와 종류별로 준다. 종류는 파일이 없어도 네 가지를 모두 준다. DB에 적힌 값의 합이라 임시 파일과 저장소의 부가 용량은 들어 있지 않다.
 
 - 임시 키는 `uploads/<channelId>/<assetId>/<uuid>`, 최종 키는 `contracts/asset-ref.schema.json`의 모양이다. 최종 키는 이미 있으면 쓰지 않는다. REST 응답에는 저장소 키를 넣지 않는다.
