@@ -398,7 +398,7 @@
 | 확인 항목 | 결과 |
 | --- | --- |
 | 범위 | 봉투 결함의 DLT 발행, `POST /jobs/{jobId}/retry`, `/cancel`, `/reconcile`, 감사 기록([ADR-046](decisions.md)). migration 없음 |
-| 로컬 실행 | Linux x86_64, Docker 29.10.2. 첫 PR 위에서 `./gradlew test` 1708건 통과, 건너뜀 0건. `backend-startup.sh` 통과. `web/`의 lint, 타입 검사, 테스트 345건, 빌드 통과 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. 첫 PR 위에서 `./gradlew test` 1864건 통과, 건너뜀 0건. `backend-startup.sh` 통과. `web/`의 lint, 타입 검사, 테스트 429건, 빌드 통과 |
 | P1-10 | 실제 broker에서 결함 레코드가 `.dlt`로 옮겨지고 뒤의 명령이 이어서 실행됨. DLT 발행을 확인하지 못하면 offset이 그대로이고, 고치면 이어짐. 1MiB를 넘는 본문과 깨진 UTF-8 400KB도 파티션을 막지 않음 |
 | P1-11 | 재시도와 대조가 새 generation의 명령 하나를 내고 이전 generation의 명령은 무시됨. 감사에 이전 상태와 generation이 남음. 자동 재시도는 첫 PR |
 | P1-13 | 취소와 완료, 회수, 재시도 스캔, 실패 기록을 두 순서로 고정하고 동시에 20회씩 겹쳐도 하나만 적용됨. 상태, 시도, 명령, 이벤트, 감사가 일치 |
