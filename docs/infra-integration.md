@@ -171,7 +171,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 | 대상 | 요청할 내용 |
 | --- | --- |
-| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 6개로 모두 14개이고, 앱 계정의 한도 22는 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
+| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 7개로 모두 15개이고, 앱 계정의 한도 23은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
 | Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
 | Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. API만 쓴다 |
@@ -195,7 +195,7 @@ DB는 관리자 계정의 `psql`에서 만든다. `\password`는 입력을 숨�
 
 ```sql
 CREATE ROLE content_foundry_migrator LOGIN;
-CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 22;
+CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 23;
 \password content_foundry_migrator
 \password content_foundry_app
 CREATE DATABASE content_foundry_dev OWNER content_foundry_migrator;
@@ -447,7 +447,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 
-두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않고 외부 피드를 읽으므로 worker에서 뺐다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
+두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. 지금은 외부 피드에도 접속하지 않는다(#58의 접속 코드를 이은 뒤부터다). 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
 
 ### 자원 한도
 
@@ -457,8 +457,8 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | CPU | 0.5 | 1.0 | **가정.** x86_64에서 기동에 12초와 5초가 걸렸다 |
 | 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 파일을 만들지 않는다. 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
-| 종료 대기 | 90초 | 90초 | orchestrator는 발행과 푸시를 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 6 | 4 | orchestrator는 스레드 여섯 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
+| 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
+| DB 연결 | 7 | 4 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -506,7 +506,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
 | Vault | `kv/content-foundry/orchestrator/dev/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/dev/env` 후보. AppRole도 따로 만든다 |
 | Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
-| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka. 공급사는 연결을 승인할 때 더한다 |
+| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka. 피드 접속을 이으면(#47) 공인 주소의 443을 더하고 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
 
 ### 올리는 순서
@@ -560,7 +560,7 @@ orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤
 | --- | --- |
 | 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
 | 메모리 한도를 넘어 죽은 worker의 작업 복구 | #21. 그 전에는 작업이 `RUNNING`으로 남고, worker는 세 번까지만 다시 뜬다 |
-| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 외부 자료를 다루는 첫 작업 전 |
+| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 등록한 피드에 접속하기 시작하는 배포 전(#47). 지금 worker는 외부에 접속하지 않는다 |
 | 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 공급사를 연결하기 전. 지금 Compose는 막지 않는다 |
 | Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
 | CI에서 이미지 빌드와 역할별 기동 확인 | #41과 #77의 댓글에 제안. 워크플로는 바꾸지 않음 |
