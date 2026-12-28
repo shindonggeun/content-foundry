@@ -92,6 +92,7 @@ internal class ChatGptText(
                 mapOf("role" to role, "content" to listOf(mapOf("type" to type, "text" to it.text)))
             }
             put("input", messages + request.turns.flatMap(::turnItems))
+            // 마지막 왕복은 앞의 도구 호출과 결과만 있고 도구가 없다. 이어질 요청이 없으니 추론도 받지 않는다
             if (request.tools.isNotEmpty()) {
                 put("tools", toolsJson(request.tools))
                 put("parallel_tool_calls", false)

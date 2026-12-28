@@ -40,8 +40,8 @@ class TextRequest(
 
 /**
  * 글을 바로 흘려 받는 공급사. 접수와 조회가 나뉜 작업용 [foundry.application.provider.ProviderPort] 와 따로 둔다(ADR-045).
- * 시간 제한은 부르는 쪽이 정하고 [TextStream.close] 로 끊는다. 부르기 전에 [TextLimitStore.remainingPause] 를 보고,
- * [TextEvent.Failed.limit] 를 받으면 [TextLimitStore.pause] 로 남긴다.
+ * 시간 제한은 부르는 쪽이 정하고 [TextStream.close] 로 끊는다. 부르기 전과 [TextEvent.NextRound] 마다
+ * [TextLimitStore.remainingPause] 를 보고, [TextEvent.Failed.limit] 를 받으면 [TextLimitStore.pause] 로 남긴다.
  */
 interface TextPort {
     val provider: TextProvider
@@ -74,6 +74,12 @@ sealed interface TextEvent {
 
     /** 도구의 시작이나 끝. 공급사가 아니라 [ToolLoop] 가 낸다. */
     class Tool(val notice: ToolNotice) : TextEvent
+
+    /**
+     * 도구가 끝나 결과를 붙인 요청을 보낼 수 있다. [ToolLoop] 가 낸다.
+     * 답변을 이어 가도 되는지 확인한 뒤 [TextStream.next] 를 부르는 스레드에서 [start] 를 한 번 부른다. 그 전에는 나가지 않는다.
+     */
+    class NextRound(val start: () -> Unit) : TextEvent
 
     data object Completed : TextEvent
 
@@ -123,6 +129,6 @@ enum class TextFailure {
     INCOMPLETE,
     TOO_LONG,
 
-    /** 도구만 계속 불러 답을 끝내지 못했다. */
+    /** 도구만 계속 불러 답을 끝내지 못했다. 공급사가 아니라 [ToolLoop] 가 낸다. */
     TOOL_LIMIT,
 }

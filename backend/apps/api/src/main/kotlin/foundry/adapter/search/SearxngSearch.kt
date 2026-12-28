@@ -1,5 +1,6 @@
 package foundry.adapter.search
 
+import foundry.application.connection.requireNoTransaction
 import foundry.application.kinds
 import foundry.application.search.SearchOutcome
 import foundry.application.search.SearchPort
@@ -47,18 +48,21 @@ internal class SearxngSearch(base: URI, private val limit: Duration = TOTAL_LIMI
 
     override val provider = SearchProvider.SEARXNG
 
-    override fun search(query: SearchQuery): SearchOutcome = try {
-        within(limit) { request(query) }
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        SearchOutcome.Failed(ToolFailure.SEARCH_UNAVAILABLE)
-    } catch (e: TimeoutException) {
-        unavailable(e)
-    } catch (e: IOException) {
-        unavailable(e)
-    } catch (e: Throwable) {
-        log.error("검색하다가 실패했습니다 cause={}", e.kinds())
-        SearchOutcome.Failed(ToolFailure.TOOL_ERROR)
+    override fun search(query: SearchQuery): SearchOutcome {
+        requireNoTransaction()
+        return try {
+            within(limit) { request(query) }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            SearchOutcome.Failed(ToolFailure.SEARCH_UNAVAILABLE)
+        } catch (e: TimeoutException) {
+            unavailable(e)
+        } catch (e: IOException) {
+            unavailable(e)
+        } catch (e: Throwable) {
+            log.error("검색하다가 실패했습니다 cause={}", e.kinds())
+            SearchOutcome.Failed(ToolFailure.TOOL_ERROR)
+        }
     }
 
     private fun unavailable(e: Exception): SearchOutcome {

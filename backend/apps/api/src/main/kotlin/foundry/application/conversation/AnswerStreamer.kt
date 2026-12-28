@@ -42,7 +42,8 @@ interface AnswerClient {
 /**
  * 커밋된 답변 하나를 공급사에서 받아 클라이언트에 보내고 저장한다. 요청 스레드에서 끝까지 돌고 DB 연결은 저장할 때만 잡는다.
  *
- * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 도구를 쓰면 그 결과를 붙인 새 요청만 더 나간다([ToolLoop]).
+ * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 도구를 쓰면 그 결과를 붙인 새 요청만 더 나가고([ToolLoop]),
+ * 그때마다 직전에 중지, 종료, 공급사의 멈춤을 다시 확인한다.
  * 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
  */
 @Service
@@ -64,22 +65,25 @@ class AnswerStreamer(
     fun stream(turn: Turn, request: TextRequest, client: AnswerClient) {
         val answerId = turn.answer.id
         val connection = Connection(client)
-        val text = AnswerText()
+        val received = Received()
         val ending = try {
-            receive(turn, request, text, connection)
+            receive(turn, request, received, connection)
         } catch (e: Exception) {
             log.error("답변을 받다가 실패했습니다. 답변 {} cause={}", answerId, e.kinds())
             Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
         } ?: return
-        val finished = finish(answerId, ending, text.value) ?: return
+        if (received.usedTools) {
+            log.info("도구를 쓴 답변이 끝났습니다. 답변 {} 공급사 요청 {}번 상태 {}", answerId, received.requests, ending.state)
+        }
+        val finished = finish(answerId, ending, received.text.value) ?: return
         connection.send { finished(finished) }
     }
 
-    private fun receive(turn: Turn, request: TextRequest, text: AnswerText, connection: Connection): Ending? {
+    private fun receive(turn: Turn, request: TextRequest, received: Received, connection: Connection): Ending? {
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
-        if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
-        return open(turn.answer.id, request).use { relay(turn.answer.id, it, text, connection, committedAt) }
+        if (stopping) return SERVER_STOPPED
+        return open(turn.answer.id, request).use { relay(turn.answer.id, it, received, connection, committedAt) }
     }
 
     private fun open(answerId: UUID, request: TextRequest): TextStream =
@@ -90,25 +94,42 @@ class AnswerStreamer(
     private fun relay(
         answerId: UUID,
         stream: TextStream,
-        text: AnswerText,
+        received: Received,
         connection: Connection,
         committedAt: TimeMark,
     ): Ending? {
+        val text = received.text
         val startedAt = time.markNow()
         var heardAt = startedAt
         var savedAt = committedAt
         var saved = ""
+        var next: TextEvent.NextRound? = null
         while (true) {
-            if (stopping) return Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
-            if (savedAt.elapsedNow() >= SAVE_EVERY) {
+            if (stopping) return SERVER_STOPPED
+            if (next != null || savedAt.elapsedNow() >= SAVE_EVERY) {
                 // 받은 글이 없어도 한다. 토큰이나 첫 글자를 기다리는 답변을 다른 요청이 죽은 것으로 보지 않게 한다.
                 // 클라이언트에 한 번 쓸 때마다 여기로 돌아와, 느린 쓰기 둘이 저장 없이 이어지지 않는다
                 val value = text.value
-                when (keepAlive(answerId, value.takeIf { it != saved })) {
+                val alive = keepAlive(answerId, value.takeIf { it != saved })
+                when (alive) {
                     KeepAlive.KEPT -> saved = value
                     KeepAlive.STOP_REQUESTED -> return Ending(AnswerState.STOPPED)
                     KeepAlive.ENDED -> return null
                     null -> Unit
+                }
+                if (next != null && alive != null) {
+                    val paused = isPaused()
+                    if (paused == true) return failed(text, TextFailure.LIMIT_REACHED)
+                    // DB 를 기다리는 동안 종료가 시작됐을 수 있다
+                    if (stopping) return SERVER_STOPPED
+                    // 둘 중 하나라도 확인하지 못했으면 보내지 않고 다음 주기에 다시 본다
+                    if (paused == false) {
+                        text.nextRound()
+                        received.requests++
+                        next.start()
+                        next = null
+                        heardAt = time.markNow()
+                    }
                 }
                 savedAt = time.markNow()
             }
@@ -122,13 +143,17 @@ class AnswerStreamer(
                     if (added.isNotEmpty() && !connection.send { delta(added) }) return DISCONNECTED
                     if (text.overflowed) return Ending(AnswerState.INTERRUPTED, AnswerReason.TOO_LONG)
                 }
+                is TextEvent.NextRound -> {
+                    heardAt = time.markNow()
+                    next = event
+                }
                 is TextEvent.Tool -> {
                     heardAt = time.markNow()
+                    received.usedTools = true
                     if (!connection.send { tool(event.notice) }) return DISCONNECTED
                 }
                 is TextEvent.Completed ->
-                    return if (text.value.isEmpty()) Ending(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR)
-                    else Ending(AnswerState.COMPLETED)
+                    return if (text.answered) Ending(AnswerState.COMPLETED) else failed(text, TextFailure.PROVIDER_ERROR)
                 is TextEvent.Failed -> {
                     event.limit?.let(::pause)
                     return failed(text, event.reason)
@@ -153,6 +178,14 @@ class AnswerStreamer(
         null
     }
 
+    /** 다른 답변이 한도에 닿아 공급사를 멈췄는지. DB 가 답하지 않으면 null. */
+    private fun isPaused(): Boolean? = try {
+        limits.remainingPause(provider.provider) != null
+    } catch (e: RuntimeException) {
+        log.warn("공급사 {} 의 멈춤을 읽지 못했습니다 cause={}", provider.provider, e.kinds())
+        null
+    }
+
     /** 답변을 끝내지 못하더라도 멈춤은 남긴다. 적지 못하면 다음 메시지가 한 번 더 부르고 다시 적는다. */
     private fun pause(limit: TextLimit) = try {
         limits.pause(provider.provider, limit.kind, limit.pause)
@@ -174,6 +207,13 @@ class AnswerStreamer(
     }
 
     private class Ending(val state: AnswerState, val reason: AnswerReason? = null)
+
+    /** 답변 하나를 받으며 쌓인 것. [requests] 는 공급사를 부른 횟수다. */
+    private class Received {
+        val text = AnswerText()
+        var requests = 1
+        var usedTools = false
+    }
 
     private inner class Connection(private val client: AnswerClient) {
         private var wroteAt = time.markNow()
@@ -204,5 +244,6 @@ class AnswerStreamer(
 
         val DISCONNECTED = Ending(AnswerState.INTERRUPTED, AnswerReason.CLIENT_DISCONNECTED)
         val LOST = Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
+        val SERVER_STOPPED = Ending(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED)
     }
 }

@@ -11,6 +11,8 @@ import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.RequestScope
 import foundry.application.idempotency.StoredResponse
+import foundry.application.search.SearchLog
+import foundry.application.search.WebActivity
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
@@ -31,6 +33,7 @@ class ConversationService(
     private val requests: IdempotentRequests,
     private val conversations: ConversationStore,
     private val audit: AuditStore,
+    private val searchLog: SearchLog,
 ) {
     @Transactional
     fun create(
@@ -86,6 +89,12 @@ class ConversationService(
         conversations.requestStop(conversationId, messageId)
         return conversations.findMessage(conversationId, messageId)?.takeIf { it.answer != null }
             ?: throw ResourceNotFoundException()
+    }
+
+    /** 답변이 검색하고 읽은 기록. 대화를 읽을 수 있으면 이것도 읽는다. */
+    fun webActivity(actor: Actor, conversationId: UUID, messageId: UUID): WebActivity {
+        findReadable(actor, conversationId)
+        return searchLog.findByAnswer(conversationId, messageId) ?: throw ResourceNotFoundException()
     }
 
     private fun findReadable(actor: Actor, conversationId: UUID) =

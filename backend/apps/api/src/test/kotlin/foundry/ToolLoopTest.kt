@@ -31,7 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
-/** P2-12. 도구 왕복이 스트림 하나로 이어지고, 앞 응답이 온전히 끝났을 때만 다음 요청이 나간다. */
+/** P2-12. 도구 왕복이 스트림 하나로 이어지고, 앞 응답이 온전히 끝난 뒤 받는 쪽이 시작해야 다음 요청이 나간다. */
 class ToolLoopTest {
     private val provider = RoundsText()
     private val calls = CopyOnWriteArrayList<String>()
@@ -66,7 +66,7 @@ class ToolLoopTest {
         )
         val tools = listOf("a", "b").flatMap { listOf("$it STARTED", "$it DONE") }
         assertEquals(
-            listOf("찾아볼게요.", "progress") + tools + listOf("progress", "progress", "c STARTED", "c DONE", "progress") +
+            listOf("찾아볼게요.", "progress") + tools + listOf("next", "progress", "c STARTED", "c DONE", "next") +
                 listOf("\n\n답", "변", "completed"),
             events,
         )
@@ -114,7 +114,7 @@ class ToolLoopTest {
         provider.requests.clear()
         val answered = read(*Array(7) { listOf(toolCalls(null, "a")) }, listOf(text("답"), TextEvent.Completed))
         assertEquals(listOf("답", "completed"), answered.takeLast(2))
-        assertEquals(8, provider.requests.size)
+        assertEquals(List(7) { FIRST.tools } + listOf(emptyList()), provider.requests.map { it.tools }, "마지막에는 답만 하게 한다")
     }
 
     /** 도구는 공급사가 [TextEvent.ToolCalls] 로 부를 때만 돈다. 글에 적힌 호출은 글일 뿐이다. */
@@ -134,7 +134,12 @@ class ToolLoopTest {
             assertEquals(listOf("progress", "a STARTED"), List(2) { stream.next(WAIT)!!.name() })
             assertNull(stream.next(Duration.ofMillis(1)))
             finish.countDown()
-            assertEquals(listOf("a DONE", "progress", "completed"), List(3) { stream.next(WAIT)!!.name() })
+            assertEquals("a DONE", stream.next(WAIT)!!.name())
+            val next = stream.next(WAIT) as TextEvent.NextRound
+            assertNull(stream.next(Duration.ofMillis(1)))
+            assertEquals(1, provider.requests.size, "시작하기 전에는 나가지 않는다")
+            next.start()
+            assertEquals("completed", stream.next(WAIT)!!.name())
             assertNull(stream.next(Duration.ofMillis(1)))
         }
     }
@@ -164,7 +169,10 @@ class ToolLoopTest {
     @Test
     fun `closing between rounds closes the running request`() {
         val stream = start(listOf(toolCalls(null, "a")), listOf(text("답")))
-        while (stream.next(WAIT)!!.name() != "답") Unit
+        do {
+            val event = stream.next(WAIT)!!
+            if (event is TextEvent.NextRound) event.start()
+        } while (event.name() != "답")
         assertFalse(provider.streams.last().isClosed)
         stream.close()
         assertTrue(provider.streams.last().isClosed)
@@ -204,6 +212,7 @@ class ToolLoopTest {
         while (true) {
             val event = checkNotNull(stream.next(WAIT)) { "끝나지 않았다: $seen" }
             seen += event.name()
+            if (event is TextEvent.NextRound) event.start()
             if (event is TextEvent.Completed || event is TextEvent.Failed || event is TextEvent.Lost) break
         }
         assertNull(stream.next(Duration.ZERO))
@@ -214,6 +223,7 @@ class ToolLoopTest {
         is TextEvent.Delta -> text
         is TextEvent.Progress -> "progress"
         is TextEvent.Tool -> "${notice.tool} ${notice.state}"
+        is TextEvent.NextRound -> "next"
         is TextEvent.Completed -> "completed"
         is TextEvent.ToolCalls -> error("밖으로 나오지 않는다")
         is TextEvent.Failed -> "failed $reason"

@@ -3,6 +3,7 @@ package foundry
 import foundry.application.search.WebUrl
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -108,6 +109,20 @@ class WebUrlTest {
         assertTrue("https://ko.example.org/%ED%95%9C%EA%B8%80" in found("https://ko.example.org/한글\n둘째 줄"))
         assertEquals(setOf("https://a.example.com/", "http://b.example.com/x"), found("HTTPS://a.example.com http://b.example.com/x").toSet())
         assertEquals(emptyList<String>(), found("example.com 과 http://localhost/ 그리고 http://10.0.0.1/"))
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "https://ko.example.org/wiki/해저케이블을 요약해줘", "https://ko.example.org/wiki/해저케이블에서는 뭐라고 해?",
+            "이 글(https://ko.example.org/wiki/해저케이블)을 읽어줘", "(https://ko.example.org/wiki/해저케이블을).",
+        ],
+    )
+    fun `particle after a korean address can be dropped`(text: String) {
+        val found = WebUrl.findIn(text)
+        assertTrue(WebUrl.parse("https://ko.example.org/wiki/해저케이블") in found, "$found")
+        assertFalse(WebUrl.parse("https://ko.example.org/wiki/해") in found, "세 글자까지만 뗀다")
     }
 
     /** 앞부분만 잘라 만든 주소까지 허용하면 모델이 사용자가 적지 않은 곳을 고를 수 있다. */

@@ -16,15 +16,15 @@ interface ToolSession {
 /**
  * 모델이 도구를 부르면 [session] 에서 돌리고, 결과를 붙인 새 요청으로 이어 받아 답변 하나로 낸다(ADR-055).
  *
- * 다음 요청은 앞 응답이 [TextEvent.ToolCalls] 로 온전히 끝났을 때만 나간다. 실패했거나 결과를 모르면 그대로 끝나므로
- * 같은 요청이 두 번 나가지 않는다. 공급사는 [next] 를 부르는 스레드만 부르고, 닫은 뒤에는 부르지 않는다.
+ * 다음 요청은 앞 응답이 [TextEvent.ToolCalls] 로 온전히 끝났을 때만, [TextEvent.NextRound] 를 받은 쪽이 시작해야 나간다.
+ * 실패했거나 결과를 모르면 그대로 끝나므로 같은 요청이 두 번 나가지 않는다.
  */
 class ToolLoop(
     private val provider: TextPort,
     private var request: TextRequest,
     private val session: ToolSession,
 ) : TextStream {
-    /** 도구를 돌리는 동안은 null. */
+    /** 도구를 돌리는 동안과 다음 왕복을 시작하기 전에는 null. */
     private var current: TextStream? = provider.start(request)
     private var rounds = 1
 
@@ -68,17 +68,18 @@ class ToolLoop(
                     .map { call -> session.run(call) { notice -> steps.add { TextEvent.Tool(notice) } } }
                     .toList()
             }
-            steps.add { resume(ToolTurn(round.carry, results.getOrThrow())) }
+            steps.add { nextRound(ToolTurn(round.carry, results.getOrThrow())) }
         }
         return TextEvent.Progress
     }
 
-    private fun resume(turn: ToolTurn): TextEvent {
-        request = request.run { TextRequest(requestedBy, purpose, instructions, messages, tools, turns + turn) }
-        current = provider.start(request)
+    /** 마지막 왕복에는 도구를 주지 않는다. 한도를 다 쓴 모델이 도구를 또 불러 모은 자료까지 버리지 않게 한다. */
+    private fun nextRound(turn: ToolTurn) = TextEvent.NextRound {
         rounds++
+        val offered = if (rounds < MAX_ROUNDS) request.tools else emptyList()
+        request = request.run { TextRequest(requestedBy, purpose, instructions, messages, offered, turns + turn) }
+        current = provider.start(request)
         separate = written
-        return TextEvent.Progress
     }
 
     private companion object {

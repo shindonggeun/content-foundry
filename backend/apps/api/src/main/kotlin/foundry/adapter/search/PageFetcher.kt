@@ -1,5 +1,6 @@
 package foundry.adapter.search
 
+import foundry.application.connection.requireNoTransaction
 import foundry.application.kinds
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
@@ -65,22 +66,25 @@ internal class PageFetcher(
     private val log = LoggerFactory.getLogger(javaClass)
     override val provider = PageProvider.HTTP
 
-    override fun read(url: WebUrl): PageOutcome = try {
-        PageOutcome.Read(Connection().use { connection -> within(limit) { fetch(url, connection) } })
-    } catch (e: ReadFailure) {
-        PageOutcome.Failed(e.reason, e.status)
-    } catch (_: TimeoutException) {
-        PageOutcome.Failed(ToolFailure.TIMEOUT)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
-        PageOutcome.Failed(ToolFailure.UNREACHABLE)
-    } catch (e: IOException) {
-        log.info("원문을 읽지 못했습니다 cause={}", e.kinds())
-        PageOutcome.Failed(ToolFailure.UNREACHABLE)
-    } catch (e: Throwable) {
-        // 문서가 이상해 파서가 던지는 Error 도 답변을 끊지 않는다
-        log.error("원문을 읽다가 실패했습니다 cause={}", e.kinds())
-        PageOutcome.Failed(ToolFailure.TOOL_ERROR)
+    override fun read(url: WebUrl): PageOutcome {
+        requireNoTransaction()
+        return try {
+            PageOutcome.Read(Connection().use { connection -> within(limit) { fetch(url, connection) } })
+        } catch (e: ReadFailure) {
+            PageOutcome.Failed(e.reason, e.status)
+        } catch (_: TimeoutException) {
+            PageOutcome.Failed(ToolFailure.TIMEOUT)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            PageOutcome.Failed(ToolFailure.UNREACHABLE)
+        } catch (e: IOException) {
+            log.info("원문을 읽지 못했습니다 cause={}", e.kinds())
+            PageOutcome.Failed(ToolFailure.UNREACHABLE)
+        } catch (e: Throwable) {
+            // 문서가 이상해 파서가 던지는 Error 도 답변을 끊지 않는다
+            log.error("원문을 읽다가 실패했습니다 cause={}", e.kinds())
+            PageOutcome.Failed(ToolFailure.TOOL_ERROR)
+        }
     }
 
     /** 지금 연 소켓. 닫으면 읽던 스레드가 풀리고, 그 뒤에는 새로 열지 못한다. */

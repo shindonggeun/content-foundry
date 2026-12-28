@@ -17,13 +17,13 @@ enum class ToolFailure {
     /** 검색 서버가 요청을 거절했다. 403 이면 JSON 형식이 꺼져 있다. */
     SEARCH_REJECTED,
 
-    /** 답한 검색 엔진이 없다. 검색 결과가 없는 것과 다르다. */
+    /** 쓸 수 있는 결과가 없고 답하지 않은 엔진이 있다. 모든 엔진이 답했는데 결과가 없는 것과 다르다. */
     ENGINES_FAILED,
 
     /** 사용자가 적은 주소도, 이 대화의 검색 결과도 아니다. */
     URL_NOT_ALLOWED,
 
-    /** 내부망이거나, 읽을 수 없는 모양의 주소로 옮겨 갔다. */
+    /** 내부 주소로 풀리거나, 읽지 않는 주소(https 에서 http, 다른 포트, 한글 도메인 등)로 옮겨 갔다. */
     BLOCKED_ADDRESS,
     UNREACHABLE,
     TIMEOUT,
@@ -41,8 +41,8 @@ enum class SearchProvider { FAKE, SEARXNG }
 enum class PageProvider { FAKE, HTTP }
 
 /**
- * 검색 서버. 실패도 [SearchOutcome] 으로 돌려주고 예외를 던지지 않는다.
- * 부르는 스레드가 interrupt 되면 그 표시를 남긴 채 바로 실패로 돌아온다. DB 트랜잭션 밖에서 부른다.
+ * 검색 서버. 실패도 [SearchOutcome] 으로 돌려준다. 예외는 DB 트랜잭션 안에서 부를 때만 던진다.
+ * 부르는 스레드가 interrupt 되면 그 표시를 남긴 채 바로 실패로 돌아온다.
  */
 interface SearchPort {
     val provider: SearchProvider
@@ -50,7 +50,7 @@ interface SearchPort {
     fun search(query: SearchQuery): SearchOutcome
 }
 
-/** 원문 읽기. 실패와 interrupt 의 규칙은 [SearchPort] 와 같다. 내부망에 접속하지 않는 것은 구현이 지킨다. */
+/** 원문 읽기. 실패, 예외, interrupt 의 규칙은 [SearchPort] 와 같다. 내부망에 접속하지 않는 것은 구현이 지킨다. */
 interface PagePort {
     val provider: PageProvider
 

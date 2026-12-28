@@ -76,15 +76,15 @@ private fun call(turn: Int, tool: String, argument: String, value: String) =
     ToolCall("fake-call-${turn + 1}", tool, mapOf(argument to value.trim()))
 
 private fun firstUrl(request: TextRequest): String? {
-    val results = request.turns.last().results.single().output["results"] as? List<*>
-    return (results?.firstOrNull() as? Map<*, *>)?.get("url") as? String
+    val results = request.turns.last().results.single().output[SearchTools.RESULTS] as? List<*>
+    return (results?.firstOrNull() as? Map<*, *>)?.get(SearchTools.URL) as? String
 }
 
 private fun summary(output: Map<String, Any?>): String {
-    val results = output["results"] as? List<*>
+    val results = output[SearchTools.RESULTS] as? List<*>
     return when {
         results != null -> "검색 결과: ${results.size}개"
-        "text" in output -> "읽은 글: ${output["text"].toString().length}자"
-        else -> "도구 실패: ${output["error"]}"
+        SearchTools.TEXT in output -> "읽은 글: ${output[SearchTools.TEXT].toString().length}자"
+        else -> "도구 실패: ${output[SearchTools.ERROR]}"
     }
 }

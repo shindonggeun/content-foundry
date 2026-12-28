@@ -17,8 +17,18 @@ internal class AnswerText {
     var overflowed = false
         private set
 
+    private var roundStart = 0
+
     /** 저장할 글. 공백만 받았으면 받지 않은 것으로 본다. DB 가 공백만 있는 답변의 완료를 거절한다. */
     val value: String get() = if (NOT_BLANK.containsMatchIn(received)) received.toString() else ""
+
+    /** 이번 왕복에서 받은 글이 있다. "찾아볼게요" 처럼 도구를 쓰기 전에 적은 글만으로는 답변이 아니다. */
+    val answered: Boolean get() = NOT_BLANK.find(received, roundStart) != null
+
+    /** 이제부터 받는 글은 도구의 결과를 본 뒤의 글이다. */
+    fun nextRound() {
+        roundStart = received.length
+    }
 
     /** 이번 조각에서 더해진 글. 클라이언트에는 이것만 보낸다. */
     fun append(delta: String): String {
