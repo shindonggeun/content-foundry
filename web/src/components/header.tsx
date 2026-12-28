@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 import { logout } from '@/api/client';
+import { forgetDrafts } from '@/conversations/drafts';
 import { forgetPush, PUSH_KEY } from '@/push/device';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, reloadSession, replaceSession } from '@/session/session';
@@ -21,11 +22,15 @@ export function Header() {
       if (await forgetPush(client, !mfa.pending)) setPushEnded(true);
       return logout(currentCsrfToken(client));
     },
-    onSuccess: () => replaceSession(client, null),
+    onSuccess: () => {
+      replaceSession(client, null);
+      forgetDrafts();
+    },
     // 서버에서는 로그아웃됐을 수 있다. 세션을 다시 읽어 끝났으면 로그인 화면으로, 아니면 오류를 보여 준다
-    onError: (error) => {
+    onError: async (error) => {
       void client.invalidateQueries({ queryKey: PUSH_KEY });
-      return error.outcomeUnknown ? reloadSession(client) : undefined;
+      if (error.outcomeUnknown) await reloadSession(client);
+      if (!currentCsrfToken(client)) forgetDrafts();
     },
   });
 

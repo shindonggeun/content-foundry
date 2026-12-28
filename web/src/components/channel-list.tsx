@@ -75,6 +75,9 @@ function ChannelItem({ channel }: { channel: Channel }) {
         <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${channel.slug} 음악과 효과음`} className={button}>
           음악과 효과음
         </Link>
+        <Link href={`/channels/conversations?id=${channel.channelId}`} aria-label={`${channel.slug} GPT 작업실`} className={button}>
+          GPT 작업실
+        </Link>
       </div>
     </li>
   );

@@ -6,6 +6,7 @@ import { Header } from '@/components/header';
 import { MfaGate } from '@/components/mfa-gate';
 import { RecoveryCodes, RecoveryCodesLost } from '@/components/recovery-codes';
 import { page } from '@/components/styles';
+import { AnswersProvider } from '@/conversations/answers';
 import { ImportsProvider } from '@/files/imports';
 import { repairPush } from '@/push/device';
 import { useSession } from './auth-gate';
@@ -58,8 +59,14 @@ export function SignedIn({ children }: { children: ReactNode }) {
 
   return (
     <RecoveryContext value={setRecovery}>
-      {/* 복구 코드를 보는 동안에도 올리던 파일은 이어진다 */}
-      {mfa.pending ? <MfaGate /> : <ImportsProvider>{screen}</ImportsProvider>}
+      {/* 복구 코드를 보는 동안에도 올리던 파일과 받던 답변은 이어진다 */}
+      {mfa.pending ? (
+        <MfaGate />
+      ) : (
+        <ImportsProvider>
+          <AnswersProvider>{screen}</AnswersProvider>
+        </ImportsProvider>
+      )}
     </RecoveryContext>
   );
 }

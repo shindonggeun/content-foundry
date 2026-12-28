@@ -21,6 +21,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number | null,
     body: ErrorBody | null,
+    /** 429 의 Retry-After. */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(body?.message ?? '응답을 받지 못했습니다. API 가 켜져 있는지 확인하세요.');
     this.code = body?.code ?? null;
@@ -40,7 +42,8 @@ function isErrorBody(body: unknown): body is ErrorBody {
   return [code, message, traceId].every((value) => typeof value === 'string') && Array.isArray(details);
 }
 
-const errorFrom = (status: number, body: unknown) => new ApiError(status, isErrorBody(body) ? body : null);
+export const errorFrom = (status: number, body: unknown, retryAfterSeconds: number | null = null) =>
+  new ApiError(status, isErrorBody(body) ? body : null, retryAfterSeconds);
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {
   let status: number | null = null;

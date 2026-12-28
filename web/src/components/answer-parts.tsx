@@ -1,0 +1,63 @@
+import { memo } from 'react';
+import type { AnswerReason, AnswerState, Message } from '@/api/conversations';
+import { localTime } from './file-parts';
+
+// 계약에 값이 늘면 여기서 타입 검사가 실패한다
+export const ANSWER_STATES: Record<AnswerState, string> = {
+  STREAMING: '답변을 받는 중입니다',
+  COMPLETED: '답변 완료',
+  STOPPED: '중지했습니다. 끝까지 받은 답변이 아닙니다',
+  INTERRUPTED: '도중에 끊겼습니다. 끝까지 받은 답변이 아닙니다',
+  FAILED: '답변을 받지 못했습니다',
+};
+
+type Reason = { text: string; /** 공급사가 답을 만들기 전에 끝난 것이 확실하다. */ unused?: true };
+
+const REASONS: Record<AnswerReason, Reason> = {
+  NOT_CONNECTED: { text: 'ChatGPT 가 연결되지 않았습니다', unused: true },
+  RELOGIN_REQUIRED: { text: 'ChatGPT 에 다시 로그인해야 합니다', unused: true },
+  NOT_OWNER: { text: 'ChatGPT 를 연결한 사람만 쓸 수 있습니다', unused: true },
+  OWNER_INACTIVE: { text: 'ChatGPT 를 연결한 사람의 계정이 꺼져 있습니다', unused: true },
+  CONSENT_REQUIRED: { text: 'ChatGPT 를 연결한 사람의 동의가 필요합니다', unused: true },
+  TOKEN_UNAVAILABLE: { text: 'ChatGPT 인증을 지금 확인하지 못했습니다. 잠시 뒤 다시 보내세요', unused: true },
+  NOT_ELIGIBLE: { text: '연결한 ChatGPT 계정으로는 쓸 수 없습니다', unused: true },
+  LIMIT_REACHED: { text: 'GPT 사용 한도에 닿았습니다' },
+  REJECTED: { text: 'GPT 가 요청을 받지 않았습니다' },
+  PROVIDER_ERROR: { text: 'GPT 에서 오류가 났습니다' },
+  REFUSED: { text: 'GPT 가 답하기를 거절했습니다' },
+  INCOMPLETE: { text: 'GPT 가 답변을 다 만들지 못했습니다' },
+  TOO_LONG: { text: '답변이 저장할 수 있는 길이를 넘었습니다' },
+  NOT_SENT: { text: 'GPT 에 보내기 전에 연결이 끊겼습니다', unused: true },
+  CLIENT_DISCONNECTED: { text: '받던 화면의 연결이 끊겼습니다' },
+  RESPONSE_LOST: { text: 'GPT 의 응답이 끊겨 어디까지 처리했는지 모릅니다' },
+  SERVER_STOPPED: { text: '서버가 멈췄습니다' },
+};
+
+export const mayHaveUsedQuota = ({ answer }: Message) => !(answer?.reason && REASONS[answer.reason].unused);
+
+/** 이어 받는 중에는 마지막 답변만 다시 그린다. */
+export const MessageItem = memo(function MessageItem({ message }: { message: Message }) {
+  const { role, text, createdAt, answer } = message;
+  return (
+    <li className={`flex flex-col gap-2 rounded-lg border border-line p-4 ${role === 'USER' ? 'ml-6' : 'bg-panel'}`}>
+      <p className="text-sm text-muted">
+        <span className="font-semibold">{role === 'USER' ? '질문' : '답변'}</span> <time dateTime={createdAt}>{localTime(createdAt)}</time>
+      </p>
+      {answer && answer.omittedMessages > 0 && (
+        <p className="text-sm text-muted">앞 메시지 {answer.omittedMessages}개는 길이나 빈 답변 때문에 함께 보내지 않았습니다</p>
+      )}
+      {text && <div className="leading-7 break-words whitespace-pre-wrap">{text}</div>}
+      {answer && (
+        <>
+          <p className={answer.state === 'COMPLETED' || answer.state === 'STREAMING' ? 'text-sm text-muted' : 'font-semibold text-danger'}>
+            {ANSWER_STATES[answer.state]}
+            {answer.reason && `. ${REASONS[answer.reason].text}`}
+          </p>
+          <p className="text-sm break-all text-muted">
+            {answer.provider === 'FAKE' ? '시험용 답변. GPT 가 아닙니다' : answer.model}
+          </p>
+        </>
+      )}
+    </li>
+  );
+});

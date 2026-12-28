@@ -2,12 +2,13 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { disconnectChatGpt, getChatGpt, setScheduledUse, type ApiError, type ProviderConnection } from '@/api/client';
+import { disconnectChatGpt, setScheduledUse, type ApiError, type ProviderConnection } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { button, heading } from './styles';
+import { chatGptQuery } from './use-chatgpt';
 
 const LOGIN_COMMAND = 'java -jar api.jar chatgpt login --login-id <관리자 로그인 ID>';
 
@@ -23,9 +24,10 @@ export function ConnectionScreen() {
 }
 
 function ChatGpt({ userId }: { userId: string }) {
-  const queryKey = ['chatgpt', userId];
+  const query = chatGptQuery(userId);
+  const { queryKey } = query;
   const client = useQueryClient();
-  const connection = useQuery({ queryKey, queryFn: ({ signal }) => getChatGpt(signal) });
+  const connection = useQuery(query);
 
   const save = (next: ProviderConnection) => {
     // 바꾸기 전에 보낸 조회의 늦은 응답이 새 상태를 덮지 않게 한다
@@ -34,7 +36,7 @@ function ChatGpt({ userId }: { userId: string }) {
   };
   const reload = () => void client.invalidateQueries({ queryKey });
 
-  const readTarget = async () => targetOf(await client.fetchQuery({ queryKey, queryFn: ({ signal }) => getChatGpt(signal) }));
+  const readTarget = async () => targetOf(await client.fetchQuery(query));
 
   return (
     <section aria-labelledby="chatgpt" className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4">
