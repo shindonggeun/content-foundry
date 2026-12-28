@@ -1,42 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import {
+  channelNamed,
+  createChannel,
+  expectNoOverflow,
+  logIn,
+  loginHeading,
+  loginId,
+  newSlug,
+  notice,
+  password,
+  submitChannel,
+} from './support';
 
-const loginId = required('E2E_LOGIN_ID');
-const password = required('E2E_PASSWORD');
 const CHANNELS = '**/api/v1/channels';
-
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} 환경변수가 필요합니다`);
-  return value;
-}
-
-/** 목록은 slug 순이다. 나중에 만들수록 앞에 오게 해, 여러 번 돌려도 새 채널이 첫 쪽에 있다. */
-const newSlug = () => `0-${1e13 - Date.now()}-${randomUUID().slice(0, 8)}`;
-
-const loginHeading = (page: Page) => page.getByRole('heading', { name: /로그인/ });
-const channelNamed = (page: Page, slug: string) => page.getByText(slug, { exact: true });
-const notice = (page: Page) => page.locator('main [role=alert]');
-
-async function logIn(page: Page, path = '/channels') {
-  await page.goto(path);
-  await page.getByLabel('로그인 ID').fill(loginId);
-  await page.getByLabel('비밀번호').fill(password);
-  await page.getByRole('button', { name: '로그인' }).click();
-  await expect(page.getByRole('button', { name: '로그아웃' })).toBeVisible();
-}
-
-async function submitChannel(page: Page, slug: string) {
-  await page.getByLabel('slug').fill(slug);
-  await page.getByRole('button', { name: '등록' }).click();
-}
-
-async function createChannel(page: Page, slug: string) {
-  await page.goto('/channels/new');
-  await submitChannel(page, slug);
-  await expect(channelNamed(page, slug)).toHaveCount(1);
-}
 
 test('로그인하고 채널을 하나 등록한 뒤 로그아웃한다', async ({ page }) => {
   const requests: string[] = [];
@@ -119,13 +97,7 @@ test.describe('등록 응답을 잃음', () => {
 });
 
 test('이미 쓰는 slug 의 이유와 traceId 를 보이고, 모든 화면이 360px 안에 들어간다', async ({ page }) => {
-  const expectFits = async () => {
-    const [content, screen] = await page.evaluate(() => {
-      const { scrollWidth, clientWidth } = document.documentElement;
-      return [scrollWidth, clientWidth];
-    });
-    expect(content, page.url()).toBeLessThanOrEqual(screen);
-  };
+  const expectFits = () => expectNoOverflow(page);
   await page.goto('/channels');
   await expect(loginHeading(page)).toBeVisible();
   await expectFits();
