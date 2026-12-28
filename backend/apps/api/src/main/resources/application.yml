@@ -153,9 +153,9 @@ spring:
   datasource:
     hikari:
       connection-timeout: 5000
-      # relay, 결과 구독, 알림 구독, 푸시, 작업 복구의 스레드 다섯이 하나씩 쓴다. 스레드를 더하면 함께 올린다.
-      # api 를 한 프로세스에 함께 켜면 HTTP 요청도 이 다섯을 나눠 쓴다
-      maximum-pool-size: 5
+      # relay, 결과 구독, 알림 구독, 푸시, 작업 복구, 상태 지표의 스레드 여섯이 하나씩 쓴다. 스레드를 더하면 함께 올린다.
+      # api 를 한 프로세스에 함께 켜면 HTTP 요청도 이 여섯을 나눠 쓴다
+      maximum-pool-size: 6
   jdbc:
     template:
       query-timeout: 10s

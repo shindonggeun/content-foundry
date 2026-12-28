@@ -69,7 +69,7 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
                         // 같은 표본에서 읽어야 한다. 앞의 표본에는 아직 실행 중인 작업이 없을 수 있다
                         eventually { orchestrator.series().run { jobs("other", "ready") == 1.0 && jobs("discovery_run", "running") == 1.0 } }
                         extended.countDown()
-                        countRecovery(channel, orchestrator, worker)
+                        countRecovery(channel, handler, orchestrator, worker)
                         countDeadLetters(orchestrator, worker)
 
                         val (web, state, work) = listOf(api, orchestrator, worker).map { it.series() }
@@ -90,12 +90,18 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
     }
 
     /** 재시도, 회수, 실패를 한 번씩 거친다. 실제로 커밋된 자리에서 한 번만 세는지 본다. */
-    private fun countRecovery(channel: UUID, orchestrator: ConfigurableApplicationContext, worker: ConfigurableApplicationContext) {
+    private fun countRecovery(
+        channel: UUID,
+        handler: RecordingHandler,
+        orchestrator: ConfigurableApplicationContext,
+        worker: ConfigurableApplicationContext,
+    ) {
         fun completions(result: String) =
             worker.series().value("foundry_job_completions_total", "job_type" to "discovery_run", "result" to result)
         eventually { completions("retry_wait") == 1.0 }
         change(channel, "RETRY_WAIT", "next_run_at = clock_timestamp()")
-        eventually { worker.series().value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run") == 2.0 }
+        // 첫 heartbeat 전에 만료시키면 시작하지 않는다
+        eventually { handler.received.size == 2 }
         change(channel, "RUNNING", "lease_until = clock_timestamp() - INTERVAL '1 second'")
         eventually { completions("failed") == 1.0 }
 

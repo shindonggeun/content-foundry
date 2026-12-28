@@ -80,7 +80,7 @@ class SecretLogTest @Autowired constructor(private val workflow: Workflow) {
             eventually { workflow.jdbc.sql("SELECT status FROM outbox_events").query(String::class.java).single() == "SENT" }
             startRole(env, "worker", "--$DEBUG", "--METRICS_PORT=0", handler = handler).use {
                 worker.complete(it)
-                eventually { "작업을 끝내지 못했습니다" in output.all }
+                eventually { "작업의 결과를 적었습니다" in output.all }
                 scraped += listOf(it.scrape(), orchestrator.scrape())
             }
         }
@@ -88,7 +88,7 @@ class SecretLogTest @Autowired constructor(private val workflow: Workflow) {
         // 심은 자리를 실제로 지나 실패했다
         assertEquals("input-canary", handler.received.single().input["prompt"])
         assertTrue("canary" in token)
-        val failure = output.all.lines().single { "작업을 끝내지 못했습니다" in it }
+        val failure = output.all.lines().single { "작업이 예외로 끝났습니다" in it }
         assertTrue("cause=SignedUrlException <- IllegalArgumentException" in failure, failure)
         assertTrue("violates check constraint \"no_canary\"" in output.all, "제약 위반이 로그에 있어야 한다")
 
