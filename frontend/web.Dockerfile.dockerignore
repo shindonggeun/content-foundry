@@ -1,11 +1,11 @@
 # 적은 것만 빌드에 보낸다. .env 나 로컬 빌드 결과가 섞이지 않는다.
 *
 !contracts/openapi.yaml
-!web/package.json
-!web/package-lock.json
-!web/tsconfig.json
-!web/next.config.ts
-!web/postcss.config.mjs
-!web/public
-!web/src
-web/src/api/schema.gen.ts
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/next.config.ts
+!frontend/postcss.config.mjs
+!frontend/public
+!frontend/src
+frontend/src/api/schema.gen.ts

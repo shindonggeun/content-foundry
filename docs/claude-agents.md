@@ -29,7 +29,7 @@ Commerce Foundry 의 구성을 가져와 이 저장소의 단계·계약·브랜
 | `be-db-reviewer` | 핵심 (opus · high) | 읽기 전용 | migration, 제약 · 인덱스, CAS · 락, 채널 FK |
 | `be-security-reviewer` | 핵심 (opus · high) | 읽기 전용 | 채널 권한, 토큰, SSRF · 파일 · 프로세스 실행 |
 | `be-workflow-reviewer` | 핵심 (opus · high) | 읽기 전용 | 작업 · Kafka · 승인 · 비용 · 발행의 실패 주입 표 |
-| `fe-implementer` | 핵심 (opus · high) | 쓰기 | `web/` 관리 화면, `workers/render/` 렌더 워커 |
+| `fe-implementer` | 핵심 (opus · high) | 쓰기 | `frontend/` 관리 화면, `workers/render/` 렌더 워커 |
 | `fe-reviewer` | 핵심 (opus · high) | 읽기 전용 | 화면 권한 · 충돌 · SSE, 렌더 입력 검증 · 결정성 |
 
 역할 파일의 값은 기본값이다. `/orchestrator` 가 분류 결과로 등급을 정하고 호출마다 `model` · `effort` 를 넘긴다. 위험 신호가 없는 일반 작업은 구현 · 검토 역할을 `sonnet` / `medium` 으로 낮춰 부른다. 등급별 기준은 그 스킬의 `모델 라우팅` 절이 정본이다.
@@ -58,4 +58,4 @@ Commerce Foundry 의 구성을 가져와 이 저장소의 단계·계약·브랜
 - 스킬에 `context: fork` 없이 `model:` 만 두지 않는다. 대화 전체를 캐시 없이 다시 읽는다.
 - `explorer` · `git-ops` 는 `omitClaudeMd: true` 다. 필요한 저장소 좌표와 금지 규칙은 역할 본문에 둔다.
 - 스킬과 역할은 통합 브랜치를 `main` 으로 본다(원격에 `develop` 이 없다). 통합 브랜치를 바꾸면 `.claude/` 의 `origin/main` · `--base main` · `--ref main` 과 [기여 가이드](../CONTRIBUTING.md)를 함께 고친다.
-- 새 모듈이나 `web/` 이 생기면 역할 본문과 `/orchestrator` 의 검증 명령 표를 갱신한다.
+- 새 모듈이나 `frontend/` 가 생기면 역할 본문과 `/orchestrator` 의 검증 명령 표를 갱신한다.

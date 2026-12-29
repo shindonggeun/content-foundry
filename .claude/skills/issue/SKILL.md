@@ -35,7 +35,7 @@ content-foundry 이슈를 작성하고 **gh 로 바로 등록**한다.
 | 영역 | 범위 |
 |------|------|
 | `BE` | `backend/`, 백엔드가 소유한 `contracts/` |
-| `WEB` | `web/` |
+| `WEB` | `frontend/` |
 | `MEDIA` | `workers/`, 렌더·음성·자막 계약 |
 | `INFRA` | `*.Dockerfile`, 배포 compose, 빌드, CI, Claude 설정, 저장소 공통 설정 |
 | `DOCS` | 문서만 |

@@ -20,6 +20,6 @@ deployPipeline.run([
     ciWorkflows     : 'web-ci',
     deployAgentLabel: 'deploy-frontend-prod',
     vaultPath       : 'kv/content-foundry/frontend/prod/env',
-    composeFile     : 'web/docker-compose-web.yml',
+    composeFile     : 'frontend/docker-compose-web.yml',
     imageVariable   : 'WEB_IMAGE',
 ])

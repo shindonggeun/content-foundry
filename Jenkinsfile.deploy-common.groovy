@@ -53,6 +53,8 @@ def run(Map config) {
                     checkout scm
                     withEnv(["SHA=${sha}"]) {
                         sh 'mkdir .deploy-src && git archive "$SHA" | tar -x -C .deploy-src'
+                        // 화면 폴더가 web 이던 커밋(#121 전)으로 되돌릴 때도 아래 스크립트가 찾는 자리에 둔다
+                        sh '[ -d .deploy-src/frontend ] || cp -r .deploy-src/web .deploy-src/frontend'
                     }
                     withCredentials([string(credentialsId: 'content-foundry-vault-role-id', variable: 'VAULT_ROLE_ID'),
                                      string(credentialsId: 'content-foundry-vault-secret-id', variable: 'VAULT_SECRET_ID')]) {

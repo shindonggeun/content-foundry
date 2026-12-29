@@ -129,9 +129,9 @@ docker compose -f docker-compose-render.yml down -v
 
 | 파일 | 내용 |
 | --- | --- |
-| `backend/apps/api/api.Dockerfile`, `web/web.Dockerfile` | 저장소 루트에서 빌드한다. 기반 이미지는 버전과 다이제스트로 고정했다 |
+| `backend/apps/api/api.Dockerfile`, `frontend/web.Dockerfile` | 저장소 루트에서 빌드한다. 기반 이미지는 버전과 다이제스트로 고정했다 |
 | `*.Dockerfile.dockerignore` | 빌드에 보낼 파일만 적는다. `.env`는 들어가지 않는다 |
-| `backend/apps/api/docker-compose-api.yml`, `web/docker-compose-web.yml` | 실행 구성. 비밀값 없이 환경 변수 이름만 둔다 |
+| `backend/apps/api/docker-compose-api.yml`, `frontend/docker-compose-web.yml` | 실행 구성. 비밀값 없이 환경 변수 이름만 둔다 |
 
 두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. JVM과 Node.js의 실행 결과물은 CPU 구조와 상관없어서, x86_64에서 에뮬레이터 없이 ARM64 이미지도 만들 수 있다. 운영 서버는 x86_64다.
 
@@ -142,7 +142,7 @@ git fetch origin
 # main 에 없는 커밋이면 sha 가 비어 아래 빌드가 태그 오류로 실패한다
 sha=$(git merge-base --is-ancestor HEAD origin/main && git rev-parse --short=12 HEAD)
 docker buildx build --platform linux/amd64 -f backend/apps/api/api.Dockerfile -t content-foundry-api:$sha --load .
-docker buildx build --platform linux/amd64 -f web/web.Dockerfile -t content-foundry-web:$sha --load .
+docker buildx build --platform linux/amd64 -f frontend/web.Dockerfile -t content-foundry-web:$sha --load .
 ```
 
 [Jenkins로 배포](#jenkins로-배포)하면 서버의 agent가 그 자리에서 빌드하므로 이미지를 옮기지 않는다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.

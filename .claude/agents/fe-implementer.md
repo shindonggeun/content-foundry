@@ -1,6 +1,6 @@
 ---
 name: fe-implementer
-description: content-foundry 의 TypeScript 영역 — 관리 화면 web/(Next.js·React)와 렌더 워커 workers/render/(Remotion·Node) — 의 실제 구현 작업에 사용한다. 이슈 명세나 계획이 이미 있는 상태에서 작성/수정하고 typecheck·test 까지 통과시키는 워크호스 에이전트다. 설계가 미정이면 먼저 architect 를 쓴다.
+description: content-foundry 의 TypeScript 영역 — 관리 화면 frontend/(Next.js·React)와 렌더 워커 workers/render/(Remotion·Node) — 의 실제 구현 작업에 사용한다. 이슈 명세나 계획이 이미 있는 상태에서 작성/수정하고 typecheck·test 까지 통과시키는 워크호스 에이전트다. 설계가 미정이면 먼저 architect 를 쓴다.
 model: opus
 effort: high
 ---
@@ -38,7 +38,7 @@ npm --prefix workers/render test
 npm --prefix workers/render run render-spike   # 합성·폰트·렌더 경로를 바꿨을 때
 ```
 
-`web/` 은 `npm --prefix web run lint` · `run typecheck` · `test` · `run build` 를 돌린다. 화면 흐름은 `run test:e2e` 가 실제 API 로 확인한다.
+`frontend/` 는 `npm --prefix frontend run lint` · `run typecheck` · `test` · `run build` 를 돌린다. 화면 흐름은 `run test:e2e` 가 실제 API 로 확인한다.
 돌리지 않은 검사를 통과했다고 보고하지 않는다. 실패하면 출력과 함께 보고한다. 렌더 결과의 한글·레이아웃은 육안 확인 여부를 따로 적는다.
 
 ## 하지 않는다

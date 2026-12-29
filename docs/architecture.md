@@ -836,7 +836,7 @@ content-foundry/
 │   │   ├── worker/          # role-specific Kafka listeners
 │   │   └── render-worker/   # isolated JVM + Node/Chromium/FFmpeg
 │   └── integration-tests/  # Kafka/PG/MinIO Testcontainers
-├── web/                     # React + TS + Vite
+├── frontend/                # React + TS + Vite
 ├── workers/
 │   ├── render/             # Remotion React/TS + Node CLI, package lock
 │   │   ├── src/
@@ -1005,7 +1005,7 @@ Performance benchmark: 30초 샘플 3회 이상, CPU/GPU/메모리/peak disk/enc
 | Backend core | channel/content/approval/auth/REST | domain/application/apps/api |
 | Discovery + Evidence | signal adapters, topic scoring, source versions, claim/verdict, script/evidence gate | application/discovery/research/verification, adapter packages |
 | Kafka/Workflow | outbox/inbox, state/lease/retry/DLT/budget, event schema | application/workflow, adapters/kafka, orchestrator |
-| Web | content editor, jobs, review UX | web/ |
+| Web | content editor, jobs, review UX | frontend/ |
 | Media & Render | import, Remotion/Chromium/FFmpeg, visual QA, timeline | adapters/media/storage, render-worker, workers/render |
 | Voice & Caption | TTS adapter, pronunciation, alignment, rights | provider speech, speech helper, caption usecases |
 | Provider/MCP/Budget | GPT/Chirp/ElevenLabs, quota snapshots and receipt | adapters/provider, application/budget, runbooks |

@@ -14,15 +14,15 @@ PostgreSQL, Kafka, MinIO의 설치와 설정은 별도 Infra 레포에서 관리
 
 ## 실행
 
-저장소 루트에서 실행합니다. 전체 테스트, 렌더, 관리 화면 명령은 처음 한 번 `npm --prefix workers/render ci`와 `npm --prefix web ci`가 필요합니다.
+저장소 루트에서 실행합니다. 전체 테스트, 렌더, 관리 화면 명령은 처음 한 번 `npm --prefix workers/render ci`와 `npm --prefix frontend ci`가 필요합니다.
 
 | 목적 | `make`가 있을 때 | Windows PowerShell |
 | --- | --- | --- |
-| 전체 테스트 | `make test` | `.\backend\gradlew.bat -p backend test`<br>`npm --prefix workers/render run typecheck`<br>`npm --prefix workers/render test`<br>`npm --prefix web run typecheck`<br>`npm --prefix web test` |
+| 전체 테스트 | `make test` | `.\backend\gradlew.bat -p backend test`<br>`npm --prefix workers/render run typecheck`<br>`npm --prefix workers/render test`<br>`npm --prefix frontend run typecheck`<br>`npm --prefix frontend test` |
 | 한글 자막 5초 영상과 45초 장면 합성 영상 | `make render-spike` | `npm --prefix workers/render run render-spike` |
 | 45초 장면 합성 영상만 | `make render-scenes` | `npm --prefix workers/render run render-scenes` |
 | API 실행 | `make dev` | `.\backend\gradlew.bat -p backend :apps:api:bootRun` |
-| 관리 화면 실행 | `make dev-web` | `npm --prefix web run dev` |
+| 관리 화면 실행 | `make dev-web` | `npm --prefix frontend run dev` |
 
 - 영상, 캡처, 결과 기록은 `workers/render/out/`에 만들어집니다. 렌더용 Chromium은 처음 실행할 때 내려받습니다.
 - API를 실행하려면 `backend/.env.example`을 `backend/.env`로 복사하고 이 프로젝트 전용 DB의 접속 정보를 채웁니다. 시작할 때 DB migration이 적용됩니다. `.env`는 커밋하지 않습니다.
@@ -55,7 +55,7 @@ Invoke-RestMethod "$api/jobs/$($job.jobId)" -WebSession $web
 
 1. 위 순서로 관리자를 만들고 API를 실행합니다.
 2. 다른 터미널에서 `make dev-web`을 실행하고 `http://127.0.0.1:3000`을 엽니다. 로그인하면 채널 목록이 나오고, 관리자는 채널을 등록할 수 있습니다.
-3. 빌드한 결과로 실행하려면 `npm --prefix web run build` 뒤에 `npm --prefix web run start`를 씁니다.
+3. 빌드한 결과로 실행하려면 `npm --prefix frontend run build` 뒤에 `npm --prefix frontend run start`를 씁니다.
 
 브라우저는 관리 화면의 주소만 쓰고, 화면 서버가 `/api/v1` 요청을 API로 넘깁니다. 기본값을 바꿀 때만 화면을 실행하는 터미널에 아래 환경변수를 지정합니다. 이유는 [ADR-030](docs/decisions.md)에 있습니다.
 
@@ -66,7 +66,7 @@ Invoke-RestMethod "$api/jobs/$($job.jobId)" -WebSession $web
 
 API도 `backend/.env`의 `API_ALLOWED_HOSTS`에 적은 이름으로 온 요청만 받습니다. 허용하지 않은 이름으로 접속하면 400입니다. 로그인 쿠키는 이름별로 저장되므로 `127.0.0.1`과 `localhost`를 섞어 쓰지 않습니다.
 
-화면의 API 타입은 `contracts/openapi.yaml`에서 명령을 실행할 때마다 만들어지며 커밋하지 않습니다. 실제 API에 붙이는 브라우저 테스트는 API와 화면 빌드를 준비한 뒤 `E2E_LOGIN_ID`, `E2E_PASSWORD`에 로컬 관리자를 지정하고 `npm --prefix web run test:e2e`로 실행합니다. 처음 한 번은 `web/`에서 `npx playwright install chromium`이 필요하고, 설치된 다른 Chromium을 쓰려면 `PLAYWRIGHT_CHROMIUM`에 실행 파일 경로를 적습니다. 3000 포트를 쓰는 관리 화면은 먼저 종료합니다. 채널을 실제로 등록하므로 로컬 DB에서만 실행합니다.
+화면의 API 타입은 `contracts/openapi.yaml`에서 명령을 실행할 때마다 만들어지며 커밋하지 않습니다. 실제 API에 붙이는 브라우저 테스트는 API와 화면 빌드를 준비한 뒤 `E2E_LOGIN_ID`, `E2E_PASSWORD`에 로컬 관리자를 지정하고 `npm --prefix frontend run test:e2e`로 실행합니다. 처음 한 번은 `web/`에서 `npx playwright install chromium`이 필요하고, 설치된 다른 Chromium을 쓰려면 `PLAYWRIGHT_CHROMIUM`에 실행 파일 경로를 적습니다. 3000 포트를 쓰는 관리 화면은 먼저 종료합니다. 채널을 실제로 등록하므로 로컬 DB에서만 실행합니다.
 
 ## 자막 폰트와 스타일
 

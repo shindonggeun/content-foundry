@@ -12,7 +12,7 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 
 1. 기존 이슈·PR·작업 경로와 완료 기준을 확인한다. 이슈 등록·분할이 요청 범위에 있으면 `/issue`를 적용한다.
 2. [단계별 계획](../../../docs/implementation-plan.md)과 [작업 기록](../../../docs/project-log.md)에서 현재 단계(P0~P6)와 해당 인수 ID를 확인한다. 앞 단계의 종료 조건이 남아 있으면 다음 단계 기능을 시작하지 않는다.
-3. 백엔드(`backend/`)·관리 화면(`web/`)·미디어(`workers/`)·계약(`contracts/`)·인프라(`.github/workflows/` · 배포 파일) 중 영향 범위를 확인한다.
+3. 백엔드(`backend/`)·관리 화면(`frontend/`)·미디어(`workers/`)·계약(`contracts/`)·인프라(`.github/workflows/` · 배포 파일) 중 영향 범위를 확인한다.
 4. 배정마다 이슈, 목표, 소유 경로, 선행 작업, 완료 기준, 검증과 통합 순서를 고정한다. 독립 작업은 병렬 실행하고, 공유 계약이나 파일은 한 소유자가 확정한 뒤 후속 작업을 진행한다.
 5. 진행 중 발견된 차단과 범위 변경은 담당자와 통합 순서에 반영한다. 같은 경로에 쓰기 담당자를 중복 배정하지 않고 최종 검증과 완료 여부를 메인 세션이 확인한다.
 
@@ -164,8 +164,8 @@ description: Content Foundry의 백엔드·관리 화면·미디어 렌더·인�
 | DB · Kafka 경로 | 위와 같다. Docker 가 없으면 컨테이너 테스트는 건너뛰므로 PR 의 `backend-ci` 결과로 확인한다 |
 | `workers/render/` · `contracts/timeline.schema.json` | `npm --prefix workers/render run typecheck` · `npm --prefix workers/render test` |
 | 합성 · 폰트 · 렌더 경로 | 위에 더해 `npm --prefix workers/render run render-spike` 와 결과물 육안 확인 |
-| `web/` · `contracts/openapi.yaml` | `npm --prefix web run lint` · `npm --prefix web run typecheck` · `npm --prefix web test` · `npm --prefix web run build` |
-| 로그인 · 프록시 · 화면 흐름 | 위에 더해 `npm --prefix web run test:e2e`. 실제 API 와 PostgreSQL 이 필요하다. 못 돌리면 PR 의 `web-ci` 결과로 확인한다 |
+| `frontend/` · `contracts/openapi.yaml` | `npm --prefix frontend run lint` · `npm --prefix frontend run typecheck` · `npm --prefix frontend test` · `npm --prefix frontend run build` |
+| 로그인 · 프록시 · 화면 흐름 | 위에 더해 `npm --prefix frontend run test:e2e`. 실제 API 와 PostgreSQL 이 필요하다. 못 돌리면 PR 의 `web-ci` 결과로 확인한다 |
 
 - 전체 묶음은 `make test` 다. `make test-integration` 은 컨테이너 테스트를 강제하므로 Docker 가 있을 때만 쓴다. 모듈이 늘면 실제 태스크를 `Makefile` · `settings.gradle.kts` 로 확인한다.
 - Gradle 데몬을 쓴다. `./gradlew --stop` 은 다른 세션 빌드를 끊으므로 쓰지 않는다.

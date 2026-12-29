@@ -66,7 +66,7 @@ content-foundry PR 본문을 작성하고 **gh 로 생성**한다. 대화 기록
    | 조건 | 라벨 |
    |------|------|
    | `backend/**` | `backend-core` |
-   | `web/**` | `frontend-web` |
+   | `frontend/**` | `frontend-web` |
    | `workers/**` | `media` |
    | `*.Dockerfile` · `docker-compose-*.yml` · CI | `infra` |
    | `docs/**` 만 | `common-docs` |
