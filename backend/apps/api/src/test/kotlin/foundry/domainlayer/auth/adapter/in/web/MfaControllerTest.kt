@@ -39,7 +39,7 @@ import java.net.http.HttpResponse
 import java.time.Duration
 import java.util.UUID
 
-/** P1-26, P1-27: TOTP 가 선택일 때의 등록, 확인, 해제와 기기 목록. 동시성과 롤백은 [MfaPostgresTest] 가 본다. */
+/** P1-26, P1-27: TOTP 가 선택일 때의 등록, 확인, 해제와 기기 목록. 동시성과 롤백은 `MfaPostgresTest` 가 본다. */
 @ApiServerTest
 class MfaControllerTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,

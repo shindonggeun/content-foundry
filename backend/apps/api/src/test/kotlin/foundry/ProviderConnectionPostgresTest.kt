@@ -239,7 +239,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         state("DELETE", CONSENT)
     }
 
-    /** 이 사용자의 TOTP 를 켜고 세션을 방금 확인한 것으로 만든다. 등록과 확인은 [MfaPostgresTest] 가 본다. */
+    /** 이 사용자의 TOTP 를 켜고 세션을 방금 확인한 것으로 만든다. 등록과 확인은 `MfaPostgresTest` 가 본다. */
     private fun verifyMfa() {
         jdbc.sql("INSERT INTO user_mfa (user_id, key_id, secret_ciphertext, enabled_at) VALUES (?, '0123456789abcdef', ?, now())")
             .params(admin.id, ByteArray(48)).update()
