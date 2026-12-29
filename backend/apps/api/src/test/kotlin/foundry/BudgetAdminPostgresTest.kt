@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.budget.BudgetAdmin
 import foundry.application.budget.BudgetLedger
 import foundry.application.budget.BudgetRefusal
@@ -12,6 +11,7 @@ import foundry.application.provider.Capability
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageUnit
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest

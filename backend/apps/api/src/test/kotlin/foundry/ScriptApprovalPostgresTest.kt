@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentState
 import foundry.application.content.RevisionDraft
 import foundry.application.content.ScriptApprovals
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
 import foundry.support.Contracts

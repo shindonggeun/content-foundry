@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.conversation.AnswerService
 import foundry.application.search.SearchTools
 import foundry.application.text.LimitKind
@@ -9,6 +8,7 @@ import foundry.application.text.TextFailure
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.PostgresSettings

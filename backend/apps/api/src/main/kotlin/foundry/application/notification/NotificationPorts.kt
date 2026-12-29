@@ -1,6 +1,6 @@
 package foundry.application.notification
 
-import foundry.application.auth.Actor
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.hash.sha256Hex
 import java.time.Duration
 import java.time.Instant

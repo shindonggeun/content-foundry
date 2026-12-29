@@ -1,12 +1,12 @@
 package foundry
 
-import foundry.application.auth.Actor
-import foundry.application.auth.PasswordHasher
 import foundry.application.notification.NotificationIntake
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationRequest
 import foundry.application.notification.PushSubscriptions
 import foundry.application.notification.SubscriptionRequest
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.UnprocessableRequestException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest

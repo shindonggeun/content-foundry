@@ -1,13 +1,13 @@
 package foundry
 
 import com.zaxxer.hikari.HikariDataSource
-import foundry.application.auth.PasswordHasher
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
 import foundry.application.text.TextLimit
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.idempotency.requestHash
 import foundry.global.web.StreamShutdown
 import foundry.support.Contracts

@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.api.auth.CSRF_HEADER
-import foundry.api.auth.SESSION_COOKIE
 import foundry.application.asset.AssetKind
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.RightsStatus
@@ -33,6 +31,8 @@ import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
 import foundry.application.text.ToolState
 import foundry.application.topic.TopicStatus
+import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
+import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.global.web.ErrorCode
 import foundry.support.ApiServerTest
 import foundry.support.Contracts

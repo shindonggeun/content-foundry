@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.auth.Actor
 import foundry.application.channel.Channel
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelRole
@@ -21,6 +20,7 @@ import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

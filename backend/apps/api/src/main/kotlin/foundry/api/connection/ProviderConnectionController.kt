@@ -1,10 +1,10 @@
 package foundry.api.connection
 
-import foundry.application.auth.Session
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ConnectionState
 import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.RemoteRevocation
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile

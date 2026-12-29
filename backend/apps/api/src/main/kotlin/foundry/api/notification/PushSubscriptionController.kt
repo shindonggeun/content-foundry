@@ -1,11 +1,11 @@
 package foundry.api.notification
 
-import foundry.api.auth.ClientAddress
-import foundry.application.auth.Session
 import foundry.application.notification.PushEndpoints
 import foundry.application.notification.PushSubscriptions
 import foundry.application.notification.RegisteredDevice
 import foundry.application.notification.SubscriptionRequest
+import foundry.domainlayer.auth.adapter.`in`.web.ClientAddress
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.TextField
 import foundry.global.web.parseUuid
 import foundry.global.web.readTextFields

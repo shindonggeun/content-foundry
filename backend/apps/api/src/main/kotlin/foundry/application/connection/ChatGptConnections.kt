@@ -1,8 +1,8 @@
 package foundry.application.connection
 
-import foundry.application.auth.Actor
-import foundry.application.auth.RecentMfa
-import foundry.application.auth.Session
+import foundry.domainlayer.auth.application.service.RecentMfa
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException

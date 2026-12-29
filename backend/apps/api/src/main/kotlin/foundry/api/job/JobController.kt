@@ -1,11 +1,11 @@
 package foundry.api.job
 
-import foundry.application.auth.Session
 import foundry.application.job.Job
 import foundry.application.job.JobPosition
 import foundry.application.job.JobService
 import foundry.application.job.JobStatus
 import foundry.application.job.Resolution
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

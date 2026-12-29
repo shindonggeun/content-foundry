@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentState
 import foundry.application.content.RevisionDraft
 import foundry.application.content.scriptSubjectHash
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

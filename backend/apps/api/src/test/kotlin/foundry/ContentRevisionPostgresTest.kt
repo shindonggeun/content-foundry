@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.Content
 import foundry.application.content.ContentService
 import foundry.application.content.ContentState
@@ -8,6 +7,7 @@ import foundry.application.content.ContentStateConflictException
 import foundry.application.content.RevisionDraft
 import foundry.application.content.SceneDraft
 import foundry.application.content.contentHash
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

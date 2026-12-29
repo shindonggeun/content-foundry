@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.application.auth.Actor
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.web.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.EventReader

@@ -1,13 +1,13 @@
 package foundry
 
 import foundry.adapter.chatgpt.CredentialFile
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
+import foundry.support.FakeAuditStore
 import foundry.support.FakeAuthServer
 import foundry.support.FakeAuthStore
 import foundry.support.FakeConnectionStore
-import foundry.support.FakeAuditStore
 import foundry.support.TestSession
 import foundry.support.TestTokenDir
 import foundry.support.TestUser

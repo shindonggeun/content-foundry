@@ -1,6 +1,6 @@
 package foundry.global.web
 
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.logging.LogKeys
 import foundry.global.logging.withLogContext
 import foundry.support.ApiServerTest

@@ -1,11 +1,11 @@
 package foundry
 
 import foundry.application.asset.TempUploadSweeper
-import foundry.application.auth.PasswordHasher
 import foundry.application.storage.FinalKey
 import foundry.application.storage.ObjectStorage
 import foundry.application.storage.StorageUnavailableException
 import foundry.application.storage.TempKey
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.AssetClient
 import foundry.support.StorageApiTest
 import foundry.support.StorageProbe

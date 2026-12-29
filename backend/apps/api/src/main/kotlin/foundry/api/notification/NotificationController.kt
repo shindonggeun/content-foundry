@@ -1,6 +1,5 @@
 package foundry.api.notification
 
-import foundry.application.auth.Session
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationPosition
 import foundry.application.notification.NotificationService
@@ -8,6 +7,7 @@ import foundry.application.notification.NotificationSettings
 import foundry.application.notification.NotificationView
 import foundry.application.notification.QuietHours
 import foundry.application.notification.SubjectType
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.TextField
 import foundry.global.web.invalid
 import foundry.global.web.parseLimit

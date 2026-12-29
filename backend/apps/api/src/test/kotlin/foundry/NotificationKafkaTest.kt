@@ -4,7 +4,6 @@ import foundry.adapter.kafka.JobCommandListener
 import foundry.adapter.kafka.NotificationListener
 import foundry.adapter.kafka.jobCommandContainer
 import foundry.adapter.kafka.notificationContainer
-import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobAcceptance
 import foundry.application.job.JobType
@@ -15,6 +14,7 @@ import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushStore
 import foundry.application.notification.SubjectType
 import foundry.application.notification.notificationEnvelope
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.support.KafkaEnv
 import foundry.support.Workflow
 import foundry.support.WorkflowTest

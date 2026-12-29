@@ -1,6 +1,6 @@
 package foundry.application.notification
 
-import foundry.application.auth.Actor
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import org.springframework.context.annotation.Profile

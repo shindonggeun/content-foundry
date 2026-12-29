@@ -5,7 +5,7 @@ import foundry.adapter.persistence.findReadySql
 import foundry.application.asset.AssetKind
 import foundry.application.asset.AssetStore
 import foundry.application.asset.RightsStatus
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

@@ -2,10 +2,10 @@ package foundry.application.audio
 
 import foundry.application.asset.AssetStore
 import foundry.application.asset.RightsStatus
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
 import foundry.application.provider.SourceMode
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

@@ -1,6 +1,6 @@
 package foundry.application.channel
 
-import foundry.application.auth.Actor
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import org.springframework.stereotype.Service

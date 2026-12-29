@@ -1,9 +1,9 @@
 package foundry.api.prompt
 
-import foundry.application.auth.Session
 import foundry.application.prompt.WritingStyle
 import foundry.application.prompt.WritingStyleService
 import foundry.application.prompt.WritingStyleValues
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.ONE_LINE_TEXT
 import foundry.global.validation.withoutHiddenText

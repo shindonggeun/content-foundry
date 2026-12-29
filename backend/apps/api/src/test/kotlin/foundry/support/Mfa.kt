@@ -1,6 +1,6 @@
 package foundry.support
 
-import foundry.application.auth.Totp
+import foundry.domainlayer.auth.domain.model.Totp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.net.http.HttpResponse

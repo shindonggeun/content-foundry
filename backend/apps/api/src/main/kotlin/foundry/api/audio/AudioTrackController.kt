@@ -12,7 +12,7 @@ import foundry.application.audio.NewRights
 import foundry.application.audio.RightsDecision
 import foundry.application.audio.RightsRecord
 import foundry.application.audio.TrackPosition
-import foundry.application.auth.Session
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

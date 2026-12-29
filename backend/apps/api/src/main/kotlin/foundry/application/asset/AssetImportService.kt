@@ -1,7 +1,6 @@
 package foundry.application.asset
 
 import foundry.application.asset.VerifyingInputStream.Fault
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
 import foundry.application.provider.SourceMode
@@ -10,6 +9,7 @@ import foundry.application.storage.ObjectMissingException
 import foundry.application.storage.ObjectStorage
 import foundry.application.storage.StorageUnavailableException
 import foundry.application.storage.TempKey
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

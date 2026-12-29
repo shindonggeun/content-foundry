@@ -1,9 +1,9 @@
 package foundry.api.channel
 
-import foundry.application.auth.Session
 import foundry.application.channel.Channel
 import foundry.application.channel.ChannelService
 import foundry.application.channel.NewChannel
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

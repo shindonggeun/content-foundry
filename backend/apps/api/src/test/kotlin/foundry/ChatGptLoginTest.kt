@@ -2,8 +2,6 @@ package foundry
 
 import foundry.adapter.chatgpt.OAuthClient
 import foundry.adapter.chatgpt.OAuthSignIn
-import foundry.adapter.security.BcryptPasswordHasher
-import foundry.application.auth.RecentMfa
 import foundry.application.connection.ChatGptConnections
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
@@ -16,6 +14,8 @@ import foundry.application.connection.StoredTokens
 import foundry.application.connection.TokenFile
 import foundry.cli.forKorean
 import foundry.cli.runChatGpt
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
 import foundry.support.FakeAuthServer.Companion.fetch

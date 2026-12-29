@@ -1,8 +1,8 @@
 package foundry
 
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAction
 import foundry.application.channel.ChannelRole
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.support.channelAccess

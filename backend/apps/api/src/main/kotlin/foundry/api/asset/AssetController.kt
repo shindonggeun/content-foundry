@@ -9,8 +9,8 @@ import foundry.application.asset.AssetPosition
 import foundry.application.asset.AssetStatus
 import foundry.application.asset.NewUpload
 import foundry.application.asset.RightsStatus
-import foundry.application.auth.Session
 import foundry.application.provider.SourceMode
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

@@ -1,9 +1,9 @@
 package foundry.api.discovery
 
-import foundry.application.auth.Session
 import foundry.application.discovery.MAX_URL_LENGTH
 import foundry.application.discovery.TopicSource
 import foundry.application.discovery.TopicSourceService
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

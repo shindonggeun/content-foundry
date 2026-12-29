@@ -3,7 +3,6 @@ package foundry
 import foundry.adapter.persistence.CLAIM_DELIVERY_SQL
 import foundry.adapter.push.VapidSigner
 import foundry.adapter.push.WebPushGateway
-import foundry.application.auth.PasswordHasher
 import foundry.application.notification.ClaimedDelivery
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NotificationIntake
@@ -17,6 +16,7 @@ import foundry.application.notification.PushOutcome
 import foundry.application.notification.PushStore
 import foundry.application.notification.PushTarget
 import foundry.application.notification.QuietHours
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.FakePushServer
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres

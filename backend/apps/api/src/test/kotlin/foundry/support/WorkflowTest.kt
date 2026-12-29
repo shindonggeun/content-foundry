@@ -3,8 +3,6 @@ package foundry.support
 import foundry.ContentFoundryApplication
 import foundry.adapter.kafka.DeadLetter
 import foundry.adapter.kafka.JobCommandContainers
-import foundry.adapter.security.BcryptPasswordHasher
-import foundry.application.auth.Actor
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.job.AcceptedJob
 import foundry.application.job.EventEnvelope
@@ -20,6 +18,8 @@ import foundry.application.job.Lease
 import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.WorkflowEvents
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

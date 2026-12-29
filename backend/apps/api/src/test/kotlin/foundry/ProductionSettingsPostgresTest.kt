@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
 import foundry.application.channel.ProductionSettingsStore
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres

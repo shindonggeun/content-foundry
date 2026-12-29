@@ -1,7 +1,7 @@
 package foundry.support
 
 import foundry.ContentFoundryApplication
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import org.flywaydb.core.Flyway
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest

@@ -3,9 +3,9 @@ package foundry.api.asset
 import foundry.application.asset.Asset
 import foundry.application.asset.AssetContentService
 import foundry.application.asset.AssetImportService
-import foundry.application.auth.Session
 import foundry.application.storage.ByteRange
 import foundry.application.storage.StorageUnavailableException
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.invalid
 import foundry.global.web.parseUuid
 import jakarta.servlet.http.HttpServletRequest

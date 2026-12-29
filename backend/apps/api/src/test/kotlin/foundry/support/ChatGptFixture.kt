@@ -1,10 +1,10 @@
 package foundry.support
 
 import foundry.adapter.chatgpt.CredentialFile
-import foundry.application.auth.Actor
 import foundry.application.connection.Credentials
 import foundry.application.connection.StoredTokens
 import foundry.application.connection.TokenFile
+import foundry.domainlayer.auth.domain.model.Actor
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.extension.ExtendWith

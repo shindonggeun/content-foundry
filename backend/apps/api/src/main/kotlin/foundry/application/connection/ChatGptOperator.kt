@@ -1,7 +1,7 @@
 package foundry.application.connection
 
-import foundry.application.auth.Actor
-import foundry.application.auth.UserStore
+import foundry.domainlayer.auth.application.port.out.UserStore
+import foundry.domainlayer.auth.domain.model.Actor
 import java.time.Clock
 
 /** 이 서버에서 명령을 실행하는 운영자가 쓴다. 권한을 확인하지 않으므로 `cli` 역할에만 등록한다. */

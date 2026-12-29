@@ -1,11 +1,11 @@
 package foundry
 
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelRole
 import foundry.application.channel.ProductionSettings
 import foundry.application.channel.ProductionSettingsService
 import foundry.application.channel.ProductionSettingsStore
 import foundry.application.channel.ProductionSettingsValues
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException

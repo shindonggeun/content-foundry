@@ -1,11 +1,11 @@
 package foundry.api.content
 
-import foundry.application.auth.Session
 import foundry.application.content.ContentState
 import foundry.application.job.ContentProgress
 import foundry.application.job.JobStatus
 import foundry.application.job.ProgressClient
 import foundry.application.job.ProgressStreamer
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.EventStream
 import foundry.global.web.parseUuid
 import jakarta.servlet.http.HttpServletRequest

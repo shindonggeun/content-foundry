@@ -3,7 +3,7 @@ package foundry
 import foundry.adapter.storage.S3ObjectStorage
 import foundry.adapter.storage.StorageProperties
 import foundry.adapter.storage.s3Client
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.AssetClient
 import foundry.support.StorageApiTest
 import foundry.support.StorageProbe

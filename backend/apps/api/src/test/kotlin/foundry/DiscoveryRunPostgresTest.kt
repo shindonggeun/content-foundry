@@ -1,7 +1,6 @@
 package foundry
 
 import foundry.adapter.discovery.FeedParser
-import foundry.application.auth.PasswordHasher
 import foundry.application.channel.ProductionSettingsStore
 import foundry.application.content.ScriptApprovals
 import foundry.application.discovery.CandidateRecorder
@@ -29,6 +28,7 @@ import foundry.application.job.Lease
 import foundry.application.job.OutboxStore
 import foundry.application.job.RetryableJobException
 import foundry.application.topic.TopicStore
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.FakeConnectionStore

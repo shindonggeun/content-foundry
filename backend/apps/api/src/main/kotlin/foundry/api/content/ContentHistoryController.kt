@@ -1,8 +1,8 @@
 package foundry.api.content
 
-import foundry.application.auth.Session
 import foundry.application.content.ContentHistoryEvent
 import foundry.application.content.ContentHistoryService
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.parseLimit
 import foundry.global.web.parseUuid
 import org.springframework.context.annotation.Profile

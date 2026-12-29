@@ -3,10 +3,10 @@ package foundry
 import foundry.adapter.metrics.CallOperation
 import foundry.adapter.metrics.CallOutcome
 import foundry.adapter.metrics.CallTarget
-import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.job.DeadLetterReason
 import foundry.application.job.IgnoreReason
 import foundry.application.job.JobType
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
 import foundry.support.Series
