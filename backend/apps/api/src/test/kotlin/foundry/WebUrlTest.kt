@@ -12,7 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 
-/** P2-07, P2-09. 접속하기 전에 주소의 모양으로 걸러지는 것. */
+/** P2-26, P2-28. 접속하기 전에 주소의 모양으로 걸러지는 것. */
 class WebUrlTest {
     @ParameterizedTest
     @CsvSource(

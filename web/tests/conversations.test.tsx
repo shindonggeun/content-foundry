@@ -238,10 +238,17 @@ describe('실패와 다시 보내기', () => {
     ['NOT_CONNECTED', false],
     ['NOT_SENT', false],
     ['CLIENT_DISCONNECTED', true],
+    ['TOOL_LIMIT', true],
   ] as const)('%s 로 받지 못했으면 사용량 안내는 %s', async (reason, warned) => {
     await open({ [READ]: () => detailReply([question(1), answer(2, '', { state: 'FAILED', reason })]) });
     expect(screen.getByText(/답변을 받지 못했습니다\./, { selector: 'li p' })).not.toBeNull();
     expect(screen.queryByText(/사용량을 한 번 더 쓸 수 있습니다/) !== null).toBe(warned);
+  });
+
+  it('도구를 쓰다 마지막 요청만 보내지 못한 답변은 앞에서 받은 글이 있으므로 사용량을 안내한다', async () => {
+    const broken = answer(2, '찾아보겠습니다', { state: 'INTERRUPTED', reason: 'TOKEN_UNAVAILABLE' });
+    await open({ [READ]: () => detailReply([question(1), broken]) });
+    expect(screen.getByText(/사용량을 한 번 더 쓸 수 있습니다/)).not.toBeNull();
   });
 
   it('한도면 다시 보낼 수 있는 시각을 보이고, 지나도 자동으로 보내지 않으며, 글과 키를 남긴다', async () => {

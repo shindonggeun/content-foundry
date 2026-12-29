@@ -355,8 +355,8 @@
 
 | 확인 항목 | 결과 |
 | --- | --- |
-| P2-07, P2-08 | `WebUrlTest`, `PublicAddressesTest`, `PageFetcherTest`로 확인. TLS 이름 확인, 섞인 주소 거절, 전체 시간 제한을 하나씩 빼면 테스트가 실패 |
-| P2-09~12 | `SearchToolsTest`, `ToolLoopTest`, `AnswerStreamerTest`, `SearxngSearchTest`, `SearchPostgresTest`로 확인. 닫을 때 도구를 끊는 것과 닫힌 뒤의 기록을 막는 것을 빼면 테스트가 실패 |
+| P2-26, P2-27 | `WebUrlTest`, `PublicAddressesTest`, `PageFetcherTest`로 확인. TLS 이름 확인, 섞인 주소 거절, 전체 시간 제한을 하나씩 빼면 테스트가 실패 |
+| P2-28~31 | `SearchToolsTest`, `ToolLoopTest`, `AnswerStreamerTest`, `SearxngSearchTest`, `SearchPostgresTest`로 확인. 닫을 때 도구를 끊는 것과 닫힌 뒤의 기록을 막는 것을 빼면 테스트가 실패 |
 | 메시지부터 기록까지 | 가짜 공급사에 `검색: 바다`를 보내 도구 알림, 답변, 조회 API까지 PostgreSQL 17.9에서 이어 봄. 멤버가 아니면 404 |
 | 본문의 크기 | 이 저장소의 문서 10만 자(UTF-8 139KB)가 PostgreSQL에서 82KB로 저장됨. 압축되지 않는 임의의 한글은 300KB |
 | 메모리 | 태그를 어긋나게 쓴 2MiB HTML이 힙 293MB를 써서 요소 10만 개에서 멈추게 함 |
@@ -366,7 +366,8 @@
 | 보안 검토 반영: 해석 | 요소와 노드가 많은 2MiB 문서 여섯 가지를 둘씩 함께 해석해 힙 256MB에서 모두 1초 안에 끝남 |
 | 코드 검토 반영: 숨은 요소 | 짧은 글 37만 조각과 `<svg/>` 9만 9천 개로 된 2MiB HTML에서 숨은 요소를 하나씩 지우는 데 23.4초가 걸림. 지우지 않고 건너뛰게 한 뒤 0.6초. 다른 나쁜 문서까지 열네 가지를 둘씩 함께 해석해 힙 256MB에서 모두 1.2초 안에 끝남 |
 | 코드 검토 반영: 왕복 | 도구가 막 끝났을 때 커밋된 중지, 서버 종료, DB 장애, 다른 답변이 적은 멈춤을 보지 않고 다음 요청이 나가던 것을 고침. 한도를 다 쓴 답변이 자료를 두고 `TOOL_LIMIT`으로 끝나던 것과, 도구를 쓴 뒤 새 글이 없는 답변이 완료로 저장되던 것도 고침. 새 테스트 아홉 건은 고치기 전에 실패 |
-| 전체 검증 | `cd backend && ./gradlew test` 2,234건 통과(실패와 건너뜀 0건, 컨테이너 테스트 포함). `.github/scripts/backend-startup.sh` 통과(PostgreSQL 17.9, V16까지 적용). 화면 lint, typecheck, test 429건, build 통과 |
+| 전체 검증 | 템플릿(V14), 답변 가져오기(V15), 대화 화면이 들어온 main에 맞춘 뒤 `cd backend && ./gradlew test bootJar --rerun-tasks` 2,562건 통과(실패와 건너뜀 0건, 컨테이너 테스트 포함). `.github/scripts/backend-startup.sh` 통과(PostgreSQL 17.9, V16까지 적용). 화면 lint, typecheck, test 581건, build 통과 |
+| 앞선 기능과 만난 곳 | 프롬프트 내보내기에는 도구의 규칙을 넣지 않음. 화면에 `TOOL_LIMIT` 문구를 더하고, 도구를 쓴 답변에 받은 글이 있으면 마지막 요청을 보내지 못했어도 사용량을 안내함 |
 | 미실행 | 실제 SearXNG 응답의 필드와 429, 구독 연결의 함수 도구 형식(#33), 실제 사이트의 본문 추출 품질, 홈서버에서 공인 IP로 되돌아오는 접속 |
 
 ## 2026-12-27 · 병렬 작업 실행과 완료 결합 (#20)

@@ -24,7 +24,7 @@ import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 
-/** P2-11. SearXNG 의 응답이 어떤 결과가 되는지. 필드 이름은 실제 응답으로 확인하기 전의 추정이다. */
+/** P2-30. SearXNG 의 응답이 어떤 결과가 되는지. 필드 이름은 실제 응답으로 확인하기 전의 추정이다. */
 @ExtendWith(OutputCaptureExtension::class)
 class SearxngSearchTest {
     private val server = FakePushServer()
