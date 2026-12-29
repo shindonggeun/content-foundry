@@ -711,6 +711,17 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 검토 | 계층, 전체 diff 검토와 `/workflow-guard`, `/publish-guard`에서 CRITICAL, HIGH 0건. MEDIUM 4건은 모두 이어지는 이동에서 걸릴 곳이었고 규칙과 문서에 반영함 |
 | 남은 위험 | `global`로 옮긴 클래스와 `ApiExceptionHandler`의 logger 이름이 바뀜. 이 저장소에는 이름에 기대는 설정이 없지만 Infra 레포의 로그 수집과 경고는 확인하지 못함. 다른 도메인의 저장소 포트 주입과 SQL이 건드리는 테이블은 테스트가 보지 못해 검토에서 확인해야 함 |
 
+## 2026-12-29 · auth, channel, connection을 domainlayer로 이동 (#116)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | 도메인별 PR 세 개로 진입점, 유스케이스, 포트, 어댑터와 테스트를 옮김. `cli`와 ChatGPT 어댑터도 connection으로 옮기고 `ChatGptText`만 #119에 남김. API, DB, 이벤트 계약과 설정, migration 변경 없음 |
+| 이동만 했는지 | `import`와 `package`를 뺀 본문을 줄 단위로 비교함. 선언을 다른 파일로 나눈 것과 주석의 참조 이름, `ArchitectureTest` 말고 차이가 없음. #133이 고친 `AuthConfig`와 `RoleStartupTest`의 확인도 남아 있음 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. PR마다 `CI=true ./gradlew test` 2988건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). PR마다 임시 PostgreSQL 17에서 `backend-startup.sh` 통과 |
+| 검토 | 세 PR을 합친 diff의 계층, 전체 검토에서 CRITICAL, HIGH 0건. MEDIUM 1건은 `UsePurpose`를 서비스에 두면 #119에서 구조 테스트가 실패하는 것이어서 `domain/model`로 옮김. `/workflow-guard`, `/publish-guard` 지적 없음 |
+| 미실행 | 실제 ChatGPT 로그인. 가짜 인증 서버로 확인함 |
+| 남은 위험 | 옮긴 클래스의 logger 이름이 바뀜. Infra 레포의 로그 수집과 경고가 쓰는지는 확인하지 못함. 코드를 고쳐야 모델로 옮길 수 있는 규칙은 #116 댓글에 있음 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
