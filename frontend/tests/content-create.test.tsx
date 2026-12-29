@@ -8,6 +8,7 @@ import { CHANNEL_ID, channel, failure, loginScreen, networkError, renderApp, rep
 let search = '';
 const replace = vi.fn();
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
   useSearchParams: () => new URLSearchParams(search),
   useRouter: () => ({ replace }),
 }));

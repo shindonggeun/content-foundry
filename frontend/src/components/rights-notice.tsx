@@ -1,7 +1,7 @@
 import type { ApiError, AudioTrackRights } from '@/api/client';
 import { ErrorNotice } from './error-notice';
 import { RightsFacts } from './sound-parts';
-import { button } from './styles';
+import { alertBox, button } from './styles';
 
 /** record 는 알린 때의 마지막 기록이다. 읽지 못했으면 undefined 다. */
 export type Notice =
@@ -60,7 +60,7 @@ export function RightsNotice({ notice, busy, onCheck }: Props) {
   );
   if (error) return <ErrorNotice error={error}>{content}</ErrorNotice>;
   return (
-    <div role="alert" className="flex flex-col items-start gap-2 rounded-lg border border-danger bg-panel p-4 break-words">
+    <div role="alert" className={alertBox}>
       {content}
     </div>
   );

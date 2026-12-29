@@ -6,7 +6,7 @@ import { ChannelList } from '@/components/channel-list';
 import { channel, failure, loginScreen, networkError, page, renderApp, reply, session, stubApi } from './helpers';
 
 const push = vi.fn();
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useRouter: () => ({ push }) }));
 beforeEach(() => push.mockClear());
 
 const SESSION = 'GET /api/v1/auth/session';

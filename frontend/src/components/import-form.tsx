@@ -111,7 +111,7 @@ export function ImportForm() {
           id={`${id}-files`}
           type="file"
           name="files"
-          className={`${input} py-2 file:mr-3 file:underline`}
+          className={`${input} py-2 file:mr-3 file:underline decoration-line underline-offset-4 hover:decoration-ink`}
           aria-describedby={`${id}-files-hint`}
           onChange={(event) => void pick(event)}
           multiple

@@ -25,7 +25,7 @@ import {
 } from './helpers';
 
 let search = '';
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(search) }));
 
 const SESSION = 'GET /api/v1/auth/session';
 const CHANNELS = 'GET /api/v1/channels';

@@ -118,7 +118,7 @@ function ThreadView({ thread: { conversation, messages, olderCursor } }: { threa
 
   return (
     <>
-      <Link href={`/channels/conversations?id=${channelId}`} className="inline-flex min-h-11 items-center self-start underline">
+      <Link href={`/channels/conversations?id=${channelId}`} className="inline-flex min-h-11 items-center self-start underline decoration-line underline-offset-4 hover:decoration-ink">
         대화 목록
       </Link>
       <div className="flex flex-col gap-1">

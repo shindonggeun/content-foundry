@@ -17,7 +17,7 @@ import { currentCsrfToken } from '@/session/session';
 import { ErrorNotice } from './error-notice';
 import { NOTIFICATION_KINDS } from './notification-view';
 import { PushDevices } from './push-devices';
-import { button, heading, primaryButton } from './styles';
+import { button, heading, primaryButton, section, sectionHeading } from './styles';
 import { TextField } from './text-field';
 
 const KEY = 'notification-settings';
@@ -107,8 +107,8 @@ function MutedKinds({ loaded }: { loaded: NotificationSettings }) {
   }
 
   return (
-    <section aria-labelledby="kinds" className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <h2 id="kinds" className="font-semibold">
+    <section aria-labelledby="kinds" className={section}>
+      <h2 id="kinds" className={sectionHeading}>
         푸시로 받을 종류
       </h2>
       <p className="text-sm text-muted">바꾸면 바로 저장됩니다. 등록한 모든 기기에 적용됩니다.</p>
@@ -179,8 +179,8 @@ function QuietHoursForm({ loaded }: { loaded: NotificationSettings }) {
   }
 
   return (
-    <section aria-labelledby="quiet" className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4">
-      <h2 ref={title} id="quiet" tabIndex={-1} className="font-semibold">
+    <section aria-labelledby="quiet" className={section}>
+      <h2 ref={title} id="quiet" tabIndex={-1} className={sectionHeading}>
         조용한 시간
       </h2>
       <p role="status">{saved ? describe(saved) : '정하지 않았습니다'}</p>

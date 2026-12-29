@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { ApiError, ErrorCode } from '@/api/client';
+import { alertBox } from './styles';
 
 // 계약에 코드가 늘면 여기서 타입 검사가 실패한다
 const TITLES: Record<ErrorCode, string> = {
@@ -30,7 +31,7 @@ const TITLES: Record<ErrorCode, string> = {
 export function ErrorNotice({ error, children }: { error: ApiError; children?: ReactNode }) {
   const { status, code, message, traceId, details } = error;
   return (
-    <div role="alert" className="flex flex-col items-start gap-2 rounded-lg border border-danger bg-panel p-4 break-words">
+    <div role="alert" className={alertBox}>
       <p className="font-semibold text-danger">{code === null ? 'API 에 연결하지 못했습니다' : (TITLES[code] ?? code)}</p>
       <p>{message}</p>
       {details.length > 0 && (

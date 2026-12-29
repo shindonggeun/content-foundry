@@ -11,7 +11,7 @@ import { currentCsrfToken } from '@/session/session';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { button, heading, input, primaryButton } from './styles';
+import { button, heading, input, rows, primaryButton } from './styles';
 import { useSlug } from './use-channels';
 
 export function ConversationList() {
@@ -115,7 +115,7 @@ function Conversations({ channelId }: { channelId: string }) {
       {conversations.isPending && <p role="status">대화를 불러오는 중입니다</p>}
       {items?.length === 0 && <p>{contentId === null ? '대화가 없습니다' : '이 콘텐츠의 대화가 없습니다'}</p>}
       {items && items.length > 0 && (
-        <ul className="flex flex-col gap-3">
+        <ul className={rows}>
           {items.map((conversation) => (
             <ConversationItem
               key={conversation.conversationId}
@@ -152,11 +152,11 @@ function ConversationItem({ conversation, contentTitle }: { conversation: Conver
   const { conversationId, title, messageCount, lastMessageAt } = conversation;
   return (
     <li>
-      <Link href={`/conversations/view?id=${conversationId}`} className="flex flex-col gap-1 rounded-lg border border-line bg-panel p-4">
-        <span className="font-semibold break-words">{title ?? '제목 없는 대화'}</span>
+      <Link href={`/conversations/view?id=${conversationId}`} className="group flex flex-col gap-1 py-4">
+        <span className="font-semibold break-words group-hover:text-accent">{title ?? '제목 없는 대화'}</span>
         <span className="text-sm break-words text-muted">{contentTitle}</span>
         <span className="text-sm text-muted">
-          메시지 {messageCount}개{lastMessageAt && ` · 마지막 ${localTime(lastMessageAt)}`}
+          메시지 {messageCount}개{lastMessageAt && `, 마지막 ${localTime(lastMessageAt)}`}
         </span>
       </Link>
     </li>

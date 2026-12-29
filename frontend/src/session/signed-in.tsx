@@ -2,10 +2,9 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Header } from '@/components/header';
+import { Shell } from '@/components/header';
 import { MfaGate } from '@/components/mfa-gate';
 import { RecoveryCodes, RecoveryCodesLost } from '@/components/recovery-codes';
-import { page } from '@/components/styles';
 import { AnswersProvider } from '@/conversations/answers';
 import { forgetDrafts } from '@/conversations/drafts';
 import { ImportsProvider } from '@/files/imports';
@@ -51,12 +50,7 @@ export function SignedIn({ children }: { children: ReactNode }) {
   if (recovery && mfa.pending && mfa.enrolled) setRecovery(null);
 
   const close = () => setRecovery(null);
-  let screen = (
-    <>
-      <Header />
-      <main className={page}>{children}</main>
-    </>
-  );
+  let screen = <Shell>{children}</Shell>;
   if (Array.isArray(recovery)) screen = <RecoveryCodes codes={recovery} onDone={close} />;
   else if (recovery === 'lost' && mfa.enrolled) screen = <RecoveryCodesLost onDone={close} />;
 

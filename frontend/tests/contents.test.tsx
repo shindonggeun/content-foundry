@@ -22,6 +22,7 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
 }));
 beforeEach(() => visit(`id=${CHANNEL_ID}`));
@@ -66,7 +67,7 @@ function open(routes: Routes = {}, children = <ContentList />) {
 }
 const choose = (name: string) => screen.getByRole('button', { name });
 const pressed = () => screen.getAllByRole('button', { pressed: true }).map(({ textContent }) => textContent);
-const titles = () => screen.queryAllByRole('listitem').map((item) => item.querySelector('p')?.textContent);
+const titles = () => screen.queryAllByRole('listitem').map((item) => item.querySelector('a')?.textContent);
 const headings = () => screen.queryAllByRole('heading', { level: 2 }).map(({ textContent }) => textContent);
 
 it('채널 목록의 첫 링크가 콘텐츠다', async () => {
@@ -89,8 +90,8 @@ describe('목록', () => {
     expect(status.getAttribute('role')).toBe('status');
     expect(titles()).toEqual(['대본 있음', '방금 만듦']);
     const [script, draft] = screen.getAllByRole('listitem').map((item) => within(item));
-    script.getByText('1차 확인 대기 · 버전 3 · 장면 2개');
-    draft.getByText('초안 · 대본 없음');
+    for (const text of ['1차 확인 대기', '버전 3', '장면 2개']) script.getByText(text);
+    for (const text of ['초안', '대본 없음']) draft.getByText(text);
     expect(script.getByRole('link', { name: '대본 있음 열기' }).getAttribute('href')).toBe('/contents/view?id=a');
     expect([...document.querySelectorAll('li:first-child time')].map((time) => time.getAttribute('datetime'))).toEqual([
       '2026-10-01T03:04:05.123456Z',
@@ -176,8 +177,9 @@ describe('목록', () => {
       ...empty(all),
       [LIST]: () => contents([content('가', { contentId: 'a', state: 'CANCELLED' }), content('나', { contentId: 'b', state: 'CORRECTION_REQUIRED' })]),
     });
-    await screen.findByText('취소됨 · 대본 없음');
-    screen.getByText('정정 필요 · 대본 없음');
+    await screen.findByText('취소됨', { selector: 'li *' });
+    screen.getByText('정정 필요', { selector: 'li *' });
+    expect(screen.getAllByText('대본 없음')).toHaveLength(2);
     for (const name of ['확인할 것', '진행 중', '멈춤', '예약됨', '공개됨']) {
       await user.click(choose(name));
       await screen.findByText('이 구분의 콘텐츠가 없습니다');
@@ -243,7 +245,12 @@ describe('보기', () => {
     openView({ [VIEW]: () => reply(200, withScript('한글', { state: 'CORRECTION_REQUIRED' })), [REVISION]: () => reply(200, revision()) });
     await screen.findByText('한글의 탄생');
     const [first, second] = screen.getAllByRole('listitem').map((item) => within(item));
-    first.getByRole('heading', { name: '장면 1 · 목표 4.5초' });
+    first.getByRole('heading', { name: '장면 1 목표 4.5초' });
+    // 띠의 칸은 장면 길이에 비례하고 그 장면으로 이어진다
+    const strip = within(screen.getByRole('navigation', { name: '장면 구성' })).getAllByRole('link');
+    expect(strip.map((link) => link.getAttribute('href'))).toEqual(['#scene-1', '#scene-2']);
+    expect(strip.map((link) => link.style.flexGrow)).toEqual(['4500', '6000']);
+    for (const link of strip) expect(document.querySelector(link.getAttribute('href')!)).not.toBeNull();
     const texts = (scene: typeof first) => scene.getAllByRole('definition').map(({ textContent }) => textContent);
     expect(texts(first)).toEqual(['첫 줄\n둘째 줄', '<b>1443년</b>', '궁궐']);
     expect(first.getAllByRole('definition')[0].className).toContain('whitespace-pre-wrap');

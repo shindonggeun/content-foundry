@@ -55,7 +55,7 @@ export const mayHaveUsedQuota = ({ text, answer }: Message) =>
 export const MessageItem = memo(function MessageItem({ message }: { message: Message }) {
   const { role, text, createdAt, answer } = message;
   return (
-    <li className={`flex flex-col gap-2 rounded-lg border border-line p-4 ${role === 'USER' ? 'ml-6' : 'bg-panel'}`}>
+    <li className={`flex flex-col gap-2 ${role === 'USER' ? 'ml-10 rounded-2xl bg-surface p-4' : 'py-2'}`}>
       <p className="text-sm text-muted">
         <span className="font-semibold">{role === 'USER' ? '질문' : '답변'}</span> <time dateTime={createdAt}>{localTime(createdAt)}</time>
       </p>

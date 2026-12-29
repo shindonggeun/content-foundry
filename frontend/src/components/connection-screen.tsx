@@ -7,7 +7,7 @@ import { useSession } from '@/session/auth-gate';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { button, heading } from './styles';
+import { button, heading, section, sectionHeading } from './styles';
 import { chatGptQuery } from './use-chatgpt';
 
 const LOGIN_COMMAND = 'java -jar api.jar chatgpt login --login-id <관리자 로그인 ID>';
@@ -39,8 +39,8 @@ function ChatGpt({ userId }: { userId: string }) {
   const readTarget = async () => targetOf(await client.fetchQuery(query));
 
   return (
-    <section aria-labelledby="chatgpt" className="flex flex-col gap-4 rounded-lg border border-line bg-panel p-4">
-      <h2 id="chatgpt" className="font-semibold">
+    <section aria-labelledby="chatgpt" className={section}>
+      <h2 id="chatgpt" className={sectionHeading}>
         ChatGPT
       </h2>
       {connection.isPending && <p role="status">연결 상태를 불러오는 중입니다</p>}
@@ -93,7 +93,7 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
         <dd>{lastRefreshedAt ? localTime(lastRefreshedAt) : '없음'}</dd>
       </dl>
       {disconnected && unconfirmed && (
-        <p role="alert" className="rounded-lg border border-danger p-4">
+        <p role="alert" className="rounded-lg bg-danger-soft p-4">
           ChatGPT 쪽의 해지를 확인하지 못했습니다. ChatGPT 설정에서 이 앱의 연결을 직접 끊으세요.
         </p>
       )}
@@ -102,7 +102,7 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
         <div className="flex flex-col gap-2">
           <h3 className="font-semibold">서버에서 로그인</h3>
           <p>이 화면에서는 로그인할 수 없습니다. API 가 있는 서버에서 아래 명령을 실행하세요.</p>
-          <code className="rounded border border-line p-3 break-all select-all">{LOGIN_COMMAND}</code>
+          <code className="rounded-lg bg-surface p-3 break-all select-all">{LOGIN_COMMAND}</code>
           <p className="text-sm text-muted">SSH 터널과 컨테이너 절차는 저장소의 docs/chatgpt-connection.md 에 있습니다.</p>
         </div>
       )}

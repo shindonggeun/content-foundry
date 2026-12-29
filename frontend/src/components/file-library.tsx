@@ -10,8 +10,9 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, RIGHTS } from './file-parts';
+import { Meta } from './meta';
 import { seconds } from './sound-parts';
-import { button, heading } from './styles';
+import { button, choiceButton, heading, row, rowLink, rows, section, sectionHeading } from './styles';
 import { useSlug } from './use-channels';
 
 /** 주소는 사람이 고칠 수 있다. 모르는 값은 전체로 본다. */
@@ -98,7 +99,7 @@ function Library({ channelId, kind, rightsStatus }: Props) {
       <Filter label="이용 권리" names={RIGHTS} value={rightsStatus} onChange={(value) => filterBy('rights', value)} />
       <p className="text-sm text-muted">
         소리의 이용 기한이 지났는지는 이용 권리에 반영되지 않습니다. 기한은{' '}
-        <Link href={`/channels/sounds?id=${channelId}`} className="underline">
+        <Link href={`/channels/sounds?id=${channelId}`} className="underline decoration-line underline-offset-4 hover:decoration-ink">
           음악과 효과음
         </Link>
         에서 확인하세요.
@@ -108,7 +109,7 @@ function Library({ channelId, kind, rightsStatus }: Props) {
         {result}
       </p>
       {items && items.length > 0 && (
-        <ul className="flex flex-col gap-3">
+        <ul className={rows}>
           {items.map((asset) => (
             <FileItem key={asset.assetId} asset={asset} />
           ))}
@@ -139,10 +140,10 @@ function Library({ channelId, kind, rightsStatus }: Props) {
 
 function Usage({ usage }: { usage: StorageUsage }) {
   const amount = ({ fileCount, totalBytes }: { fileCount: number; totalBytes: number }) =>
-    `${fileCount}개 · ${fileSize(totalBytes)}`;
+    `${fileCount}개, ${fileSize(totalBytes)}`;
   return (
-    <section aria-label="저장 용량" className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <h2 className="font-semibold">채널 전체 저장 용량</h2>
+    <section aria-label="저장 용량" className={section}>
+      <h2 className={sectionHeading}>채널 전체 저장 용량</h2>
       <p>전체 {amount(usage)}</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 text-sm">
         {usage.byKind.map((of) => (
@@ -178,7 +179,7 @@ export function Filter<T extends string>({
         <button
           key={name}
           type="button"
-          className={`${button} aria-pressed:border-2 aria-pressed:border-accent aria-pressed:font-semibold`}
+          className={choiceButton}
           aria-pressed={value === choice}
           onClick={() => onChange(choice)}
         >
@@ -195,32 +196,35 @@ function FileItem({ asset }: { asset: Asset }) {
   const { assetId, kind, mediaType, sizeBytes, durationMs, readyAt, rightsStatus, sourceNote } = asset;
   const title = sourceNote ?? '출처 메모 없음';
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <p className="font-semibold break-words">{title}</p>
-      <p id={`${id}-traits`} className="text-sm break-words text-muted">
-        {[KIND_NAMES[kind], mediaType, fileSize(sizeBytes), durationMs !== null && seconds(durationMs)]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
-      {readyAt && (
-        <p id={`${id}-ready`} className="text-sm text-muted">
-          확정 <time dateTime={readyAt}>{localTime(readyAt)}</time>
-        </p>
-      )}
-      <p>
+    <li className={row}>
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <Link
+          href={`/files/view?id=${assetId}`}
+          aria-label={`${title} 열기`}
+          aria-describedby={`${id}-traits`}
+          className={rowLink}
+        >
+          {title}
+        </Link>
         <Rights status={rightsStatus} />
-        {kind === 'AUDIO' && rightsStatus === 'CLEARED' && (
-          <span className="text-sm break-keep text-muted"> 이용 기한은 반영되지 않습니다</span>
-        )}
-      </p>
-      <Link
-        href={`/files/view?id=${assetId}`}
-        aria-label={`${title} 열기`}
-        aria-describedby={`${id}-traits ${id}-ready`}
-        className={`${button} self-start`}
-      >
-        열기
-      </Link>
+      </div>
+      <Meta
+        id={`${id}-traits`}
+        items={[
+          KIND_NAMES[kind],
+          mediaType,
+          fileSize(sizeBytes),
+          durationMs !== null && seconds(durationMs),
+          readyAt && (
+            <>
+              확정 <time dateTime={readyAt}>{localTime(readyAt)}</time>
+            </>
+          ),
+        ]}
+      />
+      {kind === 'AUDIO' && rightsStatus === 'CLEARED' && (
+        <p className="text-sm text-muted">이용 기한은 반영되지 않습니다</p>
+      )}
     </li>
   );
 }

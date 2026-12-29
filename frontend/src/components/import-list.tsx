@@ -6,7 +6,7 @@ import type { ImportItem, Step } from '@/files/import-file';
 import { useImports } from '@/files/imports';
 import { ErrorNotice } from './error-notice';
 import { fileSize, Rights, StorageHint } from './file-parts';
-import { button } from './styles';
+import { button, rows, row, sectionHeading } from './styles';
 
 const STEPS: Record<Step, string> = {
   waiting: '차례를 기다리는 중',
@@ -27,7 +27,7 @@ export function ImportList() {
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <section className="flex flex-col gap-3">
-      <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">이번에 가져온 파일</h2>
+      <h2 ref={heading} tabIndex={-1} className={sectionHeading}>이번에 가져온 파일</h2>
       <p className="text-sm text-muted">
         보관함 전체가 아닙니다. 새로고침하면 이 목록은 사라지지만, 가져온 파일은 채널의 파일 보관함에서 다시 열 수
         있습니다.
@@ -35,7 +35,7 @@ export function ImportList() {
       {items.length === 0 ? (
         <p>아직 없습니다</p>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className={rows}>
           {items.map((item) => (
             <Item key={item.id} item={item} onRemoved={() => heading.current?.focus()} />
           ))}
@@ -61,12 +61,12 @@ export function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => v
   if (step === 'uploading' && doneBytes >= file.size) status = '다 보냈습니다. 서버가 저장하는 중';
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+    <li className={row}>
       <p ref={name} id={nameId} tabIndex={-1} className="font-semibold break-all">
         {file.name}
       </p>
       <p className="text-sm break-all text-muted">
-        {channel.slug} · {fileSize(file.size)}
+        {channel.slug}, {fileSize(file.size)}
       </p>
       <div className="flex items-center justify-between gap-2">
         <p role="status">{failed ? `가져오지 못했습니다 (${STEPS[step]} 멈춤)` : status}</p>

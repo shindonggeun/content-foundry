@@ -70,7 +70,7 @@ export function TotpEnrollment({ onCancel }: { onCancel?: () => void }) {
     <>
       <StepHeading key="secret-title">인증 앱에 등록</StepHeading>
       <p>인증 앱에 아래 비밀값을 직접 입력하세요. 시간 기준, 6자리입니다. 이 화면을 벗어나면 다시 볼 수 없습니다.</p>
-      <p className="rounded-lg border border-line bg-panel p-4 font-mono break-words">
+      <p className="rounded-lg bg-surface p-4 font-mono break-words">
         {enrollment.secret.match(/.{1,4}/g)?.join(' ')}
       </p>
       <a href={enrollment.otpauthUri} className={button}>

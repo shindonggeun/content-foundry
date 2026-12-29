@@ -112,7 +112,7 @@ function Form({ channelId }: { channelId: string }) {
       {missed && (
         <p role="status">
           앞에서 보낸 글로 콘텐츠를 만들었습니다.{' '}
-          <Link href={`/contents/view?id=${missed.contentId}`} className="break-words underline">
+          <Link href={`/contents/view?id=${missed.contentId}`} className="break-words underline decoration-line underline-offset-4 hover:decoration-ink">
             {missed.topic.title} 상세
           </Link>
         </p>
@@ -169,7 +169,7 @@ function Form({ channelId }: { channelId: string }) {
           <p>
             이미 보낸 글이라 고칠 수 없습니다. 새로 쓰면 이 글을 버리고 다른 콘텐츠를 만듭니다. 앞에서 보낸 주제나 콘텐츠가
             이미 만들어졌을 수 있으니 먼저{' '}
-            <Link href={`/channels/contents?id=${channelId}`} className="underline">
+            <Link href={`/channels/contents?id=${channelId}`} className="underline decoration-line underline-offset-4 hover:decoration-ink">
               콘텐츠 목록
             </Link>
             에서 확인하세요.

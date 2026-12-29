@@ -26,6 +26,7 @@ import {
 let search = '';
 const replace = vi.fn();
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
   useSearchParams: () => new URLSearchParams(search),
   useRouter: () => ({ replace }),
 }));
@@ -112,8 +113,9 @@ describe('목록', () => {
   it('종류마다 적은 값과 권리 상태, 상세 링크를 보이고 확인할 소리를 불러온 것에서만 센다', async () => {
     const api = stubApi({ ...base(), [LIST]: () => sounds([audioTrack({ bpm: 90 }), effect], 'a+b') });
     const { user } = renderApp(<SoundList />);
-    await screen.findByText('음악 · 61.5초 · calm · 90 BPM · -14 LUFS');
-    screen.getByText('효과음 · 0.8초 · 전환');
+    await screen.findByText('90 BPM');
+    for (const text of ['음악', '61.5초', 'calm', '-14 LUFS']) item('잔잔한 피아노').getByText(text);
+    for (const text of ['효과음', '0.8초', '전환']) item('휙').getByText(text);
     item('잔잔한 피아노').getByText('권리 기록 없음');
     item('휙').getByText('사용 가능으로 기록됨');
     expect(screen.getByRole('link', { name: '잔잔한 피아노 상세' }).getAttribute('href')).toBe(`/sounds/view?id=${TRACK_ID}`);

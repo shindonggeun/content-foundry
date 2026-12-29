@@ -1,4 +1,5 @@
 import type { ApiError, Asset } from '@/api/client';
+import { badge, dangerBadge } from './styles';
 
 export function localTime(instant: string): string {
   const date = new Date(instant);
@@ -22,8 +23,8 @@ export const RIGHTS: Record<Asset['rightsStatus'], string> = {
 };
 
 export function Rights({ status }: { status: Asset['rightsStatus'] }) {
-  const style = status === 'CLEARED' ? 'border-line' : 'border-2 border-danger font-semibold text-danger';
-  return <span className={`inline-block rounded border px-2 py-0.5 text-sm ${style}`}>{RIGHTS[status]}</span>;
+  const style = status === 'CLEARED' ? badge : dangerBadge;
+  return <span className={style}>{RIGHTS[status]}</span>;
 }
 
 /** 저장소가 꺼진 것과 동시 전송 한도가 찬 것이 같은 503 이라 둘 다 안내한다. */

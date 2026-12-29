@@ -9,7 +9,7 @@ import { currentCsrfToken, recheckSession } from '@/session/session';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { button, heading } from './styles';
+import { button, heading, section } from './styles';
 
 // 계약에 종류가 늘면 여기서 타입 검사가 실패한다
 export const NOTIFICATION_KINDS: Record<NotificationKind, string> = {
@@ -70,7 +70,7 @@ function Details({ notificationId }: { notificationId: string }) {
 
   const { kind, text, occurredAt, readAt, subjectType, subjectId } = data;
   return (
-    <section aria-label={NOTIFICATION_KINDS[kind]} className="flex flex-col items-start gap-3 rounded-lg border border-line bg-panel p-4">
+    <section aria-label={NOTIFICATION_KINDS[kind]} className={`${section} items-start`}>
       <p className="text-sm text-muted">{NOTIFICATION_KINDS[kind]}</p>
       <p className="font-semibold break-words">{text}</p>
       <p className="text-sm text-muted">
@@ -78,7 +78,7 @@ function Details({ notificationId }: { notificationId: string }) {
       </p>
       {readAt !== null && (
         <p className="text-sm text-muted">
-          읽음 · 처음 읽은 시각 <time dateTime={readAt}>{localTime(readAt)}</time>
+          읽음, 처음 읽은 시각 <time dateTime={readAt}>{localTime(readAt)}</time>
         </p>
       )}
       {subjectType !== 'NONE' && (

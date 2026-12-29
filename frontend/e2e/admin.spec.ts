@@ -131,7 +131,7 @@ test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async
   await createChannel(page, slug);
   await page.getByRole('link', { name: `${slug} 파일 보관함` }).click();
   await expect(page.getByText('확정한 파일이 없습니다')).toBeVisible();
-  await expect(page.getByText('전체 0개 · 0B')).toBeVisible();
+  await expect(page.getByText('전체 0개, 0B')).toBeVisible();
   await expectNoOverflow(page);
 });
 
