@@ -7,11 +7,11 @@ import foundry.application.discovery.DiscoverySchedule
 import foundry.application.discovery.FeedPort
 import foundry.application.discovery.TopicCandidateStore
 import foundry.application.discovery.TopicSourceStore
-import foundry.application.job.JobCompletion
-import foundry.application.job.JobStore
-import foundry.application.job.OutboxStore
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.search.adapter.out.http.webGet
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import org.springframework.boot.context.properties.ConfigurationProperties

@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.adapter.metrics.JobMetrics
-import foundry.adapter.metrics.WorkflowStateGauges
-import foundry.adapter.persistence.WorkflowStats
-import foundry.application.job.AcceptResult
+import foundry.domainlayer.job.adapter.out.metrics.JobMetrics
+import foundry.domainlayer.job.adapter.out.metrics.WorkflowStateGauges
+import foundry.domainlayer.job.adapter.out.persistence.WorkflowStats
+import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.storage.adapter.out.metrics.MeteredObjectStorage

@@ -1,17 +1,17 @@
 package foundry
 
-import foundry.application.job.AcceptResult
-import foundry.application.job.AcceptedJob
-import foundry.application.job.InboxStore
-import foundry.application.job.JobAcceptance
-import foundry.application.job.JobCommand
-import foundry.application.job.JobCompletion
-import foundry.application.job.JobStatus
-import foundry.application.job.JobStore
-import foundry.application.job.JobType
-import foundry.application.job.OutboxStore
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.job.application.port.out.InboxStore
+import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.service.JobAcceptance
+import foundry.domainlayer.job.application.service.JobCompletion
+import foundry.domainlayer.job.domain.model.AcceptResult
+import foundry.domainlayer.job.domain.model.AcceptedJob
+import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
 import foundry.domainlayer.provider.domain.model.ProviderRequest

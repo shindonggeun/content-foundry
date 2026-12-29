@@ -1,6 +1,6 @@
 package foundry.application.discovery
 
-import foundry.application.job.JobStatus
+import foundry.domainlayer.job.domain.model.JobStatus
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID

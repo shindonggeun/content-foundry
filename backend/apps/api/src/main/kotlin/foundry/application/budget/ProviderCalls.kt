@@ -1,7 +1,7 @@
 package foundry.application.budget
 
-import foundry.application.job.PermanentJobException
-import foundry.application.job.RetryableJobException
+import foundry.domainlayer.job.domain.model.PermanentJobException
+import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.provider.domain.model.PreparedRequest
 import foundry.domainlayer.provider.domain.model.ProviderInput

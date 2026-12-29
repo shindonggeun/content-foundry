@@ -1,7 +1,7 @@
 package foundry.application.notification
 
-import foundry.application.job.EventEnvelope
-import foundry.application.job.OutboxStore
+import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.domain.model.EventEnvelope
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional

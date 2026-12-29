@@ -2,7 +2,6 @@ package foundry
 
 import foundry.application.budget.ReceiptMismatchException
 import foundry.application.discovery.CandidateStateConflictException
-import foundry.application.job.JobStateConflictException
 import foundry.domainlayer.asset.application.service.TransferLimitExceededException
 import foundry.domainlayer.asset.domain.model.AssetStateConflictException
 import foundry.domainlayer.asset.domain.model.UploadInterruptedException
@@ -14,6 +13,7 @@ import foundry.domainlayer.auth.application.service.TooManyAttemptsException
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
 import foundry.domainlayer.conversation.domain.model.ProviderPausedException
+import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.storage.domain.model.StorageUnavailableException
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ApprovalStaleException

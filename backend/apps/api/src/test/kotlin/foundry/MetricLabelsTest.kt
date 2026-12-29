@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.job.DeadLetterReason
-import foundry.application.job.IgnoreReason
-import foundry.application.job.JobType
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.job.domain.model.DeadLetterReason
+import foundry.domainlayer.job.domain.model.IgnoreReason
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.global.metrics.CallOperation
 import foundry.global.metrics.CallOutcome
 import foundry.global.metrics.CallTarget
