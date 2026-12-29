@@ -3,11 +3,8 @@ package foundry
 import com.zaxxer.hikari.HikariDataSource
 import foundry.adapter.discovery.DiscoveryScheduleLoop
 import foundry.adapter.discovery.FeedReader
-import foundry.adapter.push.PushLoop
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.FeedPort
-import foundry.application.notification.NotificationRequests
-import foundry.application.notification.PushKeys
 import foundry.domainlayer.asset.application.service.TempUploadSweeper
 import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
@@ -26,6 +23,9 @@ import foundry.domainlayer.job.adapter.out.kafka.OutboxRelayLoop
 import foundry.domainlayer.job.application.port.out.JobHandler
 import foundry.domainlayer.job.application.service.JobJoin
 import foundry.domainlayer.job.application.service.JobRunner
+import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
+import foundry.domainlayer.notification.application.port.out.PushKeys
+import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort

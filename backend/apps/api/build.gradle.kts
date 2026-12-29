@@ -29,7 +29,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     // 내보내는 형식만 쓴다. 경로는 global/metrics 의 별도 포트가 연다
     implementation("io.micrometer:micrometer-registry-prometheus")
-    // 자동 구성은 쓰지 않는다. 역할별 설정은 adapter/kafka 에 있다
+    // 자동 구성은 쓰지 않는다. 역할별 설정은 job 과 notification 의 kafka 어댑터에 있다
     implementation("org.springframework.kafka:spring-kafka")
     // MinIO 저장(S3 API). 동기 스트리밍만 쓰므로 netty 와 apache 클라이언트를 빼고 JDK 연결을 쓴다
     implementation(platform("software.amazon.awssdk:bom:2.61.7"))

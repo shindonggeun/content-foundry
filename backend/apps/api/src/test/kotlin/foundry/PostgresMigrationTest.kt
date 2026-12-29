@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.notification.DeliveryStatus
-import foundry.application.notification.NotificationKind
-import foundry.application.notification.SubjectType
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.notification.domain.model.DeliveryStatus
+import foundry.domainlayer.notification.domain.model.NotificationKind
+import foundry.domainlayer.notification.domain.model.SubjectType
 import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.hash.sha256Hex
 import foundry.global.hash.stableHash
