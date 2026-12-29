@@ -1,6 +1,6 @@
 # 인터페이스와 데이터 계약
 
-이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE는 #22)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
+이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다.
 
 ## PostgreSQL과 일관성
 
@@ -23,6 +23,7 @@
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
 - 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(`CHANNEL`, `REVISION`. 지금 만드는 것은 `CHANNEL`뿐)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
+- `REVISION` 작업의 `subject_version`은 `revision_no`이고 `jobs.input`에는 대본 승인의 ID(`scriptApprovalId`)가 들어간다. 같은 revision을 다시 승인하면 업무 키가 달라져, 승인이 무효가 돼 막힌 작업과 겹치지 않고 새로 만들 수 있다.
 - 사람이 접수한 발굴 실행은 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다. 같은 항목을 여러 번 읽어도 신호는 하나다. 예약 실행은 `scheduledDate`(채널 시간대의 날짜)를 넣어 하루에 하나만 생긴다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
@@ -79,7 +80,8 @@
 - 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니면 409 `CONTENT_STATE_CONFLICT`다.
 - 승인은 `ASSETS_PENDING`, 반려는 `SCRIPT_READY`로 옮기고 `contents.version`을 1 올린다. 결정, 상태, 감사 기록은 한 트랜잭션이다. 메모는 결정에만 남고 감사와 제작 기록에는 넣지 않는다.
 - 새 revision을 저장하면 이전 승인은 무효다. 승인받은 내용으로 되돌려도 새 revision이라 다시 검수한다. 같은 내용을 다시 저장하면 revision이 생기지 않아 승인이 유지된다.
-- 승인이 필요한 작업은 아직 없다. 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
+- 승인이 필요한 작업을 만드는 기능은 아직 없다(#46, #48). 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
+- 작업을 만든 뒤에도 승인은 무효가 될 수 있다. worker는 명령을 수락할 때 같은 판정을 다시 하고, 작업에 적힌 승인이 지금 유효한 승인이 아니면 실행하지 않고 `BLOCKED`로 둔다([수락 판정](workflow-design.md#수락-판정)). 수락한 뒤의 변경은 막지 않으므로, 외부에 요청을 보내는 작업은 보내기 직전에 한 번 더 확인해야 한다.
 - 승인을 거두는 요청은 없다. 승인한 뒤에는 새 revision을 저장해야 무효가 된다.
 - 같은 `Idempotency-Key`로 다시 보낸 승인은 처음의 201을 그대로 답한다. 지금도 유효한지는 조회의 `effectiveApprovalId`로 본다.
 - `GET /api/v1/revisions/{id}/script-approvals`는 마지막 결정부터 100개와 지금 유효한 승인의 ID를 준다. 결정한 사람은 응답에 없다.
@@ -131,9 +133,10 @@
 | 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
+| 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`와 `contentId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
-| 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
+| 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
 | 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력과 지금 유효한 승인. 규칙은 위 [대본 승인](#대본-승인) |
 | 그 밖의 승인 | evidence/render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
@@ -145,8 +148,6 @@
 | 알림 설정 | `GET /api/v1/notification-settings`, `PUT/DELETE .../muted-kinds/{kind}`, `PUT/DELETE .../quiet-hours` | 푸시로 받지 않을 종류와 조용한 시간. 알림함에는 그대로 쌓임 |
 | 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
 | 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 정산은 아래 규칙을 따른다 |
-
-SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
 오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
@@ -235,6 +236,33 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
 - 이 프록시를 지나는 SSE는 30초보다 짧은 간격으로 heartbeat를 보낸다.
+
+### 작업 조회
+
+- 채널 멤버면 볼 수 있다. 목록의 순서는 만든 시각과 작업 ID의 역순이다. 쪽을 넘기는 사이 상태가 바뀐 작업은 `status`로 거른 다음 쪽에서 빠지거나 새로 나올 수 있다.
+- `subjectType`은 `CHANNEL`이나 `REVISION`이다. `REVISION`이면 `contentId`와 `revisionId`가 있다. `contentId`로 거르면 지난 revision의 작업도 나온다. 이 채널의 콘텐츠가 아니면 없는 콘텐츠와 같게 빈 목록이다.
+- 실패한 이유는 `lastErrorCode`와 시도의 `errorCode`에 코드로만 준다. 예외 메시지와 공급사의 응답은 저장하지 않으므로 응답에도 없다.
+- 서버가 모르는 종류의 작업은 목록에서 뺀다. 새 버전을 배포하는 동안 이전 버전이 답할 때 생긴다.
+- `BLOCKED`와 `APPROVAL_STALE`인 작업은 승인이 무효가 돼 다음 실행을 막은 것이다. `retry`는 409이고 `cancel`만 받는다. 다시 승인하면 새 작업을 만든다.
+
+### 콘텐츠 진행 스트림
+
+`GET /api/v1/contents/{id}/events`는 화면이 다시 읽을 때를 알리는 신호다. 바뀔 때마다 지금 상태 전체를 한 사건으로 보내고 지난 변경은 재생하지 않는다. 받은 사건은 앞의 것을 통째로 대신한다([ADR-058](decisions.md)).
+
+| 줄 | 때와 값 |
+| --- | --- |
+| `retry:` | 항상 첫 줄. 다시 연결할 때까지의 밀리초. 보통 3000, 자리가 없으면 10000 |
+| `event: snapshot` | 처음 한 번, 그 뒤로는 바뀐 뒤 약 1초 안에. `data`는 `{contentId, version, state, revisionNo, jobs}`이고 `jobs`는 현재 revision을 대상으로 하는 작업의 상태별 개수 |
+| `id:` | snapshot마다 하나. 콘텐츠의 버전과, 그 작업들의 ID, 상태, generation을 묶은 값으로 만든다. 형식에 기대지 않는다 |
+| `:` | 10초 동안 보낸 것이 없을 때의 heartbeat |
+
+- 작업의 상태가 바뀌어도 `version`은 그대로다. 화면은 사건이 올 때마다 콘텐츠와 작업 목록을 다시 읽는다. 한 스트림 안에서 `version`은 줄지 않는다.
+- 브라우저가 보낸 `Last-Event-ID`가 지금의 `id`와 같으면 바뀔 때까지 heartbeat만 보낸다. 다르거나 없거나 형식이 틀리면 지금 상태를 보낸다. 400으로 거절하면 `EventSource`가 멈춘다.
+- 형식 오류 400, 세션 401, 권한 404는 스트림을 열기 전에 보통의 오류 본문으로 답한다.
+- 서버는 1초마다 세션과 멤버십을 다시 확인한다. 로그아웃, 세션 만료, 사용자 비활성, 2단계 인증 대기, 멤버십 상실이면 그 뒤의 변경을 보내지 않고 닫는다. 이유는 알리지 않는다. 다시 연결하면 401이나 404를 받는다. 스트림을 열어 두어도 세션의 만료는 늘지 않는다.
+- 스트림은 10분이 지나거나 서버가 멈출 때도 닫힌다. DB를 읽지 못하는 동안에는 heartbeat만 보내고 20초 동안 이어지면 닫는다. DB 연결을 기다리는 동안(최대 30초)에는 heartbeat도 나가지 않는다.
+- 서버마다 50개까지 연다. 넘으면 snapshot 하나를 보내고 닫는다. `Last-Event-ID`가 같아도 보낸다. 화면은 10초마다 다시 받는 것과 같다.
+- `EventSource`는 연결이 끊기면 스스로 다시 연결하지만 200이 아닌 응답을 받으면 영구히 멈춘다. API나 화면 서버를 다시 띄우는 동안의 500과 502도 그렇다. 그래서 화면은 `readyState`가 `CLOSED`가 되면 `GET /auth/session`으로 세션을 확인하고, 유효하면 간격을 두고 `EventSource`를 새로 연다. 콘텐츠를 조회해 404면 다시 열지 않는다. 새로 연 것은 `Last-Event-ID`를 보내지 않으므로 지금 상태부터 받는다.
 
 ### 채널 제작 설정
 
@@ -497,13 +525,15 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다. 의존이 풀려 나가는 명령의 `occurredAt`은 풀린 시각이고 `causationId`는 마지막으로 푼 결과 이벤트의 `eventId`다.
 
-작업이 성공하면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를, 더 시도하지 않는 실패로 끝나면 `JOB_FAILED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다. lease 회수가 끝낸 실패는 원인 이벤트가 없어 `causationId`가 null이다. 실패의 이유는 이벤트에 넣지 않고 `jobs.last_error_code`에 둔다. `RETRY_WAIT`와 `NEEDS_RECONCILIATION`은 끝난 것이 아니라 이벤트가 없다.
+작업이 성공하면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를, 더 시도하지 않는 실패로 끝나면 `JOB_FAILED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다. lease 회수가 끝낸 실패는 원인 이벤트가 없어 `causationId`가 null이다. 실패의 이유는 이벤트에 넣지 않고 `jobs.last_error_code`에 둔다. `RETRY_WAIT`, `NEEDS_RECONCILIATION`, `BLOCKED`는 끝난 것이 아니라 이벤트가 없다.
 
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
-| `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | `CHANNEL`, `subjectVersion`은 작업과 같음 | 빈 객체 |
+| `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | 작업의 명령과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
+
+대상이 revision인 작업(`REVISION`)의 명령과 결과 이벤트는 `aggregateType`이 `CONTENT`이고 `aggregateId`와 `contentId`가 콘텐츠, `revisionId`가 그 revision이다. `subjectVersion`은 `revision_no`다. 이런 종류의 작업은 아직 없다. 채널이 대상인 작업은 `aggregateType`이 `CHANNEL`이고 `contentId`와 `revisionId`가 null이다.
 
 알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다. 종류를 더한 버전에서 되돌리면 그 종류는 목록과 설정에서 빠지고 푸시로 나가지 않는다.
 
@@ -520,7 +550,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `JOB_CANCELLED` | `from`, `to`(`CANCELLED` 또는 `NEEDS_RECONCILIATION`), `generation` |
 | `JOB_RECONCILED` | `resolution`, `from`, `generation`. 앞의 오류가 있었으면 `lastErrorCode` |
 
-`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`이고 나머지는 작업 종류가 정한다.
+`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`이고 뒤의 둘은 작업에만 있다. 나머지는 작업 종류가 정한다.
 
 | `outcome` | 뜻 |
 | --- | --- |

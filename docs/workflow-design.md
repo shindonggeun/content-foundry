@@ -46,10 +46,10 @@ sequenceDiagram
 
 1. API 또는 Orchestrator가 대상 버전·승인·권한을 확인하고 job과 outbox를 한 번에 커밋한다. API는 커밋 뒤 `202`와 job 식별자를 반환한다.
 2. Relay는 `FOR UPDATE SKIP LOCKED`로 짧게 claim하고 트랜잭션을 종료한 뒤 전송한다. Broker ACK 후 현재 relay claim과 일치할 때 `SENT`로 갱신한다. 전송 전 중단은 다시 claim하고, ACK 이후 `SENT` 이전 중단은 같은 `eventId`를 다시 발행한다. 자세한 규칙은 아래 [Relay](#relay)에 있다.
-3. Listener는 envelope와 payload를 검증하고 수락 트랜잭션 전에 실행 자리를 잡는다. ACK한 작업에는 반드시 자리가 있어야 하기 때문이다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·승인 버전을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다. 판정 순서는 아래 [수락 판정](#수락-판정)에 있다.
+3. Listener는 envelope와 payload를 검증하고 수락 트랜잭션 전에 실행 자리를 잡는다. ACK한 작업에는 반드시 자리가 있어야 하기 때문이다. 하나의 트랜잭션에서 inbox 유일성, 채널, 현재 job 상태·generation·유효한 승인을 검증하고 lease와 attempt를 기록한다. 중복 및 오래된 명령의 무효 처리도 커밋 결과로 확정한다. 재시도 가능한 DB 실패는 전체를 롤백한다. 판정 순서는 아래 [수락 판정](#수락-판정)에 있다.
 4. Consumer thread에서 트랜잭션 반환 이후 offset ACK를 호출한다. 초기 설계값은 record listener, `enable.auto.commit=false`, `MANUAL_IMMEDIATE`, `asyncAcks=false`, `syncCommits=true`다. 이전의 미처리 레코드를 건너뛰도록 같은 partition의 후속 offset을 커밋하지 않게 테스트한다. 포화 시 pause/resume과 제한된 poll 배치로 소비를 조절한다. 자세한 규칙은 아래 [실행과 완료](#실행과-완료)에 있다.
 5. 잡아 둔 자리에서 업무를 실행한다. 실행 직전에 heartbeat를 한 번 보내 lease가 살아 있는지 먼저 확인한다. lease heartbeat·완료는 `jobId + generation + leaseToken + RUNNING + 유효 임대` 조건을 검사한다. 처리 시간은 DB 서버 시각을 기준으로 판단한다. 결과 행과 outbox는 한 트랜잭션으로 반영하고 자리를 반납한다. ACK 또는 submit에서 스레드가 종료되더라도 기록된 lease가 복구 근거다.
-6. Orchestrator는 결과의 전달 순서와 무관하게 DB에 있는 필수 dependency 성공, 현재 revision과 승인 상태를 읽는다. 후속 job은 `WAITING_DEPENDENCY`로 미리 만들어 두고, 병렬 결과 경쟁은 상태 CAS와 outbox 유일 키로 해결해 `READY` 전이와 명령을 한 번만 만든다. 자세한 규칙은 아래 [완료 결합](#완료-결합)에 있다.
+6. Orchestrator는 결과의 전달 순서와 무관하게 DB에 있는 필수 dependency 성공을 읽는다. 현재 revision과 승인은 그 뒤의 명령을 worker가 수락할 때 확인한다. 후속 job은 `WAITING_DEPENDENCY`로 미리 만들어 두고, 병렬 결과 경쟁은 상태 CAS와 outbox 유일 키로 해결해 `READY` 전이와 명령을 한 번만 만든다. 자세한 규칙은 아래 [완료 결합](#완료-결합)에 있다.
 
 ### Relay
 
@@ -72,10 +72,18 @@ sequenceDiagram
 | 채널, 작업 종류, `subjectVersion`이 작업과 다름 | `IGNORED` `ENVELOPE_MISMATCH` |
 | generation이 작업보다 작음 / 큼 | `IGNORED` `STALE_GENERATION` / `GENERATION_AHEAD` |
 | 작업이 `READY`가 아님 | `IGNORED` `JOB_NOT_READY` |
+| 대상이 revision이고, 작업에 적힌 승인이 지금 [유효한 승인](contracts.md#대본-승인)이 아님 | `IGNORED` `APPROVAL_STALE`. 작업은 `BLOCKED`, `last_error_code`는 `APPROVAL_STALE` |
 | 남은 시도가 없음 | `IGNORED` `ATTEMPTS_EXHAUSTED` |
 | 그 밖 | `ACCEPTED`. 작업은 `RUNNING`, 시도 번호 +1, lease 60초 |
 
 같은 role과 `eventId`의 inbox가 이미 있으면 아무것도 쓰지 않고 offset만 확정한다. 작업 입력은 `jobs.input`에서 읽는다.
+
+승인은 여기에서만 다시 확인한다. 재시도, 회수, 결합, 사람의 재처리가 내는 명령도 모두 수락을 거치므로 명령을 내는 쪽마다 확인하지 않는다.
+
+- 봉투가 아니라 잠근 작업 행의 revision과 승인 ID로 판정한다. 승인이 없어졌거나, 뒤에 반려했거나, 새 revision을 저장했거나, 다시 승인해 ID가 바뀌었으면 모두 막는다. 판정하는 함수는 승인 API와 같은 `ScriptApprovals`다.
+- 막힌 작업은 시도를 쓰지 않고 handler를 부르지 않는다. 결과 이벤트도 없다. 같은 작업을 되살리는 경로는 없고 취소만 된다. 다시 승인하면 승인 ID가 달라 새 작업이 된다.
+- 콘텐츠는 잠그지 않는다. 작업을 이미 잠갔으므로 여기에서 콘텐츠를 잠그면 `contents`, `jobs` 순서를 지키는 쪽과 교착이 생긴다. 읽은 직후에 커밋된 편집은 수락한 뒤의 편집과 같다.
+- 수락한 뒤의 편집이나 반려는 실행 중인 작업을 멈추지 않는다. 외부에 요청을 보내는 handler는 보내기 직전에, 결과를 콘텐츠에 붙이는 handler는 저장하는 트랜잭션에서 콘텐츠를 잠근 뒤 승인을 다시 확인해야 한다. 그 handler를 만드는 이슈(#46, #48)가 넣는다.
 
 ### 실행과 완료
 
@@ -127,7 +135,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 - 만료와 시각은 `CURRENT_TIMESTAMP`로 비교한다. 트랜잭션을 시작한 시각이라 늦게 잡을 뿐 일찍 잡지 않는다. `clock_timestamp()`는 부를 때마다 달라 인덱스의 범위 조건이 되지 못하고, 부분 인덱스에 든 `RUNNING`이나 `RETRY_WAIT` 행을 모두 읽어 거른다. 기다리지 않고 잠그므로 [실행과 완료](#실행과-완료)의 "조건"이 막는 문제도 생기지 않는다.
 - 잃은 결합 스캔은 받쳐 줄 인덱스가 없어 `jobs`를 한 번 훑는다. 그래서 주기가 길다. 100만 행에서 메모리가 넉넉하면 0.3~0.4초, 모자라면 약 1초였다. 스캔이 1초를 넘으면 `WAITING_DEPENDENCY`의 부분 인덱스를 더한다. 5분 유예는 정상 결합을 앞지르지 않기 위한 것이고, 앞질러도 뒤에 온 이벤트는 열 작업이 없어 명령이 두 번 나가지 않는다.
 - 이 버전이 모르는 작업 종류는 건드리지 않는다.
-- 필요한 작업이 실패하면 후속 작업은 `WAITING_DEPENDENCY`로 남는다. 실패한 작업을 다시 실행해 성공하면 결합이 연다.
+- 필요한 작업이 실패하면 후속 작업은 `WAITING_DEPENDENCY`로 남는다. 실패한 작업을 다시 실행해 성공하면 결합이 연다. `BLOCKED`인 작업을 기다리는 후속 작업도 남는다. 막힌 작업은 다시 실행되지 않으므로 저절로 열리지 않는다. 연쇄로 닫지 않으니 둘 다 취소한다.
 
 ### 사람이 하는 재처리
 
@@ -235,7 +243,7 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 - 외부 효과가 있는 작업 종류는 아직 없다. 그래서 `NEEDS_RECONCILIATION`은 테스트에서만 생긴다. 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`에 있고([ADR-059](decisions.md)), 그런 종류의 handler가 이것을 부른다. 지금은 부르는 운영 코드가 없다.
 - 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없어 사람이 확인하고 [다시 낸다](#사람이-하는-재처리).
 - offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
-- 결합은 승인과 revision을 아직 보지 않는다. 지금 작업의 대상은 채널뿐이다.
+- 결합은 승인과 revision을 보지 않고 연다. 승인이 무효면 그 명령을 [수락](#수락-판정)할 때 막는다. 대상이 revision인 작업은 아직 테스트에만 있다.
 - 이벤트별 `payload` 검사는 아직 없다.
 - 구독은 Kafka 기본 assignor와 `group.protocol`을 쓴다. 바꾸면 rebalance 중의 offset 확정과 재전달을 다시 확인해야 한다.
 - 구독 재개가 진행 중인 poll과 겹치면 다음 레코드의 offset 확정이 한 번 조용히 빠질 수 있다(spring-kafka가 poll을 깨우는 신호를 확정 중에 받으면 무시한다). 같은 파티션의 뒤 레코드가 함께 확정하고, 그 전에 다시 받아도 inbox가 중복으로 거른다. 앞 레코드를 건너뛰지는 않는다.
@@ -251,6 +259,7 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 | 명령 주소/스키마 손상, 지원하지 않는 버전 | 원인과 원본 위치를 헤더로 남기고 DLT 발행을 확인한 뒤 ACK. 확인하지 못하면 offset을 유지하고 다시 시도 |
 | 업무의 일시 오류 | `RETRY_WAIT` + `next_run_at`. due scheduler가 `READY`와 새 generation/eventId를 같은 트랜잭션으로 발행 |
 | 로컬 작업 lease 만료 | 만료 여부를 원자적으로 확인해 회수. 이전 token의 heartbeat/완료/실패 기록은 거절 |
+| 승인이 무효가 됨 | 수락할 때 `BLOCKED` + `APPROVAL_STALE`. 실행하지 않음. 취소하고, 다시 승인하면 새 작업 |
 | 사람 작업 대기 | `AWAITING_INPUT`. 슬롯과 lease 해제, 재개 시 변경된 입력과 승인을 다시 확인 |
 | 외부 효과 또는 비용 결과 불명. 그런 종류의 lease 만료도 같다 | `NEEDS_RECONCILIATION`. OWNER가 외부 식별자와 요청 기록을 대조한 뒤 다시 내거나 그만둠 |
 | 최대 시도 소진, 다시 해도 같은 실패 | `FAILED` + `JOB_FAILED`. DLT에는 보내지 않는다. 사람이 다시 열면 현재 상태를 다시 확인하고 새 generation을 낸다. 외부 효과가 없으면 EDITOR 이상의 retry, 있으면 OWNER의 reconcile이다 |
