@@ -15,8 +15,8 @@ export const input = `${control} w-full border border-control bg-page aria-inval
 /** 목록은 상자 대신 선으로 나눈다. */
 export const rows = 'flex flex-col divide-y divide-line border-y border-line';
 export const row = 'relative flex flex-col gap-1 py-4';
-/** 행 어디를 눌러도 열린다. 행에 relative 가 있어야 한다. */
-export const rowLink = 'text-base font-semibold break-words after:absolute after:inset-0 hover:text-accent';
+/** 행 어디를 눌러도 열린다. 행에 relative 가 있어야 한다. min-w-0 이 없으면 띄어쓰기 없는 긴 제목이 화면을 넓힌다. */
+export const rowLink = 'min-w-0 text-base font-semibold break-words after:absolute after:inset-0 hover:text-accent';
 export const section = 'flex flex-col gap-4 border-t border-line pt-6';
 /** 안의 버튼은 옅은 빨강에 묻히지 않게 바탕색으로 채운다. */
 export const alertBox = '[--color-surface:var(--color-page)] flex flex-col items-start gap-2 rounded-lg bg-danger-soft p-4 break-words';

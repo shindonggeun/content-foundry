@@ -228,7 +228,9 @@ test.describe('저장소가 켜진 가짜 API', () => {
         ]);
 
         await page.getByRole('link', { name: '이 채널의 음악과 효과음' }).click();
-        await expect(page.getByText('음악 · 1초 · calm · -14 LUFS')).toBeVisible();
+        for (const text of ['음악', '1초', 'calm', '-14 LUFS']) {
+          await expect(page.getByRole('main').getByRole('listitem').getByText(text, { exact: true })).toBeVisible();
+        }
         await expect(page.getByText('사용 가능으로 기록됨')).toBeVisible();
         await expectNoOverflow(page);
         await press(page, '효과음');
