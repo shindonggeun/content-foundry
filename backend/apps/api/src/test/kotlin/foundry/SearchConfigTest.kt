@@ -2,9 +2,10 @@ package foundry
 
 import foundry.adapter.search.FakePages
 import foundry.adapter.search.FakeSearch
+import foundry.adapter.search.PageFetcher
 import foundry.adapter.search.SearchConfig
 import foundry.adapter.search.SearxngSearch
-import foundry.adapter.search.pageFetcher
+import foundry.adapter.search.webGet
 import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.ConversationStore
 import foundry.application.search.PageOutcome
@@ -128,7 +129,7 @@ class SearchConfigTest {
         TransactionSynchronizationManager.setActualTransactionActive(true)
         try {
             listOf(FakeSearch(), SearxngSearch(URI("http://127.0.0.1:1"))).forEach { assertThrows<IllegalStateException> { it.search(query) } }
-            listOf(FakePages(), pageFetcher()).forEach { assertThrows<IllegalStateException> { it.read(url) } }
+            listOf(FakePages(), PageFetcher(webGet())).forEach { assertThrows<IllegalStateException> { it.read(url) } }
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false)
         }

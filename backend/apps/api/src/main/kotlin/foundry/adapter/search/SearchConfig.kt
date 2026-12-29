@@ -61,7 +61,7 @@ class SearchConfig {
     fun pagePort(search: SearchPort?): PagePort? = when (search?.provider) {
         null -> null
         SearchProvider.FAKE -> FakePages()
-        SearchProvider.SEARXNG -> pageFetcher()
+        SearchProvider.SEARXNG -> PageFetcher(webGet())
     }
 
     @Bean

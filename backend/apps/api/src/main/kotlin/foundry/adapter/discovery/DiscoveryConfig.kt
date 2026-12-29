@@ -1,12 +1,12 @@
 package foundry.adapter.discovery
 
+import foundry.adapter.search.webGet
 import foundry.application.channel.ProductionSettingsStore
 import foundry.application.connection.ConnectionStore
 import foundry.application.discovery.CandidateRecorder
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.DiscoveryRunStore
 import foundry.application.discovery.DiscoverySchedule
-import foundry.application.discovery.FeedOutcome
 import foundry.application.discovery.FeedPort
 import foundry.application.discovery.TopicCandidateStore
 import foundry.application.discovery.TopicSourceStore
@@ -47,9 +47,8 @@ class DiscoveryScheduleConfig {
 @Configuration(proxyBeanMethods = false)
 @Profile("worker")
 class DiscoveryWorkerConfig {
-    /** 주소를 검사하고 접속하는 코드(#108)가 들어올 때까지 모든 출처를 실패로 끝낸다. 접속하는 코드를 두 벌 두지 않는다. */
     @Bean
-    fun feeds() = FeedPort { FeedOutcome.Failed("FEED_READER_UNAVAILABLE") }
+    fun feeds(): FeedPort = FeedReader(webGet())
 
     @Bean
     fun discoveryHandler(

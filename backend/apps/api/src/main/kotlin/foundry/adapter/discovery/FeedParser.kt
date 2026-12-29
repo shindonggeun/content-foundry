@@ -62,7 +62,6 @@ private enum class Format(val root: QName, val item: QName) {
  * RSS 2.0 과 Atom 을 읽는다. 아무나 만들 수 있는 글로 본다.
  *
  * DOCTYPE 이 있으면 읽지 않는다. 외부 엔터티로 서버의 파일이나 내부 주소를 읽거나, 엔터티를 겹쳐 메모리를 채울 수 있다.
- * 받아 오는 쪽(#108)이 아직 없어 지금은 시험만 부른다.
  */
 internal object FeedParser {
     private val factory = XMLInputFactory.newDefaultFactory().apply {

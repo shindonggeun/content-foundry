@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.adapter.search.PageFetcher
+import foundry.adapter.search.WebGet
 import foundry.adapter.search.parsing
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
@@ -394,7 +395,7 @@ class PageFetcherTest {
         tls: SSLContext = PageFetcherTest.tls.client,
         dial: ((InetAddress) -> InetSocketAddress)? = null,
         resolve: (String) -> List<InetAddress> = { host -> names.getValue(host).map(InetAddress::getByName) },
-    ) = PageFetcher(
+    ) = PageFetcher(WebGet(
         resolve = { host -> resolved += host; resolve(host) },
         dial = { address, port ->
             dialed += address
@@ -402,7 +403,7 @@ class PageFetcherTest {
         },
         tls = tls,
         limit = limit,
-    )
+    ))
 
     private fun read(address: String = "http://$HOST/", secure: FakeWeb = web, tls: SSLContext = PageFetcherTest.tls.client) =
         fetcher(secure = secure, tls = tls).read(url(address)).text()
