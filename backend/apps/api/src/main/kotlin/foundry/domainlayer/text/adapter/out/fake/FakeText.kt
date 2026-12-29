@@ -1,12 +1,12 @@
-package foundry.adapter.text
+package foundry.domainlayer.text.adapter.out.fake
 
-import foundry.application.search.SearchTools
-import foundry.application.text.TextEvent
-import foundry.application.text.TextPort
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRequest
-import foundry.application.text.TextStream
-import foundry.application.text.ToolCall
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.ToolCall
+import foundry.domainlayer.text.domain.model.WebToolNames
 import foundry.global.transaction.requireNoTransaction
 import java.time.Duration
 
@@ -61,12 +61,12 @@ private fun nextCall(request: TextRequest): ToolCall? {
     val turns = request.turns.size
     return when {
         question.startsWith(SEARCH_MARK) && turns == 0 -> call(
-            turns, SearchTools.SEARCH_WEB, SearchTools.QUERY, question.removePrefix(SEARCH_MARK),
+            turns, WebToolNames.SEARCH_WEB, WebToolNames.QUERY, question.removePrefix(SEARCH_MARK),
         )
         question.startsWith(SEARCH_MARK) && turns == 1 ->
-            firstUrl(request)?.let { call(turns, SearchTools.READ_PAGE, SearchTools.URL, it) }
+            firstUrl(request)?.let { call(turns, WebToolNames.READ_PAGE, WebToolNames.URL, it) }
         question.startsWith(READ_MARK) && turns == 0 -> call(
-            turns, SearchTools.READ_PAGE, SearchTools.URL, question.removePrefix(READ_MARK),
+            turns, WebToolNames.READ_PAGE, WebToolNames.URL, question.removePrefix(READ_MARK),
         )
         else -> null
     }
@@ -76,15 +76,15 @@ private fun call(turn: Int, tool: String, argument: String, value: String) =
     ToolCall("fake-call-${turn + 1}", tool, mapOf(argument to value.trim()))
 
 private fun firstUrl(request: TextRequest): String? {
-    val results = request.turns.last().results.single().output[SearchTools.RESULTS] as? List<*>
-    return (results?.firstOrNull() as? Map<*, *>)?.get(SearchTools.URL) as? String
+    val results = request.turns.last().results.single().output[WebToolNames.RESULTS] as? List<*>
+    return (results?.firstOrNull() as? Map<*, *>)?.get(WebToolNames.URL) as? String
 }
 
 private fun summary(output: Map<String, Any?>): String {
-    val results = output[SearchTools.RESULTS] as? List<*>
+    val results = output[WebToolNames.RESULTS] as? List<*>
     return when {
         results != null -> "검색 결과: ${results.size}개"
-        SearchTools.TEXT in output -> "읽은 글: ${output[SearchTools.TEXT].toString().length}자"
-        else -> "도구 실패: ${output[SearchTools.ERROR]}"
+        WebToolNames.TEXT in output -> "읽은 글: ${output[WebToolNames.TEXT].toString().length}자"
+        else -> "도구 실패: ${output[WebToolNames.ERROR]}"
     }
 }

@@ -12,8 +12,8 @@ import foundry.application.conversation.Message
 import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
 import foundry.application.prompt.TemplateRef
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
 import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid

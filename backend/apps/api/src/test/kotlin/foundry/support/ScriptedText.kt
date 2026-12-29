@@ -1,10 +1,10 @@
 package foundry.support
 
-import foundry.application.text.TextEvent
-import foundry.application.text.TextPort
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRequest
-import foundry.application.text.TextStream
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRequest
 import org.junit.jupiter.api.Assertions.assertNotNull
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList

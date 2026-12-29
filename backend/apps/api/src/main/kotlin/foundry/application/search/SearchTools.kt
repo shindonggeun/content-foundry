@@ -1,13 +1,20 @@
 package foundry.application.search
 
-import foundry.application.text.TextRequest
-import foundry.application.text.TextRole
-import foundry.application.text.ToolCall
-import foundry.application.text.ToolNotice
-import foundry.application.text.ToolResult
-import foundry.application.text.ToolSession
-import foundry.application.text.ToolSpec
-import foundry.application.text.ToolState
+import foundry.domainlayer.text.application.service.ToolSession
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.ToolCall
+import foundry.domainlayer.text.domain.model.ToolNotice
+import foundry.domainlayer.text.domain.model.ToolResult
+import foundry.domainlayer.text.domain.model.ToolSpec
+import foundry.domainlayer.text.domain.model.ToolState
+import foundry.domainlayer.text.domain.model.WebToolNames.ERROR
+import foundry.domainlayer.text.domain.model.WebToolNames.QUERY
+import foundry.domainlayer.text.domain.model.WebToolNames.READ_PAGE
+import foundry.domainlayer.text.domain.model.WebToolNames.RESULTS
+import foundry.domainlayer.text.domain.model.WebToolNames.SEARCH_WEB
+import foundry.domainlayer.text.domain.model.WebToolNames.TEXT
+import foundry.domainlayer.text.domain.model.WebToolNames.URL
 import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -99,15 +106,6 @@ class SearchTools(private val search: SearchPort, private val pages: PagePort, p
     )
 
     companion object {
-        const val SEARCH_WEB = "search_web"
-        const val READ_PAGE = "read_page"
-        const val QUERY = "query"
-        const val URL = "url"
-
-        const val RESULTS = "results"
-        const val TEXT = "text"
-        const val ERROR = "error"
-
         private const val MAX_SEARCHES = 3
         private const val MAX_READS = 4
         private const val MAX_MODEL_CHARS = 8_000

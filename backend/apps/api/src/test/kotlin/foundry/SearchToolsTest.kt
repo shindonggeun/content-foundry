@@ -2,7 +2,6 @@ package foundry
 
 import foundry.adapter.search.FakePages
 import foundry.adapter.search.FakeSearch
-import foundry.adapter.text.FakeText
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
 import foundry.application.search.PageProvider
@@ -17,14 +16,15 @@ import foundry.application.search.ToolFailure
 import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
-import foundry.application.text.TextEvent
-import foundry.application.text.TextMessage
-import foundry.application.text.TextRequest
-import foundry.application.text.TextRole
-import foundry.application.text.TextStream
-import foundry.application.text.ToolCall
-import foundry.application.text.ToolLoop
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.text.adapter.out.fake.FakeText
+import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.application.service.ToolLoop
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.ToolCall
 import foundry.support.MemorySearchLog
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

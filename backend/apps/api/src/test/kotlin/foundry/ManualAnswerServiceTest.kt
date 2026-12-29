@@ -6,9 +6,9 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.ManualAnswerService
 import foundry.application.conversation.Question
-import foundry.application.text.TextProvider
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.domain.model.ChannelRole
+import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.idempotency.IdempotencyStore
 import foundry.global.idempotency.IdempotentRequest

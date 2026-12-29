@@ -9,11 +9,6 @@ import foundry.application.conversation.MessageInput
 import foundry.application.conversation.ProviderPausedException
 import foundry.application.prompt.PromptInput
 import foundry.application.prompt.PromptTemplate
-import foundry.application.text.LimitKind
-import foundry.application.text.TextEvent
-import foundry.application.text.TextFailure
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextProvider
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.ChannelStore
@@ -21,6 +16,11 @@ import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.domain.model.LimitKind
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

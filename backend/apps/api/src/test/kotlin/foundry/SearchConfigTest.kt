@@ -19,11 +19,11 @@ import foundry.application.search.SearchQuery
 import foundry.application.search.SearchTools
 import foundry.application.search.ToolFailure
 import foundry.application.search.WebUrl
-import foundry.application.text.LimitKind
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextPort
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRequest
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.domain.model.LimitKind
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.support.MemoryConversationStore
 import foundry.support.MemorySearchLog
 import org.junit.jupiter.api.Assertions.assertEquals

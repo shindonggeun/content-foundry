@@ -10,7 +10,6 @@ import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
-import foundry.adapter.text.FakeText
 import foundry.application.conversation.AnswerService
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.FeedPort
@@ -20,8 +19,6 @@ import foundry.application.job.JobRunner
 import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushKeys
 import foundry.application.provider.ProviderPort
-import foundry.application.text.TextPort
-import foundry.application.text.TextProvider
 import foundry.domainlayer.asset.application.service.TempUploadSweeper
 import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
@@ -32,6 +29,9 @@ import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
+import foundry.domainlayer.text.adapter.out.fake.FakeText
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve

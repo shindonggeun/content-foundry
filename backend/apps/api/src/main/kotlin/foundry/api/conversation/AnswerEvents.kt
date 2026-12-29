@@ -3,8 +3,8 @@ package foundry.api.conversation
 import foundry.application.conversation.AnswerClient
 import foundry.application.conversation.Message
 import foundry.application.conversation.Turn
-import foundry.application.text.ToolNotice
-import foundry.application.text.ToolState
+import foundry.domainlayer.text.domain.model.ToolNotice
+import foundry.domainlayer.text.domain.model.ToolState
 import foundry.global.web.EventStream
 import jakarta.servlet.http.HttpServletResponse
 import tools.jackson.databind.json.JsonMapper

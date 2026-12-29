@@ -12,9 +12,9 @@ import foundry.application.conversation.KeepAlive
 import foundry.application.conversation.Message
 import foundry.application.conversation.Question
 import foundry.application.conversation.Turn
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
-import foundry.application.text.ToolNotice
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.ToolNotice
 import java.io.IOException
 import java.time.Instant
 import java.util.Collections

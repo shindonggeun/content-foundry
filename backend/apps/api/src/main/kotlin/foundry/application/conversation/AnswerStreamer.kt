@@ -1,15 +1,15 @@
 package foundry.application.conversation
 
 import foundry.application.search.SearchTools
-import foundry.application.text.TextEvent
-import foundry.application.text.TextFailure
-import foundry.application.text.TextLimit
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextPort
-import foundry.application.text.TextRequest
-import foundry.application.text.TextStream
-import foundry.application.text.ToolLoop
-import foundry.application.text.ToolNotice
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.application.service.ToolLoop
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextLimit
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.ToolNotice
 import foundry.global.error.kinds
 import foundry.global.stream.HEARTBEAT_AFTER
 import foundry.global.stream.LongStreams

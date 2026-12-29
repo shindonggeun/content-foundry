@@ -6,10 +6,10 @@ import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
 import foundry.application.conversation.Message
 import foundry.application.conversation.Turn
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
-import foundry.application.text.ToolNotice
-import foundry.application.text.ToolState
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.ToolNotice
+import foundry.domainlayer.text.domain.model.ToolState
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readEvents
