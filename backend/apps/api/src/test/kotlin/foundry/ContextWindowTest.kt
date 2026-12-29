@@ -3,7 +3,7 @@ package foundry
 import foundry.application.conversation.Message
 import foundry.application.conversation.contextWindow
 import foundry.application.conversation.titleOf
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextRole
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.time.Instant

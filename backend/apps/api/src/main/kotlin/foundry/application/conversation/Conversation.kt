@@ -2,9 +2,9 @@ package foundry.application.conversation
 
 import foundry.application.prompt.PromptInput
 import foundry.application.prompt.TemplateRef
-import foundry.application.text.TextFailure
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID

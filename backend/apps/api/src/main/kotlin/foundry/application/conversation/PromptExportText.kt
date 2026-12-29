@@ -1,7 +1,7 @@
 package foundry.application.conversation
 
-import foundry.application.text.TextMessage
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextRole
 import java.security.SecureRandom
 
 /** 눈으로 헷갈리는 I, O, 0, 1 은 뺀다. */

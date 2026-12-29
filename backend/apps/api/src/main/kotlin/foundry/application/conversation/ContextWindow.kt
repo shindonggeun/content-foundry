@@ -1,7 +1,7 @@
 package foundry.application.conversation
 
-import foundry.application.text.TextMessage
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextRole
 
 /** 짝수여야 한다. 질문과 답변이 갈리지 않는다. */
 const val MAX_CONTEXT_MESSAGES = 40

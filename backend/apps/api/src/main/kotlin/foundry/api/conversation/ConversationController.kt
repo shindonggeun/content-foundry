@@ -8,9 +8,9 @@ import foundry.application.conversation.ConversationPosition
 import foundry.application.conversation.ConversationService
 import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.Message
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

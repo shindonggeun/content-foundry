@@ -2,13 +2,13 @@ package foundry.application.conversation
 
 import foundry.application.prompt.PromptComposer
 import foundry.application.prompt.TemplateRef
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextPort
-import foundry.application.text.TextRequest
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException

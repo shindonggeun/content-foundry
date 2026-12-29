@@ -1,8 +1,8 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.text.adapter.out.persistence
 
-import foundry.application.text.LimitKind
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextProvider
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.domain.model.LimitKind
+import foundry.domainlayer.text.domain.model.TextProvider
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation

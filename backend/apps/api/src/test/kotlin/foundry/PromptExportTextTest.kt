@@ -3,8 +3,8 @@ package foundry
 import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.exportText
 import foundry.application.conversation.freshMarker
-import foundry.application.text.TextMessage
-import foundry.application.text.TextRole
+import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextRole
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

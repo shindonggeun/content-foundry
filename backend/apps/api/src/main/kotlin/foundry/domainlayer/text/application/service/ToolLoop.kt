@@ -1,5 +1,14 @@
-package foundry.application.text
+package foundry.domainlayer.text.application.service
 
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.ToolCall
+import foundry.domainlayer.text.domain.model.ToolNotice
+import foundry.domainlayer.text.domain.model.ToolResult
+import foundry.domainlayer.text.domain.model.ToolTurn
 import java.time.Duration
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.NANOSECONDS

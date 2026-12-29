@@ -1,18 +1,16 @@
-package foundry
+package foundry.domainlayer.text.adapter.out.chatgpt
 
-import foundry.adapter.chatgpt.ChatGptText
-import foundry.adapter.text.FakeText
-import foundry.adapter.text.TextConfig
-import foundry.application.text.TextEvent
-import foundry.application.text.TextMessage
-import foundry.application.text.TextPort
-import foundry.application.text.TextRequest
-import foundry.application.text.TextRole
 import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
 import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
 import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
 import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.text.adapter.out.fake.FakeText
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextRequest
+import foundry.domainlayer.text.domain.model.TextRole
 import foundry.support.FakeAuthServer
 import foundry.support.FakeConnectionStore
 import org.junit.jupiter.api.Assertions.assertEquals

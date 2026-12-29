@@ -18,10 +18,6 @@ import foundry.application.provider.UsageUnit
 import foundry.application.search.PageProvider
 import foundry.application.search.SearchProvider
 import foundry.application.search.ToolFailure
-import foundry.application.text.TextFailure
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
-import foundry.application.text.ToolState
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
@@ -32,6 +28,10 @@ import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.ToolState
 import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.web.ErrorCode
 import foundry.support.ApiServerTest

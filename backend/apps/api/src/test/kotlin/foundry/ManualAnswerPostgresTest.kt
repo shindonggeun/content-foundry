@@ -1,14 +1,14 @@
 package foundry
 
 import foundry.application.conversation.AnswerService
-import foundry.application.search.SearchTools
-import foundry.application.text.LimitKind
-import foundry.application.text.TextEvent
-import foundry.application.text.TextFailure
-import foundry.application.text.TextLimitStore
-import foundry.application.text.TextProvider
-import foundry.application.text.TextRole
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.text.application.port.out.TextLimitStore
+import foundry.domainlayer.text.domain.model.LimitKind
+import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextFailure
+import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.WebToolNames
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.PostgresSettings
@@ -214,7 +214,7 @@ class ManualAnswerPostgresTest @Autowired constructor(
         assertTrue("이 대화의 글" in exported && AnswerService.INSTRUCTIONS in exported, exported)
         // 공급사에는 같은 지침 뒤에 도구의 규칙이 붙는다. 다른 서비스에는 그 도구가 없으므로 내보내지 않는다
         assertTrue(text.requests.last().instructions.startsWith(AnswerService.INSTRUCTIONS))
-        assertFalse(SearchTools.SEARCH_WEB in exported || SearchTools.READ_PAGE in exported, exported)
+        assertFalse(WebToolNames.SEARCH_WEB in exported || WebToolNames.READ_PAGE in exported, exported)
         listOf(
             "다른 대화", session.cookie.substringAfter('='), session.csrfToken, "http", "127.0.0.1", text.model, "FAKE",
         ).forEach { assertFalse(it in exported, exported) }

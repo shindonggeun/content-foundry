@@ -1,12 +1,12 @@
 package foundry.adapter.search
 
 import foundry.application.search.PagePort
-import foundry.application.search.SearchPort
 import foundry.application.search.SearchLog
+import foundry.application.search.SearchPort
 import foundry.application.search.SearchProvider
 import foundry.application.search.SearchTools
-import foundry.application.text.TextPort
-import foundry.application.text.TextProvider
+import foundry.domainlayer.text.application.port.out.TextPort
+import foundry.domainlayer.text.domain.model.TextProvider
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
