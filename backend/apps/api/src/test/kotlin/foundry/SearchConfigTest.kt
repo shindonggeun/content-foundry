@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.application.conversation.AnswerStreamer
-import foundry.application.conversation.ConversationStore
+import foundry.domainlayer.conversation.application.port.out.ConversationStore
+import foundry.domainlayer.conversation.application.service.AnswerStreamer
 import foundry.domainlayer.search.adapter.out.fake.FakePages
 import foundry.domainlayer.search.adapter.out.fake.FakeSearch
 import foundry.domainlayer.search.adapter.out.http.PageFetcher

@@ -10,7 +10,6 @@ import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
-import foundry.application.conversation.AnswerService
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.FeedPort
 import foundry.application.job.JobHandler
@@ -28,6 +27,7 @@ import foundry.domainlayer.connection.application.port.out.TokenFile
 import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
+import foundry.domainlayer.conversation.application.service.AnswerService
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort

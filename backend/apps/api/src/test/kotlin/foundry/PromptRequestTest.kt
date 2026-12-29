@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.api.conversation.readMessage
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.conversation.adapter.`in`.web.readMessage
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.FakeAuthStore

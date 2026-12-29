@@ -1,7 +1,7 @@
 package foundry.domainlayer.conversation.adapter.`in`.web
 
-import foundry.application.conversation.ConversationService
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.conversation.application.service.ConversationService
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.PageVersion
 import foundry.domainlayer.search.domain.model.ReadRecord
