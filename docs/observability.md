@@ -27,7 +27,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 | 이름 | 종류 | 라벨 | 뜻 | 역할 |
 | --- | --- | --- | --- | --- |
-| `foundry_job_commands_total` | counter | `job_type`, `result`, `reason` | 받은 명령의 처리. `result`는 accepted·duplicate·ignored·error, `reason`은 무시한 이유(나머지는 none) | worker |
+| `foundry_job_commands_total` | counter | `job_type`, `result`, `reason` | 받은 명령의 처리. `result`는 accepted·duplicate·ignored·error, `reason`은 무시한 이유(나머지는 none). `approval_stale`은 승인이 무효라 작업을 `BLOCKED`로 둔 것 | worker |
 | `foundry_job_queue_wait_seconds` | timer | `job_type` | 명령을 만든 때부터 수락까지. 두 프로세스의 시계 차이가 들어간다 | worker |
 | `foundry_job_run_seconds` | timer | `job_type`, `outcome` | 작업 코드가 돈 시간. returned·threw·lease_lost | worker |
 | `foundry_job_heartbeats_total` | counter | `job_type`, `result` | lease 연장. extended·rejected·error | worker |
@@ -80,7 +80,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 | --- | --- |
 | `traceId` | API 요청 전체, outbox 발행, 명령 수락, 실행, 결과 결합, 재시도와 회수. 작업은 접수한 요청의 값을 끝까지 쓴다. 뒤에 재시도·취소·대조한 요청의 값은 `audit_log`에 있다 |
 | `jobId` | 작업 경로의 API 요청, 접수, 발행, 수락, 실행, 재시도, 회수, 사람이 바꾼 것. 실패와 heartbeat 포함 |
-| `contentId` | 콘텐츠 경로의 API 요청. 작업은 아직 콘텐츠와 이어지지 않아 worker와 orchestrator에서는 비어 있다 |
+| `contentId` | 콘텐츠 경로의 API 요청. worker와 orchestrator의 줄에는 넣지 않아 비어 있다. 작업의 콘텐츠는 `jobId`로 `GET /jobs/{jobId}`의 `contentId`를 본다 |
 
 봉투에 결함이 있는 레코드는 `traceId`를 믿을 수 없어 붙이지 않는다. 토픽, 파티션, offset으로 찾는다. 알림 요청의 소비와 푸시 로그에는 아직 `traceId`가 없고 `eventId`로 찾는다.
 
