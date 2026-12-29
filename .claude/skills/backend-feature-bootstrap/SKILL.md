@@ -42,7 +42,7 @@ description: content-foundry 백엔드에 새 모듈·컨텍스트(채널·리�
      |    |- domain/model/          순수 Kotlin — 모델, 상태 전이 규칙
      |    |- application/service/   유스케이스, 트랜잭션 경계
      |    |- application/port/out/  어댑터가 구현하는 인터페이스
-     |    \- adapter/{in,out}/     web · kafka · cli / persistence · storage · provider
+     |    \- adapter/{in,out}/     web · kafka · cli / persistence · s3 · provider
      \- global/                    둘 이상의 도메인이 쓰는 기술 규약. 도메인을 참조하지 않는다
    ```
 

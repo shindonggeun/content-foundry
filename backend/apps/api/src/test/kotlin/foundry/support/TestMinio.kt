@@ -1,13 +1,13 @@
 package foundry.support
 
-import foundry.adapter.storage.S3ObjectStorage
-import foundry.adapter.storage.StorageProperties
-import foundry.adapter.storage.s3Client
-import foundry.application.storage.ByteRange
-import foundry.application.storage.FinalKey
-import foundry.application.storage.ObjectKey
-import foundry.application.storage.ObjectStorage
-import foundry.application.storage.TempKey
+import foundry.domainlayer.storage.adapter.out.s3.S3ObjectStorage
+import foundry.domainlayer.storage.adapter.out.s3.StorageProperties
+import foundry.domainlayer.storage.adapter.out.s3.s3Client
+import foundry.domainlayer.storage.application.port.out.ObjectStorage
+import foundry.domainlayer.storage.domain.model.ByteRange
+import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.domainlayer.storage.domain.model.ObjectKey
+import foundry.domainlayer.storage.domain.model.TempKey
 import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.TestConfiguration

@@ -1,8 +1,8 @@
 package foundry.application.audio
 
-import foundry.application.asset.AssetStore
-import foundry.application.asset.RightsStatus
 import foundry.application.provider.SourceMode
+import foundry.domainlayer.asset.application.port.out.AssetStore
+import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
