@@ -243,7 +243,7 @@ server {
     location / {
         proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
         proxy_read_timeout 60s;
-        # 파일이 아닌 요청의 본문은 API 가 64KiB, 답변 가져오기만 1MiB 까지 받는다. 이보다 작으면 nginx 가 413 으로 거절한다
+        # 파일이 아닌 요청의 본문은 API 가 64KiB, 답변 가져오기와 콘텐츠 편집만 1MiB 까지 받는다. 이보다 작으면 nginx 가 413 으로 거절한다
         client_max_body_size 1m;
     }
 

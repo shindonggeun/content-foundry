@@ -1,6 +1,6 @@
 # 인터페이스와 데이터 계약
 
-이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE와 `PATCH /contents`는 #22)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
+이 문서는 P0 · P1에서 고정할 계약과 후속 연결점을 정리한다. 전체 필드와 REST 경로는 [v4.0 기준 명세](architecture.md)의 데이터 모델, Kafka, REST 절을 따른다. [`contracts/openapi.yaml`](../contracts/openapi.yaml)에 있는 경로와 오류 코드는 그 파일이 정본이다. 아직 없는 경로(SSE는 #22)는 이 문서를 따르다가 구현할 때 옮긴다. SSE cursor 형식은 구현 전 검증할 설계안이다.
 
 ## PostgreSQL과 일관성
 
@@ -15,14 +15,14 @@
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
-| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록 |
+| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을 가리킴 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
-- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(지금은 `CHANNEL`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
+- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(`CHANNEL`, `REVISION`. 지금 만드는 것은 `CHANNEL`뿐)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
 - 사람이 접수한 발굴 실행은 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다. 같은 항목을 여러 번 읽어도 신호는 하나다. 예약 실행은 `scheduledDate`(채널 시간대의 날짜)를 넣어 하루에 하나만 생긴다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
@@ -38,7 +38,7 @@
 - 필드는 JSON Pointer 이름순으로 넣는다. 값은 다듬지 않고 받은 그대로, 정수는 10진 문자열로 넣는다. 값이 없는 선택 필드는 보내지 않은 것과 같다. 모르는 필드와 중복 키는 해시를 만들기 전에 400이다. 그래서 키 순서와 공백, escape만 다른 본문은 같은 요청이다.
 - 쓰기가 없는 `POST`(템플릿 미리보기)는 `Idempotency-Key`를 받지 않는다. 값이 URL과 접근 로그에 남지 않게 본문으로 받을 뿐이다.
 - 검사 순서는 401, 403(CSRF), 400(형식), 404·403(멤버십·역할·관리자), 멱등 기록, 422(업무 규칙), 쓰기다. 권한을 먼저 보므로 권한이 회수된 뒤의 재요청은 저장된 응답을 받지 못한다.
-- 파일 본문 올리기와 답변 가져오기는 예외로 404·403을 본문의 400보다 먼저 확인한다. 본문을 받는 동안 동시 처리 자리를 잡으므로, 권한이 없는 요청이 자리를 차지하지 못하게 한다. 경로의 ID와 헤더가 틀린 400은 그대로 먼저다.
+- 파일 본문 올리기, 답변 가져오기, 콘텐츠 편집은 예외로 404·403을 본문의 400보다 먼저 확인한다. 본문을 받는 동안 동시 처리 자리를 잡으므로, 권한이 없는 요청이 자리를 차지하지 못하게 한다. 경로의 ID와 헤더가 틀린 400은 그대로 먼저다.
 - 멱등 기록은 업무 쓰기보다 먼저 같은 트랜잭션에 넣는다. 같은 키의 요청은 앞의 트랜잭션이 끝날 때까지 기다렸다가 저장된 응답이나 409를 받고, 앞의 트랜잭션이 롤백되면 첫 요청이 된다. 10초 안에 끝나지 않으면 롤백하고 500이며, 같은 키로 다시 보낼 수 있다.
 - 성공한 응답의 상태, `Location`, 본문만 저장하고 재요청에 그대로 돌려준다. 오류는 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다. 응답을 받지 못한 요청은 같은 키로 다시 보내 결과를 확인한다.
 
@@ -53,7 +53,36 @@
 - ID, `revision_no`, 시각, 작성자, 출처는 넣지 않는다. 다른 콘텐츠라도 내용이 같으면 해시가 같고, 장면 하나나 장면 순서만 바뀌어도 달라진다.
 - 값을 정규화하지 않는다. 대신 NFC가 아니거나 공백만 있는 값, 제어 문자(줄바꿈 제외, 제목은 줄바꿈도)를 거절한다.
 - 선택 필드를 더할 때는 값이 있을 때만 뒤에 넣어 기존 해시를 유지한다. 필수 필드를 더하거나 순서를 바꾸면 `content-v2`로 올린다.
-- 승인의 `subjectHash`는 이 해시와 근거 묶음 등을 묶은 다른 값이고 #22가 정한다.
+- 승인의 `subjectHash`는 이 해시를 묶은 다른 값이다. 아래 [대본 승인](#대본-승인)에 있다.
+
+### 콘텐츠 편집
+
+`PATCH /api/v1/contents/{id}`는 제목과 장면 전체를 받아 새 revision으로 저장한다. 바꾼 필드만 보내지 않는다.
+
+- `If-Match`는 필수다. 조회가 준 강한 `ETag` 하나만 받고, 없거나 형식이 다르면 400, 버전이 지났으면 409 `VERSION_CONFLICT`다. 응답은 저장한 뒤의 콘텐츠와 새 `ETag`다.
+- `Idempotency-Key`는 받지 않는다. 응답을 잃고 같은 `If-Match`로 다시 보내면 이미 저장됐을 때 `VERSION_CONFLICT`를 받는다. 이때 콘텐츠를 다시 읽어 확인한다.
+- 글자와 길이의 규칙은 저장할 때와 같고 400으로 답한다. `details`의 `path`는 `/scenes/0/caption`처럼 틀린 장면을 가리킨다. 필드의 종류가 틀리면 그것만 먼저 답하고, 장면 수가 틀리면 장면마다의 이유는 적지 않는다.
+- 본문은 1MiB까지이고 60초 안에 모두 와야 한다. 한글로 가득 채운 60장면이 약 1,000,000바이트다. 한 서버에서 답변 가져오기와 합쳐 동시에 네 요청까지 받는다. 넘으면 409 `CONTENT_STATE_CONFLICT`이고 `message`로 구분한다.
+
+### 대본 승인
+
+대본 승인은 revision 하나에 내린 결정이다([ADR-058](decisions.md)). 결정은 고치지 않고 쌓이며, revision마다 순번(`decision_no`)이 1부터 오른다.
+
+승인 해시 `approval-script-v1`은 `approval-script-v1`, `revisionId`, revision ID, `contentHash`, 내용 해시를 이 순서로 넣은 SHA-256이다. 값마다 `길이:값` 모양으로 잇는다. revision 조회의 `scriptSubjectHash`가 이 값이다. 근거 묶음은 아직 없어 넣지 않았고, P2에서 `approval-script-v2`로 더한다. 버전을 올리면 저장된 승인은 모두 무효가 되어 다시 검수한다. 이미 검수를 지난 콘텐츠의 상태를 되돌리는 방법은 그때 함께 정한다.
+
+지금 유효한 승인은 아래를 모두 만족하는 것 하나다. 콘텐츠의 상태는 보지 않는다.
+
+1. 콘텐츠의 현재 revision에 내린 마지막 결정이다. 순번으로 정하고 시각은 쓰지 않는다.
+2. 그 결정이 `APPROVE`다.
+3. 저장된 해시가 지금 계산한 해시와 같다.
+
+- 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니면 409 `CONTENT_STATE_CONFLICT`다.
+- 승인은 `ASSETS_PENDING`, 반려는 `SCRIPT_READY`로 옮기고 `contents.version`을 1 올린다. 결정, 상태, 감사 기록은 한 트랜잭션이다. 메모는 결정에만 남고 감사와 제작 기록에는 넣지 않는다.
+- 새 revision을 저장하면 이전 승인은 무효다. 승인받은 내용으로 되돌려도 새 revision이라 다시 검수한다. 같은 내용을 다시 저장하면 revision이 생기지 않아 승인이 유지된다.
+- 승인이 필요한 작업은 아직 없다. 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
+- 승인을 거두는 요청은 없다. 승인한 뒤에는 새 revision을 저장해야 무효가 된다.
+- 같은 `Idempotency-Key`로 다시 보낸 승인은 처음의 201을 그대로 답한다. 지금도 유효한지는 조회의 `effectiveApprovalId`로 본다.
+- `GET /api/v1/revisions/{id}/script-approvals`는 마지막 결정부터 100개와 지금 유효한 승인의 ID를 준다. 결정한 사람은 응답에 없다.
 
 ### 콘텐츠 상태
 
@@ -63,7 +92,7 @@
 | `RESEARCH_READY` | `CLAIMS_VERIFIED` | 그대로 |
 | `CLAIMS_VERIFIED` | `SCRIPT_READY` | 그대로 |
 | `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW` | 그대로 |
-| `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING` | `SCRIPT_READY` |
+| `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) | `SCRIPT_READY` |
 | `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` |
 | `RENDER_READY` | `RENDERING` | `SCRIPT_READY` |
 | `RENDERING` | `REVIEW_REQUIRED` | `SCRIPT_READY` |
@@ -75,7 +104,7 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`)과 새 revision 저장뿐이다.
+표에 없는 전이는 허용하지 않는다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려다. `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다.
 
@@ -92,7 +121,7 @@
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
-| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록만 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
+| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `PUT/DELETE /api/v1/provider-connections/chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
@@ -105,7 +134,9 @@
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 승인된 채널에 이벤트 ID 및 revision을 스트리밍하고 최신 상태를 다시 읽을 수 있는 경로 제공 |
-| 편집 및 승인 | `PATCH /api/v1/contents/{id}`, evidence/script/render/publish-approval 경로 | `If-Match` 또는 제출 해시로 현재 대상 대조, 새 revision과 승인 범위 기록 |
+| 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
+| 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력과 지금 유효한 승인. 규칙은 위 [대본 승인](#대본-승인) |
+| 그 밖의 승인 | evidence/render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
 | 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
@@ -117,7 +148,7 @@
 
 SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림에서 재전송 가능한 애플리케이션 cursor를 설계하고 `Last-Event-ID`를 해석한다. 재생 구간을 벗어난 경우 클라이언트가 권한을 다시 검증받고 최신 snapshot과 새 cursor를 얻는다. snapshot과 cursor를 같은 일관된 읽기 경계에서 확보해 그 사이 변경을 놓치지 않게 한다. 인증 만료와 멤버십 변경 후 재접속 차단을 검증한다.
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
@@ -129,11 +160,13 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
-| `VERSION_CONFLICT` / `APPROVAL_STALE` | 409 | 편집 버전 또는 승인 해시 불일치 |
+| `VERSION_CONFLICT` | 409 | `If-Match`로 보낸 버전이 지금과 다름 |
+| `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이 아니거나 버전, 해시가 지금과 다름. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개이거나 가져오는 답변이 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집이나 대본 승인. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
 | `TOO_MANY_ATTEMPTS` | 429 | 로그인이나 코드 확인 시도가 많음. `Retry-After` 초 뒤에 다시 시도 |
@@ -143,7 +176,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 
 멤버가 아닌 채널의 자원은 있든 없든 같은 본문의 404로 답한다. 목록에서는 빼고, 객체 URL과 SSE 재접속에도 같은 규칙을 적용한다([ADR-020](decisions.md)).
 
-승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
+승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 지금 revision과 내용 해시만 묶는다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
 
 ### 파일 저장
 
@@ -237,7 +270,7 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | --- | --- | --- | --- | --- | --- |
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
-| 콘텐츠와 revision 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 콘텐츠, revision, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 소재 후보, 출처, 수집 결과 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -252,11 +285,11 @@ SSE는 콘텐츠 상태를 보여 주는 신호다. P1에서는 동일 스트림
 | 대화 조회, 프롬프트 내보내기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 본인이 만든 대화에 답변 가져오기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
-| 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집(#22) | 404 | 403 | 가능 | 가능 | 가능 |
+| 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집 | 404 | 403 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
 | 채널 말투 변경 | 404 | 403 | 403 | 403 | 가능 |
-| 대본·장면 승인(#22) | 404 | 403 | 403 | 가능 | 가능 |
+| 대본·장면 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |
 | 작업 대조(결과 불명, 외부 효과가 있는 작업의 실패, 사라졌거나 DLT로 간 명령), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 제작 설정 변경 | 404 | 403 | 403 | 403 | 가능 |
