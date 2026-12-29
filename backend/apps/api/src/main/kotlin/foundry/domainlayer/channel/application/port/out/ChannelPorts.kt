@@ -4,8 +4,10 @@ import foundry.domainlayer.channel.domain.model.ChannelRole
 import java.time.Instant
 import java.util.UUID
 
-/** [slug] 는 주소에 쓰고 겹치지 않는다. [name] 은 화면에 보이고 겹쳐도 된다. */
-class NewChannel(val slug: String, val name: String, val locale: String, val zoneId: String)
+/** [slug] 는 주소에 쓰고 겹치지 않는다. [name] 은 화면에 보이고 겹쳐도 된다. 정하지 않으면 slug 를 쓴다. */
+class NewChannel(val slug: String, name: String?, val locale: String, val zoneId: String) {
+    val name: String = name ?: slug
+}
 
 class Channel(
     val id: UUID,
@@ -30,7 +32,10 @@ interface ChannelStore {
 }
 
 interface ChannelNameStore {
-    /** 같은 채널의 이름을 바꾸는 트랜잭션끼리 차례로 하게 행을 잠근다. 채널이 없으면 null. */
+    /**
+     * 같은 채널의 이름을 바꾸는 트랜잭션끼리 차례로 하게 행을 잠근다. 채널이 없으면 null.
+     * 채널을 FK 로 가리키는 다른 테이블의 INSERT 는 막지 않는다.
+     */
     fun lock(channelId: UUID): Channel?
 
     /** [lock] 한 채널의 이름을 바꾼다. */

@@ -73,6 +73,11 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("value too long for type character varying(100)") { named("가".repeat(101)) }
         // 길이는 글자로 세고, 다른 채널과 같은 이름도 받는다
         repeat(2) { named("\uD83C\uDFAC".repeat(100)) }
+        // INSERT 의 NULL 은 트리거가 채우고 CHECK 는 NULL 을 막지 않는다
+        val channel = channel()
+        assertRejected("null value in column \"name\"") {
+            jdbc.sql("UPDATE channels SET name = NULL WHERE id = ?").param(channel).update()
+        }
     }
 
     /** 이름을 모르는 이전 앱과 새 schema 가 함께 도는 동안에도 채널이 만들어지고 이름이 있어야 한다. */
