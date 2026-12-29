@@ -1,6 +1,10 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { denied } from '@/api/jobs';
+import { statuses, useProgress } from '@/jobs/progress';
+import { ScriptReview } from '@/jobs/script-review';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { getRevision, type Scene } from '@/api/contents';
@@ -34,34 +38,72 @@ export function ContentView() {
   );
 }
 
+type Conflict = { code: string; revisionNo: number; message: string };
+type ReviewProps = { compareFrom?: number; onRefresh: (conflict?: Conflict) => void; onDenied: () => void };
+
 function Loaded({ contentId }: { contentId: string }) {
   const { user } = useSession();
+  const [blocked, setBlocked] = useState(false);
+  const [conflict, setConflict] = useState<Conflict>();
   const { data, error, refetch } = useQuery({
     queryKey: ['content', user.userId, contentId],
     queryFn: ({ signal }) => getContent(contentId, signal),
+    enabled: (query) => !blocked && !denied(query.state.error),
+    gcTime: 0,
+    structuralSharing: (old, next) => {
+      const previous = old as Content | undefined;
+      return previous && previous.version > (next as Content).version ? previous : next;
+    },
   });
-  // 다시 읽다 난 오류로 보던 대본이 사라지지 않게 한다. 볼 수 없게 됐으면 지운다
-  const content = error?.status === 404 ? undefined : data;
+  const content = denied(error) || blocked ? undefined : data;
+  const snapshot = useProgress(content ? contentId : null, refetch, setBlocked);
+  const behind = content && snapshot && snapshot.version > content.version;
+  useEffect(() => {
+    if (!behind || blocked) return;
+    const timer = setInterval(() => void refetch({ cancelRefetch: false }), 3000);
+    return () => clearInterval(timer);
+  }, [behind, blocked, refetch]);
 
+  const review = {
+    compareFrom: conflict?.revisionNo,
+    onDenied: () => setBlocked(true),
+    onRefresh: (reason?: Conflict) => {
+      setConflict(reason);
+      void refetch();
+    },
+  };
+
+  if (blocked) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   return (
     <>
       <h1 className={`${heading} break-words`}>{content?.topic.title ?? '콘텐츠'}</h1>
       {!content && !error && <p role="status">콘텐츠를 불러오는 중입니다</p>}
       {error && (
         <ErrorNotice error={error}>
-          {error.status !== 404 && (
+          {!denied(error) && (
             <button type="button" className={button} onClick={() => void refetch()}>
               다시 시도
             </button>
           )}
         </ErrorNotice>
       )}
-      {content && <Details content={content} />}
+      {content && conflict && <p role="alert" className="break-words">{conflict.code} · 검수한 버전 {conflict.revisionNo} → 현재 버전 {content.currentRevision?.revisionNo ?? '없음'} · {conflict.message}</p>}
+      {content && (
+        <>
+          <p role="status" className="text-sm text-muted">
+            진행 버전 {Math.max(content.version, snapshot?.version ?? 0)}
+            {snapshot && snapshot.version >= content.version && Object.entries(snapshot.jobs).map(([state, count]) => (
+              <span key={state}> · {statuses[state as keyof typeof statuses]} {count}건</span>
+            ))}
+          </p>
+          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} />}
+        </>
+      )}
     </>
   );
 }
 
-function Details({ content }: { content: Content }) {
+function Details({ content, review }: { content: Content; review: ReviewProps }) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
   const slug = useSlug(channelId);
   const { name, group } = STATES[state];
@@ -78,11 +120,18 @@ function Details({ content }: { content: Content }) {
       <section className="flex flex-col gap-4">
         <h2 className={sectionHeading}>대본</h2>
         {currentRevision ? (
-          <Script contentId={contentId} revisionNo={currentRevision.revisionNo} />
+          <Script
+            key={currentRevision.revisionNo}
+            review={review}
+            canApprove={state === 'AWAITING_SCRIPT_REVIEW'}
+            contentId={contentId}
+            revisionNo={currentRevision.revisionNo}
+          />
         ) : (
           <p>아직 대본이 없습니다</p>
         )}
       </section>
+      <Link href={`/channels/jobs?id=${channelId}`} className={button}>이 채널의 작업</Link>
       <Link href={`/channels/contents?id=${channelId}`} className={button}>
         이 채널의 콘텐츠
       </Link>
@@ -93,7 +142,9 @@ function Details({ content }: { content: Content }) {
   );
 }
 
-function Script({ contentId, revisionNo }: { contentId: string; revisionNo: number }) {
+function Script({ contentId, revisionNo, review, canApprove }: {
+  contentId: string; revisionNo: number; review: ReviewProps; canApprove: boolean;
+}) {
   const { user } = useSession();
   const { data: revision, error, refetch } = useQuery({
     queryKey: ['content-revision', user.userId, contentId, revisionNo],
@@ -102,10 +153,15 @@ function Script({ contentId, revisionNo }: { contentId: string; revisionNo: numb
     staleTime: Infinity,
   });
 
+  useEffect(() => {
+    if (denied(error)) review.onDenied();
+  }, [error, review]);
+
+  if (denied(error)) return null;
   if (!revision) {
     return error ? (
       <ErrorNotice error={error}>
-        {error.status !== 404 && (
+        {!denied(error) && (
           <button type="button" className={button} onClick={() => void refetch()}>
             대본 다시 시도
           </button>
@@ -132,6 +188,9 @@ function Script({ contentId, revisionNo }: { contentId: string; revisionNo: numb
           <SceneItem key={scene.sceneId} scene={scene} />
         ))}
       </ol>
+      {(canApprove || review.compareFrom !== undefined) && (
+        <ScriptReview key={revision.revisionId} revision={revision} canApprove={canApprove} {...review} />
+      )}
     </>
   );
 }
