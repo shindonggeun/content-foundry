@@ -24,9 +24,11 @@
 | --- | --- | --- |
 | 주제 | topic version, 검수 결정, channel | 범위 또는 주제 버전 변경 |
 | 근거 | research revision, claim/source versions, bundle hash | 주장 범위·출처·최신성 변경 |
-| 대본·장면 | content revision, evidence bundle 및 script hash | 새 주장·강한 표현·시각 자료 숫자 추가 |
+| 대본·장면 | content revision과 그 내용 해시. evidence bundle은 P2에 더함 | 새 revision 저장. 새 주장·강한 표현·시각 자료 숫자 추가 포함 |
 | 최종 영상 | revision·bundle·recipe·output SHA-256, 권리와 공개 관련 메타데이터 | 영상 파일, 에셋 권리, 설명·제목·공개 정보 변경 |
 | 공개 | 최종 승인 영상과 publication 대상 채널, 공개 정보와 일정 | 원격 대상, 파일, 일정 또는 현재 승인 상태 변경 |
+
+대본·장면은 현재 revision에 내린 마지막 결정이 승인일 때만 유효하다. 반려하면 `SCRIPT_READY`로 돌아가고, 고치지 않고 다시 검수를 요청할 수도 있다. 결정은 지우지 않고 쌓인다. 해시와 유효한 승인의 조건은 [대본 승인](contracts.md#대본-승인)에 있다([ADR-058](decisions.md)).
 
 제목·썸네일·설명·내레이션·자막·화면의 숫자를 포함해 변경을 검수한다. 새 사실은 근거 연결부터 다시 진행한다. 최종 영상 해시의 권리에는 소리 계획 ID와 등록마다 마지막 권리 기록 ID를 넣는다([ADR-044](decisions.md)). 해시 입력의 필드·순서·UTF-8 직렬화 규칙은 P0/P2 계약에서 버전화하고 변경했을 때 검수 가능 상태를 다시 계산한다.
 
