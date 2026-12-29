@@ -18,7 +18,7 @@ description: content-foundry 백엔드에 새 모듈·컨텍스트(채널·리�
 1. [docs/implementation-plan.md](../../../docs/implementation-plan.md) — 현재 단계와 선행 조건
 2. [docs/system-design.md](../../../docs/system-design.md)
 3. [docs/contracts.md](../../../docs/contracts.md)
-4. [docs/architecture.md](../../../docs/architecture.md) §12 와 관련 절 (해당 절만)
+4. [docs/architecture.md](../../../docs/architecture.md) 의 관련 절 (해당 절만)
 5. 작업·이벤트면 [workflow-design.md](../../../docs/workflow-design.md), 근거·승인이면 [editorial-review.md](../../../docs/editorial-review.md), 에셋·렌더·발행이면 [media-and-publication.md](../../../docs/media-and-publication.md)
 
 ## Procedure
@@ -27,20 +27,23 @@ description: content-foundry 백엔드에 새 모듈·컨텍스트(채널·리�
 
 2. **책임 정의**
    - 이 컨텍스트가 소유할 테이블·상태 / 경계 밖에 둘 것
-   - 다른 컨텍스트 데이터는 그쪽 유스케이스·포트로 받는다. 직접 SQL 로 읽지 않는다
+   - 다른 도메인은 [백엔드 패키지](../../../docs/system-design.md#백엔드-패키지) 의 표에 있는 것만 서비스와 모델로 부른다. 새 도메인이나 새 참조는 표와 `ArchitectureTest` 를 함께 고친다
+   - 다른 도메인의 테이블에 쓰지 않는다. 조회 · 조인은 영속성 어댑터의 SQL 안에서만 하고 이유를 적는다
 
 3. **공개 인터페이스**
    - REST: `architecture.md` §10 의 경로, 채널 권한과 필요한 역할, 202 여부, `Idempotency-Key`·`If-Match`
    - 이벤트: 토픽 suffix, partition key, consumer group, payload 스키마 버전
 
-4. **구조** — 기존 모듈 안에서 시작하고, 실제 코드가 들어갈 때만 모듈을 나눈다
+4. **구조** — `backend/apps/api` 안에서 시작하고, 실제 코드가 들어갈 패키지만 만든다. 프로세스를 나눌 때만 모듈을 더한다
 
    ```text
-   backend/
-     |- domain/       순수 Kotlin — 모델, 상태 전이 규칙
-     |- application/  유스케이스, in/out port, 트랜잭션 경계
-     |- adapters/     persistence · kafka · storage · provider · media
-     \- apps/         api · orchestrator · worker · render-worker (부팅·역할 구성)
+   foundry/
+     |- domainlayer/<도메인>/
+     |    |- domain/model/          순수 Kotlin — 모델, 상태 전이 규칙
+     |    |- application/service/   유스케이스, 트랜잭션 경계
+     |    |- application/port/out/  어댑터가 구현하는 인터페이스
+     |    \- adapter/{in,out}/     web · kafka · cli / persistence · storage · provider
+     \- global/                    둘 이상의 도메인이 쓰는 기술 규약. 도메인을 참조하지 않는다
    ```
 
 5. **도메인 · 영속성**
@@ -77,7 +80,7 @@ State:
 - 상태와 허용 전이 표
 
 Structure:
-- 만들 파일·모듈
+- 도메인과 만들 파일, 새로 참조하는 도메인
 
 Persistence:
 - migration / constraints / indexes / CAS

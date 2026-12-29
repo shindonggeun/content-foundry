@@ -1,6 +1,6 @@
 ---
 name: hexagonal-guard
-description: content-foundry 백엔드의 domain·application·adapter·app 경계 누수를 점검한다. 새 모듈·유스케이스·포트를 추가했거나, 계층이 흐릿하거나, 공급사·Kafka·S3·JPA 타입이 application 으로 새어나갈 조짐이 보이면 사용한다.
+description: content-foundry 백엔드의 도메인·global·계층(domain·application·adapter) 경계 누수를 점검한다. 새 모듈·유스케이스·포트를 추가했거나, 계층이 흐릿하거나, 공급사·Kafka·S3·JPA 타입이 application 으로 새어나갈 조짐이 보이면 사용한다.
 ---
 
 # Hexagonal Guard
@@ -15,18 +15,18 @@ description: content-foundry 백엔드의 domain·application·adapter·app 경�
 
 ## Read First
 
-1. [docs/architecture.md](../../../docs/architecture.md) §12 — 목표 구조와 의존 방향 (큰 파일이므로 해당 절만)
-2. [docs/system-design.md](../../../docs/system-design.md) "기술 스택과 모듈"
+1. [docs/system-design.md](../../../docs/system-design.md) "백엔드 패키지" — 도메인 목록, 소유 테이블, 참조 규칙
+2. [docs/decisions.md](../../../docs/decisions.md) ADR-063 — `global` 에 둘 수 있는 것과 이유
 3. [docs/media-and-publication.md](../../../docs/media-and-publication.md) "공급사 계약 및 import"
 
-`system-design.md` 의 `backend/infra` 와 `architecture.md` §12 의 `backend/adapters` 는 같은 계층을 가리킨다. 실제 이름은 `backend/settings.gradle.kts` 를 따른다.
+옮기는 중이라 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter,cli}` 에 있다. 두 위치 모두 같은 규칙으로 본다.
 
 ## 빠른 탐지
 
-아직 없는 모듈은 결과가 비어 있다. 빈 결과를 통과로 읽지 말고 대상 경로가 있는지 먼저 본다.
+아직 없는 패키지는 결과가 비어 있다. 빈 결과를 통과로 읽지 말고 대상 경로가 있는지 먼저 본다.
 
 ```bash
-cat backend/settings.gradle.kts
+find backend/apps/api/src/main/kotlin/foundry -maxdepth 2 -type d
 
 # domain 이 프레임워크를 import 하는 곳
 git grep -nE --untracked "^import (org\.springframework|jakarta\.persistence|org\.apache\.kafka|com\.fasterxml|tools\.jackson|software\.amazon|io\.minio)" -- 'backend/**/domain/**/*.kt'
@@ -49,10 +49,11 @@ cd backend && ./gradlew :apps:api:test --tests '*ArchitectureTest'
 
 ## What to Check
 
-1. **의존 방향** — `domain ← application ← adapter/app`
+1. **의존 방향** — 도메인 안에서는 `domain/model ← application/port ← application/service ← adapter`, 바깥으로는 도메인 → `global`
+   - `global` 은 도메인을 모른다. 한 도메인만 쓰는 것이나 업무 용어가 든 것이 `global` 에 들어오면 지적한다
+   - 다른 도메인은 `system-design.md` 의 표에 있는 것만, 서비스와 모델로 부른다. 다른 도메인의 저장소 포트나 어댑터를 새로 주입하면 지적한다
    - domain 은 순수 Kotlin, application 은 유스케이스와 포트만 가진다
    - Controller·listener·scheduler 는 요청 해석과 유스케이스 호출까지만 한다
-   - 모듈 의존(`build.gradle.kts`)도 같은 방향인가
 
 2. **Port / Adapter 경계**
    - 공급사 응답 DTO, Kafka record, S3 객체, JPA entity 가 application·domain 에 나타나지 않는다
@@ -63,14 +64,14 @@ cd backend && ./gradlew :apps:api:test --tests '*ArchitectureTest'
 
 4. **쓰기 흐름**
    - 상태 전이 규칙이 domain 에 있고, JDBC CAS 의 조건이 그 규칙과 같은가
-   - 다른 모듈의 테이블에 직접 SQL 을 쓰지 않는가
+   - 다른 도메인의 테이블에 INSERT · UPDATE · DELETE 하지 않는가 (`inbox_events` 만 예외). 조회 · 조인 · 행 잠금은 영속성 어댑터의 SQL 안에 있고 PR 에 적혔는가
 
 5. **트랜잭션 경계**
    - **공급사·S3·Kafka·FFmpeg 호출이 `@Transactional` 안에 있으면 HIGH** — 외부는 성공했는데 롤백되면 기록과 효과가 갈라진다
 
 6. **프로세스 경계**
    - Node·Python helper 는 파일과 구조화된 결과만 주고받고 DB·Kafka 에 직접 붙지 않는다
-   - `apps/*` 는 부팅과 역할 구성만 가진다. 업무 규칙이 있으면 옮긴다
+   - 루트 `foundry` 에는 기동 클래스 · `RoleGuard` · `ApiExceptionHandler` 만 둔다
 
 7. **과한 구조** — 쓰는 곳 없는 빈 모듈, 구현 하나뿐인 불필요한 추상화
 

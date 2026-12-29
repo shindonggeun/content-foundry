@@ -52,9 +52,72 @@ flowchart LR
 | 검증·관측 | JUnit 5, MockK, Testcontainers, Vitest, Playwright, Actuator/Micrometer, 구조화 로그 |
 | 환경 | 로컬 Docker Compose, 승인 후 Jenkins/Vault 및 홈랩 관측 재사용 |
 
-명세의 디렉터리 구조를 따른다. `backend/domain/**`은 업무 규칙, `backend/application/**`은 유스케이스와 포트, `backend/adapters/**`는 PostgreSQL·Kafka·S3·공급사·미디어 어댑터, `backend/apps/**`는 부팅 및 역할 구성을 소유한다. `backend/integration-tests/`는 실제 로컬 브로커·DB·스토리지 다자간 계약을 검증한다. `frontend/`는 API 클라이언트와 검수 흐름을 관리하고, `contracts/`와 `deploy/`는 명세의 계약과 배치 자료를 둔다. P0에서 실제 Gradle 모듈과 경로를 결정할 때 [기준 명세](architecture.md)의 repository layout과 대조한다.
+백엔드는 아래 [백엔드 패키지](#백엔드-패키지)의 규칙을 따른다. Gradle 모듈은 `backend/apps/api` 하나이고, 프로세스를 나눌 때 모듈을 더한다([ADR-021](decisions.md)). `frontend/`는 API 클라이언트와 검수 흐름을 관리하고, `contracts/`는 언어 사이의 계약을 둔다. [기준 명세](architecture.md) §12의 repository layout은 논리적 경계로 읽는다.
 
 기본 프로필의 공급사는 고정 fixture와 mock으로 동작한다. 수동 import를 우선하고, Ollama 등 선택형 로컬 기능은 자원 검증 이후 켠다. 유료 공급사·운영 계정·외부 발행은 승인과 환경별 설정을 함께 요구한다. 유료 호출은 P1에서 만드는 예산 예약을 거치며, 한도를 넘거나 사용량이 불명확하면 막는다.
+
+### 백엔드 패키지
+
+도메인을 먼저 나누고 그 안에서 계층을 나눈다([ADR-063](decisions.md)). 지금은 옮기는 중이라 아직 옮기지 않은 도메인은 이전 위치인 `foundry/{application,api,adapter,cli}`에 있다.
+
+```text
+foundry/
+├── ContentFoundryApplication · RoleGuard · ApiExceptionHandler   # 루트에는 이 셋만 둔다
+├── domainlayer/<도메인>/
+│   ├── adapter/in/{web,cli,kafka …}       # 요청 해석과 유스케이스 호출
+│   ├── adapter/out/{persistence,…}        # 포트 구현
+│   ├── application/port/out               # 어댑터가 구현하는 인터페이스
+│   ├── application/service                # 유스케이스와 트랜잭션 경계
+│   └── domain/model                       # 값, enum, 예외, 순수 함수. Spring을 모른다
+└── global/
+    ├── web                                # 오류 본문, 요청 해석, 추적 ID, Host 검사
+    ├── persistence                        # 감사·멱등 저장소와 JDBC 헬퍼
+    └── error · hash · logging · stream · validation · io · transaction · audit · idempotency
+```
+
+- `application/port/in`은 필요한 코드가 생길 때 만든다. 빈 패키지를 미리 만들지 않는다.
+- 도메인 안의 방향은 `domain/model ← application/port ← application/service ← adapter`다.
+- `in`은 Kotlin 예약어라 `package`와 `import` 줄에 백틱을 쓴다(``foundry.domainlayer.auth.adapter.`in`.web``).
+- `global`에서 `web`과 `persistence`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다.
+
+| 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 | 옮기는 이슈 |
+| --- | --- | --- | --- | --- |
+| auth | 사용자, 세션, 2단계 인증, 시도 제한, 보안 체인 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles` | 없음 | #116 |
+| channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth | #116 |
+| connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth | #116 |
+| storage | 객체 저장 포트와 키 | 없음 | 없음 | #118 |
+| asset | 업로드, 가져오기, 권리 상태 | `assets` | auth, channel, provider, storage | #118 |
+| topic | 주제 | `topics` | auth, channel | #118 |
+| content | 콘텐츠, revision, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `scenes`, `approvals` | auth, channel, topic | #118 |
+| audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider | #118 |
+| text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection | #119 |
+| search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text | #119 (권장) |
+| prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel | #119 |
+| conversation | 대화, 답변 스트림, 수동 답변 | `conversations`, `conversation_messages` | auth, channel, connection, prompt, search, text | #119 |
+| job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content | #120 |
+| notification | 알림, 읽음, 푸시 | `notifications`, `notification_*`, `push_*` | auth, job | #120 |
+| provider | 생성 공급사 포트와 능력 | 없음 | 없음 | #120 |
+| budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider | #120 (권장) |
+| discovery | 소재 출처, 후보, 예약 수집 | `discovery_*`, `topic_sources`, `topic_candidates` | auth, channel, connection, content, job, search, topic | #120 (권장) |
+
+**다른 도메인을 부르는 방법**
+
+- 표에 있는 도메인의 `application/service`와 `domain/model`을 쓴다. 표에 없는 도메인이 필요하면 표와 `ArchitectureTest`를 같은 PR에서 고치고 이유를 적는다. 순환은 허용하지 않는다.
+- storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다.
+- 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 옮기면서 그대로 둔다.
+- 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 다섯 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP), notification → job(`KafkaSettings`)이다.
+- 쓰기 SQL은 자기 테이블에만 쓴다. 다른 도메인 테이블의 조회, 조인, 행 잠금은 영속성 어댑터의 SQL 안에서만 하고, 새로 더하면 PR에 적는다. 예외는 알림 소비자가 자기 역할의 행을 넣는 `inbox_events`다. SQL은 `ArchitectureTest`가 볼 수 없어 검토에서 확인한다.
+
+**옮길 때의 기준**
+
+- `application/<도메인>`은 `application/{port/out,service}`와 `domain/model`로, `api/<도메인>`은 `adapter/in/web`으로, `adapter/persistence/Jdbc*`는 소유 도메인의 `adapter/out/persistence`로 보낸다. 다른 기술 어댑터는 `adapter/{in,out}/<기술>`이다.
+- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 100개가 넘는 파일의 import를 두 번 바꾼다.
+- 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다.
+- 아래는 기본안이고 해당 이슈가 확정한다.
+  - #119: `cli`와 `adapter/chatgpt`는 connection으로 보내고 `ChatGptText`만 text로 보낸다. 모두 connection에 두면 text와 순환한다.
+  - #120: `KafkaSettings`, `ListenerContainer`, `EnvelopeReader`는 `global/kafka`로, 알림 리스너와 푸시는 notification으로, 나머지 Kafka와 복구는 job으로 보낸다.
+  - #120: 지표는 이동만으로 나뉘지 않는다. `ExternalCallMetrics`가 provider와 storage의 예외를 직접 판정하므로, 판정을 각 도메인이 넘기게 고친 뒤 나눈다.
+- `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 새 패키지에도 `kafka`가 있어야 검사가 뜻을 잃지 않는다. 또 패키지가 바뀌면 같은 phase의 `SmartLifecycle` 빈 여섯 개의 시작·종료 순서가 바뀔 수 있어, #120에서 순서에 기대는 곳이 없는지 확인한다.
 
 ## 검수 화면과 역할
 
