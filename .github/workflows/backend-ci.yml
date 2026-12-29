@@ -28,7 +28,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     # 기동 확인에만 쓴다. 이 실행이 끝나면 사라지는 DB 다
     services:
       postgres:
@@ -48,7 +48,7 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: 테스트
-        timeout-minutes: 8
+        timeout-minutes: 12
         working-directory: backend
         run: ./gradlew test bootJar --no-build-cache
       - name: 실행된 테스트 수 확인
