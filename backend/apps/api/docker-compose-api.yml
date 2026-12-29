@@ -1,6 +1,6 @@
 # API 실행 구성. 값은 배포할 때 Vault 에서 만든 env 파일로 넘기고 여기에는 이름만 둔다.
 #   docker compose --env-file <env 파일> -f docker-compose-api.yml up -d --wait
-# 절차와 값의 뜻은 docs/infra-integration.md 의 "API 와 웹 dev 배포" 에 있다.
+# 절차와 값의 뜻은 docs/infra-integration.md 의 "API 와 웹 배포" 에 있다.
 name: content-foundry-api
 
 services:
@@ -8,7 +8,7 @@ services:
     # 커밋 SHA 태그나 다이제스트. latest 는 되돌릴 수 없어 쓰지 않는다
     image: ${API_IMAGE:?}
     environment:
-      # dev 서버라도 prod 프로필로 띄운다. 쿠키 Secure 와 2단계 인증을 끈 채 기동할 수 없다(ADR-041)
+      # 항상 prod 프로필로 띄운다. 쿠키 Secure 와 2단계 인증을 끈 채 기동할 수 없다(ADR-041)
       SPRING_PROFILES_ACTIVE: api,prod
       DB_URL: ${DB_URL:?}
       DB_USERNAME: ${DB_USERNAME:?}

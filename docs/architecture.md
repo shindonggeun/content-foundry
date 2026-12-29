@@ -162,22 +162,22 @@ Gradle multi-module 및 역할별 profile로 consumer를 선택한다. 일반 ap
 | 호스트 / 문서상 사양 | 기존 역할 | Content Foundry 권장 배치 |
 |---|---|---|
 | ollama-01 / x86_64 Ryzen 7 8845HS, 30 GiB | Kafka 3 brokers, Ollama, Vault, Jenkins controller/builder, SearXNG | Kafka 공유, 빌드, 시크릿, 선택 local LLM; API/렌더 기본 배치 금지 |
-| main-server / ARM64, 7.8 GiB | dev PostgreSQL/MySQL, dev 앱, Redis | dev PostgreSQL에 별도 DB/계정; 문서 available 1.9 GiB(10/23), 연결/메모리 측정 |
-| backend-1 / ARM64, 7.7 GiB | dev 앱, commerce-foundry dev, Redis, deploy agent 구성 | dev web/API/orchestrator/general worker; ARM64 이미지, agent 등록/가동 여부 확인 |
-| backend-server / x86_64, 15 GiB | prod 전용 앱, prod deploy agent, trading-desk | prod web/API/orchestrator/general worker; 부하 테스트 후 제한된 render 옵션, 별도 render 노드 우선 |
+| main-server / ARM64, 7.8 GiB | dev PostgreSQL/MySQL, dev 앱, Redis | 같은 PostgreSQL에 운영 DB `content_foundry_prod`와 계정(ADR-062); 문서 available 1.9 GiB(10/23), 연결/메모리 측정 |
+| backend-1 / ARM64, 7.7 GiB | dev 앱, commerce-foundry dev, Redis, deploy agent 구성 | 사용하지 않음. dev 환경을 두지 않는다(ADR-062) |
+| backend-server / x86_64, 15 GiB | prod 전용 앱, prod deploy agent, trading-desk | web/API/orchestrator/general worker, `main` 기준 운영 배포; 부하 테스트 후 제한된 render 옵션, 별도 render 노드 우선 |
 | storage / ARM64, 1.9 GiB | nginx/certbot, MinIO, Redis | 기존 ingress/MinIO만. 새 JVM/렌더/DB 금지. storage IO/메모리 보호 |
 | deploy / ARM64, 1.9 GiB | Prometheus/Grafana/Loki/Promtail, node exporter, OTLP collector | 기존 관측 스택에 targets/alerts/dashboard; 새 대형 수집 프로세스 금지 |
-| prod DB 서버 (계획, 준비 여부 미확인) | infra의 commerce-foundry prod DB 분리 계획 | 전용 운영 PostgreSQL에 content_foundry_prod DB/role, restore 검증 후 운영 개방 |
+| prod DB 서버 (계획, 준비 여부 미확인) | infra의 commerce-foundry prod DB 분리 계획 | 준비되면 `content_foundry_prod`를 옮길 후보. 그 전에는 main-server를 쓴다(ADR-062) |
 | x86 render node (선택, 신설/개인 워크스테이션) | 전용 물리 노드 확인되지 않음 | Remotion/Chromium + FFmpeg + SSD scratch, 선택 Qwen/ASR 별도 cap, GPU encoder 실측, dev/prod 격리 |
 
-**운영 원칙:** dev/prod 앱 물리 분리; prod DB를 dev DB와 공유하지 않는다. 운영 DB 준비 전에는 dev/local 개인 베타까지만. 임시 prod DB 예외는 명시적 승인·위험평가 후 별도 ADR. 기존 infra 및 commerce-foundry 운영에 영향 주는 변경을 무단 실행하지 않는다.
+**운영 원칙:** dev/prod 앱 물리 분리; prod DB를 dev DB와 공유하지 않는다. 운영 DB 준비 전에는 dev/local 개인 베타까지만. 임시 prod DB 예외는 명시적 승인·위험평가 후 별도 ADR. **ADR-062가 이 예외다**: dev 앱은 두지 않고, 운영 DB는 전용 DB가 준비될 때까지 main-server의 PostgreSQL을 다른 앱의 개발 DB와 함께 쓴다. 기존 infra 및 commerce-foundry 운영에 영향 주는 변경을 무단 실행하지 않는다.
 
 Kafka 3개 브로커는 모두 **ollama-01 한 물리 호스트**에 있으므로 replication factor=3이어도 호스트 장애 HA는 아니다. Kafka/Vault/Jenkins/Ollama가 자원 경합/단일 장애점이 될 수 있음. 현재 버전, broker 메모리/디스크, ISR, listener, retention, ACL을 먼저 확인. 장기적으로 물리 3 장애 도메인으로 분산 검토.
 
 ### 3.3 배포 및 운영 계약
 
 - 기존 Jenkins controller + builder, dev2/prod deploy agent 활용. PR test, Jenkinsfile로 private 이미지 빌드/배포, env별 lock, SHA/digest 고정, readiness 후 교체/rollback. infra 레포의 역할별 agent 라벨 확인. GH Actions 중복 CI 불필요.
-- x86 빌더와 dev ARM64 배포 차이: JVM bytecode는 동일하지만 베이스 이미지·FFmpeg/Python/Node native 라이브러리는 multi-arch buildx 또는 배포 호스트 아키텍처에서 빌드·테스트. prod x86. local Compose는 독립 Kafka/PG/MinIO; 공유 infra는 dev/prod 별도 config; CI Testcontainers 격리.
+- 운영은 x86만 쓴다(ADR-062). ARM64에 배포하게 되면 확인할 차이: JVM bytecode는 동일하지만 베이스 이미지·FFmpeg/Python/Node native 라이브러리는 multi-arch buildx 또는 배포 호스트 아키텍처에서 빌드·테스트. prod x86. local Compose는 독립 Kafka/PG/MinIO; 공유 infra는 dev/prod 별도 config; CI Testcontainers 격리.
 - Vault path 제안 kv/content-foundry/{env}/*, 프로젝트별 최소권한 AppRole/Jenkins credential, 채널 token 암호화+secret ref. MinIO bucket/policy, Kafka namespace/principal/ACL(기존 지원 확인), PG DB/role 환경별 격리. provisioning 자체는 승인 이후 infra PR에서.
 - 기존 host별 bridge는 상호 컨테이너명 해석 불가. 사설 IP/DNS, Kafka advertised listener 및 private LAN 연결 확인. Kafka/PG/MinIO 관리/Actuator는 인터넷에 공개 금지. 관리자 UI는 LAN/VPN 또는 인증된 HTTPS. nginx conf 테스트 후 reload. 전체 포트 대역 충돌 검토 후 신규 번호 승인.
 - Actuator/Micrometer Prometheus, JSON logs/Loki, trace ID, 기존 Grafana. 관측 endpoint 사설망 제한. shared infra CPU/memory/disk/ISR/MinIO latency도 관측.
@@ -412,7 +412,7 @@ UUID primary key, timestamps UTC (`timestamptz`); UI와 운영일 경계는 Asia
 
 ### 7.1 토픽 & Consumer Group
 
-prefix: content-foundry.<env>. (예: content-foundry.dev.job.render.v1). Group ID 역시 content-foundry.<env>.<group suffix>. 기존 infra topic 관리 방식을 참고해 dev 3/prod 6 partitions를 시작 가설로 둔다.
+prefix: content-foundry.<env>. (예: content-foundry.dev.job.render.v1). Group ID 역시 content-foundry.<env>.<group suffix>. 기존 infra topic 관리 방식을 참고해 dev 3/prod 6 partitions를 시작 가설로 둔다. 역할을 하나씩만 띄우는 지금의 운영은 3으로 시작한다(ADR-062).
 
 | Topic suffix | Key | group suffix | dev/prod partitions | 역할 |
 |---|---|---|---|---|
@@ -919,7 +919,7 @@ content-foundry/
 | P1 — Durable workflow & budget (4~8일) | outbox/inbox/fenced lease/ACK/retry/DLT, pool/price snapshot, atomic reserve/settle/reconcile/stale, SSE/auth/approval | concurrent reserve, duplicate/crash/unknown/external usage/rollover/security 테스트, no external side effect |
 | P2 — Discovery/evidence/director (4~8일) | seed/dedup/source/claim validation, human approval, storyboard/visual-only prompts, rights/voice/cost contracts | 6 seed 중 1 approved topic→evidence→script, false/stale/conflict claim blocked, valid director JSON |
 | P3 — Media & local E2E (5~10일) | Flow mock/manual import, TTS ports, Korean alignment/phonetics, visual QA, Remotion mandatory templates/preview + FFmpeg, partial revision/cache | 3 Korean fixtures, 실제 30~60초 MP4/음성 싱크, 2+ scene 병렬, 수정/ retry 중복 비용 없음, rights/QA gate, fake private upload |
-| P4 — Controlled providers & dev (4~10일) | 별도 승인 후 GPT grant/Chirp/ElevenLabs API 소형 A/B, Flow 수동/ElevenLabs MCP receipt, quota verify, YouTube OAuth private, Jenkins/Vault/dev | 사용량/권리 실제 확인, 1 voice 선택, 승인된 1 private upload, 기본 public 금지, rollback/restore/ARM64 호환 |
+| P4 — Controlled providers & deploy (4~10일) | 별도 승인 후 GPT grant/Chirp/ElevenLabs API 소형 A/B, Flow 수동/ElevenLabs MCP receipt, quota verify, YouTube OAuth private, Jenkins/Vault/운영 배포(ADR-062) | 사용량/권리 실제 확인, 1 voice 선택, 승인된 1 private upload, 기본 public 금지, rollback/restore |
 | P5 — Feedback/hardening (1~2주 이상) | analytics/corrections/cost metrics, production DB, x86 benchmark, 선택 내부 MCP read-only/import | 10 mock 연속/장애 복구, reconciliation 및 security/restore, prod DB readiness, 승인 후 deploy |
 | P6 — 확장 (실측 수요) | 롱폼/다국어/릴스, 선택 Manim/D3/Qwen local GPU, 허용 Flow browser adapter, 필요시 서비스 추출 | 정책/권리/비용/독창성/성능 실측 기반 |
 
@@ -1023,7 +1023,7 @@ P0에서는 1~2 세션으로 계약 확정, P1부터 계약 분리 후 병렬화
 - [ ] 첫 템플릿: 한국어 IT·AI 상식, 30~60초, 출처 표기, 실명·보이스 권리 확인.
 - [ ] 운영 호스트 CPU/GPU, RAM, 디스크, 기존 MinIO/Postgres 가용성 확인. API/worker/renderer OS/arch 매트릭스 기록.
 - [ ] 로컬에 JDK 21/Gradle Wrapper, Node.js, Docker, FFmpeg/FFprobe 설치/버전 검증.
-- [ ] infra README와 Kafka 실제 버전/ISR/디스크/ACL/advertised listener 확인. env별 PG role, Jenkins agent, MinIO bucket, 포트 충돌 확인. 운영 DB 미준비 시 dev 베타까지만.
+- [ ] infra README와 Kafka 실제 버전/ISR/디스크/ACL/advertised listener 확인. env별 PG role, Jenkins agent, MinIO bucket, 포트 충돌 확인. 운영 DB는 ADR-062의 예외를 따르고 백업 복원을 먼저 시험한다.
 - [ ] 첫 콘텐츠를 수동 Flow 생성/다운로드로 고품질 제작하여 fixture 또는 private asset로 import.
 - [ ] Remotion 라이선스/폰트/Chromium/Node lock, 한글 영상 및 나레이션 smoke 검증.
 - [ ] GPT Pro API grant 실제 활성화/개인 org/잔액/만료/모델 한도, 자동 충전 상태 확인. OpenAI legacy TTS 비채택.

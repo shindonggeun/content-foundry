@@ -1,6 +1,6 @@
 # API 이미지. 관리 화면과 같은 방식으로 저장소 루트에서 빌드한다.
 #   docker build -f backend/apps/api/api.Dockerfile -t content-foundry-api:<커밋 SHA> .
-# 실행 구성은 docker-compose-api.yml, 절차는 docs/infra-integration.md 의 "API 와 웹 dev 배포" 에 있다.
+# 실행 구성은 docker-compose-api.yml, 절차는 docs/infra-integration.md 의 "API 와 웹 배포" 에 있다.
 
 # jar 는 CPU 구조와 상관없으므로 빌드하는 쪽 구조로 만든다. 마지막 단계에 RUN 을 두지 않아
 # x86_64 에서 ARM64 이미지를 만들 때도 에뮬레이터가 필요 없다.
