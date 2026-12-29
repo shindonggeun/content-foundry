@@ -78,7 +78,7 @@ foundry/
 - `application/port/in`은 필요한 코드가 생길 때 만든다. 빈 패키지를 미리 만들지 않는다.
 - 도메인 안의 방향은 `domain/model ← application/port ← application/service ← adapter`다.
 - `in`은 Kotlin 예약어라 `package`와 `import` 줄에 백틱을 쓴다(``foundry.domainlayer.auth.adapter.`in`.web``).
-- `global`에서 `web`과 `persistence`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다.
+- `global`에서 `web`과 `persistence`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
 
 | 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 | 옮기는 이슈 |
 | --- | --- | --- | --- | --- |
@@ -111,13 +111,15 @@ foundry/
 **옮길 때의 기준**
 
 - `application/<도메인>`은 `application/{port/out,service}`와 `domain/model`로, `api/<도메인>`은 `adapter/in/web`으로, `adapter/persistence/Jdbc*`는 소유 도메인의 `adapter/out/persistence`로 보낸다. 다른 기술 어댑터는 `adapter/{in,out}/<기술>`이다.
-- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 100개가 넘는 파일의 import를 두 번 바꾼다.
-- 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다.
+- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 이 둘만으로 70개 파일의 import를 두 번 바꾼다.
+- 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다. `ContentEventController`는 #118이 content를 옮길 때 `domainlayer/job/adapter/in/web`으로 먼저 보낸다.
+- 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - 아래는 기본안이고 해당 이슈가 확정한다.
-  - #119: `cli`와 `adapter/chatgpt`는 connection으로 보내고 `ChatGptText`만 text로 보낸다. 모두 connection에 두면 text와 순환한다.
-  - #120: `KafkaSettings`, `ListenerContainer`, `EnvelopeReader`는 `global/kafka`로, 알림 리스너와 푸시는 notification으로, 나머지 Kafka와 복구는 job으로 보낸다.
-  - #120: 지표는 이동만으로 나뉘지 않는다. `ExternalCallMetrics`가 provider와 storage의 예외를 직접 판정하므로, 판정을 각 도메인이 넘기게 고친 뒤 나눈다.
-- `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 새 패키지에도 `kafka`가 있어야 검사가 뜻을 잃지 않는다. 또 패키지가 바뀌면 같은 phase의 `SmartLifecycle` 빈 여섯 개의 시작·종료 순서가 바뀔 수 있어, #120에서 순서에 기대는 곳이 없는지 확인한다.
+  - #119: `cli`와 `adapter/chatgpt`는 connection으로 보내고 `ChatGptText`만 text로 보낸다. 모두 connection에 두면 text와 순환한다. `cli`는 기동 클래스를 참조하므로 `startCli`를 루트로 올릴지도 정한다.
+  - #119: `FakeText`가 `SearchTools`의 도구 이름 상수를 쓴다. 그대로 옮기면 text와 search가 서로 참조한다. `const val`은 바이트코드에 남지 않아 테스트가 잡지 못하므로 상수의 위치를 함께 정한다.
+  - #120: `KafkaSettings`, `ListenerContainer`, `EnvelopeReader`는 `global/kafka`로, 알림 리스너와 푸시는 notification으로, 나머지 Kafka와 복구는 job으로 보낸다. 그러면 notification → job 어댑터 참조가 없어지므로 허용 목록에서도 지운다.
+  - #120: 지표는 이동만으로 나뉘지 않는다. `ExternalCallMetrics`가 provider와 storage의 예외를 직접 판정하므로, 판정을 각 도메인이 넘기게 고친 뒤 나눈다. 여러 지표가 함께 쓰는 함수(`seconds`, `label`, `recording`)와 모두를 조립하는 `MetricsConfig`도 나눈다.
+- `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 새 패키지에도 `kafka`가 있어야 검사가 뜻을 잃지 않는다. 또 패키지가 바뀌면 `foundry.adapter`에 있는 같은 phase의 `SmartLifecycle` 빈 여섯 개의 시작·종료 순서가 바뀔 수 있어, #120에서 순서에 기대는 곳이 없는지 확인한다.
 
 ## 검수 화면과 역할
 
