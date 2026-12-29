@@ -1,9 +1,9 @@
 package foundry.application.asset
 
-import foundry.application.auth.Actor
 import foundry.application.storage.ByteRange
 import foundry.application.storage.ObjectStorage
 import foundry.application.storage.StorageUnavailableException
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.io.DeadlineInputStream
 import org.springframework.context.annotation.Profile

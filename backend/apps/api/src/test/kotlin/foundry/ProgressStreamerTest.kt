@@ -1,11 +1,6 @@
 package foundry
 
 import foundry.api.content.ProgressEvents
-import foundry.application.auth.AttemptThrottle
-import foundry.application.auth.AuthService
-import foundry.application.auth.AuthSettings
-import foundry.application.auth.ClientInfo
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentState
 import foundry.application.job.ContentProgress
 import foundry.application.job.ContentProgressStore
@@ -13,6 +8,11 @@ import foundry.application.job.JobProgress
 import foundry.application.job.JobStatus
 import foundry.application.job.ProgressClient
 import foundry.application.job.ProgressStreamer
+import foundry.domainlayer.auth.application.port.out.ClientInfo
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.application.service.AttemptThrottle
+import foundry.domainlayer.auth.application.service.AuthService
+import foundry.domainlayer.auth.domain.model.AuthSettings
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.web.StreamShutdown
 import foundry.support.Contracts

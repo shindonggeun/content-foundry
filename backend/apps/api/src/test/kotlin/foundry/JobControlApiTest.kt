@@ -2,7 +2,6 @@ package foundry
 
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.provider.FakeProvider.Scenario
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.ScriptApprovals
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
@@ -17,6 +16,7 @@ import foundry.application.job.OutboxStore
 import foundry.application.provider.ProviderRequest
 import foundry.application.provider.ProviderResponseLostException
 import foundry.application.provider.ResearchInput
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

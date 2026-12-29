@@ -1,10 +1,10 @@
 package foundry.api.content
 
-import foundry.application.auth.Session
 import foundry.application.content.ApprovalDecision
 import foundry.application.content.NewScriptDecision
 import foundry.application.content.ScriptApproval
 import foundry.application.content.ScriptApprovals
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

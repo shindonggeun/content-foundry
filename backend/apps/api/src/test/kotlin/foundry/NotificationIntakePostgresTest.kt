@@ -1,7 +1,6 @@
 package foundry
 
 import foundry.adapter.kafka.NotificationListener
-import foundry.application.auth.PasswordHasher
 import foundry.application.notification.IntakeIgnore
 import foundry.application.notification.NotificationIntake
 import foundry.application.notification.NotificationKind
@@ -10,6 +9,7 @@ import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushStore
 import foundry.application.notification.SubjectType
 import foundry.application.notification.notificationEnvelope
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
 import foundry.support.TestUser

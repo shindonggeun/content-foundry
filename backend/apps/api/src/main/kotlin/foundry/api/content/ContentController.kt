@@ -1,6 +1,5 @@
 package foundry.api.content
 
-import foundry.application.auth.Session
 import foundry.application.content.Content
 import foundry.application.content.ContentPosition
 import foundry.application.content.ContentService
@@ -10,6 +9,7 @@ import foundry.application.content.Revision
 import foundry.application.content.RevisionSummary
 import foundry.application.content.Scene
 import foundry.application.content.scriptSubjectHash
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

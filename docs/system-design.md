@@ -111,7 +111,8 @@ foundry/
 **옮길 때의 기준**
 
 - `application/<도메인>`은 `application/{port/out,service}`와 `domain/model`로, `api/<도메인>`은 `adapter/in/web`으로, `adapter/persistence/Jdbc*`는 소유 도메인의 `adapter/out/persistence`로 보낸다. 다른 기술 어댑터는 `adapter/{in,out}/<기술>`이다.
-- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 이 둘만으로 70개 파일의 import를 두 번 바꾼다.
+- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 이 둘만으로 70개 파일의 import를 두 번 바꾼다. 검사나 판정을 가진 값 타입(`AuthSettings`)도 선언만 옮기면 되므로 함께 나눈다. 규칙이 없는 값(`User`, `ClientInfo`)은 포트 파일에 그대로 둔다.
+- 테스트는 대상 클래스와 같은 패키지로 옮긴다. API로 확인하는 테스트는 `adapter/in/web`, PostgreSQL로 유스케이스를 확인하는 테스트는 `application/service`에 둔다. 여러 도메인을 함께 보는 테스트와 `support`는 `foundry`에 남긴다.
 - 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다. `ContentEventController`는 #118이 content를 옮길 때 `domainlayer/job/adapter/in/web`으로 먼저 보낸다.
 - 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - 아래는 기본안이고 해당 이슈가 확정한다.

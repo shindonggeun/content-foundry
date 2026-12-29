@@ -1,10 +1,10 @@
 package foundry.api.channel
 
-import foundry.application.auth.Session
 import foundry.application.channel.ProductionMode
 import foundry.application.channel.ProductionSettings
 import foundry.application.channel.ProductionSettingsService
 import foundry.application.channel.ProductionSettingsValues
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
 import foundry.global.web.expectedVersion

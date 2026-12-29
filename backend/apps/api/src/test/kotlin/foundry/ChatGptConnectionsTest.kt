@@ -1,12 +1,6 @@
 package foundry
 
 import foundry.adapter.chatgpt.OAuthClient
-import foundry.application.auth.Actor
-import foundry.application.auth.MfaStatus
-import foundry.application.auth.RecentMfa
-import foundry.application.auth.RecentMfaRequiredException
-import foundry.application.auth.Session
-import foundry.application.auth.SessionStore
 import foundry.application.connection.AccessRefusal
 import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.AuthServer
@@ -21,6 +15,12 @@ import foundry.application.connection.RemoteRevocation.CONFIRMED
 import foundry.application.connection.RemoteRevocation.UNCONFIRMED
 import foundry.application.connection.TokenFile
 import foundry.application.connection.UsePurpose
+import foundry.domainlayer.auth.application.port.out.SessionStore
+import foundry.domainlayer.auth.application.service.RecentMfa
+import foundry.domainlayer.auth.application.service.RecentMfaRequiredException
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.auth.domain.model.MfaStatus
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.UnprocessableRequestException
 import foundry.support.ChatGptFixture

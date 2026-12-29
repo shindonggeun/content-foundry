@@ -1,11 +1,11 @@
 package foundry
 
 import com.zaxxer.hikari.HikariDataSource
-import foundry.application.auth.PasswordHasher
 import foundry.application.storage.ByteRange
 import foundry.application.storage.ObjectKey
 import foundry.application.storage.ObjectStorage
 import foundry.application.storage.TempKey
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.AssetClient
 import foundry.support.StorageApiTest
 import foundry.support.StorageProbe

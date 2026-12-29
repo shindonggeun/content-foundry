@@ -1,8 +1,8 @@
 package foundry.application.asset
 
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
+import foundry.domainlayer.auth.domain.model.Actor
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
 import java.util.UUID

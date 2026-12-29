@@ -1,6 +1,6 @@
 package foundry
 
-import foundry.application.auth.PasswordHasher
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.AssetClient
 import foundry.support.PostgresApiTest
 import foundry.support.StorageApiTest

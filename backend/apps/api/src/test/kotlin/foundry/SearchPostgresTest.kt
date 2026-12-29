@@ -1,7 +1,6 @@
 package foundry
 
 import foundry.adapter.persistence.JdbcSearchLog
-import foundry.application.auth.PasswordHasher
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
 import foundry.application.search.SearchLog
@@ -13,6 +12,7 @@ import foundry.application.search.ToolFailure
 import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.global.hash.sha256Hex
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest

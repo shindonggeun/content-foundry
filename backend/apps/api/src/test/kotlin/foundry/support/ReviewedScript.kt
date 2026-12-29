@@ -1,6 +1,5 @@
 package foundry.support
 
-import foundry.application.auth.Actor
 import foundry.application.content.ApprovalDecision
 import foundry.application.content.ContentService
 import foundry.application.content.ContentState
@@ -19,6 +18,7 @@ import foundry.application.job.appendCommand
 import foundry.application.topic.NewTopic
 import foundry.application.topic.TopicStatus
 import foundry.application.topic.TopicStore
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

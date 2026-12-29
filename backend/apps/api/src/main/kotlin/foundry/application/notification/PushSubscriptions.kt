@@ -1,6 +1,6 @@
 package foundry.application.notification
 
-import foundry.application.auth.Actor
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

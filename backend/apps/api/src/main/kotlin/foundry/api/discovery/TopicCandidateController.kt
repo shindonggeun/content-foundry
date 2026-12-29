@@ -1,7 +1,5 @@
 package foundry.api.discovery
 
-import foundry.application.auth.Actor
-import foundry.application.auth.Session
 import foundry.application.discovery.CandidatePosition
 import foundry.application.discovery.CandidateStatus
 import foundry.application.discovery.LINK_TEXT
@@ -18,6 +16,8 @@ import foundry.application.discovery.Signal
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.TopicCandidate
 import foundry.application.discovery.TopicCandidateService
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

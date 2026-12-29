@@ -1,7 +1,7 @@
 package foundry.application.job
 
-import foundry.application.auth.AuthService
-import foundry.application.auth.Session
+import foundry.domainlayer.auth.application.service.AuthService
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.kinds
 import foundry.global.stream.HEARTBEAT_AFTER

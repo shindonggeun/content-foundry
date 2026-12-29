@@ -1,6 +1,5 @@
 package foundry.application.conversation
 
-import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
 import foundry.application.connection.UsePurpose
@@ -9,6 +8,7 @@ import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextPort
 import foundry.application.text.TextRequest
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException

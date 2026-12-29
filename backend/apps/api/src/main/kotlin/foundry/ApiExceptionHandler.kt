@@ -3,11 +3,6 @@ package foundry
 import foundry.application.asset.AssetStateConflictException
 import foundry.application.asset.TransferLimitExceededException
 import foundry.application.asset.UploadInterruptedException
-import foundry.application.auth.LoginFailedException
-import foundry.application.auth.MfaStateConflictException
-import foundry.application.auth.RecentMfaRequiredException
-import foundry.application.auth.SessionEndedException
-import foundry.application.auth.TooManyAttemptsException
 import foundry.application.budget.ReceiptMismatchException
 import foundry.application.content.ContentStateConflictException
 import foundry.application.conversation.AnswerInProgressException
@@ -15,6 +10,11 @@ import foundry.application.conversation.ProviderPausedException
 import foundry.application.discovery.CandidateStateConflictException
 import foundry.application.job.JobStateConflictException
 import foundry.application.storage.StorageUnavailableException
+import foundry.domainlayer.auth.application.service.LoginFailedException
+import foundry.domainlayer.auth.application.service.MfaStateConflictException
+import foundry.domainlayer.auth.application.service.RecentMfaRequiredException
+import foundry.domainlayer.auth.application.service.SessionEndedException
+import foundry.domainlayer.auth.application.service.TooManyAttemptsException
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.IdempotencyConflictException

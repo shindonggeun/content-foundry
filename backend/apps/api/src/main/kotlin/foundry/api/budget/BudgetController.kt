@@ -1,6 +1,5 @@
 package foundry.api.budget
 
-import foundry.application.auth.Session
 import foundry.application.budget.AccountBudget
 import foundry.application.budget.BlockReason
 import foundry.application.budget.BudgetAdmin
@@ -14,6 +13,7 @@ import foundry.application.budget.plainText
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageUnit
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

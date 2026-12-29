@@ -1,12 +1,12 @@
 package foundry.cli
 
-import foundry.application.auth.UserStore
 import foundry.application.connection.AuthServer
 import foundry.application.connection.BrowserSignIn
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.ConnectionStore
 import foundry.application.connection.TokenFile
+import foundry.domainlayer.auth.application.port.out.UserStore
 import foundry.global.audit.AuditStore
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

@@ -1,11 +1,11 @@
 package foundry.api.prompt
 
-import foundry.application.auth.Session
 import foundry.application.prompt.PromptTemplate
 import foundry.application.prompt.PromptTemplatePosition
 import foundry.application.prompt.PromptTemplateService
 import foundry.application.prompt.PromptTemplateSummary
 import foundry.application.prompt.PromptText
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

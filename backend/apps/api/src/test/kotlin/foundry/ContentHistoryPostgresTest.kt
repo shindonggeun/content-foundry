@@ -1,9 +1,9 @@
 package foundry
 
 import foundry.adapter.persistence.FIND_CONTENT_HISTORY_SQL
-import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentService
 import foundry.application.content.RevisionDraft
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

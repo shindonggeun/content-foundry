@@ -1,6 +1,5 @@
 package foundry.api.conversation
 
-import foundry.application.auth.Session
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerService
 import foundry.application.conversation.AnswerState
@@ -11,6 +10,7 @@ import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.Message
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

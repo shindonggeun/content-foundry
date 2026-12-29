@@ -13,9 +13,7 @@ import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
 import foundry.adapter.text.FakeText
-import foundry.api.auth.AuthProperties
 import foundry.application.asset.TempUploadSweeper
-import foundry.application.auth.RecentMfa
 import foundry.application.connection.ChatGptAccess
 import foundry.application.connection.ChatGptLogin
 import foundry.application.connection.ChatGptOperator
@@ -32,11 +30,12 @@ import foundry.application.provider.ProviderPort
 import foundry.application.storage.ObjectStorage
 import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
+import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
+import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve
 import foundry.support.randomMfaKey
-import foundry.support.startWithH2 as start
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -61,6 +60,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.Base64
 import java.util.UUID
+import foundry.support.startWithH2 as start
 
 /** 같은 코드가 프로필에 따라 다른 프로세스로 뜨고, 역할이 없으면 뜨지 않는다. */
 class RoleStartupTest {

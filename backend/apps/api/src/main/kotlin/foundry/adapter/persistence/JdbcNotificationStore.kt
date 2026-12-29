@@ -1,6 +1,5 @@
 package foundry.adapter.persistence
 
-import foundry.application.auth.Actor
 import foundry.application.notification.IntakeIgnore
 import foundry.application.notification.NOTIFICATION_ROLE
 import foundry.application.notification.NotificationKind
@@ -10,6 +9,7 @@ import foundry.application.notification.NotificationStore
 import foundry.application.notification.NotificationView
 import foundry.application.notification.QuietHours
 import foundry.application.notification.SubjectType
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
