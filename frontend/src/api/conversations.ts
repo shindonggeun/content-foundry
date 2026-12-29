@@ -42,3 +42,24 @@ export const stopAnswer = (conversationId: string, messageId: string, csrfToken:
     method: 'PUT',
     headers: { 'X-CSRF-Token': csrfToken },
   });
+
+export type MessageTemplate = Schemas['MessageTemplate'];
+export type AnswerFormat = Schemas['AnswerFormat'];
+export type DraftSave = Schemas['DraftSave'] & { sceneId?: string };
+
+export const exportPrompt = (id: string, format: AnswerFormat, signal: AbortSignal) =>
+  request<Schemas['PromptExport']>(`/api/v1/conversations/${id}/prompt-export?format=${format}`, { signal });
+
+export const importAnswer = (id: string, body: Schemas['AnswerImport'], csrf: string, key: string) =>
+  request<Schemas['ImportedTurn']>(`/api/v1/conversations/${id}/imports`,
+    postJson(body, { 'X-CSRF-Token': csrf, 'Idempotency-Key': key }));
+
+export const saveDraft = (id: string, body: DraftSave, version: number, csrf: string, key: string) =>
+  request<Schemas['DraftSaved']>(`/api/v1/conversations/${id}/${body.sceneId ? 'scene-drafts' : 'drafts'}`,
+    postJson(body, { 'X-CSRF-Token': csrf, 'Idempotency-Key': key, 'If-Match': `"${version}"` }));
+
+export const compareRevisions = (id: string, from: number, to: number, signal: AbortSignal) =>
+  request<Schemas['RevisionDiff']>(`/api/v1/contents/${id}/revisions/${to}/diff?from=${from}`, { signal });
+
+export const getScriptDecisions = (revisionId: string, signal: AbortSignal) =>
+  request<Schemas['ScriptApprovalHistory']>(`/api/v1/revisions/${revisionId}/script-approvals`, { signal });

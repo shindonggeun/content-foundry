@@ -3,7 +3,7 @@
 import { queryOptions, replaceEqualDeep, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApiError } from '@/api/client';
-import { getConversation, type Message } from '@/api/conversations';
+import { getConversation, type Message, type MessageTemplate } from '@/api/conversations';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, recheckSession } from '@/session/session';
 import { dropSent } from './drafts';
@@ -14,6 +14,7 @@ import { addMessages, merge, toThread, type Thread } from './thread';
 export type Activity = {
   key: string;
   text: string;
+  template?: MessageTemplate;
   step: 'sending' | 'receiving' | 'failed';
   /** 받는 중인 답변의 messageId. */
   answerId: string | null;
@@ -25,7 +26,7 @@ type Answers = {
   /** 공급사가 한도에 닿아 서버가 거절했을 때 다시 보낼 수 있는 시각. */
   limitUntil: number | null;
   /** 사람이 누른 것만 보낸다. 같은 대화에 보내는 중이면 무시한다. */
-  send: (conversationId: string, text: string, key: string) => void;
+  send: (conversationId: string, text: string, key: string, template?: MessageTemplate) => void;
   /** 조회가 끝을 먼저 알렸다. 폰이 잠든 사이 죽은 연결은 한참 뒤에야 끊긴 줄 안다. */
   stopReceiving: (conversationId: string) => void;
   /** 앞 답변이 끝나지 않아 거절된 것이었으면 이제 보낼 수 있다. */
@@ -82,10 +83,10 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
   /** 연결이 풀렸거나 다시 로그인해야 해서 받지 못했을 수 있다. */
   const recheckConnection = () => void client.invalidateQueries({ queryKey: ['chatgpt', userId] });
 
-  async function receive(conversationId: string, text: string, key: string, signal: AbortSignal) {
+  async function receive(conversationId: string, text: string, key: string, signal: AbortSignal, template?: MessageTemplate) {
     const queryKey = threadKey(userId, conversationId);
     const show = (step: Activity['step'], rest: Partial<Activity> = {}) =>
-      setActivity(conversationId, { key, text, step, answerId: null, error: null, ...rest });
+      setActivity(conversationId, { key, text, template, step, answerId: null, error: null, ...rest });
     const put = (...messages: Message[]) =>
       client.setQueryData<Thread>(queryKey, (thread) => thread && addMessages(thread, messages));
     const reload = () => client.invalidateQueries({ queryKey });
@@ -99,7 +100,7 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
     };
     show('sending');
     try {
-      const finished = await sendMessage(conversationId, text, {
+      const finished = await sendMessage(conversationId, template ?? text, {
         csrfToken: currentCsrfToken(client),
         idempotencyKey: key,
         signal,
@@ -144,11 +145,11 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
   const answers: Answers = {
     activityOf: (conversationId) => activities[conversationId] ?? null,
     limitUntil,
-    send: (conversationId, text, key) => {
+    send: (conversationId, text, key, template) => {
       if (running.current.has(conversationId)) return;
       const controller = new AbortController();
       running.current.set(conversationId, controller);
-      void receive(conversationId, text, key, controller.signal);
+      void receive(conversationId, text, key, controller.signal, template);
     },
     stopReceiving: (conversationId) => {
       running.current.get(conversationId)?.abort();

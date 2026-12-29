@@ -350,3 +350,125 @@ test.describe('화면 서버를 거친 조각', () => {
     });
   }
 });
+
+for (const viewport of [PHONE, PC]) {
+  test(`초안 작업실 ${viewport.width}px · 템플릿에서 장면 수정까지`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await logIn(page);
+    const slug = newSlug();
+    await createChannel(page, slug);
+    await page.getByRole('link', { name: `${slug} GPT 작업실` }).click();
+    await expect(page.getByText('대화가 없습니다')).toBeVisible();
+    const channel = '/api/v1/channels/' + new URL(page.url()).searchParams.get('id');
+    const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+    const post = async (path: string, data?: object) => {
+      const response = await page.request.post(path, {
+        headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': randomUUID() }, data,
+      });
+      expect(response.status()).toBe(201);
+      return response.json();
+    };
+    const { topicId } = await post(channel + '/topics', { title: '한글 이야기' });
+    const content = await post(`/api/v1/topics/${topicId}/contents`);
+    const { conversationId } = await post(channel + '/conversations', { contentId: content.contentId });
+    const { templateId } = await post(channel + '/prompt-templates', { name: '대본 쓰기', body: '{{주제}} 소개하기' });
+    await page.reload();
+    await page.getByRole('link', { name: '프롬프트와 초안 작업실' }).click();
+    await page.getByLabel('작업할 대화').selectOption(conversationId);
+    await page.getByLabel('템플릿 선택').selectOption(templateId);
+    await page.getByLabel('주제', { exact: true }).fill('한글');
+    await page.getByRole('button', { name: '미리보기', exact: true }).click();
+    await expect(page.getByText('한글 소개하기', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('복사할 프롬프트')).toHaveValue(/한글 소개하기$/);
+    await expectNoOverflow(page);
+
+    const answer = page.getByLabel('외부 답변 붙여넣기');
+    const bring = page.getByRole('button', { name: '대화에 가져오기' });
+    const scene = { durationMs: 3000, caption: '첫 장면', narration: '훈민정음 이야기' };
+    const script = { title: '한글', scenes: [scene] };
+    const invalid = JSON.stringify({ ...script, scenes: [{ ...scene, narration: '' }] });
+    await answer.fill(invalid);
+    await bring.click();
+    await expect(page.getByText('/answer/scenes/0/narration')).toBeVisible();
+    await expect(answer).toHaveValue(invalid);
+    await answer.fill(JSON.stringify(script));
+    await bring.click();
+    await expect(page.getByText(/대화에 가져왔습니다/)).toBeVisible();
+    const save = page.getByRole('button', { name: '답변을 초안으로 저장' });
+    if (viewport === PHONE) {
+      const edit = await page.request.patch('/api/v1/contents/' + content.contentId, {
+        headers: { 'X-CSRF-Token': csrfToken, 'If-Match': `"${content.version}"` },
+        data: { ...script, title: '다른 편집자의 제목' },
+      });
+      expect(edit.ok()).toBeTruthy();
+      await save.click();
+      await expect(page.getByText(/다른 편집자의 제목/)).toBeVisible();
+      await expect(save).toBeDisabled();
+      await expect(answer).toHaveValue(JSON.stringify(script));
+      await page.getByRole('button', { name: '최신 버전으로 다시 검토' }).click();
+    }
+    await save.click();
+    await expect(page.getByText(/초안 저장 완료/)).toBeVisible();
+    await page.getByLabel('저장 범위').selectOption({ index: 1 });
+    await page.getByRole('button', { name: '이 부분만 다시 써줘' }).click();
+    await expect(page.getByLabel('복사할 프롬프트')).toHaveValue(/이 부분만 다시 써줘/);
+    await answer.fill(JSON.stringify({ ...scene, narration: '다시 쓴 해설' }));
+    await bring.click();
+    await expect(page.getByText(/대화에 가져왔습니다/)).toBeVisible();
+    await page.getByRole('button', { name: '이 장면만 초안으로 저장' }).click();
+    await expect(page.getByText('이전', { exact: true })).toBeVisible();
+    await expect(page.getByText('3초 · 다시 쓴 해설')).toBeVisible();
+    await expectNoOverflow(page);
+  });
+}
+
+test('초안 작업실에서 말투가 바뀌면 비교하고 전송 응답이 유실돼도 한 번만 접수한다', async ({ page }) => {
+  const posts = countPosts(page);
+  await logIn(page);
+  await startConversation(page);
+  await page.getByRole('link', { name: '대화 목록' }).click();
+  await expect(page).toHaveURL(/\/channels\/conversations\?id=/);
+  const channel = '/api/v1/channels/' + new URL(page.url()).searchParams.get('id');
+  await page.getByRole('link', { name: '프롬프트와 초안 작업실' }).click();
+  await page.getByLabel('작업할 대화').selectOption({ index: 1 });
+  await page.getByText('채널 말투 편집').click();
+  await page.getByLabel('말투', { exact: true }).fill('다정하게');
+  await page.getByLabel('대상 시청자').fill('학생');
+  await page.getByRole('button', { name: '채널 말투 저장' }).click();
+  await expect(page.getByText('채널 말투 저장을 마쳤습니다.')).toBeVisible();
+  await page.getByLabel('템플릿 선택').selectOption('new');
+  await page.getByLabel('템플릿 이름').fill('한 줄 질문');
+  await page.getByLabel('템플릿 본문').fill('{{채널_말투}} 소개해 줘');
+  await page.getByRole('button', { name: '템플릿 저장' }).click();
+  const preview = page.getByRole('button', { name: '미리보기', exact: true });
+  await preview.click();
+  await expect(page.getByText('다정하게 소개해 줘', { exact: true })).toBeVisible();
+
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+  const updated = await page.request.put(channel + '/writing-style', {
+    headers: { 'X-CSRF-Token': csrfToken, 'If-Match': '"1"' },
+    data: { tone: '명확하게', audience: '학생', avoid: [] },
+  });
+  expect(updated.status()).toBe(200);
+  const send = page.getByRole('button', { name: 'GPT로 보내기' });
+  await send.click();
+  await expect(notice(page)).toContainText('보내려던 내용 · 다정하게 소개해 줘');
+  await expect(notice(page)).toContainText('현재 내용 · 명확하게 소개해 줘');
+  await expect(send).toBeDisabled();
+  expect(posts).toHaveLength(1);
+  await preview.click();
+  await expect(page.getByText('명확하게 소개해 줘', { exact: true })).toBeVisible();
+
+  await page.route('**/messages', async route => {
+    await route.fetch();
+    await route.abort();
+  }, { times: 1 });
+  await send.click();
+  await expect(notice(page)).toContainText('응답 없음');
+  await expect(page.getByLabel('저장할 답변').locator('option')).toHaveCount(1);
+  await send.click();
+  await expect(notice(page)).toHaveCount(0);
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2]).toBe(posts[1]);
+  await expect(page.getByLabel('저장할 답변').locator('option')).toHaveCount(1);
+});
