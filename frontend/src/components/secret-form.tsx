@@ -5,11 +5,11 @@ import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode }
 import type { ApiError } from '@/api/client';
 import { recheckSession } from '@/session/session';
 import { ErrorNotice } from './error-notice';
-import { recoverFocus } from './focus';
+import { recoverFocus, useForgetOnLeave } from './focus';
 import { button, primaryButton } from './styles';
 import { TextField } from './text-field';
 
-type Field = 'password' | 'appCode' | 'code';
+type Field = 'password' | 'appCode' | 'code' | 'callbackUrl';
 
 const FIELDS: Record<Field, ComponentProps<typeof TextField>> = {
   password: { label: '비밀번호', name: 'password', type: 'password', autoComplete: 'current-password', maxLength: 72 },
@@ -31,6 +31,15 @@ const FIELDS: Record<Field, ComponentProps<typeof TextField>> = {
     title: '숫자 6자리나 복구 코드',
     maxLength: 19,
   },
+  // 길이를 제한하면 붙여넣은 주소가 말없이 잘린다. 길이와 형식은 서버가 답한다
+  callbackUrl: {
+    label: '주소창에서 복사한 주소',
+    name: 'callbackUrl',
+    hint: '한 번만 쓰는 값이 들어 있습니다. 다른 곳에는 붙여넣지 마세요.',
+    type: 'text',
+    inputMode: 'url',
+    autoComplete: 'off',
+  },
 };
 
 type Props = {
@@ -43,13 +52,17 @@ type Props = {
   onCancel?: () => void;
 };
 
-/** 비밀번호나 코드 하나를 보낸다. useMutation 은 보낸 값을 캐시에 남기므로 직접 보내고, 끝나면 입력을 지운다. */
+/** 비밀번호나 코드, 일회용 주소 하나를 보낸다. useMutation 은 보낸 값을 캐시에 남기므로 직접 보내고, 끝나면 입력을 지운다. */
 export function SecretForm({ field, submitLabel, send, lostHint, hint, onCancel }: Props) {
   const client = useQueryClient();
   const sending = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const { name } = FIELDS[field];
+  const typed = useRef<HTMLInputElement>(null);
+  useForgetOnLeave(() => {
+    if (typed.current) typed.current.value = '';
+  });
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -79,7 +92,7 @@ export function SecretForm({ field, submitLabel, send, lostHint, hint, onCancel 
       {/* 스크립트가 붙기 전에 제출돼도 값이 주소에 남지 않게 post 로 둔다 */}
       <form method="post" onSubmit={(event) => void submit(event)} className="flex flex-col gap-4">
         {/* 보내는 동안 적은 값은 응답이 오면 지워진다 */}
-        <TextField {...FIELDS[field]} required readOnly={pending} errors={reasons} />
+        <TextField {...FIELDS[field]} ref={typed} required readOnly={pending} errors={reasons} />
         <div className="flex flex-wrap gap-2">
           <button type="submit" className={primaryButton} disabled={pending}>
             {pending ? '확인하는 중' : submitLabel}

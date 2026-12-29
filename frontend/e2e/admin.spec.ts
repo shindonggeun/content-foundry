@@ -172,10 +172,15 @@ test('다른 기기를 로그아웃하면 그 기기는 끝나고 이 기기는 
   }
 });
 
-test('연결한 적이 없으면 서버 명령을 안내하고, 보안과 연결 화면이 360px 안에 들어간다', async ({ page }) => {
+test('연결한 적이 없으면 로그인할 수 있고 서버 명령은 접어 두며, 보안과 연결 화면이 360px 안에 들어간다', async ({ page }) => {
   await logIn(page, '/connections');
   await expect(page.getByText('연결한 적이 없습니다')).toBeVisible();
-  await expect(page.getByText(/chatgpt login --login-id/)).toBeVisible();
+  // 실제 API 는 OpenAI 에 묻는다. 여기서는 로그인을 시작하지 않는다
+  await expect(page.getByRole('button', { name: 'ChatGPT 연결', exact: true })).toBeVisible();
+  const command = page.getByText(/chatgpt login --login-id/);
+  await expect(command).toBeHidden();
+  await page.getByText('이 화면에서 안 되면 서버에서 로그인하기').click();
+  await expect(command).toBeVisible();
   const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(await overflow()).toBeLessThanOrEqual(0);
 

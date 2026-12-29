@@ -1,9 +1,10 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { disconnectChatGpt, setScheduledUse, type ApiError, type ProviderConnection } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
+import { ChatGptSignIn } from './chatgpt-sign-in';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
@@ -34,7 +35,7 @@ function ChatGpt({ userId }: { userId: string }) {
     void client.cancelQueries({ queryKey });
     client.setQueryData(queryKey, next);
   };
-  const reload = () => void client.invalidateQueries({ queryKey });
+  const reload = () => client.invalidateQueries({ queryKey });
 
   const readTarget = async () => targetOf(await client.fetchQuery(query));
 
@@ -63,7 +64,7 @@ const targetOf = ({ status, connectedAt, scheduledUseConsentedAt }: ProviderConn
 type StateProps = {
   connection: ProviderConnection;
   save: (next: ProviderConnection) => void;
-  reload: () => void;
+  reload: () => Promise<void>;
   readTarget: () => Promise<string>;
 };
 
@@ -73,7 +74,8 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
   const { status, connectedAt, lastRefreshedAt, scheduledUseConsentedAt: consentedAt } = connection;
   const disconnected = status === 'DISCONNECTED';
   const unconfirmed = connection.remoteRevocation === 'UNCONFIRMED' || (connectedAt !== null && unconfirmedFor === connectedAt);
-  const confirmation = { target: targetOf(connection), readTarget, onError: reload };
+  const confirmation = { target: targetOf(connection), readTarget, onError: () => void reload() };
+  const statusText = useRef<HTMLParagraphElement>(null);
 
   const labels: Record<ProviderConnection['status'], string> = {
     CONNECTED: '연결됨',
@@ -83,7 +85,7 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
 
   return (
     <>
-      <p role="status" className="font-semibold">
+      <p ref={statusText} tabIndex={-1} role="status" className="font-semibold">
         {labels[status]}
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
@@ -98,13 +100,16 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
         </p>
       )}
 
+      <ChatGptSignIn connected={status === 'CONNECTED'} onSuccess={save} reload={reload} statusText={statusText} />
       {status !== 'CONNECTED' && (
-        <div className="flex flex-col gap-2">
-          <h3 className="font-semibold">서버에서 로그인</h3>
-          <p>이 화면에서는 로그인할 수 없습니다. API 가 있는 서버에서 아래 명령을 실행하세요.</p>
-          <code className="rounded-lg bg-surface p-3 break-all select-all">{LOGIN_COMMAND}</code>
-          <p className="text-sm text-muted">SSH 터널과 컨테이너 절차는 저장소의 docs/chatgpt-connection.md 에 있습니다.</p>
-        </div>
+        <details>
+          <summary className="min-h-11 cursor-pointer py-2.5 font-medium">이 화면에서 안 되면 서버에서 로그인하기</summary>
+          <div className="flex flex-col gap-2">
+            <p>API 가 있는 서버에서 아래 명령을 실행하세요.</p>
+            <code className="rounded-lg bg-surface p-3 break-all select-all">{LOGIN_COMMAND}</code>
+            <p className="text-sm text-muted">SSH 터널과 컨테이너 절차는 저장소의 docs/chatgpt-connection.md 에 있습니다.</p>
+          </div>
+        </details>
       )}
 
       <div className="flex flex-col gap-2">
@@ -153,7 +158,7 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
             <li>구독을 쓰는 작업이 토큰을 받지 못해 멈춥니다.</li>
             <li>예약 작업 동의가 꺼집니다.</li>
             <li>서버에 저장한 토큰을 지웁니다.</li>
-            <li>다시 쓰려면 서버에서 로그인해야 합니다.</li>
+            <li>다시 쓰려면 ChatGPT 에 다시 로그인해야 합니다.</li>
           </ul>
         )}
       </ConfirmedAction>
@@ -162,7 +167,7 @@ function ChatGptState({ connection, save, reload, readTarget }: StateProps) {
 }
 
 function consentHint({ code }: ApiError) {
-  if (code === 'CHANNEL_ACCESS_DENIED') return <p>서버에서 로그인해 연결한 본인만 켤 수 있습니다.</p>;
+  if (code === 'CHANNEL_ACCESS_DENIED') return <p>ChatGPT 에 로그인해 연결한 본인만 켤 수 있습니다.</p>;
   if (code === 'UNPROCESSABLE_REQUEST') return <p>그사이 연결이 끊겨 상태를 다시 읽었습니다.</p>;
   return null;
 }
