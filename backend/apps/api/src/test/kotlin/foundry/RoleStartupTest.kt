@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariDataSource
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.discovery.DiscoveryScheduleLoop
+import foundry.adapter.discovery.FeedReader
 import foundry.adapter.kafka.DeadLetterPublisher
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
@@ -21,6 +22,7 @@ import foundry.application.connection.ChatGptOperator
 import foundry.application.connection.TokenFile
 import foundry.application.conversation.AnswerService
 import foundry.application.discovery.DiscoveryHandler
+import foundry.application.discovery.FeedPort
 import foundry.application.job.JobHandler
 import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
@@ -123,6 +125,7 @@ class RoleStartupTest {
         )
         assertEquals(1, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
         assertEquals(DiscoveryHandler::class, context.getBean(JobHandler::class.java)::class)
+        assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
         assertEquals(
             listOf("content-foundry.test.job.discovery.v1"),
             context.getBean(JobCommandContainers::class.java).containers.single().containerProperties.topics?.toList(),
