@@ -1,11 +1,10 @@
-package foundry
+package foundry.domainlayer.audio.application.service
 
-import foundry.application.audio.PlannedSound
-import foundry.application.audio.RightsBlockReason
-import foundry.application.audio.SoundPlan
-import foundry.application.audio.SoundPlanCheck
-import foundry.application.audio.SoundPlanRequest
-import foundry.application.audio.SoundPlanService
+import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.RightsBlockReason
+import foundry.domainlayer.audio.domain.model.SoundPlan
+import foundry.domainlayer.audio.domain.model.SoundPlanCheck
+import foundry.domainlayer.audio.domain.model.SoundPlanRequest
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.content.application.service.ContentService
 import foundry.global.error.ResourceNotFoundException

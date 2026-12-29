@@ -1,6 +1,6 @@
 package foundry.support
 
-import foundry.application.audio.SoundPlanRequest
+import foundry.domainlayer.audio.domain.model.SoundPlanRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode

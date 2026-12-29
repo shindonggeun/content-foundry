@@ -1,8 +1,17 @@
-package foundry.application.audio
+package foundry.domainlayer.audio.application.service
 
 import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.audio.application.port.out.AudioTrackStore
+import foundry.domainlayer.audio.domain.model.AudioTrack
+import foundry.domainlayer.audio.domain.model.AudioTrackKind
+import foundry.domainlayer.audio.domain.model.EFFECT_MAX_MS
+import foundry.domainlayer.audio.domain.model.NewAudioTrack
+import foundry.domainlayer.audio.domain.model.NewRights
+import foundry.domainlayer.audio.domain.model.RightsDecision
+import foundry.domainlayer.audio.domain.model.TrackPosition
+import foundry.domainlayer.audio.domain.model.problems
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction

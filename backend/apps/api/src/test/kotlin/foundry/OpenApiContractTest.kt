@@ -1,8 +1,5 @@
 package foundry
 
-import foundry.application.audio.AudioTrackKind
-import foundry.application.audio.EffectPurpose
-import foundry.application.audio.RightsDecision
 import foundry.application.budget.BlockReason
 import foundry.application.budget.RequestState
 import foundry.application.conversation.AnswerFormat
@@ -28,6 +25,9 @@ import foundry.application.text.ToolState
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.audio.domain.model.AudioTrackKind
+import foundry.domainlayer.audio.domain.model.EffectPurpose
+import foundry.domainlayer.audio.domain.model.RightsDecision
 import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.content.domain.model.ApprovalDecision

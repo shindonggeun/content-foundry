@@ -1,11 +1,11 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.audio.adapter.out.persistence
 
-import foundry.application.audio.AudioTrackKind
-import foundry.application.audio.NewSoundPlan
-import foundry.application.audio.PlannedSound
-import foundry.application.audio.SoundPlan
-import foundry.application.audio.SoundPlanStore
-import foundry.application.audio.SoundRights
+import foundry.domainlayer.audio.application.port.out.SoundPlanStore
+import foundry.domainlayer.audio.domain.model.AudioTrackKind
+import foundry.domainlayer.audio.domain.model.NewSoundPlan
+import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.SoundPlan
+import foundry.domainlayer.audio.domain.model.SoundRights
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient

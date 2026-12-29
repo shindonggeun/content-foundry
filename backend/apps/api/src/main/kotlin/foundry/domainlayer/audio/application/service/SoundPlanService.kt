@@ -1,5 +1,21 @@
-package foundry.application.audio
+package foundry.domainlayer.audio.application.service
 
+import foundry.domainlayer.audio.application.port.out.AudioTrackStore
+import foundry.domainlayer.audio.application.port.out.SoundPlanStore
+import foundry.domainlayer.audio.domain.model.AudioTrackKind
+import foundry.domainlayer.audio.domain.model.EffectPurpose
+import foundry.domainlayer.audio.domain.model.NewSoundPlan
+import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.SoundPlan
+import foundry.domainlayer.audio.domain.model.SoundPlanCheck
+import foundry.domainlayer.audio.domain.model.SoundPlanRequest
+import foundry.domainlayer.audio.domain.model.checkRights
+import foundry.domainlayer.audio.domain.model.musicGainDb
+import foundry.domainlayer.audio.domain.model.placeEffects
+import foundry.domainlayer.audio.domain.model.problems
+import foundry.domainlayer.audio.domain.model.selectEffect
+import foundry.domainlayer.audio.domain.model.selectMusic
+import foundry.domainlayer.audio.domain.model.soundPlanInputHash
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
