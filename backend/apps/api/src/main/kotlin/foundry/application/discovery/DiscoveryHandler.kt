@@ -1,13 +1,13 @@
 package foundry.application.discovery
 
-import foundry.application.job.AcceptedJob
-import foundry.application.job.JobCompletion
-import foundry.application.job.JobHandler
-import foundry.application.job.JobType
-import foundry.application.job.Lease
-import foundry.application.job.RetryableJobException
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.job.application.port.out.JobHandler
+import foundry.domainlayer.job.application.port.out.Lease
+import foundry.domainlayer.job.application.service.JobCompletion
+import foundry.domainlayer.job.domain.model.AcceptedJob
+import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.global.error.kinds
 import foundry.global.hash.stableHash

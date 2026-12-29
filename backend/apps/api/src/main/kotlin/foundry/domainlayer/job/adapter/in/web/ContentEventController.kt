@@ -1,11 +1,11 @@
 package foundry.domainlayer.job.adapter.`in`.web
 
-import foundry.application.job.ContentProgress
-import foundry.application.job.JobStatus
-import foundry.application.job.ProgressClient
-import foundry.application.job.ProgressStreamer
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.job.application.service.ProgressClient
+import foundry.domainlayer.job.application.service.ProgressStreamer
+import foundry.domainlayer.job.domain.model.ContentProgress
+import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.global.web.EventStream
 import foundry.global.web.parseUuid
 import jakarta.servlet.http.HttpServletRequest

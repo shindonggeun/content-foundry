@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.job.JobService
-import foundry.application.job.PermanentJobException
-import foundry.application.job.RetryableJobException
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.job.application.service.JobService
+import foundry.domainlayer.job.domain.model.PermanentJobException
+import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

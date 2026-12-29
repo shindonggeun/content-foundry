@@ -1,0 +1,167 @@
+package foundry.domainlayer.job.adapter.`in`.kafka
+
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.job.application.service.ExecutionSlots
+import foundry.domainlayer.job.application.service.JobAcceptance
+import foundry.domainlayer.job.domain.model.AcceptResult
+import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobType
+import foundry.support.KafkaEnv
+import foundry.support.RecordingHandler
+import foundry.support.ReviewedScript
+import foundry.support.TestConsumer
+import foundry.support.Workflow
+import foundry.support.WorkflowTest
+import foundry.support.assertCommittedAreRecorded
+import foundry.support.eventually
+import foundry.support.noDeadLetters
+import foundry.support.startRole
+import foundry.support.whileFailing
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.ApplicationContext
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+private const val TOPIC = "job.discovery.v1"
+private const val ROLE = "discovery-v1"
+private const val EVENTS = "workflow.events.v1"
+private const val EVENT_ROLE = "orchestrator-v1"
+
+/** 명령 수락과 offset 확정. P1-04, P1-05. 봉투 결함은 DeadLetterKafkaTest 에 있다. */
+@WorkflowTest
+class JobCommandKafkaTest @Autowired constructor(
+    private val workflow: Workflow,
+    private val acceptance: JobAcceptance,
+    private val json: JsonMapper,
+    private val beans: ApplicationContext,
+) {
+    private val env = KafkaEnv(TOPIC, EVENTS)
+    private val started = CopyOnWriteArrayList<UUID>()
+    private val consumers = mutableListOf<TestConsumer>()
+
+    @BeforeEach
+    fun reset() = workflow.reset()
+
+    /** 확정한 offset 앞의 모든 명령은 inbox 에 있다. */
+    @AfterEach
+    fun committedOffsetsAreRecorded() {
+        consumers.forEach { it.container.stop() }
+        assertCommittedAreRecorded(env, TOPIC, ROLE, workflow)
+    }
+
+    /** P1-04. 다른 파티션은 계속 처리한다. */
+    @Test
+    fun `a rolled back command keeps its offset and holds back the commands behind it`() {
+        val (failing, behind, other) = List(3) { workflow.startRun() }
+        env.send(TOPIC, 0, listOf(failing, behind).map(workflow::envelope))
+        env.send(TOPIC, 1, listOf(workflow.envelope(other)))
+        val before = workflow.jobRow(failing)
+        val tries = AtomicInteger()
+        val consumer = consumer { command ->
+            // spring-kafka 가 기본으로 재시도하지 않는 예외도 레코드를 넘기지 않는다
+            if (command.jobId == failing.id && tries.incrementAndGet() == 2) throw ClassCastException()
+            acceptance.accept(command)
+        }
+        workflow.jdbc.whileFailing("INSERT", "job_attempts", "NEW.job_id = '${failing.id}'") {
+            consumer.container.start()
+            eventually { tries.get() >= 2 && env.committed(ROLE) == listOf(0L, 1L) }
+            assertEquals(mapOf(workflow.eventId(other) to "ACCEPTED"), workflow.inbox())
+            assertEquals(before, workflow.jobRow(failing))
+            assertEquals(0, workflow.attempts(failing))
+            assertEquals(listOf(other.id), started)
+        }
+        eventually { env.committed(ROLE) == listOf(2L, 1L) }
+        val accepted = listOf(failing, behind, other).associate { workflow.eventId(it) to "ACCEPTED" }
+        assertEquals(accepted, workflow.inbox())
+        assertEquals(1, workflow.attempts(failing))
+        eventually { started == listOf(other, failing, behind).map { it.id } }
+    }
+
+    /** P1-14. 막은 명령도 offset 을 확정해 뒤의 명령을 막지 않는다. */
+    @Test
+    fun `a job whose approval is stale never starts`() {
+        val script = ReviewedScript(beans, workflow.actor, workflow.channel)
+        val revision = script.edit()
+        val stale = script.start(revision, script.decide(revision, ApprovalDecision.REJECT))
+        val other = workflow.startRun()
+        env.send(TOPIC, 0, listOf(stale, other).map(workflow::envelope))
+        consumer().container.start()
+        eventually { env.committed(ROLE) == listOf(2L, 0L) && started.isNotEmpty() }
+        assertEquals(listOf(other.id), started)
+        assertEquals("BLOCKED", workflow.status(stale))
+    }
+
+    /** P1-05. 넘기지 못한 실행은 lease 만료로 복구한다(JobRecoveryKafkaTest). */
+    @Test
+    fun `a command committed before its offset is acknowledged once it comes back`() {
+        val job = workflow.startRun()
+        env.send(TOPIC, 0, listOf(workflow.envelope(job)))
+        val committed = CountDownLatch(1)
+        val die = CountDownLatch(1)
+        val dying = consumer { command ->
+            acceptance.accept(command)
+            committed.countDown()
+            die.await()
+            error("종료")
+        }
+        dying.container.start()
+        assertTrue(committed.await(10, TimeUnit.SECONDS))
+        val leased = workflow.jobRow(job)
+        assertEquals(listOf("RUNNING", "1"), listOf(leased["status"].asString(), leased["attempt"].asString()))
+        dying.container.stop(false)
+        die.countDown()
+        dying.awaitStopped()
+        assertEquals(listOf(0L, 0L), env.committed(ROLE))
+
+        val results = mutableListOf<AcceptResult>()
+        consumer { command -> acceptance.accept(command).also(results::add) }.container.start()
+        eventually { env.committed(ROLE) == listOf(1L, 0L) }
+        assertEquals(listOf<AcceptResult>(AcceptResult.Duplicate), results)
+        assertEquals(leased, workflow.jobRow(job), "lease 와 시도 횟수가 그대로다")
+        assertEquals(1, workflow.attempts(job))
+        assertEquals(mapOf(workflow.eventId(job) to "ACCEPTED"), workflow.inbox())
+        assertEquals(1, workflow.jdbc.sql("SELECT count(*) FROM jobs").query(Int::class.java).single())
+        assertEquals(0, started.size)
+    }
+
+    /** 앱이 만드는 relay 와 구독으로 접수부터 완료까지 잇는다. */
+    @Test
+    fun `an accepted run finishes through both roles`() {
+        val job = workflow.startRun()
+        lateinit var leased: JsonNode
+        val handler = RecordingHandler { _, _ -> leased = workflow.jobRow(job) }
+        startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms").use {
+            startRole(env, "worker", handler = handler).use {
+                eventually { workflow.inbox(EVENT_ROLE).isNotEmpty() }
+            }
+        }
+        val received = handler.received.single()
+        assertEquals(job.id, received.id)
+        assertEquals("${received.leaseToken}", leased["lease_token"].asString())
+        assertEquals(setOf("requestId"), received.input.keys)
+        assertEquals(received.input["requestId"], leased.at("/input/requestId").asString())
+        assertEquals("SUCCEEDED", workflow.status(job))
+        assertEquals(mapOf(workflow.resultId(job) to "ACCEPTED"), workflow.inbox(EVENT_ROLE))
+        assertEquals(listOf(1L, 1L), listOf(ROLE, EVENT_ROLE).map { env.committed(it).sum() })
+        assertEquals("SENT", workflow.outboxStatus(workflow.eventId(job)))
+    }
+
+    /** 실행은 하지 않고 넘겨받은 것만 적는다. */
+    private fun consumer(accept: (JobCommand) -> AcceptResult = acceptance::accept): TestConsumer {
+        val listener = JobCommandListener(JobType.DISCOVERY_RUN, json, ExecutionSlots(1), noDeadLetters, accept) { job, slot ->
+            started += job.id
+            slot.release()
+        }
+        return TestConsumer(jobCommandContainer(env.settings, listener)).also(consumers::add)
+    }
+}

@@ -5,8 +5,8 @@ import foundry.application.discovery.DiscoveryRunStore
 import foundry.application.discovery.DiscoverySummary
 import foundry.application.discovery.PickOutcome
 import foundry.application.discovery.SourceResult
-import foundry.application.job.JobStatus
-import foundry.application.job.JobType
+import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient

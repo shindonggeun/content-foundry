@@ -1,13 +1,13 @@
 package foundry.application.discovery
 
-import foundry.application.job.JobStore
-import foundry.application.job.JobType
-import foundry.application.job.NewJob
-import foundry.application.job.OutboxStore
-import foundry.application.job.appendCommand
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.service.appendCommand
+import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.NewJob
 import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations

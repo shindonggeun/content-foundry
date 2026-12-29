@@ -1,0 +1,115 @@
+package foundry.domainlayer.job.adapter.`in`.kafka
+
+import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.job.adapter.out.kafka.DeadLetterPublisher
+import foundry.domainlayer.job.adapter.out.metrics.JobMetrics
+import foundry.domainlayer.job.application.port.out.InboxStore
+import foundry.domainlayer.job.application.port.out.JobHandler
+import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.service.ExecutionSlots
+import foundry.domainlayer.job.application.service.JobAcceptance
+import foundry.domainlayer.job.application.service.JobCompletion
+import foundry.domainlayer.job.application.service.JobRunner
+import foundry.global.kafka.KafkaSettings
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.context.SmartLifecycle
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Profile
+import org.springframework.kafka.listener.KafkaMessageListenerContainer
+import org.springframework.kafka.listener.MessageListenerContainer
+import tools.jackson.databind.json.JsonMapper
+import java.lang.management.ManagementFactory
+import java.time.Duration
+
+/** [slots] 는 작업 종류마다 동시에 실행할 수 있는 수다. */
+@ConfigurationProperties("foundry.worker")
+class WorkerSettings(
+    val leaseTtl: Duration,
+    val heartbeatInterval: Duration,
+    val slots: Int,
+    val shutdownGrace: Duration,
+) {
+    init {
+        // 0 이면 명령을 받지 못하고 계속 멈춘다
+        require(slots > 0) { "foundry.worker.slots 는 1 이상이어야 합니다" }
+        // 한 번 실패해도 만료 전에 다시 보낼 수 있어야 한다
+        require(heartbeatInterval.isPositive && heartbeatInterval.multipliedBy(3) <= leaseTtl) {
+            "foundry.worker.heartbeat-interval 은 0 보다 크고 lease-ttl 의 1/3 이하여야 합니다"
+        }
+    }
+}
+
+@Configuration(proxyBeanMethods = false)
+@Profile("worker")
+@EnableConfigurationProperties(KafkaSettings::class, WorkerSettings::class)
+class WorkerConfig {
+    /** worker_id 는 운영자가 프로세스를 찾는 값이다(pid@host). 소유권은 lease token 으로만 판단한다. */
+    @Bean
+    fun jobAcceptance(jobs: JobStore, inbox: InboxStore, approvals: ScriptApprovals, settings: WorkerSettings) =
+        JobAcceptance(jobs, inbox, approvals, ManagementFactory.getRuntimeMXBean().name.take(100), settings.leaseTtl)
+
+    @Bean
+    fun jobCompletion(jobs: JobStore, outbox: OutboxStore, settings: WorkerSettings) =
+        JobCompletion(jobs, outbox, settings.leaseTtl)
+
+    /** Spring 은 구독을 멈춘 뒤에 이 빈을 닫는다. */
+    @Bean
+    fun jobRunner(
+        completion: JobCompletion,
+        settings: WorkerSettings,
+        handlers: ObjectProvider<JobHandler>,
+        metrics: JobMetrics,
+    ) = JobRunner(
+        heartbeat = metrics.heartbeating(completion::heartbeat),
+        succeed = metrics.completing(completion::succeed),
+        fail = metrics.failing(completion::fail),
+        leaseTtl = settings.leaseTtl,
+        heartbeatInterval = settings.heartbeatInterval,
+        shutdownGrace = settings.shutdownGrace,
+        heartbeatThreads = settings.slots * handlers.count(),
+    )
+
+    /** handler 가 없는 토픽은 구독하지 않는다. 구독하면 수락만 하고 실행하지 못해 작업이 RUNNING 으로 남는다. */
+    @Bean
+    fun jobCommandContainers(
+        kafka: KafkaSettings,
+        acceptance: JobAcceptance,
+        runner: JobRunner,
+        deadLetters: DeadLetterPublisher,
+        json: JsonMapper,
+        settings: WorkerSettings,
+        handlers: ObjectProvider<JobHandler>,
+        metrics: JobMetrics,
+    ) = JobCommandContainers(
+        handlers.map(metrics::running).map { handler ->
+            val slots = ExecutionSlots(settings.slots)
+            val accept = metrics.accepting(acceptance::accept)
+            val deadLetter = metrics.deadLettering(handler.type.consumerRole, deadLetters::publish)
+            jobCommandContainer(
+                kafka,
+                JobCommandListener(handler.type, json, slots, deadLetter, accept) { job, slot ->
+                    runner.start(job, handler, slot)
+                },
+            )
+        },
+    )
+}
+
+class JobCommandContainers(val containers: List<MessageListenerContainer>) : SmartLifecycle {
+    override fun start() = containers.forEach { it.start() }
+
+    override fun stop() = containers.forEach { it.stop() }
+
+    override fun isRunning() = containers.any { it.isRunning }
+}
+
+internal fun jobCommandContainer(
+    kafka: KafkaSettings,
+    listener: JobCommandListener,
+): KafkaMessageListenerContainer<String, String> =
+    listenerContainer(kafka, listener.type.topicSuffix, listener.type.consumerRole, listener)
+        .also { listener.slots.attach(it::pause, it::resume) }

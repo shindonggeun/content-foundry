@@ -7,10 +7,10 @@ import foundry.application.budget.ProviderCalls
 import foundry.application.budget.ProviderRequestUnresolvedException
 import foundry.application.budget.Reservation
 import foundry.application.budget.ReserveCommand
-import foundry.application.job.JobStatus
-import foundry.application.job.PermanentJobException
-import foundry.application.job.RetryableJobException
-import foundry.application.job.attemptEnd
+import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.PermanentJobException
+import foundry.domainlayer.job.domain.model.RetryableJobException
+import foundry.domainlayer.job.domain.model.attemptEnd
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
 import foundry.domainlayer.provider.application.port.out.ProviderPort
