@@ -3,6 +3,7 @@ package foundry
 import foundry.adapter.discovery.FeedParser
 import foundry.application.auth.PasswordHasher
 import foundry.application.channel.ProductionSettingsStore
+import foundry.application.content.ScriptApprovals
 import foundry.application.discovery.CandidateRecorder
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.DiscoveryRunStore
@@ -93,6 +94,7 @@ class DiscoveryRunPostgresTest @Autowired constructor(
     private val jobs: JobStore,
     private val inbox: InboxStore,
     private val outbox: OutboxStore,
+    private val approvals: ScriptApprovals,
     private val sources: TopicSourceStore,
     private val runs: DiscoveryRunStore,
     private val candidates: TopicCandidateStore,
@@ -509,7 +511,7 @@ class DiscoveryRunPostgresTest @Autowired constructor(
                     rs.getObject("job_id", UUID::class.java), generation = 1, JobType.DISCOVERY_RUN,
                 )
             }.single()
-        val acceptance = JobAcceptance(jobs, inbox, "test", Duration.ofSeconds(60))
+        val acceptance = JobAcceptance(jobs, inbox, approvals, "test", Duration.ofSeconds(60))
         return (transactions.execute { acceptance.accept(command) } as AcceptResult.Accepted).job
     }
 

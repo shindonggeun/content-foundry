@@ -19,6 +19,7 @@ import foundry.support.count
 import foundry.support.decideScript
 import foundry.support.editContent
 import foundry.support.errorWithoutTraceId
+import foundry.support.insertDecision
 import foundry.support.json
 import foundry.support.newChannel
 import foundry.support.newContent
@@ -351,19 +352,8 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     ) = decideScript(port, session, revision, Contracts.json.writeValueAsString(fields), key)
 
     /** 아직 API 로 만들 수 없는 결정을 넣는다. [hash] 가 없으면 지금 유효한 해시다. */
-    private fun insertDecision(no: Int, decision: String = "APPROVE", hash: String? = null) {
-        jdbc.sql(
-            """
-            INSERT INTO approvals
-                (id, channel_id, kind, subject_id, revision_id, subject_version, subject_hash, decision_no, decision,
-                 actor_id, trace_id)
-            VALUES (?, ?, 'SCRIPT', ?, ?, 1, ?, ?, ?, ?, 'trace')
-            """,
-        ).params(
-            UUID.randomUUID(), channel, revision.id, revision.id, hash ?: revision.subjectHash, no, decision,
-            owner.id,
-        ).update()
-    }
+    private fun insertDecision(no: Int, decision: String = "APPROVE", hash: String? = null) =
+        jdbc.insertDecision(channel, revision.id, 1, hash ?: revision.subjectHash, no, decision, owner.id)
 
     private fun setState(state: ContentState) = jdbc.setContentState(content, state)
 

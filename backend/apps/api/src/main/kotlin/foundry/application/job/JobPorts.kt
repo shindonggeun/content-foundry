@@ -1,18 +1,28 @@
 package foundry.application.job
 
+import foundry.application.stableHash
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-/** 채널을 대상으로 하는 새 작업. [parameterHash] 는 [input] 의 해시이고 업무 멱등 키의 일부다. */
+/** 새 작업. [revision] 이 null 이면 채널이 대상이다. */
 class NewJob(
     val id: UUID,
     val channelId: UUID,
     val type: JobType,
-    val input: Map<String, String>,
-    val parameterHash: String,
+    input: Map<String, String>,
     val traceId: String,
-)
+    val revision: JobRevision? = null,
+) {
+    /** 승인 ID 를 더해, 다시 승인한 revision 의 작업이 앞의 승인으로 만든 작업과 같은 것이 되지 않게 한다. */
+    val input = if (revision == null) input else input + ("scriptApprovalId" to "${revision.approvalId}")
+
+    /** [input] 의 해시이고 업무 멱등 키의 일부다. */
+    val parameterHash = stableHash(*this.input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
+}
+
+/** 최근에 만든 것부터 보여 주는 목록의 자리. 같은 시각은 ID 로 가른다. */
+class JobPosition(val createdAt: Instant, val id: UUID)
 
 /**
  * [releaseDueRetries], [reclaimExpired], [releaseWaiting] 은 여러 프로세스가 함께 불러도 한 작업을 한 번만 바꾼다.
@@ -24,6 +34,12 @@ interface JobStore {
 
     /** 시도 이력까지 읽는다. 작업이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(jobId: UUID, userId: UUID): Job?
+
+    /**
+     * 채널의 작업을 [after] 다음부터 [limit] 개까지 시도 이력과 함께. [status] 와 [contentId] 는 null 이면 거르지 않는다.
+     * [contentId] 는 그 콘텐츠의 모든 revision 의 작업이다. 이 빌드가 모르는 종류의 작업은 뺀다.
+     */
+    fun findByChannel(channelId: UUID, status: JobStatus?, contentId: UUID?, after: JobPosition?, limit: Int): List<Job>
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
     fun lock(jobId: UUID): LockedJob?

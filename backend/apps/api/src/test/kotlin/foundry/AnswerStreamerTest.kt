@@ -1,6 +1,6 @@
 package foundry
 
-import foundry.api.conversation.AnswerShutdown
+import foundry.api.StreamShutdown
 import foundry.application.connection.UsePurpose
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
@@ -282,7 +282,7 @@ class AnswerStreamerTest {
     /** 큰 phase 가 먼저 멈춘다. 순서가 바뀌면 웹 서버가 끝나지 않는 답변을 30초 기다린다. */
     @Test
     fun `answers are told before the web server waits for them`() {
-        val shutdown = AnswerShutdown(streamer)
+        val shutdown = StreamShutdown(listOf(streamer))
         assertTrue(shutdown.phase > WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE)
         shutdown.start()
         shutdown.stop()

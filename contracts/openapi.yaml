@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업 조회와 재시도·취소·대조(/api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -987,6 +987,45 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/contents/{contentId}/events:
+    get:
+      operationId: streamContentProgress
+      tags: [contents]
+      summary: 콘텐츠와 작업의 진행을 스트림으로 받기
+      description: |
+        브라우저의 EventSource 로 연다. 바뀔 때마다 지금 상태 전체를 한 사건으로 보낸다. 지난 변경을 재생하지 않으므로 받은 사건은 앞의 것을 통째로 대신한다. 모르는 이름의 사건은 무시한다.
+
+        - `retry:`: 항상 첫 줄. 끊긴 뒤 다시 연결할 때까지의 밀리초. 보통 3000
+        - `snapshot` (ContentSnapshotEvent): 처음 한 번, 그 뒤로는 콘텐츠나 현재 revision 의 작업이 바뀐 뒤 약 1초 안에. `id:` 가 있다
+        - `:` 주석: 10초 동안 보낸 것이 없을 때
+
+        브라우저는 마지막 `id` 를 Last-Event-ID 로 보내며 스스로 다시 연결한다. 지금의 id 와 같으면 바뀔 때까지 snapshot 을 보내지 않고, 다르거나 형식이 틀리면 지금 상태를 보낸다. id 의 형식에 기대지 않는다.
+
+        서버는 10분이 지나거나, 서버가 멈추거나, 세션이 끝나거나, 채널 멤버가 아니게 되면 이유를 알리지 않고 닫는다. 다시 연결하면 뒤의 둘은 401 이나 404 를 받는다. EventSource 는 200 이 아닌 응답을 받으면 다시 연결하지 않는다.
+
+        서버마다 50개까지 연다. 넘으면 `retry: 10000` 과 snapshot 하나를 보내고 닫으므로, 자리가 날 때까지 10초마다 다시 받는 것과 같다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - name: Last-Event-ID
+          in: header
+          description: 마지막으로 받은 사건의 id. 브라우저가 붙인다. 틀린 값도 거절하지 않는다
+          schema: { type: string }
+      responses:
+        '200':
+          description: 진행 스트림
+          headers:
+            Cache-Control:
+              description: 항상 private, no-store, no-transform
+              schema: { type: string }
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/channels/{channelId}/conversations:
     post:
       operationId: createConversation
@@ -1464,6 +1503,36 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/jobs:
+    get:
+      operationId: listJobs
+      tags: [jobs]
+      summary: 채널의 작업 목록. 최근에 만든 것부터
+      description: 서버가 모르는 종류의 작업은 뺀다. 새 버전을 배포하는 동안 이전 버전의 서버가 답할 때만 생긴다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: status
+          in: query
+          description: 이 상태인 작업만. 하나만 받는다
+          schema: { $ref: '#/components/schemas/JobStatus' }
+        - name: contentId
+          in: query
+          description: 이 콘텐츠의 작업만. 지난 revision 의 작업도 담는다. 이 채널의 콘텐츠가 아니면 빈 목록이다
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: 한 쪽
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/jobs/{jobId}:
@@ -3344,6 +3413,20 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ContentHistoryEvent' }
         nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
+    ContentSnapshotEvent:
+      description: streamContentProgress 의 snapshot. 화면은 version 이나 jobs 가 바뀐 것을 보고 상세와 작업 목록을 다시 읽는다
+      type: object
+      required: [contentId, version, state, revisionNo, jobs]
+      properties:
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        version: { description: 콘텐츠 상세의 version 과 같은 값. 한 스트림 안에서 줄지 않는다, type: integer, minimum: 1 }
+        state: { $ref: '#/components/schemas/ContentState' }
+        revisionNo: { description: 현재 revision. 아직 없으면 null, type: [integer, 'null'], minimum: 1 }
+        jobs:
+          description: 현재 revision 을 대상으로 하는 작업의 수. 이름은 JobStatus 이고, 작업이 없는 상태는 뺀다
+          type: object
+          propertyNames: { $ref: '#/components/schemas/JobStatus' }
+          additionalProperties: { type: integer, minimum: 1 }
 
     ConversationCreate:
       type: object
@@ -3786,17 +3869,26 @@ components:
         dispatchGeneration: { description: 확인한 작업의 dispatchGeneration. 현재 값과 다르면 409, type: integer, minimum: 1, maximum: 2147483647 }
     Job:
       type: object
-      required: [jobId, channelId, type, status, attempts, dispatchGeneration, lastErrorCode, nextRunAt, createdAt, updatedAt]
+      required: [jobId, channelId, subjectType, contentId, revisionId, type, status, attempts, dispatchGeneration, lastErrorCode, nextRunAt, createdAt, updatedAt]
       properties:
         jobId: { $ref: '#/components/schemas/Uuid' }
         channelId: { $ref: '#/components/schemas/Uuid' }
+        subjectType: { description: 작업의 대상. REVISION 이면 contentId 와 revisionId 가 있고 CHANNEL 이면 둘 다 null, type: string, enum: [CHANNEL, REVISION] }
+        contentId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        revisionId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
         type: { type: string }
         status: { $ref: '#/components/schemas/JobStatus' }
         attempts:
           type: array
           items: { $ref: '#/components/schemas/JobAttempt' }
         dispatchGeneration: { description: 실행 명령의 번호. 다시 배정할 때마다 1 오른다, type: integer, minimum: 1 }
-        lastErrorCode: { type: [string, 'null'] }
+        lastErrorCode: { description: 마지막 실패나 막힌 이유의 코드. 뜻은 docs/contracts.md 에 있다, type: [string, 'null'] }
         nextRunAt:
           description: RETRY_WAIT 일 때 다음 실행 시각
           oneOf:
@@ -3804,9 +3896,17 @@ components:
             - type: 'null'
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
         updatedAt: { $ref: '#/components/schemas/UtcInstant' }
+    JobPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Job' }
+        nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
     JobAttempt:
       type: object
-      required: [attemptNo, startedAt, endedAt, outcome]
+      required: [attemptNo, startedAt, endedAt, outcome, errorCode]
       properties:
         attemptNo: { type: integer, minimum: 1 }
         startedAt: { $ref: '#/components/schemas/UtcInstant' }
@@ -3815,6 +3915,7 @@ components:
             - $ref: '#/components/schemas/UtcInstant'
             - type: 'null'
         outcome: { description: 실행 중이면 null, type: [string, 'null'] }
+        errorCode: { description: 이 시도가 실패한 이유의 코드. 성공했거나 실행 중이거나 취소했으면 null, type: [string, 'null'] }
 
     AssetKind:
       type: string

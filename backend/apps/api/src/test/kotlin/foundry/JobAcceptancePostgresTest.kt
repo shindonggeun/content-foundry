@@ -55,7 +55,7 @@ class JobAcceptancePostgresTest @Autowired constructor(
     }
 
     @ParameterizedTest
-    @EnumSource(IgnoreReason::class)
+    @EnumSource(IgnoreReason::class, names = ["APPROVAL_STALE"], mode = EnumSource.Mode.EXCLUDE)
     fun `ignored command records why and changes nothing`(reason: IgnoreReason) {
         val job = workflow.startRun()
         val command = workflow.command(job)
@@ -65,6 +65,7 @@ class JobAcceptancePostgresTest @Autowired constructor(
             IgnoreReason.STALE_GENERATION -> command.after("dispatch_generation = 2")
             IgnoreReason.GENERATION_AHEAD -> command.copy(generation = 2)
             IgnoreReason.JOB_NOT_READY -> command.after("status = 'CANCELLED'")
+            IgnoreReason.APPROVAL_STALE -> error("작업도 바꾼다. JobApprovalPostgresTest 가 본다")
             IgnoreReason.ATTEMPTS_EXHAUSTED -> command.after("attempt = max_attempts")
         }
         val before = workflow.jobRow(job)

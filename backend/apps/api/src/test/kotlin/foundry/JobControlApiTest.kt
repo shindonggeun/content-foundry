@@ -3,6 +3,7 @@ package foundry
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.provider.FakeProvider.Scenario
 import foundry.application.auth.PasswordHasher
+import foundry.application.content.ScriptApprovals
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.InboxStore
@@ -64,6 +65,7 @@ class JobControlApiTest @Autowired constructor(
     private val transactions: TransactionTemplate,
     private val jobs: JobStore,
     private val inbox: InboxStore,
+    private val approvals: ScriptApprovals,
     private val outbox: OutboxStore,
 ) {
     private lateinit var owner: TestUser
@@ -294,7 +296,7 @@ class JobControlApiTest @Autowired constructor(
     }
 
     private fun accept(job: UUID, generation: Int): AcceptedJob {
-        val acceptance = JobAcceptance(jobs, inbox, "test-worker", Duration.ofMinutes(1))
+        val acceptance = JobAcceptance(jobs, inbox, approvals, "test-worker", Duration.ofMinutes(1))
         val command = JobCommand(UUID.randomUUID(), "trace", channel, 0, job, generation, JobType.DISCOVERY_RUN)
         return (transactions.execute { acceptance.accept(command) } as AcceptResult.Accepted).job
     }

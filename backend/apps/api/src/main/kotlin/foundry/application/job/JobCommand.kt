@@ -16,7 +16,7 @@ data class JobCommand(
     val occurredAt: Instant? = null,
 )
 
-/** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. */
+/** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. 채널이 대상이면 [revisionId] 와 [scriptApprovalId] 가 null 이다. */
 data class LockedJob(
     val channelId: UUID,
     val type: JobType,
@@ -27,6 +27,8 @@ data class LockedJob(
     val maxAttempts: Int,
     val due: Boolean,
     val lastErrorCode: String?,
+    val revisionId: UUID? = null,
+    val scriptApprovalId: UUID? = null,
 )
 
 /** 수락을 커밋한 작업. 결과는 [leaseToken] 과 [generation] 이 그대로일 때만 쓸 수 있다. */
@@ -47,7 +49,7 @@ class AcceptedJob(
 sealed interface AcceptResult {
     class Accepted(val job: AcceptedJob) : AcceptResult
 
-    /** 다시 와도 결과가 같은 명령. 이유를 inbox 에 남기고 작업은 바꾸지 않는다. */
+    /** 다시 와도 결과가 같은 명령. 이유를 inbox 에 남기고, [IgnoreReason.APPROVAL_STALE] 이 아니면 작업은 바꾸지 않는다. */
     data class Ignored(val reason: IgnoreReason) : AcceptResult
 
     /** 이미 처리한 이벤트. 아무것도 쓰지 않는다. */
@@ -56,5 +58,6 @@ sealed interface AcceptResult {
 
 /** `inbox_events.reason`. 뜻은 `docs/workflow-design.md` 에 있다. */
 enum class IgnoreReason {
-    JOB_NOT_FOUND, ENVELOPE_MISMATCH, STALE_GENERATION, GENERATION_AHEAD, JOB_NOT_READY, ATTEMPTS_EXHAUSTED,
+    JOB_NOT_FOUND, ENVELOPE_MISMATCH, STALE_GENERATION, GENERATION_AHEAD, JOB_NOT_READY, APPROVAL_STALE,
+    ATTEMPTS_EXHAUSTED,
 }

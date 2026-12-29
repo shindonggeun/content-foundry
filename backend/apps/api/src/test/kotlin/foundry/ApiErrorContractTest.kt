@@ -379,6 +379,28 @@ class ApiErrorContractTest @Autowired constructor(
 
     @ParameterizedTest
     @CsvSource(
+        "status=, status",
+        "status=ready, status",
+        "status=DONE, status",
+        "status=READY&status=READY, status",
+        "contentId=1, contentId",
+        "contentId=, contentId",
+        "limit=0, limit",
+        "cursor=1, cursor",
+    )
+    fun `job list parameters are checked`(query: String, path: String) =
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/${UUID.randomUUID()}/jobs?$query"), path)
+
+    /** EventSource 가 보내는 Accept 는 오류 본문의 형식을 바꾸지 않는다. */
+    @Test
+    fun `a malformed content is refused before the stream opens`() {
+        val headers = arrayOf(*admin.headers, "Accept", "text/event-stream")
+        val refused = request(port, "GET", "/api/v1/contents/1/events", *headers)
+        assertError(400, "VALIDATION_FAILED", refused, "contentId")
+    }
+
+    @ParameterizedTest
+    @CsvSource(
         "limit=0, limit",
         "limit=101, limit",
         "limit=ten, limit",

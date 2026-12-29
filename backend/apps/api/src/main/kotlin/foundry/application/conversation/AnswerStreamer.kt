@@ -1,5 +1,8 @@
 package foundry.application.conversation
 
+import foundry.application.HEARTBEAT_AFTER
+import foundry.application.LongStreams
+import foundry.application.StreamConnection
 import foundry.application.kinds
 import foundry.application.search.SearchTools
 import foundry.application.text.TextEvent
@@ -54,17 +57,17 @@ class AnswerStreamer(
     private val provider: TextPort,
     private val time: TimeSource = TimeSource.Monotonic,
     private val tools: SearchTools? = null,
-) {
+) : LongStreams {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /** 서버가 멈추는 중이면 받던 글까지만 저장하고 끝낸다. */
     @Volatile
-    var stopping = false
+    override var stopping = false
 
     /** 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. */
     fun stream(turn: Turn, request: TextRequest, client: AnswerClient) {
         val answerId = turn.answer.id
-        val connection = Connection(client)
+        val connection = StreamConnection(client, time)
         val received = Received()
         val ending = try {
             receive(turn, request, received, connection)
@@ -79,7 +82,9 @@ class AnswerStreamer(
         connection.send { finished(finished) }
     }
 
-    private fun receive(turn: Turn, request: TextRequest, received: Received, connection: Connection): Ending? {
+    private fun receive(
+        turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>,
+    ): Ending? {
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return SERVER_STOPPED
@@ -95,7 +100,7 @@ class AnswerStreamer(
         answerId: UUID,
         stream: TextStream,
         received: Received,
-        connection: Connection,
+        connection: StreamConnection<AnswerClient>,
         committedAt: TimeMark,
     ): Ending? {
         val text = received.text
@@ -215,28 +220,10 @@ class AnswerStreamer(
         var usedTools = false
     }
 
-    private inner class Connection(private val client: AnswerClient) {
-        private var wroteAt = time.markNow()
-
-        val idle: Duration get() = wroteAt.elapsedNow()
-
-        /** 보내지 못했으면 false. */
-        fun send(write: AnswerClient.() -> Unit): Boolean = try {
-            client.write()
-            wroteAt = time.markNow()
-            true
-        } catch (e: Exception) {
-            log.debug("답변을 받던 클라이언트가 끊겼습니다 cause={}", e.kinds())
-            false
-        }
-    }
-
     private companion object {
         /** 저장, 생존 표시, 중지 확인의 간격. 갑자기 죽으면 이만큼의 글을 잃는다. */
         val SAVE_EVERY = 2.seconds
 
-        /** 화면 서버의 프록시가 30초 침묵에서 끊는다(ADR-030). */
-        val HEARTBEAT_AFTER = 10.seconds
         val MAX_SILENCE = 3.minutes
         val MAX_TOTAL = 10.minutes
         const val FINISH_ATTEMPTS = 3

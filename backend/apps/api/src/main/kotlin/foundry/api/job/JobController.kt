@@ -3,8 +3,12 @@ package foundry.api.job
 import foundry.api.IntegerField
 import foundry.api.TextField
 import foundry.api.idempotencyKey
+import foundry.api.invalid
+import foundry.api.parseLimit
+import foundry.api.parseTimeCursor
 import foundry.api.parseUuid
 import foundry.api.readTextFields
+import foundry.api.timeCursor
 import foundry.api.toResponseEntity
 import foundry.api.traceId
 import foundry.application.auth.Session
@@ -12,6 +16,7 @@ import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
 import foundry.application.idempotency.requestHash
 import foundry.application.job.Job
+import foundry.application.job.JobPosition
 import foundry.application.job.JobService
 import foundry.application.job.JobStatus
 import foundry.application.job.Resolution
@@ -24,6 +29,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
@@ -38,6 +44,9 @@ class JobAcceptedResponse(val jobId: UUID, val status: JobStatus, val statusUrl:
 class JobResponse(
     val jobId: UUID,
     val channelId: UUID,
+    val subjectType: String,
+    val contentId: UUID?,
+    val revisionId: UUID?,
     val type: String,
     val status: JobStatus,
     val attempts: List<JobAttemptResponse>,
@@ -48,7 +57,11 @@ class JobResponse(
     val updatedAt: Instant,
 )
 
-class JobAttemptResponse(val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?)
+class JobAttemptResponse(
+    val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?, val errorCode: String?,
+)
+
+class JobPageResponse(val items: List<JobResponse>, val nextCursor: String?)
 
 @RestController
 @Profile("api")
@@ -68,6 +81,26 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
             IdempotentRequest("startDiscoveryRun", request.idempotencyKey(), hash),
             request.traceId,
         ) { accepted(it) }.toResponseEntity()
+    }
+
+    @GetMapping("/api/v1/channels/{channelId}/jobs")
+    fun list(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable channelId: String,
+        @RequestParam(required = false) status: String?,
+        @RequestParam(required = false) contentId: String?,
+        @RequestParam(required = false) cursor: String?,
+        @RequestParam(required = false) limit: String?,
+    ): JobPageResponse {
+        val page = jobs.list(
+            session.actor,
+            parseUuid("channelId", channelId),
+            status?.let(::parseStatus),
+            contentId?.let { parseUuid("contentId", it) },
+            cursor?.let { parseTimeCursor(it, ::JobPosition) },
+            parseLimit(limit),
+        )
+        return JobPageResponse(page.items.map { it.toResponse() }, page.next?.let { timeCursor(it.createdAt, it.id) })
     }
 
     @GetMapping("/api/v1/jobs/{jobId}")
@@ -118,6 +151,9 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         ) { accepted(it) }.toResponseEntity()
     }
 
+    private fun parseStatus(value: String): JobStatus =
+        JobStatus.entries.find { it.name == value } ?: invalid("status", "모르는 상태입니다")
+
     private fun accepted(job: Job): StoredResponse {
         val url = "/api/v1/jobs/${job.id}"
         val body = json.writeValueAsString(JobAcceptedResponse(job.id, job.status, url))
@@ -127,9 +163,12 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
     private fun Job.toResponse() = JobResponse(
         jobId = id,
         channelId = channelId,
+        subjectType = if (revision == null) "CHANNEL" else "REVISION",
+        contentId = revision?.contentId,
+        revisionId = revision?.id,
         type = type.name,
         status = status,
-        attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome) },
+        attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome, it.errorCode) },
         dispatchGeneration = dispatchGeneration,
         lastErrorCode = lastErrorCode,
         // 다른 상태의 next_run_at 은 지난 예정 시각이라 보내지 않는다

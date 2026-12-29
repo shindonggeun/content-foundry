@@ -5,6 +5,8 @@ import foundry.application.job.AttemptEnd
 import foundry.application.job.AttemptOutcome
 import foundry.application.job.Job
 import foundry.application.job.JobAttempt
+import foundry.application.job.JobPosition
+import foundry.application.job.JobRevision
 import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
@@ -17,11 +19,20 @@ import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.json.JsonMapper
 import java.sql.ResultSet
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
+/** 다른 테이블의 `content_id` 만 하위 질의로 읽는다. UPDATE 의 RETURNING 에서는 조인할 수 없다. */
 private const val JOB_COLUMNS =
     "j.id, j.channel_id, j.subject_version, j.type, j.status, j.dispatch_generation, j.next_run_at, " +
-        "j.last_error_code, j.trace_id, j.created_at, j.updated_at"
+        "j.last_error_code, j.trace_id, j.created_at, j.updated_at, j.revision_id, j.script_approval_id, " +
+        "(SELECT r.content_id FROM content_revisions r WHERE r.id = j.revision_id) AS content_id"
+
+private const val ATTEMPT_COLUMNS = "a.attempt_no, a.started_at, a.ended_at, a.outcome, a.error_code"
+
+/** 모든 작업보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
+private val START = JobPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
 /** 이 실행이 lease 를 아직 갖고 있다. CURRENT_TIMESTAMP 는 트랜잭션을 시작한 시각이라 잠금을 기다린 시간이 빠진다. */
 private const val HOLDS_LEASE =
@@ -33,7 +44,9 @@ private const val WAITS_FOR =
         "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
 
 /** 이 빌드가 아는 종류. 종류 목록은 비어 있을 수 있어 쉼표로 이은 값으로 넘긴다. IN 은 빈 목록에서 문법 오류가 난다. */
-private const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
+internal const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
+
+internal fun typeNames(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
 /*
  * 아래 세 문장의 시각은 CURRENT_TIMESTAMP 로 비교한다. clock_timestamp() 는 부를 때마다 달라 부분 인덱스
@@ -100,13 +113,20 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .sql(
             """
             INSERT INTO jobs AS j
-                (id, channel_id, subject_type, subject_id, subject_version, type, parameter_hash, input, status, trace_id)
-            VALUES (:id, :channelId, 'CHANNEL', :channelId, 0, :type, :hash, CAST(:input AS jsonb), 'READY', :traceId)
+                (id, channel_id, subject_type, subject_id, subject_version, revision_id, script_approval_id,
+                 type, parameter_hash, input, status, trace_id)
+            VALUES (:id, :channelId, :subjectType, :subjectId, :subjectVersion, :revisionId, :approvalId,
+                    :type, :hash, CAST(:input AS jsonb), 'READY', :traceId)
             RETURNING $JOB_COLUMNS
             """,
         )
         .param("id", job.id)
         .param("channelId", job.channelId)
+        .param("subjectType", if (job.revision == null) "CHANNEL" else "REVISION")
+        .param("subjectId", job.revision?.id ?: job.channelId)
+        .param("subjectVersion", job.revision?.no ?: 0)
+        .param("revisionId", job.revision?.id)
+        .param("approvalId", job.revision?.approvalId)
         .param("type", job.type.name)
         .param("hash", job.parameterHash)
         .param("input", json.writeValueAsString(job.input))
@@ -115,30 +135,59 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .single()
 
     /** 상태와 시도를 한 문장으로 읽는다. 나눠 읽으면 그 사이 바뀐 값이 섞인다. */
-    override fun findByMember(jobId: UUID, userId: UUID): Job? {
-        val rows = jdbc
-            .sql(
-                """
-                SELECT $JOB_COLUMNS, a.attempt_no, a.started_at, a.ended_at, a.outcome
-                FROM jobs j
-                JOIN channel_members m ON m.channel_id = j.channel_id AND m.user_id = :userId
-                LEFT JOIN job_attempts a ON a.job_id = j.id
-                WHERE j.id = :jobId
-                ORDER BY a.attempt_no
-                """,
+    override fun findByMember(jobId: UUID, userId: UUID): Job? = jdbc
+        .sql(
+            """
+            SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
+            FROM jobs j
+            JOIN channel_members m ON m.channel_id = j.channel_id AND m.user_id = :userId
+            LEFT JOIN job_attempts a ON a.job_id = j.id
+            WHERE j.id = :jobId
+            ORDER BY a.attempt_no
+            """,
+        )
+        .param("userId", userId)
+        .param("jobId", jobId)
+        .withAttempts().singleOrNull()
+
+    override fun findByChannel(
+        channelId: UUID,
+        status: JobStatus?,
+        contentId: UUID?,
+        after: JobPosition?,
+        limit: Int,
+    ): List<Job> = jdbc
+        .sql(
+            """
+            WITH page AS (
+                SELECT * FROM jobs j
+                WHERE j.channel_id = :channelId AND $KNOWN_TYPE
+                  AND (CAST(:status AS varchar) IS NULL OR j.status = :status)
+                  AND (CAST(:contentId AS uuid) IS NULL
+                       OR j.revision_id IN (SELECT r.id FROM content_revisions r WHERE r.content_id = :contentId))
+                  AND (j.created_at, j.id) < (:afterCreatedAt, :afterId)
+                ORDER BY j.created_at DESC, j.id DESC
+                LIMIT :limit
             )
-            .param("userId", userId)
-            .param("jobId", jobId)
-            .query { rs, _ -> rs.toJob() to rs.toAttempt() }
-            .list()
-        return rows.firstOrNull()?.first?.copy(attempts = rows.mapNotNull { it.second })
-    }
+            SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
+            FROM page j LEFT JOIN job_attempts a ON a.job_id = j.id
+            ORDER BY j.created_at DESC, j.id DESC, a.attempt_no
+            """,
+        )
+        .param("channelId", channelId)
+        .param("types", typeNames(JobType.entries))
+        .param("status", status?.name)
+        .param("contentId", contentId)
+        .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
+        .param("afterId", (after ?: START).id)
+        .param("limit", limit)
+        .withAttempts()
 
     override fun lock(jobId: UUID): LockedJob? = jdbc
         .sql(
             """
             SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
-                next_run_at <= CURRENT_TIMESTAMP AS due, last_error_code
+                next_run_at <= CURRENT_TIMESTAMP AS due, last_error_code, revision_id, script_approval_id
             FROM jobs WHERE id = :jobId FOR UPDATE
             """,
         )
@@ -154,6 +203,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 maxAttempts = rs.getInt("max_attempts"),
                 due = rs.getBoolean("due"),
                 lastErrorCode = rs.getString("last_error_code"),
+                revisionId = rs.getObject("revision_id", UUID::class.java),
+                scriptApprovalId = rs.getObject("script_approval_id", UUID::class.java),
             )
         }
         .optional().orElse(null)
@@ -330,7 +381,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
 
     override fun releaseDueRetries(limit: Int): List<Job> = jdbc
         .sql(RELEASE_DUE_SQL)
-        .param("types", names(JobType.entries))
+        .param("types", typeNames(JobType.entries))
         .param("limit", limit)
         .query { rs, _ -> rs.toJob() }
         .list()
@@ -338,8 +389,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     override fun reclaimExpired(externalEffects: Set<JobType>, limit: Int): List<Job> {
         val reclaimed = jdbc
             .sql(RECLAIM_EXPIRED_SQL)
-            .param("externalTypes", names(externalEffects))
-            .param("types", names(JobType.entries))
+            .param("externalTypes", typeNames(externalEffects))
+            .param("types", typeNames(JobType.entries))
             .param("limit", limit)
             .query { rs, _ -> rs.toJob() }
             .list()
@@ -365,13 +416,11 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
 
     override fun releaseWaiting(grace: Duration, limit: Int): List<Job> = jdbc
         .sql(RELEASE_WAITING_SQL)
-        .param("types", names(JobType.entries))
+        .param("types", typeNames(JobType.entries))
         .param("graceMillis", grace.toMillis())
         .param("limit", limit)
         .query { rs, _ -> rs.toJob() }
         .list()
-
-    private fun names(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
     /**
      * lease 를 검사하기 전에 따로 잠근다. UPDATE 하나로 하면, 다른 트랜잭션이 행을 잠그기만 하고 끝났을 때
@@ -383,6 +432,12 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
 
     private fun JdbcClient.StatementSpec.holder(job: AcceptedJob) =
         param("jobId", job.id).param("generation", job.generation).param("leaseToken", job.leaseToken)
+
+    /** 시도마다 한 행인 결과를 작업마다 묶는다. 읽은 순서를 지킨다. */
+    private fun JdbcClient.StatementSpec.withAttempts(): List<Job> =
+        query { rs, _ -> rs.toJob() to rs.toAttempt() }.list()
+            .groupBy { (job, _) -> job.id }.values
+            .map { rows -> rows.first().first.copy(attempts = rows.mapNotNull { it.second }) }
 
     private fun ResultSet.toJob() = Job(
         id = uuid("id"),
@@ -396,12 +451,17 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         traceId = getString("trace_id"),
         createdAt = instant("created_at"),
         updatedAt = instant("updated_at"),
+        revision = getObject("revision_id", UUID::class.java)?.let {
+            JobRevision(uuid("content_id"), it, getInt("subject_version"), uuid("script_approval_id"))
+        },
     )
 
     /** 시도가 없으면 LEFT JOIN 이 모든 컬럼을 NULL 로 채운다. */
     private fun ResultSet.toAttempt(): JobAttempt? {
         val attemptNo = getInt("attempt_no")
         if (wasNull()) return null
-        return JobAttempt(attemptNo, instant("started_at"), instantOrNull("ended_at"), getString("outcome"))
+        return JobAttempt(
+            attemptNo, instant("started_at"), instantOrNull("ended_at"), getString("outcome"), getString("error_code"),
+        )
     }
 }
