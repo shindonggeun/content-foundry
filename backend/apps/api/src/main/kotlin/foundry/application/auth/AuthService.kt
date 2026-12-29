@@ -99,6 +99,10 @@ class AuthService(
         }
     }
 
+    /** 오래 열린 스트림이 도중에 다시 본다. 폐기나 만료, 비활성 사용자, 2단계 인증 대기면 false. 만료를 늘리지 않는다. */
+    fun isUsable(session: Session): Boolean = sessions.findActive(session.tokenHash)
+        ?.let { !settings.mfaStatus(it.mfaEnrolled, it.mfaVerifiedAt).pending } ?: false
+
     fun listSessions(session: Session): List<DeviceSession> = sessions.listActive(session.actor.userId)
 
     fun revokeSession(session: Session, sessionId: UUID, traceId: String) = tx.executeWithoutResult {

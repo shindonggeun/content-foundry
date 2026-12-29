@@ -40,6 +40,8 @@ import foundry.support.request
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -149,10 +151,10 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(listOf(Void.TYPE, Void.TYPE), handlers.values.map { it.returnType.parameterType })
     }
 
-    /** 답변 스트림도 같은 이유로 요청 스레드에서 쓴다. */
-    @Test
-    fun `answers are streamed on the request thread`() {
-        val path = "/api/v1/conversations/{conversationId}/messages"
+    /** 답변과 진행의 스트림도 같은 이유로 요청 스레드에서 쓴다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["/api/v1/conversations/{conversationId}/messages", "/api/v1/contents/{contentId}/events"])
+    fun `events are streamed on the request thread`(path: String) {
         val handlers = mappings.handlerMethods.filterKeys { path in it.patternValues }
         assertEquals(listOf(Void.TYPE), handlers.values.map { it.returnType.parameterType })
         assertEquals(emptySet<Any>(), handlers.keys.single().producesCondition.producibleMediaTypes, "오류 본문까지 막는다")

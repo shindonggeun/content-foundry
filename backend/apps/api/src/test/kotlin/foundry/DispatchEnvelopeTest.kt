@@ -4,10 +4,13 @@ import foundry.adapter.kafka.RejectedEnvelopeException
 import foundry.adapter.kafka.readWorkflowEvent
 import foundry.application.job.EventEnvelope
 import foundry.application.job.Job
+import foundry.application.job.JobRevision
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
+import foundry.application.job.NewJob
 import foundry.application.job.WorkflowEvent
 import foundry.application.job.WorkflowEvents
+import foundry.application.stableHash
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readTopicManifest
@@ -74,6 +77,47 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         // orchestrator 가 읽는 값과 같다
         val event = WorkflowEvent(succeeded.eventId, "JOB_SUCCEEDED", job.traceId, job.channelId, job.id)
         assertEquals(event, json.readWorkflowEvent("$envelope"))
+    }
+
+    /** 배포하는 동안 이전 버전과 함께 돌므로, 채널이 대상인 작업의 명령과 업무 키는 한 글자도 바뀌지 않는다. */
+    @Test
+    fun `a job on a channel keeps its envelope and its business key`() {
+        val job = job(JobType.DISCOVERY_RUN)
+        val requested = EventEnvelope.requested(job, Instant.parse("2026-12-25T04:05:06Z"))
+        val expected = """{"eventId":"${requested.eventId}","eventType":"DISCOVERY_RUN_REQUESTED",""" +
+            """"occurredAt":"2026-12-25T04:05:06Z","traceId":"${job.traceId}","channelId":"${job.channelId}",""" +
+            """"aggregateType":"CHANNEL","aggregateId":"${job.channelId}","subjectVersion":4,"jobId":"${job.id}",""" +
+            """"dispatchGeneration":2,"topicId":null,"contentId":null,"revisionId":null,"causationId":null,""" +
+            """"payload":{},"schemaVersion":1}"""
+        assertEquals(Contracts.json.readTree(expected), Contracts.json.readTree(json.writeValueAsString(requested)))
+
+        val input = mapOf("requestId" to "1", "a" to "2")
+        val new = NewJob(job.id, job.channelId, job.type, input, "trace")
+        assertEquals(input, new.input)
+        assertEquals(stableHash("a", "2", "requestId", "1"), new.parameterHash)
+    }
+
+    /** 결과 이벤트의 key 는 aggregateId 라, 대상이 콘텐츠면 콘텐츠다. DB 에 남는 key 는 JobApprovalPostgresTest 가 본다. */
+    @Test
+    fun `a job on a revision names its content and its approval makes the business key`() {
+        val revision = JobRevision(contentId = UUID.randomUUID(), UUID.randomUUID(), no = 4, approvalId = UUID.randomUUID())
+        val job = job(JobType.DISCOVERY_RUN, JobStatus.SUCCEEDED).copy(revision = revision)
+        listOf(EventEnvelope.requested(job, job.createdAt), EventEnvelope.result(job, causationId = null)).forEach {
+            val envelope = Contracts.json.readTree(json.writeValueAsString(it))
+            assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), envelope))
+            val expected = mapOf(
+                "aggregateType" to "CONTENT", "aggregateId" to "${revision.contentId}",
+                "contentId" to "${revision.contentId}", "revisionId" to "${revision.id}",
+                "channelId" to "${job.channelId}", "subjectVersion" to "4",
+            )
+            assertEquals(expected, expected.mapValues { (name, _) -> envelope[name].asString() })
+        }
+
+        fun new(revision: JobRevision?) = NewJob(job.id, job.channelId, job.type, mapOf("a" to "1"), "trace", revision)
+        assertEquals(mapOf("a" to "1", "scriptApprovalId" to "${revision.approvalId}"), new(revision).input)
+        val hashes = listOf(null, revision, revision.copy(approvalId = UUID.randomUUID())).map { new(it).parameterHash }
+        assertEquals(hashes.size, hashes.toSet().size)
+        assertEquals(new(revision).parameterHash, new(revision.copy()).parameterHash)
     }
 
     /** lease 회수가 끝낸 작업은 원인이 된 이벤트가 없다. */

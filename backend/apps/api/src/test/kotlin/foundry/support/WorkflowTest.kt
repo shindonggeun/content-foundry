@@ -99,7 +99,8 @@ class Workflow(
 ) {
     lateinit var actor: Actor
         private set
-    private lateinit var channel: UUID
+    lateinit var channel: UUID
+        private set
 
     fun reset() {
         // discovery_runs 가 jobs 를 가리켜 TRUNCATE 는 비어 있어도 거절된다
@@ -157,7 +158,7 @@ class Workflow(
     )
 
     private fun insertReady(id: UUID): Job =
-        store.insertReady(NewJob(id, channel, JobType.DISCOVERY_RUN, emptyMap(), stableHash("$id"), "trace-$id"))
+        store.insertReady(NewJob(id, channel, JobType.DISCOVERY_RUN, mapOf("requestId" to "$id"), "trace-$id"))
 
     private fun partitionOf(jobId: UUID) = Utils.toPositive(Utils.murmur2("$jobId".toByteArray())) % 2
 

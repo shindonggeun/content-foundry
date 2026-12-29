@@ -71,11 +71,13 @@ class EventEnvelope(
             occurredAt = occurredAt,
             traceId = job.traceId,
             channelId = job.channelId,
-            aggregateType = "CHANNEL",
-            aggregateId = job.channelId,
+            aggregateType = if (job.revision == null) "CHANNEL" else "CONTENT",
+            aggregateId = job.revision?.contentId ?: job.channelId,
             subjectVersion = job.subjectVersion,
             jobId = job.id,
             dispatchGeneration = job.dispatchGeneration,
+            contentId = job.revision?.contentId,
+            revisionId = job.revision?.id,
             causationId = causationId,
         )
     }
@@ -87,6 +89,7 @@ internal fun OutboxStore.appendCommand(job: Job, causationId: UUID? = null) = ap
 )
 
 /** 끝난 [job] 의 결과를 orchestrator 에 알린다. */
-internal fun OutboxStore.appendResult(job: Job, causationId: UUID? = null) = append(
-    WorkflowEvents.TOPIC_SUFFIX, partitionKey = job.channelId.toString(), EventEnvelope.result(job, causationId),
-)
+internal fun OutboxStore.appendResult(job: Job, causationId: UUID? = null) {
+    val envelope = EventEnvelope.result(job, causationId)
+    append(WorkflowEvents.TOPIC_SUFFIX, partitionKey = envelope.aggregateId.toString(), envelope)
+}

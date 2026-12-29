@@ -9,7 +9,6 @@ import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.appendCommand
 import foundry.application.kinds
-import foundry.application.stableHash
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock
@@ -71,10 +70,7 @@ class DiscoverySchedule(
         val id = UUID.randomUUID()
         if (!runs.insert(id, channelId, date)) return
         val job = jobs.insertReady(
-            NewJob(
-                id, channelId, JobType.DISCOVERY_RUN, mapOf(SCHEDULED_DATE to "$date"),
-                stableHash(SCHEDULED_DATE, "$date"), traceId = "$id",
-            ),
+            NewJob(id, channelId, JobType.DISCOVERY_RUN, mapOf(SCHEDULED_DATE to "$date"), traceId = "$id"),
         )
         outbox.appendCommand(job)
         log.info("예약한 소재 수집을 접수했습니다 channelId={} date={} jobId={}", channelId, date, id)

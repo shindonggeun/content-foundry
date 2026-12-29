@@ -1,6 +1,7 @@
 package foundry.adapter.kafka
 
 import foundry.adapter.metrics.JobMetrics
+import foundry.application.content.ScriptApprovals
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.InboxStore
 import foundry.application.job.JobAcceptance
@@ -46,8 +47,8 @@ class WorkerSettings(
 class WorkerConfig {
     /** worker_id 는 운영자가 프로세스를 찾는 값이다(pid@host). 소유권은 lease token 으로만 판단한다. */
     @Bean
-    fun jobAcceptance(jobs: JobStore, inbox: InboxStore, settings: WorkerSettings) =
-        JobAcceptance(jobs, inbox, ManagementFactory.getRuntimeMXBean().name.take(100), settings.leaseTtl)
+    fun jobAcceptance(jobs: JobStore, inbox: InboxStore, approvals: ScriptApprovals, settings: WorkerSettings) =
+        JobAcceptance(jobs, inbox, approvals, ManagementFactory.getRuntimeMXBean().name.take(100), settings.leaseTtl)
 
     @Bean
     fun jobCompletion(jobs: JobStore, outbox: OutboxStore, settings: WorkerSettings) =

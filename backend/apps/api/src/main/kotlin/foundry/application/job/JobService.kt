@@ -10,7 +10,6 @@ import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.RequestScope
 import foundry.application.idempotency.StoredResponse
-import foundry.application.stableHash
 import foundry.application.withLogContext
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -30,6 +29,9 @@ enum class Resolution {
     /** 더 실행하지 않는다. */
     ABANDON,
 }
+
+/** [next] 는 이 쪽의 마지막 자리다. 다음 쪽이 없으면 null. */
+class JobPage(val items: List<Job>, val next: JobPosition?)
 
 /** [externalEffect] 는 테스트만 바꾼다. Spring 은 넣을 빈이 없으면 기본값을 쓴다. */
 @Service
@@ -66,6 +68,21 @@ class JobService(
 
     fun get(actor: Actor, jobId: UUID): Job =
         jobs.findByMember(jobId, actor.userId) ?: throw ResourceNotFoundException()
+
+    fun list(
+        actor: Actor,
+        channelId: UUID,
+        status: JobStatus?,
+        contentId: UUID?,
+        after: JobPosition?,
+        limit: Int,
+    ): JobPage {
+        access.require(actor, channelId, ChannelAction.VIEW)
+        val found = jobs.findByChannel(channelId, status, contentId, after, limit + 1)
+        val items = found.take(limit)
+        val last = items.lastOrNull()?.takeIf { found.size > limit }
+        return JobPage(items, last?.let { JobPosition(it.createdAt, it.id) })
+    }
 
     /**
      * 실패로 끝난 작업에 새 명령을 낸다. 시도를 다 썼으면 한 번만 더 실행한다.
@@ -162,8 +179,7 @@ class JobService(
     }
 
     private fun enqueue(channelId: UUID, type: JobType, input: Map<String, String>, traceId: String): Job {
-        val hash = stableHash(*input.toSortedMap().flatMap { listOf(it.key, it.value) }.toTypedArray())
-        val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, hash, traceId))
+        val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, traceId))
         outbox.appendCommand(job)
         logAfterCommit(job) { log.info("작업을 접수했습니다 type={}", job.type) }
         return job

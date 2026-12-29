@@ -2,6 +2,7 @@ package foundry
 
 import foundry.application.audit.AuditStore
 import foundry.application.channel.ChannelAccess
+import foundry.application.content.ScriptApprovals
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.IdempotentRequests
 import foundry.application.idempotency.StoredResponse
@@ -76,6 +77,7 @@ class JobControlPostgresTest @Autowired constructor(
     private val dataSource: DataSource,
     private val jobs: JobStore,
     private val inbox: InboxStore,
+    private val approvals: ScriptApprovals,
     private val outbox: OutboxStore,
     access: ChannelAccess,
     requests: IdempotentRequests,
@@ -363,7 +365,7 @@ class JobControlPostgresTest @Autowired constructor(
         val completion = JobCompletion(jobs, outbox, ttl) { true }
         val job = workflow.startRun()
         val running = checkNotNull(
-            transactions.execute { JobAcceptance(jobs, inbox, "test-worker", ttl).accept(workflow.command(job)) },
+            transactions.execute { JobAcceptance(jobs, inbox, approvals, "test-worker", ttl).accept(workflow.command(job)) },
         ) as AcceptResult.Accepted
         val started = CountDownLatch(1)
         val stopped = CountDownLatch(1)

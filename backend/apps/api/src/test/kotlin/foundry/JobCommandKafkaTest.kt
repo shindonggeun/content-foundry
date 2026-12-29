@@ -2,6 +2,7 @@ package foundry
 
 import foundry.adapter.kafka.JobCommandListener
 import foundry.adapter.kafka.jobCommandContainer
+import foundry.application.content.ApprovalDecision
 import foundry.application.job.AcceptResult
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobAcceptance
@@ -9,6 +10,7 @@ import foundry.application.job.JobCommand
 import foundry.application.job.JobType
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
+import foundry.support.ReviewedScript
 import foundry.support.TestConsumer
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.ApplicationContext
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.util.UUID
@@ -42,6 +45,7 @@ class JobCommandKafkaTest @Autowired constructor(
     private val workflow: Workflow,
     private val acceptance: JobAcceptance,
     private val json: JsonMapper,
+    private val beans: ApplicationContext,
 ) {
     private val env = KafkaEnv(TOPIC, EVENTS)
     private val started = CopyOnWriteArrayList<UUID>()
@@ -83,6 +87,20 @@ class JobCommandKafkaTest @Autowired constructor(
         assertEquals(accepted, workflow.inbox())
         assertEquals(1, workflow.attempts(failing))
         eventually { started == listOf(other, failing, behind).map { it.id } }
+    }
+
+    /** P1-14. 막은 명령도 offset 을 확정해 뒤의 명령을 막지 않는다. */
+    @Test
+    fun `a job whose approval is stale never starts`() {
+        val script = ReviewedScript(beans, workflow.actor, workflow.channel)
+        val revision = script.edit()
+        val stale = script.start(revision, script.decide(revision, ApprovalDecision.REJECT))
+        val other = workflow.startRun()
+        env.send(TOPIC, 0, listOf(stale, other).map(workflow::envelope))
+        consumer().container.start()
+        eventually { env.committed(ROLE) == listOf(2L, 0L) && started.isNotEmpty() }
+        assertEquals(listOf(other.id), started)
+        assertEquals("BLOCKED", workflow.status(stale))
     }
 
     /** P1-05. 넘기지 못한 실행은 lease 만료로 복구한다(JobRecoveryKafkaTest). */

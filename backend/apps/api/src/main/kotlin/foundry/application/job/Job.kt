@@ -29,6 +29,13 @@ enum class JobType(
     DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED", "discovery-v1", externalEffect = false),
 }
 
+/**
+ * 승인된 대본을 대상으로 하는 작업의 revision. [no] 가 작업의 `subject_version` 이고, [approvalId] 는 작업을 만들 때
+ * 유효했던 대본 승인이다. 그 승인이 유효한 동안에만 실행한다([JobAcceptance]).
+ */
+data class JobRevision(val contentId: UUID, val id: UUID, val no: Int, val approvalId: UUID)
+
+/** [revision] 이 null 이면 채널이 대상이다. */
 data class Job(
     val id: UUID,
     val channelId: UUID,
@@ -41,6 +48,7 @@ data class Job(
     val traceId: String,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val revision: JobRevision? = null,
     val attempts: List<JobAttempt> = emptyList(),
 )
 
@@ -50,4 +58,6 @@ enum class AttemptOutcome {
 }
 
 /** 실행 중이면 [endedAt] 과 [outcome] 이 null 이다. 이 버전이 모르는 [outcome] 도 읽을 수 있게 적힌 그대로 둔다. */
-class JobAttempt(val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?)
+class JobAttempt(
+    val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?, val errorCode: String?,
+)

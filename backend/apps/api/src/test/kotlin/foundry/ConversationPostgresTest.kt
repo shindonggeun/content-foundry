@@ -1,7 +1,7 @@
 package foundry
 
 import com.zaxxer.hikari.HikariDataSource
-import foundry.api.conversation.AnswerShutdown
+import foundry.api.StreamShutdown
 import foundry.application.auth.PasswordHasher
 import foundry.application.idempotency.requestHash
 import foundry.application.text.LimitKind
@@ -10,7 +10,6 @@ import foundry.application.text.TextFailure
 import foundry.application.text.TextLimit
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
-import foundry.support.AnswerStream
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.ScriptedText
@@ -67,7 +66,7 @@ class ConversationPostgresTest @Autowired constructor(
     private val passwords: PasswordHasher,
     private val pool: HikariDataSource,
     private val limits: TextLimitStore,
-    private val shutdown: AnswerShutdown,
+    private val shutdown: StreamShutdown,
     private val text: ScriptedText,
 ) {
     @TestConfiguration(proxyBeanMethods = false)

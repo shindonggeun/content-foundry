@@ -49,6 +49,10 @@ class JobCommandListenerTest {
         command.channelId, command.type, subjectVersion = 0, JobStatus.READY, generation = 1, attempt = 0, maxAttempts = 3,
         due = true, lastErrorCode = null,
     )
+    private val scriptJob = row.copy(revisionId = UUID.randomUUID(), scriptApprovalId = UUID.randomUUID())
+
+    /** 채널이 대상인 작업은 승인을 묻지 않는다. */
+    private val noApproval = { _: UUID, _: UUID -> error("승인을 물었다") }
     private val job = AcceptedJob(
         command.jobId, command.channelId, command.type, generation = 1, attempt = 1, maxAttempts = 3, UUID.randomUUID(),
         "trace-1", emptyMap(), command.eventId,
@@ -108,23 +112,37 @@ class JobCommandListenerTest {
     /** 앞의 이유가 우선한다. */
     @ParameterizedTest
     @CsvSource(
-        "STALE_GENERATION,   2, 0, CANCELLED",
-        "GENERATION_AHEAD,   0, 3, READY",
-        "JOB_NOT_READY,      1, 3, RUNNING",
-        "ATTEMPTS_EXHAUSTED, 1, 3, READY",
+        "STALE_GENERATION,   2, 0, CANCELLED, false",
+        "GENERATION_AHEAD,   0, 3, READY,     false",
+        "JOB_NOT_READY,      1, 3, RUNNING,   false",
+        "APPROVAL_STALE,     1, 3, READY,     false",
+        "ATTEMPTS_EXHAUSTED, 1, 3, READY,     true",
     )
-    fun `the first reason that applies wins`(reason: IgnoreReason, generation: Int, attempt: Int, status: JobStatus) {
-        val job = row.copy(generation = generation, attempt = attempt, status = status)
-        assertEquals(reason, decide(command, job))
-        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(command, job.copy(subjectVersion = 1)))
-        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(command, job.copy(channelId = UUID.randomUUID())))
-        assertEquals(IgnoreReason.JOB_NOT_FOUND, decide(command, null))
+    fun `the first reason that applies wins`(
+        reason: IgnoreReason, generation: Int, attempt: Int, status: JobStatus, approved: Boolean,
+    ) {
+        val job = scriptJob.copy(generation = generation, attempt = attempt, status = status)
+        fun decide(job: LockedJob?) = decide(command, job) { _, _ -> job?.scriptApprovalId.takeIf { approved } }
+        assertEquals(reason, decide(job))
+        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(job.copy(subjectVersion = 1)))
+        assertEquals(IgnoreReason.ENVELOPE_MISMATCH, decide(job.copy(channelId = UUID.randomUUID())))
+        assertEquals(IgnoreReason.JOB_NOT_FOUND, decide(null))
+    }
+
+    @Test
+    fun `a job on a revision starts only while its own approval is the effective one`() {
+        fun decide(effective: UUID?) = decide(command, scriptJob) { channelId, revisionId ->
+            assertEquals(scriptJob.channelId to scriptJob.revisionId, channelId to revisionId)
+            effective
+        }
+        assertEquals(null, decide(scriptJob.scriptApprovalId))
+        listOf(null, UUID.randomUUID()).forEach { assertEquals(IgnoreReason.APPROVAL_STALE, decide(it)) }
     }
 
     @ParameterizedTest
     @EnumSource(JobStatus::class)
     fun `only a ready job starts`(status: JobStatus) =
-        assertEquals(if (status == JobStatus.READY) null else IgnoreReason.JOB_NOT_READY, decide(command, row.copy(status = status)))
+        assertEquals(if (status == JobStatus.READY) null else IgnoreReason.JOB_NOT_READY, decide(command, row.copy(status = status), noApproval))
 
     @Test
     fun `a slot is held before the commit and the job starts after the ack`() {
