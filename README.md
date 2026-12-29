@@ -66,7 +66,7 @@ Invoke-RestMethod "$api/jobs/$($job.jobId)" -WebSession $web
 
 API도 `backend/.env`의 `API_ALLOWED_HOSTS`에 적은 이름으로 온 요청만 받습니다. 허용하지 않은 이름으로 접속하면 400입니다. 로그인 쿠키는 이름별로 저장되므로 `127.0.0.1`과 `localhost`를 섞어 쓰지 않습니다.
 
-화면의 API 타입은 `contracts/openapi.yaml`에서 명령을 실행할 때마다 만들어지며 커밋하지 않습니다. 실제 API에 붙이는 브라우저 테스트는 API와 화면 빌드를 준비한 뒤 `E2E_LOGIN_ID`, `E2E_PASSWORD`에 로컬 관리자를 지정하고 `npm --prefix frontend run test:e2e`로 실행합니다. 처음 한 번은 `web/`에서 `npx playwright install chromium`이 필요하고, 설치된 다른 Chromium을 쓰려면 `PLAYWRIGHT_CHROMIUM`에 실행 파일 경로를 적습니다. 3000 포트를 쓰는 관리 화면은 먼저 종료합니다. 채널을 실제로 등록하므로 로컬 DB에서만 실행합니다.
+화면의 API 타입은 `contracts/openapi.yaml`에서 명령을 실행할 때마다 만들어지며 커밋하지 않습니다. 실제 API에 붙이는 브라우저 테스트는 API와 화면 빌드를 준비한 뒤 `E2E_LOGIN_ID`, `E2E_PASSWORD`에 로컬 관리자를 지정하고 `npm --prefix frontend run test:e2e`로 실행합니다. 처음 한 번은 `frontend/`에서 `npx playwright install chromium`이 필요하고, 설치된 다른 Chromium을 쓰려면 `PLAYWRIGHT_CHROMIUM`에 실행 파일 경로를 적습니다. 3000 포트를 쓰는 관리 화면은 먼저 종료합니다. 채널을 실제로 등록하므로 로컬 DB에서만 실행합니다.
 
 ## 자막 폰트와 스타일
 
