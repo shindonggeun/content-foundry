@@ -15,7 +15,7 @@ omitClaudeMd: true
 - 원격 `shindonggeun/content-foundry`. 커밋 메시지·이슈·PR 본문에 토큰, 서명 URL, 실계정·영상 식별자, 개인정보, 원문 전체를 쓰지 않는다.
 - 통합 브랜치는 **`main`** 이다(원격에 `develop` 이 없다). 작업 브랜치는 `origin/main` 에서 **`--no-track`** 으로 분기한다 — upstream 이
   `origin/main` 으로 잡히지 않게. upstream 은 첫 푸시 `git push -u origin HEAD` 가 잡는다. `main` 에 직접 커밋·푸시하지 않는다.
-- 브랜치명 `<type>/<영역>/<번호>-<요약>`, 제목 `[BE|WEB|MEDIA|INFRA|DOCS] type: 요약`.
+- 브랜치명 `<type>/<영역>/<번호>-<요약>`, 제목 `[BE|FE|MEDIA|INFRA|DOCS] type: 요약`.
 - 워크트리는 메인 저장소 밖 `../content-foundry-wt/<번호>-<요약>` 에 만든다.
 - 규칙 정본: `CONTRIBUTING.md`
 
