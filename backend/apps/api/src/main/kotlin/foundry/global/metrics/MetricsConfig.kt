@@ -1,4 +1,4 @@
-package foundry.adapter.metrics
+package foundry.global.metrics
 
 import foundry.global.error.kinds
 import io.micrometer.core.instrument.MeterRegistry

@@ -4,6 +4,7 @@ import foundry.application.notification.NOTIFICATION_ROLE
 import foundry.application.notification.NOTIFICATION_TOPIC
 import foundry.application.notification.NotificationIntake
 import foundry.global.error.kinds
+import foundry.global.kafka.KafkaSettings
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.slf4j.LoggerFactory

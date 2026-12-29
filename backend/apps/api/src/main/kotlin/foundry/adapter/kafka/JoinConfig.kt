@@ -6,6 +6,7 @@ import foundry.application.job.JobJoin
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.application.job.WorkflowEvents
+import foundry.global.kafka.KafkaSettings
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration

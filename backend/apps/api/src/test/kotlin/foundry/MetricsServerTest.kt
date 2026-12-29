@@ -1,8 +1,8 @@
 package foundry
 
-import foundry.adapter.metrics.MetricsServer
-import foundry.adapter.metrics.MetricsSettings
 import foundry.adapter.metrics.WorkflowStateGauges
+import foundry.global.metrics.MetricsServer
+import foundry.global.metrics.MetricsSettings
 import foundry.support.SlowMetricsProcess
 import foundry.support.eventually
 import foundry.support.request

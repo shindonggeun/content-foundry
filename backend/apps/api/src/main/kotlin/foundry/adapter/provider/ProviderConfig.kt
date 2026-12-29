@@ -1,9 +1,9 @@
 package foundry.adapter.provider
 
-import foundry.adapter.metrics.CallTarget
-import foundry.adapter.metrics.ExternalCallMetrics
-import foundry.adapter.metrics.MeteredProvider
 import foundry.application.provider.ProviderPort
+import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.global.metrics.CallTarget
+import foundry.global.metrics.ExternalCallMetrics
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

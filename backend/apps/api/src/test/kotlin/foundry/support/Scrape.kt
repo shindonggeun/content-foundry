@@ -1,6 +1,6 @@
 package foundry.support
 
-import foundry.adapter.metrics.MetricsServer
+import foundry.global.metrics.MetricsServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.context.ConfigurableApplicationContext
 

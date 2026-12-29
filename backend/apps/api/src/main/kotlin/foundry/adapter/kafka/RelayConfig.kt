@@ -4,6 +4,7 @@ import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.EventPublisher
 import foundry.application.job.OutboxRelay
 import foundry.application.job.OutboxStore
+import foundry.global.kafka.KafkaSettings
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

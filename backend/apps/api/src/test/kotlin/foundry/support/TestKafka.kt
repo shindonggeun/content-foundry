@@ -1,6 +1,6 @@
 package foundry.support
 
-import foundry.adapter.kafka.KafkaSettings
+import foundry.global.kafka.KafkaSettings
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AlterConfigOp
 import org.apache.kafka.clients.admin.ConfigEntry

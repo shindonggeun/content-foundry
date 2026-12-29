@@ -1,12 +1,12 @@
 package foundry
 
-import foundry.adapter.metrics.CallOperation
-import foundry.adapter.metrics.CallOutcome
-import foundry.adapter.metrics.CallTarget
 import foundry.application.job.DeadLetterReason
 import foundry.application.job.IgnoreReason
 import foundry.application.job.JobType
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.global.metrics.CallOperation
+import foundry.global.metrics.CallOutcome
+import foundry.global.metrics.CallTarget
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
 import foundry.support.Series

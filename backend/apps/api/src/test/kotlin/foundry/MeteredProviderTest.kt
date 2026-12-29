@@ -1,9 +1,5 @@
 package foundry
 
-import foundry.adapter.metrics.CallTarget
-import foundry.adapter.metrics.ExternalCallMetrics
-import foundry.adapter.metrics.MeteredObjectStorage
-import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.provider.FakeProvider.Scenario
 import foundry.application.provider.ImageInput
@@ -15,6 +11,8 @@ import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.ProviderResponseLostException
 import foundry.application.provider.ProviderUnavailableException
 import foundry.application.provider.UnknownProviderRequestException
+import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.domainlayer.storage.adapter.out.metrics.MeteredObjectStorage
 import foundry.domainlayer.storage.adapter.out.s3.DisabledObjectStorage
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.ByteRange
@@ -23,6 +21,8 @@ import foundry.domainlayer.storage.domain.model.ObjectKey
 import foundry.domainlayer.storage.domain.model.ObjectMissingException
 import foundry.domainlayer.storage.domain.model.StorageUnavailableException
 import foundry.domainlayer.storage.domain.model.TempKey
+import foundry.global.metrics.CallTarget
+import foundry.global.metrics.ExternalCallMetrics
 import io.micrometer.core.instrument.Timer
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals

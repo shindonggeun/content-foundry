@@ -1,8 +1,8 @@
 package foundry.domainlayer.storage.adapter.out.s3
 
-import foundry.adapter.metrics.ExternalCallMetrics
-import foundry.adapter.metrics.MeteredObjectStorage
+import foundry.domainlayer.storage.adapter.out.metrics.MeteredObjectStorage
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
+import foundry.global.metrics.ExternalCallMetrics
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.context.properties.ConfigurationProperties

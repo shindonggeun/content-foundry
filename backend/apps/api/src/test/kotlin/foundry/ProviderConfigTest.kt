@@ -1,11 +1,11 @@
 package foundry
 
-import foundry.adapter.metrics.ExternalCallMetrics
-import foundry.adapter.metrics.MeteredProvider
 import foundry.adapter.provider.FakeProvider
 import foundry.adapter.provider.ProviderConfig
 import foundry.adapter.provider.ProviderMode
 import foundry.application.provider.ProviderPort
+import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.global.metrics.ExternalCallMetrics
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull

@@ -122,9 +122,7 @@ class ArchitectureTest {
         )
 
         /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
-        val LEGACY_ADAPTERS = setOf(
-            "discovery", "kafka", "metrics", "persistence", "provider", "push", "recovery",
-        )
+        val LEGACY_ADAPTERS = setOf("discovery", "kafka", "metrics", "persistence", "provider", "push", "recovery")
 
         val DOMAINS = setOf(
             "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "discovery",
@@ -150,7 +148,7 @@ class ArchitectureTest {
         )
 
         /** 다른 도메인의 어댑터를 쓰는 곳 (docs/system-design.md). 늘리지 않는다. */
-        val ADAPTER_CROSSINGS = setOf("conversation>prompt", "notification>auth", "discovery>search", "notification>job", "text>connection")
+        val ADAPTER_CROSSINGS = setOf("conversation>prompt", "notification>auth", "discovery>search", "text>connection")
 
         /** 조립 코드. 여러 도메인을 알아도 된다. */
         val ROOT = setOf("ContentFoundryApplication", "RoleGuard", "ApiExceptionHandler")
@@ -236,7 +234,9 @@ class ArchitectureTest {
         val cli: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.domainlayer.*.adapter.in.cli..")
 
         /** global 에 밖으로 나가는 패키지를 더하면 여기에 적는다. 적지 않은 global 패키지는 core 규칙을 받는다. */
-        val globalInfra: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.global.persistence..")
+        val globalInfra: DescribedPredicate<JavaClass> = resideInAnyPackage(
+            "foundry.global.kafka..", "foundry.global.metrics..", "foundry.global.persistence..",
+        )
 
         val infra: DescribedPredicate<JavaClass> = resideInAnyPackage(
             "foundry.adapter..", "foundry.domainlayer.*.adapter.out..", "foundry.domainlayer.*.adapter.in..",

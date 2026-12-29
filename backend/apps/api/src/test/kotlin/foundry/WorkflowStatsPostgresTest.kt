@@ -1,12 +1,12 @@
 package foundry
 
-import foundry.adapter.metrics.MetricsSettings
 import foundry.adapter.metrics.WorkflowStateGauges
 import foundry.adapter.persistence.JdbcWorkflowStats
 import foundry.adapter.persistence.PENDING_EVENTS_SQL
 import foundry.adapter.persistence.WorkflowStats
 import foundry.application.job.Job
 import foundry.application.job.JobStatus
+import foundry.global.metrics.MetricsSettings
 import foundry.support.MovableClock
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
