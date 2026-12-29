@@ -36,6 +36,7 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionOperations
 import tools.jackson.databind.JsonNode
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -198,6 +199,30 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         assertEquals(listOf("""{"remoteRevocation": "CONFIRMED"}"""), details)
     }
 
+    /** 앱의 로그인은 2단계 인증을 확인하지 않은 세션으로도 된다. 저장하지 못하면 토큰을 해지한다. */
+    @Test
+    fun `app sign-in is stored with its audit record or not at all`() {
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() - INTERVAL '1 day' WHERE user_id = ?").param(admin.id).update()
+        val revoked = server.revokeRequests.size
+        val failed = browse()
+        jdbc.whileFailing("INSERT", "audit_log", "NEW.actor_id = '${admin.id}'") {
+            assertError(422, "UNPROCESSABLE_REQUEST", complete(failed), "/signIn")
+        }
+        assertNull(store.find())
+        assertNull(file.read()!!.tokens)
+        assertEquals(revoked + 1, server.revokeRequests.size)
+
+        val response = complete(browse())
+        assertEquals(200, response.statusCode(), response.body())
+        assertEquals("CONNECTED", Contracts.json.readTree(response.body())["status"].asString())
+        val connection = store.find()!!
+        assertEquals(listOf(file.read()!!.tokens!!.connectionId, admin.id), listOf(connection.connectionId, connection.connectedBy))
+        val recorded = jdbc.sql("SELECT entity_id || ' ' || safe_details::text FROM audit_log WHERE actor_id = ? AND action = 'PROVIDER_CONNECTED'")
+            .param(admin.id).query(String::class.java).list()
+        assertEquals(listOf("${connection.connectionId} {}"), recorded)
+        assertTrue(access.accessToken(admin.id, UsePurpose.USER_REQUEST).startsWith("access-canary-"))
+    }
+
     @Test
     fun `login is stored with its audit record or not at all`() {
         val revoked = server.revokeRequests.size
@@ -248,9 +273,21 @@ class ProviderConnectionPostgresTest @Autowired constructor(
         store.connect(id, admin.id)
     }
 
-    /** 로그인은 cli 역할에만 있으므로 같은 빈으로 만들어 쓴다. */
+    /** 명령의 로그인은 cli 역할에만 있으므로 같은 빈으로 만들어 쓴다. */
     private fun login() = ChatGptLogin(store, file, client, OAuthSignIn(server.endpoints, client), audit, transactions)
         .login(Actor(admin.id, admin.loginId, admin = true), port = null, "trace", FakeAuthServer::signIn)
+
+    /** 앱에서 시작해 로그인하고, 브라우저 주소창에 남는 주소를 돌려준다. */
+    private fun browse(): String {
+        val response = request(port, "POST", "$PATH/sign-in", *session.headers)
+        assertEquals(200, response.statusCode(), response.body())
+        return FakeAuthServer.redirect(URI(Contracts.json.readTree(response.body())["signInUrl"].asString())).toString()
+    }
+
+    private fun complete(callbackUrl: String) = request(
+        port, "POST", "$PATH/sign-in/complete", *session.headers,
+        body = Contracts.json.writeValueAsString(mapOf("callbackUrl" to callbackUrl)),
+    )
 
     private fun state(method: String, suffix: String): JsonNode {
         val response = request(port, method, PATH + suffix, *session.headers)

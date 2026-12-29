@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -11,7 +11,7 @@ info:
     - 채널 멤버가 아니면 자원이 있든 없든 같은 404 본문을 받는다. 403 은 멤버지만 그 행동의 권한이 없을 때와, 채널에 속하지 않는 관리자 전용 경로를 관리자가 아닌 사람이 불렀을 때 쓴다(ADR-020, ADR-038).
     - 긴 작업은 DB 에 저장한 뒤 202 로 접수한다.
     - 허용하지 않은 Host 이름으로 온 요청은 경로와 관계없이 400 VALIDATION_FAILED 이고 details 의 path 는 Host 다(ADR-030).
-    - 인증 경로(/api/v1/auth/*)와 쓰기가 없는 previewPromptTemplate 을 뺀 모든 POST 는 Idempotency-Key 가 필요하다. 메서드, 실제 경로(자원 ID 포함), 본문을 묶어 요청 해시를 만든다. 같은 키와 같은 해시는 처음 응답을 돌려주고, 같은 키와 다른 해시는 409 IDEMPOTENCY_CONFLICT 다. 오류 응답은 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다.
+    - 인증 경로(/api/v1/auth/*), 쓰기가 없는 previewPromptTemplate, ChatGPT 로그인의 시작과 마치기를 뺀 모든 POST 는 Idempotency-Key 가 필요하다. 메서드, 실제 경로(자원 ID 포함), 본문을 묶어 요청 해시를 만든다. 같은 키와 같은 해시는 처음 응답을 돌려주고, 같은 키와 다른 해시는 409 IDEMPOTENCY_CONFLICT 다. 오류 응답은 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다.
     - subjectVersion 은 jobs.subject_version 이다. 그 작업이나 승인이 대상으로 삼은 버전을 뜻한다.
     - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다. 대본 승인은 approval-script-v1 이다.
 servers:
@@ -2096,7 +2096,7 @@ paths:
       operationId: getChatGptConnection
       tags: [provider-connections]
       summary: ChatGPT 구독 연결 상태. 관리자만 볼 수 있다
-      description: DB 의 상태와 서버의 토큰 파일을 대조한 결과다. 인증 서버는 부르지 않는다. 연결은 서버에서 명령으로만 한다.
+      description: DB 의 상태와 서버의 토큰 파일을 대조한 결과다. 인증 서버는 부르지 않는다. 연결은 startChatGptSignIn 이나 서버의 명령으로 한다.
       x-phase: P2
       responses:
         '200': { $ref: '#/components/responses/ProviderConnection' }
@@ -2118,6 +2118,54 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
           description: 관리자가 아님. CHANNEL_ACCESS_DENIED. 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/provider-connections/chatgpt/sign-in:
+    post:
+      operationId: startChatGptSignIn
+      tags: [provider-connections]
+      summary: ChatGPT 로그인 시작. 관리자만 할 수 있다
+      description: 새 탭에서 열 로그인 주소를 준다. 로그인하면 브라우저가 http://127.0.0.1:1455/auth/callback 으로 이동하고 그 화면은 열리지 않는 것이 정상이다. 그 주소를 completeChatGptSignIn 으로 보낸다. 요청 본문은 없고, 보내도 읽지 않는다. 같은 로그인 세션에서 다시 시작하면 앞의 시도는 쓸 수 없다. 시도는 서버의 메모리에만 두므로 서버가 다시 시작되면 처음부터 한다. 최근 2단계 인증은 요구하지 않는다(ADR-065). 응답에 일회용 주소가 있어 저장하지 않으므로 Idempotency-Key 를 받지 않는다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      responses:
+        '200':
+          description: 로그인을 기다린다. 응답은 캐시하지 않는다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatGptSignIn' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 시작하지 못함. UNPROCESSABLE_REQUEST 이고 details 의 path 로 구분한다. /connection 은 이미 연결됐거나 서버에 이 연결의 것이 아닌 토큰이 있음, /signIn 은 인증 서버에 연결하지 못했거나 응답이 예상과 다름
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/provider-connections/chatgpt/sign-in/complete:
+    post:
+      operationId: completeChatGptSignIn
+      tags: [provider-connections]
+      summary: 붙여넣은 주소로 ChatGPT 로그인 마치기. 시작한 로그인 세션에서만 할 수 있다
+      description: 주소는 값을 읽는 데만 쓰고 서버가 그 주소로 요청하지 않는다. 맞는 주소를 받으면 시도를 먼저 끝내고 토큰 교환을 한 번만 보낸다. 결과가 무엇이든 같은 주소로 다시 할 수 없다. 응답을 받지 못했거나 5xx 를 받았으면 다시 보내지 말고 getChatGptConnection 으로 확인한다. Idempotency-Key 를 받지 않는다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CompleteChatGptSignInRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/ProviderConnection' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 연결하지 않음. UNPROCESSABLE_REQUEST 이고 details 의 path 로 다음에 할 일을 구분한다. /callbackUrl 은 이 로그인의 주소가 아님. 시도가 남아 있어 다시 붙여넣을 수 있다. /signIn 은 이 로그인이 끝났음. 시작한 적이 없거나, 5분이 지났거나, 이미 썼거나, 거부했거나, 인증 서버가 거절했거나 닿지 않았거나, 받은 토큰을 확인하거나 저장하지 못함. 상태를 다시 읽고 연결되지 않았으면 처음부터 다시 한다. /connection 은 그 사이 다른 곳에서 연결됐거나 서버에 이 연결의 것이 아닌 토큰이 있음. /remoteConnection 은 OpenAI 쪽에 연결이 남았을 수 있어 ChatGPT 설정에서 확인해야 함. 다른 path 와 함께 온다. 보낸 주소와 그 안의 값은 본문에 되돌려주지 않는다
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/provider-connections/chatgpt/scheduled-use-consent:
@@ -4171,8 +4219,30 @@ components:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
 
+    ChatGptSignIn:
+      type: object
+      additionalProperties: false
+      required: [signInUrl, expiresAt]
+      properties:
+        signInUrl:
+          description: 브라우저의 새 탭에서 열 OpenAI 의 로그인 주소. OAuth 규격에 따라 client_id, 서버 식별자, state 가 들어 있다. 화면에 적거나 저장하지 않고 여는 데만 쓴다
+          type: string
+          format: uri
+        expiresAt:
+          description: 이 시각이 지나면 마칠 수 없다. 시작한 때부터 5분
+          $ref: '#/components/schemas/UtcInstant'
+    CompleteChatGptSignInRequest:
+      type: object
+      additionalProperties: false
+      required: [callbackUrl]
+      properties:
+        callbackUrl:
+          description: 로그인한 뒤 브라우저 주소창에 남은 주소 전체. 앞뒤 공백은 무시한다. 일회용 값이 들어 있으므로 저장하거나 로그에 남기지 않는다
+          type: string
+          minLength: 1
+          maxLength: 4096
     ProviderConnection:
-      description: 토큰, client_id, 연결한 계정의 정보는 어떤 응답에도 넣지 않는다
+      description: 토큰, client_id, 연결한 계정의 정보는 넣지 않는다. client_id 는 ChatGptSignIn 의 로그인 주소에만 들어 있다
       type: object
       additionalProperties: false
       required: [status, connectedAt, lastRefreshedAt, scheduledUseConsentedAt, remoteRevocation]

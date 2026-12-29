@@ -78,6 +78,29 @@ interface BrowserSignIn {
     fun signIn(saved: Credentials, port: Int?, announce: (URI) -> Unit, keep: (clientId: String, IssuedTokens) -> Unit)
 }
 
+/** 앱의 로그인. 운영자의 기기에는 콜백을 받을 프로그램이 없어 주소창에 남은 주소를 붙여넣는다. */
+fun interface PastedSignIn {
+    /** 인증 서버를 확인하고 로그인 한 번을 시작한다. */
+    fun begin(saved: Credentials): SignInAttempt
+}
+
+interface SignInAttempt {
+    /** 브라우저에서 열 주소. 식별자가 들어 있어 로그에 남기지 않는다. */
+    val signInUri: URI
+
+    /** 값을 읽기만 하고 그 주소로 요청하지 않는다. 이 로그인의 주소가 아니면 null. */
+    fun read(callbackUrl: String): SignInAnswer?
+}
+
+fun interface SignInAnswer {
+    /**
+     * 토큰을 받는다. code 는 한 번만 쓸 수 있으므로 로그인마다 한 번만 부른다.
+     * 토큰을 확인하지 못했거나 [keep] 이 실패하면 토큰을 해지하고 예외를 던진다.
+     * @throws foundry.domainlayer.connection.domain.model.SignInFailedException 연결하지 못했다
+     */
+    fun finish(keep: (clientId: String, IssuedTokens) -> Unit)
+}
+
 /** 갱신 요청 하나의 제한 시간. 아래 두 값은 이 시간에 맞춘다. */
 internal val REFRESH_TIMEOUT: Duration = Duration.ofSeconds(30)
 

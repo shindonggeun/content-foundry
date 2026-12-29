@@ -67,16 +67,16 @@ class OAuthClient(
 
     internal fun signingKeys(discovered: Discovered): JsonNode = accepted(http.get(discovered.jwks, requestTimeout))
 
-    internal fun exchange(clientId: String, code: String, verifier: String, redirectUri: String): JsonNode = accepted(
-        http.postForm(
-            endpoints.token,
-            mapOf(
-                "grant_type" to "authorization_code", "client_id" to clientId, "code" to code,
-                "code_verifier" to verifier, "redirect_uri" to redirectUri, "resource" to endpoints.api,
-            ),
-            requestTimeout,
-        ),
-    )
+    /** 4xx 만 거절이다. 5xx 와 그 밖의 답은 게이트웨이가 대신 낸 것일 수 있어 토큰이 발급됐는지 모른다. */
+    internal fun exchange(clientId: String, code: String, verifier: String, redirectUri: String): JsonNode {
+        val form = mapOf(
+            "grant_type" to "authorization_code", "client_id" to clientId, "code" to code,
+            "code_verifier" to verifier, "redirect_uri" to redirectUri, "resource" to endpoints.api,
+        )
+        val reply = http.postForm(endpoints.token, form, requestTimeout)
+        if (reply.status != 200 && reply.status !in 400..499) throw LostResponseException("status_${reply.status}")
+        return accepted(reply)
+    }
 
     /** 필요한 값이 없으면 null. 갱신 응답에 refresh token 이 없으면 [previousRefresh] 를 이어 쓴다. */
     internal fun issuedTokens(response: JsonNode, previousRefresh: String? = null): IssuedTokens? {

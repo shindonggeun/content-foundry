@@ -25,6 +25,7 @@ import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
 import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
 import foundry.domainlayer.connection.application.port.out.TokenFile
 import foundry.domainlayer.connection.application.service.ChatGptAccess
+import foundry.domainlayer.connection.application.service.ChatGptAppSignIn
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.conversation.application.service.AnswerService
@@ -173,6 +174,7 @@ class RoleStartupTest {
             assertEquals(0, context.count<PushLoop>(), "푸시를 보내지 않는다")
             assertEquals(1, context.count<ChatGptLogin>())
             assertEquals(1, context.count<ChatGptOperator>())
+            assertEquals(0, context.count<ChatGptAppSignIn>())
             // 테스트는 임시 폴더를 쓰는 빈으로 바꿔 두므로 앱의 빈을 이름으로 꺼낸다
             val file = context.getBean("credentialFile", CredentialFile::class.java)
             assertEquals(false, Files.exists(tokenDir), "명령을 실행하기 전에는 폴더를 만들지 않는다")
@@ -183,10 +185,11 @@ class RoleStartupTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["api", "orchestrator", "worker"])
-    fun `other roles cannot log in or skip the admin check`(role: String) =
+    fun `only cli skips the admin check and only api signs in from the app`(role: String) =
         start(role, "--spring.flyway.enabled=false", "--PROVIDER_MODE=fake").use { context ->
             assertEquals(0, context.count<ChatGptLogin>())
             assertEquals(0, context.count<ChatGptOperator>())
+            assertEquals(if (role == "api") 1 else 0, context.count<ChatGptAppSignIn>())
             assertEquals(1, context.count<ChatGptAccess>())
         }
 

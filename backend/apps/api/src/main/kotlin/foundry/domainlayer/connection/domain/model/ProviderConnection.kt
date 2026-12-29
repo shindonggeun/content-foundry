@@ -6,6 +6,22 @@ import java.util.UUID
 /** 화면이나 로그에 그대로 보여도 되는 문장만 담는다. 원인 예외는 토큰이나 주소가 섞일 수 있어 붙이지 않는다. */
 open class ConnectionException(message: String) : RuntimeException(message)
 
+/** 새 연결로 바꾸면 안 되는 까닭. */
+enum class ConnectionBlock { CONNECTED, FOREIGN_TOKENS }
+
+class ConnectionBlockedException(val block: ConnectionBlock, message: String) : ConnectionException(message)
+
+/** 로그인 한 번이 연결로 이어지지 않았다. 메시지는 명령의 안내라 앱의 응답에는 쓰지 않는다. */
+class SignInFailedException(
+    message: String,
+    /** 로그인 화면에서 사용자가 거부했다. */
+    val denied: Boolean = false,
+    /** 로그인하는 동안 다른 연결이 생겨 저장하지 않았다. */
+    val block: ConnectionBlock? = null,
+    /** 토큰이 발급됐을 수 있는데 해지하지 못했다. */
+    val remoteUnconfirmed: Boolean = false,
+) : ConnectionException(message)
+
 enum class ConnectionStatus { CONNECTED, RELOGIN_REQUIRED, DISCONNECTED }
 
 /** 해제할 때 인증 서버가 토큰을 폐기했는지. */
