@@ -1,9 +1,9 @@
 package foundry.support
 
-import foundry.application.connection.ConnectionStatus
-import foundry.application.connection.ConnectionStore
-import foundry.application.connection.ProviderConnection
-import foundry.application.connection.RemoteRevocation
+import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.connection.domain.model.ConnectionStatus
+import foundry.domainlayer.connection.domain.model.ProviderConnection
+import foundry.domainlayer.connection.domain.model.RemoteRevocation
 import org.springframework.dao.DataAccessResourceFailureException
 import java.time.Instant
 import java.util.UUID

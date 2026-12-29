@@ -2,12 +2,7 @@ package foundry
 
 import com.sun.net.httpserver.HttpExchange
 import foundry.adapter.chatgpt.ChatGptText
-import foundry.adapter.chatgpt.Endpoints
-import foundry.adapter.chatgpt.OAuthClient
 import foundry.adapter.text.FakeText
-import foundry.application.connection.ChatGptAccess
-import foundry.application.connection.ConnectionStatus
-import foundry.application.connection.UsePurpose
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -18,6 +13,11 @@ import foundry.application.text.TextStream
 import foundry.application.text.ToolResult
 import foundry.application.text.ToolSpec
 import foundry.application.text.ToolTurn
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
+import foundry.domainlayer.connection.application.service.ChatGptAccess
+import foundry.domainlayer.connection.domain.model.ConnectionStatus
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.support.ChatGptFixture
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer

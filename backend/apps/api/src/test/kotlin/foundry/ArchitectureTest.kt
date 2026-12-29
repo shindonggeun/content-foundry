@@ -81,7 +81,6 @@ class ArchitectureTest {
                 "foundry.application..",
                 "foundry.api..",
                 "foundry.adapter..",
-                "foundry.cli..",
             )
             .check(production)
     }
@@ -117,7 +116,7 @@ class ArchitectureTest {
 
     private companion object {
         /** 옮기기를 마친 도메인. 이슈마다 여기에 더하고, 모두 옮기면 [legacy] 와 함께 지운다. */
-        val MOVED = setOf("auth", "channel")
+        val MOVED = setOf("auth", "channel", "connection")
 
         /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
         val LEGACY_ADAPTERS = setOf(
@@ -179,7 +178,6 @@ class ArchitectureTest {
             return when (parts.getOrNull(1)) {
                 "application", "api" -> parts.size > 2 && parts[2] in DOMAINS && parts[2] !in MOVED
                 "adapter" -> parts.getOrNull(2) in LEGACY_ADAPTERS
-                "cli" -> true
                 else -> false
             }
         }
@@ -237,7 +235,7 @@ class ArchitectureTest {
             "foundry.api..", "foundry.global.web..", "foundry.domainlayer.*.adapter.in.web..",
         ).or(those("ApiExceptionHandler") { it.isRoot() && it.top() == "ApiExceptionHandler" })
 
-        val cli: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.cli..", "foundry.domainlayer.*.adapter.in.cli..")
+        val cli: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.domainlayer.*.adapter.in.cli..")
 
         /** global 에 밖으로 나가는 패키지를 더하면 여기에 적는다. 적지 않은 global 패키지는 core 규칙을 받는다. */
         val globalInfra: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.global.persistence..")

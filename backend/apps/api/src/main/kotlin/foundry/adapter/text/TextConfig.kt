@@ -1,10 +1,10 @@
 package foundry.adapter.text
 
 import foundry.adapter.chatgpt.ChatGptText
-import foundry.adapter.chatgpt.Endpoints
-import foundry.application.connection.ChatGptAccess
 import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.application.service.ChatGptAccess
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

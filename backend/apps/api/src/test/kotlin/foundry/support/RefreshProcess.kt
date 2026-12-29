@@ -1,10 +1,10 @@
 package foundry.support
 
-import foundry.adapter.chatgpt.CredentialFile
-import foundry.adapter.chatgpt.OAuthClient
-import foundry.application.connection.ChatGptAccess
-import foundry.application.connection.TokenFile
-import foundry.application.connection.UsePurpose
+import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
+import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
+import foundry.domainlayer.connection.application.port.out.TokenFile
+import foundry.domainlayer.connection.application.service.ChatGptAccess
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import java.nio.file.Path
 import java.time.Duration
 import java.util.UUID

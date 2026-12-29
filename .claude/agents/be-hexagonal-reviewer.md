@@ -38,7 +38,7 @@ domainlayer/<도메인>: domain/model ← application/port ← application/servi
 8. 외부 I/O 가 `@Transactional` 범위 안에 없다 (있으면 HIGH)
 9. Node·Python helper 가 DB·Kafka 에 직접 연결하지 않는다
 10. 다른 도메인의 테이블에 쓰지 않는다 (`inbox_events` 만 예외). 조회 · 조인 · 행 잠금은 영속성 어댑터의 SQL 안에서만 한다. 필요 없는 빈 패키지가 없다
-11. 다른 도메인은 서비스와 모델로 부른다. 저장소 포트나 어댑터를 새로 주입하지 않는다. 옮기는 중인 이전 위치(`foundry/{application,api,adapter,cli}`)에도 같은 기준을 쓴다
+11. 다른 도메인은 서비스와 모델로 부른다. 저장소 포트나 어댑터를 새로 주입하지 않는다. 옮기는 중인 이전 위치(`foundry/{application,api,adapter}`)에도 같은 기준을 쓴다
 
 ## 출력
 

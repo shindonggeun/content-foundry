@@ -1,8 +1,5 @@
 package foundry.adapter.chatgpt
 
-import foundry.application.connection.AccessRefusal
-import foundry.application.connection.AccessRefusedException
-import foundry.application.connection.ChatGptAccess
 import foundry.application.text.LimitKind
 import foundry.application.text.TextCarry
 import foundry.application.text.TextEvent
@@ -16,6 +13,18 @@ import foundry.application.text.TextStream
 import foundry.application.text.ToolCall
 import foundry.application.text.ToolSpec
 import foundry.application.text.ToolTurn
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.adapter.out.chatgpt.Http
+import foundry.domainlayer.connection.adapter.out.chatgpt.NotSentException
+import foundry.domainlayer.connection.adapter.out.chatgpt.StreamSignal
+import foundry.domainlayer.connection.adapter.out.chatgpt.errorCode
+import foundry.domainlayer.connection.adapter.out.chatgpt.json
+import foundry.domainlayer.connection.adapter.out.chatgpt.parseJson
+import foundry.domainlayer.connection.adapter.out.chatgpt.safeErrorCode
+import foundry.domainlayer.connection.adapter.out.chatgpt.text
+import foundry.domainlayer.connection.application.service.AccessRefusal
+import foundry.domainlayer.connection.application.service.AccessRefusedException
+import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.global.error.kinds
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory

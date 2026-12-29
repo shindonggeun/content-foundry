@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.connection.UsePurpose
 import foundry.application.conversation.AnswerInProgressException
 import foundry.application.conversation.AnswerService
 import foundry.application.conversation.AnswerState
@@ -21,6 +20,7 @@ import foundry.domainlayer.channel.application.port.out.ChannelStore
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelRole
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

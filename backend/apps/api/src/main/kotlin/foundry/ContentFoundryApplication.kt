@@ -1,6 +1,6 @@
 package foundry
 
-import foundry.cli.chatGptMain
+import foundry.domainlayer.connection.adapter.`in`.cli.chatGptMain
 import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.runApplication
 

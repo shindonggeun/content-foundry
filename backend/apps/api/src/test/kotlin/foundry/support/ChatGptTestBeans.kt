@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.adapter.chatgpt.CredentialFile
-import foundry.adapter.chatgpt.Endpoints
+import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary

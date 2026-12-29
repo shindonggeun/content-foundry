@@ -3,8 +3,8 @@ package foundry.support
 import com.sun.net.httpserver.Headers
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import foundry.adapter.chatgpt.Endpoints
-import foundry.application.connection.IssuedTokens
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.domain.model.IssuedTokens
 import tools.jackson.databind.JsonNode
 import java.net.InetAddress
 import java.net.InetSocketAddress

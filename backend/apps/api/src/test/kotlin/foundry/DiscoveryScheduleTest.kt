@@ -1,9 +1,5 @@
 package foundry
 
-import foundry.application.connection.ConnectionStatus
-import foundry.application.connection.ConnectionStore
-import foundry.application.connection.ProviderConnection
-import foundry.application.connection.RemoteRevocation
 import foundry.application.discovery.DiscoveryRunStore
 import foundry.application.discovery.DiscoverySchedule
 import foundry.application.discovery.dueDate
@@ -11,6 +7,10 @@ import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.domain.model.ProductionSettings
+import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.connection.domain.model.ConnectionStatus
+import foundry.domainlayer.connection.domain.model.ProviderConnection
+import foundry.domainlayer.connection.domain.model.RemoteRevocation
 import foundry.support.FakeConnectionStore
 import foundry.support.defaultSettings
 import org.junit.jupiter.api.Assertions.assertEquals

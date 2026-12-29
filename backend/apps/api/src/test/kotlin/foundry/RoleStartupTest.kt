@@ -1,8 +1,6 @@
 package foundry
 
 import com.zaxxer.hikari.HikariDataSource
-import foundry.adapter.chatgpt.CredentialFile
-import foundry.adapter.chatgpt.Endpoints
 import foundry.adapter.discovery.DiscoveryScheduleLoop
 import foundry.adapter.discovery.FeedReader
 import foundry.adapter.kafka.DeadLetterPublisher
@@ -14,10 +12,6 @@ import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
 import foundry.adapter.text.FakeText
 import foundry.application.asset.TempUploadSweeper
-import foundry.application.connection.ChatGptAccess
-import foundry.application.connection.ChatGptLogin
-import foundry.application.connection.ChatGptOperator
-import foundry.application.connection.TokenFile
 import foundry.application.conversation.AnswerService
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.FeedPort
@@ -32,6 +26,12 @@ import foundry.application.text.TextPort
 import foundry.application.text.TextProvider
 import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
+import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
+import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.application.port.out.TokenFile
+import foundry.domainlayer.connection.application.service.ChatGptAccess
+import foundry.domainlayer.connection.application.service.ChatGptLogin
+import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve
