@@ -2,10 +2,6 @@ package foundry
 
 import foundry.application.budget.BlockReason
 import foundry.application.budget.RequestState
-import foundry.application.conversation.AnswerFormat
-import foundry.application.conversation.AnswerReason
-import foundry.application.conversation.AnswerState
-import foundry.application.conversation.ImportedFrom
 import foundry.application.discovery.CandidateStatus
 import foundry.application.discovery.PickOutcome
 import foundry.application.discovery.ScoreItem
@@ -25,6 +21,10 @@ import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.conversation.application.service.AnswerFormat
+import foundry.domainlayer.conversation.domain.model.AnswerReason
+import foundry.domainlayer.conversation.domain.model.AnswerState
+import foundry.domainlayer.conversation.domain.model.ImportedFrom
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.SearchProvider
 import foundry.domainlayer.search.domain.model.ToolFailure
