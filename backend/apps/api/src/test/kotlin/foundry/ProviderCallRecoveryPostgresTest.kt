@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.adapter.provider.FakeProvider
-import foundry.adapter.provider.FakeProvider.Scenario
 import foundry.application.budget.BudgetLedger
 import foundry.application.budget.ProviderCall
 import foundry.application.budget.ProviderCalls
@@ -14,7 +12,9 @@ import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.application.job.Resolution
-import foundry.application.provider.ImageInput
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
+import foundry.domainlayer.provider.domain.model.ImageInput
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

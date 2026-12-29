@@ -2,12 +2,12 @@ package foundry.application.budget
 
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationRequests
-import foundry.application.provider.Capability
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageOutcome
-import foundry.application.provider.UsageReceipt
-import foundry.application.provider.UsageUnit
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageOutcome
+import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

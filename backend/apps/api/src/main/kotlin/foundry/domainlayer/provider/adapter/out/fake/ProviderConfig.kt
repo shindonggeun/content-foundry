@@ -1,7 +1,7 @@
-package foundry.adapter.provider
+package foundry.domainlayer.provider.adapter.out.fake
 
-import foundry.application.provider.ProviderPort
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.global.metrics.CallTarget
 import foundry.global.metrics.ExternalCallMetrics
 import org.springframework.boot.context.properties.ConfigurationProperties

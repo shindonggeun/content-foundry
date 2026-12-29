@@ -1,6 +1,5 @@
 package foundry.domainlayer.asset.adapter.out.persistence
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.domain.model.Asset
 import foundry.domainlayer.asset.domain.model.AssetKind
@@ -10,6 +9,7 @@ import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.KindUsage
 import foundry.domainlayer.asset.domain.model.NewAsset
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.domainlayer.storage.domain.model.TempKey
 import foundry.global.persistence.instant

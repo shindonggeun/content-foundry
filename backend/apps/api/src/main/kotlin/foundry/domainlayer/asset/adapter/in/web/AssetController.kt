@@ -1,6 +1,5 @@
 package foundry.domainlayer.asset.adapter.`in`.web
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.application.service.AssetContentService
 import foundry.domainlayer.asset.application.service.AssetImportService
 import foundry.domainlayer.asset.application.service.AssetLibraryService
@@ -11,6 +10,7 @@ import foundry.domainlayer.asset.domain.model.AssetPosition
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

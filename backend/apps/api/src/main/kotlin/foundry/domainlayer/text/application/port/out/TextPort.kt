@@ -6,7 +6,7 @@ import foundry.domainlayer.text.domain.model.TextRequest
 import java.time.Duration
 
 /**
- * 글을 바로 흘려 받는 공급사. 접수와 조회가 나뉜 작업용 [foundry.application.provider.ProviderPort] 와 따로 둔다(ADR-045).
+ * 글을 바로 흘려 받는 공급사. 접수와 조회가 나뉜 작업용 `ProviderPort` 와 따로 둔다(ADR-045).
  * 시간 제한은 부르는 쪽이 정하고 [TextStream.close] 로 끊는다. 부르기 전과 [TextEvent.NextRound] 마다
  * [TextLimitStore.remainingPause] 를 보고, [TextEvent.Failed.limit] 를 받으면 [TextLimitStore.pause] 로 남긴다.
  */

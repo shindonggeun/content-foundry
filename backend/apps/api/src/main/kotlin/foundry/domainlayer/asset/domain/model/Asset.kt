@@ -1,6 +1,6 @@
 package foundry.domainlayer.asset.domain.model
 
-import foundry.application.provider.SourceMode
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.domainlayer.storage.domain.model.TempKey
 import java.time.Duration

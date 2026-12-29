@@ -1,6 +1,5 @@
 package foundry.domainlayer.audio.adapter.out.persistence
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.audio.application.port.out.AudioTrackStore
 import foundry.domainlayer.audio.domain.model.AudioTrack
 import foundry.domainlayer.audio.domain.model.AudioTrackKind
@@ -10,6 +9,7 @@ import foundry.domainlayer.audio.domain.model.NewRights
 import foundry.domainlayer.audio.domain.model.RightsDecision
 import foundry.domainlayer.audio.domain.model.RightsRecord
 import foundry.domainlayer.audio.domain.model.TrackPosition
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid

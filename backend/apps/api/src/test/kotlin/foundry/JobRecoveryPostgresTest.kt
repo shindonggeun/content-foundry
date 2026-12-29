@@ -4,7 +4,6 @@ import foundry.adapter.kafka.readWorkflowEvent
 import foundry.adapter.persistence.RECLAIM_EXPIRED_SQL
 import foundry.adapter.persistence.RELEASE_DUE_SQL
 import foundry.adapter.persistence.RELEASE_WAITING_SQL
-import foundry.adapter.provider.FakeProvider
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.IgnoreReason
@@ -18,9 +17,10 @@ import foundry.application.job.JoinResult
 import foundry.application.job.OutboxStore
 import foundry.application.job.PermanentJobException
 import foundry.application.job.RetryableJobException
-import foundry.application.provider.ImageInput
-import foundry.application.provider.ProviderRejectedException
-import foundry.application.provider.ProviderRequest
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
+import foundry.domainlayer.provider.domain.model.ImageInput
+import foundry.domainlayer.provider.domain.model.ProviderRejectedException
+import foundry.domainlayer.provider.domain.model.ProviderRequest
 import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest

@@ -2,9 +2,9 @@ package foundry.support
 
 import foundry.application.budget.PeriodUnit
 import foundry.application.budget.periodAt
-import foundry.application.provider.Capability
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageUnit
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import org.awaitility.Awaitility.await
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.math.BigDecimal

@@ -3,8 +3,8 @@ package foundry
 import foundry.adapter.metrics.JobMetrics
 import foundry.adapter.metrics.WorkflowStateGauges
 import foundry.adapter.persistence.WorkflowStats
-import foundry.adapter.provider.FakeProvider
 import foundry.application.job.AcceptResult
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.storage.adapter.out.metrics.MeteredObjectStorage
 import foundry.domainlayer.storage.adapter.out.s3.DisabledObjectStorage

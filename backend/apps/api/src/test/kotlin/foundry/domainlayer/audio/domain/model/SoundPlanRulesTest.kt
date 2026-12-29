@@ -1,6 +1,6 @@
 package foundry.domainlayer.audio.domain.model
 
-import foundry.application.provider.SourceMode
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.support.sampleSoundRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test

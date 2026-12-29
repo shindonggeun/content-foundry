@@ -1,9 +1,9 @@
 package foundry.application.budget
 
-import foundry.application.provider.Capability
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageUnit
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.error.ResourceNotFoundException
 import java.math.BigDecimal
 import java.time.Instant

@@ -1,6 +1,5 @@
 package foundry.domainlayer.asset.application.service
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.application.service.VerifyingInputStream.Fault
 import foundry.domainlayer.asset.domain.model.Asset
@@ -14,6 +13,7 @@ import foundry.domainlayer.asset.domain.model.UploadInterruptedException
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.domainlayer.storage.domain.model.ObjectMissingException
