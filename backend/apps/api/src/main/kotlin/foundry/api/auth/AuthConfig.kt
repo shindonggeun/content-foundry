@@ -38,7 +38,7 @@ class AuthProperties(
     val bootstrapAdmin: BootstrapAdmin,
 ) {
     /** [encryptionKey] 는 32바이트의 base64 다. 비어 있으면 TOTP 를 등록할 수 없다. */
-    class Mfa(val required: Boolean, val encryptionKey: String, val issuer: String)
+    class Mfa(val required: Boolean, val optionalInProd: Boolean, val encryptionKey: String, val issuer: String)
 
     /** 로컬에서 쓸 첫 관리자. 둘 다 비어 있으면 만들지 않는다. */
     class BootstrapAdmin(val loginId: String, val password: String) {
@@ -118,7 +118,9 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
             }
         }
         val mfa = settings.mfa
-        check(mfa.required || "prod" !in profiles) { "prod 프로필은 AUTH_MFA_REQUIRED=true 가 필요합니다" }
+        check(mfa.required || mfa.optionalInProd || "prod" !in profiles) {
+            "prod 프로필은 AUTH_MFA_REQUIRED=true 가 필요합니다. 비밀번호만으로 열려면 AUTH_MFA_OPTIONAL_IN_PROD=true 도 적습니다"
+        }
         check(mfa.encryptionKey.isEmpty() || isEncryptionKey(mfa.encryptionKey)) {
             "AUTH_MFA_ENCRYPTION_KEY 는 32바이트를 base64 로 적은 값이어야 합니다"
         }
@@ -129,7 +131,7 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
             "AUTH_TRUSTED_PROXIES 는 10.0.0.0/8 같은 CIDR 의 쉼표 목록이어야 하고 /0 은 쓸 수 없습니다"
         }
         val log = LoggerFactory.getLogger(javaClass)
-        if (!mfa.required && !local) log.warn("2단계 인증이 필수가 아닙니다. 외부에 열기 전에 AUTH_MFA_REQUIRED=true 로 둡니다")
+        if (!mfa.required && !local) log.warn("2단계 인증이 필수가 아닙니다. 비밀번호만 알면 들어올 수 있습니다. AUTH_MFA_REQUIRED=true 를 권합니다")
         if (settings.trustedProxies.isEmpty() && "prod" in profiles) {
             log.warn("AUTH_TRUSTED_PROXIES 가 비어 있습니다. 프록시 뒤라면 모든 사용자의 로그인 시도를 한 주소로 셉니다")
         }

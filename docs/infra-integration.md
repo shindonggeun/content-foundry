@@ -123,6 +123,8 @@ docker compose -f docker-compose-render.yml down -v
 4. 화면에서 인증 코드를 넣을 수 있다. 이 화면은 #74 범위이고, 없으면 폰에서 로그인을 마칠 수 없다.
 5. nginx 서버가 아닌 내부망 기기에서 화면 서버 포트에 접속하지 못한다.
 
+**2단계 인증 없이 여는 예외**([ADR-064](decisions.md)): Vault에 `AUTH_MFA_REQUIRED=false`와 `AUTH_MFA_OPTIONAL_IN_PROD=true`를 함께 넣으면 2번과 3번을 건너뛴다. 이때는 비밀번호를 아는 사람이 곧 관리자다. 로그인 시도 제한, fail2ban, 5번은 그대로 지킨다. 최근 2단계 인증을 요구하는 관리자 작업(예산 변경 등)은 TOTP를 등록하기 전까지 쓸 수 없다. 되돌리려면 두 값을 지우고 API를 다시 배포한 뒤 등록한다. 등록은 nginx 경로를 닫고 터널 안에서 한다.
+
 공개한 뒤에는 #64 이전 이미지를 서버에서 지워 자동 복귀로도 뜨지 않게 한다.
 
 ### 파일과 이미지
@@ -166,7 +168,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
-`AUTH_MFA_REQUIRED=true`, `api,prod` 프로필, `API_ALLOWED_HOSTS`, `CHATGPT_TOKEN_DIR`은 Compose에 고정했다. 토큰 폴더에는 전용 볼륨 `content-foundry-chatgpt`를 붙인다. ChatGPT를 연결하지 않아도 볼륨은 있어야 API가 뜬다.
+`api,prod` 프로필, `API_ALLOWED_HOSTS`, `CHATGPT_TOKEN_DIR`은 Compose에 고정했다. `AUTH_MFA_REQUIRED`는 적지 않으면 `true`다. 토큰 폴더에는 전용 볼륨 `content-foundry-chatgpt`를 붙인다. ChatGPT를 연결하지 않아도 볼륨은 있어야 API가 뜬다.
 
 ### Infra 레포에 등록할 작업
 
@@ -387,16 +389,16 @@ docker compose --env-file api.env -f docker-compose-api.yml -f login.yml \
 
 ### DB 백업과 복원
 
-매일 한 번과 배포 직전에 백업한다. 주기와 보관 기간은 DB 운영자와 정한다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고, DB 서버가 아닌 곳에 둔다. 복호화 키와 `AUTH_MFA_ENCRYPTION_KEY`는 덤프와 다른 곳에 둔다. 아래 `psql`, `pg_dump`, `pg_restore`는 DB 서버에서 관리자 계정으로 실행하고, 접속 옵션은 서버 구성에 맞춘다.
+Jenkins 작업 `content-foundry-backup`(`Jenkinsfile-backup`)이 매일 새벽 4시대(한국 시간)에 백업한다. 배포 직전에는 "지금 빌드"로 한 번 더 만든다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고, DB 서버가 아닌 MinIO에 둔다.
 
-```bash
-# DB 서버의 bash. 덤프가 실패하면 마지막 이름으로 바뀌지 않고 이전 백업도 그대로 남는다
-set -o pipefail; umask 077
-out=content_foundry_prod.$(date +%Y%m%dT%H%M%S).dump.age
-pg_dump -Fc content_foundry_prod | age -r <공개 키> > "$out.part" && mv "$out.part" "$out"
-```
+| 항목 | 값 |
+| --- | --- |
+| 위치 | 비공개 버킷 `content-foundry-backup`의 `content_foundry_prod.<UTC 시각>.dump.cms` |
+| 보관 | 30일. 버킷의 수명 규칙이 지운다. **백업이 30일 넘게 실패하면 남은 백업이 없어지므로** Jenkins 결과를 확인한다 |
+| 암호화 | OpenSSL CMS, AES-256-GCM. 공개 인증서는 `kv/content-foundry/backend/prod/env`의 `BACKUP_CERT_BASE64` |
+| 복호화 키 | `kv/content-foundry/backup/prod/key`의 `BACKUP_PRIVATE_KEY`. 배포용 AppRole은 읽지 못한다. Vault를 잃으면 백업도 풀 수 없으므로 `AUTH_MFA_ENCRYPTION_KEY`와 함께 따로 보관한다 |
 
-`.part`로 끝나는 파일은 실패한 백업이다. 복호화 키가 있는 곳에서 `age -d -i <개인 키 파일> <백업 파일> | pg_restore -l`로 목록이 읽히는지 가끔 확인한다.
+백업은 DB만 담는다. 파일 버킷 `content-foundry-prod`는 백업하지 않는다. 아래 `psql`, `pg_restore`는 DB 서버에서 관리자 계정으로 실행한다.
 
 복원은 새 DB에 먼저 하고 확인한 뒤 이름을 바꾼다. 기존 DB를 지우거나 덮어쓰지 않는다.
 
@@ -409,7 +411,7 @@ pg_dump -Fc content_foundry_prod | age -r <공개 키> > "$out.part" && mv "$out
    REVOKE ALL ON DATABASE content_foundry_prod_restore FROM PUBLIC;
    GRANT CONNECT ON DATABASE content_foundry_prod_restore TO content_foundry_app;
    SQL
-   age -d -i <개인 키 파일> <백업 파일> \
+   openssl cms -decrypt -binary -inform DER -inkey <개인 키 파일> -in <백업 파일> \
      | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_prod_restore
    ```
 

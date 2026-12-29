@@ -1,0 +1,49 @@
+// Jenkins 멀티브랜치 파이프라인: content-foundry/content-foundry-backup (Script Path: Jenkinsfile-backup)
+// 운영 DB 를 매일 암호화해 MinIO 에 둔다. 배포 직전에는 "지금 빌드" 로 한 번 더 만든다.
+// 절차와 복원: docs/infra-integration.md 의 "백업과 복원"
+
+if (env.CHANGE_ID || env.BRANCH_NAME != 'main') {
+    echo "${env.BRANCH_NAME} 은 백업 브랜치(main)가 아니다"
+    currentBuild.result = 'NOT_BUILT'
+    return
+}
+
+properties([
+    buildDiscarder(logRotator(numToKeepStr: '60')),
+    disableConcurrentBuilds(),
+    pipelineTriggers([cron('TZ=Asia/Seoul\nH 4 * * *')]),
+])
+
+// main 이 바뀌어 시작된 빌드는 예약만 등록하고 끝낸다
+if (currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').isEmpty() &&
+    currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').isEmpty()) {
+    echo '예약이나 사람이 시작한 빌드가 아니라 백업하지 않는다'
+    currentBuild.result = 'NOT_BUILT'
+    return
+}
+
+lock(resource: 'content-foundry-prod-deploy') {
+    node('deploy-backend-prod') {
+        try {
+            stage('백업') {
+                sh 'rm -rf .deploy-secrets'
+                checkout scm
+                withCredentials([string(credentialsId: 'content-foundry-vault-role-id', variable: 'VAULT_ROLE_ID'),
+                                 string(credentialsId: 'content-foundry-vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
+                    withEnv(['VAULT_PATH=kv/content-foundry/backend/prod/env', 'ENV_FILE=.deploy-secrets/env',
+                             'COMPOSE_FILE=scripts/jenkins/backup.keys']) {
+                        sh 'bash scripts/jenkins/vault-env.sh'
+                    }
+                }
+                timeout(time: 30, unit: 'MINUTES') {
+                    withEnv(['ENV_FILE=.deploy-secrets/env']) {
+                        sh 'bash scripts/jenkins/backup.sh'
+                    }
+                }
+            }
+        } finally {
+            sh 'rm -rf .deploy-secrets || true'
+            deleteDir()
+        }
+    }
+}

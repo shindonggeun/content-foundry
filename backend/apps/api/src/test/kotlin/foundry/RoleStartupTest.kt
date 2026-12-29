@@ -386,6 +386,16 @@ class RoleStartupTest {
         assertEquals(listOf("10.0.0.0/8", "2001:db8::/32"), properties.trustedProxies)
     }
 
+    @Test
+    @ExtendWith(OutputCaptureExtension::class)
+    fun `prod can opt out of two step login only by name`(output: CapturedOutput) = start(
+        "api,prod", "--AUTH_MFA_REQUIRED=false", "--AUTH_MFA_OPTIONAL_IN_PROD=true",
+        "--AUTH_MFA_ENCRYPTION_KEY=${randomMfaKey()}", "--spring.flyway.enabled=false",
+    ).use {
+        assertEquals(false, it.getBean(AuthProperties::class.java).mfa.required)
+        assertTrue("2단계 인증이 필수가 아닙니다" in output.out)
+    }
+
     @ParameterizedTest
     @CsvSource("api, true", "'api,dev', false")
     @ExtendWith(OutputCaptureExtension::class)

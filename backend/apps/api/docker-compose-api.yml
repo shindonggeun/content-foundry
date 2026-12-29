@@ -8,7 +8,7 @@ services:
     # 커밋 SHA 태그나 다이제스트. latest 는 되돌릴 수 없어 쓰지 않는다
     image: ${API_IMAGE:?}
     environment:
-      # 항상 prod 프로필로 띄운다. 쿠키 Secure 와 2단계 인증을 끈 채 기동할 수 없다(ADR-041)
+      # 항상 prod 프로필로 띄운다. 쿠키 Secure 를 끈 채 기동할 수 없다(ADR-041)
       SPRING_PROFILES_ACTIVE: api,prod
       DB_URL: ${DB_URL:?}
       DB_USERNAME: ${DB_USERNAME:?}
@@ -18,7 +18,9 @@ services:
       SPRING_FLYWAY_PASSWORD: ${SPRING_FLYWAY_PASSWORD:?}
       # 127.0.0.1 은 아래 healthcheck, 나머지는 화면 서버가 부르는 이름이다
       API_ALLOWED_HOSTS: 127.0.0.1,content-foundry-api
-      AUTH_MFA_REQUIRED: 'true'
+      # 기본은 2단계 인증 필수다. 비밀번호만으로 쓰려면 둘 다 바꿔야 한다(ADR-064)
+      AUTH_MFA_REQUIRED: ${AUTH_MFA_REQUIRED:-true}
+      AUTH_MFA_OPTIONAL_IN_PROD: ${AUTH_MFA_OPTIONAL_IN_PROD:-false}
       AUTH_MFA_ENCRYPTION_KEY: ${AUTH_MFA_ENCRYPTION_KEY:?}
       # content-foundry 네트워크의 대역. 화면 서버가 전한 접속 주소만 믿는다
       AUTH_TRUSTED_PROXIES: ${AUTH_TRUSTED_PROXIES:?}

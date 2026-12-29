@@ -1,0 +1,3 @@
+# backup.sh 가 쓰는 Vault 키. vault-env.sh 가 여기 적힌 것만 읽는다
+${DB_URL:?} ${SPRING_FLYWAY_USER:?} ${SPRING_FLYWAY_PASSWORD:?}
+${BACKUP_ENDPOINT:?} ${BACKUP_BUCKET:?} ${BACKUP_ACCESS_KEY:?} ${BACKUP_SECRET_KEY:?} ${BACKUP_CERT_BASE64:?}
