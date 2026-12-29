@@ -1,6 +1,6 @@
 package foundry.application.audio
 
-import foundry.application.content.ContentStore
+import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

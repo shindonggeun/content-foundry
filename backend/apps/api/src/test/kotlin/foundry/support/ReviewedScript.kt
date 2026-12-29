@@ -1,13 +1,5 @@
 package foundry.support
 
-import foundry.application.content.ApprovalDecision
-import foundry.application.content.ContentService
-import foundry.application.content.ContentState
-import foundry.application.content.ContentStore
-import foundry.application.content.NewScriptDecision
-import foundry.application.content.RevisionSummary
-import foundry.application.content.ScriptApprovals
-import foundry.application.content.scriptSubjectHash
 import foundry.application.job.Job
 import foundry.application.job.JobRevision
 import foundry.application.job.JobStore
@@ -16,6 +8,14 @@ import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.appendCommand
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.application.port.out.ContentStore
+import foundry.domainlayer.content.application.service.ContentService
+import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.NewScriptDecision
+import foundry.domainlayer.content.domain.model.RevisionSummary
+import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.domainlayer.topic.domain.model.NewTopic
 import foundry.domainlayer.topic.domain.model.TopicStatus

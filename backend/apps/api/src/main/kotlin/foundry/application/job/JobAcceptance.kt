@@ -1,6 +1,6 @@
 package foundry.application.job
 
-import foundry.application.content.ScriptApprovals
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
 import java.util.UUID

@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.application.content.ContentState
-import foundry.application.content.RevisionDraft
+import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.RevisionDraft
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode

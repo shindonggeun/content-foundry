@@ -1,11 +1,11 @@
 package foundry.adapter.persistence
 
-import foundry.application.content.ContentState
 import foundry.application.job.ContentProgress
 import foundry.application.job.ContentProgressStore
 import foundry.application.job.JobProgress
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
+import foundry.domainlayer.content.domain.model.ContentState
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository

@@ -2,12 +2,12 @@ package foundry
 
 import foundry.adapter.kafka.JobCommandListener
 import foundry.adapter.kafka.jobCommandContainer
-import foundry.application.content.ApprovalDecision
 import foundry.application.job.AcceptResult
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.JobAcceptance
 import foundry.application.job.JobCommand
 import foundry.application.job.JobType
+import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
 import foundry.support.ReviewedScript

@@ -1,6 +1,6 @@
 package foundry.application.discovery
 
-import foundry.application.content.ContentState
+import foundry.domainlayer.content.domain.model.ContentState
 import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.ONE_LINE_TEXT
 import foundry.global.validation.withoutHiddenText

@@ -1,8 +1,5 @@
 package foundry
 
-import foundry.application.content.ApprovalDecision
-import foundry.application.content.RevisionSummary
-import foundry.application.content.scriptSubjectHash
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.IgnoreReason
@@ -18,6 +15,9 @@ import foundry.application.job.PermanentJobException
 import foundry.application.job.Resolution
 import foundry.application.job.RetryableJobException
 import foundry.application.job.WorkflowEvent
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.RevisionSummary
+import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
