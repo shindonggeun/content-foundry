@@ -1,8 +1,8 @@
 package foundry
 
 import foundry.adapter.discovery.FeedReader
-import foundry.adapter.search.WebGet
 import foundry.application.discovery.FeedOutcome
+import foundry.domainlayer.search.adapter.out.http.WebGet
 import foundry.support.FakeWeb
 import foundry.support.TestTls
 import foundry.support.drip
@@ -24,7 +24,7 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 
-/** P2-22. 이름은 테스트가 풀고 접속만 127.0.0.1 의 가짜 서버로 돌린다. 접속과 응답의 나머지 규칙은 [PageFetcherTest] 가 본다. */
+/** P2-22. 이름은 테스트가 풀고 접속만 127.0.0.1 의 가짜 서버로 돌린다. 접속과 응답의 나머지 규칙은 `PageFetcherTest` 가 본다. */
 @ExtendWith(OutputCaptureExtension::class)
 class FeedReaderTest {
     private val web = FakeWeb(tls.server)

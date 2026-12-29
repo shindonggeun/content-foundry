@@ -1,6 +1,5 @@
 package foundry.adapter.discovery
 
-import foundry.adapter.search.webGet
 import foundry.application.discovery.CandidateRecorder
 import foundry.application.discovery.DiscoveryHandler
 import foundry.application.discovery.DiscoveryRunStore
@@ -13,6 +12,7 @@ import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.search.adapter.out.http.webGet
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties

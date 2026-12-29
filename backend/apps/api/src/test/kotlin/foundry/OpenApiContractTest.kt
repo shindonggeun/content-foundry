@@ -15,9 +15,6 @@ import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageUnit
-import foundry.application.search.PageProvider
-import foundry.application.search.SearchProvider
-import foundry.application.search.ToolFailure
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
@@ -28,6 +25,9 @@ import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.search.domain.model.PageProvider
+import foundry.domainlayer.search.domain.model.SearchProvider
+import foundry.domainlayer.search.domain.model.ToolFailure
 import foundry.domainlayer.text.domain.model.TextFailure
 import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.domainlayer.text.domain.model.TextRole
