@@ -3,8 +3,8 @@ package foundry.adapter.recovery
 import foundry.adapter.metrics.JobMetrics
 import foundry.application.job.Job
 import foundry.application.job.JobRecovery
-import foundry.application.kinds
-import foundry.application.withLogContext
+import foundry.global.error.kinds
+import foundry.global.logging.withLogContext
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration

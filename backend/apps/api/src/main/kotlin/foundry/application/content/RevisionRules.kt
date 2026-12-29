@@ -1,9 +1,9 @@
 package foundry.application.content
 
-import foundry.application.MULTI_LINE_TEXT
-import foundry.application.ONE_LINE_TEXT
-import foundry.application.stableHash
-import foundry.application.withoutHiddenText
+import foundry.global.hash.stableHash
+import foundry.global.validation.MULTI_LINE_TEXT
+import foundry.global.validation.ONE_LINE_TEXT
+import foundry.global.validation.withoutHiddenText
 import java.text.Normalizer
 
 private val SCENES = 1..60

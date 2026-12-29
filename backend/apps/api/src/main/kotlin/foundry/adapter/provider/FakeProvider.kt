@@ -18,7 +18,7 @@ import foundry.application.provider.UnknownProviderRequestException
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageReceipt
 import foundry.application.provider.UsageUnit
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 import java.time.Duration

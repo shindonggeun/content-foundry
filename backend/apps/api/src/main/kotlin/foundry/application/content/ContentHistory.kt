@@ -1,7 +1,7 @@
 package foundry.application.content
 
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.Actor
+import foundry.global.error.ResourceNotFoundException
 import org.springframework.stereotype.Service
 import java.time.Instant
 import java.util.UUID

@@ -1,8 +1,6 @@
 package foundry
 
-import foundry.api.StreamShutdown
 import foundry.api.content.ProgressEvents
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.AttemptThrottle
 import foundry.application.auth.AuthService
 import foundry.application.auth.AuthSettings
@@ -15,6 +13,8 @@ import foundry.application.job.JobProgress
 import foundry.application.job.JobStatus
 import foundry.application.job.ProgressClient
 import foundry.application.job.ProgressStreamer
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.web.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.FakeAuditStore
 import foundry.support.FakeAuthStore

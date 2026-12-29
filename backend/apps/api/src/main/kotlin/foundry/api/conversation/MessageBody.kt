@@ -1,18 +1,18 @@
 package foundry.api.conversation
 
-import foundry.api.ErrorDetail
-import foundry.api.IntegerField
-import foundry.api.TextField
-import foundry.api.UUID_TEXT
 import foundry.api.prompt.toVariables
 import foundry.api.prompt.variableProblems
-import foundry.api.readJsonObject
-import foundry.api.unknownFields
-import foundry.application.MULTI_LINE_TEXT_WITH_TABS
-import foundry.application.UnprocessableRequestException
 import foundry.application.conversation.MessageInput
 import foundry.application.prompt.MAX_PROMPT_CHARS
 import foundry.application.prompt.PromptInput
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
+import foundry.global.web.ErrorDetail
+import foundry.global.web.IntegerField
+import foundry.global.web.TextField
+import foundry.global.web.UUID_TEXT
+import foundry.global.web.readJsonObject
+import foundry.global.web.unknownFields
 import jakarta.servlet.http.HttpServletRequest
 import tools.jackson.databind.JsonNode
 import java.util.UUID

@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.UnprocessableRequestException
 import foundry.application.asset.AssetKind
 import foundry.application.asset.COMPLETE_TIMEOUT
 import foundry.application.asset.ImportFormat
@@ -9,6 +8,7 @@ import foundry.application.asset.PURGE_GRACE
 import foundry.application.asset.UPLOAD_TIMEOUT
 import foundry.application.storage.FinalKey
 import foundry.application.storage.TempKey
+import foundry.global.error.UnprocessableRequestException
 import foundry.support.Contracts
 import foundry.support.sha256
 import org.junit.jupiter.api.Assertions.assertEquals

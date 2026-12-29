@@ -6,8 +6,6 @@ import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.security.BcryptPasswordHasher
 import foundry.application.auth.Actor
 import foundry.application.discovery.DiscoveryHandler
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.StoredResponse
 import foundry.application.job.AcceptedJob
 import foundry.application.job.EventEnvelope
 import foundry.application.job.Job
@@ -22,7 +20,9 @@ import foundry.application.job.Lease
 import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.WorkflowEvents
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.StoredResponse
 import org.apache.kafka.common.utils.Utils
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals

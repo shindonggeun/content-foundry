@@ -10,7 +10,7 @@ import foundry.application.job.JobType
 import foundry.application.job.NewJob
 import foundry.application.job.WorkflowEvent
 import foundry.application.job.WorkflowEvents
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.readTopicManifest

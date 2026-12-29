@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
 import foundry.application.audio.PlannedSound
 import foundry.application.audio.RightsBlockReason
 import foundry.application.audio.SoundPlan
@@ -10,6 +8,8 @@ import foundry.application.audio.SoundPlanRequest
 import foundry.application.audio.SoundPlanService
 import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentService
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
 import foundry.support.TestUser

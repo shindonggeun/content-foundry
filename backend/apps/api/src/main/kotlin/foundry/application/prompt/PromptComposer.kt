@@ -1,9 +1,9 @@
 package foundry.application.prompt
 
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.channel.ProductionSettingsStore
-import foundry.application.stableHash
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
+import foundry.global.hash.stableHash
 import org.springframework.stereotype.Service
 import java.util.UUID
 

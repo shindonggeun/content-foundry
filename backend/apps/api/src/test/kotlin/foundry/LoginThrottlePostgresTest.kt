@@ -5,7 +5,7 @@ import foundry.application.auth.ClientInfo
 import foundry.application.auth.PasswordHasher
 import foundry.application.auth.ThrottleStore
 import foundry.application.auth.TooManyAttemptsException
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import foundry.support.PostgresApiTest
 import foundry.support.TestUser
 import foundry.support.addUser

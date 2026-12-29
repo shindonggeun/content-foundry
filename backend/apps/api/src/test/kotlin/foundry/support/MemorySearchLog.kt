@@ -12,7 +12,7 @@ import foundry.application.search.SearchQuery
 import foundry.application.search.SearchRecord
 import foundry.application.search.WebActivity
 import foundry.application.search.WebUrl
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
 import java.time.Instant
 import java.util.UUID
 

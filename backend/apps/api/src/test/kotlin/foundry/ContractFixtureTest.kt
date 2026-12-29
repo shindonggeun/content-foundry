@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.api.InvalidRequestException
 import foundry.api.budget.reconcileProblems
 import foundry.api.budget.toReconcile
 import foundry.application.provider.Capability
@@ -8,6 +7,7 @@ import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageReceipt
 import foundry.application.provider.UsageUnit
+import foundry.global.web.InvalidRequestException
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

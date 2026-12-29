@@ -1,7 +1,7 @@
 package foundry.application.search
 
-import foundry.application.ONE_LINE_TEXT
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
+import foundry.global.validation.ONE_LINE_TEXT
 import java.net.URI
 import java.net.URISyntaxException
 

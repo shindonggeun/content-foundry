@@ -10,6 +10,8 @@ import foundry.application.content.RevisionSummary
 import foundry.application.content.Scene
 import foundry.application.content.SceneDraft
 import foundry.application.topic.TopicStatus
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

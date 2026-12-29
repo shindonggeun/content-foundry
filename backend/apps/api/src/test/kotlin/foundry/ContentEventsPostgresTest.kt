@@ -1,8 +1,8 @@
 package foundry
 
-import foundry.api.StreamShutdown
 import foundry.application.auth.Actor
 import foundry.application.auth.PasswordHasher
+import foundry.global.web.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.EventReader
 import foundry.support.PostgresApiTest

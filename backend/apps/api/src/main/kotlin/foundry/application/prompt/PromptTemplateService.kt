@@ -1,17 +1,17 @@
 package foundry.application.prompt
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.IdempotentRequests
-import foundry.application.idempotency.RequestScope
-import foundry.application.idempotency.StoredResponse
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredResponse
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID

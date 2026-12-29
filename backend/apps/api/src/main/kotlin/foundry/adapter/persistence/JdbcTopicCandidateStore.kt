@@ -12,6 +12,10 @@ import foundry.application.discovery.Signal
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.TopicCandidate
 import foundry.application.discovery.TopicCandidateStore
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
+import foundry.global.persistence.withoutRefusedRow
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.core.type.TypeReference

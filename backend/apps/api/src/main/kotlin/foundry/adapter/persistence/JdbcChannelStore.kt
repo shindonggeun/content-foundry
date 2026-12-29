@@ -4,6 +4,8 @@ import foundry.application.channel.Channel
 import foundry.application.channel.ChannelRole
 import foundry.application.channel.ChannelStore
 import foundry.application.channel.NewChannel
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

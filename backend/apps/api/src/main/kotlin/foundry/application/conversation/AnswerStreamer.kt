@@ -1,9 +1,5 @@
 package foundry.application.conversation
 
-import foundry.application.HEARTBEAT_AFTER
-import foundry.application.LongStreams
-import foundry.application.StreamConnection
-import foundry.application.kinds
 import foundry.application.search.SearchTools
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -14,6 +10,10 @@ import foundry.application.text.TextRequest
 import foundry.application.text.TextStream
 import foundry.application.text.ToolLoop
 import foundry.application.text.ToolNotice
+import foundry.global.error.kinds
+import foundry.global.stream.HEARTBEAT_AFTER
+import foundry.global.stream.LongStreams
+import foundry.global.stream.StreamConnection
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service

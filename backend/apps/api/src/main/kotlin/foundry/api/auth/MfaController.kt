@@ -1,11 +1,11 @@
 package foundry.api.auth
 
-import foundry.api.TextField
-import foundry.api.readTextFields
-import foundry.api.traceId
 import foundry.application.auth.MfaService
 import foundry.application.auth.OpenedSession
 import foundry.application.auth.Session
+import foundry.global.web.TextField
+import foundry.global.web.readTextFields
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpHeaders

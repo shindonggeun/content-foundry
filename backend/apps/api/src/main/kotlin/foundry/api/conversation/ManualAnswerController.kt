@@ -1,14 +1,5 @@
 package foundry.api.conversation
 
-import foundry.api.CheckedTextField
-import foundry.api.LargeBodies
-import foundry.api.TextField
-import foundry.api.idempotencyKey
-import foundry.api.invalid
-import foundry.api.parseTextFields
-import foundry.api.parseUuid
-import foundry.api.traceId
-import foundry.application.MULTI_LINE_TEXT_WITH_TABS
 import foundry.application.auth.Session
 import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.AnswerInProgressException
@@ -16,9 +7,18 @@ import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.ManualAnswerService
 import foundry.application.conversation.importedProblem
 import foundry.application.conversation.normalizeImported
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.requestHash
 import foundry.application.prompt.MAX_PROMPT_CHARS
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.requestHash
+import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
+import foundry.global.web.CheckedTextField
+import foundry.global.web.LargeBodies
+import foundry.global.web.TextField
+import foundry.global.web.idempotencyKey
+import foundry.global.web.invalid
+import foundry.global.web.parseTextFields
+import foundry.global.web.parseUuid
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus

@@ -8,7 +8,7 @@ import foundry.application.job.JobType
 import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.appendCommand
-import foundry.application.kinds
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock

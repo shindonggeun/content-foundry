@@ -10,6 +10,9 @@ import foundry.application.notification.NotificationStore
 import foundry.application.notification.NotificationView
 import foundry.application.notification.QuietHours
 import foundry.application.notification.SubjectType
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

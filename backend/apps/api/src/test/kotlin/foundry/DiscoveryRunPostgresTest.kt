@@ -28,8 +28,8 @@ import foundry.application.job.JobType
 import foundry.application.job.Lease
 import foundry.application.job.OutboxStore
 import foundry.application.job.RetryableJobException
-import foundry.application.stableHash
 import foundry.application.topic.TopicStore
+import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.FakeConnectionStore
 import foundry.support.PostgresApiTest

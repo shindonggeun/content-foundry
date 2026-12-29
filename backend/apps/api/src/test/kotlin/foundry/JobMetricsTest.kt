@@ -11,7 +11,7 @@ import foundry.application.job.JobCommand
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
 import foundry.application.job.Lease
-import foundry.application.withLogContext
+import foundry.global.logging.withLogContext
 import foundry.support.RecordingHandler
 import io.micrometer.core.instrument.Counter
 import io.micrometer.core.instrument.Meter

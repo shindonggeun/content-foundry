@@ -1,6 +1,6 @@
 package foundry.adapter.kafka
 
-import foundry.application.kinds
+import foundry.global.error.kinds
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.slf4j.Logger

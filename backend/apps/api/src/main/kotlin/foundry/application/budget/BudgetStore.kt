@@ -1,10 +1,10 @@
 package foundry.application.budget
 
-import foundry.application.ResourceNotFoundException
 import foundry.application.provider.Capability
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageUnit
+import foundry.global.error.ResourceNotFoundException
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId

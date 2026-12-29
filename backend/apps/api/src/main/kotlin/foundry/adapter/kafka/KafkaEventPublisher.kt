@@ -2,8 +2,8 @@ package foundry.adapter.kafka
 
 import foundry.application.job.ClaimedEvent
 import foundry.application.job.EventPublisher
-import foundry.application.kinds
-import foundry.application.withLogContext
+import foundry.global.error.kinds
+import foundry.global.logging.withLogContext
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.serialization.StringSerializer
 import org.slf4j.LoggerFactory

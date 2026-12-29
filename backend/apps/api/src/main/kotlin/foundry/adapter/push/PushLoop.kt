@@ -1,7 +1,7 @@
 package foundry.adapter.push
 
-import foundry.application.kinds
 import foundry.application.notification.PushDispatcher
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration

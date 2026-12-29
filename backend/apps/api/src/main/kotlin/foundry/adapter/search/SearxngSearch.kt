@@ -1,7 +1,5 @@
 package foundry.adapter.search
 
-import foundry.application.connection.requireNoTransaction
-import foundry.application.kinds
 import foundry.application.search.SearchOutcome
 import foundry.application.search.SearchPort
 import foundry.application.search.SearchProvider
@@ -10,6 +8,8 @@ import foundry.application.search.SearchResult
 import foundry.application.search.ToolFailure
 import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebUrl
+import foundry.global.error.kinds
+import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode

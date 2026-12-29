@@ -1,7 +1,7 @@
 package foundry.application.job
 
 import foundry.application.content.ContentState
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import java.util.UUID
 
 /**

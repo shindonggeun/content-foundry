@@ -1,6 +1,5 @@
 package foundry.adapter.search
 
-import foundry.application.connection.requireNoTransaction
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
 import foundry.application.search.PageProvider
@@ -12,6 +11,7 @@ import foundry.application.search.SearchResult
 import foundry.application.search.ToolFailure
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
+import foundry.global.transaction.requireNoTransaction
 
 /**
  * 외부에 접속하지 않는 검색. 같은 검색어에는 항상 같은 결과를 낸다.

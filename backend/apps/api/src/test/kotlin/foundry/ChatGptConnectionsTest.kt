@@ -1,8 +1,6 @@
 package foundry
 
 import foundry.adapter.chatgpt.OAuthClient
-import foundry.application.ActionNotAllowedException
-import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Actor
 import foundry.application.auth.MfaStatus
 import foundry.application.auth.RecentMfa
@@ -23,6 +21,8 @@ import foundry.application.connection.RemoteRevocation.CONFIRMED
 import foundry.application.connection.RemoteRevocation.UNCONFIRMED
 import foundry.application.connection.TokenFile
 import foundry.application.connection.UsePurpose
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.UnprocessableRequestException
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
 import foundry.support.FakeAuthStore

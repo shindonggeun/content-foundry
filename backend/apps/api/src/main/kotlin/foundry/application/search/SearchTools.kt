@@ -1,6 +1,5 @@
 package foundry.application.search
 
-import foundry.application.kinds
 import foundry.application.text.TextRequest
 import foundry.application.text.TextRole
 import foundry.application.text.ToolCall
@@ -9,6 +8,7 @@ import foundry.application.text.ToolResult
 import foundry.application.text.ToolSession
 import foundry.application.text.ToolSpec
 import foundry.application.text.ToolState
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import java.util.UUID
 

@@ -3,8 +3,6 @@ package foundry.adapter.chatgpt
 import foundry.application.connection.AccessRefusal
 import foundry.application.connection.AccessRefusedException
 import foundry.application.connection.ChatGptAccess
-import foundry.application.connection.requireNoTransaction
-import foundry.application.kinds
 import foundry.application.text.LimitKind
 import foundry.application.text.TextCarry
 import foundry.application.text.TextEvent
@@ -18,6 +16,8 @@ import foundry.application.text.TextStream
 import foundry.application.text.ToolCall
 import foundry.application.text.ToolSpec
 import foundry.application.text.ToolTurn
+import foundry.global.error.kinds
+import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import java.io.ByteArrayOutputStream

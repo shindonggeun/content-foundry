@@ -3,6 +3,8 @@ package foundry.adapter.persistence
 import foundry.application.content.ContentHistoryEvent
 import foundry.application.content.ContentHistoryStore
 import foundry.application.content.ContentPosition
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

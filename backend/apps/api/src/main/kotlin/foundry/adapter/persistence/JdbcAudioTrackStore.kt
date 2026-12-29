@@ -10,6 +10,9 @@ import foundry.application.audio.RightsDecision
 import foundry.application.audio.RightsRecord
 import foundry.application.audio.TrackPosition
 import foundry.application.provider.SourceMode
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

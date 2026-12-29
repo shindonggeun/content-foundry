@@ -1,6 +1,6 @@
 package foundry.application.discovery
 
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import java.text.Normalizer
 import java.util.Locale
 

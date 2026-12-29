@@ -1,6 +1,6 @@
 package foundry.application.conversation
 
-import foundry.application.MULTI_LINE_TEXT_WITH_TABS
+import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
 
 /** `conversation_messages_answer` 의 길이와 같다. */
 private const val MAX_IMPORTED_CHARS = 100_000

@@ -1,13 +1,13 @@
 package foundry.api.content
 
-import foundry.api.EventStream
-import foundry.api.parseUuid
 import foundry.application.auth.Session
 import foundry.application.content.ContentState
 import foundry.application.job.ContentProgress
 import foundry.application.job.JobStatus
 import foundry.application.job.ProgressClient
 import foundry.application.job.ProgressStreamer
+import foundry.global.web.EventStream
+import foundry.global.web.parseUuid
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Profile

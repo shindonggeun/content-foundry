@@ -5,7 +5,7 @@ import foundry.adapter.persistence.OpenJobs
 import foundry.adapter.persistence.WorkflowStats
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
-import foundry.application.kinds
+import foundry.global.error.kinds
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory

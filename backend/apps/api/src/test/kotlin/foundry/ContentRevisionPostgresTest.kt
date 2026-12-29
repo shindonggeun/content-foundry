@@ -1,8 +1,5 @@
 package foundry
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.auth.PasswordHasher
 import foundry.application.content.Content
 import foundry.application.content.ContentService
@@ -11,6 +8,9 @@ import foundry.application.content.ContentStateConflictException
 import foundry.application.content.RevisionDraft
 import foundry.application.content.SceneDraft
 import foundry.application.content.contentHash
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

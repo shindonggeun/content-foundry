@@ -4,6 +4,8 @@ import foundry.application.content.ApprovalDecision
 import foundry.application.content.RevisionSummary
 import foundry.application.content.ScriptApproval
 import foundry.application.content.ScriptApprovalStore
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

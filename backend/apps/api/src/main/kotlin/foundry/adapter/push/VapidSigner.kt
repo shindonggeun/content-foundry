@@ -1,7 +1,7 @@
 package foundry.adapter.push
 
 import foundry.application.notification.PushKeys
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
 import tools.jackson.databind.json.JsonMapper
 import java.net.URI
 import java.security.Signature

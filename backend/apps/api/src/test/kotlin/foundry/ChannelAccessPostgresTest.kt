@@ -1,11 +1,11 @@
 package foundry
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.Actor
 import foundry.application.auth.PasswordHasher
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

@@ -1,6 +1,5 @@
 package foundry.application.budget
 
-import foundry.application.connection.requireNoTransaction
 import foundry.application.job.PermanentJobException
 import foundry.application.job.RetryableJobException
 import foundry.application.provider.PreparedRequest
@@ -12,6 +11,7 @@ import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.ProviderResult
 import foundry.application.provider.ProviderStatus
 import foundry.application.provider.UnknownProviderRequestException
+import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.util.UUID

@@ -1,6 +1,6 @@
 package foundry.application.job
 
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID

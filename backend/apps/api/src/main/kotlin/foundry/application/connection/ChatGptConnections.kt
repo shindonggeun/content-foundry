@@ -1,12 +1,13 @@
 package foundry.application.connection
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.UnprocessableRequestException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.auth.RecentMfa
 import foundry.application.auth.Session
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.transaction.requireNoTransaction
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Clock

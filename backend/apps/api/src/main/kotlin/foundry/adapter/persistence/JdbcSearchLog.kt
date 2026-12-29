@@ -1,6 +1,5 @@
 package foundry.adapter.persistence
 
-import foundry.application.kinds
 import foundry.application.search.FoundLink
 import foundry.application.search.PageOutcome
 import foundry.application.search.PageProvider
@@ -17,7 +16,11 @@ import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebActivity
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
-import foundry.application.sha256Hex
+import foundry.global.error.kinds
+import foundry.global.hash.sha256Hex
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository

@@ -4,6 +4,9 @@ import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.ConnectionStore
 import foundry.application.connection.ProviderConnection
 import foundry.application.connection.RemoteRevocation
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.util.UUID

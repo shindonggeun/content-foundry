@@ -1,15 +1,15 @@
 package foundry.api.notification
 
-import foundry.api.TextField
 import foundry.api.auth.ClientAddress
-import foundry.api.parseUuid
-import foundry.api.readTextFields
-import foundry.api.traceId
 import foundry.application.auth.Session
 import foundry.application.notification.PushEndpoints
 import foundry.application.notification.PushSubscriptions
 import foundry.application.notification.RegisteredDevice
 import foundry.application.notification.SubscriptionRequest
+import foundry.global.web.TextField
+import foundry.global.web.parseUuid
+import foundry.global.web.readTextFields
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus

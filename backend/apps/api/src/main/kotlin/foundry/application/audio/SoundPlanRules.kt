@@ -1,6 +1,6 @@
 package foundry.application.audio
 
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import java.time.Instant
 import java.util.UUID
 

@@ -3,6 +3,7 @@ package foundry.adapter.persistence
 import foundry.application.auth.LockedMfa
 import foundry.application.auth.MfaRecord
 import foundry.application.auth.MfaStore
+import foundry.global.persistence.instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Propagation

@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.ActionNotAllowedException
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelRole
 import foundry.application.conversation.AnswerFormat
@@ -9,12 +8,13 @@ import foundry.application.conversation.AnswerState
 import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.ManualAnswerService
 import foundry.application.conversation.Question
-import foundry.application.idempotency.IdempotencyStore
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.IdempotentRequests
-import foundry.application.idempotency.RequestScope
-import foundry.application.idempotency.StoredResponse
 import foundry.application.text.TextProvider
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.idempotency.IdempotencyStore
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredResponse
 import foundry.support.FakeAuditStore
 import foundry.support.MemoryConversationStore
 import foundry.support.channelAccess

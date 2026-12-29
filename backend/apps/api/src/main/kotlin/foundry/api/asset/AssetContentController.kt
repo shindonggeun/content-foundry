@@ -1,13 +1,13 @@
 package foundry.api.asset
 
-import foundry.api.invalid
-import foundry.api.parseUuid
 import foundry.application.asset.Asset
 import foundry.application.asset.AssetContentService
 import foundry.application.asset.AssetImportService
 import foundry.application.auth.Session
 import foundry.application.storage.ByteRange
 import foundry.application.storage.StorageUnavailableException
+import foundry.global.web.invalid
+import foundry.global.web.parseUuid
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory

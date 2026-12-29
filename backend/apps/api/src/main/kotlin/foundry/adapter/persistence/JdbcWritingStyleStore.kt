@@ -3,6 +3,9 @@ package foundry.adapter.persistence
 import foundry.application.prompt.WritingStyle
 import foundry.application.prompt.WritingStyleStore
 import foundry.application.prompt.WritingStyleValues
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
+import foundry.global.persistence.withoutRefusedRow
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

@@ -1,7 +1,7 @@
 package foundry.adapter.metrics
 
 import foundry.adapter.persistence.JdbcWorkflowStats
-import foundry.application.kinds
+import foundry.global.error.kinds
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import org.slf4j.LoggerFactory

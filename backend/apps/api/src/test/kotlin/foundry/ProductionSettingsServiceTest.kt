@@ -1,17 +1,17 @@
 package foundry
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelRole
 import foundry.application.channel.ProductionSettings
 import foundry.application.channel.ProductionSettingsService
 import foundry.application.channel.ProductionSettingsStore
 import foundry.application.channel.ProductionSettingsValues
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
 import foundry.support.channelAccess
 import foundry.support.defaultSettings
 import org.junit.jupiter.api.Assertions.assertEquals

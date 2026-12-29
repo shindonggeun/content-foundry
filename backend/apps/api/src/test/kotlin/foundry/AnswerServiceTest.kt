@@ -1,8 +1,5 @@
 package foundry
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.auth.Actor
 import foundry.application.channel.Channel
 import foundry.application.channel.ChannelAccess
@@ -17,12 +14,6 @@ import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.Conversation
 import foundry.application.conversation.MessageInput
 import foundry.application.conversation.ProviderPausedException
-import foundry.application.idempotency.IdempotencyStore
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.IdempotentRequests
-import foundry.application.idempotency.RequestScope
-import foundry.application.idempotency.StoredRequest
-import foundry.application.idempotency.StoredResponse
 import foundry.application.prompt.PromptInput
 import foundry.application.prompt.PromptTemplate
 import foundry.application.text.LimitKind
@@ -30,6 +21,15 @@ import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
+import foundry.global.idempotency.IdempotencyStore
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredRequest
+import foundry.global.idempotency.StoredResponse
 import foundry.support.MemoryConversationStore
 import foundry.support.MemoryPrompts
 import foundry.support.RecordingAnswerClient

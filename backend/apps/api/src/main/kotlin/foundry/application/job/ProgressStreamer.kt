@@ -1,12 +1,12 @@
 package foundry.application.job
 
-import foundry.application.HEARTBEAT_AFTER
-import foundry.application.LongStreams
-import foundry.application.ResourceNotFoundException
-import foundry.application.StreamConnection
 import foundry.application.auth.AuthService
 import foundry.application.auth.Session
-import foundry.application.kinds
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.kinds
+import foundry.global.stream.HEARTBEAT_AFTER
+import foundry.global.stream.LongStreams
+import foundry.global.stream.StreamConnection
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service

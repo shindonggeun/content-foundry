@@ -1,6 +1,6 @@
 package foundry.application.asset
 
-import foundry.application.UnprocessableRequestException
+import foundry.global.error.UnprocessableRequestException
 
 private const val MIB = 1024L * 1024
 
