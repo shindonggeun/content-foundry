@@ -1,7 +1,7 @@
 package foundry.adapter.discovery
 
 import foundry.application.discovery.DiscoverySchedule
-import foundry.application.kinds
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.time.Duration

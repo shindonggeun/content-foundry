@@ -7,6 +7,9 @@ import foundry.application.auth.DeviceSession
 import foundry.application.auth.SessionStore
 import foundry.application.auth.User
 import foundry.application.auth.UserStore
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.time.Duration

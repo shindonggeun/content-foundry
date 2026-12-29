@@ -1,9 +1,9 @@
 package foundry.application.discovery
 
-import foundry.application.MULTI_LINE_TEXT
-import foundry.application.ONE_LINE_TEXT
 import foundry.application.content.ContentState
-import foundry.application.withoutHiddenText
+import foundry.global.validation.MULTI_LINE_TEXT
+import foundry.global.validation.ONE_LINE_TEXT
+import foundry.global.validation.withoutHiddenText
 import java.time.Instant
 import java.util.UUID
 

@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
 import org.springframework.context.annotation.Primary
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList

@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.UnprocessableRequestException
 import foundry.application.discovery.NewSignal
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.parseCandidateCsv
+import foundry.global.error.UnprocessableRequestException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test

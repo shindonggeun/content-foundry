@@ -1,7 +1,7 @@
 package foundry.adapter.security
 
 import foundry.application.auth.SecretCipher
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Component

@@ -11,7 +11,7 @@ import foundry.application.job.JobHandler
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
 import foundry.application.job.Lease
-import foundry.application.kinds
+import foundry.global.error.kinds
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import org.apache.kafka.clients.consumer.ConsumerRecord

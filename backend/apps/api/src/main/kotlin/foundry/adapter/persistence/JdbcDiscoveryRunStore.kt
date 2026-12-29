@@ -7,6 +7,8 @@ import foundry.application.discovery.PickOutcome
 import foundry.application.discovery.SourceResult
 import foundry.application.job.JobStatus
 import foundry.application.job.JobType
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

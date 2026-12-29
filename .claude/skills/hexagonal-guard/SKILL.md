@@ -44,8 +44,8 @@ git grep -nE --untracked "val \w+: \w*(Repository|JdbcClient|KafkaTemplate)" -- 
 cd backend && ./gradlew :apps:api:test --tests '*ArchitectureTest'
 ```
 
-- 보는 것: 모든 운영 클래스가 정해진 계층에 있는지, `application` 이 허용한 타입에만 의존하고 DB · HTTP · 파일 · 외부 프로세스를 직접 쓰지 않는지, `adapter` 가 `api` · `cli` 에 의존하지 않는지, `api` · `cli` 가 `adapter` 와 서로에, JDBC · Kafka · S3 · HTTP 클라이언트에 의존하지 않는지
-- 보지 않는 것: 진입점의 포트 직접 주입, `const val` 참조, `adapter` 끼리의 의존, 포트 이름과 반환 타입의 책임, 모델 분리, 트랜잭션 안의 외부 I/O, 도메인 사이의 참조
+- 보는 것: 모든 운영 클래스가 정해진 자리에 있는지, `global` 이 도메인과 루트를 참조하지 않는지, 도메인이 표에 있는 도메인만 참조하고 순환하지 않는지, `application` · `domain` 과 `global` 의 공통 코드가 허용한 타입에만 의존하고 DB · HTTP · 파일 · 외부 프로세스를 직접 쓰지 않는지, 나가는 어댑터가 진입점에 의존하지 않는지, `web` · `cli` 진입점이 나가는 어댑터와 서로에, JDBC · Kafka · S3 · HTTP 클라이언트에 의존하지 않는지, 다른 도메인의 어댑터를 쓰는 곳이 늘지 않았는지
+- 보지 않는 것: 다른 도메인의 저장소 포트 주입, 진입점의 포트 직접 주입, SQL 이 건드리는 테이블, 아직 옮기지 않은 `foundry.adapter` 의 도메인 참조, `const val` 참조, 포트 이름과 반환 타입의 책임, 모델 분리, 트랜잭션 안의 외부 I/O
 
 ## What to Check
 

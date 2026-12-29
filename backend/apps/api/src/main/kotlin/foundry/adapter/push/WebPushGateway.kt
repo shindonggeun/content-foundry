@@ -1,11 +1,11 @@
 package foundry.adapter.push
 
-import foundry.application.kinds
 import foundry.application.notification.PushEndpoints
 import foundry.application.notification.PushGateway
 import foundry.application.notification.PushMessage
 import foundry.application.notification.PushOutcome
 import foundry.application.notification.PushTarget
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.json.JsonMapper

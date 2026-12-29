@@ -1,10 +1,5 @@
 package foundry.api.notification
 
-import foundry.api.TextField
-import foundry.api.invalid
-import foundry.api.parseLimit
-import foundry.api.parseUuid
-import foundry.api.readTextFields
 import foundry.application.auth.Session
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationPosition
@@ -13,6 +8,11 @@ import foundry.application.notification.NotificationSettings
 import foundry.application.notification.NotificationView
 import foundry.application.notification.QuietHours
 import foundry.application.notification.SubjectType
+import foundry.global.web.TextField
+import foundry.global.web.invalid
+import foundry.global.web.parseLimit
+import foundry.global.web.parseUuid
+import foundry.global.web.readTextFields
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus

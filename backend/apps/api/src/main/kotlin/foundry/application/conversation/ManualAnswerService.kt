@@ -1,17 +1,17 @@
 package foundry.application.conversation
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.IdempotentRequests
-import foundry.application.idempotency.RequestScope
-import foundry.application.idempotency.StoredResponse
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredResponse
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations

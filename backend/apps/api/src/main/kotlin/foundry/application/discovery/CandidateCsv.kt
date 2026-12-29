@@ -1,6 +1,6 @@
 package foundry.application.discovery
 
-import foundry.application.UnprocessableRequestException
+import foundry.global.error.UnprocessableRequestException
 import java.util.UUID
 
 private const val MAX_ROWS = 200

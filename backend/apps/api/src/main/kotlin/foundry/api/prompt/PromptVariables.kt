@@ -1,10 +1,10 @@
 package foundry.api.prompt
 
-import foundry.api.ErrorDetail
-import foundry.api.TextField
-import foundry.application.MULTI_LINE_TEXT_WITH_TABS
 import foundry.application.prompt.MAX_VARIABLES
 import foundry.application.prompt.VARIABLE_NAME
+import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
+import foundry.global.web.ErrorDetail
+import foundry.global.web.TextField
 import tools.jackson.databind.JsonNode
 
 private val VALUE = TextField("value", 1..5000, MULTI_LINE_TEXT_WITH_TABS)

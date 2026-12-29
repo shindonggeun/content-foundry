@@ -1,8 +1,5 @@
 package foundry.application.budget
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationRequests
 import foundry.application.provider.Capability
@@ -11,6 +8,9 @@ import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageReceipt
 import foundry.application.provider.UsageUnit
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional

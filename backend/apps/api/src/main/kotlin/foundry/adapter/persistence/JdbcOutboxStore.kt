@@ -3,6 +3,8 @@ package foundry.adapter.persistence
 import foundry.application.job.ClaimedEvent
 import foundry.application.job.EventEnvelope
 import foundry.application.job.OutboxStore
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.databind.json.JsonMapper

@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Actor
 import foundry.application.auth.PasswordHasher
 import foundry.application.notification.NotificationIntake
@@ -8,6 +7,7 @@ import foundry.application.notification.NotificationKind
 import foundry.application.notification.NotificationRequest
 import foundry.application.notification.PushSubscriptions
 import foundry.application.notification.SubscriptionRequest
+import foundry.global.error.UnprocessableRequestException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestDevice

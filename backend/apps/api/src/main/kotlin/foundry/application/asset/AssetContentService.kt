@@ -1,10 +1,11 @@
 package foundry.application.asset
 
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.Actor
 import foundry.application.storage.ByteRange
 import foundry.application.storage.ObjectStorage
 import foundry.application.storage.StorageUnavailableException
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.io.DeadlineInputStream
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
 import java.io.InputStream

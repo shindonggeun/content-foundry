@@ -1,8 +1,8 @@
 package foundry.application.notification
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.UnprocessableRequestException
 import foundry.application.auth.Actor
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
 import java.time.ZoneId

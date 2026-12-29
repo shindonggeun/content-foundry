@@ -1,8 +1,8 @@
 package foundry.application.channel
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.Actor
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
 import org.springframework.stereotype.Service
 import java.util.UUID
 

@@ -12,6 +12,9 @@ import foundry.application.job.JobStore
 import foundry.application.job.JobType
 import foundry.application.job.LockedJob
 import foundry.application.job.NewJob
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
 import org.slf4j.LoggerFactory
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository

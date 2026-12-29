@@ -5,8 +5,6 @@ import foundry.adapter.provider.FakeProvider.Scenario
 import foundry.application.budget.BudgetLedger
 import foundry.application.budget.ProviderCall
 import foundry.application.budget.ProviderCalls
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.StoredResponse
 import foundry.application.job.AcceptResult
 import foundry.application.job.Job
 import foundry.application.job.JobAcceptance
@@ -17,7 +15,9 @@ import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.application.job.Resolution
 import foundry.application.provider.ImageInput
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.StoredResponse
 import foundry.support.BUDGET_NOW
 import foundry.support.TestAccount
 import foundry.support.Workflow

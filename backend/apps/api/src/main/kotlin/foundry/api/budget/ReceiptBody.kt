@@ -1,19 +1,19 @@
 package foundry.api.budget
 
-import foundry.api.BooleanField
-import foundry.api.ErrorDetail
-import foundry.api.IntegerField
-import foundry.api.TextField
-import foundry.api.UTC_INSTANT
-import foundry.api.invalid
-import foundry.api.parseInstant
-import foundry.api.unknownFields
 import foundry.application.provider.Capability
 import foundry.application.provider.InvalidReceiptException
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageReceipt
 import foundry.application.provider.UsageUnit
+import foundry.global.web.BooleanField
+import foundry.global.web.ErrorDetail
+import foundry.global.web.IntegerField
+import foundry.global.web.TextField
+import foundry.global.web.UTC_INSTANT
+import foundry.global.web.invalid
+import foundry.global.web.parseInstant
+import foundry.global.web.unknownFields
 import tools.jackson.databind.JsonNode
 
 /** 계약의 10진 문자열. 지수, 부호, 뒤 0 이 없고 정수 12자리, 소수 9자리까지다. */

@@ -1,8 +1,8 @@
 package foundry
 
-import foundry.api.RangeNotSatisfiableException
 import foundry.api.asset.parseRange
 import foundry.application.storage.ByteRange
+import foundry.global.web.RangeNotSatisfiableException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows

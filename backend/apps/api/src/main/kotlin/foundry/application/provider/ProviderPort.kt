@@ -1,7 +1,7 @@
 package foundry.application.provider
 
-import foundry.application.sha256Hex
-import foundry.application.stableHash
+import foundry.global.hash.sha256Hex
+import foundry.global.hash.stableHash
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant

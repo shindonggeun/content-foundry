@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.budget.BlockReason
 import foundry.application.budget.BudgetLedger
 import foundry.application.budget.BudgetRefusal
@@ -18,7 +16,9 @@ import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageOutcome
 import foundry.application.provider.UsageReceipt
 import foundry.application.provider.UsageUnit
-import foundry.application.stableHash
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
+import foundry.global.hash.stableHash
 import foundry.support.BUDGET_NOW
 import foundry.support.PostgresApiTest
 import foundry.support.TestAccount

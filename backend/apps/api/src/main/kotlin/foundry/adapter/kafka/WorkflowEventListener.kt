@@ -3,7 +3,7 @@ package foundry.adapter.kafka
 import foundry.application.job.JoinResult
 import foundry.application.job.WorkflowEvent
 import foundry.application.job.WorkflowEvents
-import foundry.application.withLogContext
+import foundry.global.logging.withLogContext
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.slf4j.LoggerFactory
 import org.springframework.kafka.listener.AcknowledgingMessageListener

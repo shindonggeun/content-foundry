@@ -1,16 +1,16 @@
 package foundry.api.channel
 
-import foundry.api.IntegerField
-import foundry.api.TextField
-import foundry.api.expectedVersion
-import foundry.api.parseUuid
-import foundry.api.readJsonObject
-import foundry.api.traceId
 import foundry.application.auth.Session
 import foundry.application.channel.ProductionMode
 import foundry.application.channel.ProductionSettings
 import foundry.application.channel.ProductionSettingsService
 import foundry.application.channel.ProductionSettingsValues
+import foundry.global.web.IntegerField
+import foundry.global.web.TextField
+import foundry.global.web.expectedVersion
+import foundry.global.web.parseUuid
+import foundry.global.web.readJsonObject
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.MediaType

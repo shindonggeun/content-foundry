@@ -1,9 +1,9 @@
 package foundry.application.auth
 
-import foundry.application.UnprocessableRequestException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
-import foundry.application.stableHash
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.hash.stableHash
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Duration

@@ -1,17 +1,17 @@
 package foundry.api.prompt
 
-import foundry.api.TextField
-import foundry.api.expectedVersion
-import foundry.api.parseUuid
-import foundry.api.readJsonObject
-import foundry.api.traceId
-import foundry.application.MULTI_LINE_TEXT
-import foundry.application.ONE_LINE_TEXT
 import foundry.application.auth.Session
 import foundry.application.prompt.WritingStyle
 import foundry.application.prompt.WritingStyleService
 import foundry.application.prompt.WritingStyleValues
-import foundry.application.withoutHiddenText
+import foundry.global.validation.MULTI_LINE_TEXT
+import foundry.global.validation.ONE_LINE_TEXT
+import foundry.global.validation.withoutHiddenText
+import foundry.global.web.TextField
+import foundry.global.web.expectedVersion
+import foundry.global.web.parseUuid
+import foundry.global.web.readJsonObject
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.MediaType

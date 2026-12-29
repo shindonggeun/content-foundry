@@ -1,7 +1,7 @@
 package foundry.application.job
 
-import foundry.application.kinds
-import foundry.application.withLogContext
+import foundry.global.error.kinds
+import foundry.global.logging.withLogContext
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration

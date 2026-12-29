@@ -1,12 +1,12 @@
 package foundry.api.discovery
 
-import foundry.api.parseUuid
 import foundry.application.auth.Session
 import foundry.application.discovery.DiscoveryRunService
 import foundry.application.discovery.DiscoverySummary
 import foundry.application.discovery.PickOutcome
 import foundry.application.discovery.SourceResult
 import foundry.application.job.JobStatus
+import foundry.global.web.parseUuid
 import org.springframework.context.annotation.Profile
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping

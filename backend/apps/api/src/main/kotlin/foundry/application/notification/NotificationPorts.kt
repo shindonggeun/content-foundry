@@ -1,7 +1,7 @@
 package foundry.application.notification
 
 import foundry.application.auth.Actor
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID

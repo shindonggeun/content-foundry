@@ -1,10 +1,10 @@
 package foundry
 
-import foundry.application.UnprocessableRequestException
-import foundry.application.VersionConflictException
 import foundry.application.prompt.PromptInput
 import foundry.application.prompt.PromptTemplate
 import foundry.application.prompt.PromptText
+import foundry.global.error.UnprocessableRequestException
+import foundry.global.error.VersionConflictException
 import foundry.support.MemoryPrompts
 import foundry.support.testStyle
 import org.junit.jupiter.api.Assertions.assertEquals

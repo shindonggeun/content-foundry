@@ -1,8 +1,9 @@
 package foundry.application.connection
 
-import foundry.application.ActionNotAllowedException
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
+import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 import java.net.URI

@@ -4,6 +4,8 @@ import foundry.application.topic.NewTopic
 import foundry.application.topic.Topic
 import foundry.application.topic.TopicStatus
 import foundry.application.topic.TopicStore
+import foundry.global.persistence.instant
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.sql.ResultSet

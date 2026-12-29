@@ -1,11 +1,11 @@
 package foundry
 
-import foundry.application.ApprovalStaleException
-import foundry.application.ResourceNotFoundException
 import foundry.application.auth.PasswordHasher
 import foundry.application.content.ContentState
 import foundry.application.content.RevisionDraft
 import foundry.application.content.ScriptApprovals
+import foundry.global.error.ApprovalStaleException
+import foundry.global.error.ResourceNotFoundException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres

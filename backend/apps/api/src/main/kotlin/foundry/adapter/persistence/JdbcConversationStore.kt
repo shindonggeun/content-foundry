@@ -14,6 +14,10 @@ import foundry.application.conversation.Turn
 import foundry.application.prompt.TemplateRef
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
+import foundry.global.persistence.uuid
+import foundry.global.persistence.withoutRefusedRow
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository

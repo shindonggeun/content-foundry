@@ -3,7 +3,6 @@ package foundry
 import foundry.adapter.chatgpt.CredentialFile
 import foundry.adapter.chatgpt.OAuthClient
 import foundry.adapter.chatgpt.OAuthSignIn
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.auth.PasswordHasher
 import foundry.application.connection.AccessRefusal
@@ -15,6 +14,7 @@ import foundry.application.connection.ConnectionStatus
 import foundry.application.connection.ConnectionStore
 import foundry.application.connection.RemoteRevocation
 import foundry.application.connection.UsePurpose
+import foundry.global.audit.AuditStore
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
 import foundry.support.PostgresApiTest

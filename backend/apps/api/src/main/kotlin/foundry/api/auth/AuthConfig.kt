@@ -1,6 +1,5 @@
 package foundry.api.auth
 
-import foundry.application.audit.AuditStore
 import foundry.application.auth.AttemptThrottle
 import foundry.application.auth.AuthService
 import foundry.application.auth.AuthSettings
@@ -11,6 +10,7 @@ import foundry.application.auth.SecretCipher
 import foundry.application.auth.SessionStore
 import foundry.application.auth.ThrottleStore
 import foundry.application.auth.UserStore
+import foundry.global.audit.AuditStore
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory

@@ -1,9 +1,9 @@
 package foundry
 
-import foundry.application.audit.AuditEvent
 import foundry.application.auth.PasswordHasher
 import foundry.application.auth.RecentMfa
 import foundry.application.auth.RecentMfaRequiredException
+import foundry.global.audit.AuditEvent
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.FakeAuditStore

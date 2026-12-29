@@ -4,9 +4,9 @@ import foundry.application.content.ContentState
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
-import foundry.application.sha256Hex
-import foundry.application.stableHash
 import foundry.application.topic.TopicStatus
+import foundry.global.hash.sha256Hex
+import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestUser

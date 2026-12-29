@@ -1,18 +1,18 @@
 package foundry.application.discovery
 
-import foundry.application.ResourceNotFoundException
-import foundry.application.audit.AuditEvent
-import foundry.application.audit.AuditStore
 import foundry.application.auth.Actor
 import foundry.application.channel.ChannelAccess
 import foundry.application.channel.ChannelAction
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.IdempotentRequests
-import foundry.application.idempotency.RequestScope
-import foundry.application.idempotency.StoredResponse
 import foundry.application.topic.NewTopic
 import foundry.application.topic.TopicStatus
 import foundry.application.topic.TopicStore
+import foundry.global.audit.AuditEvent
+import foundry.global.audit.AuditStore
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredResponse
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID

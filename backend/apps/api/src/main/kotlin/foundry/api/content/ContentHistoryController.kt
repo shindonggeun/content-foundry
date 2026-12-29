@@ -1,10 +1,10 @@
 package foundry.api.content
 
-import foundry.api.parseLimit
-import foundry.api.parseUuid
 import foundry.application.auth.Session
 import foundry.application.content.ContentHistoryEvent
 import foundry.application.content.ContentHistoryService
+import foundry.global.web.parseLimit
+import foundry.global.web.parseUuid
 import org.springframework.context.annotation.Profile
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping

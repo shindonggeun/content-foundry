@@ -2,7 +2,7 @@ package foundry.adapter.metrics
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import foundry.application.kinds
+import foundry.global.error.kinds
 import org.slf4j.LoggerFactory
 import org.springframework.context.SmartLifecycle
 import java.io.IOException

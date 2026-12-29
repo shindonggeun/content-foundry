@@ -13,7 +13,7 @@ import foundry.application.search.ToolFailure
 import foundry.application.search.UnresponsiveEngine
 import foundry.application.search.WebPage
 import foundry.application.search.WebUrl
-import foundry.application.sha256Hex
+import foundry.global.hash.sha256Hex
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession

@@ -1,13 +1,5 @@
 package foundry.api.content
 
-import foundry.api.LargeBodies
-import foundry.api.expectedVersion
-import foundry.api.idempotencyKey
-import foundry.api.invalid
-import foundry.api.parseLimit
-import foundry.api.parseUuid
-import foundry.api.toResponseEntity
-import foundry.api.traceId
 import foundry.application.auth.Session
 import foundry.application.content.Content
 import foundry.application.content.ContentPosition
@@ -18,9 +10,17 @@ import foundry.application.content.Revision
 import foundry.application.content.RevisionSummary
 import foundry.application.content.Scene
 import foundry.application.content.scriptSubjectHash
-import foundry.application.idempotency.IdempotentRequest
-import foundry.application.idempotency.StoredResponse
-import foundry.application.idempotency.requestHash
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.StoredResponse
+import foundry.global.idempotency.requestHash
+import foundry.global.web.LargeBodies
+import foundry.global.web.expectedVersion
+import foundry.global.web.idempotencyKey
+import foundry.global.web.invalid
+import foundry.global.web.parseLimit
+import foundry.global.web.parseUuid
+import foundry.global.web.toResponseEntity
+import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus

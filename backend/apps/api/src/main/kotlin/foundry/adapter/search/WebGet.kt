@@ -1,10 +1,10 @@
 package foundry.adapter.search
 
-import foundry.application.connection.requireNoTransaction
-import foundry.application.kinds
 import foundry.application.search.PublicAddresses
 import foundry.application.search.ToolFailure
 import foundry.application.search.WebUrl
+import foundry.global.error.kinds
+import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.Inet4Address

@@ -1,6 +1,5 @@
 package foundry.api.search
 
-import foundry.api.parseUuid
 import foundry.application.auth.Session
 import foundry.application.conversation.ConversationService
 import foundry.application.search.PageProvider
@@ -9,6 +8,7 @@ import foundry.application.search.ReadRecord
 import foundry.application.search.SearchProvider
 import foundry.application.search.SearchRecord
 import foundry.application.search.ToolFailure
+import foundry.global.web.parseUuid
 import org.springframework.context.annotation.Profile
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping

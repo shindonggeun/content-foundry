@@ -1,7 +1,7 @@
 package foundry.api.asset
 
-import foundry.api.RangeNotSatisfiableException
 import foundry.application.storage.ByteRange
+import foundry.global.web.RangeNotSatisfiableException
 
 private val SINGLE_RANGE = Regex("bytes=([0-9]*)-([0-9]*)", RegexOption.IGNORE_CASE)
 

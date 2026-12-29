@@ -1,6 +1,6 @@
 package foundry.application.auth
 
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import org.slf4j.LoggerFactory
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicLong

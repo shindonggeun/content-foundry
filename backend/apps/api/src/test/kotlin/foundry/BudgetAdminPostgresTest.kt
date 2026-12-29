@@ -12,7 +12,7 @@ import foundry.application.provider.Capability
 import foundry.application.provider.ProviderRequestRef
 import foundry.application.provider.SourceMode
 import foundry.application.provider.UsageUnit
-import foundry.application.stableHash
+import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestAccount

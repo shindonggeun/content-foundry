@@ -1,14 +1,14 @@
 package foundry.api.content
 
-import foundry.api.ErrorDetail
-import foundry.api.InvalidRequestException
-import foundry.api.TextField
-import foundry.api.parseJsonObject
-import foundry.api.problems
 import foundry.application.content.RevisionDraft
 import foundry.application.content.SceneDraft
 import foundry.application.content.problems
 import foundry.application.content.sceneCountProblem
+import foundry.global.web.ErrorDetail
+import foundry.global.web.InvalidRequestException
+import foundry.global.web.TextField
+import foundry.global.web.parseJsonObject
+import foundry.global.web.problems
 import tools.jackson.databind.JsonNode
 
 /** 길이는 초안의 규칙이 본다. 여기서는 필드가 있는지와 값의 종류만 본다. */

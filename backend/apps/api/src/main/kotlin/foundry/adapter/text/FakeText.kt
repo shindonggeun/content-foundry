@@ -1,6 +1,5 @@
 package foundry.adapter.text
 
-import foundry.application.connection.requireNoTransaction
 import foundry.application.search.SearchTools
 import foundry.application.text.TextEvent
 import foundry.application.text.TextPort
@@ -8,6 +7,7 @@ import foundry.application.text.TextProvider
 import foundry.application.text.TextRequest
 import foundry.application.text.TextStream
 import foundry.application.text.ToolCall
+import foundry.global.transaction.requireNoTransaction
 import java.time.Duration
 
 /**
