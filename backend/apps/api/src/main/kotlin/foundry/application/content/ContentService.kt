@@ -63,6 +63,20 @@ class ContentService(
     }
 
     /**
+     * 편집할 수 있는 콘텐츠인지 본다. 본문을 읽기 전에 부르고, 읽는 동안 권한이 회수될 수 있어 [edit] 도 다시 확인한다.
+     * @throws ResourceNotFoundException 콘텐츠가 없거나 채널의 멤버가 아니다
+     */
+    fun requireEditable(actor: Actor, contentId: UUID): Content =
+        get(actor, contentId).also { access.require(actor, it.channelId, ChannelAction.EDIT_CONTENT) }
+
+    /** 제목과 장면 전체를 [draft] 로 바꾼다. 거절하는 이유는 [addRevision] 과 같다. */
+    @Transactional
+    fun edit(actor: Actor, contentId: UUID, expectedVersion: Int, draft: RevisionDraft, traceId: String): Content {
+        val channelId = requireEditable(actor, contentId).channelId
+        return addRevision(channelId, contentId, expectedVersion, draft, actor.userId, traceId)
+    }
+
+    /**
      * 새 revision 을 저장하고 바뀐 콘텐츠를 돌려준다. 권한과 멱등은 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
      *
      * 현재 revision 과 내용이 같으면 아무것도 쓰지 않는다. 다시 저장했다고 이전 승인이 무효가 되지 않게 한다.

@@ -51,6 +51,9 @@ interface ContentStore {
     /** 콘텐츠가 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(contentId: UUID, userId: UUID): Content?
 
+    /** [revisionId] 가 속한 콘텐츠. 지난 revision 이어도 찾는다. 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
+    fun findByRevisionAndMember(revisionId: UUID, userId: UUID): Content?
+
     /** 장면까지 읽는다. revision 이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision?
 
@@ -62,4 +65,10 @@ interface ContentStore {
 
     /** [content] 의 다음 revision 과 장면을 넣고 현재 revision 으로 삼는다. [lock] 으로 읽은 [content] 만 받는다. */
     fun appendRevision(content: Content, draft: RevisionDraft, contentHash: String, state: ContentState): Content
+
+    /**
+     * 내용은 두고 상태만 바꾼다. 편집 중인 사람이 알 수 있게 `version` 은 오른다. [lock] 으로 읽은 [content] 만 받는다.
+     * 갈 수 있는 상태인지는 부르는 쪽이 [ContentState] 로 정한다.
+     */
+    fun changeState(content: Content, state: ContentState)
 }

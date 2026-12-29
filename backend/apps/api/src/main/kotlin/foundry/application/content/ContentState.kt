@@ -1,8 +1,9 @@
 package foundry.application.content
 
-/** 지금 상태에서는 새 revision 을 저장할 수 없다. */
-class ContentStateConflictException(val state: ContentState) :
-    RuntimeException("지금 콘텐츠 상태에서는 할 수 없습니다: $state")
+/** 지금 콘텐츠를 바꿀 수 없다. 상태가 맞지 않거나, 서버가 받는 큰 요청이 많다. [message] 로 구분한다. */
+class ContentStateConflictException(override val message: String) : RuntimeException(message) {
+    constructor(state: ContentState) : this("지금 콘텐츠 상태에서는 할 수 없습니다: $state")
+}
 
 /** `contracts/openapi.yaml` 의 `ContentState` 와 같다. 전이 표는 `docs/contracts.md` 에 있다. */
 enum class ContentState {
@@ -11,13 +12,13 @@ enum class ContentState {
     UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
     BLOCKED, CANCELLED, CORRECTION_REQUIRED;
 
-    /** 다음 단계로 갈 수 있는가. 되돌아가는 전이는 [afterNewRevision] 뿐이다. */
+    /** 다음 단계로 갈 수 있는가. 대본 반려도 여기에 있다. 나머지 되돌아가는 전이는 [afterNewRevision] 이다. */
     fun canMoveTo(next: ContentState): Boolean = next in when (this) {
         DRAFT -> setOf(RESEARCH_READY)
         RESEARCH_READY -> setOf(CLAIMS_VERIFIED)
         CLAIMS_VERIFIED -> setOf(SCRIPT_READY)
         SCRIPT_READY -> setOf(AWAITING_SCRIPT_REVIEW)
-        AWAITING_SCRIPT_REVIEW -> setOf(ASSETS_PENDING)
+        AWAITING_SCRIPT_REVIEW -> setOf(ASSETS_PENDING, SCRIPT_READY)
         ASSETS_PENDING -> setOf(RENDER_READY)
         RENDER_READY -> setOf(RENDERING)
         RENDERING -> setOf(REVIEW_REQUIRED)
@@ -41,5 +42,12 @@ enum class ContentState {
         UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
         BLOCKED, CANCELLED, CORRECTION_REQUIRED,
         -> null
+    }
+
+    /** 대본을 승인하거나 반려한 뒤의 상태. 검수를 기다리는 상태가 아니면 null. */
+    fun afterScriptDecision(decision: ApprovalDecision): ContentState? = when {
+        this != AWAITING_SCRIPT_REVIEW -> null
+        decision == ApprovalDecision.APPROVE -> ASSETS_PENDING
+        else -> SCRIPT_READY
     }
 }

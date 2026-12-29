@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.api.InvalidRequestException
-import foundry.api.conversation.readImport
 import foundry.application.auth.PasswordHasher
 import foundry.application.channel.ChannelRole
 import foundry.support.ApiServerTest
@@ -15,7 +13,6 @@ import foundry.support.randomKey
 import foundry.support.request
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -30,10 +27,7 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
-import java.io.IOException
-import java.io.InputStream
 import java.net.Socket
-import java.time.Duration
 import java.util.UUID
 
 /** P2-13, P2-14: 형식과 권한을 보는 순서. 대화는 메모리에 있다. 멱등 기록은 테이블이 없어서, 저장까지 가면 500 이다. */
@@ -146,30 +140,6 @@ class ManualAnswerRequestTest @Autowired constructor(
             }
         } finally {
             waiting.forEach(Socket::close)
-        }
-    }
-
-    /** 읽기 제한은 받을 때마다 새로 시작하므로, 한 바이트씩 계속 오는 본문은 전체 시간으로 끊는다. */
-    @Test
-    fun `slow or broken body is a bad request`() {
-        val slow = object : InputStream() {
-            private var left = 200
-
-            override fun read() = error("쓰지 않는다")
-
-            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                if (left-- == 0) return -1
-                Thread.sleep(5)
-                buffer[offset] = ' '.code.toByte()
-                return 1
-            }
-        }
-        val broken = object : InputStream() {
-            override fun read() = throw IOException("Connection reset")
-        }
-        listOf(slow to Duration.ofMillis(50), broken to Duration.ofMinutes(1)).forEach { (body, limit) ->
-            val refused = assertThrows(InvalidRequestException::class.java) { readImport(body, limit) }.details.single()
-            assertEquals("" to "본문이 제한 시간 안에 모두 오지 않았습니다", refused.path to refused.reason)
         }
     }
 

@@ -90,6 +90,7 @@ private const val MAX_BODY_BYTES = 64 * 1024
 
 /** 모르는 필드를 이만큼만 알려 준다. 오류 응답이 요청만큼 커지지 않게 한다. */
 private const val MAX_UNKNOWN_FIELDS = 10
+private const val UNKNOWN_FIELD = "모르는 필드입니다"
 private val IDEMPOTENCY_KEY = Regex("[!-~]{8,128}")
 private val ETAG = Regex("\"(0|[1-9][0-9]{0,8})\"")
 private val TIME_CURSOR = Regex("([0-9]{1,18})_([0-9a-f-]{36})")
@@ -114,9 +115,15 @@ fun HttpServletRequest.readJsonObject(checks: Map<String, (JsonNode?) -> String?
     readJsonObject { it.problems(checks) }
 
 /** 객체 안의 객체까지 검사할 때 쓴다. [problems] 는 [unknownFields] 를 포함해 틀린 곳을 모두 답한다. */
-internal fun HttpServletRequest.readJsonObject(problems: (JsonNode) -> List<ErrorDetail>): JsonNode {
-    val root = parseObject(readBody())
-    problems(root).let { if (it.isNotEmpty()) throw InvalidRequestException(it) }
+internal fun HttpServletRequest.readJsonObject(problems: (JsonNode) -> List<ErrorDetail>): JsonNode =
+    parseJsonObject(readBody(), problems)
+
+internal fun parseJsonObject(body: ByteArray, problems: (JsonNode) -> List<ErrorDetail>): JsonNode {
+    val root = parseObject(body)
+    // 객체가 여럿이면 저마다 한도까지 답하므로 합친 뒤에 다시 자른다
+    var unknown = 0
+    val found = problems(root).filter { it.reason != UNKNOWN_FIELD || unknown++ < MAX_UNKNOWN_FIELDS }
+    if (found.isNotEmpty()) throw InvalidRequestException(found)
     return root
 }
 
@@ -146,14 +153,15 @@ private fun parseObject(body: ByteArray): JsonNode = try {
     invalid("", "JSON 이 아니거나 같은 키가 두 번 있습니다")
 }.also { if (!it.isObject) invalid("", "JSON 객체가 필요합니다") }
 
-private fun JsonNode.problems(checks: Map<String, (JsonNode?) -> String?>): List<ErrorDetail> =
-    unknownFields(checks.keys) +
-        checks.mapNotNull { (name, problem) -> problem(this[name])?.let { ErrorDetail("/$name", it) } }
+/** [at] 은 [unknownFields] 와 같다. */
+internal fun JsonNode.problems(checks: Map<String, (JsonNode?) -> String?>, at: String = ""): List<ErrorDetail> =
+    unknownFields(checks.keys, at) +
+        checks.mapNotNull { (name, problem) -> problem(this[name])?.let { ErrorDetail("$at/$name", it) } }
 
 /** [at] 은 이 객체의 JSON Pointer 다. 본문 자체면 비운다. */
 internal fun JsonNode.unknownFields(known: Set<String>, at: String = ""): List<ErrorDetail> =
     (propertyNames() - known).take(MAX_UNKNOWN_FIELDS)
-        .map { ErrorDetail(at + JsonPointer.empty().appendProperty(it), "모르는 필드입니다") }
+        .map { ErrorDetail(at + JsonPointer.empty().appendProperty(it), UNKNOWN_FIELD) }
 
 /** 경로의 ID. `UUID.fromString` 은 `1-1-1-1-1` 이나 대문자도 받으므로 모양을 먼저 본다. */
 fun parseUuid(name: String, value: String): UUID =

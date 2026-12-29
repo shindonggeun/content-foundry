@@ -10,10 +10,12 @@ import foundry.application.topic.TopicStatus
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestUser
+import foundry.support.count
 import foundry.support.randomKey
 import foundry.support.randomSlug
 import foundry.support.readTopicManifest
 import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.FlywayException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +35,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -140,12 +142,9 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("append-only table") { jdbc.sql("TRUNCATE $PRODUCTION_SETTINGS").update() }
     }
 
-    /** V8 과 V14 를 적용하기 전에 만든 채널도 기본값을 갖는다. 다른 테스트의 행과 섞이지 않게 schema 를 따로 만든다. */
+    /** V8 과 V14 를 적용하기 전에 만든 채널도 기본값을 갖는다. */
     @Test
-    fun `existing channels receive the default settings and templates`() {
-        val schema = "backfill_${UUID.randomUUID().toString().replace("-", "")}"
-        fun migrate(target: String) = Flyway.configure().configuration(flyway.configuration)
-            .schemas(schema).createSchemas(true).target(target).load().migrate()
+    fun `existing channels receive the default settings and templates`() = inSchema { schema, migrate ->
         // 물음표를 붙이면 그 번호의 파일이 없어도 그 앞까지 적용한다
         migrate("7?")
         // 뒤에 더해진 컬럼이 아직 없는 schema 라 channel() 을 쓰지 않는다
@@ -170,7 +169,6 @@ class PostgresMigrationTest @Autowired constructor(
         val backfilled = templates(schema, channel)
         assertEquals(5, backfilled.size)
         assertEquals(templates("public", channel()), backfilled, "새 채널과 같은 순서다")
-        jdbc.sql("DROP SCHEMA $schema CASCADE").update()
     }
 
     @Test
@@ -465,14 +463,7 @@ class PostgresMigrationTest @Autowired constructor(
     @Test
     fun `approvals and audit log are append only`() {
         val (user, channel) = user() to channel()
-        insert(
-            "approvals",
-            mapOf(
-                "id" to UUID.randomUUID(), "channel_id" to channel, "kind" to "SCRIPT", "subject_id" to UUID.randomUUID(),
-                "subject_version" to 1, "subject_hash" to stableHash("a"), "decision" to "APPROVE", "actor_id" to user,
-                "trace_id" to "trace",
-            ),
-        )
+        insert("approvals", approvalRow(channel, revision(channel, content(channel)), user))
         insert(
             "audit_log",
             mapOf(
@@ -485,8 +476,83 @@ class PostgresMigrationTest @Autowired constructor(
             assertRejected("append-only table: $table") { jdbc.sql(change).param(channel).update() }
             val removal = "DELETE FROM $table WHERE channel_id = ?"
             assertRejected("append-only table: $table") { jdbc.sql(removal).param(channel).update() }
-            assertRejected("append-only table: $table") { jdbc.sql("TRUNCATE $table").update() }
+            // 작업이 approvals 를 가리켜 CASCADE 없이는 다른 오류가 먼저 난다
+            assertRejected("append-only table: $table") { jdbc.sql("TRUNCATE $table CASCADE").update() }
         }
+    }
+
+    @Test
+    fun `script approvals belong to one revision and are numbered`() {
+        val (channel, other) = List(2) { channel() }
+        val (revision, foreign) = listOf(channel, other).map { revision(it, content(it)) }
+        val approval = approvalRow(channel, revision, user())
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("approvals_$constraint") { insert("approvals", approval + changes) }
+        rejected("subject", "revision_id" to null)
+        rejected("subject", "subject_id" to UUID.randomUUID())
+        rejected("revision_fk", "subject_id" to foreign, "revision_id" to foreign)
+        rejected("revision_fk", "subject_version" to 2)
+        rejected("decision_no", "decision_no" to 0)
+        insert("approvals", approval)
+        rejected("subject_decision_no_key", "id" to UUID.randomUUID(), "decision" to "REJECT")
+        insert("approvals", approval + ("id" to UUID.randomUUID()) + ("decision_no" to 2) + ("decision" to "REJECT"))
+    }
+
+    @Test
+    fun `revision jobs name their revision and its approval`() {
+        val (channel, other) = List(2) { channel() }
+        val (revision, sibling) = List(2) { revision(channel, content(channel)) }
+        val foreign = revision(other, content(other))
+        val user = user()
+        fun approval(channel: UUID, revision: UUID): UUID =
+            approvalRow(channel, revision, user).let { insert("approvals", it); it["id"] as UUID }
+        val approval = approval(channel, revision)
+        val job = job(channel) + mapOf(
+            "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+            "script_approval_id" to approval,
+        )
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("jobs_$constraint") { insert("jobs", job + changes) }
+        rejected("subject", "revision_id" to null)
+        rejected("subject", "script_approval_id" to null)
+        rejected("subject", "subject_id" to sibling)
+        rejected("subject", "revision_id" to null, "script_approval_id" to null)
+        rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel)
+        rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel, "revision_id" to null)
+        rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel, "script_approval_id" to null)
+        rejected("revision_fk", "subject_version" to 2)
+        rejected("revision_fk", "subject_id" to foreign, "revision_id" to foreign)
+        rejected("script_approval_fk", "script_approval_id" to UUID.randomUUID())
+        rejected("script_approval_fk", "script_approval_id" to approval(channel, sibling))
+        rejected("script_approval_fk", "script_approval_id" to approval(other, foreign))
+        insert("jobs", job)
+    }
+
+    /** 롤백한 이전 앱과 새 schema 가 함께 도는 동안에도 발굴 작업이 만들어져야 한다. */
+    @Test
+    fun `jobs written by the previous version still fit after V20`() = inSchema { schema, migrate ->
+        migrate("15")
+        // job() 은 새 컬럼을 적지 않아 이전 앱의 INSERT 와 같다
+        fun insertPrevious() = using(schema) { insertJob(channel()) }
+        insertPrevious()
+        migrate("20")
+        insertPrevious()
+        val fits = "$schema.jobs WHERE subject_type = 'CHANNEL' AND revision_id IS NULL AND script_approval_id IS NULL"
+        assertEquals(2, jdbc.count(fits))
+    }
+
+    @Test
+    fun `V20 stops when approvals already exist`() = inSchema { schema, migrate ->
+        migrate("15")
+        using(schema) {
+            insert("approvals", approvalRow(channel(), UUID.randomUUID(), user()) - listOf("revision_id", "decision_no"))
+        }
+        val failure = assertThrows(FlywayException::class.java) { migrate("20") }
+        assertTrue("approvals_not_empty" in failure.message.orEmpty(), failure.message)
+        val added = "information_schema.columns WHERE table_schema = ? AND column_name IN ('revision_id', 'decision_no') " +
+            "AND table_name IN ('approvals', 'jobs')"
+        assertEquals(0, jdbc.count(added, schema))
+        assertEquals(1, jdbc.count("$schema.approvals"))
     }
 
     @Test
@@ -1050,6 +1116,25 @@ class PostgresMigrationTest @Autowired constructor(
         assertTrue(""""$constraint"""" in reason || reason.startsWith("ERROR: $constraint"), reason)
     }
 
+    /** 다른 테스트의 행과 섞이지 않는 빈 schema 에서 migration 을 원하는 번호까지만 적용한다. */
+    private fun inSchema(check: (schema: String, migrate: (String) -> Unit) -> Unit) {
+        val schema = "migration_${UUID.randomUUID().toString().replace("-", "")}"
+        try {
+            check(schema) { target ->
+                Flyway.configure().configuration(flyway.configuration)
+                    .schemas(schema).createSchemas(true).target(target).load().migrate()
+            }
+        } finally {
+            jdbc.sql("DROP SCHEMA IF EXISTS $schema CASCADE").update()
+        }
+    }
+
+    /** 트리거까지 이 schema 의 테이블을 쓰게 한다. */
+    private fun using(schema: String, write: () -> Unit) = transaction.executeWithoutResult {
+        jdbc.sql("SET LOCAL search_path = $schema").update()
+        write()
+    }
+
     private fun insert(table: String, row: Map<String, Any?>) {
         val values = row.values.joinToString { if (it is Json) "CAST(? AS jsonb)" else "?" }
         jdbc.sql("INSERT INTO $table (${row.keys.joinToString()}) VALUES ($values)")
@@ -1122,6 +1207,13 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun revision(channel: UUID, content: UUID): UUID =
         revisionRow(channel, content).let { insertRevision(it); it["id"] as UUID }
+
+    /** 첫 revision 에 내린 첫 결정. */
+    private fun approvalRow(channel: UUID, revision: UUID, actor: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "kind" to "SCRIPT", "subject_id" to revision,
+        "revision_id" to revision, "subject_version" to 1, "subject_hash" to stableHash("a"), "decision_no" to 1,
+        "decision" to "APPROVE", "actor_id" to actor, "trace_id" to "trace",
+    )
 
     private fun notification(channel: UUID): Map<String, Any?> = mapOf(
         "id" to UUID.randomUUID(), "event_id" to UUID.randomUUID(), "channel_id" to channel, "kind" to "PUBLISHED",

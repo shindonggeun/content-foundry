@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업 조회와 재시도·취소·대조(/api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업 조회와 재시도·취소·대조(/api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -13,7 +13,7 @@ info:
     - 허용하지 않은 Host 이름으로 온 요청은 경로와 관계없이 400 VALIDATION_FAILED 이고 details 의 path 는 Host 다(ADR-030).
     - 인증 경로(/api/v1/auth/*)와 쓰기가 없는 previewPromptTemplate 을 뺀 모든 POST 는 Idempotency-Key 가 필요하다. 메서드, 실제 경로(자원 ID 포함), 본문을 묶어 요청 해시를 만든다. 같은 키와 같은 해시는 처음 응답을 돌려주고, 같은 키와 다른 해시는 409 IDEMPOTENCY_CONFLICT 다. 오류 응답은 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다.
     - subjectVersion 은 jobs.subject_version 이다. 그 작업이나 승인이 대상으로 삼은 버전을 뜻한다.
-    - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다.
+    - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다. 대본 승인은 approval-script-v1 이다.
 servers:
   - url: http://127.0.0.1:18080
     description: 로컬
@@ -904,6 +904,44 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+    patch:
+      operationId: editContent
+      tags: [contents]
+      summary: 제목과 장면 전체를 새 revision 으로 저장
+      description: |
+        바꾸지 않은 장면도 모두 보낸다. 보내지 않은 장면은 새 revision 에 없다. 현재 revision 과 내용이 같으면 저장하지 않고 지금 콘텐츠를 답하므로 version 이 그대로다. 내용이 바뀌면 이전 revision 의 승인은 더 이상 유효하지 않다.
+        본문 전체는 1048576바이트까지이고 60초 안에 모두 와야 한다. 편집할 수 없는 사용자는 본문의 형식보다 먼저 403 이나 404 를 받는다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - name: If-Match
+          in: header
+          required: true
+          description: 조회가 준 ETag 하나를 그대로 보낸다. 없거나 약한 ETag, 별표, 여러 값이면 400 이다
+          schema: { type: string, pattern: '^"[1-9][0-9]{0,8}"$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContentEdit' }
+      responses:
+        '200':
+          description: 저장한 뒤의 콘텐츠
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Content' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 그 사이 콘텐츠가 바뀌었으면 VERSION_CONFLICT. 지금 상태에서 편집할 수 없거나 서버가 받는 큰 요청이 많으면 CONTENT_STATE_CONFLICT 이고 message 로 구분한다. 저장한 것이 없다
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/contents/{contentId}/revisions/{revisionNo}:
     get:
       operationId: getContentRevision
@@ -931,7 +969,7 @@ paths:
       tags: [contents]
       summary: 콘텐츠의 제작 과정. 오래된 것부터
       description: |
-        지금은 콘텐츠 생성(CONTENT_CREATED)과 revision 저장(CONTENT_REVISION_CREATED)을 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
+        지금은 콘텐츠 생성(CONTENT_CREATED), revision 저장(CONTENT_REVISION_CREATED), 대본 승인과 반려(SCRIPT_APPROVED, SCRIPT_REJECTED)를 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
         제목, 대본, 프롬프트, 행위자는 담지 않는다. 기록이 없으면 빈 목록이다.
       x-phase: P1
       parameters:
@@ -1087,7 +1125,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 앞 답변을 받는 중이거나 서버가 동시에 가져오는 답변이 많음. ANSWER_IN_PROGRESS. 저장한 것이 없어 같은 키로 다시 보낼 수 있다. 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT
+          description: 앞 답변을 받는 중이거나 서버가 받는 큰 요청이 많음. ANSWER_IN_PROGRESS. 저장한 것이 없어 같은 키로 다시 보낼 수 있다. 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: format 이 JSON 인데 answer 에서 JSON 객체 하나를 찾지 못함(/answer). UNPROCESSABLE_REQUEST
@@ -1901,7 +1939,10 @@ paths:
       operationId: approveScript
       tags: [approvals]
       summary: 대본과 장면 승인
-      description: subjectHash 는 revision, 승인된 근거 묶음, 대본과 장면을 묶은 해시다.
+      description: |
+        revision 조회가 준 revisionNo 와 scriptSubjectHash 를 subjectVersion 과 subjectHash 로 보낸다. subjectHash 는 revision ID 와 그 내용 해시를 묶은 approval-script-v1 이다. 근거 묶음은 근거 승인이 생기는 P2 에 v2 로 더한다.
+        현재 revision 만 결정할 수 있다. APPROVE 는 콘텐츠를 ASSETS_PENDING 으로, REJECT 는 SCRIPT_READY 로 옮기고 콘텐츠의 version 이 1 오른다.
+        같은 요청 키로 다시 보내면 처음의 201 을 그대로 답한다. 그 승인이 지금도 유효한지는 조회의 effectiveApprovalId 로 본다.
       x-phase: P1
       security: [{ sessionCookie: [], csrfToken: [] }]
       parameters:
@@ -1914,8 +1955,27 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT, 현재 revision 이 아니거나 subjectVersion, subjectHash 가 지금과 다르면 APPROVAL_STALE, 콘텐츠가 AWAITING_SCRIPT_REVIEW 가 아니면 CONTENT_STATE_CONFLICT. 이 순서로 본다
+        '500': { $ref: '#/components/responses/InternalError' }
+    get:
+      operationId: listScriptApprovals
+      tags: [approvals]
+      summary: revision 에 내린 대본 승인과 반려. 마지막 결정부터 100개까지
+      description: 결정한 사람은 담지 않는다. 결정이 없으면 빈 목록이다.
+      x-phase: P1
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+      responses:
+        '200':
+          description: 결정과 지금 유효한 승인
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScriptApprovalHistory' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/renders/{renderId}/approvals:
@@ -2606,7 +2666,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Conflict:
-      description: 버전, 승인 해시, 요청 키, 작업이나 파일, 소재 후보의 상태, 진행 중인 답변, 2단계 인증 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT, ASSET_STATE_CONFLICT, TOPIC_CANDIDATE_STATE_CONFLICT, ANSWER_IN_PROGRESS, MFA_STATE_CONFLICT
+      description: 버전, 승인 해시, 요청 키, 작업이나 파일, 소재 후보, 콘텐츠의 상태, 진행 중인 답변, 2단계 인증 상태 충돌. VERSION_CONFLICT, APPROVAL_STALE, IDEMPOTENCY_CONFLICT, JOB_STATE_CONFLICT, ASSET_STATE_CONFLICT, TOPIC_CANDIDATE_STATE_CONFLICT, CONTENT_STATE_CONFLICT, ANSWER_IN_PROGRESS, MFA_STATE_CONFLICT
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -2677,6 +2737,7 @@ components:
             - JOB_STATE_CONFLICT
             - ASSET_STATE_CONFLICT
             - TOPIC_CANDIDATE_STATE_CONFLICT
+            - CONTENT_STATE_CONFLICT
             - ANSWER_IN_PROGRESS
             - RANGE_NOT_SATISFIABLE
             - MFA_STATE_CONFLICT
@@ -2699,6 +2760,7 @@ components:
             JOB_STATE_CONFLICT: 409
             ASSET_STATE_CONFLICT: 409
             TOPIC_CANDIDATE_STATE_CONFLICT: 409
+            CONTENT_STATE_CONFLICT: 409
             ANSWER_IN_PROGRESS: 409
             RANGE_NOT_SATISFIABLE: 416
             MFA_STATE_CONFLICT: 409
@@ -3192,7 +3254,7 @@ components:
         videoPrompt: { type: [string, 'null'] }
     Revision:
       type: object
-      required: [revisionId, contentId, revisionNo, title, sceneCount, contentHash, createdAt, scenes]
+      required: [revisionId, contentId, revisionNo, title, sceneCount, contentHash, scriptSubjectHash, createdAt, scenes]
       properties:
         revisionId: { $ref: '#/components/schemas/Uuid' }
         contentId: { $ref: '#/components/schemas/Uuid' }
@@ -3200,11 +3262,37 @@ components:
         title: { type: string }
         sceneCount: { type: integer, minimum: 1, maximum: 60 }
         contentHash: { $ref: '#/components/schemas/Sha256' }
+        scriptSubjectHash:
+          description: 이 revision 의 대본을 승인할 때 subjectHash 로 보낼 값
+          $ref: '#/components/schemas/Sha256'
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
         scenes:
           description: seq 순서
           type: array
           items: { $ref: '#/components/schemas/Scene' }
+    ContentEdit:
+      description: 새 revision 의 전체 내용. 글자는 NFC 로 정규화한 것만 받고, 줄바꿈 말고는 제어 문자를 받지 않는다. title 은 한 줄이다
+      type: object
+      additionalProperties: false
+      required: [title, scenes]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100, pattern: '\S' }
+        scenes:
+          description: 보낸 순서가 seq 다
+          type: array
+          minItems: 1
+          maxItems: 60
+          items: { $ref: '#/components/schemas/SceneEdit' }
+    SceneEdit:
+      type: object
+      additionalProperties: false
+      required: [durationMs, narration, caption]
+      properties:
+        durationMs: { description: 목표 길이, type: integer, minimum: 1, maximum: 60000 }
+        narration: { type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
+        caption: { type: string, minLength: 1, maxLength: 500, pattern: '\S' }
+        imagePrompt: { description: null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
+        videoPrompt: { description: null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
     Content:
       type: object
       required: [contentId, channelId, topic, state, version, currentRevision, createdAt, updatedAt]
@@ -3245,7 +3333,7 @@ components:
           type: string
           maxLength: 64
           pattern: '^[A-Z][A-Z0-9_]+$'
-          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED]
+          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED, SCRIPT_APPROVED, SCRIPT_REJECTED]
         traceId: { description: 이 기록을 남긴 요청이나 작업의 추적 ID, type: string, minLength: 1, maxLength: 128 }
         revisionNo: { description: revision 의 기록이 아니면 null, type: [integer, 'null'], minimum: 1 }
     ContentHistoryPage:
@@ -3945,7 +4033,7 @@ components:
         subjectHash:
           description: 검수한 대상의 해시. 현재 해시와 다르면 409 APPROVAL_STALE
           $ref: '#/components/schemas/Sha256'
-        notes: { type: string, maxLength: 2000 }
+        notes: { description: 줄바꿈 말고는 제어 문자를 받지 않는다. null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
     Approval:
       type: object
       required: [approvalId, subjectId, subjectVersion, subjectHash, decision, decidedAt]
@@ -3956,6 +4044,31 @@ components:
         subjectHash: { $ref: '#/components/schemas/Sha256' }
         decision: { type: string, enum: [APPROVE, HOLD, REJECT] }
         decidedAt: { $ref: '#/components/schemas/UtcInstant' }
+    ScriptDecision:
+      type: object
+      required: [approvalId, subjectId, subjectVersion, subjectHash, decision, decidedAt, notes]
+      properties:
+        approvalId: { $ref: '#/components/schemas/Uuid' }
+        subjectId: { description: revision ID, $ref: '#/components/schemas/Uuid' }
+        subjectVersion: { description: revisionNo, type: integer, minimum: 1 }
+        subjectHash: { $ref: '#/components/schemas/Sha256' }
+        decision: { type: string, enum: [APPROVE, REJECT] }
+        decidedAt: { $ref: '#/components/schemas/UtcInstant' }
+        notes: { type: [string, 'null'] }
+    ScriptApprovalHistory:
+      type: object
+      required: [items, effectiveApprovalId]
+      properties:
+        items:
+          description: 마지막 결정부터
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ScriptDecision' }
+        effectiveApprovalId:
+          description: 지금 유효한 승인. 현재 revision 에 내린 마지막 결정이 APPROVE 이고 그 해시가 지금 내용의 해시와 같을 때만 있다. 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
 
     ProviderConnection:
       description: 토큰, client_id, 연결한 계정의 정보는 어떤 응답에도 넣지 않는다

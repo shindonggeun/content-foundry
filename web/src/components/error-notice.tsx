@@ -17,6 +17,7 @@ const TITLES: Record<ErrorCode, string> = {
   JOB_STATE_CONFLICT: '작업 상태가 맞지 않습니다',
   ASSET_STATE_CONFLICT: '파일 상태가 맞지 않습니다',
   TOPIC_CANDIDATE_STATE_CONFLICT: '소재 상태가 맞지 않습니다',
+  CONTENT_STATE_CONFLICT: '지금은 콘텐츠를 바꿀 수 없습니다',
   ANSWER_IN_PROGRESS: '지금은 새 답변을 만들 수 없습니다',
   RANGE_NOT_SATISFIABLE: '파일에 없는 구간입니다',
   MFA_STATE_CONFLICT: '2단계 인증 상태가 맞지 않습니다',

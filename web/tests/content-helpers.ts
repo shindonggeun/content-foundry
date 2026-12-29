@@ -42,6 +42,7 @@ export const withScript = (title: string, values: Partial<Content> = {}) => cont
 export const revision = (): Revision => ({
   ...summary,
   contentId: CONTENT_ID,
+  scriptSubjectHash: 'c'.repeat(64),
   scenes: [
     { sceneId: 'scene-1', seq: 1, durationMs: 4500, narration: '첫 줄\n둘째 줄', caption: '<b>1443년</b>', imagePrompt: '궁궐', videoPrompt: null },
     { sceneId: 'scene-2', seq: 2, durationMs: 6000, narration: '백성을 위해', caption: '세종', imagePrompt: null, videoPrompt: null },

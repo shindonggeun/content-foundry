@@ -36,6 +36,9 @@ enum class ErrorCode(val status: HttpStatus, val message: String) {
     ASSET_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 파일 상태에서는 할 수 없습니다"),
     TOPIC_CANDIDATE_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 소재 상태에서는 할 수 없습니다"),
 
+    /** 콘텐츠의 상태가 맞지 않거나, 서버가 받는 큰 요청이 한도에 닿았다. 문구로 구분한다. */
+    CONTENT_STATE_CONFLICT(HttpStatus.CONFLICT, "지금 콘텐츠 상태에서는 할 수 없습니다"),
+
     /** 앞 답변이 끝나지 않았거나, 서버가 동시에 만드는 답변이 한도에 닿았다. 문구로 구분한다. */
     ANSWER_IN_PROGRESS(HttpStatus.CONFLICT, "앞 답변이 아직 끝나지 않았습니다"),
     RANGE_NOT_SATISFIABLE(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "요청한 구간이 파일 크기를 벗어났습니다"),

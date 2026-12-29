@@ -13,8 +13,9 @@ import java.util.UUID
 /**
  * revision 의 감사 기록은 revision ID 를 가리키므로 `content_revisions` 를 거쳐 찾는다.
  *
- * `created_at` 은 트랜잭션을 시작한 시각이다. 지금은 늦게 커밋한 쪽이 버전 비교에서 거절되어 순서가 어긋나지 않는다.
- * 버전을 비교하지 않고 콘텐츠의 기록을 남기면 이미 읽은 쪽 앞에 끼어 빠질 수 있다.
+ * `created_at` 은 트랜잭션을 시작한 시각이다. 지금은 먼저 시작하고 늦게 커밋한 쪽이 거절되어 순서가 어긋나지 않는다.
+ * 편집은 버전, 승인은 현재 revision 과 상태를 비교한다. 이런 비교 없이 콘텐츠의 기록을 남기거나, 기다리던 승인이 통과할
+ * 상태로 옮기는 기록이 생기면 이미 읽은 쪽 앞에 끼어 빠질 수 있다.
  */
 internal const val FIND_CONTENT_HISTORY_SQL = """
     SELECT e.id, e.created_at, e.action, e.trace_id, e.revision_no FROM (

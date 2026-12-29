@@ -69,6 +69,19 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         .query { rs, _ -> rs.toContent() }
         .optional().getOrNull()
 
+    override fun findByRevisionAndMember(revisionId: UUID, userId: UUID): Content? = jdbc
+        .sql(
+            """
+            SELECT $CONTENT_COLUMNS FROM contents c $CONTENT_JOINS
+            JOIN channel_members m ON m.channel_id = c.channel_id AND m.user_id = :userId
+            WHERE c.id = (SELECT content_id FROM content_revisions WHERE id = :revisionId)
+            """,
+        )
+        .param("revisionId", revisionId)
+        .param("userId", userId)
+        .query { rs, _ -> rs.toContent() }
+        .optional().getOrNull()
+
     override fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision? {
         val rows = jdbc
             .sql(
@@ -171,6 +184,21 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .param("version", content.version)
             .query { rs, _ -> rs.toContent() }
             .single()
+    }
+
+    override fun changeState(content: Content, state: ContentState) {
+        val changed = jdbc
+            .sql(
+                """
+                UPDATE contents SET state = :state, version = version + 1, updated_at = now()
+                WHERE id = :contentId AND version = :version
+                """,
+            )
+            .param("state", state.name)
+            .param("contentId", content.id)
+            .param("version", content.version)
+            .update()
+        check(changed == 1) { "잠그지 않은 콘텐츠의 상태를 바꾸려 했습니다: ${content.id}" }
     }
 
     /** 장면마다 왕복하지 않게 한 문장으로 넣는다. */

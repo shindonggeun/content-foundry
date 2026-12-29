@@ -23,9 +23,12 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 파일 접수, 올리기, 확정 */
     IMPORT_ASSET(ChannelRole.EDITOR),
 
-    /** 소재 후보와 주제 등록, 콘텐츠 생성, 프롬프트 템플릿 편집 */
+    /** 소재 후보와 주제 등록, 콘텐츠 생성과 편집, 프롬프트 템플릿 편집 */
     EDIT_CONTENT(ChannelRole.EDITOR),
 
     /** 음악과 효과음의 이용 권리 확인 */
     CONFIRM_RIGHTS(ChannelRole.REVIEWER),
+
+    /** 대본과 장면의 승인과 반려 */
+    APPROVE_SCRIPT(ChannelRole.REVIEWER),
 }
