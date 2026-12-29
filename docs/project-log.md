@@ -706,7 +706,7 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | --- | --- |
 | 범위 | 문서 PR에서 도메인 17개와 참조 규칙, `global`의 기준을 정함([ADR-063](decisions.md)). 코드 PR에서 공통 코드 23개 파일을 `foundry/global`로 옮기고 `ArchitectureTest`를 6개에서 10개로 늘림. API, DB, 이벤트 계약과 설정, migration 변경 없음 |
 | 이동만 했는지 | 운영 코드에서 `import`와 `package`가 아닌 줄이 바뀐 파일은 선언을 나눈 네 개뿐이고, 나누기 전후의 본문이 줄 단위로 같음. `@Transactional`, `@Order`, `@Profile`, ACK, 해시 계산, `requireNoTransaction()`의 사용 횟수도 같음 |
-| 로컬 실행 | Linux x86_64, Docker 29.10.2. `CI=true ./gradlew test` 2987건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). 임시 PostgreSQL 17에서 `backend-startup.sh` 통과. 그 뒤 검토 지적을 반영한 `ArchitectureTest`는 그 클래스만 다시 실행해 10건 통과 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. 검토 지적을 반영하고 main(97aac80) 위로 rebase한 뒤 `CI=true ./gradlew test` 2987건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). 임시 PostgreSQL 17에서 `backend-startup.sh` 통과 |
 | 규칙 확인 | 규칙마다 어기는 클래스를 심어 10개 모두 실패하는 것을 확인. 허용표에 순환을 넣어도 실패함 |
 | 검토 | 계층, 전체 diff 검토와 `/workflow-guard`, `/publish-guard`에서 CRITICAL, HIGH 0건. MEDIUM 4건은 모두 이어지는 이동에서 걸릴 곳이었고 규칙과 문서에 반영함 |
 | 남은 위험 | `global`로 옮긴 클래스와 `ApiExceptionHandler`의 logger 이름이 바뀜. 이 저장소에는 이름에 기대는 설정이 없지만 Infra 레포의 로그 수집과 경고는 확인하지 못함. 다른 도메인의 저장소 포트 주입과 SQL이 건드리는 테이블은 테스트가 보지 못해 검토에서 확인해야 함 |
