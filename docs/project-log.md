@@ -722,6 +722,16 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 미실행 | 실제 ChatGPT 로그인. 가짜 인증 서버로 확인함 |
 | 남은 위험 | 옮긴 클래스의 logger 이름이 바뀜. Infra 레포의 로그 수집과 경고가 쓰는지는 확인하지 못함. 코드를 고쳐야 모델로 옮길 수 있는 규칙은 #116 댓글에 있음 |
 
+## 2026-12-29 · storage, asset, topic, content, audio를 domainlayer로 이동 (#118)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | PR 네 개(storage와 asset, topic, content, audio)로 진입점, 유스케이스, 포트, 어댑터와 테스트를 옮김. storage는 독립 도메인으로 두고 S3 구현은 `adapter/out/s3`에 둠. SSE 진입점 `ContentEventController`는 job으로 보냄. API, DB, 이벤트 계약과 설정, migration 변경 없음 |
+| 이동만 했는지 | `import`와 `package`를 뺀 본문을 줄 단위로 비교함. 선언을 다른 파일로 나눈 것과 주석의 참조 표기 한 줄, `ArchitectureTest` 말고 차이가 없음 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. PR마다 `CI=true ./gradlew test` 2988건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). PR마다 임시 PostgreSQL 17에서 `backend-startup.sh` 통과 |
+| 검토 | 네 PR을 합친 diff의 계층, 전체 검토에서 CRITICAL, HIGH, MEDIUM 0건. `/workflow-guard`, `/publish-guard` 지적 없음 |
+| 남은 위험 | 옮긴 클래스의 logger 이름이 바뀜. Infra 레포의 로그 수집과 경고가 쓰는지는 확인하지 못함. 코드를 고쳐야 모델로 옮길 수 있는 규칙은 #118 댓글에 있음 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
