@@ -288,6 +288,17 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertTrue("invalid_grant" in output && "ChatGPT 설정" !in output, output)
     }
 
+    /** 게이트웨이가 답을 잃고 대신 낸 오류일 수 있다. */
+    @Test
+    fun `server error on the exchange may have issued the token`() {
+        server.onExchange = { exchange, _ -> exchange.reply(502, """{"error":"bad_gateway"}""") }
+        assertEquals(1, login())
+        assertTrue("status_502" in output && "ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output, output)
+        assertNotConnected()
+        assertEquals(1, server.tokenRequests.size)
+        assertTrue(server.revokeRequests.isEmpty())
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["connect", "audit", "file", "revoke"])
     fun `login that cannot be stored is revoked and deleted`(failing: String) {

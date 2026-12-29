@@ -196,18 +196,24 @@ class OpenApiContractTest @Autowired constructor(
         }
     }
 
-    /** 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. 미리보기는 쓰는 것이 없어 다시 보내도 된다. */
+    /**
+     * 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. 미리보기는 쓰는 것이 없어 다시 보내도 된다.
+     * ChatGPT 로그인은 일회용 주소를 주고받아 저장하지 않는다. 시도를 한 번만 쓰므로 다시 보내도 교환은 하나다.
+     */
     @Test
     fun `every POST outside auth that writes requires an idempotency key`() {
-        val preview = "/api/v1/prompt-templates/{templateId}/versions/{version}/preview"
+        val signIn = "/api/v1/provider-connections/chatgpt/sign-in"
+        val withoutKey = setOf(
+            "/api/v1/prompt-templates/{templateId}/versions/{version}/preview", signIn, "$signIn/complete",
+        )
         val key = document.at("/components/parameters/IdempotencyKey")
         assertEquals("Idempotency-Key", key["name"].asString())
         assertEquals("header", key["in"].asString())
         assertTrue(key["required"].asBoolean())
         assertEquals(listOf(8, 128), listOf(key.at("/schema/minLength").asInt(), key.at("/schema/maxLength").asInt()))
         operations.filter { it.method == "POST" && !it.path.startsWith("/api/v1/auth/") }.forEach { operation ->
-            val refs = operation.node["parameters"].values().map { it.path("\$ref").asString() }
-            assertEquals(operation.path != preview, "#/components/parameters/IdempotencyKey" in refs, operation.path)
+            val refs = operation.node.path("parameters").values().map { it.path("\$ref").asString() }
+            assertEquals(operation.path !in withoutKey, "#/components/parameters/IdempotencyKey" in refs, operation.path)
         }
     }
 

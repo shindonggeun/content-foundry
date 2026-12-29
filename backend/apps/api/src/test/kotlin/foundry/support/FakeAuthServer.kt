@@ -83,12 +83,15 @@ class FakeAuthServer : AutoCloseable {
     var revokeStatus = 200
 
     @Volatile
+    var jwksStatus = 200
+
+    @Volatile
     private var currentRefresh: String? = null
 
     init {
         server.executor = executor
         on("/discovery") { it.reply(200, """{"issuer":"$base","jwks_uri":"$base/jwks","revocation_endpoint":"$base/revoke"}""") }
-        on("/jwks") { it.reply(200, JWKS) }
+        on("/jwks") { it.reply(jwksStatus, JWKS) }
         on("/authorize") { exchange ->
             val query = decodeForm(exchange.requestURI.rawQuery)
             authorizeRequests += query
@@ -141,11 +144,12 @@ class FakeAuthServer : AutoCloseable {
     }
 
     private fun exchangeCode(exchange: HttpExchange, form: Map<String, String>) {
-        val authorize = authorizeRequests.last()
         val challenge = BASE64.encodeToString(MessageDigest.getInstance("SHA-256").digest(form["code_verifier"].orEmpty().toByteArray()))
+        // 명령과 앱에서 동시에 로그인할 수 있어 마지막 요청이 아닌 같은 로그인의 요청을 찾는다
+        val authorize = authorizeRequests.find { it["code_challenge"] == challenge }
         val valid = form["code"] == CODE && form["client_id"] == CLIENT_ID && form["resource"] == endpoints.api &&
-            form["redirect_uri"] == authorize["redirect_uri"] && challenge == authorize["code_challenge"]
-        if (!valid) return exchange.reply(400, """{"error":"invalid_request","error_description":"canary"}""")
+            form["redirect_uri"] == authorize?.get("redirect_uri")
+        if (authorize == null || !valid) return exchange.reply(400, """{"error":"invalid_request","error_description":"canary"}""")
         val claims = claims(
             mapOf(
                 "iss" to endpoints.issuer, "aud" to CLIENT_ID, "sub" to "user-canary", "email" to "canary@example.test",

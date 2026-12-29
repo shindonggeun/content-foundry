@@ -57,8 +57,7 @@ internal class CallbackServer(port: Int?, private val state: String) : AutoClose
             return exchange.sendResponseHeaders(302, -1)
         }
         val query = parseQuery(exchange.requestURI.rawQuery)
-        val sameState = MessageDigest.isEqual(query?.get("state").orEmpty().toByteArray(), state.toByteArray())
-        if (query == null || !sameState || result.isDone) {
+        if (query == null || !query.hasState(state) || result.isDone) {
             return exchange.respond(400, "이 로그인 요청과 맞지 않습니다.")
         }
         try {
@@ -88,17 +87,21 @@ internal class CallbackServer(port: Int?, private val state: String) : AutoClose
 
     private fun bind(port: Int) = HttpServer.create(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), 0)
 
-    /** 같은 이름이 두 번 오거나 풀 수 없으면 null. */
-    private fun parseQuery(raw: String?): Map<String, String>? = try {
-        val pairs = raw.orEmpty().split("&").filter { it.isNotEmpty() }.map {
-            URLDecoder.decode(it.substringBefore("="), Charsets.UTF_8) to URLDecoder.decode(it.substringAfter("=", ""), Charsets.UTF_8)
-        }
-        pairs.toMap().takeIf { it.size == pairs.size }
-    } catch (_: IllegalArgumentException) {
-        null
-    }
-
     private companion object {
         const val DEFAULT_PORT = 1455
     }
 }
+
+/** 콜백 주소의 쿼리. 같은 이름이 두 번 오거나 풀 수 없으면 null. */
+internal fun parseQuery(raw: String?): Map<String, String>? = try {
+    val pairs = raw.orEmpty().split("&").filter { it.isNotEmpty() }.map {
+        URLDecoder.decode(it.substringBefore("="), Charsets.UTF_8) to URLDecoder.decode(it.substringAfter("=", ""), Charsets.UTF_8)
+    }
+    pairs.toMap().takeIf { it.size == pairs.size }
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+/** 이 로그인의 콜백인지. 비교하는 시간으로 [state] 를 알아낼 수 없게 한다. */
+internal fun Map<String, String>.hasState(state: String): Boolean =
+    MessageDigest.isEqual(get("state").orEmpty().toByteArray(), state.toByteArray())
