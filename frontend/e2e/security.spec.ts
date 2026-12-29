@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { expectNoOverflow } from './support';
+import { expectNoOverflow, notice } from './support';
 
 // 2단계 인증 암호화 키와 ChatGPT 연결이 있는 API 를 흉내 낸다. 프록시와 쿠키, 브라우저는 실제다
 test.use({ baseURL: 'http://127.0.0.1:3001' });
@@ -9,6 +9,7 @@ test.use({ baseURL: 'http://127.0.0.1:3001' });
 const SECRET = 'FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE';
 const RECOVERY_CODES = Array.from('abcdefghij', (letter) => `fake-code-aaaa-aaa${letter}`);
 const AT = '2026-10-01T03:04:05Z';
+const CALLBACK = 'http://127.0.0.1:1455/auth/callback';
 const user = { userId: randomUUID(), loginId: 'fake-admin', admin: true };
 
 type Opened = { cookie: string; csrfToken: string; pending: boolean; recent: boolean };
@@ -17,21 +18,36 @@ let enrolled: boolean;
 let opened: Opened | null;
 let usedCodes: Set<string>;
 let connected: boolean;
+/** 시작한 로그인의 state. 주소를 받아 마치면 지운다. */
+let signingIn: string | null;
 /** 해제 요청이 가져온 CSRF 토큰. */
 let disconnects: unknown[];
+
+/** 가짜 로그인 페이지. 허용하면 OpenAI 처럼 1455 로 보내고, 거기에는 아무것도 없다. */
+const LOGIN_PAGE = 'http://127.0.0.1:18082';
+let loginPage: Server;
 
 test.beforeEach(async () => {
   enrolled = false;
   usedCodes = new Set();
   connected = true;
+  signingIn = null;
   disconnects = [];
   opened = null;
   server = createServer((req, res) => void answer(req, res).catch(() => res.destroy()));
   await new Promise<void>((resolve) => server.listen(18081, '127.0.0.1', resolve));
+  loginPage = createServer((req, res) => {
+    const { pathname, search } = new URL(req.url!, LOGIN_PAGE);
+    if (pathname !== '/allow') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<a href="/allow${search}">allow</a>`);
+    return res.writeHead(302, { Location: `${CALLBACK}${search}&code=${'x'.repeat(300)}` }).end();
+  });
+  await new Promise<void>((resolve) => loginPage.listen(18082, '127.0.0.1', resolve));
 });
 test.afterEach(async () => {
-  server.closeAllConnections();
-  await new Promise((resolve) => server.close(resolve));
+  for (const each of [server, loginPage]) {
+    each.closeAllConnections();
+    await new Promise((resolve) => each.close(resolve));
+  }
 });
 
 const info = ({ csrfToken, pending, recent }: Opened) => ({
@@ -92,6 +108,17 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
     case 'GET channels':
       return json(200, { items: [], nextCursor: null });
     case 'GET provider-connections/chatgpt':
+      return json(200, connection());
+    case 'POST provider-connections/chatgpt/sign-in':
+      signingIn = randomUUID();
+      return json(200, { signInUrl: `${LOGIN_PAGE}/?state=${signingIn}`, expiresAt: new Date(Date.now() + 300_000).toISOString() });
+    case 'POST provider-connections/chatgpt/sign-in/complete':
+      if (!signingIn) return fail(422, 'UNPROCESSABLE_REQUEST', [{ path: '/signIn', reason: '진행 중인 로그인이 없습니다' }]);
+      if (!body.callbackUrl.startsWith(`${CALLBACK}?state=${signingIn}&code=`)) {
+        return fail(422, 'UNPROCESSABLE_REQUEST', [{ path: '/callbackUrl', reason: '이 로그인의 주소가 아닙니다' }]);
+      }
+      signingIn = null;
+      connected = true;
       return json(200, connection());
     case 'DELETE provider-connections/chatgpt':
       disconnects.push(req.headers['x-csrf-token']);
@@ -159,7 +186,7 @@ for (const width of [360, 1280]) {
       await expect(page.getByText('연결됨')).toBeVisible();
       await page.getByRole('button', { name: 'ChatGPT 연결 해제' }).click();
       await expectNoOverflow(page);
-      await page.getByRole('group').getByRole('button', { name: 'ChatGPT 연결 해제' }).click();
+      await page.getByRole('group', { name: / 확인$/ }).getByRole('button', { name: 'ChatGPT 연결 해제' }).click();
       await page.getByLabel('인증 코드').fill('000002');
       await expectNoOverflow(page);
       await page.getByRole('button', { name: '확인하고 ChatGPT 연결 해제' }).click();
@@ -174,6 +201,50 @@ for (const width of [360, 1280]) {
         // 실패 메시지에 값이 찍히지 않게 참·거짓만 비교한다
         expect([page.url(), ...printed].some((text) => text.includes(secret))).toBe(false);
       }
+    });
+
+    test('로그인 페이지에 다녀와 주소를 붙여넣고 ChatGPT 연결을 마친다', async ({ page, context }) => {
+      connected = false;
+      const printed: string[] = [];
+      page.on('console', (message) => printed.push(message.text()));
+      await page.goto('/connections');
+      await logIn(page);
+      await page.getByRole('button', { name: 'ChatGPT 연결', exact: true }).click();
+      await expect(page.getByText(/마지막 페이지는 열리지 않습니다/)).toBeVisible();
+      await expect(page.getByRole('timer')).toContainText('남음');
+      await expectNoOverflow(page);
+
+      const failed = context.waitForEvent('requestfailed', (request) => request.url().startsWith(CALLBACK));
+      const [tab] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: '로그인 페이지 열기' }).click()]);
+      await tab.getByRole('link', { name: 'allow' }).click();
+      const address = (await failed).url();
+      const reread = page.waitForResponse('**/api/v1/provider-connections/chatgpt');
+      await tab.close();
+      await page.bringToFront();
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+      await reread;
+
+      // 띄어쓰기 없는 긴 주소를 붙여넣고, 오류가 보일 때도 화면이 넓어지지 않는다
+      const field = page.getByLabel('주소창에서 복사한 주소');
+      await field.fill(`https://wrong.example/${'x'.repeat(500)}`);
+      await expectNoOverflow(page);
+      await page.getByRole('button', { name: '연결 마치기' }).click();
+      await expect(notice(page)).toContainText('주소를 다시 붙여넣으세요');
+      await expect(field).toHaveValue('');
+      await expectNoOverflow(page);
+
+      await field.fill(address);
+      await page.getByRole('button', { name: '연결 마치기' }).click();
+      await expect(page.getByText('연결됨', { exact: true })).toBeVisible();
+      await expect(field).toHaveCount(0);
+      await expectNoOverflow(page);
+
+      const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+      expect(stored).toBe('[{},{}]');
+      expect(new URL(page.url()).href).toBe('http://127.0.0.1:3001/connections');
+      const state = new URL(address).searchParams.get('state')!;
+      // 실패 메시지에 값이 찍히지 않게 참·거짓만 비교한다
+      expect([await page.content(), ...printed].some((text) => text.includes(state))).toBe(false);
     });
   });
 }

@@ -78,6 +78,7 @@ export const logout = (csrfToken: string) =>
 export type TotpEnrollment = Schemas['TotpEnrollment'];
 export type Device = Schemas['Device'];
 export type ProviderConnection = Schemas['ProviderConnection'];
+export type StartedSignIn = Schemas['ChatGptSignIn'];
 
 const MFA = '/api/v1/auth/mfa';
 const CHATGPT = '/api/v1/provider-connections/chatgpt';
@@ -104,6 +105,13 @@ export const revokeDevice = (sessionId: string, csrfToken: string) =>
   request<void>(`/api/v1/auth/sessions/${sessionId}`, { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } });
 
 export const getChatGpt = (signal: AbortSignal) => request<ProviderConnection>(CHATGPT, { signal });
+
+/** 두 요청 모두 Idempotency-Key 를 보내지 않는다. 받으면 일회용 주소가 서버의 멱등 기록에 남는다. */
+export const startChatGptSignIn = (csrfToken: string) =>
+  request<StartedSignIn>(`${CHATGPT}/sign-in`, { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } });
+
+export const completeChatGptSignIn = (callbackUrl: string, csrfToken: string) =>
+  request<ProviderConnection>(`${CHATGPT}/sign-in/complete`, postJson({ callbackUrl }, { 'X-CSRF-Token': csrfToken }));
 
 export const disconnectChatGpt = (csrfToken: string) =>
   request<ProviderConnection>(CHATGPT, { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } });
