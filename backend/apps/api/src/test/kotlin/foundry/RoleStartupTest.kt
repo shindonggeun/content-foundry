@@ -6,7 +6,6 @@ import foundry.adapter.discovery.FeedReader
 import foundry.adapter.kafka.DeadLetterPublisher
 import foundry.adapter.kafka.JobCommandContainers
 import foundry.adapter.kafka.OutboxRelayLoop
-import foundry.adapter.provider.FakeProvider
 import foundry.adapter.push.PushLoop
 import foundry.adapter.recovery.JobRecoveryLoop
 import foundry.application.discovery.DiscoveryHandler
@@ -16,7 +15,6 @@ import foundry.application.job.JobJoin
 import foundry.application.job.JobRunner
 import foundry.application.notification.NotificationRequests
 import foundry.application.notification.PushKeys
-import foundry.application.provider.ProviderPort
 import foundry.domainlayer.asset.application.service.TempUploadSweeper
 import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
@@ -28,7 +26,9 @@ import foundry.domainlayer.connection.application.service.ChatGptAppSignIn
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.conversation.application.service.AnswerService
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort

@@ -10,10 +10,10 @@ import foundry.application.budget.ProviderAccount
 import foundry.application.budget.ProviderPrice
 import foundry.application.budget.RequestState
 import foundry.application.budget.plainText
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageOutcome
-import foundry.application.provider.UsageUnit
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageOutcome
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

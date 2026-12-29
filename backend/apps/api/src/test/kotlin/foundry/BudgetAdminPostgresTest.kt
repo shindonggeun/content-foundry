@@ -7,11 +7,11 @@ import foundry.application.budget.BudgetRequest
 import foundry.application.budget.PeriodUnit
 import foundry.application.budget.Reservation
 import foundry.application.budget.ReserveCommand
-import foundry.application.provider.Capability
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageUnit
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest

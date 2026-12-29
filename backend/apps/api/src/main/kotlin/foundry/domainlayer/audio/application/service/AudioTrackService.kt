@@ -1,6 +1,5 @@
 package foundry.domainlayer.audio.application.service
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.audio.application.port.out.AudioTrackStore
@@ -15,6 +14,7 @@ import foundry.domainlayer.audio.domain.model.problems
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

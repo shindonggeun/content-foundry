@@ -1,7 +1,7 @@
 package foundry.domainlayer.audio.domain.model
 
-import foundry.application.provider.SourceMode
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.provider.domain.model.SourceMode
 import java.time.Instant
 import java.util.UUID
 

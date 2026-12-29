@@ -3,11 +3,11 @@ package foundry.application.budget
 import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.LockedJob
-import foundry.application.provider.UsageOutcome
-import foundry.application.provider.UsageReceipt
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.provider.domain.model.UsageOutcome
+import foundry.domainlayer.provider.domain.model.UsageReceipt
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException

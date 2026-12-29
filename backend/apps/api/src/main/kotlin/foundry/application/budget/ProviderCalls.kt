@@ -2,15 +2,15 @@ package foundry.application.budget
 
 import foundry.application.job.PermanentJobException
 import foundry.application.job.RetryableJobException
-import foundry.application.provider.PreparedRequest
-import foundry.application.provider.ProviderInput
-import foundry.application.provider.ProviderPort
-import foundry.application.provider.ProviderRejectedException
-import foundry.application.provider.ProviderRequest
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.ProviderResult
-import foundry.application.provider.ProviderStatus
-import foundry.application.provider.UnknownProviderRequestException
+import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.provider.domain.model.PreparedRequest
+import foundry.domainlayer.provider.domain.model.ProviderInput
+import foundry.domainlayer.provider.domain.model.ProviderRejectedException
+import foundry.domainlayer.provider.domain.model.ProviderRequest
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.ProviderResult
+import foundry.domainlayer.provider.domain.model.ProviderStatus
+import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import java.time.Clock

@@ -13,10 +13,10 @@ import foundry.application.budget.QuotaObservation
 import foundry.application.budget.QuotaPool
 import foundry.application.budget.RequestState
 import foundry.application.budget.ReserveCommand
-import foundry.application.provider.Capability
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageUnit
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient

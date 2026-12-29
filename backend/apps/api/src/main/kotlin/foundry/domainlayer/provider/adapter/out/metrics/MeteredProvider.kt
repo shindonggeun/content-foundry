@@ -1,11 +1,11 @@
 package foundry.domainlayer.provider.adapter.out.metrics
 
-import foundry.application.provider.PreparedRequest
-import foundry.application.provider.ProviderPort
-import foundry.application.provider.ProviderRejectedException
-import foundry.application.provider.ProviderRequestRef
-import foundry.application.provider.ProviderUnavailableException
-import foundry.application.provider.UnknownProviderRequestException
+import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.provider.domain.model.PreparedRequest
+import foundry.domainlayer.provider.domain.model.ProviderRejectedException
+import foundry.domainlayer.provider.domain.model.ProviderRequestRef
+import foundry.domainlayer.provider.domain.model.ProviderUnavailableException
+import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.global.metrics.CallOperation.COLLECT
 import foundry.global.metrics.CallOperation.FIND
 import foundry.global.metrics.CallOperation.POLL

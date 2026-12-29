@@ -1,11 +1,11 @@
 package foundry.api.budget
 
-import foundry.application.provider.Capability
-import foundry.application.provider.InvalidReceiptException
-import foundry.application.provider.SourceMode
-import foundry.application.provider.UsageOutcome
-import foundry.application.provider.UsageReceipt
-import foundry.application.provider.UsageUnit
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.InvalidReceiptException
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.UsageOutcome
+import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.web.BooleanField
 import foundry.global.web.ErrorDetail
 import foundry.global.web.IntegerField

@@ -1,7 +1,5 @@
 package foundry
 
-import foundry.adapter.provider.FakeProvider
-import foundry.adapter.provider.FakeProvider.Scenario
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.InboxStore
@@ -12,11 +10,13 @@ import foundry.application.job.JobStatus
 import foundry.application.job.JobStore
 import foundry.application.job.JobType
 import foundry.application.job.OutboxStore
-import foundry.application.provider.ProviderRequest
-import foundry.application.provider.ProviderResponseLostException
-import foundry.application.provider.ResearchInput
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
+import foundry.domainlayer.provider.domain.model.ProviderRequest
+import foundry.domainlayer.provider.domain.model.ProviderResponseLostException
+import foundry.domainlayer.provider.domain.model.ResearchInput
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
