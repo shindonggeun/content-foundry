@@ -35,7 +35,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -61,6 +61,30 @@ class PostgresMigrationTest @Autowired constructor(
         channel(slug)
         assertRejected("channels_slug_key") { channel(slug) }
         assertRejected("channels_slug_check") { channel("Not Valid") }
+    }
+
+    @Test
+    fun `channel names are checked`() {
+        fun named(name: String) = insert(
+            "channels",
+            mapOf("id" to UUID.randomUUID(), "slug" to randomSlug(), "name" to name, "locale" to "ko-KR", "zone_id" to "Asia/Seoul"),
+        )
+        listOf("", " ", "\t\n", "\u3000").forEach { assertRejected("channels_name_not_blank") { named(it) } }
+        assertRejected("value too long for type character varying(100)") { named("가".repeat(101)) }
+        // 길이는 글자로 세고, 다른 채널과 같은 이름도 받는다
+        repeat(2) { named("\uD83C\uDFAC".repeat(100)) }
+    }
+
+    /** 이름을 모르는 이전 앱과 새 schema 가 함께 도는 동안에도 채널이 만들어지고 이름이 있어야 한다. */
+    @Test
+    fun `channels written by the previous version are named after their slug`() = inSchema { schema, migrate ->
+        migrate("20")
+        // channel() 은 name 을 적지 않아 이전 앱의 INSERT 와 같다
+        using(schema) { channel() }
+        migrate("21")
+        assertEquals(1, jdbc.count("$schema.channels WHERE name = slug"))
+        using(schema) { channel() }
+        assertEquals(2, jdbc.count("$schema.channels WHERE name = slug"))
     }
 
     @Test

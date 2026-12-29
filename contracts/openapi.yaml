@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -371,6 +371,33 @@ paths:
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: 이미 쓰는 slug 이거나 없는 locale, zoneId. UNPROCESSABLE_REQUEST 이고 details 의 path 로 구분한다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}:
+    patch:
+      operationId: updateChannel
+      tags: [channels]
+      summary: 채널 이름 변경. 그 채널의 OWNER 만 할 수 있다
+      description: 이름만 바꾸고 slug 와 channelId 는 그대로다. 지금 이름과 같으면 아무것도 쓰지 않고 현재 채널을 돌려준다. If-Match 와 Idempotency-Key 는 받지 않는다. 동시에 바꾸면 나중에 저장한 이름이 남고, 응답을 받지 못했으면 같은 요청을 다시 보내도 된다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelUpdate' }
+      responses:
+        '200':
+          description: 저장한 뒤의 채널
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/channels/{channelId}/production-settings:
@@ -3013,14 +3040,28 @@ components:
       required: [slug, locale, zoneId]
       properties:
         slug: { type: string, maxLength: 80, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+        name: { description: 화면에 보일 이름. 규칙은 ChannelUpdate 의 name 과 같다. 보내지 않거나 null 이면 slug 를 쓴다, type: [string, 'null'], minLength: 1, maxLength: 100, pattern: '\S' }
         locale: { type: string, minLength: 2, maxLength: 35, examples: [ko-KR] }
         zoneId: { type: string, minLength: 1, maxLength: 80, examples: [Asia/Seoul] }
+    ChannelUpdate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          description: 화면에 보일 이름. 다른 채널과 같아도 된다. 한 줄이고 NFC 로 정규화한 것만 받는다. 제어 문자와 공백만 있는 값, 보이지 않는 태그 문자와 방향 제어 문자는 받지 않는다. 그래서 태그 문자를 쓰는 일부 깃발 이모지(잉글랜드 등)도 받지 않는다
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '\S'
+          examples: [오늘의 과학]
     Channel:
       type: object
       required: [channelId, slug, locale, zoneId, createdAt]
       properties:
         channelId: { $ref: '#/components/schemas/Uuid' }
         slug: { type: string }
+        name: { description: 화면에 보일 이름. 이전 버전이 저장한 등록 응답에는 없을 수 있다. 없으면 slug 를 이름으로 본다, type: string }
         locale: { type: string }
         zoneId: { type: string }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }

@@ -4,9 +4,17 @@ import foundry.domainlayer.channel.domain.model.ChannelRole
 import java.time.Instant
 import java.util.UUID
 
-class NewChannel(val slug: String, val locale: String, val zoneId: String)
+/** [slug] 는 주소에 쓰고 겹치지 않는다. [name] 은 화면에 보이고 겹쳐도 된다. */
+class NewChannel(val slug: String, val name: String, val locale: String, val zoneId: String)
 
-class Channel(val id: UUID, val slug: String, val locale: String, val zoneId: String, val createdAt: Instant)
+class Channel(
+    val id: UUID,
+    val slug: String,
+    val name: String,
+    val locale: String,
+    val zoneId: String,
+    val createdAt: Instant,
+)
 
 interface ChannelStore {
     /** 이미 쓰는 slug 면 null. */
@@ -19,4 +27,12 @@ interface ChannelStore {
 
     /** 멤버인 채널을 slug 순서로, [after] 다음부터 [limit] 개까지. */
     fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel>
+}
+
+interface ChannelNameStore {
+    /** 같은 채널의 이름을 바꾸는 트랜잭션끼리 차례로 하게 행을 잠근다. 채널이 없으면 null. */
+    fun lock(channelId: UUID): Channel?
+
+    /** [lock] 한 채널의 이름을 바꾼다. */
+    fun rename(channelId: UUID, name: String): Channel
 }

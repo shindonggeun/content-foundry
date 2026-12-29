@@ -2,12 +2,15 @@ package foundry.domainlayer.channel.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.ChannelNameStore
 import foundry.domainlayer.channel.application.port.out.ChannelStore
 import foundry.domainlayer.channel.application.port.out.NewChannel
+import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.IdempotentRequests
@@ -24,7 +27,9 @@ class ChannelPage(val items: List<Channel>, val nextCursor: String?)
 
 @Service
 class ChannelService(
+    private val access: ChannelAccess,
     private val channels: ChannelStore,
+    private val names: ChannelNameStore,
     private val requests: IdempotentRequests,
     private val audit: AuditStore,
 ) {
@@ -52,6 +57,18 @@ class ChannelService(
         val found = channels.findByMember(actor.userId, after, limit + 1)
         val items = found.take(limit)
         return ChannelPage(items, if (found.size > limit) items.last().slug else null)
+    }
+
+    /** 이름만 바꾼다. 지금 이름과 같으면 아무것도 쓰지 않는다. 동시에 바꾸면 나중에 커밋한 이름이 남는다. */
+    @Transactional
+    fun rename(actor: Actor, channelId: UUID, name: String, traceId: String): Channel {
+        access.require(actor, channelId, ChannelAction.MANAGE_SETTINGS)
+        val before = names.lock(channelId) ?: throw ResourceNotFoundException()
+        if (before.name == name) return before
+        val renamed = names.rename(channelId, name)
+        val details = mapOf("from" to before.name, "to" to renamed.name)
+        audit.record(AuditEvent(actor.userId, channelId, "CHANNEL_RENAMED", "CHANNEL", channelId, traceId, details))
+        return renamed
     }
 
     private fun requireKnown(channel: NewChannel) {
