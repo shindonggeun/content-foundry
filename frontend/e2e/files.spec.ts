@@ -101,10 +101,11 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   ranges.push(req.headers.range ?? '');
   const start = Number(first ?? 0);
   const end = last ? Number(last) : content.length - 1;
-  res.writeHead(206, {
+  res.writeHead(first === undefined ? 200 : 206, {
     'Content-Type': String(asset.fields.mediaType),
     'Content-Length': end - start + 1,
-    'Content-Range': `bytes ${start}-${end}/${content.length}`,
+    ...(first === undefined ? {} : { 'Content-Range': `bytes ${start}-${end}/${content.length}` }),
+    ...(url.searchParams.has('download') ? { 'Content-Disposition': `attachment; filename="${id}.mp4"` } : {}),
     'Accept-Ranges': 'bytes',
   });
   res.end(content.subarray(start, end + 1));
@@ -179,14 +180,24 @@ test('음성을 앞뒤로 넘기면 그 구간을 Range 로 받는다', async ({
 test.describe('폰', () => {
   test.use({ isMobile: true, hasTouch: true });
 
-  test('세로 영상의 이동 막대가 첫 화면에 있고, 손으로 눌러 앞뒤로 넘기면 그 장면이 보인다', async ({ page }) => {
+  test('보관함에서 연 세로 영상을 손으로 넘기고 원본 파일을 내려받는다', async ({ page }) => {
     // 45초. 15초마다 빨강, 초록, 파랑으로 바뀐다. H.264 가 없는 Chromium 빌드도 있어 VP9 다
     const body = readFileSync(new URL('./portrait.mp4', import.meta.url));
     const id = randomUUID();
-    const fields = { channelId: channel.channelId, kind: 'VIDEO', mediaType: 'video/mp4', sizeBytes: body.length, sourceNote: '세로 영상' };
+    const fields = {
+      channelId: channel.channelId,
+      kind: 'VIDEO',
+      mediaType: 'video/mp4',
+      sizeBytes: body.length,
+      sourceNote: '세로 영상',
+      durationMs: 60_000,
+    };
     assets.set(id, { fields, body, ready: true });
 
-    await page.goto(`/files/view?id=${id}`);
+    await page.goto(`/channels/files?id=${channel.channelId}&kind=VIDEO&rights=REVIEW_REQUIRED`);
+    await page.getByRole('link', { name: '세로 영상 열기' }).tap();
+    await expect(page).toHaveURL(`/files/view?id=${id}`);
+    await expect(page.getByText('이용 권리 확인 안 됨')).toBeVisible();
     const video = page.locator('video');
     await expect.poll(() => video.evaluate((media: HTMLVideoElement) => media.duration)).toBe(45);
     await expect(video).toBeInViewport({ ratio: 1 });
@@ -212,7 +223,36 @@ test.describe('폰', () => {
     await expect.poll(shown).toBe('초록');
     await touchBar(0.2);
     await expect.poll(shown).toBe('빨강');
+
+    const back = page.getByRole('button', { name: '10초 뒤로' });
+    const forward = page.getByRole('button', { name: '10초 앞으로' });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await expect(forward).toBeInViewport({ ratio: 1 });
+    const expectTime = (seconds: number) =>
+      expect.poll(() => video.evaluate((media: HTMLVideoElement) => (media.seeking ? null : media.currentTime))).toBe(seconds);
+
+    await back.tap();
+    await expectTime(0);
+    await forward.tap();
+    await expectTime(10);
+    await forward.tap();
+    await expectTime(20);
+    await expect.poll(shown).toBe('초록');
+    await back.tap();
+    await expectTime(10);
+    await expect.poll(shown).toBe('빨강');
+    for (const time of [20, 30, 40, 45]) {
+      await forward.tap();
+      await expectTime(time);
+    }
+    await expect.poll(shown).toBe('파랑');
     await expectNoOverflow(page);
+
+    const downloadEvent = page.waitForEvent('download');
+    await page.getByRole('link', { name: '내려받기' }).tap();
+    const download = await downloadEvent;
+    expect(new URL(download.url()).searchParams.has('download')).toBe(true);
+    expect(readFileSync(await download.path())).toEqual(body);
   });
 });
 
