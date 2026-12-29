@@ -3885,7 +3885,7 @@ components:
         text: { description: 그대로 복사할 글. question 이 있으면 그 글로 끝난다. question 이 null 이면 "이번 요청" 구분선과 줄바꿈으로 끝나므로 보낼 요청 글을 뒤에 그대로 붙인다, type: string, minLength: 1, maxLength: 42000 }
         question: { description: 답변 글을 받지 못한 마지막 질문. 가져올 때 그대로 돌려보낸다. 마지막 질문에 답변 글이 있거나 메시지가 없으면 null, type: [string, 'null'], minLength: 1, maxLength: 10000 }
         omittedMessages: { description: 길이를 넘었거나 답변 글이 없어 text 에 넣지 않은 앞 메시지 수. question 과 그 답변은 세지 않는다, type: integer, minimum: 0 }
-        outputRule: { description: text 의 출력 형식에 적은 글. 앱에서 바로 물을 때 메시지의 끝에 붙이면 같은 모양의 답을 부탁한다. 항상 보낸다, type: string, minLength: 1 }
+        outputRule: { description: text 의 출력 형식에 적은 글. 앱에서 바로 물을 때 직접 쓴 메시지(MessageCreate.text)의 끝에 붙이면 같은 모양의 답을 부탁한다. template 메시지에는 붙일 수 없다. 항상 보낸다, type: string, minLength: 1 }
     AnswerImport:
       type: object
       additionalProperties: false
