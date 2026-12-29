@@ -1,20 +1,17 @@
 package foundry.domainlayer.auth.adapter.`in`.web
 
 import foundry.domainlayer.auth.application.service.MfaService
-import foundry.domainlayer.auth.application.service.OpenedSession
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.web.TextField
 import foundry.global.web.readTextFields
 import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
-import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RestController
-import java.time.Duration
 
 private const val PATH = "/api/v1/auth/mfa"
 
@@ -39,7 +36,7 @@ class MfaController(
     @PostMapping("$PATH/verify", consumes = [MediaType.APPLICATION_JSON_VALUE])
     fun verify(@AuthenticationPrincipal session: Session, request: HttpServletRequest): ResponseEntity<SessionInfo> {
         val opened = mfa.verify(session, request.code(CODE), request.traceId)
-        return opened.toResponse(opened.session.toInfo())
+        return properties.sessionResponse(opened, opened.session.toInfo())
     }
 
     @PostMapping("$PATH/totp", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -56,7 +53,7 @@ class MfaController(
         request: HttpServletRequest,
     ): ResponseEntity<TotpConfirmation> {
         val (opened, recoveryCodes) = mfa.confirmEnrollment(session, request.code(APP_CODE), request.traceId)
-        return opened.toResponse(TotpConfirmation(opened.session.toInfo(), recoveryCodes))
+        return properties.sessionResponse(opened, TotpConfirmation(opened.session.toInfo(), recoveryCodes))
     }
 
     @PostMapping("$PATH/totp/disable", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -68,13 +65,4 @@ class MfaController(
         RecoveryCodes(mfa.replaceRecoveryCodes(session, request.code(CODE), request.traceId))
 
     private fun HttpServletRequest.code(field: TextField) = readTextFields(field).getValue(field.name)
-
-    /** 토큰을 바꿔도 세션의 만료 시각은 그대로라 남은 시간만큼만 쿠키를 둔다. 둘 다 DB 시각이다. */
-    private fun <T : Any> OpenedSession.toResponse(body: T): ResponseEntity<T> {
-        val remaining = Duration.between(session.mfa.verifiedAt, session.expiresAt)
-        return ResponseEntity.ok()
-            .header(HttpHeaders.SET_COOKIE, properties.sessionCookie(token, remaining))
-            .contentType(MediaType.APPLICATION_JSON)
-            .body(body)
-    }
 }

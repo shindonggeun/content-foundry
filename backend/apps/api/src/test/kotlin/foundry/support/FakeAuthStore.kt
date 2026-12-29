@@ -78,6 +78,15 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
     override fun insertAdmin(loginId: String, passwordHash: String): Boolean =
         users.putIfAbsent(loginId, User(UUID.randomUUID(), loginId, passwordHash, admin = true, enabled = true)) == null
 
+    override fun lockWithPassword(user: User): Boolean = users[user.loginId]?.let {
+        it.id == user.id && it.enabled && it.passwordHash == user.passwordHash
+    } == true
+
+    override fun updatePassword(userId: UUID, passwordHash: String) {
+        val user = users.values.single { it.id == userId }
+        users[user.loginId] = User(user.id, user.loginId, passwordHash, user.admin, user.enabled)
+    }
+
     override fun create(userId: UUID, tokenHash: String, ttl: Duration, client: ClientInfo) {
         val user = users.values.single { it.id == userId }
         sessions[tokenHash] = StoredSession(UUID.randomUUID(), user, now, now.plus(ttl), client)
@@ -113,6 +122,13 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
         val session = sessions.remove(oldHash) ?: return false
         sessions[newHash] = session.verifiedAt(now)
         return true
+    }
+
+    override fun rotate(sessionId: UUID, oldHash: String, newId: UUID, newHash: String): Instant? {
+        val session = sessions[oldHash]?.takeIf { it.id == sessionId } ?: return null
+        if (!sessions.remove(oldHash, session)) return null
+        sessions[newHash] = StoredSession(newId, session.user, session.createdAt, session.expiresAt, session.client, session.verifiedAt)
+        return now
     }
 
     override fun clearVerified(userId: UUID) =

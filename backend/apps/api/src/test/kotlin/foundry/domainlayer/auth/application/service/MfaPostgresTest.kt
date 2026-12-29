@@ -136,6 +136,16 @@ class MfaPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `a session ended while waiting cannot start enrollment`() {
+        val revoke = "UPDATE user_sessions SET revoked_at = now() WHERE user_id = ?"
+        val response = afterWaiting(revoke) {
+            postAuth(port, session, "mfa/totp", "password", user.password)
+        }
+        assertError(401, "AUTHENTICATION_REQUIRED", response)
+        assertEquals(0, jdbc.count("user_mfa WHERE user_id = ?", user.id))
+    }
+
+    @Test
     fun `a session ended while waiting does not use up the code`() {
         val enrollment = enroll()
         val revoke = "UPDATE user_sessions SET revoked_at = now() WHERE user_id = ?"
@@ -225,6 +235,30 @@ class MfaPostgresTest @Autowired constructor(
             jdbc.sql(undo).param(user.id).update()
             recentMfa.require(id)
         }
+    }
+
+    @Test
+    fun `password change requires recent verification and preserves its timestamp`() {
+        val enrollment = enroll()
+        val pending = user.openSession(port)
+        val proposed = UUID.randomUUID().toString()
+        fun change(current: TestSession) = request(
+            port, "PUT", "/api/v1/auth/password", *current.headers,
+            body = Contracts.json.writeValueAsString(mapOf("currentPassword" to user.password, "newPassword" to proposed)),
+        )
+
+        assertError(401, "MFA_REQUIRED", change(pending))
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() - INTERVAL '10 minutes' WHERE id = ?")
+            .param(session.id()).update()
+        assertError(403, "RECENT_MFA_REQUIRED", change(session))
+        val verification = verifyMfa(port, session, enrollment.codes.first())
+        val freshlyVerified = session.after(verification)
+        val changed = change(freshlyVerified)
+        assertEquals(200, changed.statusCode(), changed.body())
+        val mfa = "/mfa/verifiedAt"
+        assertEquals(Contracts.json.readTree(verification.body()).at(mfa), Contracts.json.readTree(changed.body()).at(mfa))
+        assertRefused(pending)
+        assertRefused(freshlyVerified)
     }
 
     /** 키를 잃었을 때의 복구 절차(recovery-runbook). */

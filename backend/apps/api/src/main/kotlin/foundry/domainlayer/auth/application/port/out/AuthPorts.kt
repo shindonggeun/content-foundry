@@ -39,6 +39,12 @@ interface UserStore {
 
     /** 이미 있는 로그인 ID 면 아무것도 바꾸지 않고 false. */
     fun insertAdmin(loginId: String, passwordHash: String): Boolean
+
+    /** 확인한 비밀번호 해시와 활성 상태가 그대로면 트랜잭션이 끝날 때까지 사용자 행을 잠근다. */
+    fun lockWithPassword(user: User): Boolean
+
+    /** [lockWithPassword] 로 잠근 사용자의 해시를 바꾼다. */
+    fun updatePassword(userId: UUID, passwordHash: String)
 }
 
 /** 토큰 원문은 받지 않는다. 만료 시각은 DB 시각으로 정하고 판정한다. 끝난 세션은 만료되거나 폐기된 세션이다. */
@@ -60,6 +66,9 @@ interface SessionStore {
 
     /** 토큰을 바꾸면서 지금 2단계 인증을 확인한 세션으로 만든다. 끝났거나 토큰이 이미 바뀐 세션은 false. */
     fun promote(sessionId: UUID, oldHash: String, newHash: String): Boolean
+
+    /** ID 와 토큰만 바꾸고 DB 시각을 돌려준다. 끝났거나 토큰이 이미 바뀐 세션이면 null. */
+    fun rotate(sessionId: UUID, oldHash: String, newId: UUID, newHash: String): Instant?
 
     fun clearVerified(userId: UUID)
 

@@ -143,6 +143,7 @@
 | --- | --- | --- |
 | 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401, 시도가 많으면 429 |
 | 2단계 인증 | `POST /api/v1/auth/mfa/verify`, `/mfa/totp`, `/mfa/totp/confirm`, `/mfa/totp/disable`, `/mfa/recovery-codes` | TOTP 등록·확인·해제, 복구 코드 발급. 같은 코드는 한 번만 받음 |
+| 비밀번호 변경 | `PUT /api/v1/auth/password` | 현재 비밀번호를 확인해 본인의 비밀번호를 바꾸고 현재 기기의 세션을 교체. 다른 기기는 모두 로그아웃 |
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
@@ -247,7 +248,7 @@
 인증은 HttpOnly 세션 쿠키와 CSRF 토큰으로 한다([ADR-022](decisions.md)).
 
 - 로그인하면 `cf_session` 쿠키(`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`)와 본문의 `csrfToken`을 받는다. 쿠키 값은 본문에 없고 DB에는 해시만 있다. 세션은 로그인한 때부터 12시간 뒤 만료되고 늘어나지 않는다.
-- 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 2단계 인증으로 쿠키가 바뀔 때만 바뀌며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
+- 조회는 쿠키만 있으면 된다. `POST`·`PUT`·`PATCH`·`DELETE`는 `X-CSRF-Token`도 보낸다. 토큰은 세션마다 다르고 2단계 인증이나 비밀번호 변경으로 쿠키가 바뀌면 함께 바뀌며, 새로 고침 뒤에는 `GET /api/v1/auth/session`으로 다시 얻는다.
 - 세션, 사용자의 활성 여부, 관리자 여부는 요청마다 DB에서 읽는다. 로그아웃, 만료, 비활성화는 다음 요청부터 적용된다.
 - 2단계 인증이 필수(`AUTH_MFA_REQUIRED`)이거나 사용자가 TOTP를 켰으면, 로그인 직후의 세션은 대기 상태다(`SessionInfo.mfa.pending`). 대기 세션은 세션 조회, 로그아웃, `mfa/verify`, `mfa/totp`, `mfa/totp/confirm`만 부를 수 있고 나머지는 401 `MFA_REQUIRED`다([ADR-037](decisions.md)).
 - `mfa/verify`와 `mfa/totp/confirm`에 성공하면 쿠키와 `csrfToken`이 바뀌고 이전 쿠키는 쓸 수 없다. 다른 탭이 `CSRF_TOKEN_INVALID`를 받으면 `GET /api/v1/auth/session`으로 토큰을 다시 얻는다.
@@ -260,6 +261,14 @@
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
 - 이 프록시를 지나는 SSE는 30초보다 짧은 간격으로 heartbeat를 보낸다.
+
+### 비밀번호 변경
+
+- 유효한 세션 쿠키와 `X-CSRF-Token`을 보내고, JSON 본문에 `currentPassword`와 `newPassword`를 적는다. 호출자의 비밀번호만 바꿀 수 있다. 새 비밀번호는 초기 관리자와 같은 규칙을 쓴다. UTF-16 코드 단위로 12 이상이고 bcrypt의 UTF-8 한도인 72바이트 이하여야 한다.
+- TOTP를 켠 사용자는 이 세션에서 10분 안에 2단계 인증을 마쳐야 한다. 확인 시각이 오래됐으면 403 `RECENT_MFA_REQUIRED`를 받고 `mfa/verify`로 확인한 뒤 다시 요청한다. TOTP를 켜지 않았고 로그인에 2단계 인증이 필수 설정이 아니면 현재 비밀번호로 확인한다.
+- 틀린 현재 비밀번호는 422 `UNPROCESSABLE_REQUEST`이고 오류 경로는 `/currentPassword`다. 새 비밀번호가 현재와 같아도 422이고 오류 경로는 `/newPassword`다. 로그인과 같은 계정·접속 주소 시도 제한을 공유한다. 제한 중에는 429 `TOO_MANY_ATTEMPTS`와 `Retry-After`를 받는다.
+- 성공하면 200 `SessionInfo`와 새 `cf_session` 쿠키를 받는다. 이 기기의 세션 ID와 CSRF 토큰이 바뀌고, 기존 만료 시각과 2단계 인증 확인 시각은 유지된다. 다른 세션과 이전 쿠키는 바로 쓸 수 없고 이전 비밀번호로 다시 로그인할 수 없다.
+- 감사 기록에는 본인 계정의 `PASSWORD_CHANGED` 이벤트와 기록 시각을 남긴다. 비밀번호 값은 응답, 로그, 감사 기록에 남기지 않는다.
 
 ### 작업 조회
 

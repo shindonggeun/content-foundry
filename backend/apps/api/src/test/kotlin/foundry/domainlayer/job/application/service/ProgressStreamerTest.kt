@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.application.port.out.ClientInfo
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.application.service.AttemptThrottle
 import foundry.domainlayer.auth.application.service.AuthService
+import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.domain.model.AuthSettings
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.job.adapter.`in`.web.ProgressEvents
@@ -44,7 +45,7 @@ class ProgressStreamerTest {
     private val users = FakeAuthStore()
     private val auth = AuthService(
         users, users, PlainPasswords, AttemptThrottle(users), FakeAuditStore(), TransactionOperations.withoutTransaction(),
-        AuthSettings(Duration.ofHours(12), mfaRequired = false, "Content Foundry"),
+        AuthSettings(Duration.ofHours(12), mfaRequired = false, "Content Foundry"), RecentMfa(users),
     )
     private val session = users.addUser(PlainPasswords).let { auth.login(it.loginId, it.password, ClientInfo("192.0.2.1", null)).session }
 

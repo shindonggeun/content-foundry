@@ -12,7 +12,10 @@ import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
@@ -45,6 +48,26 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         .param("loginId", loginId)
         .param("passwordHash", passwordHash)
         .update() == 1
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockWithPassword(user: User): Boolean = jdbc
+        .sql(
+            """
+            SELECT id FROM users WHERE id = :id AND password_hash = :passwordHash AND enabled
+            FOR NO KEY UPDATE
+            """,
+        )
+        .param("id", user.id)
+        .param("passwordHash", user.passwordHash)
+        .query(UUID::class.java)
+        .optional().isPresent
+
+    override fun updatePassword(userId: UUID, passwordHash: String) {
+        jdbc.sql("UPDATE users SET password_hash = :passwordHash WHERE id = :id")
+            .param("id", userId)
+            .param("passwordHash", passwordHash)
+            .update()
+    }
 
     override fun create(userId: UUID, tokenHash: String, ttl: Duration, client: ClientInfo) {
         jdbc.sql(
@@ -148,6 +171,21 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
         .param("newHash", newHash)
         .update() == 1
 
+    override fun rotate(sessionId: UUID, oldHash: String, newId: UUID, newHash: String): Instant? = jdbc
+        .sql(
+            """
+            UPDATE user_sessions SET id = :newId, token_hash = :newHash
+            WHERE id = :id AND token_hash = :oldHash AND revoked_at IS NULL AND expires_at > clock_timestamp()
+            RETURNING clock_timestamp() AS rotated_at
+            """,
+        )
+        .param("id", sessionId)
+        .param("oldHash", oldHash)
+        .param("newId", newId)
+        .param("newHash", newHash)
+        .query { rs, _ -> rs.instant("rotated_at") }
+        .optional().getOrNull()
+
     override fun clearVerified(userId: UUID) {
         jdbc.sql(
             """
@@ -166,8 +204,8 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
                 SELECT 1
                 FROM user_sessions s JOIN users u ON u.id = s.user_id
                 JOIN user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
-                WHERE s.id = :id AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled
-                  AND s.mfa_verified_at > now() - :windowSeconds * INTERVAL '1 second'
+                WHERE s.id = :id AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp() AND u.enabled
+                  AND s.mfa_verified_at > statement_timestamp() - :windowSeconds * INTERVAL '1 second'
             )
             """,
         )
