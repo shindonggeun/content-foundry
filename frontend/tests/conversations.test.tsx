@@ -185,6 +185,31 @@ describe('실패와 다시 보내기', () => {
     expect(third).not.toBe(first);
   });
 
+  it('모아 그리던 조각이 완료를 덮지 않고, 바로 끊겨도 받은 글을 남긴다', async () => {
+    const [first, second] = [answerStream(), answerStream()];
+    const { api, write } = await open({ [SEND]: first.respond });
+    await write('질문 1');
+    api.routes[READ] = () => detailReply([question(1), answer(2, '끝난 답변')]);
+    first.accepted(question(1), streaming(2));
+    first.delta('끝난');
+    first.finished(answer(2, '끝난 답변'));
+    await screen.findByText('끝난 답변');
+    await pause(150);
+    screen.getByText('끝난 답변');
+
+    api.routes[SEND] = second.respond;
+    await write('질문 3');
+    const before = [question(1), answer(2, '끝난 답변'), question(3)];
+    api.routes[READ] = () => detailReply([...before, streaming(4)]);
+    second.accepted(question(3), streaming(4));
+    second.delta('받은 데까지');
+    // 조각은 읽었지만 아직 그리기 전이다
+    await pause(20);
+    expect(screen.queryByText('받은 데까지')).toBeNull();
+    second.cut();
+    await screen.findByText('받은 데까지');
+  });
+
   it('접수된 뒤 끊기면 완료로 보이지 않고, 서버가 끝낼 때까지 조회만 되풀이한다', async () => {
     const stream = answerStream();
     const { api, write } = await open({ [SEND]: stream.respond });
@@ -444,7 +469,7 @@ describe('중지', () => {
     requested.answer!.stopRequested = true;
     const { stream, api } = await answering(() => reply(200, requested));
     expect((await screen.findByRole<HTMLButtonElement>('button', { name: '중지하는 중' })).disabled).toBe(true);
-    expect(screen.getByText('여기까지')).not.toBeNull();
+    expect(await screen.findByText('여기까지')).not.toBeNull();
     const stopped = answer(2, '여기까지', { state: 'STOPPED', stopRequested: true });
     api.routes[READ] = () => detailReply([question(1), stopped]);
     stream.finished(stopped);
