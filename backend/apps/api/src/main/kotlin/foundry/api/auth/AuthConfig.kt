@@ -131,7 +131,7 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
             "AUTH_TRUSTED_PROXIES 는 10.0.0.0/8 같은 CIDR 의 쉼표 목록이어야 하고 /0 은 쓸 수 없습니다"
         }
         val log = LoggerFactory.getLogger(javaClass)
-        if (!mfa.required && !local) log.warn("2단계 인증이 필수가 아닙니다. 비밀번호만 알면 들어올 수 있습니다. AUTH_MFA_REQUIRED=true 를 권합니다")
+        if (!mfa.required && !local) log.warn("2단계 인증이 필수가 아닙니다. 로그인 정보가 새면 바로 뚫립니다. AUTH_MFA_REQUIRED=true 를 권합니다")
         if (settings.trustedProxies.isEmpty() && "prod" in profiles) {
             log.warn("AUTH_TRUSTED_PROXIES 가 비어 있습니다. 프록시 뒤라면 모든 사용자의 로그인 시도를 한 주소로 셉니다")
         }
