@@ -1,6 +1,6 @@
 package foundry.application.conversation
 
-import foundry.application.search.SearchTools
+import foundry.domainlayer.search.application.service.SearchTools
 import foundry.domainlayer.text.application.port.out.TextLimitStore
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.application.port.out.TextStream

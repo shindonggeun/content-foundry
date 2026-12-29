@@ -1,10 +1,10 @@
 package foundry.adapter.discovery
 
-import foundry.adapter.search.WebGet
-import foundry.adapter.search.parsing
 import foundry.application.discovery.FeedOutcome
 import foundry.application.discovery.FeedPort
-import foundry.application.search.WebUrl
+import foundry.domainlayer.search.adapter.out.http.WebGet
+import foundry.domainlayer.search.adapter.out.http.parsing
+import foundry.domainlayer.search.domain.model.WebUrl
 
 private const val ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.1"
 

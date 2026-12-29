@@ -91,7 +91,7 @@ foundry/
 | content | 콘텐츠, revision, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `scenes`, `approvals` | auth, channel, topic | #118 |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider | #118 |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection | #119 |
-| search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text | #119 (권장) |
+| search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text | #119 |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel | #119 |
 | conversation | 대화, 답변 스트림, 수동 답변 | `conversations`, `conversation_messages` | auth, channel, connection, prompt, search, text | #119 |
 | job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content | #120 |
@@ -114,7 +114,7 @@ foundry/
 - 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 이 둘만으로 70개 파일의 import를 두 번 바꾼다. 검사나 판정을 가진 값 타입(`AuthSettings`)도 선언만 옮기면 되므로 함께 나눈다. 어댑터도 던지는 예외(`ConnectionException`)와 다른 도메인의 포트가 쓰는 타입(`UsePurpose`)도 `domain/model`에 둔다. 서비스만 던지는 예외는 서비스 파일에, 규칙이 없고 이 도메인의 포트만 쓰는 값(`User`, `ClientInfo`, `ThrottleScope`)은 포트 파일에 그대로 둔다.
 - 값과 저장소 인터페이스 하나가 한 파일에 있고 위 기준에 드는 값이 있으면(`Asset.kt`), 인터페이스만 `port/out/<이름>Store.kt`로 떼고 값은 모두 `domain/model`로 보낸다. 목록의 자리(`AssetPosition`) 같은 값을 따로 떼지 않는다.
 - 테스트는 대상 클래스와 같은 패키지로 옮긴다. DB 없이 API의 모양을 보는 `@ApiServerTest`는 `adapter/in/web`, `@PostgresApiTest`와 `@StorageApiTest`는 API로 불러도 `application/service`에 둔다. 어댑터의 동작을 보는 테스트(`AssetLogTest`)는 그 어댑터를 따라간다. 여러 도메인을 함께 보는 테스트와 `support`는 `foundry`에 남긴다.
-- 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다. `ContentEventController`는 #118이 `domainlayer/job/adapter/in/web`으로 먼저 옮겼고, 그 테스트(`ContentEventsPostgresTest`)와 `JdbcContentProgressStore`는 #120이 job과 함께 옮긴다.
+- 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다. `ContentEventController`는 #118이 `domainlayer/job/adapter/in/web`으로 먼저 옮겼고, 그 테스트(`ContentEventsPostgresTest`)와 `JdbcContentProgressStore`는 #120이 job과 함께 옮긴다. `WebActivityController`는 #119가 search를 옮길 때 `domainlayer/conversation/adapter/in/web`으로 옮겼다.
 - 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - `ChatGptText`는 text의 `adapter/out/chatgpt`에 있다. connection의 `Http`와 `Endpoints`를 쓰므로 connection에 두면 text와 순환한다. 나머지 ChatGPT 어댑터와 `cli`는 connection에 있고, `startCli`가 기동 클래스를 참조하는 것은 그대로 두었다.
 - 검색 도구의 이름과 칸(`WebToolNames`)은 text의 `domain/model`에 둔다. search의 `SearchTools`와 text의 `FakeText`가 함께 쓰고, search는 text를 참조해도 된다. `const val`은 바이트코드에 남지 않아 text가 search의 상수를 쓰면 순환이 생겨도 테스트가 잡지 못한다.

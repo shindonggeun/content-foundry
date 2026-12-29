@@ -1,10 +1,10 @@
 package foundry.application.conversation
 
-import foundry.application.search.SearchLog
-import foundry.application.search.WebActivity
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.search.application.port.out.SearchLog
+import foundry.domainlayer.search.domain.model.WebActivity
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

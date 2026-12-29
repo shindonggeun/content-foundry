@@ -1,6 +1,6 @@
 package foundry.application.discovery
 
-import foundry.application.search.WebUrl
+import foundry.domainlayer.search.domain.model.WebUrl
 import java.time.Instant
 import java.util.UUID
 
