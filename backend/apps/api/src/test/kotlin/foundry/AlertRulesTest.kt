@@ -9,8 +9,8 @@ import foundry.adapter.metrics.MetricsSettings
 import foundry.adapter.metrics.WorkflowStateGauges
 import foundry.adapter.persistence.WorkflowStats
 import foundry.adapter.provider.FakeProvider
-import foundry.adapter.storage.DisabledObjectStorage
 import foundry.application.job.AcceptResult
+import foundry.domainlayer.storage.adapter.out.s3.DisabledObjectStorage
 import foundry.support.Contracts
 import foundry.support.RecordingHandler
 import foundry.support.Series

@@ -1,8 +1,5 @@
 package foundry
 
-import foundry.application.asset.AssetKind
-import foundry.application.asset.AssetStatus
-import foundry.application.asset.RightsStatus
 import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.EffectPurpose
 import foundry.application.audio.RightsDecision
@@ -31,6 +28,9 @@ import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
 import foundry.application.text.ToolState
 import foundry.application.topic.TopicStatus
+import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.asset.domain.model.AssetStatus
+import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.global.web.ErrorCode

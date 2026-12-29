@@ -1,6 +1,5 @@
 package foundry.api.audio
 
-import foundry.application.asset.RightsStatus
 import foundry.application.audio.AudioTrack
 import foundry.application.audio.AudioTrackKind
 import foundry.application.audio.AudioTrackService
@@ -12,6 +11,7 @@ import foundry.application.audio.NewRights
 import foundry.application.audio.RightsDecision
 import foundry.application.audio.RightsRecord
 import foundry.application.audio.TrackPosition
+import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
