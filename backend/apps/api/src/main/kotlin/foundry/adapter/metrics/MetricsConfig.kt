@@ -1,6 +1,5 @@
 package foundry.adapter.metrics
 
-import foundry.adapter.persistence.JdbcWorkflowStats
 import foundry.global.error.kinds
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
@@ -36,25 +35,20 @@ class MetricsSettings(val port: Int?, bindAddress: String, allowedHosts: List<St
     }
 }
 
-/** `foundry_*` 미터는 이 패키지에서만 만든다. 이름과 라벨 규칙은 `docs/observability.md` 에 있다. cli 는 재지 않는다. */
+/** `foundry_*` 미터는 여기와 도메인의 `metrics` 어댑터에서만 만든다. 이름과 라벨 규칙은 `docs/observability.md` 에 있다. cli 는 재지 않는다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!cli")
 @EnableConfigurationProperties(MetricsSettings::class)
 class MetricsConfig {
     @Bean
-    fun jobMetrics(registry: MeterRegistry) = JobMetrics(registry)
-
-    @Bean
     fun externalCallMetrics(registry: MeterRegistry) = ExternalCallMetrics(registry)
 
     @Bean
     fun metricsServer(settings: MetricsSettings, registry: PrometheusMeterRegistry) = MetricsServer(settings, registry::scrape)
-
-    @Bean
-    @Profile("orchestrator")
-    fun workflowStateGauges(settings: MetricsSettings, registry: MeterRegistry, stats: JdbcWorkflowStats) =
-        WorkflowStateGauges(settings, registry, stats::read)
 }
+
+internal fun seconds(vararg values: Double): Array<Duration> =
+    values.map { Duration.ofMillis((it * 1000).toLong()) }.toTypedArray()
 
 /** 라벨 값. 코드에 있는 enum 만 쓴다. */
 internal val Enum<*>.label: String get() = name.lowercase()
