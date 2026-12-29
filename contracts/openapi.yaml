@@ -84,6 +84,40 @@ paths:
         '429': { $ref: '#/components/responses/TooManyAttempts' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/auth/password:
+    put:
+      operationId: changePassword
+      tags: [auth]
+      summary: 로그인한 본인의 비밀번호를 바꾼다
+      description: 현재 비밀번호를 확인한다. TOTP를 켠 계정은 이 세션에서 10분 안에 2단계 인증을 마쳐야 한다. 성공하면 다른 모든 세션을 끝내고 현재 기기의 세션 ID, 쿠키와 CSRF 토큰을 교체한다. 만료 시각과 2단계 인증 확인 시각은 유지한다.
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '200':
+          description: 비밀번호를 변경하고 새 세션 정보를 반환함
+          headers:
+            Set-Cookie:
+              description: 새 cf_session. 기존 만료 시각을 유지한다
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionInfo' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+          description: CSRF_TOKEN_INVALID 또는 RECENT_MFA_REQUIRED
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 현재 비밀번호가 틀렸거나 새 비밀번호가 현재와 같음. UNPROCESSABLE_REQUEST이고 path는 각각 /currentPassword 또는 /newPassword
+        '429': { $ref: '#/components/responses/TooManyAttempts' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/auth/logout:
     post:
       operationId: logout
@@ -107,7 +141,7 @@ paths:
       x-phase: P1
       responses:
         '200':
-          description: 유효한 세션. CSRF 토큰은 2단계 인증으로 쿠키가 바뀔 때만 바뀐다
+          description: 유효한 세션. 2단계 인증이나 비밀번호 변경으로 쿠키가 바뀌면 CSRF 토큰도 바뀐다
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SessionInfo' }
@@ -2957,7 +2991,7 @@ components:
           description: bytes */전체 크기
           schema: { type: string }
     TooManyAttempts:
-      description: 로그인이나 코드 확인을 여러 번 시도해 잠시 막힘. 맞는 값을 보내도 같은 응답이고, 막힌 동안의 요청은 대기를 늘리지 않는다. TOO_MANY_ATTEMPTS
+      description: 로그인, 현재 비밀번호 확인 또는 2단계 인증 코드를 여러 번 시도해 잠시 막힘. 맞는 값을 보내도 같은 응답이고, 막힌 동안의 요청은 대기를 늘리지 않는다. TOO_MANY_ATTEMPTS
       headers:
         Retry-After:
           description: 다시 시도할 때까지 남은 초
@@ -3106,6 +3140,13 @@ components:
               oneOf:
                 - $ref: '#/components/schemas/UtcInstant'
                 - type: 'null'
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { description: 로그인에 사용하는 현재 비밀번호. UTF-8로 72바이트까지, type: string, minLength: 1, maxLength: 72, writeOnly: true }
+        newPassword: { description: 초기 관리자와 같은 규칙. UTF-16 코드 단위로 12 이상이고 UTF-8로 72바이트 이하, type: string, minLength: 6, maxLength: 72, writeOnly: true }
     PasswordConfirmation:
       type: object
       additionalProperties: false

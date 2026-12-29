@@ -12,14 +12,16 @@ import foundry.domainlayer.auth.domain.model.Session
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
 import foundry.global.hash.stableHash
 import org.springframework.transaction.support.TransactionOperations
 import java.security.SecureRandom
+import java.time.Duration
 import java.util.Base64
 import java.util.UUID
 
 /** [token] 은 쿠키로만 내보내고 저장하지 않는다. */
-class OpenedSession(val token: String, val session: Session)
+class OpenedSession(val token: String, val session: Session, val cookieMaxAge: Duration)
 
 /** 없는 사용자, 틀린 비밀번호, 비활성 사용자를 구분하지 않는다. */
 class LoginFailedException : RuntimeException("로그인하지 못했습니다")
@@ -35,6 +37,7 @@ class AuthService(
     private val audit: AuditStore,
     private val tx: TransactionOperations,
     private val settings: AuthSettings,
+    private val recentMfa: RecentMfa,
 ) {
     /** 없는 사용자도 같은 비용으로 비교해 응답 시간으로 구분하지 못하게 한다. */
     private val unknownUserHash = passwords.hash(newSessionToken())
@@ -42,13 +45,53 @@ class AuthService(
     fun login(loginId: String, password: String, client: ClientInfo): OpenedSession {
         val user = checkPassword(loginId, password, client.address) ?: throw LoginFailedException()
         val token = newSessionToken()
-        sessions.create(user.id, sessionTokenHash(token), settings.sessionTtl, client)
-        // 그 사이 비활성이 된 사용자면 null 이다
-        return OpenedSession(token, findSession(token) ?: throw LoginFailedException())
+        return checkNotNull(tx.execute {
+            // 비밀번호 확인 뒤 변경이 끝났으면 예전 비밀번호로 새 세션을 만들 수 없다
+            if (!users.lockWithPassword(user)) throw LoginFailedException()
+            sessions.create(user.id, sessionTokenHash(token), settings.sessionTtl, client)
+            OpenedSession(token, findSession(token) ?: throw LoginFailedException(), settings.sessionTtl)
+        })
+    }
+
+    fun changePassword(
+        session: Session,
+        currentPassword: String,
+        newPassword: String,
+        address: String,
+        traceId: String,
+    ): OpenedSession {
+        val userId = session.actor.userId
+        val user = checkPassword(session.actor.loginId, currentPassword, address)?.takeIf { it.id == userId }
+            ?: throw UnprocessableRequestException(mapOf("currentPassword" to "비밀번호가 올바르지 않습니다"))
+        if (passwords.matches(newPassword, user.passwordHash)) {
+            throw UnprocessableRequestException(mapOf("newPassword" to "현재 비밀번호와 달라야 합니다"))
+        }
+        val newHash = passwords.hash(newPassword)
+        val token = newSessionToken()
+        val tokenHash = sessionTokenHash(token)
+        val newSessionId = UUID.randomUUID()
+
+        return checkNotNull(tx.execute {
+            // 잠금을 기다리는 동안 바뀐 세션과 2단계 인증 상태를 다시 확인한다
+            if (!users.lockWithPassword(user)) throw SessionEndedException()
+            val current = sessions.findActive(session.tokenHash) ?: throw SessionEndedException()
+            val mfa = settings.mfaStatus(current.mfaEnrolled, current.mfaVerifiedAt)
+            if (mfa.pending) throw SessionEndedException()
+            if (mfa.enrolled) recentMfa.require(current.sessionId)
+
+            val rotatedAt = sessions.rotate(current.sessionId, session.tokenHash, newSessionId, tokenHash)
+                ?: throw SessionEndedException()
+            users.updatePassword(userId, newHash)
+            sessions.revokeOthers(userId, keep = newSessionId)
+            audit.record(AuditEvent(userId, channelId = null, "PASSWORD_CHANGED", "USER", userId, traceId))
+
+            val rotated = Session(newSessionId, current.actor, tokenHash, csrfToken(token), current.expiresAt, mfa)
+            OpenedSession(token, rotated, Duration.between(rotatedAt, current.expiresAt))
+        })
     }
 
     /**
-     * 비밀번호를 확인하는 유일한 곳. 시도를 먼저 세므로 막혀 있으면 비교하지 않고 [TooManyAttemptsException] 이다.
+     * 계정의 현재 비밀번호를 확인한다. 시도를 먼저 세므로 막혀 있으면 비교하지 않고 [TooManyAttemptsException] 이다.
      * 트랜잭션 밖에서 부른다. 비교하는 동안 DB 연결을 잡지 않는다.
      */
     fun checkPassword(loginId: String, password: String, address: String): User? {
@@ -72,7 +115,7 @@ class AuthService(
 
     /** 토큰이 아니라 세션으로 끝낸다. 다른 탭의 2단계 인증이 그 사이 토큰을 바꿨어도 끝난다. */
     fun logout(session: Session) {
-        sessions.revokeById(session.actor.userId, session.sessionId)
+        if (!sessions.revokeById(session.actor.userId, session.sessionId)) throw SessionEndedException()
     }
 
     fun findSession(token: String): Session? {

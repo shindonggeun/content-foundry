@@ -9,6 +9,7 @@ import foundry.domainlayer.auth.application.port.out.UserStore
 import foundry.domainlayer.auth.application.service.AttemptThrottle
 import foundry.domainlayer.auth.application.service.AuthService
 import foundry.domainlayer.auth.application.service.MfaService
+import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.domain.model.AuthSettings
 import foundry.global.audit.AuditStore
 import org.slf4j.LoggerFactory
@@ -66,7 +67,8 @@ class AuthConfig {
         audit: AuditStore,
         tx: TransactionOperations,
         settings: AuthSettings,
-    ) = AuthService(users, sessions, passwords, throttle, audit, tx, settings)
+        recentMfa: RecentMfa,
+    ) = AuthService(users, sessions, passwords, throttle, audit, tx, settings, recentMfa)
 
     @Bean
     fun mfaService(
@@ -113,8 +115,8 @@ class AuthSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
         if (admin.given) {
             check(local) { "BOOTSTRAP_ADMIN_* 은 dev 나 test 프로필에서만 쓸 수 있습니다" }
             check(LOGIN_ID.problem(admin.loginId) == null) { "BOOTSTRAP_ADMIN_LOGIN_ID 의 형식이 올바르지 않습니다" }
-            check(admin.password.length >= 12 && fitsPasswordLimit(admin.password)) {
-                "BOOTSTRAP_ADMIN_PASSWORD 는 12자 이상, ${MAX_PASSWORD_BYTES}바이트 이하여야 합니다"
+            check(newPasswordProblem(admin.password) == null) {
+                "BOOTSTRAP_ADMIN_PASSWORD 는 ${MIN_NEW_PASSWORD_LENGTH}자 이상, ${MAX_PASSWORD_BYTES}바이트 이하여야 합니다"
             }
         }
         val mfa = settings.mfa

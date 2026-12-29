@@ -56,6 +56,7 @@ class MfaService(
         tx.executeWithoutResult {
             // 다른 요청이 앞의 비밀값을 확인하는 도중에 덮어쓰지 않게 한다
             mfa.lock(actor.userId)
+            requireActive(session)
             if (!mfa.savePending(actor.userId, keyId, sealed)) throw MfaStateConflictException()
         }
         val encoded = base32(secret)
@@ -144,7 +145,9 @@ class MfaService(
         val tokenHash = sessionTokenHash(token)
         if (!sessions.promote(session.sessionId, session.tokenHash, tokenHash)) throw SessionEndedException()
         val status = settings.mfaStatus(enrolled = true, verifiedAt = now)
-        return OpenedSession(token, session.withMfa(status, tokenHash, csrfToken(token)))
+        return OpenedSession(
+            token, session.withMfa(status, tokenHash, csrfToken(token)), Duration.between(now, session.expiresAt),
+        )
     }
 
     private fun newRecoveryCodes(userId: UUID): List<String> {
