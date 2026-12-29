@@ -644,7 +644,7 @@
 
 | 확인 항목 | 결과 |
 | --- | --- |
-| 범위 | `script-draft` 스키마와 fixture, V22의 출처, revision 조회의 `source`, 장면 하나를 바꾸는 유스케이스, `GET /contents/{contentId}/revisions/{revisionNo}/diff`([ADR-066](decisions.md)). `drafts`와 `scene-drafts`는 계약에만 있고 부르면 404 |
+| 범위 | `script-draft` 스키마와 fixture, V22의 출처, revision 조회의 `source`, 장면 하나를 바꾸는 유스케이스, `GET /contents/{contentId}/revisions/{revisionNo}/diff`([ADR-067](decisions.md)). `drafts`와 `scene-drafts`는 계약에만 있고 부르면 404 |
 | 편집 API의 변화 | 본문을 읽는 코드를 초안과 합침. 거절하는 위치, 이유, 순서, 모르는 필드 10개 한도는 그대로. 모르는 필드의 이름이 100자를 넘거나 쓸 수 없는 문자가 있을 때만 이름 대신 부모의 위치를 적음 |
 | P2-15 일부 | `DraftJsonTest`가 fixture와 한도의 경계값마다 스키마 파일, 편집 API의 계약, 읽는 코드가 같은 위치를 거절하는지 견줌. 답변 글에서 객체를 찾는 것은 둘째 PR |
 | P2-16 일부 | 같은 버전으로 두 장면을 동시에 바꾸면 하나만 저장. API의 409는 둘째 PR |
