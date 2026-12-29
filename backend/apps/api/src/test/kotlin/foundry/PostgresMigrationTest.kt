@@ -699,9 +699,49 @@ class PostgresMigrationTest @Autowired constructor(
             val removal = "DELETE FROM $table WHERE channel_id = ?"
             assertRejected("append-only table: $table") { jdbc.sql(removal).param(channel).update() }
         }
-        assertRejected("append-only table: scenes") { jdbc.sql("TRUNCATE scenes").update() }
         // 가리키는 테이블이 있어 CASCADE 없이는 다른 오류가 먼저 난다
+        assertRejected("append-only table: scenes") { jdbc.sql("TRUNCATE scenes CASCADE").update() }
         assertRejected("append-only table: ") { jdbc.sql("TRUNCATE content_revisions CASCADE").update() }
+    }
+
+    /** V22 의 출처. */
+    @Test
+    fun `revision source names an answer of its conversation and never changes`() {
+        val (channel, other) = List(2) { channel() }
+        val source = revisionSourceRow(channel, revision(channel, content(channel)))
+        val sibling = revisionSourceRow(channel, revision(channel, content(channel)))
+        val foreign = revisionSourceRow(other, revision(other, content(other)))
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("content_revision_sources_$constraint") { insert("content_revision_sources", source + changes) }
+        rejected("revision_fk", "revision_id" to foreign["revision_id"])
+        // 같은 채널이어도 다른 대화의 메시지는 적지 못한다
+        rejected("message_fk", "message_id" to sibling["message_id"])
+        rejected("message_fk", "conversation_id" to sibling["conversation_id"])
+        rejected("message_fk", "conversation_id" to foreign["conversation_id"], "message_id" to foreign["message_id"])
+        rejected("scene_fk", "scene_seq" to 2)
+        rejected("template", "template_id" to UUID.randomUUID())
+        rejected("template", "template_version" to 1)
+        rejected("template", "template_id" to UUID.randomUUID(), "template_version" to 0)
+        val imported = arrayOf("provider" to null, "model" to null, "imported_from" to "GEMINI")
+        rejected("model", "model" to null)
+        rejected("model", "imported_from" to "GEMINI")
+        rejected("model", *imported, "model" to "gemini-1")
+        rejected("model", "provider" to null, "model" to null)
+        rejected("format", "provider" to "fake")
+        rejected("format", "model" to "fake text")
+        rejected("format", *imported, "imported_from" to "gemini")
+        val template = arrayOf("template_id" to UUID.randomUUID(), "template_version" to 1)
+        rejected("import", *imported, *template)
+
+        insert("content_revision_sources", source + template + ("scene_seq" to 1))
+        rejected("pkey")
+        insert("content_revision_sources", sibling + imported)
+
+        val fixed = "append-only table: content_revision_sources"
+        listOf("UPDATE content_revision_sources SET scene_seq = NULL", "DELETE FROM content_revision_sources").forEach {
+            assertRejected(fixed) { jdbc.sql("$it WHERE channel_id = ?").param(channel).update() }
+        }
+        assertRejected(fixed) { jdbc.sql("TRUNCATE content_revision_sources").update() }
     }
 
     @Test
@@ -1236,6 +1276,17 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun revision(channel: UUID, content: UUID): UUID =
         revisionRow(channel, content).let { insertRevision(it); it["id"] as UUID }
+
+    /** 새 대화의 답변으로 만들었다고 적는다. */
+    private fun revisionSourceRow(channel: UUID, revision: UUID): Map<String, Any?> {
+        val conversation = conversationRow(channel).also { insert("conversations", it) }
+        val (question, answer) = turnRows(conversation)
+        listOf(question, answer).forEach { insert("conversation_messages", it) }
+        return mapOf(
+            "revision_id" to revision, "channel_id" to channel, "conversation_id" to conversation["id"],
+            "message_id" to answer["id"], "provider" to answer["provider"], "model" to answer["model"],
+        )
+    }
 
     /** 첫 revision 에 내린 첫 결정. */
     private fun approvalRow(channel: UUID, revision: UUID, actor: UUID): Map<String, Any?> = mapOf(

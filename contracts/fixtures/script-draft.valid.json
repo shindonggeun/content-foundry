@@ -1,0 +1,38 @@
+[
+  {
+    "title": "인터넷은 바다 밑으로 지나간다",
+    "scenes": [
+      {
+        "durationMs": 5000,
+        "narration": "우리가 쓰는 인터넷의 대부분은 바다 밑 케이블로 오갑니다.",
+        "caption": "인터넷의 대부분은\n바다 밑으로 지나갑니다",
+        "imagePrompt": "undersea fiber optic cable on the ocean floor, clean illustration, no text"
+      },
+      {
+        "durationMs": 7000,
+        "narration": "케이블이 끊어지면 수리선이 나가 끌어올려 다시 잇습니다.",
+        "caption": "끊어지면 수리선이\n끌어올려 다시 잇습니다",
+        "videoPrompt": "cable repair ship lifting a cable from the sea, slow motion, no text"
+      }
+    ]
+  },
+  {
+    "title": "한글의 탄생",
+    "scenes": [
+      {
+        "durationMs": 1,
+        "narration": "1443년, 세종은 스물여덟 글자를 만들었습니다.",
+        "caption": "1443년",
+        "imagePrompt": null,
+        "videoPrompt": null
+      },
+      {
+        "durationMs": 60000,
+        "narration": "배우기 쉬워 널리 퍼졌습니다.",
+        "caption": "널리 퍼진 글자",
+        "imagePrompt": "korean palace at dawn, no text",
+        "videoPrompt": "slow pan over a palace courtyard, no text"
+      }
+    ]
+  }
+]

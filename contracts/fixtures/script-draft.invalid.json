@@ -1,0 +1,137 @@
+[
+  {
+    "name": "제목 누락",
+    "expectedPath": "/title",
+    "instance": {
+      "scenes": [
+        {
+          "durationMs": 5000,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "빈 장면",
+    "expectedPath": "/scenes",
+    "instance": {
+      "title": "제목",
+      "scenes": []
+    }
+  },
+  {
+    "name": "스키마 버전을 적음",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 1,
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 5000,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "장면의 모르는 필드",
+    "expectedPath": "/scenes/0/seq",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 5000,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막",
+          "seq": 1
+        }
+      ]
+    }
+  },
+  {
+    "name": "소수인 길이",
+    "expectedPath": "/scenes/0/durationMs",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 4.5,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "글자로 적은 길이",
+    "expectedPath": "/scenes/0/durationMs",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": "5000",
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "너무 긴 장면",
+    "expectedPath": "/scenes/0/durationMs",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 60001,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "내레이션 누락",
+    "expectedPath": "/scenes/1/narration",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 5000,
+          "narration": "소리 내어 읽을 문장",
+          "caption": "화면 자막"
+        },
+        {
+          "durationMs": 5000,
+          "caption": "화면 자막"
+        }
+      ]
+    }
+  },
+  {
+    "name": "빈 자막",
+    "expectedPath": "/scenes/0/caption",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        {
+          "durationMs": 5000,
+          "narration": "소리 내어 읽을 문장",
+          "caption": ""
+        }
+      ]
+    }
+  },
+  {
+    "name": "객체가 아닌 장면",
+    "expectedPath": "/scenes/0",
+    "instance": {
+      "title": "제목",
+      "scenes": [
+        "첫 장면"
+      ]
+    }
+  }
+]

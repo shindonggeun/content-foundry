@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변을 초안으로 저장하는 /drafts 와 /scene-drafts 는 아직), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -990,6 +990,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/contents/{contentId}/revisions/{revisionNo}/diff:
+    get:
+      operationId: diffContentRevisions
+      tags: [contents]
+      summary: 같은 콘텐츠의 두 revision 이 어디가 다른지. 채널 멤버면 읽는다
+      description: revisionNo 를 from 과 자리(seq)로 견준다. 글은 담지 않으므로 두 revision 은 getContentRevision 으로 읽는다. 장면을 끼워 넣으면 자리가 밀려 그 뒤의 장면도 바뀐 것으로 나온다. from 이 revisionNo 와 같거나 더 커도 받는다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - $ref: '#/components/parameters/RevisionNo'
+        - name: from
+          in: query
+          required: true
+          description: 견줄 기준 revision 의 번호
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: 차이
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevisionDiff' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/contents/{contentId}/history:
     get:
       operationId: listContentHistory
@@ -1195,6 +1221,105 @@ paths:
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: format 이 JSON 인데 answer 에서 JSON 객체 하나를 찾지 못함(/answer). UNPROCESSABLE_REQUEST
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/conversations/{conversationId}/drafts:
+    post:
+      operationId: saveDraft
+      tags: [conversations]
+      summary: 답변을 대본·장면 초안으로 저장. EDITOR 부터 하고 대화를 만든 사람이 아니어도 된다
+      description: |
+        고른 답변에서 JSON 객체 하나를 찾아 contracts/script-draft.schema.json 의 모양과 ContentEdit 의 글자 규칙을 확인하고 콘텐츠의 새 revision 으로 저장한다. 객체를 찾는 규칙은 importAnswer 의 format=JSON 과 같다. 글자를 다듬거나 정규화하지 않는다. 120초 넘게 저장이 없는 답변은 멈춘 것으로 보고 먼저 INTERRUPTED 로 끝낸 뒤 판단한다.
+        공급사를 부르지 않고 작업과 승인을 만들지 않는다. 콘텐츠의 상태를 앞으로 옮기지 않으며 이전 revision 의 승인은 더 이상 유효하지 않다. 현재 revision 과 내용이 같으면 저장하지 않고 200 으로 답하며 출처도 남기지 않는다.
+        같은 Idempotency-Key 로 다시 보내면 If-Match 를 비교하지 않고 처음의 응답을 답한다. 응답에 ETag 는 없고 다음 If-Match 는 version 을 큰따옴표로 감싼 값이다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ContentIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftSave' }
+      responses:
+        '201':
+          description: 새 revision 을 저장함. 같은 키로 다시 보내면 같은 본문이다
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftSaved' }
+        '200':
+          description: 현재 revision 과 내용이 같아 저장하지 않음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftSaved' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 그 사이 콘텐츠가 바뀌었으면 VERSION_CONFLICT 이고 덮어쓰지 않는다. 새 revision 을 저장할 수 없는 상태면 CONTENT_STATE_CONFLICT. 고른 답변을 아직 받는 중이면 ANSWER_IN_PROGRESS. 같은 요청 키를 다른 요청이나 다른 If-Match 에 쓰면 IDEMPOTENCY_CONFLICT. 저장한 것이 없다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: |
+            UNPROCESSABLE_REQUEST. details 의 path 로 구분한다
+            - /messageId: 이 대화의 메시지가 아니거나 사용자 메시지다
+            - /contentId: 이 채널의 콘텐츠가 아니거나(없는 콘텐츠와 구분하지 않는다) 대화가 다른 콘텐츠에 연결돼 있다. 버전과 상태의 409 보다 먼저 본다
+            - /answer: 답변에서 JSON 객체 하나를 찾지 못했거나, 객체의 맨 위에 이름을 옮길 수 없는(100자를 넘거나 쓸 수 없는 문자가 있는) 모르는 필드가 있다. 찾지 못했으면 이유에 줄 번호가 있다
+            - /answer/...: 찾은 객체 안의 위치(JSON Pointer). 요청 본문의 위치가 아니다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/conversations/{conversationId}/scene-drafts:
+    post:
+      operationId: saveSceneDraft
+      tags: [conversations]
+      summary: 답변의 장면 하나로 현재 revision 의 장면 하나만 바꿔 저장
+      description: |
+        답변의 JSON 은 contracts/script-draft.schema.json 의 $defs/scene 객체 하나다. 현재 revision 의 sceneId 장면을 통째로 바꾸고 나머지 장면과 제목은 저장된 글자 그대로 옮겨 새 revision 으로 저장한다. 답변에 없는 imagePrompt, videoPrompt 는 새 장면에도 없다. 그 밖의 규칙은 saveDraft 와 같다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ContentIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SceneDraftSave' }
+      responses:
+        '201':
+          description: 새 revision 을 저장함. 같은 키로 다시 보내면 같은 본문이다
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftSaved' }
+        '200':
+          description: 현재 revision 과 내용이 같아 저장하지 않음
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DraftSaved' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 그 사이 콘텐츠가 바뀌었으면 VERSION_CONFLICT 이고 덮어쓰지 않는다. 새 revision 을 저장할 수 없는 상태면 CONTENT_STATE_CONFLICT. 고른 답변을 아직 받는 중이면 ANSWER_IN_PROGRESS. 같은 요청 키를 다른 요청이나 다른 If-Match 에 쓰면 IDEMPOTENCY_CONFLICT. 저장한 것이 없다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: |
+            UNPROCESSABLE_REQUEST. details 의 path 로 구분한다
+            - /messageId: 이 대화의 메시지가 아니거나 사용자 메시지다
+            - /contentId: 이 채널의 콘텐츠가 아니거나(없는 콘텐츠와 구분하지 않는다) 대화가 다른 콘텐츠에 연결돼 있다. 버전과 상태의 409 보다 먼저 본다
+            - /sceneId: 콘텐츠의 현재 revision 에 있는 장면이 아니다. If-Match 도 지난 것이면 409 VERSION_CONFLICT 가 먼저다
+            - /answer: saveDraft 와 같다
+            - /answer/...: 찾은 장면 객체 안의 위치(/answer/narration)
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/conversations/{conversationId}/messages:
@@ -2658,6 +2783,12 @@ components:
       in: path
       required: true
       schema: { $ref: '#/components/schemas/Uuid' }
+    ContentIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: 저장할 콘텐츠의 조회가 준 ETag 하나. 없거나 약한 ETag, 별표, 여러 값이면 400 이다
+      schema: { type: string, pattern: '^"[1-9][0-9]{0,8}"$' }
     RevisionNo:
       name: revisionNo
       in: path
@@ -2925,7 +3056,7 @@ components:
             additionalProperties: false
             required: [path, reason]
             properties:
-              path: { description: 요청 본문의 JSON Pointer 또는 매개변수 이름, type: string }
+              path: { description: 요청 본문의 JSON Pointer 또는 매개변수 이름. 초안을 저장할 때 /answer 로 시작하면 고른 답변 안의 위치다, type: string }
               reason: { type: string, minLength: 1 }
 
     Uuid:
@@ -3428,8 +3559,74 @@ components:
           description: seq 순서
           type: array
           items: { $ref: '#/components/schemas/Scene' }
+        source:
+          description: 대화의 답변으로 만든 revision 에만 있다. 직접 편집했으면 null
+          oneOf:
+            - $ref: '#/components/schemas/RevisionSource'
+            - type: 'null'
+    RevisionSource:
+      description: revision 을 만든 대화의 답변. 저장할 때 옮겨 적은 값이고 내용 해시에 들어가지 않는다
+      type: object
+      required: [conversationId, messageId, sceneSeq, template, provider, model, importedFrom]
+      properties:
+        conversationId: { $ref: '#/components/schemas/Uuid' }
+        messageId: { $ref: '#/components/schemas/Uuid' }
+        sceneSeq: { description: 장면 하나만 바꿔 만든 revision 이면 그 seq. 전체를 저장했으면 null, type: [integer, 'null'], minimum: 1, maximum: 60 }
+        template:
+          description: 답변의 질문을 만든 템플릿 버전. 직접 쓴 질문과 가져온 답변은 null
+          oneOf:
+            - $ref: '#/components/schemas/TemplateRef'
+            - type: 'null'
+        provider:
+          description: 가져온 답변이면 null
+          oneOf:
+            - $ref: '#/components/schemas/TextProvider'
+            - type: 'null'
+        model: { description: 가져온 답변이면 null, type: [string, 'null'] }
+        importedFrom:
+          description: 사람이 가져온 답변에만 있다
+          oneOf:
+            - $ref: '#/components/schemas/ImportedFrom'
+            - type: 'null'
+    RevisionDiff:
+      type: object
+      required: [from, to, identical, titleChanged, scenes]
+      properties:
+        from: { $ref: '#/components/schemas/RevisionSummary' }
+        to: { $ref: '#/components/schemas/RevisionSummary' }
+        identical: { description: 두 revision 의 contentHash 가 같다, type: boolean }
+        titleChanged: { type: boolean }
+        scenes:
+          description: seq 순서. 장면이 많은 쪽의 수만큼 있다
+          type: array
+          minItems: 1
+          maxItems: 60
+          items: { $ref: '#/components/schemas/SceneDiff' }
+    SceneDiff:
+      type: object
+      required: [seq, change, changedFields, fromSceneId, toSceneId]
+      properties:
+        seq: { type: integer, minimum: 1, maximum: 60 }
+        change: { $ref: '#/components/schemas/SceneChange' }
+        changedFields:
+          description: change 가 CHANGED 일 때만 비어 있지 않다
+          type: array
+          items: { type: string, enum: [durationMs, narration, caption, imagePrompt, videoPrompt] }
+        fromSceneId:
+          description: ADDED 면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        toSceneId:
+          description: REMOVED 면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+    SceneChange:
+      type: string
+      enum: [UNCHANGED, CHANGED, ADDED, REMOVED]
     ContentEdit:
-      description: 새 revision 의 전체 내용. 글자는 NFC 로 정규화한 것만 받고, 줄바꿈 말고는 제어 문자를 받지 않는다. 보이지 않는 태그 문자와 방향 제어 문자도 받지 않는다. title 은 한 줄이다
+      description: 새 revision 의 전체 내용. contracts/script-draft.schema.json 과 같은 모양이다. 글자는 NFC 로 정규화한 것만 받고, 줄바꿈 말고는 제어 문자를 받지 않는다. 보이지 않는 태그 문자와 방향 제어 문자도 받지 않는다. title 은 한 줄이다
       type: object
       additionalProperties: false
       required: [title, scenes]
@@ -3705,6 +3902,32 @@ components:
           oneOf:
             - $ref: '#/components/schemas/AnswerFormat'
             - type: 'null'
+    DraftSave:
+      type: object
+      additionalProperties: false
+      required: [messageId, contentId]
+      properties:
+        messageId: { description: 이 대화의 끝난 답변, $ref: '#/components/schemas/Uuid' }
+        contentId: { description: 저장할 콘텐츠. If-Match 는 이 콘텐츠의 ETag 다, $ref: '#/components/schemas/Uuid' }
+    SceneDraftSave:
+      type: object
+      additionalProperties: false
+      required: [messageId, contentId, sceneId]
+      properties:
+        messageId: { description: 이 대화의 끝난 답변, $ref: '#/components/schemas/Uuid' }
+        contentId: { description: 저장할 콘텐츠. If-Match 는 이 콘텐츠의 ETag 다, $ref: '#/components/schemas/Uuid' }
+        sceneId: { description: 콘텐츠의 현재 revision 에 있는 장면, $ref: '#/components/schemas/Uuid' }
+    DraftSaved:
+      type: object
+      required: [contentId, version, state, revisionId, revisionNo, contentHash, created]
+      properties:
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        version: { description: 저장한 뒤의 콘텐츠 버전, type: integer, minimum: 1 }
+        state: { $ref: '#/components/schemas/ContentState' }
+        revisionId: { description: 콘텐츠의 현재 revision, $ref: '#/components/schemas/Uuid' }
+        revisionNo: { type: integer, minimum: 1 }
+        contentHash: { $ref: '#/components/schemas/Sha256' }
+        created: { description: false 면 현재 revision 과 내용이 같아 저장하지 않았다, type: boolean }
     ImportedTurn:
       type: object
       required: [userMessage, answer]

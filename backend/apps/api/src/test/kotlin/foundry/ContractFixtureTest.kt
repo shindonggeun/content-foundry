@@ -29,6 +29,7 @@ class ContractFixtureTest {
         "asset-ref" to "asset-ref.schema.json",
         "usage-receipt" to "usage-receipt.schema.json",
         "push-message-v1" to "push-message-v1.schema.json",
+        "script-draft" to "script-draft.schema.json",
     )
 
     @Test

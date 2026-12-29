@@ -25,7 +25,28 @@ class RevisionSummary(
     val createdAt: Instant,
 )
 
-class Revision(val contentId: UUID, val summary: RevisionSummary, val scenes: List<Scene>)
+/**
+ * [source] 는 대화의 답변으로 만든 revision 에만 있다. 직접 편집했으면 null.
+ * [replacedSeq] 는 그중 장면 하나만 바꿔 만든 revision 에만 있는 그 장면의 자리다.
+ */
+class Revision(
+    val contentId: UUID,
+    val summary: RevisionSummary,
+    val scenes: List<Scene>,
+    val source: RevisionSource?,
+    val replacedSeq: Int?,
+)
+
+/** revision 을 만든 대화의 답변. 저장할 때 옮겨 적은 값이다. content 는 conversation 을 참조하지 않아 글자로 받는다. */
+data class RevisionSource(
+    val conversationId: UUID,
+    val messageId: UUID,
+    val templateId: UUID? = null,
+    val templateVersion: Int? = null,
+    val provider: String? = null,
+    val model: String? = null,
+    val importedFrom: String? = null,
+)
 
 class Scene(val id: UUID, val seq: Int, val content: SceneDraft)
 
