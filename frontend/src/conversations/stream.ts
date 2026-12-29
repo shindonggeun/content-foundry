@@ -1,5 +1,5 @@
 import { ApiError, errorFrom, postJson } from '@/api/client';
-import type { AnswerAccepted, Message } from '@/api/conversations';
+import type { AnswerAccepted, Message, MessageTemplate } from '@/api/conversations';
 
 const SILENCE_CHECK_MS = 5_000;
 /** 서버는 10초마다 보내고 화면 서버는 30초 침묵에서 끊는다. */
@@ -19,7 +19,7 @@ type SendOptions = {
  */
 export async function sendMessage(
   conversationId: string,
-  text: string,
+  text: string | MessageTemplate,
   { csrfToken, idempotencyKey, signal, onAccepted, onDelta }: SendOptions,
 ): Promise<Message> {
   const controller = new AbortController();
@@ -32,7 +32,7 @@ export async function sendMessage(
   let status: number | null = null;
   try {
     const response = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
-      ...postJson({ text }, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+      ...postJson(typeof text === 'string' ? { text } : { template: text }, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
       signal: controller.signal,
     });
     status = response.status;
