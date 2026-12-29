@@ -49,12 +49,12 @@ class ProgressStreamer(
     override var stopping = false
 
     /**
-     * [lastEventId] 가 지금의 [ContentProgress.id] 면 바뀔 때까지 보내지 않는다. 다른 값은 틀렸거나 오래된 것이므로
+     * 클라이언트가 이미 가진 [knownId] 가 지금의 [ContentProgress.id] 면 바뀔 때까지 보내지 않는다. 다른 값은 틀렸거나 오래된 것이므로
      * 가리지 않고 지금 상태를 보낸다.
      * @throws ResourceNotFoundException 콘텐츠가 없거나 채널의 멤버가 아니다. [client] 에 쓰기 전이다
      */
-    fun stream(session: Session, contentId: UUID, lastEventId: String?, client: ProgressClient) {
-        val current = store.findByMember(contentId, session.actor.userId) ?: throw ResourceNotFoundException()
+    fun stream(session: Session, contentId: UUID, knownId: String?, client: ProgressClient) {
+        val current = find(session, contentId)
         val connection = StreamConnection(client, time)
         if (!slots.tryAcquire()) {
             connection.send {
@@ -64,19 +64,27 @@ class ProgressStreamer(
             return
         }
         try {
-            if (connection.send { open(RETRY) }) follow(session, current, lastEventId, connection)
+            if (connection.send { open(RETRY) }) follow(session, current, knownId, connection)
         } finally {
             slots.release()
         }
     }
 
+    /** 스트림을 열지 않고 볼 수 있는지만 확인한다. */
+    fun requireVisible(session: Session, contentId: UUID) {
+        find(session, contentId)
+    }
+
+    private fun find(session: Session, contentId: UUID): ContentProgress =
+        store.findByMember(contentId, session.actor.userId) ?: throw ResourceNotFoundException()
+
     private fun follow(
-        session: Session, first: ContentProgress, lastEventId: String?, connection: StreamConnection<ProgressClient>,
+        session: Session, first: ContentProgress, knownId: String?, connection: StreamConnection<ProgressClient>,
     ) {
         val startedAt = time.markNow()
         var readAt = startedAt
         var current = first
-        var sentId = lastEventId
+        var sentId = knownId
         while (true) {
             val connected = when {
                 current.id != sentId -> connection.send { snapshot(current) }

@@ -253,10 +253,10 @@
 | --- | --- |
 | `retry:` | 항상 첫 줄. 다시 연결할 때까지의 밀리초. 보통 3000, 자리가 없으면 10000 |
 | `event: snapshot` | 처음 한 번, 그 뒤로는 바뀐 뒤 약 1초 안에. `data`는 `{contentId, version, state, revisionNo, jobs}`이고 `jobs`는 현재 revision을 대상으로 하는 작업의 상태별 개수 |
-| `id:` | snapshot마다 하나. 콘텐츠의 버전과, 그 작업들의 ID, 상태, generation을 묶은 값으로 만든다. 형식에 기대지 않는다 |
+| `id:` | snapshot마다 하나. 콘텐츠의 버전과, 모든 revision을 대상으로 하는 작업의 ID, 상태, generation을 묶은 값으로 만든다. 형식에 기대지 않는다 |
 | `:` | 10초 동안 보낸 것이 없을 때의 heartbeat |
 
-- 작업의 상태가 바뀌어도 `version`은 그대로다. 화면은 사건이 올 때마다 콘텐츠와 작업 목록을 다시 읽는다. 한 스트림 안에서 `version`은 줄지 않는다.
+- 작업의 상태가 바뀌어도 `version`은 그대로다. 지난 revision의 작업이 바뀌면 `jobs`도 그대로인 사건이 온다. 새 revision 때문에 막힌 작업이 그렇다. 화면은 사건이 올 때마다 콘텐츠와 작업 목록을 다시 읽는다. 한 스트림 안에서 `version`은 줄지 않는다.
 - 브라우저가 보낸 `Last-Event-ID`가 지금의 `id`와 같으면 바뀔 때까지 heartbeat만 보낸다. 다르거나 없거나 형식이 틀리면 지금 상태를 보낸다. 400으로 거절하면 `EventSource`가 멈춘다.
 - 형식 오류 400, 세션 401, 권한 404는 스트림을 열기 전에 보통의 오류 본문으로 답한다.
 - 서버는 1초마다 세션과 멤버십을 다시 확인한다. 로그아웃, 세션 만료, 사용자 비활성, 2단계 인증 대기, 멤버십 상실이면 그 뒤의 변경을 보내지 않고 닫는다. 이유는 알리지 않는다. 다시 연결하면 401이나 404를 받는다. 스트림을 열어 두어도 세션의 만료는 늘지 않는다.
@@ -569,7 +569,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 | 파일 | 스키마가 막는 것 | P1 이후 코드가 검사 |
 | --- | --- | --- |
-| `kafka/event-envelope-v1.schema.json` | 16개 키 누락, `jobId`와 `dispatchGeneration` 중 하나만 있음, `CONTENT`·`TOPIC`인데 해당 ID 없음, `revisionId`만 있고 `contentId` 없음 | `aggregateId`가 채널·주제·콘텐츠 ID와 같은지, 이벤트별 `payload`와 필수 ID, 세대와 버전이 현재 값인지 |
+| `kafka/event-envelope-v1.schema.json` | 16개 키 누락, `jobId`와 `dispatchGeneration` 중 하나만 있음, `CONTENT`·`TOPIC`인데 해당 ID 없음, `revisionId`만 있고 `contentId` 없음 | `aggregateId`가 채널·콘텐츠 ID와 같은지(주제가 대상인 이벤트는 아직 없음), 이벤트별 `payload`와 필수 ID, 세대와 버전이 현재 값인지 |
 | `claim-pack.schema.json` | 정의하지 않은 필드, 개수와 길이 초과, 사용자 정보나 공백이 든 URL, 지지 근거 없는 `SUPPORTED`·`PARTIAL`, 반박 근거 없는 `CONTRADICTED` | 출처 버전이 실제로 있고 같은 채널인지([검색과 원문 읽기](#검색과-원문-읽기)의 검색 결과는 출처 버전이 아니다), 주장 ID 중복, 근거가 주장을 뒷받침하는지(사람 검수), URL 접근 제한 |
 | `asset-ref.schema.json` | 정해진 모양이 아닌 `objectKey`, `kind`에 맞지 않는 `mediaType`, 길이 없는 영상·음성, 공개 가능으로 표시한 모의 결과 | `objectKey`의 채널·에셋 ID가 본문과 같은지, 실제 파일의 해시·크기·유형이 적힌 값과 같은지 |
 | `usage-receipt.schema.json` | 숫자형·음수·지수·뒤 0이 붙은 금액, 모르는 단위, 사용량 없는 `SETTLED`, 사용량이나 현금을 적은 `UNKNOWN`(모의 요청의 현금 0은 예외), 사용량이나 현금이 있는 `RELEASED`, 현금이 나간 모의 요청 | 같은 요청의 중복 정산, 예약한 단위·한도와의 대조, 예상 최대치 초과 |

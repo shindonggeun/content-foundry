@@ -37,7 +37,12 @@ internal class EnvelopeReader(json: JsonMapper, value: String?) {
 
     init {
         val aggregateId = uuid("aggregateId")
-        if (text("aggregateType") == "CHANNEL" && aggregateId != channelId) throw RejectedEnvelopeException("aggregateId")
+        val expected = when (text("aggregateType")) {
+            "CHANNEL" -> channelId
+            "CONTENT" -> uuid("contentId")
+            else -> aggregateId
+        }
+        if (aggregateId != expected) throw RejectedEnvelopeException("aggregateId")
     }
 
     fun text(name: String, format: Regex? = null): String = envelope.path(name)

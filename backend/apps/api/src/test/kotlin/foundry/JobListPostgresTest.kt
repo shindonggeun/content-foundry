@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.adapter.persistence.listSql
 import foundry.application.auth.Actor
 import foundry.application.auth.PasswordHasher
 import foundry.application.content.ScriptApprovals
@@ -38,6 +39,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import java.time.Duration
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** 채널의 작업 목록. P1-15 의 채널 경계 */
@@ -156,6 +158,31 @@ class JobListPostgresTest @Autowired constructor(
             """,
         ).param("channel", channel).update()
         assertEquals(runs.reversed().take(limit).map { "$it" }, list("limit=$limit").ids())
+    }
+
+    /** 화면이 진행 스트림의 사건마다 읽으므로 채널에 쌓인 작업을 훑으면 안 된다. */
+    @Test
+    fun `the jobs of a content are found by its revisions`() {
+        val run = session.startRun(port, channel)
+        val plan = beans.getBean(TransactionTemplate::class.java).execute { transaction ->
+            transaction.setRollbackOnly()
+            jdbc.sql(
+                """
+                INSERT INTO jobs (id, channel_id, subject_type, subject_id, subject_version, type, parameter_hash, status, trace_id)
+                SELECT done.id, channel_id, subject_type, subject_id, 0, type, encode(sha256(done.id::text::bytea), 'hex'), 'SUCCEEDED', 'trace'
+                FROM (SELECT * FROM jobs WHERE id = ?) one, LATERAL (SELECT gen_random_uuid() AS id FROM generate_series(1, 5000)) done
+                """,
+            ).param(run).update()
+            jdbc.sql("ANALYZE jobs").update()
+            jdbc.sql("EXPLAIN ${listSql(byContent = true)}").params(
+                mapOf(
+                    "channelId" to channel, "types" to "DISCOVERY_RUN", "status" to null, "contentId" to UUID.randomUUID(),
+                    "afterCreatedAt" to OffsetDateTime.parse("9999-01-01T00:00:00Z"), "afterId" to UUID(-1, -1), "limit" to 21,
+                ),
+            ).query { rs, _ -> rs.getString(1) }.list().joinToString("\n")
+        }.orEmpty()
+        assertTrue("using jobs_revision_created_idx" in plan, plan)
+        assertFalse("Seq Scan on jobs" in plan, plan)
     }
 
     private fun script(channel: UUID = this.channel) =

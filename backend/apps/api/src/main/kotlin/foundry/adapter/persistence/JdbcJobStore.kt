@@ -48,6 +48,24 @@ internal const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
 
 internal fun typeNames(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
+private const val OF_CONTENT = "AND j.revision_id IN (SELECT r.id FROM content_revisions r WHERE r.content_id = :contentId)"
+
+/** 콘텐츠의 조건은 거를 때만 붙인다. `:contentId IS NULL OR` 로 쓰면 인덱스를 타지 못하고 채널의 작업을 모두 훑는다. */
+internal fun listSql(byContent: Boolean) = """
+    WITH page AS (
+        SELECT * FROM jobs j
+        WHERE j.channel_id = :channelId AND $KNOWN_TYPE
+          AND (CAST(:status AS varchar) IS NULL OR j.status = :status)
+          ${if (byContent) OF_CONTENT else ""}
+          AND (j.created_at, j.id) < (:afterCreatedAt, :afterId)
+        ORDER BY j.created_at DESC, j.id DESC
+        LIMIT :limit
+    )
+    SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
+    FROM page j LEFT JOIN job_attempts a ON a.job_id = j.id
+    ORDER BY j.created_at DESC, j.id DESC, a.attempt_no
+    """
+
 /*
  * 아래 세 문장의 시각은 CURRENT_TIMESTAMP 로 비교한다. clock_timestamp() 는 부를 때마다 달라 부분 인덱스
  * (`jobs_retry_due_idx`, `jobs_lease_expiry_idx`)의 범위 조건이 되지 못하고, 그 상태의 행을 모두 읽어 거른다.
@@ -157,27 +175,11 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         after: JobPosition?,
         limit: Int,
     ): List<Job> = jdbc
-        .sql(
-            """
-            WITH page AS (
-                SELECT * FROM jobs j
-                WHERE j.channel_id = :channelId AND $KNOWN_TYPE
-                  AND (CAST(:status AS varchar) IS NULL OR j.status = :status)
-                  AND (CAST(:contentId AS uuid) IS NULL
-                       OR j.revision_id IN (SELECT r.id FROM content_revisions r WHERE r.content_id = :contentId))
-                  AND (j.created_at, j.id) < (:afterCreatedAt, :afterId)
-                ORDER BY j.created_at DESC, j.id DESC
-                LIMIT :limit
-            )
-            SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
-            FROM page j LEFT JOIN job_attempts a ON a.job_id = j.id
-            ORDER BY j.created_at DESC, j.id DESC, a.attempt_no
-            """,
-        )
+        .sql(listSql(byContent = contentId != null))
         .param("channelId", channelId)
         .param("types", typeNames(JobType.entries))
         .param("status", status?.name)
-        .param("contentId", contentId)
+        .let { if (contentId == null) it else it.param("contentId", contentId) }
         .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
         .param("afterId", (after ?: START).id)
         .param("limit", limit)

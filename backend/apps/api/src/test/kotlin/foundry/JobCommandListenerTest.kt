@@ -86,6 +86,15 @@ class JobCommandListenerTest {
     fun `a wrong field is rejected by name`(field: String, from: String, to: String) =
         assertRejected(field, envelope.replace(from, to))
 
+    @Test
+    fun `an envelope of a content names it as the aggregate`() {
+        val content = "00000000-0000-4000-8000-000000000009"
+        val named = envelope.replace(""""CHANNEL","aggregateId":"$channel"""", """"CONTENT","aggregateId":"$content","contentId":"$content"""")
+        assertEquals(command, read(named))
+        assertRejected("aggregateId", named.replace(""""aggregateId":"$content"""", """"aggregateId":"$channel""""))
+        assertRejected("contentId", named.replace(""""contentId":"$content"""", """"contentId":null"""))
+    }
+
     @ParameterizedTest
     @ValueSource(strings = ["", "[]", "\"text\""])
     fun `a body that is not an envelope is rejected`(body: String) = assertRejected("schemaVersion", body)

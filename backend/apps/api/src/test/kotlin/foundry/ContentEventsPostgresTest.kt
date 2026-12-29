@@ -69,7 +69,7 @@ class ContentEventsPostgresTest @Autowired constructor(
         script = ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = false), channel)
     }
 
-    /** 작업은 콘텐츠의 버전을 올리지 않지만 새 사건이 된다. 지난 revision 의 작업은 세지 않는다. */
+    /** 작업은 콘텐츠의 버전을 올리지 않지만 새 사건이 된다. 지난 revision 의 작업은 세지 않지만 바뀌면 알린다. */
     @Test
     fun `every change arrives as the whole progress and the version never goes back`() {
         val expiresAt = sessionExpiry()
@@ -98,6 +98,8 @@ class ContentEventsPostgresTest @Autowired constructor(
             assertNotEquals(before, stream.lastEventId)
 
             script.edit()
+            stream.assertNext(version = 4, "SCRIPT_READY", revisionNo = 2)
+            change(job.id, "status = 'CANCELLED'")
             stream.assertNext(version = 4, "SCRIPT_READY", revisionNo = 2)
         }
         assertEquals(expiresAt, sessionExpiry(), "스트림이 세션의 만료를 늘리지 않는다")
@@ -193,6 +195,19 @@ class ContentEventsPostgresTest @Autowired constructor(
             it.assertNext(version = 2, "DRAFT", revisionNo = 1)
             assertEquals(3000, it.retry, "자리를 돌려받았다")
         }
+    }
+
+    /** 본문이 없는 응답은 끊겨도 알 수 없다. 자리를 잡으면 10분 동안 돌려주지 않아 아래의 스트림이 열리지 않는다. */
+    @Test
+    fun `a head request does not take a place`() {
+        val head = { content: UUID -> request(port, "HEAD", "/api/v1/contents/$content/events", *session.headers) }
+        repeat(50) {
+            val response = head(script.content)
+            assertEquals(200, response.statusCode())
+            assertEquals("text/event-stream;charset=UTF-8", response.headers().firstValue("Content-Type").get())
+        }
+        assertEquals(404, head(UUID.randomUUID()).statusCode())
+        openInPlace().close()
     }
 
     /** 앞 테스트가 끊은 스트림은 서버가 다음에 쓸 때(길면 10초)까지 자리를 갖고 있어, 자리가 날 때까지 다시 연다. */

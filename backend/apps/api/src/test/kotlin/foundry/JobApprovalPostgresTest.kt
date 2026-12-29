@@ -29,6 +29,7 @@ import foundry.support.WorkflowTest
 import foundry.support.count
 import foundry.support.insertDecision
 import foundry.support.randomKey
+import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -38,6 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.ApplicationContext
+import org.springframework.dao.DataAccessException
 import org.springframework.dao.DuplicateKeyException
 import java.sql.DriverManager
 import java.util.UUID
@@ -87,6 +89,18 @@ class JobApprovalPostgresTest @Autowired constructor(
     fun `an approval that ended after the job was made blocks it`(stale: Stale) {
         val job = script.start(revision, script.decide(revision))
         stale.happen()
+        assertBlocked(job)
+    }
+
+    /** 무시한 기록만 남으면 같은 명령을 다시 받아도 작업이 READY 로 멈춰 있다. */
+    @Test
+    fun `a job that could not be blocked is judged again`() {
+        val job = script.start(revision, script.decide(revision))
+        Stale.NEW_REVISION.happen()
+        workflow.jdbc.whileFailing("UPDATE", "jobs", "NEW.id = '${job.id}'") {
+            assertThrows(DataAccessException::class.java) { acceptance.accept(workflow.command(job)) }
+        }
+        assertEquals("READY" to emptyMap<UUID, String>(), workflow.status(job) to workflow.inbox())
         assertBlocked(job)
     }
 
