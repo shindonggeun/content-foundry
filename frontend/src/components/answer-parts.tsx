@@ -1,6 +1,8 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { AnswerReason, AnswerState, ImportedFrom, Message } from '@/api/conversations';
+import { AnswerMarkdown } from './answer-markdown';
 import { localTime } from './file-parts';
+import { button } from './styles';
 
 // 계약에 값이 늘면 여기서 타입 검사가 실패한다
 export const ANSWER_STATES: Record<AnswerState, string> = {
@@ -51,6 +53,32 @@ const sourceOf = (answer: NonNullable<Message['answer']>) => {
 export const mayHaveUsedQuota = ({ text, answer }: Message) =>
   text !== '' || !(answer?.reason && REASONS[answer.reason].unused);
 
+/** 서식이 아닌 원문을 복사한다. */
+function CopyAnswer({ text }: { text: string }) {
+  const [copied, setCopied] = useState<boolean | null>(null);
+  // HTTPS 나 localhost 가 아니면 없다
+  const clipboard = navigator.clipboard as Clipboard | undefined;
+  if (!clipboard) return null;
+
+  const copy = () =>
+    clipboard.writeText(text).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={button} onClick={() => void copy()}>
+        답변 복사
+      </button>
+      {/* 화면의 상태 알림(role=status)은 하나만 둔다 */}
+      <span aria-live="polite" className="text-sm text-muted">
+        {copied !== null && (copied ? '복사했습니다' : '복사하지 못했습니다')}
+      </span>
+    </div>
+  );
+}
+
 /** 이어 받는 중에는 마지막 답변만 다시 그린다. */
 export const MessageItem = memo(function MessageItem({ message }: { message: Message }) {
   const { role, text, createdAt, answer } = message;
@@ -62,7 +90,12 @@ export const MessageItem = memo(function MessageItem({ message }: { message: Mes
       {answer && answer.omittedMessages !== null && answer.omittedMessages > 0 && (
         <p className="text-sm text-muted">앞 메시지 {answer.omittedMessages}개는 길이나 빈 답변 때문에 함께 보내지 않았습니다</p>
       )}
-      {text && <div className="leading-7 break-words whitespace-pre-wrap">{text}</div>}
+      {text &&
+        (role === 'USER' ? (
+          <div className="leading-7 break-words whitespace-pre-wrap">{text}</div>
+        ) : (
+          <AnswerMarkdown text={text} streaming={answer?.state === 'STREAMING'} />
+        ))}
       {answer && (
         <>
           <p className={answer.state === 'COMPLETED' || answer.state === 'STREAMING' ? 'text-sm text-muted' : 'font-semibold text-danger'}>
@@ -70,6 +103,7 @@ export const MessageItem = memo(function MessageItem({ message }: { message: Mes
             {answer.reason && `. ${REASONS[answer.reason].text}`}
           </p>
           <p className="text-sm break-all text-muted">{sourceOf(answer)}</p>
+          {text && answer.state !== 'STREAMING' && <CopyAnswer text={text} />}
         </>
       )}
     </li>

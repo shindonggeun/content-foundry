@@ -311,4 +311,42 @@ test.describe('화면 서버를 거친 조각', () => {
     await expect(messages(page).last()).toContainText('끝난 답변');
     await expect(messages(page).last()).toContainText('답변 완료');
   });
+
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`넓은 서식이 섞인 답변이 화면을 넓히지 않는다 (${colorScheme})`, async ({ page }) => {
+      const long = 'a'.repeat(300);
+      const row = (cell: string) => `|${` ${cell} |`.repeat(8)}`;
+      const markdown = [
+        `## ${long}`,
+        `- ${long} \`${long}\``,
+        [row('항목 이름'), row('---'), row('넓은 표의 칸')].join('\n'),
+        `\`\`\`\n${long}\n\`\`\``,
+        '![그림](https://images.example.invalid/a.png)',
+        `[문서](https://docs.example.invalid/${long})`,
+      ].join('\n\n');
+      current = [message(1, '질문', null), message(2, markdown, 'COMPLETED')];
+      const outside: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).hostname !== '127.0.0.1') outside.push(request.url());
+      });
+      await page.emulateMedia({ colorScheme });
+      await page.goto(`/conversations/view?id=${conversation.conversationId}`);
+      const table = page.getByRole('group', { name: '표' });
+      const code = page.getByRole('group', { name: '코드' });
+      await expect(table).toBeVisible();
+      await expect(page.getByRole('link', { name: '문서' })).toBeVisible();
+      await expect(page.getByText('(docs.example.invalid)')).toBeVisible();
+      await expect(page.locator('main img')).toHaveCount(0);
+      for (const viewport of [PHONE, PC]) {
+        await page.setViewportSize(viewport);
+        await expectNoOverflow(page);
+        if (viewport === PHONE) {
+          for (const scroller of [table, code]) {
+            expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+          }
+        }
+      }
+      expect(outside).toEqual([]);
+    });
+  }
 });

@@ -51,6 +51,8 @@ export const threadQuery = (userId: string, conversationId: string) =>
   });
 
 const MINUTE_MS = 60_000;
+/** 그릴 때마다 답변 전체의 서식을 다시 읽는다. 조각마다 그리면 긴 답변에서 화면이 멈춘다. */
+const DRAW_EVERY_MS = 100;
 
 /** 연결을 끊으면 서버가 공급사 호출도 끊는다. 화면을 옮겨도 받고, 로그아웃하거나 세션이 끝나 사라지면 끊는다. */
 export function AnswersProvider({ children }: { children: ReactNode }) {
@@ -90,6 +92,11 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
 
     // 캐시가 비어 있던 동안의 조각도 잃지 않게 받은 글 전체를 여기에 모은다
     let answer: Message | null = null;
+    let drawing: ReturnType<typeof setTimeout> | undefined;
+    const draw = () => {
+      drawing = undefined;
+      if (answer && !signal.aborted) put(answer);
+    };
     show('sending');
     try {
       const finished = await sendMessage(conversationId, text, {
@@ -109,15 +116,18 @@ export function AnswersProvider({ children }: { children: ReactNode }) {
         onDelta: (piece) => {
           if (!answer) return;
           answer = { ...answer, text: answer.text + piece };
-          put(answer);
+          drawing ??= setTimeout(draw, DRAW_EVERY_MS);
         },
       });
+      clearTimeout(drawing);
       if (signal.aborted) return;
       put(finished);
       setActivity(conversationId, null);
       if (finished.answer?.state !== 'COMPLETED') recheckConnection();
     } catch (failure) {
+      clearTimeout(drawing);
       if (signal.aborted) return;
+      draw();
       const error = failure as ApiError;
       if (answer) setActivity(conversationId, null);
       else show('failed', { error });
