@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.content.ScriptApprovals
 import foundry.application.job.AcceptResult
 import foundry.application.job.AcceptedJob
 import foundry.application.job.ExecutionSlots
@@ -24,6 +23,7 @@ import foundry.application.job.PermanentJobException
 import foundry.application.job.Resolution
 import foundry.application.job.RetryableJobException
 import foundry.domainlayer.channel.application.service.ChannelAccess
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.global.audit.AuditStore
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest

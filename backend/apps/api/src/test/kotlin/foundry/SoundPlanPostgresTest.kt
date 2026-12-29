@@ -6,8 +6,8 @@ import foundry.application.audio.SoundPlan
 import foundry.application.audio.SoundPlanCheck
 import foundry.application.audio.SoundPlanRequest
 import foundry.application.audio.SoundPlanService
-import foundry.application.content.ContentService
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.content.application.service.ContentService
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.support.PostgresApiTest

@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.application.content.RevisionDraft
-import foundry.application.content.SceneDraft
+import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.SceneDraft
 
 /** 장면 둘짜리 내용. 첫 장면은 이미지, 둘째 장면은 영상 프롬프트만 있다. */
 val sampleDraft = RevisionDraft(

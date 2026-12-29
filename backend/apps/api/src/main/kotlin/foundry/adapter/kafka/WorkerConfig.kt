@@ -1,7 +1,6 @@
 package foundry.adapter.kafka
 
 import foundry.adapter.metrics.JobMetrics
-import foundry.application.content.ScriptApprovals
 import foundry.application.job.ExecutionSlots
 import foundry.application.job.InboxStore
 import foundry.application.job.JobAcceptance
@@ -10,6 +9,7 @@ import foundry.application.job.JobHandler
 import foundry.application.job.JobRunner
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties

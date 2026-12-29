@@ -1,7 +1,6 @@
 package foundry
 
 import foundry.adapter.persistence.listSql
-import foundry.application.content.ScriptApprovals
 import foundry.application.job.AcceptResult
 import foundry.application.job.InboxStore
 import foundry.application.job.JobAcceptance
@@ -13,6 +12,7 @@ import foundry.application.job.OutboxStore
 import foundry.application.job.RetryableJobException
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
 import foundry.support.TestSession

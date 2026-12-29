@@ -1,6 +1,5 @@
 package foundry.adapter.persistence
 
-import foundry.application.content.ContentState
 import foundry.application.discovery.CandidatePosition
 import foundry.application.discovery.CandidateStatus
 import foundry.application.discovery.NewSignal
@@ -12,6 +11,7 @@ import foundry.application.discovery.Signal
 import foundry.application.discovery.SignalKind
 import foundry.application.discovery.TopicCandidate
 import foundry.application.discovery.TopicCandidateStore
+import foundry.domainlayer.content.domain.model.ContentState
 import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid

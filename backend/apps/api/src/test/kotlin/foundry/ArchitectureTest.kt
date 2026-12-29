@@ -116,7 +116,7 @@ class ArchitectureTest {
 
     private companion object {
         /** 옮기기를 마친 도메인. 이슈마다 여기에 더하고, 모두 옮기면 [legacy] 와 함께 지운다. */
-        val MOVED = setOf("asset", "auth", "channel", "connection", "storage", "topic")
+        val MOVED = setOf("asset", "auth", "channel", "connection", "content", "storage", "topic")
 
         /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
         val LEGACY_ADAPTERS = setOf(
@@ -148,7 +148,7 @@ class ArchitectureTest {
         )
 
         /** 이전 패키지 이름과 소속 도메인이 다른 진입점 파일. 패키지 이름의 도메인을 옮길 때 소속 도메인으로 먼저 간다. */
-        val REHOMED = mapOf("ContentEventController.kt" to "job", "WebActivityController.kt" to "conversation")
+        val REHOMED = mapOf("WebActivityController.kt" to "conversation")
 
         /** 다른 도메인의 어댑터를 쓰는 곳 (docs/system-design.md). 늘리지 않는다. */
         val ADAPTER_CROSSINGS = setOf("conversation>prompt", "notification>auth", "discovery>search", "notification>job", "text>connection")
