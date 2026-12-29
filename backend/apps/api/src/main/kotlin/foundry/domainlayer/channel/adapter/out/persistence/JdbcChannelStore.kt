@@ -1,6 +1,7 @@
 package foundry.domainlayer.channel.adapter.out.persistence
 
 import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.ChannelNameStore
 import foundry.domainlayer.channel.application.port.out.ChannelStore
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.domain.model.ChannelRole
@@ -12,19 +13,22 @@ import java.sql.ResultSet
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
+private const val COLUMNS = "id, slug, name, locale, zone_id, created_at"
+
 /** `channels`, `channel_members` */
 @Repository
-class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore {
+class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelNameStore {
     override fun insert(id: UUID, channel: NewChannel): Channel? = jdbc
         .sql(
             """
-            INSERT INTO channels (id, slug, locale, zone_id) VALUES (:id, :slug, :locale, :zoneId)
+            INSERT INTO channels (id, slug, name, locale, zone_id) VALUES (:id, :slug, :name, :locale, :zoneId)
             ON CONFLICT (slug) DO NOTHING
-            RETURNING id, slug, locale, zone_id, created_at
+            RETURNING $COLUMNS
             """,
         )
         .param("id", id)
         .param("slug", channel.slug)
+        .param("name", channel.name)
         .param("locale", channel.locale)
         .param("zoneId", channel.zoneId)
         .query { rs, _ -> rs.toChannel() }
@@ -48,7 +52,7 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore {
     override fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel> = jdbc
         .sql(
             """
-            SELECT c.id, c.slug, c.locale, c.zone_id, c.created_at
+            SELECT c.id, c.slug, c.name, c.locale, c.zone_id, c.created_at
             FROM channel_members m JOIN channels c ON c.id = m.channel_id
             WHERE m.user_id = :userId AND c.slug > :after
             ORDER BY c.slug
@@ -62,9 +66,23 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore {
         .query { rs, _ -> rs.toChannel() }
         .list()
 
+    override fun lock(channelId: UUID): Channel? = jdbc
+        .sql("SELECT $COLUMNS FROM channels WHERE id = :channelId FOR NO KEY UPDATE")
+        .param("channelId", channelId)
+        .query { rs, _ -> rs.toChannel() }
+        .optional().getOrNull()
+
+    override fun rename(channelId: UUID, name: String): Channel = jdbc
+        .sql("UPDATE channels SET name = :name WHERE id = :channelId RETURNING $COLUMNS")
+        .param("name", name)
+        .param("channelId", channelId)
+        .query { rs, _ -> rs.toChannel() }
+        .single()
+
     private fun ResultSet.toChannel() = Channel(
         id = uuid("id"),
         slug = getString("slug"),
+        name = getString("name"),
         locale = getString("locale"),
         zoneId = getString("zone_id"),
         createdAt = instant("created_at"),
