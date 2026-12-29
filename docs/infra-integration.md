@@ -145,7 +145,7 @@ docker buildx build --platform linux/amd64 -f backend/apps/api/api.Dockerfile -t
 docker buildx build --platform linux/amd64 -f web/web.Dockerfile -t content-foundry-web:$sha --load .
 ```
 
-이미지를 서버로 옮기는 방법(레지스트리 또는 `docker save`와 `docker load`)은 Infra 레포에서 정한다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.
+[Jenkins로 배포](#jenkins로-배포)하면 서버의 agent가 그 자리에서 빌드하므로 이미지를 옮기지 않는다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.
 
 ### 환경 변수
 
@@ -173,7 +173,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | 대상 | 요청할 내용 |
 | --- | --- |
 | PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_prod`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 7개로 모두 15개이고, 앱 계정의 한도 23은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
-| Vault | `kv/content-foundry/backend/prod/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
+| Vault | `kv/content-foundry/backend/prod/env`에 위 표의 API 변수. 화면 서버의 `WEB_*` 값은 `kv/content-foundry/frontend/prod/env`에 두며 비밀값이 없다. Jenkins용 AppRole `jenkins-content-foundry`는 이 두 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
 | 정기 백업 | 이 인스턴스에는 정기 백업이 없으므로 새로 만든다. 매일 한 번 [백업 명령](#db-백업과-복원)을 실행해 DB 서버가 아닌 곳에 두고, 실패하거나 하루 넘게 새 백업이 없으면 알린다 |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
 | Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. API만 쓴다 |
@@ -182,7 +182,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | 원문 읽기의 바깥 접속 | API 컨테이너에서 DNS와 바깥의 80, 443 포트로 나갈 수 있어야 한다. API 컨테이너에서 내부 대역과 자기 공인 IP로 나가는 연결은 막고 SearXNG, DB, 파일 저장소처럼 필요한 곳만 예외로 둔다. 앱도 사설 대역을 막지만 자기 공인 IP는 구별하지 못한다 |
 | nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
 | fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
-| 배포 작업 | env 파일 생성, `docker compose up`, 실패 시 직전 이미지로 복귀(#64 이전 이미지는 제외). 동시에 하나만 실행 |
+| 배포 작업 | Jenkins 폴더 `content-foundry`와 멀티브랜치 작업 두 개([Jenkins로 배포](#jenkins로-배포)). 폴더 범위 credential `content-foundry-vault-role-id`, `content-foundry-vault-secret-id` |
 
 화면 서버 포트를 nginx 밖에서 부를 수 있으면 `X-Forwarded-For`를 지어내 주소별 시도 제한을 피할 수 있다. nginx와 화면 서버 사이는 암호화하지 않은 내부망이다. 이 구간을 믿을 수 없으면 VPN이나 TLS를 더한다.
 
@@ -306,7 +306,30 @@ bantime  = 1h
 | 종료 대기 | 45초 | 15초 | API는 처리 중인 요청을 최대 30초 기다린다. 화면 서버에 스트리밍이나 파일 전송이 남아 있으면 15초 뒤 강제로 끝난다 |
 | 로그 | 10MB 3개 | 10MB 3개 | 기존 수집기가 컨테이너 로그를 읽는지 확인한다 |
 
+### Jenkins로 배포
+
+| 작업 | Script Path | 배포하는 것 | Vault 경로 |
+| --- | --- | --- | --- |
+| `content-foundry-api` | `Jenkinsfile-api` | API | `kv/content-foundry/backend/prod/env` |
+| `content-foundry-web` | `Jenkinsfile-web` | 화면 | `kv/content-foundry/frontend/prod/env` |
+
+작업을 등록할 때 지킬 것은 다음과 같다.
+
+- **`main` 브랜치만 찾고 PR은 찾지 않는다.** 공개 저장소이므로 PR의 Jenkinsfile이 서버의 Docker를 쓰는 agent에서 돌면 안 된다. Jenkinsfile도 `main`이 아니면 끝낸다.
+- **Build with Parameters로 시작한 빌드만 배포한다.** 브랜치를 처음 찾거나 `main`이 바뀌어 시작된 빌드는 아무것도 배포하지 않는다. 처음 한 번은 이 빌드가 끝나야 파라미터가 나타난다.
+
+배포는 다음 순서로 진행한다. 처음에는 API, 화면 순서로 시작한다.
+
+1. 배포할 내용이 `main`의 CI를 통과했는지 확인한다. API는 `backend-ci`와 `web-ci`, 화면은 `web-ci`를 본다. CI가 도는 경로가 바뀌지 않은 커밋은 같은 내용을 검사한 앞선 실행으로 판단한다.
+2. Vault에서 Compose가 쓰는 값만 읽어 임시 파일로 만들고, 끝나면 지운다.
+3. 이미지를 빌드하고 컨테이너를 바꾼 뒤, 로그인하지 않은 업무 API 요청이 401인지 본다.
+4. 확인에 실패하면 직전 이미지로 되돌린다. 직전 이미지가 없는 첫 배포는 컨테이너를 멈춘다. DB는 되돌리지 않는다.
+
+이전 버전으로 되돌릴 때는 `DEPLOY_COMMIT`에 `main`의 이전 SHA를 넣는다. 먼저 [되돌리기](#되돌리기)를 읽는다. `ROLLBACK_DRILL`은 확인을 일부러 실패시켜 되돌림을 시험한다. orchestrator나 worker가 떠 있으면 API 작업은 멈추므로 [올리는 순서](#올리는-순서)를 따른다. DB 백업은 Jenkins가 하지 않는다.
+
 ### 배포
+
+Jenkins를 쓰지 않을 때의 명령이다.
 
 ```bash
 # compose 파일과 env 파일이 있는 폴더에서 실행한다

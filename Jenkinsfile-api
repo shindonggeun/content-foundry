@@ -1,0 +1,25 @@
+// Jenkins 멀티브랜치 파이프라인: content-foundry/content-foundry-api (Script Path: Jenkinsfile-api)
+// main 을 backend-server 에 배포한다. 사람이 "Build with Parameters" 로 시작한 빌드만 배포한다(ADR-062).
+// 절차: docs/infra-integration.md 의 "Jenkins 로 배포", 공통부: Jenkinsfile.deploy-common.groovy
+
+// 공개 저장소다. 다른 브랜치나 PR 의 코드가 배포 agent 에서 돌지 않게 load 보다 먼저 막는다
+if (env.CHANGE_ID || env.BRANCH_NAME != 'main') {
+    echo "${env.BRANCH_NAME} 은 배포 브랜치(main)가 아니다"
+    currentBuild.result = 'NOT_BUILT'
+    return
+}
+
+def deployPipeline
+node('builder') {
+    checkout scm
+    deployPipeline = load 'Jenkinsfile.deploy-common.groovy'
+}
+
+deployPipeline.run([
+    target          : 'api',
+    ciWorkflows     : 'backend-ci web-ci',
+    deployAgentLabel: 'deploy-backend-prod',
+    vaultPath       : 'kv/content-foundry/backend/prod/env',
+    composeFile     : 'backend/apps/api/docker-compose-api.yml',
+    imageVariable   : 'API_IMAGE',
+])
