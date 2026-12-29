@@ -190,6 +190,3 @@ class JobMetrics(private val registry: MeterRegistry) {
         val RUN_BUCKETS = seconds(1.0, 5.0, 15.0, 60.0, 300.0, 900.0, 3600.0)
     }
 }
-
-internal fun seconds(vararg values: Double): Array<Duration> =
-    values.map { Duration.ofMillis((it * 1000).toLong()) }.toTypedArray()

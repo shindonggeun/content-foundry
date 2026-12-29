@@ -122,6 +122,21 @@ class MeteredProviderTest {
         assertEquals(mapOf("exists unavailable" to 1L, "open not_found" to 1L), counted())
     }
 
+    /** 처음 생긴 미터는 첫 건을 세지 못한다. 그 호출에서 생길 수 없는 결과는 만들지 않는다. */
+    @Test
+    fun `every possible outcome has a meter before the first call`() {
+        metered(FakeProvider())
+        MeteredObjectStorage(DisabledObjectStorage, calls)
+        val queried = listOf("ok", "unavailable", "not_found", "error")
+        val expected = listOf("ok", "rejected", "lost").map { "provider_fake submit $it" } +
+            listOf("poll", "collect", "find").flatMap { operation -> queried.map { "provider_fake $operation $it" } } +
+            listOf("put", "put_if_absent", "exists", "open", "delete", "delete_uploads")
+                .flatMap { operation -> queried.map { "storage $operation $it" } }
+        val created = registry.meters.filterIsInstance<Timer>()
+            .map { timer -> listOf("target", "operation", "outcome").joinToString(" ") { timer.id.getTag(it)!! } }
+        assertEquals(expected.sorted(), created.sorted())
+    }
+
     /** Spring 은 감싼 쪽만 닫는다. 넘기지 않으면 S3 연결이 남는다. */
     @Test
     fun `closing the metered storage closes the real one`() {
