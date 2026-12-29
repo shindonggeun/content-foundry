@@ -15,10 +15,10 @@ import foundry.application.job.JobType
 import foundry.application.job.NewJob
 import foundry.application.job.OutboxStore
 import foundry.application.job.appendCommand
-import foundry.application.topic.NewTopic
-import foundry.application.topic.TopicStatus
-import foundry.application.topic.TopicStore
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.domain.model.NewTopic
+import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse

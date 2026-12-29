@@ -11,9 +11,9 @@ import foundry.application.discovery.TopicSourceStore
 import foundry.application.job.JobCompletion
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
-import foundry.application.topic.TopicStore
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.topic.application.port.out.TopicStore
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean

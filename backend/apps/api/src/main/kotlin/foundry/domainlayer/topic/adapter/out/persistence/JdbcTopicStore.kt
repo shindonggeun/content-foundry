@@ -1,9 +1,9 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.topic.adapter.out.persistence
 
-import foundry.application.topic.NewTopic
-import foundry.application.topic.Topic
-import foundry.application.topic.TopicStatus
-import foundry.application.topic.TopicStore
+import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.domain.model.NewTopic
+import foundry.domainlayer.topic.domain.model.Topic
+import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
