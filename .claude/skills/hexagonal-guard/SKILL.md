@@ -38,7 +38,14 @@ git grep -nE --untracked "^import .*(\.adapters?\.|\.infra\.|jakarta\.persistenc
 git grep -nE --untracked "val \w+: \w*(Repository|JdbcClient|KafkaTemplate)" -- 'backend/**/*Controller.kt' 'backend/**/*Listener.kt'
 ```
 
-ArchUnit 테스트가 있으면 먼저 돌리고, 그 규칙이 보는 항목은 다시 보지 않는다.
+`ArchitectureTest`(ArchUnit)를 먼저 돌리고, 그 규칙이 보는 항목은 다시 보지 않는다.
+
+```bash
+cd backend && ./gradlew :apps:api:test --tests '*ArchitectureTest'
+```
+
+- 보는 것: 모든 운영 클래스가 정해진 계층에 있는지, `application` 이 허용한 타입에만 의존하고 DB · HTTP · 파일 · 외부 프로세스를 직접 쓰지 않는지, `adapter` 가 `api` · `cli` 에 의존하지 않는지, `api` · `cli` 가 `adapter` 와 서로에, JDBC · Kafka · S3 · HTTP 클라이언트에 의존하지 않는지
+- 보지 않는 것: 진입점의 포트 직접 주입, `const val` 참조, `adapter` 끼리의 의존, 포트 이름과 반환 타입의 책임, 모델 분리, 트랜잭션 안의 외부 I/O, 도메인 사이의 참조
 
 ## What to Check
 

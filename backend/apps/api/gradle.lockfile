@@ -20,6 +20,7 @@ com.google.errorprone:error_prone_annotations:2.38.0=compileClasspath,implementa
 com.h2database:h2:2.4.240=testRuntimeClasspath
 com.jayway.jsonpath:json-path:2.10.0=testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath
 com.networknt:json-schema-validator:3.0.9=testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath
+com.tngtech.archunit:archunit:1.5.1=testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath
 com.vaadin.external.google:android-json:0.0.20131108.vaadin1=testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath
 com.zaxxer:HikariCP:7.0.2=compileClasspath,implementationDependenciesMetadata,productionRuntimeClasspath,runtimeClasspath,testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath
 commons-codec:commons-codec:1.19.0=testCompileClasspath,testImplementationDependenciesMetadata,testRuntimeClasspath

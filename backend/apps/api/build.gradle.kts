@@ -44,6 +44,8 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     // 계약 스키마 검증은 테스트에서만 쓴다
     testImplementation("com.networknt:json-schema-validator:3.0.9")
+    // 계층 의존 방향 검사 (ArchitectureTest)
+    testImplementation("com.tngtech.archunit:archunit:1.5.1")
     // Docker 없이 앱 기동을 확인한다
     testRuntimeOnly("com.h2database:h2")
     // Docker 없는 로컬은 건너뛰고 CI 는 실행한다 (EnabledWithDockerOrOnCi)
