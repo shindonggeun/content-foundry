@@ -96,7 +96,7 @@ function Details({ assetId }: { assetId: string }) {
           음악·효과음으로 등록
         </Link>
       )}
-      <dl className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+      <dl className="flex flex-col gap-3 border-y border-line py-4">
         {facts.map(([name, value]) => (
           <div key={name} className="flex gap-3">
             <dt className="w-20 shrink-0 text-muted">{name}</dt>

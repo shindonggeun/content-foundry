@@ -19,7 +19,7 @@ import { CHANNEL_ID, failure, loginScreen, networkError, renderApp, reply, sessi
 
 let search = '';
 const push = vi.fn();
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search), useRouter: () => ({ push }) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(search), useRouter: () => ({ push }) }));
 beforeEach(() => {
   search = `id=${CONVERSATION_ID}`;
   push.mockClear();
@@ -750,7 +750,7 @@ describe('대화 목록', () => {
       [FILTERED]: () => page([conversation({ title: '콘텐츠의 대화', contentId: CONTENT_ID })]),
     });
     const [first, second, third] = (await screen.findAllByRole('listitem')).map((item) => item.textContent);
-    expect(first).toMatch(/첫 대화자유 메모메시지 4개 · 마지막/);
+    expect(first).toMatch(/첫 대화자유 메모메시지 4개, 마지막/);
     expect(second).toBe('제목 없는 대화거북선메시지 0개');
     expect(third).toContain('콘텐츠 대화');
     await user.selectOptions(screen.getByLabelText('콘텐츠'), '거북선');

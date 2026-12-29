@@ -11,7 +11,7 @@ import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { recoverFocus } from './focus';
-import { button, primaryButton } from './styles';
+import { button, rows, primaryButton, row, section, sectionHeading } from './styles';
 
 type Device = { status: string; help?: ReactNode; enable?: string; disable?: boolean };
 
@@ -70,13 +70,13 @@ export function PushDevices() {
       {data && <ThisDevice device={data.applicationServerKey === null ? SERVER_OFF : DEVICES[data.state]} />}
       {data && (
         <section aria-labelledby="push-devices" className="flex flex-col gap-4">
-          <h2 ref={listTitle} id="push-devices" tabIndex={-1} className="font-semibold">
+          <h2 ref={listTitle} id="push-devices" tabIndex={-1} className={sectionHeading}>
             푸시를 등록한 기기
           </h2>
           {data.items.length === 0 ? (
             <p>등록한 기기가 없습니다</p>
           ) : (
-            <ul aria-labelledby="push-devices" className="flex flex-col gap-3">
+            <ul aria-labelledby="push-devices" className={rows}>
               {data.items.map((device) => (
                 <DeviceItem
                   key={device.subscriptionId}
@@ -135,8 +135,8 @@ function ThisDevice({ device: { status, help, enable, disable } }: { device: Dev
     (await disablePush(client)) ? null : '브라우저의 구독을 해지하지 못했습니다. 푸시가 계속 올 수 있습니다. 다시 끄세요.';
 
   return (
-    <section aria-labelledby="this-device" className="flex flex-col items-start gap-3 rounded-lg border border-line bg-panel p-4">
-      <h2 ref={title} id="this-device" tabIndex={-1} className="font-semibold">
+    <section aria-labelledby="this-device" className={`${section} items-start`}>
+      <h2 ref={title} id="this-device" tabIndex={-1} className={sectionHeading}>
         이 기기의 푸시
       </h2>
       <p role="status">{status}</p>
@@ -166,7 +166,7 @@ function ThisDevice({ device: { status, help, enable, disable } }: { device: Dev
         </ErrorNotice>
       )}
       {failure !== null && !(failure instanceof ApiError) && (
-        <p role="alert" className="rounded-lg border border-danger p-4">
+        <p role="alert" className="rounded-lg bg-danger-soft p-4">
           브라우저가 푸시를 등록하지 못했습니다 ({(failure as Error).name}). 네트워크를 확인하고 다시 누르세요.
         </p>
       )}
@@ -182,7 +182,7 @@ function DeviceItem({ device: { subscriptionId, userAgent, createdAt, stale }, c
   const reload = () => void client.invalidateQueries({ queryKey: PUSH_KEY });
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+    <li className={row}>
       {current && <p className="font-semibold">이 기기</p>}
       {/* 등록할 때 보낸 쪽이 정한 글자다. 글자로만 보인다 */}
       <p id={agentId} className="break-all">{userAgent ?? '브라우저 알 수 없음'}</p>

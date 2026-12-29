@@ -33,6 +33,7 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
   useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
 }));
 beforeEach(() => visit(`id=${CHANNEL_ID}`));
@@ -144,8 +145,9 @@ describe('목록', () => {
   it('파일의 값을 보이고 내용은 받지 않는다', async () => {
     const audio = asset({ assetId: 'audio', kind: 'AUDIO', mediaType: 'audio/wav', sizeBytes: 2048, durationMs: 1500, sourceNote: null });
     const { api } = open({ [LIST]: () => files([audio]) });
-    await screen.findByText('음성 · audio/wav · 2KiB · 1.5초');
-    expect(screen.getByText('확정', { selector: 'p' }).querySelector('time')?.getAttribute('datetime')).toBe(audio.readyAt);
+    const file = within(await screen.findByRole('listitem'));
+    for (const text of ['음성', 'audio/wav', '2KiB', '1.5초']) file.getByText(text);
+    expect(file.getByText('확정').querySelector('time')?.getAttribute('datetime')).toBe(audio.readyAt);
     expect(screen.getByRole('link', { name: '출처 메모 없음 열기' }).getAttribute('href')).toBe('/files/view?id=audio');
     expect(api.callsTo(`GET /api/v1/assets/audio/content`)).toHaveLength(0);
     expect(document.querySelector('img, audio, video')).toBeNull();
@@ -215,9 +217,9 @@ describe('저장 용량', () => {
     open({ [`${LIST}?kind=IMAGE`]: () => files([]), [USAGE]: () => reply(200, used) });
     const section = within(await screen.findByRole('region', { name: '저장 용량' }));
     section.getByRole('heading', { name: '채널 전체 저장 용량' });
-    section.getByText('전체 6개 · 2.5GiB');
+    section.getByText('전체 6개, 2.5GiB');
     const rows = section.getAllByRole('term').map((term) => `${term.textContent} ${term.nextElementSibling?.textContent}`);
-    expect(rows).toEqual(['영상 3개 · 1.5GiB', '음성 2개 · 1,023MiB', '이미지 1개 · 512B', '자막 0개 · 0B']);
+    expect(rows).toEqual(['영상 3개, 1.5GiB', '음성 2개, 1,023MiB', '이미지 1개, 512B', '자막 0개, 0B']);
     section.getByText('확정한 파일만 셉니다. 올리는 중인 파일은 들어가지 않습니다');
   });
 
@@ -228,14 +230,14 @@ describe('저장 용량', () => {
     expect(screen.queryByRole('region', { name: '저장 용량' })).toBeNull();
     api.routes[USAGE] = () => reply(200, usage());
     await user.click(screen.getByRole('button', { name: '저장 용량 다시 시도' }));
-    await screen.findByText('전체 0개 · 0B');
+    await screen.findByText('전체 0개, 0B');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('목록 조회가 실패해도 용량은 보이고 다시 시도할 수 있다', async () => {
     const { api, user } = open({ [LIST]: networkError });
     await screen.findByRole('alert', undefined, RETRIED);
-    screen.getByText('전체 0개 · 0B');
+    screen.getByText('전체 0개, 0B');
     api.routes[LIST] = () => files([asset()]);
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
     await screen.findByText('직접 그림');
@@ -298,11 +300,11 @@ it('보는 동안 가져오기가 끝나면 목록과 용량을 다시 읽는다
     </>,
   );
   await screen.findByText('확정한 파일이 없습니다');
-  await screen.findByText('전체 0개 · 0B');
+  await screen.findByText('전체 0개, 0B');
 
   api.routes[LIST] = () => files([asset({ sourceNote: '새 파일' })]);
   api.routes[USAGE] = () => reply(200, usage({ IMAGE: [1, 3] }));
   await user.click(screen.getByRole('button', { name: '뒤에서 가져오기' }));
   await screen.findByText('새 파일');
-  await screen.findByText('전체 1개 · 3B');
+  await screen.findByText('전체 1개, 3B');
 });

@@ -358,7 +358,7 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
         </ErrorNotice>
       )}
       {conflict && !save.isPending && (
-        <section aria-label="저장 충돌" className="flex flex-col gap-3 rounded-lg border border-danger bg-panel p-4">
+        <section aria-label="저장 충돌" className="flex flex-col gap-3 rounded-lg bg-danger-soft p-4">
           <p role="alert" className="font-semibold text-danger">
             고치는 동안 다른 곳에서 설정을 저장했습니다. 어느 값을 쓸지 고르세요
           </p>

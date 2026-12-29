@@ -28,7 +28,7 @@ import { EvidencePicker, useEvidence } from './evidence-picker';
 import { localTime } from './file-parts';
 import { RightsNotice, type Notice } from './rights-notice';
 import { Choices, RightsDisclaimer, type Fact } from './sound-parts';
-import { button, input, primaryButton } from './styles';
+import { button, input, primaryButton, sectionHeading } from './styles';
 import { TextField } from './text-field';
 
 type Body = AudioTrackRightsCreate;
@@ -213,7 +213,7 @@ export function RightsForm({ track, queryKey, now, onRecorded }: Props) {
 
   return (
     <section className="flex flex-col gap-4">
-      <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold">
+      <h2 ref={heading} tabIndex={-1} className={sectionHeading}>
         {body ? '이 내용으로 기록할까요?' : '권리 기록하기'}
       </h2>
       <RightsNotice

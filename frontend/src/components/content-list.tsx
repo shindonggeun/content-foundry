@@ -12,7 +12,8 @@ import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { Filter, filterBy, known } from './file-library';
 import { localTime } from './file-parts';
-import { button, heading, primaryButton } from './styles';
+import { Meta } from './meta';
+import { badge, button, heading, primaryButton, row, rowLink, rows, sectionHeading } from './styles';
 import { useSlug } from './use-channels';
 
 const NOTES: Partial<Record<Group, string>> = {
@@ -70,12 +71,14 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
 
   return (
     <>
-      <h1 className={heading}>
-        콘텐츠 <span className="font-normal break-all text-muted">{slug}</span>
-      </h1>
-      <Link href={`/contents/new?channel=${channelId}`} className={primaryButton}>
-        콘텐츠 만들기
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className={heading}>
+          콘텐츠 <span className="font-normal break-all text-muted">{slug}</span>
+        </h1>
+        <Link href={`/contents/new?channel=${channelId}`} className={primaryButton}>
+          콘텐츠 만들기
+        </Link>
+      </div>
       <Filter label="구분" names={GROUPS} value={group} onChange={(value) => filterBy('group', value)} />
       {group && NOTES[group] && <p className="text-sm text-muted">{NOTES[group]}</p>}
       {/* 늘 있어야 거른 결과가 바뀐 것을 화면 낭독기가 읽는다 */}
@@ -84,8 +87,8 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
       </p>
       {sections.map(({ state, items }) => (
         <section key={state} className="flex flex-col gap-3">
-          {state && states.length > 1 && <h2 className="font-semibold">{STATES[state].name}</h2>}
-          <ul className="flex flex-col gap-3">
+          {state && states.length > 1 && <h2 className={sectionHeading}>{STATES[state].name}</h2>}
+          <ul className={rows}>
             {items.map((content) => (
               <ContentItem key={content.contentId} content={content} />
             ))}
@@ -119,24 +122,33 @@ function ContentItem({ content }: { content: Content }) {
   const id = useId();
   const { contentId, topic, state, currentRevision, createdAt, updatedAt } = content;
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <p className="font-semibold break-words">{topic.title}</p>
-      <p id={`${id}-traits`} className="text-sm text-muted">
-        {STATES[state].name} ·{' '}
-        {currentRevision ? `버전 ${currentRevision.revisionNo} · 장면 ${currentRevision.sceneCount}개` : '대본 없음'}
-      </p>
-      <p id={`${id}-times`} className="text-sm text-muted">
-        만듦 <time dateTime={createdAt}>{localTime(createdAt)}</time> · 마지막 변경{' '}
-        <time dateTime={updatedAt}>{localTime(updatedAt)}</time>
-      </p>
-      <Link
-        href={`/contents/view?id=${contentId}`}
-        aria-label={`${topic.title} 열기`}
-        aria-describedby={`${id}-traits ${id}-times`}
-        className={`${button} self-start`}
-      >
-        열기
-      </Link>
+    <li className={row}>
+      <div className="flex items-start justify-between gap-3">
+        <Link
+          href={`/contents/view?id=${contentId}`}
+          aria-label={`${topic.title} 열기`}
+          aria-describedby={`${id}-state ${id}-traits`}
+          className={rowLink}
+        >
+          {topic.title}
+        </Link>
+        <span id={`${id}-state`} className={badge}>
+          {STATES[state].name}
+        </span>
+      </div>
+      <Meta
+        id={`${id}-traits`}
+        items={[
+          currentRevision ? `버전 ${currentRevision.revisionNo}` : '대본 없음',
+          currentRevision && `장면 ${currentRevision.sceneCount}개`,
+          <>
+            만듦 <time dateTime={createdAt}>{localTime(createdAt)}</time>
+          </>,
+          <>
+            마지막 변경 <time dateTime={updatedAt}>{localTime(updatedAt)}</time>
+          </>,
+        ]}
+      />
     </li>
   );
 }

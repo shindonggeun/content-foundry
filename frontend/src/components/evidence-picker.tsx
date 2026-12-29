@@ -110,7 +110,7 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
             ref={fileInput}
             id={`${id}-file`}
             type="file"
-            className={`${input} py-2 file:mr-3 file:underline`}
+            className={`${input} py-2 file:mr-3 file:underline decoration-line underline-offset-4 hover:decoration-ink`}
             aria-invalid={Boolean(problem.file)}
             aria-describedby={`${id}-file-hint ${id}-file-error`}
             onChange={({ target }) => {

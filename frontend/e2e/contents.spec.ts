@@ -48,7 +48,7 @@ test('주제를 적어 콘텐츠를 만들고 구분에 따라 목록에서 찾�
   await expect(page).toHaveURL(list);
   await expect(page.getByText('불러온 콘텐츠 1개', { exact: true })).toBeVisible();
   await expect(items(page)).toHaveCount(1);
-  await expect(items(page)).toContainText('초안 · 대본 없음');
+  for (const text of ['초안', '대본 없음']) await expect(items(page)).toContainText(text);
   await expectNoOverflow(page);
 
   await page.getByRole('button', { name: '진행 중' }).click();

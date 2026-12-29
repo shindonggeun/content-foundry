@@ -11,7 +11,7 @@ import { currentCsrfToken, replaceSession } from '@/session/session';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { button } from './styles';
+import { button, rows, row } from './styles';
 
 /** 서버가 최근에 로그인한 것부터 이만큼만 준다. */
 const DEVICE_LIMIT = 50;
@@ -26,7 +26,7 @@ export function DeviceList() {
     <>
       {devices.isPending && <p role="status">로그인된 기기를 불러오는 중입니다</p>}
       {items && (
-        <ul ref={list} tabIndex={-1} aria-labelledby="devices" className="flex flex-col gap-3">
+        <ul ref={list} tabIndex={-1} aria-labelledby="devices" className={rows}>
           {items.map((device) => (
             <DeviceItem key={device.sessionId} device={device} onEnded={() => list.current?.focus()} />
           ))}
@@ -59,13 +59,13 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
   };
 
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+    <li className={row}>
       {current && <p className="font-semibold">지금 이 기기</p>}
       {/* 로그인할 때 보낸 쪽이 정한 글자다. 글자로만 보인다 */}
       <p id={agentId} className="break-all">{userAgent ?? '브라우저 알 수 없음'}</p>
       <p className="text-sm break-all text-muted">접속 주소 {clientAddress ?? '알 수 없음'}</p>
       <p className="text-sm text-muted">
-        로그인 <time dateTime={createdAt}>{localTime(createdAt)}</time> · 만료{' '}
+        로그인 <time dateTime={createdAt}>{localTime(createdAt)}</time>, 만료{' '}
         <time dateTime={expiresAt}>{localTime(expiresAt)}</time>
       </p>
       <p className="text-sm text-muted">
@@ -93,7 +93,7 @@ function DeviceItem({ device, onEnded }: { device: Device; onEnded: () => void }
         {!current && (
           <p>
             그 기기의 푸시는 꺼지지 않습니다.{' '}
-            <Link href="/notifications/settings" className="underline">
+            <Link href="/notifications/settings" className="underline decoration-line underline-offset-4 hover:decoration-ink">
               알림 설정
             </Link>
             의 기기 목록에서도 지우세요.

@@ -89,7 +89,7 @@ export function ChannelForm() {
           {error.code === 'IDEMPOTENCY_CONFLICT' && (
             <p>
               고친 내용은 등록되지 않았습니다.{' '}
-              <Link href="/channels" className="underline">
+              <Link href="/channels" className="underline decoration-line underline-offset-4 hover:decoration-ink">
                 목록을 확인하세요
               </Link>
             </p>

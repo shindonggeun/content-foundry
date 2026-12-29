@@ -5,7 +5,8 @@ import type { Channel } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { button, heading, primaryButton } from './styles';
+import { Meta } from './meta';
+import { button, heading, rows, primaryButton, row } from './styles';
 import { useChannels } from './use-channels';
 
 export function ChannelList() {
@@ -26,7 +27,7 @@ export function ChannelList() {
       {channels.isPending && <p role="status">채널을 불러오는 중입니다</p>}
       {items?.length === 0 && <p>볼 수 있는 채널이 없습니다</p>}
       {items && items.length > 0 && (
-        <ul className="flex flex-col gap-3">
+        <ul className={rows}>
           {items.map((channel) => (
             <ChannelItem key={channel.channelId} channel={channel} />
           ))}
@@ -57,15 +58,18 @@ export function ChannelList() {
 
 function ChannelItem({ channel }: { channel: Channel }) {
   return (
-    <li className="rounded-lg border border-line bg-panel p-4">
-      <p className="font-semibold break-all">{channel.slug}</p>
-      <p className="text-sm break-words text-muted">
-        {channel.locale} · {channel.zoneId}
-      </p>
-      <p className="text-sm text-muted">
-        등록 <time dateTime={channel.createdAt}>{localTime(channel.createdAt)}</time>
-      </p>
-      <div className="mt-2 flex flex-wrap gap-2">
+    <li className={row}>
+      <p className="text-lg font-semibold break-all">{channel.slug}</p>
+      <Meta
+        items={[
+          channel.locale,
+          channel.zoneId,
+          <>
+            등록 <time dateTime={channel.createdAt}>{localTime(channel.createdAt)}</time>
+          </>,
+        ]}
+      />
+      <div className="mt-3 flex flex-wrap gap-2">
         <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${channel.slug} 콘텐츠`} className={button}>
           콘텐츠
         </Link>

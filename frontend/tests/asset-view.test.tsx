@@ -5,7 +5,7 @@ import { AssetView } from '@/components/asset-view';
 import { asset, ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
 let search = '';
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(search) }));
 beforeEach(() => {
   search = `id=${ASSET_ID}`;
 });

@@ -195,7 +195,7 @@ export function ConfirmedAction<T>(props: Props<T>) {
         </ErrorNotice>
       )}
       {!error && notSent && (
-        <p role="alert" className="rounded-lg border border-danger p-4">
+        <p role="alert" className="rounded-lg bg-danger-soft p-4">
           {notSent}
         </p>
       )}

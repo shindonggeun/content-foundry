@@ -51,7 +51,7 @@ function Connection({ userId }: { userId: string }) {
     <p className="flex flex-wrap items-center gap-x-3">
       {data && <span className={data.status === 'CONNECTED' ? undefined : 'font-semibold text-danger'}>{CONNECTIONS[data.status]}</span>}
       {!data && <span>{error ? '연결 상태를 확인하지 못했습니다' : '연결 상태를 불러오는 중입니다'}</span>}
-      <Link href="/connections" className="inline-flex min-h-11 items-center underline">
+      <Link href="/connections" className="inline-flex min-h-11 items-center underline decoration-line underline-offset-4 hover:decoration-ink">
         연결 관리
       </Link>
     </p>

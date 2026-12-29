@@ -6,7 +6,7 @@ import { ProductionSettingsView } from '@/components/production-settings';
 import { channel, failure, networkError, page, renderApp, reply, session, stubApi } from './helpers';
 
 let search = '';
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(search) }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(search) }));
 
 const CHANNEL_ID = '3f0c2a10-1111-4222-8333-444455556666';
 const SESSION = 'GET /api/v1/auth/session';

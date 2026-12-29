@@ -10,8 +10,9 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { Meta } from './meta';
 import { Facts, seconds, type Fact } from './sound-parts';
-import { button, heading } from './styles';
+import { button, heading, rows, sectionHeading } from './styles';
 import { useSlug } from './use-channels';
 
 export function ContentView() {
@@ -75,7 +76,7 @@ function Details({ content }: { content: Content }) {
     <>
       <Facts facts={facts} />
       <section className="flex flex-col gap-4">
-        <h2 className="text-lg font-semibold">대본</h2>
+        <h2 className={sectionHeading}>대본</h2>
         {currentRevision ? (
           <Script contentId={contentId} revisionNo={currentRevision.revisionNo} />
         ) : (
@@ -117,15 +118,44 @@ function Script({ contentId, revisionNo }: { contentId: string; revisionNo: numb
   return (
     <>
       <p className="font-semibold break-words">{revision.title}</p>
-      <p className="text-sm text-muted">
-        버전 {revision.revisionNo} · 장면 {revision.sceneCount}개 · 저장 {localTime(revision.createdAt)}
-      </p>
-      <ol className="flex flex-col gap-3">
+      <Meta
+        items={[
+          `버전 ${revision.revisionNo}`,
+          `장면 ${revision.sceneCount}개`,
+          `목표 ${seconds(revision.scenes.reduce((sum, scene) => sum + scene.durationMs, 0))}`,
+          `저장 ${localTime(revision.createdAt)}`,
+        ]}
+      />
+      <SceneStrip scenes={revision.scenes} />
+      <ol className={rows}>
         {revision.scenes.map((scene) => (
           <SceneItem key={scene.sceneId} scene={scene} />
         ))}
       </ol>
     </>
+  );
+}
+
+/** 장면 길이에 비례한 띠. 어느 장면이 긴지 읽지 않고 본다. 누르면 그 장면으로 간다. */
+function SceneStrip({ scenes }: { scenes: Scene[] }) {
+  if (scenes.length < 2) return null;
+  // 칸이 좁아 번호가 들어가지 않는다
+  const crowded = scenes.length > 12;
+  return (
+    <nav aria-label="장면 구성" className="flex h-14 gap-0.5 overflow-hidden rounded-lg">
+      {scenes.map((scene) => (
+        <a
+          key={scene.sceneId}
+          href={`#scene-${scene.seq}`}
+          aria-label={`장면 ${scene.seq}로 이동, ${seconds(scene.durationMs)}`}
+          title={`장면 ${scene.seq}, ${seconds(scene.durationMs)}`}
+          style={{ flex: `${scene.durationMs} 1 0` }}
+          className="flex min-w-0 items-end overflow-hidden bg-surface-strong p-2 text-sm font-semibold hover:bg-accent hover:text-on-accent focus-visible:-outline-offset-2"
+        >
+          {!crowded && scene.seq}
+        </a>
+      ))}
+    </nav>
   );
 }
 
@@ -137,11 +167,11 @@ function SceneItem({ scene }: { scene: Scene }) {
     ['영상 프롬프트', scene.videoPrompt],
   ];
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
-      <h3 className="font-semibold">
-        장면 {scene.seq} · 목표 {seconds(scene.durationMs)}
+    <li id={`scene-${scene.seq}`} className="flex scroll-mt-4 flex-col gap-3 py-5 lg:grid lg:grid-cols-[7rem_minmax(0,1fr)]">
+      <h3 className="flex items-baseline gap-2 font-semibold lg:flex-col lg:gap-0">
+        장면 {scene.seq} <span className="text-sm font-normal text-muted">목표 {seconds(scene.durationMs)}</span>
       </h3>
-      <dl className="flex flex-col gap-2">
+      <dl className="flex flex-col gap-3">
         {texts.map(
           ([name, text]) =>
             text !== null && (

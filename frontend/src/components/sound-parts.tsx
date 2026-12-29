@@ -4,15 +4,16 @@ import type { AudioTrack, AudioTrackRights } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { DECISIONS, PURPOSES, rightsState, TRACK_KINDS } from '@/sounds/track';
 import { localTime } from './file-parts';
+import { badge, dangerBadge } from './styles';
 
 export type Fact = [name: string, value: ReactNode];
 
 export const seconds = (durationMs: number) => `${durationMs / 1000}초`;
-export const openFile = 'inline-flex min-h-11 items-center underline';
+export const openFile = 'inline-flex min-h-11 items-center underline decoration-line underline-offset-4 hover:decoration-ink';
 
 export function Facts({ facts }: { facts: Fact[] }) {
   return (
-    <dl className="flex flex-col gap-2 rounded-lg border border-line bg-panel p-4">
+    <dl className="flex flex-col gap-3 border-y border-line py-4">
       {facts.map(([name, value]) => (
         <div key={name} className="flex items-baseline gap-3">
           <dt className="w-24 shrink-0 break-keep text-muted">{name}</dt>
@@ -39,8 +40,8 @@ export const traitFacts = ({ kind, mood, bpm, loudnessLufs, effectPurpose }: Tra
 
 export function RightsBadge({ rights, now }: { rights: AudioTrackRights | null; now: number }) {
   const { is, label } = rightsState(rights, now);
-  const style = is === 'cleared' ? 'border-line' : 'border-2 border-danger font-semibold text-danger';
-  return <span className={`inline-block rounded border px-2 py-0.5 text-sm ${style}`}>{label}</span>;
+  const style = is === 'cleared' ? badge : dangerBadge;
+  return <span className={style}>{label}</span>;
 }
 
 /** 출처는 받은 글자다. 주소처럼 보여도 링크로 만들지 않는다. */

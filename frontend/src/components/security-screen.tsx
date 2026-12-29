@@ -9,7 +9,7 @@ import { useShowRecovery } from '@/session/signed-in';
 import { DeviceList } from './device-list';
 import { StepHeading } from './focus';
 import { SecretForm } from './secret-form';
-import { button, heading } from './styles';
+import { button, heading, section, sectionHeading } from './styles';
 import { TotpEnrollment } from './totp-enrollment';
 
 export function SecurityScreen() {
@@ -20,15 +20,15 @@ export function SecurityScreen() {
   return (
     <>
       <h1 className={heading}>보안</h1>
-      <section aria-labelledby="mfa" className="flex flex-col items-start gap-4 rounded-lg border border-line bg-panel p-4">
-        <h2 ref={title} id="mfa" tabIndex={-1} className="font-semibold">
+      <section aria-labelledby="mfa" className={`${section} items-start`}>
+        <h2 ref={title} id="mfa" tabIndex={-1} className={sectionHeading}>
           2단계 인증
         </h2>
         <p role="status">{mfa.enrolled ? '켜져 있습니다' : '꺼져 있습니다'}</p>
         {mfa.enrolled ? <Enrolled onClosed={focusTitle} /> : <NotEnrolled onClosed={focusTitle} />}
       </section>
       <section aria-labelledby="devices" className="flex flex-col gap-4">
-        <h2 id="devices" className="font-semibold">
+        <h2 id="devices" className={sectionHeading}>
           로그인된 기기
         </h2>
         <DeviceList />

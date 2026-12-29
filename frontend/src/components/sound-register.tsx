@@ -22,7 +22,7 @@ import { ConfirmStep, settle, useConfirmStep } from './confirm-step';
 import { ErrorNotice } from './error-notice';
 import { fileSize } from './file-parts';
 import { Choices, Facts, seconds, traitFacts, type Fact } from './sound-parts';
-import { button, heading, primaryButton } from './styles';
+import { button, heading, primaryButton, sectionHeading } from './styles';
 import { TextField } from './text-field';
 
 type Draft = Record<'kind' | 'title' | 'mood' | 'loudnessLufs' | 'bpm' | 'effectPurpose', string>;
@@ -204,7 +204,7 @@ function RegisterForm({ asset }: { asset: Asset }) {
   });
   const tooLong = durationMs !== null && durationMs > EFFECT_MAX_MS;
   const file: Fact[] = [
-    ['파일', `${asset.mediaType} · ${fileSize(asset.sizeBytes)}`],
+    ['파일', `${asset.mediaType}, ${fileSize(asset.sizeBytes)}`],
     ...(durationMs === null ? [] : ([['길이', seconds(durationMs)]] as Fact[])),
     ['출처 메모', asset.sourceNote ?? '없음'],
   ];
@@ -212,7 +212,7 @@ function RegisterForm({ asset }: { asset: Asset }) {
   if (notice?.is === 'registered') {
     return (
       <section className="flex flex-col gap-4">
-        <h2 ref={title} tabIndex={-1} className="text-lg font-semibold">
+        <h2 ref={title} tabIndex={-1} className={sectionHeading}>
           이 파일은 등록돼 있습니다
         </h2>
         <p role="status">
@@ -227,7 +227,7 @@ function RegisterForm({ asset }: { asset: Asset }) {
   const conflict = notice?.error.code === 'IDEMPOTENCY_CONFLICT';
   return (
     <section className="flex flex-col gap-4">
-      <h2 ref={title} tabIndex={-1} className="text-lg font-semibold">
+      <h2 ref={title} tabIndex={-1} className={sectionHeading}>
         {body ? '이 내용으로 등록할까요?' : '등록할 내용'}
       </h2>
       {notice && (

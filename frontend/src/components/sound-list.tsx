@@ -9,8 +9,9 @@ import { useSession } from '@/session/auth-gate';
 import { needsCheck, PURPOSES, rightsState, TRACK_KINDS } from '@/sounds/track';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
+import { Meta } from './meta';
 import { RightsBadge, seconds } from './sound-parts';
-import { button, heading } from './styles';
+import { button, choiceButton, heading, row, rowLink, rows } from './styles';
 import { useSlug } from './use-channels';
 import { useNow } from './use-now';
 
@@ -59,7 +60,7 @@ function Sounds({ channelId }: { channelId: string }) {
         음악과 효과음 <span className="font-normal break-all text-muted">{slug}</span>
       </h1>
       <p className="text-sm text-muted">
-        <Link href="/files" className="underline">
+        <Link href="/files" className="underline decoration-line underline-offset-4 hover:decoration-ink">
           파일 가져오기
         </Link>
         에서 음성 파일을 가져온 뒤 그 파일의 &ldquo;음악·효과음으로 등록&rdquo;을 누르면 여기에 보입니다.
@@ -69,7 +70,7 @@ function Sounds({ channelId }: { channelId: string }) {
           <button
             key={name}
             type="button"
-            className={`${button} aria-pressed:border-2 aria-pressed:border-accent aria-pressed:font-semibold`}
+            className={choiceButton}
             aria-pressed={kind === value}
             onClick={() => setKind(value)}
           >
@@ -88,7 +89,7 @@ function Sounds({ channelId }: { channelId: string }) {
               {sounds.hasNextPage && ' 아직 불러오지 않은 소리는 세지 않았습니다.'}
             </span>
           </p>
-          <ul className="flex flex-col gap-3">
+          <ul className={rows}>
             {items.map((track) => (
               <SoundItem key={track.trackId} track={track} now={now} />
             ))}
@@ -125,15 +126,14 @@ function SoundItem({ track, now }: { track: AudioTrack; now: number }) {
       ? [mood, bpm !== null && `${bpm} BPM`, `${loudnessLufs} LUFS`]
       : [effectPurpose && PURPOSES[effectPurpose]];
   return (
-    <li className="flex flex-col items-start gap-2 rounded-lg border border-line bg-panel p-4">
-      <p className="font-semibold break-all">{track.title}</p>
-      <p className="text-sm break-words text-muted">
-        {[TRACK_KINDS[kind], seconds(track.durationMs), ...traits].filter(Boolean).join(' · ')}
-      </p>
-      <RightsBadge rights={track.rights} now={now} />
-      <Link href={`/sounds/view?id=${track.trackId}`} aria-label={`${track.title} 상세`} className={button}>
-        상세
-      </Link>
+    <li className={row}>
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <Link href={`/sounds/view?id=${track.trackId}`} aria-label={`${track.title} 상세`} className={rowLink}>
+          {track.title}
+        </Link>
+        <RightsBadge rights={track.rights} now={now} />
+      </div>
+      <Meta items={[TRACK_KINDS[kind], seconds(track.durationMs), ...traits]} />
     </li>
   );
 }

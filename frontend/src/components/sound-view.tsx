@@ -12,7 +12,7 @@ import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { RightsForm } from './rights-form';
 import { Facts, openFile, RightsBadge, RightsDisclaimer, RightsFacts, seconds, traitFacts } from './sound-parts';
-import { button, heading } from './styles';
+import { button, heading, sectionHeading } from './styles';
 import { useSlug } from './use-channels';
 import { useNow } from './use-now';
 
@@ -104,7 +104,7 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
         ]}
       />
       <section className="flex flex-col gap-4">
-        <h2 ref={title} tabIndex={-1} className="text-lg font-semibold">
+        <h2 ref={title} tabIndex={-1} className={sectionHeading}>
           마지막 권리 기록
         </h2>
         {/* 그 뒤 다른 사람이 남긴 기록을 내가 한 것으로 읽지 않게 한다 */}
