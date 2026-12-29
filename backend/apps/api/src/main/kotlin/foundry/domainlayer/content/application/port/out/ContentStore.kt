@@ -5,6 +5,7 @@ import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.Revision
 import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.RevisionSource
 import java.util.UUID
 
 interface ContentStore {
@@ -26,8 +27,18 @@ interface ContentStore {
     /** 트랜잭션이 끝날 때까지 콘텐츠를 잠그고 읽는다. 이 채널의 콘텐츠가 아니면 null. */
     fun lock(channelId: UUID, contentId: UUID): Content?
 
-    /** [content] 의 다음 revision 과 장면을 넣고 현재 revision 으로 삼는다. [lock] 으로 읽은 [content] 만 받는다. */
-    fun appendRevision(content: Content, draft: RevisionDraft, contentHash: String, state: ContentState): Content
+    /**
+     * [content] 의 다음 revision 과 장면, 출처를 넣고 현재 revision 으로 삼는다. [lock] 으로 읽은 [content] 만 받는다.
+     * [replacedSeq] 는 [source] 의 답변으로 바꾼 장면 하나의 자리이고, 전체를 저장하면 null 이다.
+     */
+    fun appendRevision(
+        content: Content,
+        draft: RevisionDraft,
+        contentHash: String,
+        state: ContentState,
+        source: RevisionSource?,
+        replacedSeq: Int?,
+    ): Content
 
     /**
      * 내용은 두고 상태만 바꾼다. 편집 중인 사람이 알 수 있게 `version` 은 오른다. [lock] 으로 읽은 [content] 만 받는다.

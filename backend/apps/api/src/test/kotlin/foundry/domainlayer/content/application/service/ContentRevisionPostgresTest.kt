@@ -5,6 +5,7 @@ import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.domainlayer.content.domain.model.contentHash
 import foundry.global.error.ResourceNotFoundException
@@ -17,6 +18,7 @@ import foundry.support.TestUser
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.assertError
+import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.errorWithoutTraceId
 import foundry.support.newChannel
@@ -64,6 +66,7 @@ class ContentRevisionPostgresTest @Autowired constructor(
     private lateinit var channel: UUID
     private lateinit var topic: UUID
     private lateinit var content: UUID
+    private lateinit var source: RevisionSource
     private val changed = sampleDraft.withScene(1) { copy(durationMs = 7001) }
 
     @BeforeEach
@@ -73,6 +76,7 @@ class ContentRevisionPostgresTest @Autowired constructor(
         channel = newChannel(port, session)
         topic = newTopic(port, session, channel)
         content = newContent(port, session, topic)
+        source = jdbc.answerOf(port, session, channel)
     }
 
     @Test
@@ -222,6 +226,59 @@ class ContentRevisionPostgresTest @Autowired constructor(
         assertThrows(ContentStateConflictException::class.java) { save(expectedVersion = 3) }
         assertSaved(2, state = ContentState.PUBLISHED)
     }
+
+    /** 제목과 다른 장면은 저장된 글자 그대로 옮기고, 답변에 없는 프롬프트는 이어받지 않는다. */
+    @Test
+    fun `one scene is replaced and the rest stay`() {
+        save()
+        val scene = SceneDraft(durationMs = 1, narration = "새 말", caption = "새 자막")
+        val updated = replace(sceneId(1, seq = 2), scene, expectedVersion = 2)
+        assertEquals(listOf(3, 2), listOf(updated.version, updated.currentRevision?.revisionNo))
+        assertEquals(sampleDraft.withScene(1) { scene }, revision(2).toDraft())
+        // 같은 내용이면 저장하지 않는다
+        assertEquals(3, replace(sceneId(2, seq = 2), scene, expectedVersion = 3).version)
+        assertSaved(2)
+    }
+
+    @Test
+    fun `scene that is not in the current revision is refused`() {
+        val scene = sampleDraft.scenes[0].copy(caption = "새 자막")
+        fun assertRefused(expected: String, sceneId: UUID, version: Int, changed: SceneDraft = scene) {
+            val refused = assertThrows(UnprocessableRequestException::class.java) { replace(sceneId, changed, version) }
+            assertEquals(setOf(expected), refused.reasons.keys)
+        }
+        assertRefused("sceneId", UUID.randomUUID(), version = 1)
+        save()
+        val old = sceneId(1, seq = 1)
+        save(changed, expectedVersion = 2)
+        // 버전만 새로 받고 지난 revision 의 장면을 고른 요청이다. 자리가 같아도 바꾸지 않는다
+        assertRefused("sceneId", old, version = 3)
+        assertRefused("caption", sceneId(2, seq = 1), version = 3, scene.copy(caption = " "))
+        assertThrows(VersionConflictException::class.java) { replace(old, scene, expectedVersion = 2) }
+        assertThrows(IllegalTransactionStateException::class.java) { replaceScene(old, scene, expectedVersion = 3) }
+        // 권한은 부르는 쪽이 보지만, 그 사이 멤버가 아니게 됐으면 장면이 틀렸다고 답하지 않는다
+        val outsider = jdbc.addUser(passwords).id
+        assertThrows(ResourceNotFoundException::class.java) { replace(sceneId(2, seq = 1), scene, 3, outsider) }
+        assertSaved(2)
+    }
+
+    @Test
+    fun `scenes replaced at once are saved once`() {
+        save()
+        val scenes = listOf(1, 2).map { sceneId(1, seq = it) }
+        val results = concurrently(2) { runCatching { replace(scenes[it], SceneDraft(1, "말 $it", "자막"), expectedVersion = 2) } }
+        assertInstanceOf(VersionConflictException::class.java, results.single { it.isFailure }.exceptionOrNull())
+        assertSaved(2)
+    }
+
+    private fun replace(sceneId: UUID, scene: SceneDraft, expectedVersion: Int, actorId: UUID = owner.id): Content =
+        transaction.execute { replaceScene(sceneId, scene, expectedVersion, actorId) }!!
+
+    private fun replaceScene(sceneId: UUID, scene: SceneDraft, expectedVersion: Int, actorId: UUID = owner.id) =
+        contents.replaceScene(channel, content, expectedVersion, sceneId, scene, actorId, traceId = "trace", source)
+
+    private fun sceneId(revisionNo: Int, seq: Int): UUID =
+        UUID.fromString(revision(revisionNo)["scenes"][seq - 1]["sceneId"].asString())
 
     private fun save(
         draft: RevisionDraft = sampleDraft,

@@ -89,7 +89,7 @@ foundry/
 | storage | 객체 저장 포트와 키 | 없음 | 없음 | #118 |
 | asset | 업로드, 가져오기, 권리 상태 | `assets` | auth, channel, provider, storage | #118 |
 | topic | 주제 | `topics` | auth, channel | #118 |
-| content | 콘텐츠, revision, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `scenes`, `approvals` | auth, channel, topic | #118 |
+| content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals` | auth, channel, topic | #118 |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider | #118 |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection | #119 |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text | #119 |

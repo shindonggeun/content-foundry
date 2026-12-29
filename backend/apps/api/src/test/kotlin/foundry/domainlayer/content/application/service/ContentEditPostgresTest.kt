@@ -138,6 +138,15 @@ class ContentEditPostgresTest @Autowired constructor(
         assertSaved(0)
     }
 
+    /** 이름 대신 그 필드가 든 객체의 위치를 답한다. 본문 자체의 위치는 빈 문자열이다. */
+    @Test
+    fun `long unknown names are not repeated in the answer`() {
+        val scene = """{"durationMs":1,"narration":"말","caption":"자막","${"y".repeat(101)}":1}"""
+        val refused = edit("""{"title":"제목","${"x".repeat(101)}":1,"${"x".repeat(100)}":1,"scenes":[$scene]}""")
+        assertError(400, "VALIDATION_FAILED", refused, "", "/${"x".repeat(100)}", "/scenes/0")
+        assertSaved(0)
+    }
+
     /** 계약의 schema 로 적을 수 없거나 길이만 다른 규칙이다. */
     @Test
     fun `text that cannot be stored is a bad request`() {

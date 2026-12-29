@@ -21,6 +21,7 @@ import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.SceneChange
 import foundry.domainlayer.conversation.application.service.AnswerFormat
 import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
@@ -75,6 +76,7 @@ class OpenApiContractTest @Autowired constructor(
             "JobStatus" to JobStatus.entries,
             "TopicStatus" to TopicStatus.entries,
             "ContentState" to ContentState.entries,
+            "SceneChange" to SceneChange.entries,
             "CandidateStatus" to CandidateStatus.entries,
             "SignalKind" to SignalKind.entries,
             "ScoreItem" to ScoreItem.entries,
