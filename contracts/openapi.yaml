@@ -3271,7 +3271,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Scene' }
     ContentEdit:
-      description: 새 revision 의 전체 내용. 글자는 NFC 로 정규화한 것만 받고, 줄바꿈 말고는 제어 문자를 받지 않는다. title 은 한 줄이다
+      description: 새 revision 의 전체 내용. 글자는 NFC 로 정규화한 것만 받고, 줄바꿈 말고는 제어 문자를 받지 않는다. 보이지 않는 태그 문자와 방향 제어 문자도 받지 않는다. title 은 한 줄이다
       type: object
       additionalProperties: false
       required: [title, scenes]
@@ -4033,7 +4033,7 @@ components:
         subjectHash:
           description: 검수한 대상의 해시. 현재 해시와 다르면 409 APPROVAL_STALE
           $ref: '#/components/schemas/Sha256'
-        notes: { description: 줄바꿈 말고는 제어 문자를 받지 않는다. null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
+        notes: { description: 줄바꿈 말고는 제어 문자를 받지 않는다. 보이지 않는 태그 문자와 방향 제어 문자도 받지 않는다. null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
     Approval:
       type: object
       required: [approvalId, subjectId, subjectVersion, subjectHash, decision, decidedAt]

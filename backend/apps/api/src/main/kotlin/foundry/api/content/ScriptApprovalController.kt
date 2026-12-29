@@ -16,6 +16,7 @@ import foundry.application.content.ScriptApprovals
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
 import foundry.application.idempotency.requestHash
+import foundry.application.withoutHiddenText
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
@@ -34,7 +35,7 @@ private const val SCRIPT_APPROVALS = "/api/v1/revisions/{revisionId}/script-appr
 private val DECISION = TextField("decision", 1..16, Regex(ApprovalDecision.entries.joinToString("|")))
 private val SUBJECT_VERSION = IntegerField("subjectVersion", 0L..Int.MAX_VALUE)
 private val SUBJECT_HASH = TextField("subjectHash", 64..64, Regex("[0-9a-f]{64}"))
-private val NOTES = TextField("notes", 1..2000, MULTI_LINE_TEXT, required = false)
+private val NOTES = TextField("notes", 1..2000, MULTI_LINE_TEXT.withoutHiddenText(), required = false)
 
 class ApprovalResponse(
     val approvalId: UUID,

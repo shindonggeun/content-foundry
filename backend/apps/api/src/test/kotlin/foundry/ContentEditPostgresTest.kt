@@ -153,6 +153,15 @@ class ContentEditPostgresTest @Autowired constructor(
             400, "VALIDATION_FAILED", edit(draft), "/title", "/scenes/0/narration", "/scenes/0/caption",
             "/scenes/0/imagePrompt", "/scenes/1/narration", "/scenes/1/caption", "/scenes/1/videoPrompt",
         )
+        // 검수하는 사람에게 보이지 않는 글자
+        val hidden = RevisionDraft(
+            "제목\u202E",
+            listOf(scene.copy(narration = "말\uDB40\uDC41", caption = "자막\u2066", imagePrompt = "그림\u202A", videoPrompt = "\u2069영상")),
+        )
+        assertError(
+            400, "VALIDATION_FAILED", edit(hidden), "/title", "/scenes/0/narration", "/scenes/0/caption",
+            "/scenes/0/imagePrompt", "/scenes/0/videoPrompt",
+        )
         // 장면이 많으면 장면마다의 이유를 모두 적지 않는다
         assertError(400, "VALIDATION_FAILED", edit(draft.copy(title = "제목", scenes = List(61) { draft.scenes[0] })), "/scenes")
         assertSaved(0)

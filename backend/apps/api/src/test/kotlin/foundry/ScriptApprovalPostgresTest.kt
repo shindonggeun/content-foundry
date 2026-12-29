@@ -238,6 +238,14 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `notes with hidden text are refused`() {
+        listOf("확인\u202E", "확인\uDB40\uDC41", "확인\u0000").forEach {
+            assertError(400, "VALIDATION_FAILED", decide(revision.fields("notes" to it)), "/notes")
+        }
+        assertUndecided()
+    }
+
+    @Test
     fun `opposite decisions at once let the first through`() {
         val results = whileLocked { waiting ->
             listOf("REJECT", "APPROVE").mapIndexed { index, decision ->
