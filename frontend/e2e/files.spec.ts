@@ -228,7 +228,7 @@ test('보관함에서 거른 조건은 파일을 열었다 돌아와도 남는�
   add('CAPTION', 'text/vtt', '자막 파일');
 
   await page.goto(`/channels/files?id=${channel.channelId}`);
-  await expect(page.getByText('전체 2개 · 6B')).toBeVisible();
+  await expect(page.getByText('전체 2개, 6B')).toBeVisible();
   await expect(page.getByText('자막 파일')).toBeVisible();
   await page.getByRole('group', { name: '종류' }).getByRole('button', { name: '이미지' }).click();
   await expect(page.getByText('자막 파일')).toHaveCount(0);
