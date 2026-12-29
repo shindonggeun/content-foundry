@@ -1,10 +1,10 @@
 package foundry.api.conversation
 
-import foundry.api.prompt.toVariables
-import foundry.api.prompt.variableProblems
 import foundry.application.conversation.MessageInput
-import foundry.application.prompt.MAX_PROMPT_CHARS
-import foundry.application.prompt.PromptInput
+import foundry.domainlayer.prompt.adapter.`in`.web.toVariables
+import foundry.domainlayer.prompt.adapter.`in`.web.variableProblems
+import foundry.domainlayer.prompt.application.service.MAX_PROMPT_CHARS
+import foundry.domainlayer.prompt.domain.model.PromptInput
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
 import foundry.global.web.ErrorDetail

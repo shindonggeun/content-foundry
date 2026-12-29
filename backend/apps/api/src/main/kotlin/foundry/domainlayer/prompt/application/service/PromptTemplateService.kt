@@ -1,8 +1,14 @@
-package foundry.application.prompt
+package foundry.domainlayer.prompt.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.prompt.application.port.out.PromptTemplateStore
+import foundry.domainlayer.prompt.domain.model.ComposedPrompt
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptTemplatePosition
+import foundry.domainlayer.prompt.domain.model.PromptTemplateSummary
+import foundry.domainlayer.prompt.domain.model.PromptText
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

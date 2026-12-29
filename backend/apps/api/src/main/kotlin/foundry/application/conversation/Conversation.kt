@@ -1,7 +1,7 @@
 package foundry.application.conversation
 
-import foundry.application.prompt.PromptInput
-import foundry.application.prompt.TemplateRef
+import foundry.domainlayer.prompt.domain.model.PromptInput
+import foundry.domainlayer.prompt.domain.model.TemplateRef
 import foundry.domainlayer.text.domain.model.TextFailure
 import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.domainlayer.text.domain.model.TextRole

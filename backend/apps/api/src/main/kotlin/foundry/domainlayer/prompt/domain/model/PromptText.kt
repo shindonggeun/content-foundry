@@ -1,4 +1,4 @@
-package foundry.application.prompt
+package foundry.domainlayer.prompt.domain.model
 
 /** 이 이름으로 시작하는 변수는 보내는 사람이 아니라 채널이 채운다. */
 const val CHANNEL_VARIABLE_PREFIX = "채널_"

@@ -1,8 +1,11 @@
-package foundry.application.prompt
+package foundry.domainlayer.prompt.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.prompt.application.port.out.WritingStyleStore
+import foundry.domainlayer.prompt.domain.model.WritingStyle
+import foundry.domainlayer.prompt.domain.model.WritingStyleValues
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.VersionConflictException

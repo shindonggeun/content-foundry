@@ -1,12 +1,8 @@
-package foundry.application.prompt
+package foundry.domainlayer.prompt.application.port.out
 
-import java.time.Instant
+import foundry.domainlayer.prompt.domain.model.WritingStyle
+import foundry.domainlayer.prompt.domain.model.WritingStyleValues
 import java.util.UUID
-
-/** 운영자가 정하는 말투. 템플릿의 채널 변수로만 쓴다. */
-data class WritingStyleValues(val tone: String, val audience: String, val avoid: List<String>)
-
-class WritingStyle(val channelId: UUID, val version: Int, val values: WritingStyleValues, val updatedAt: Instant)
 
 /** 버전은 지우거나 바꾸지 않는다. */
 interface WritingStyleStore {

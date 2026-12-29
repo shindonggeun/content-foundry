@@ -1,7 +1,7 @@
-package foundry.api.prompt
+package foundry.domainlayer.prompt.adapter.`in`.web
 
-import foundry.application.prompt.MAX_VARIABLES
-import foundry.application.prompt.VARIABLE_NAME
+import foundry.domainlayer.prompt.domain.model.MAX_VARIABLES
+import foundry.domainlayer.prompt.domain.model.VARIABLE_NAME
 import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
 import foundry.global.web.ErrorDetail
 import foundry.global.web.TextField

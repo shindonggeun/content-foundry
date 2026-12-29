@@ -1,8 +1,8 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.prompt.adapter.out.persistence
 
-import foundry.application.prompt.WritingStyle
-import foundry.application.prompt.WritingStyleStore
-import foundry.application.prompt.WritingStyleValues
+import foundry.domainlayer.prompt.application.port.out.WritingStyleStore
+import foundry.domainlayer.prompt.domain.model.WritingStyle
+import foundry.domainlayer.prompt.domain.model.WritingStyleValues
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import foundry.global.persistence.withoutRefusedRow

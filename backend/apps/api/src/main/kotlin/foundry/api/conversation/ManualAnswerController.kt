@@ -6,8 +6,8 @@ import foundry.application.conversation.ImportedFrom
 import foundry.application.conversation.ManualAnswerService
 import foundry.application.conversation.importedProblem
 import foundry.application.conversation.normalizeImported
-import foundry.application.prompt.MAX_PROMPT_CHARS
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.prompt.application.service.MAX_PROMPT_CHARS
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.requestHash
 import foundry.global.validation.MULTI_LINE_TEXT_WITH_TABS
