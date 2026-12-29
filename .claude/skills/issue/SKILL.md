@@ -1,6 +1,6 @@
 ---
 name: issue
-description: "content-foundry GitHub 이슈를 한국어 템플릿으로 작성하고 gh CLI 로 바로 등록한다. 담당자는 shindonggeun 으로 지정하고 유형·영역·단계 라벨을 붙인다. /issue 요청, '이슈 만들어줘/등록해줘/쪼개줘', [BE]/[WEB]/[MEDIA] feat: ... 제목 생성, 기능을 여러 이슈로 나눠 일괄 등록할 때 사용한다."
+description: "content-foundry GitHub 이슈를 한국어 템플릿으로 작성하고 gh CLI 로 바로 등록한다. 담당자는 shindonggeun 으로 지정하고 유형·영역·단계 라벨을 붙인다. /issue 요청, '이슈 만들어줘/등록해줘/쪼개줘', [BE]/[FE]/[MEDIA] feat: ... 제목 생성, 기능을 여러 이슈로 나눠 일괄 등록할 때 사용한다."
 ---
 
 # Issue
@@ -35,7 +35,7 @@ content-foundry 이슈를 작성하고 **gh 로 바로 등록**한다.
 | 영역 | 범위 |
 |------|------|
 | `BE` | `backend/`, 백엔드가 소유한 `contracts/` |
-| `WEB` | `frontend/` |
+| `FE` | `frontend/`. 폰과 PC를 함께 맞추는 반응형 PWA 하나라 웹과 모바일을 나누지 않는다 |
 | `MEDIA` | `workers/`, 렌더·음성·자막 계약 |
 | `INFRA` | `*.Dockerfile`, 배포 compose, 빌드, CI, Claude 설정, 저장소 공통 설정 |
 | `DOCS` | 문서만 |
@@ -100,7 +100,7 @@ content-foundry 이슈를 작성하고 **gh 로 바로 등록**한다.
 | 12 | [BE] feat: 작업 수락 트랜잭션과 lease 추가 | shindonggeun | enhancement, backend-core, phase:p1 | feat/be/12-job-acceptance-lease |
 ```
 
-브랜치 제안은 `<type>/<영역>/<번호>-<영문 kebab 2~4단어>` 다 (영역은 `be`·`web`·`media`·`infra`, `[DOCS]` → `docs`).
+브랜치 제안은 `<type>/<영역>/<번호>-<영문 kebab 2~4단어>` 다 (영역은 `be`·`fe`·`media`·`infra`, `[DOCS]` → `docs`).
 작업을 바로 시작하려면 `/issue-start <번호>` 를 안내한다.
 
 ## Rules

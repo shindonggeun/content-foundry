@@ -6,7 +6,7 @@ labels: 'enhancement'
 assignees: 'shindonggeun'
 ---
 
-<!-- 제목은 [영역] feat: 요약 형식을 사용합니다. 영역은 BE, WEB, MEDIA, INFRA, DOCS입니다. -->
+<!-- 제목은 [영역] feat: 요약 형식을 사용합니다. 영역은 BE, FE, MEDIA, INFRA, DOCS입니다. -->
 
 ## 배경과 목표
 
