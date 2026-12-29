@@ -58,7 +58,7 @@ flowchart LR
 
 ### 백엔드 패키지
 
-도메인을 먼저 나누고 그 안에서 계층을 나눈다([ADR-063](decisions.md)). 지금은 옮기는 중이라 아직 옮기지 않은 도메인은 이전 위치인 `foundry/{application,api,adapter,cli}`에 있다.
+도메인을 먼저 나누고 그 안에서 계층을 나눈다([ADR-063](decisions.md)). 지금은 옮기는 중이라 아직 옮기지 않은 도메인은 이전 위치인 `foundry/{application,api,adapter}`에 있다.
 
 ```text
 foundry/
@@ -116,7 +116,7 @@ foundry/
 - 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다. `ContentEventController`는 #118이 content를 옮길 때 `domainlayer/job/adapter/in/web`으로 먼저 보낸다.
 - 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - 아래는 기본안이고 해당 이슈가 확정한다.
-  - #119: `cli`와 `adapter/chatgpt`는 connection으로 보내고 `ChatGptText`만 text로 보낸다. 모두 connection에 두면 text와 순환한다. `cli`는 기동 클래스를 참조하므로 `startCli`를 루트로 올릴지도 정한다.
+  - #119: `adapter/chatgpt`에 남은 `ChatGptText`를 text로 보낸다. connection의 `Http`와 `Endpoints`를 쓰므로 connection에 두면 text와 순환한다. 나머지 ChatGPT 어댑터와 `cli`는 #116이 connection으로 옮겼다. `startCli`가 기동 클래스를 참조하는 것은 그대로 두었다.
   - #119: `FakeText`가 `SearchTools`의 도구 이름 상수를 쓴다. 그대로 옮기면 text와 search가 서로 참조한다. `const val`은 바이트코드에 남지 않아 테스트가 잡지 못하므로 상수의 위치를 함께 정한다.
   - #120: `KafkaSettings`, `ListenerContainer`, `EnvelopeReader`는 `global/kafka`로, 알림 리스너와 푸시는 notification으로, 나머지 Kafka와 복구는 job으로 보낸다. 그러면 notification → job 어댑터 참조가 없어지므로 허용 목록에서도 지운다.
   - #120: 지표는 이동만으로 나뉘지 않는다. `ExternalCallMetrics`가 provider와 storage의 예외를 직접 판정하므로, 판정을 각 도메인이 넘기게 고친 뒤 나눈다. 여러 지표가 함께 쓰는 함수(`seconds`, `label`, `recording`)와 모두를 조립하는 `MetricsConfig`도 나눈다.

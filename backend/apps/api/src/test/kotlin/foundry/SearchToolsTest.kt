@@ -3,7 +3,6 @@ package foundry
 import foundry.adapter.search.FakePages
 import foundry.adapter.search.FakeSearch
 import foundry.adapter.text.FakeText
-import foundry.application.connection.UsePurpose
 import foundry.application.search.PageOutcome
 import foundry.application.search.PagePort
 import foundry.application.search.PageProvider
@@ -25,6 +24,7 @@ import foundry.application.text.TextRole
 import foundry.application.text.TextStream
 import foundry.application.text.ToolCall
 import foundry.application.text.ToolLoop
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.support.MemorySearchLog
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

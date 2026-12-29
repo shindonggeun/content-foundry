@@ -1,6 +1,6 @@
 package foundry.application.text
 
-import foundry.application.connection.UsePurpose
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import java.time.Duration
 import java.util.UUID
 

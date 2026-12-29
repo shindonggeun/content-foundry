@@ -12,7 +12,7 @@ omitClaudeMd: true
 ## 저장소 좌표
 
 - 엔트리 `AGENTS.md`, 문서 지도 `docs/README.md`, 규칙 정본 `docs/*.md`
-- `backend/` Kotlin·Spring Boot. 실제 모듈은 `backend/settings.gradle.kts` 의 `include` 로 확인한다. 패키지 구조는 `docs/system-design.md` "백엔드 패키지" 이고, 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter,cli}` 에 있다
+- `backend/` Kotlin·Spring Boot. 실제 모듈은 `backend/settings.gradle.kts` 의 `include` 로 확인한다. 패키지 구조는 `docs/system-design.md` "백엔드 패키지" 이고, 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter}` 에 있다
 - `contracts/` JSON Schema (`contracts/kafka/` 이벤트 봉투와 토픽 목록), `workers/render/` Remotion·TypeScript, `frontend/` 관리 화면(Next.js)
 - DB 스키마: `backend/**/db/migration/V*__*.sql`
 

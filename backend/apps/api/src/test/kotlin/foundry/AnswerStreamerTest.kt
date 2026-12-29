@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.connection.UsePurpose
 import foundry.application.conversation.AnswerReason
 import foundry.application.conversation.AnswerState
 import foundry.application.conversation.AnswerStreamer
@@ -26,6 +25,7 @@ import foundry.application.text.TextProvider
 import foundry.application.text.TextRequest
 import foundry.application.text.TextStream
 import foundry.application.text.ToolCall
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.global.web.StreamShutdown
 import foundry.support.MemoryConversationStore
 import foundry.support.MemorySearchLog

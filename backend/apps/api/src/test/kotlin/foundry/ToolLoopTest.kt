@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.connection.UsePurpose
 import foundry.application.text.TextCarry
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -17,6 +16,7 @@ import foundry.application.text.ToolResult
 import foundry.application.text.ToolSession
 import foundry.application.text.ToolSpec
 import foundry.application.text.ToolState
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.support.ScriptedStream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse

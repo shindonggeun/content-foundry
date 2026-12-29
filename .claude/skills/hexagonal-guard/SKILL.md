@@ -19,7 +19,7 @@ description: content-foundry 백엔드의 도메인·global·계층(domain·appl
 2. [docs/decisions.md](../../../docs/decisions.md) ADR-063 — `global` 에 둘 수 있는 것과 이유
 3. [docs/media-and-publication.md](../../../docs/media-and-publication.md) "공급사 계약 및 import"
 
-옮기는 중이라 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter,cli}` 에 있다. 두 위치 모두 같은 규칙으로 본다.
+옮기는 중이라 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter}` 에 있다. 두 위치 모두 같은 규칙으로 본다.
 
 ## 빠른 탐지
 

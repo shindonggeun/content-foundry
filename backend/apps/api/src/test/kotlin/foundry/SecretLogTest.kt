@@ -1,14 +1,14 @@
 package foundry
 
-import foundry.adapter.chatgpt.CredentialFile
-import foundry.application.connection.ChatGptAccess
-import foundry.application.connection.ConnectionStore
-import foundry.application.connection.UsePurpose
 import foundry.application.job.AcceptedJob
 import foundry.application.provider.ImageInput
 import foundry.application.provider.ProviderPort
 import foundry.application.provider.ProviderRequest
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
+import foundry.domainlayer.connection.application.port.out.ConnectionStore
+import foundry.domainlayer.connection.application.service.ChatGptAccess
+import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.support.FakeAuthServer
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
