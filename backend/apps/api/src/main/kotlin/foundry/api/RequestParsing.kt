@@ -4,6 +4,8 @@ import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpHeaders
 import tools.jackson.core.JacksonException
 import tools.jackson.core.JsonPointer
+import tools.jackson.core.StreamReadConstraints
+import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -99,8 +101,20 @@ internal val UUID_TEXT = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 internal val UTC_INSTANT =
     Regex("""[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z""")
 
+/** 본문 하나에 담을 수 있는 값, 키, 괄호의 수. 받는 본문은 모두 이보다 훨씬 적다. */
+private const val MAX_TOKENS = 10_000L
+
+/** 키 이름은 UTF-8 로 1,000바이트까지. 받는 필드 이름은 모두 이보다 짧다. */
+private const val MAX_NAME_BYTES = 1000
+
 /** 중복 키는 뒤의 값으로 조용히 덮이지 않게 거절한다. */
-private val strictJson = JsonMapper.builder()
+private val strictJson = JsonMapper
+    .builder(
+        JsonFactory.builder()
+            .streamReadConstraints(
+                StreamReadConstraints.builder().maxTokenCount(MAX_TOKENS).maxNameLength(MAX_NAME_BYTES).build(),
+            ).build(),
+    )
     .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
     .build()
 
@@ -143,7 +157,7 @@ fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, Stri
 private fun parseObject(body: ByteArray): JsonNode = try {
     strictJson.readTree(body)
 } catch (_: JacksonException) {
-    invalid("", "JSON 이 아니거나 같은 키가 두 번 있습니다")
+    invalid("", "JSON 이 아니거나, 같은 키가 두 번 있거나, 키가 너무 길거나, 값이 너무 많습니다")
 }.also { if (!it.isObject) invalid("", "JSON 객체가 필요합니다") }
 
 private fun JsonNode.problems(checks: Map<String, (JsonNode?) -> String?>): List<ErrorDetail> =

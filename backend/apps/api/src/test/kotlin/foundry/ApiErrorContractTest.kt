@@ -93,6 +93,14 @@ class ApiErrorContractTest @Autowired constructor(
     }
 
     @Test
+    fun `field names and the number of values have a limit`() {
+        val name = "a".repeat(1000)
+        assertError(400, "VALIDATION_FAILED", post("""{"$name":1}"""), "/$name", "/slug", "/locale", "/zoneId")
+        assertError(400, "VALIDATION_FAILED", post("""{"${name}a":1}"""), "")
+        assertError(400, "VALIDATION_FAILED", post("""{"slug":[${"1,".repeat(10_000)}1]}"""), "")
+    }
+
+    @Test
     fun `oversized body and other content types are refused`() {
         assertError(400, "VALIDATION_FAILED", post(valid + " ".repeat(64 * 1024)), "")
         val headers = arrayOf(*admin.headers, "Idempotency-Key", randomKey())
