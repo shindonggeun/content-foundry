@@ -59,7 +59,7 @@ Testcontainers PostgreSQL과 Kafka를 실제 실행한다. Docker가 없는 로�
 | --- | --- |
 | P2 | 6개 후보에서 하나 승인, 중복·채널 스코프, 원문 locator·독립 출처·버전, unsupported/contradicted/stale 차단, 대본 새 주장, 불신 데이터 처리 |
 | P3 | Remotion으로 만든 30~60초 1080×1920 실 MP4, 한국어 음성 fixture 3종의 자막 정렬, 자막만 수정할 때 소재 재사용, FFprobe 출력과 자막·한글·음성·권리·해시 검수, 장면 병렬과 부분 retry, 비공개 fake 업로드 |
-| P4 | 승인된 dev 환경에서 ARM64 실행, 정확한 채널 연결·비공개 업로드·resume, 별도 공개 승인, 전용 ACL과 기존 서비스 지표, 배포 롤백 |
+| P4 | 승인된 `backend-server`(x86_64) 운영 배포, 정확한 채널 연결·비공개 업로드·resume, 별도 공개 승인, 전용 ACL과 기존 서비스 지표, 배포 롤백 |
 | P5 | 10회 mock 연속 실행, 한도와 동시 예약, 원복과 DB/MinIO fresh restore, 30초 샘플 3회 이상의 CPU·GPU·디스크·지연 계측 |
 
 ### P2 · GPT 대화

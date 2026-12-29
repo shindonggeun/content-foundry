@@ -25,7 +25,7 @@
 | ChatGPT 연결 운영 | [ChatGPT 연결](chatgpt-connection.md) | 로그인·해제 명령, 토큰 폴더, 재로그인 조건 |
 | ChatGPT 구독 연결 시험 | [시험과 문의 초안](chatgpt-plan-spike.md) | 시험 항목별 성공·실패·미확인, 사용 방식 확정 |
 | 공유 자원 연결 검토 | [인프라 통합](infra-integration.md) | 환경별 경계와 운영 서비스 보호 |
-| API · 웹 dev 배포 | [배포 절차](infra-integration.md#api와-웹-dev-배포) | 공개 조건, 배포 전후 확인, 백업 복원과 되돌리기 결과 |
+| API · 웹 운영 배포 | [배포 절차](infra-integration.md#api와-웹-배포) | 공개 조건, 배포 전후 확인, 백업 복원과 되돌리기 결과 |
 | orchestrator · worker 배포 | [배포 절차](infra-integration.md#orchestrator와-worker-배포) | 역할별 한도와 권한, 올리는 순서, 기동 확인 결과 |
 | 지표 · 로그 · 경고 | [운영 지표](observability.md) | 지표 이름과 라벨, 로그 식별자, 경고 기준 |
 | 장애 대응 검토 | [복구 절차](recovery-runbook.md) | 중지 조건, 재개 기준, 복원 후 대조 |

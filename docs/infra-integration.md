@@ -1,36 +1,35 @@
 # 기존 인프라 재사용과 격리
 
-API와 관리 화면을 개인용 dev 서버에 올리는 절차는 [API와 웹 dev 배포](#api와-웹-dev-배포)에, 작업을 전달하고 실행하는 역할은 [orchestrator와 worker 배포](#orchestrator와-worker-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
+API와 관리 화면을 개인용 운영 서버에 올리는 절차는 [API와 웹 배포](#api와-웹-배포)에, 작업을 전달하고 실행하는 역할은 [orchestrator와 worker 배포](#orchestrator와-worker-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
 
-설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행하며 공유 dev와 prod 도입은 승인 이후 계획한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
+설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행한다. dev 환경은 두지 않고 `main`을 바로 운영에 올리며([ADR-062](decisions.md)), 공유 자원 연결과 배포는 승인을 받은 뒤 한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
 
 ## 배치 후보
 
 | 컴포넌트 | Infra에 기록된 배치 | Content Foundry 제안과 확인 조건 |
 | --- | --- | --- |
 | Kafka, Vault, Jenkins | `ollama-01`, x86_64 | 전용 계정·토픽·그룹·credential, 승인된 앱망 연결. 빌드 시간대와 디스크·메모리 경합 확인 |
-| 개발 PostgreSQL | `main-server`, ARM64, 문서상 PostgreSQL 17 | 별도 DB 및 migration/runtime role. 기존 앱 풀 포함 총 연결 수, CPU·I/O와 백업 공간 실측 |
-| Dev API, Orchestrator, Worker | `backend-1`, ARM64 | 기존 앱 별도 Compose project와 네트워크, 역할별 자원 한도. ARM64 native 의존성 스모크 |
+| PostgreSQL | `main-server`, ARM64, 문서상 PostgreSQL 17 | 운영 DB `content_foundry_prod`와 migration/runtime role을 따로 둔다. 다른 앱의 개발 DB와 인스턴스를 함께 쓰므로 정기 백업과 복원 시험이 조건이다. 기존 앱 풀 포함 총 연결 수, CPU·I/O와 백업 공간 실측 |
 | MinIO · 기존 인그레스 | `storage`, ARM64 | 환경별 비공개 버킷·쿼터·서비스 계정. IO 부하 검사. 새 애플리케이션 및 FFmpeg는 다른 호스트에 배치 |
 | 관측 | `deploy`, ARM64, Prometheus/Grafana/Loki/Alloy | 전용 scrape job과 label, 제한된 cardinality와 수집량. 다른 앱 경보에 영향 없는지 대조. 역할마다 지표 포트를 하나씩 읽고 외부로 열지 않음([운영 지표](observability.md)) |
-| Prod 앱 | `backend-server`, x86_64 | 운영 DB와 복구 증거, 변경 승인 후 전용 실행 단위로 배치 |
-| Prod DB와 렌더 | 운영 DB 후보 미정, 렌더 전용 x86 후보 필요 | DB 별도 인스턴스와 복원 시험, 렌더 초기 동시성 1과 scratch 상한. GPU는 CPU 기준을 측정한 뒤 검토 |
+| API, 화면, Orchestrator, Worker | `backend-server`, x86_64 | 다른 운영 앱과 함께 쓰므로 별도 Compose project와 네트워크, 역할별 자원 한도를 둔다. 변경 승인 후 배치하고 실제 데이터를 쌓기 전에 복원을 시험 |
+| 렌더 | 렌더 전용 x86 후보 필요 | 렌더 초기 동시성 1과 scratch 상한. GPU는 CPU 기준을 측정한 뒤 검토 |
 
 출처는 [PostgreSQL 운영 문서](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/PostgreSQL/README.md), [MinIO 구성](https://github.com/8llow8llowMe/infra/tree/c71b1e043396daa1c4ffdc5770204d16a53005fa/MinIO), [관측 구성](https://github.com/8llow8llowMe/infra/tree/c71b1e043396daa1c4ffdc5770204d16a53005fa/monitoring)이다. 인그레스는 기존 도메인과 라우팅을 보존하는 신규 호스트 경로 후보만 검토하고, 실제 경로는 당시 Security Gateway 전환 상태와 SSE·multipart 요구사항 확인 후 정한다. [Security Gateway 전환 체크리스트](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/security-gateway/docs/ingress-cutover-checklist.md)
 
 ## 환경별 자원 경계
 
-| 경계 | Local · CI | 공유 Dev 제안 | Prod 제안 |
-| --- | --- | --- | --- |
-| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | 역할별 Compose(`content-foundry-api`, `-web`, `-orchestrator`, `-worker`). API와 화면 서버만 전용 네트워크 `content-foundry`를 함께 쓴다 | `content-foundry-prod` Compose, 별도 host 및 배포 프로필 |
-| Kafka | `content-foundry.local.` 또는 테스트별 격리 prefix, RF1 | `content-foundry.dev.`, 전용 SCRAM·topic/group ACL | `content-foundry.prod.`, 별도 인증·토픽·그룹 |
-| PostgreSQL | 테스트별 격리 DB/볼륨 | `content_foundry_dev`, migration/runtime 별도 role | 전용 PostgreSQL, `content_foundry_prod` 사용자와 backup |
-| MinIO | fixture 및 결과 전용 테스트 bucket | `content-foundry-dev`의 private object만 허용 | `content-foundry-prod`, 독립 정책·보존 |
-| Vault / Jenkins | 로컬 fixture 설정 | `kv/content-foundry/backend/dev/env` 후보, 전용 AppRole과 잡 credential | prod 전용 경로·배포 권한·승인 |
+| 경계 | Local · CI | 운영 |
+| --- | --- | --- |
+| 프로세스 | 프로젝트별 Compose와 테스트별 임시 컨테이너, loopback 및 테스트 네트워크 | 역할별 Compose(`content-foundry-api`, `-web`, `-orchestrator`, `-worker`). API와 화면 서버만 전용 네트워크 `content-foundry`를 함께 쓴다 |
+| Kafka | `content-foundry.local.` 또는 테스트별 격리 prefix, RF1 | `content-foundry.prod.`, 전용 SCRAM·topic/group ACL |
+| PostgreSQL | 테스트별 격리 DB/볼륨 | `content_foundry_prod`, migration/runtime 별도 role과 정기 백업 |
+| MinIO | fixture 및 결과 전용 테스트 bucket | `content-foundry-prod`의 private object만 허용. 보존 정책을 따로 둔다 |
+| Vault / Jenkins | 로컬 fixture 설정 | `kv/content-foundry/backend/prod/env` 후보, 전용 AppRole과 잡 credential, 배포 승인 |
 
-Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 접속에 SASL_SSL/SCRAM과 프로젝트별 ACL을 기술한다. 최초 접근 전 운영 담당자가 실제 이미지, 클라이언트용 리스너 상태, 인증서 SAN·CA, ACL 및 quota 지원을 확인한다. 전환 미완료 또는 권한 격리 미충족 시 공유 연결을 보류한다. 프로비저닝 주체가 환경별 토픽과 DLT를 생성하고 앱에는 업무별 read/write 권한만 준다. 인증 전환이나 브로커 재시작이 필요한 경우 영향 서비스와 별도 작업으로 조율한다. 3개 브로커가 같은 물리 호스트에 있어 호스트 장애 시 함께 내려갈 수 있다. [Kafka 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/README.md) · [공유 클러스터 온보딩](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/SHARED-CLUSTER.md)
+Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 접속에 SASL_SSL/SCRAM과 프로젝트별 ACL을 기술한다. 최초 접근 전 운영 담당자가 실제 이미지, 클라이언트용 리스너 상태, 인증서 SAN·CA, ACL 및 quota 지원을 확인한다. 전환 미완료 또는 권한 격리 미충족 시 공유 연결을 보류한다. 프로비저닝 주체가 토픽과 DLT를 생성하고 앱에는 업무별 read/write 권한만 준다. 인증 전환이나 브로커 재시작이 필요한 경우 영향 서비스와 별도 작업으로 조율한다. 3개 브로커가 같은 물리 호스트에 있어 호스트 장애 시 함께 내려갈 수 있다. [Kafka 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/README.md) · [공유 클러스터 온보딩](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/SHARED-CLUSTER.md)
 
-DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). Dev 배포 자격증명은 prod 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
+DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). 배포 자격증명은 다른 프로젝트의 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
 
 ## 렌더 이미지
 
@@ -102,13 +101,13 @@ docker compose -f docker-compose-render.yml down -v
 
 1. **관찰** — 기존 서비스 health와 p95 응답, Kafka lag·ISR·broker 디스크, PostgreSQL 연결·잠금·I/O, MinIO 지연·용량, 호스트 CPU/RSS와 디스크 여유를 승인된 읽기 경로에서 기록한다. 피크 구간과 평상시를 구분한다.
 2. **리뷰** — Content Foundry의 CPU·메모리, Hikari 총 연결, Kafka producer/consumer 수·retention·처리율, 파일 크기·버킷 quota, render slot·FFmpeg thread 예산을 운영 담당자와 확정한다. 안전 용량은 이 시점의 측정값으로 정한다.
-3. **격리 검증** — 신규 dev 주체가 다른 환경의 DB·버킷·Kafka 토픽/그룹·Vault 경로에 접근할 수 없는지 승인된 테스트 자원에서 확인한다. 기존 토픽의 offset, DNS/라우팅, Jenkins 잡과 공유 설정을 보존한다.
-4. **한정 배포** — 외부 공급사를 끈 채 신규 dev API와 worker를 제한된 부하로 시작한다. 기존 SLO·자원 예산 이탈 시 Content Foundry의 신규 요청·consumer부터 멈추고 직전 앱 이미지 및 설정으로 복귀한다. 스키마 되돌리기는 승인된 복원 절차와 호환성 검토를 거친다.
-5. **증거 보관** — 작업 시간, 적용 자원, 기능 테스트와 기존 서비스 지표 비교, 부하 기준과 롤백 결과를 기록한다. 운영 DB·복구 훈련 완료 이후 prod 계획을 별도 검토한다.
+3. **격리 검증** — 신규 주체가 다른 프로젝트의 DB·버킷·Kafka 토픽/그룹·Vault 경로에 접근할 수 없는지 승인된 테스트 자원에서 확인한다. 기존 토픽의 offset, DNS/라우팅, Jenkins 잡과 공유 설정을 보존한다.
+4. **한정 배포** — 외부 공급사를 끈 채 신규 API와 worker를 제한된 부하로 시작한다. 기존 SLO·자원 예산 이탈 시 Content Foundry의 신규 요청·consumer부터 멈추고 직전 앱 이미지 및 설정으로 복귀한다. 스키마 되돌리기는 승인된 복원 절차와 호환성 검토를 거친다.
+5. **증거 보관** — 작업 시간, 적용 자원, 기능 테스트와 기존 서비스 지표 비교, 부하 기준과 롤백 결과를 기록한다. 실제 데이터를 쌓기 전에 백업 복원과 되돌리기를 한 번씩 마친다.
 
-## API와 웹 dev 배포
+## API와 웹 배포
 
-폰에서 관리 화면을 쓰기 위해 API와 웹만 먼저 올리는 구성이다(#41, [ADR-041](decisions.md)). 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker는 [따로 올린다](#orchestrator와-worker-배포).
+폰에서 관리 화면을 쓰기 위해 API와 웹만 `backend-server`에 먼저 올리는 구성이다(#41, [ADR-041](decisions.md), [ADR-062](decisions.md)). dev 서버를 거치지 않으므로 [배포 전 확인](#배포-전-확인)을 마친 뒤 올린다. 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker는 [따로 올린다](#orchestrator와-worker-배포).
 
 ```text
 폰 ─HTTPS─> nginx(기존 인그레스) ─내부망 HTTP─> 화면 서버:3000 ─content-foundry 네트워크─> API:18080 ──> PostgreSQL
@@ -134,14 +133,16 @@ docker compose -f docker-compose-render.yml down -v
 | `*.Dockerfile.dockerignore` | 빌드에 보낼 파일만 적는다. `.env`는 들어가지 않는다 |
 | `backend/apps/api/docker-compose-api.yml`, `web/docker-compose-web.yml` | 실행 구성. 비밀값 없이 환경 변수 이름만 둔다 |
 
-두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. JVM과 Node.js의 실행 결과물은 CPU 구조와 상관없어서, x86_64에서 에뮬레이터 없이 ARM64 이미지를 만든다.
+두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. JVM과 Node.js의 실행 결과물은 CPU 구조와 상관없어서, x86_64에서 에뮬레이터 없이 ARM64 이미지도 만들 수 있다. 운영 서버는 x86_64다.
 
-커밋하지 않은 변경이 섞이지 않게 `git status --short`가 비어 있는 곳에서 빌드한다.
+`main`에 들어가 CI를 통과한 커밋만 빌드한다. 커밋하지 않은 변경이 섞이지 않게 `git status --short`가 비어 있는 곳에서 빌드한다.
 
 ```bash
-sha=$(git rev-parse --short=12 HEAD)
-docker buildx build --platform linux/arm64 -f backend/apps/api/api.Dockerfile -t content-foundry-api:$sha --load .
-docker buildx build --platform linux/arm64 -f web/web.Dockerfile -t content-foundry-web:$sha --load .
+git fetch origin
+# main 에 없는 커밋이면 sha 가 비어 아래 빌드가 태그 오류로 실패한다
+sha=$(git merge-base --is-ancestor HEAD origin/main && git rev-parse --short=12 HEAD)
+docker buildx build --platform linux/amd64 -f backend/apps/api/api.Dockerfile -t content-foundry-api:$sha --load .
+docker buildx build --platform linux/amd64 -f web/web.Dockerfile -t content-foundry-web:$sha --load .
 ```
 
 이미지를 서버로 옮기는 방법(레지스트리 또는 `docker save`와 `docker load`)은 Infra 레포에서 정한다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.
@@ -171,8 +172,9 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 | 대상 | 요청할 내용 |
 | --- | --- |
-| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_dev`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 7개로 모두 15개이고, 앱 계정의 한도 23은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
-| Vault | `kv/content-foundry/backend/dev/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
+| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_prod`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 7개로 모두 15개이고, 앱 계정의 한도 23은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
+| Vault | `kv/content-foundry/backend/prod/env`에 위 표의 API 변수. 화면 서버에는 비밀값이 없다. API 배포용 AppRole은 이 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
+| 정기 백업 | 이 인스턴스에는 정기 백업이 없으므로 새로 만든다. 매일 한 번 [백업 명령](#db-백업과-복원)을 실행해 DB 서버가 아닌 곳에 두고, 실패하거나 하루 넘게 새 백업이 없으면 알린다 |
 | Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
 | Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. API만 쓴다 |
 | 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. 같은 서버의 다른 컨테이너도 막는다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
@@ -198,10 +200,10 @@ CREATE ROLE content_foundry_migrator LOGIN;
 CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 23;
 \password content_foundry_migrator
 \password content_foundry_app
-CREATE DATABASE content_foundry_dev OWNER content_foundry_migrator;
-REVOKE ALL ON DATABASE content_foundry_dev FROM PUBLIC;
-GRANT CONNECT ON DATABASE content_foundry_dev TO content_foundry_app;
-\connect content_foundry_dev
+CREATE DATABASE content_foundry_prod OWNER content_foundry_migrator;
+REVOKE ALL ON DATABASE content_foundry_prod FROM PUBLIC;
+GRANT CONNECT ON DATABASE content_foundry_prod TO content_foundry_app;
+\connect content_foundry_prod
 GRANT USAGE ON SCHEMA public TO content_foundry_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE content_foundry_migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO content_foundry_app;
@@ -294,6 +296,8 @@ bantime  = 1h
 - [ ] 새 migration 번호가 DB에 적용된 번호보다 모두 크다. 작은 번호가 나중에 들어오면 기동하지 않는다. 적용된 번호는 `SELECT max(version::int) FROM flyway_schema_history`로 본다
 - [ ] 외부에 연 상태면 [공개 조건](#외부-공개-조건)을 새 이미지에서도 만족한다
 
+첫 배포에는 직전 이미지와 백업이 없다. 그 두 항목은 첫 배포 직후, 실제 데이터를 쌓고 외부에 열기 전에 [백업 복원](#db-백업과-복원)과 [되돌리기](#되돌리기)를 한 번씩 해서 채운다.
+
 | 항목 | API | 화면 서버 | 근거와 확인 방법 |
 | --- | --- | --- | --- |
 | 메모리 | 768MiB, heap은 그 절반 | 384MiB | **가정.** 샌드박스에서 512MiB 파일 두 개를 동시에 올리고 내려받을 때 컨테이너 최댓값은 API 245MB, 화면 서버 160MB였다. 대상 서버에서 `docker stats`로 하루 이상 보고, 최댓값이 한도의 70%를 넘으면 늘린다 |
@@ -363,23 +367,27 @@ docker compose --env-file api.env -f docker-compose-api.yml -f login.yml \
 매일 한 번과 배포 직전에 백업한다. 주기와 보관 기간은 DB 운영자와 정한다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고, DB 서버가 아닌 곳에 둔다. 복호화 키와 `AUTH_MFA_ENCRYPTION_KEY`는 덤프와 다른 곳에 둔다. 아래 `psql`, `pg_dump`, `pg_restore`는 DB 서버에서 관리자 계정으로 실행하고, 접속 옵션은 서버 구성에 맞춘다.
 
 ```bash
-# DB 서버
-pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump.age
+# DB 서버의 bash. 덤프가 실패하면 마지막 이름으로 바뀌지 않고 이전 백업도 그대로 남는다
+set -o pipefail; umask 077
+out=content_foundry_prod.$(date +%Y%m%dT%H%M%S).dump.age
+pg_dump -Fc content_foundry_prod | age -r <공개 키> > "$out.part" && mv "$out.part" "$out"
 ```
+
+`.part`로 끝나는 파일은 실패한 백업이다. 복호화 키가 있는 곳에서 `age -d -i <개인 키 파일> <백업 파일> | pg_restore -l`로 목록이 읽히는지 가끔 확인한다.
 
 복원은 새 DB에 먼저 하고 확인한 뒤 이름을 바꾼다. 기존 DB를 지우거나 덮어쓰지 않는다.
 
 1. **nginx 경로를 닫는다.** 오래된 백업에는 TOTP 등록이 없을 수 있고, 그러면 비밀번호를 아는 사람이 먼저 등록할 수 있다.
-2. DB 서버에서 새 DB에 복원하고 행 수와 `flyway_schema_history`를 대조한다.
+2. DB 서버에서 새 DB에 복원하고 행 수와 `flyway_schema_history`를 대조한다. 지난 복원의 `content_foundry_prod_old`가 남아 있으면 4번에서 멈추므로, 필요 없는지 확인하고 먼저 정리한다.
 
    ```bash
    psql -v ON_ERROR_STOP=1 <<'SQL'
-   CREATE DATABASE content_foundry_dev_restore OWNER content_foundry_migrator;
-   REVOKE ALL ON DATABASE content_foundry_dev_restore FROM PUBLIC;
-   GRANT CONNECT ON DATABASE content_foundry_dev_restore TO content_foundry_app;
+   CREATE DATABASE content_foundry_prod_restore OWNER content_foundry_migrator;
+   REVOKE ALL ON DATABASE content_foundry_prod_restore FROM PUBLIC;
+   GRANT CONNECT ON DATABASE content_foundry_prod_restore TO content_foundry_app;
    SQL
-   age -d -i <개인 키 파일> content_foundry_dev.dump.age \
-     | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_dev_restore
+   age -d -i <개인 키 파일> <백업 파일> \
+     | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_prod_restore
    ```
 
 3. 앱 서버에서 [작업을 비운 뒤](#올리는-순서) 세 역할을 차례로 멈춘다. 연결이 남아 있으면 이름을 바꿀 수 없다. 올리지 않은 역할은 건너뛴다.
@@ -393,9 +401,9 @@ pg_dump -Fc content_foundry_dev | age -r <공개 키> > content_foundry_dev.dump
 4. DB 서버에서 이름을 바꾸고 되살아난 세션을 모두 끝낸다.
 
    ```bash
-   psql -v ON_ERROR_STOP=1 -c 'ALTER DATABASE content_foundry_dev RENAME TO content_foundry_dev_old' \
-     -c 'ALTER DATABASE content_foundry_dev_restore RENAME TO content_foundry_dev'
-   psql -d content_foundry_dev -c 'UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL'
+   psql -v ON_ERROR_STOP=1 -c 'ALTER DATABASE content_foundry_prod RENAME TO content_foundry_prod_old' \
+     -c 'ALTER DATABASE content_foundry_prod_restore RENAME TO content_foundry_prod'
+   psql -d content_foundry_prod -c 'UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL'
    ```
 
 5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다. ChatGPT를 연결해 뒀으면 `chatgpt status`로 토큰과 어긋나지 않는지 본다.
@@ -443,7 +451,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `API_IMAGE` | | O | O | API와 같은 이미지 |
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | 뒤의 두 개만 O | O | O | API와 같은 DB와 앱 계정. migration 계정은 주지 않는다 |
 | `KAFKA_BOOTSTRAP_SERVERS` | | O | O | `호스트:포트`를 쉼표로 잇는다 |
-| `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. dev는 `dev`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
+| `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. 운영은 `prod`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 
@@ -466,7 +474,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 
 | 역할 | x86_64 | ARM64 | 배치 |
 | --- | --- | --- | --- |
-| API, orchestrator, worker | 됨 | 됨. 에뮬레이션에서 orchestrator와 worker의 기동을 확인 | dev는 `backend-1`(ARM64) 후보. 세 역할을 같은 서버에 둔다 |
+| API, orchestrator, worker | 됨 | 됨. 에뮬레이션에서 orchestrator와 worker의 기동을 확인 | `backend-server`(x86_64). 세 역할을 같은 서버에 둔다 |
 | 화면 서버 | 됨 | 됨 | API와 같은 서버 |
 | 렌더 | 됨. 기본값 | 5초 렌더만 에뮬레이션으로 확인 | 다른 앱이 없는 x86_64 서버를 먼저 검토한다([렌더의 아키텍처](#아키텍처)) |
 
@@ -504,7 +512,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | --- | --- | --- |
 | PostgreSQL | 지금은 API와 같은 앱 계정(`content_foundry_app`)이다. 로그인과 승인 테이블까지 쓸 수 있으므로, 외부 자료를 다루는 첫 작업 전에 역할별 계정으로 나눈다([남은 조건](#남은-조건)). 테이블을 만들지 않는다. `pg_hba`는 앱 서버에서 오는 접속만 받는다 | 같음 |
 | MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
-| Vault | `kv/content-foundry/orchestrator/dev/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/dev/env` 후보. AppRole도 따로 만든다 |
+| Vault | `kv/content-foundry/orchestrator/prod/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/prod/env` 후보. AppRole도 따로 만든다 |
 | Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
 | 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |

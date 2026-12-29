@@ -16,7 +16,7 @@
 | `job.publish.v1` / `job.analytics.v1` | `channelId` | `publisher-v1` / `analytics-v1` |
 | `<원본 suffix>.dlt`. 작업 토픽과 `workflow.events.v1`만 | 원본 key | 구독하지 않음. 운영자가 읽는다 |
 
-토픽은 manifest로 명시하고 앱 자동 생성을 끈다. 로컬 단일 브로커는 RF 1/minISR 1이다. 통합 테스트에서 테스트 토픽의 파티션을 2개 이상 두고, 브로커 1대에서도 그룹 재분배와 작업 병렬화를 확인한다. 공유 환경 초기 가설은 dev 3/prod 6 파티션, RF 3/minISR 2, 토픽 7일/DLT 14일이다. 적용 조건은 [인프라 통합](infra-integration.md)에 따른다.
+토픽은 manifest로 명시하고 앱 자동 생성을 끈다. 로컬 단일 브로커는 RF 1/minISR 1이다. 통합 테스트에서 테스트 토픽의 파티션을 2개 이상 두고, 브로커 1대에서도 그룹 재분배와 작업 병렬화를 확인한다. 공유 환경 초기 가설은 dev 3/prod 6 파티션(역할을 하나씩만 띄우는 지금의 운영은 3으로 시작, ADR-062), RF 3/minISR 2, 토픽 7일/DLT 14일이다. 적용 조건은 [인프라 통합](infra-integration.md)에 따른다.
 
 작업 토픽과 `workflow.events.v1`은 구독하기 전에 `.dlt` 토픽이 있어야 한다. worker 계정에는 자기 작업 토픽의 `.dlt`, orchestrator 계정에는 `workflow.events.v1.dlt`의 쓰기 권한만 준다. 받은 본문이 들어 있으므로 읽기는 운영자에게만 준다. 토픽이나 권한이 없으면 결함 레코드 하나가 그 파티션을 막는다([봉투 결함과 DLT](#봉투-결함과-dlt)).
 
