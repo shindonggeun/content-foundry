@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.application.service.ChannelService
+import foundry.domainlayer.channel.domain.model.channelNameProblem
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
@@ -30,7 +31,6 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
-import java.text.Normalizer
 import java.time.Instant
 import java.util.UUID
 
@@ -72,11 +72,10 @@ class ChannelController(private val channels: ChannelService, private val json: 
     fun create(@AuthenticationPrincipal session: Session, request: HttpServletRequest): ResponseEntity<String> {
         val key = request.idempotencyKey()
         val body = request.readTextFields(SLUG, LOCALE, ZONE_ID, OPTIONAL_NAME)
-        val slug = body.getValue("slug")
-        val name = body["name"]?.also(::requireNfc) ?: slug
+        val name = body["name"]?.also(::requireChannelName)
         return channels.create(
             session.actor,
-            NewChannel(slug, name, body.getValue("locale"), body.getValue("zoneId")),
+            NewChannel(body.getValue("slug"), name, body.getValue("locale"), body.getValue("zoneId")),
             IdempotentRequest("createChannel", key, requestHash("POST", PATH, body)),
             request.traceId,
         ) {
@@ -91,14 +90,13 @@ class ChannelController(private val channels: ChannelService, private val json: 
         request: HttpServletRequest,
     ): ChannelResponse {
         val id = parseUuid("channelId", channelId)
-        val name = request.readTextFields(NAME).getValue("name").also(::requireNfc)
+        val name = request.readTextFields(NAME).getValue("name").also(::requireChannelName)
         return channels.rename(session.actor, id, name, request.traceId).toResponse()
     }
 
     private fun Channel.toResponse() = ChannelResponse(id, slug, name, locale, zoneId, createdAt)
 }
 
-/** 눈에 같은 이름이 다른 글자로 저장되지 않게 한다. 보낸 글자와 응답이 같아야 하므로 조용히 고치지 않는다. */
-private fun requireNfc(name: String) {
-    if (!Normalizer.isNormalized(name, Normalizer.Form.NFC)) invalid("/name", "NFC 로 정규화한 글자여야 합니다")
+private fun requireChannelName(name: String) {
+    channelNameProblem(name)?.let { invalid("/name", it) }
 }

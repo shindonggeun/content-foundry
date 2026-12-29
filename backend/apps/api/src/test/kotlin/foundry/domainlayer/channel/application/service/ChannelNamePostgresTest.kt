@@ -121,7 +121,7 @@ class ChannelNamePostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `others cannot change the name`() {
+    fun `only an owner of the channel changes the name`() {
         val channel = create(name = "과학").json("Channel", 201).id
         listOf("VIEWER", "EDITOR", "REVIEWER").forEach { role ->
             val member = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, role) }.openSession(port)
@@ -132,6 +132,10 @@ class ChannelNamePostgresTest @Autowired constructor(
         refused.forEach { assertError(404, "RESOURCE_NOT_FOUND", it) }
         assertEquals(1, refused.map(::errorWithoutTraceId).toSet().size)
         assertEquals("과학" to emptyList<Any>(), storedName(channel) to renames(channel))
+
+        // 전역 관리자가 아니어도 그 채널의 OWNER 면 된다
+        val another = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "OWNER") }.openSession(port)
+        assertEquals("새 이름", rename(channel, "새 이름", another).json("Channel").name)
     }
 
     /** 서버가 받은 이름을 DB 의 `\S` 가 거절하면 500 이 된다. 보이지 않아도 공백이 아닌 글자는 둘 다 받는다. */
