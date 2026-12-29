@@ -842,6 +842,17 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 
 [감독 운영](codex-cloud-supervisor.md) · [검증 계획](verification-plan.md#codex-cloud-감독-인계)
 
+## 2026-12-29 · job, notification, provider, budget, discovery를 domainlayer로 이동 (#120)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | PR 여섯 개(global의 Kafka 설정과 지표, provider, job, notification, budget, discovery)로 진입점, 유스케이스, 포트, 어댑터와 테스트를 옮김. 이전 패키지 `foundry/{api,application,adapter}`에 코드가 남지 않고, `ArchitectureTest`가 새로 생기는 것을 막음. API, DB, 이벤트 계약과 설정, 지표 이름, migration 변경 없음 |
+| 이동만 했는지 | `import`와 `package`를 뺀 본문을 줄 단위로 비교함. 차이는 지표의 결과 판정을 `MeteredProvider`와 `MeteredObjectStorage`로 나눈 커밋 하나, `isStorable`의 가시성(`private` → `internal`), 다른 파일로 나눈 선언, 주석의 참조 표기, `ArchitectureTest`뿐. 미리 만드는 미터의 목록을 보는 테스트 1건을 더했고 고치기 전 코드에서도 통과함 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. PR마다 `CI=true ./gradlew test` 통과, 건너뜀 0건(앞의 두 PR 3050건, #38이 머지된 뒤의 네 PR 3192건, PostgreSQL·Kafka·MinIO 컨테이너 포함). PR마다 임시 PostgreSQL 17에서 `backend-startup.sh` 통과. job의 첫 실행은 Docker 데몬이 내려가 무효로 하고 다시 돌림 |
+| 시작·종료 순서 | 패키지가 바뀌어 orchestrator에서 같은 phase인 `SmartLifecycle` 빈의 순서가 달라짐. 코드를 읽어 순서에 기대는 곳이 없음을 확인함. 실제 순서를 실행해서 재지는 않음 |
+| 검토 | 여섯 PR을 합친 diff의 계층, 작업 흐름, 전체 검토에서 CRITICAL, HIGH 0건. MEDIUM 1건(구조 테스트가 막는 범위를 넓게 적은 스킬 문서)과 LOW는 고침. `/workflow-guard`, `/publish-guard` 지적 없음 |
+| 남은 위험 | 옮긴 클래스의 logger 이름이 바뀜. Infra 레포의 로그 수집과 경고가 쓰는지는 확인하지 못함. [관측 문서](observability.md)에 handler가 없어 작업이 실행되지 않는다는 설명이 남아 있으나 실제로는 discovery handler가 있음. 이동과 무관해 고치지 않음. 코드를 고쳐야 모델로 옮길 수 있는 규칙은 #120 댓글에 있음 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
