@@ -9,8 +9,12 @@ import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.Revision
+import foundry.domainlayer.content.domain.model.RevisionDiff
 import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.RevisionSource
+import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.domainlayer.content.domain.model.contentHash
+import foundry.domainlayer.content.domain.model.diffTo
 import foundry.domainlayer.content.domain.model.problems
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.global.audit.AuditEvent
@@ -63,6 +67,9 @@ class ContentService(
     fun getRevision(actor: Actor, contentId: UUID, revisionNo: Int): Revision =
         contents.findRevisionByMember(contentId, revisionNo, actor.userId) ?: throw ResourceNotFoundException()
 
+    fun diff(actor: Actor, contentId: UUID, fromNo: Int, toNo: Int): RevisionDiff =
+        getRevision(actor, contentId, fromNo).diffTo(getRevision(actor, contentId, toNo))
+
     fun list(actor: Actor, channelId: UUID, state: ContentState?, after: ContentPosition?, limit: Int): ContentPage {
         access.require(actor, channelId, ChannelAction.VIEW)
         val found = contents.findByChannel(channelId, state, after, limit + 1)
@@ -88,7 +95,8 @@ class ContentService(
     /**
      * 새 revision 을 저장하고 바뀐 콘텐츠를 돌려준다. 권한과 멱등은 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
      *
-     * 현재 revision 과 내용이 같으면 아무것도 쓰지 않는다. 다시 저장했다고 이전 승인이 무효가 되지 않게 한다.
+     * 현재 revision 과 내용이 같으면 [source] 도 남기지 않고 아무것도 쓰지 않는다. 다시 저장했다고 이전 승인이
+     * 무효가 되지 않게 한다.
      * @throws UnprocessableRequestException 저장할 수 없는 내용이다
      * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니다
      * @throws VersionConflictException [expectedVersion] 을 읽은 뒤 콘텐츠가 바뀌었다
@@ -102,16 +110,65 @@ class ContentService(
         draft: RevisionDraft,
         actorId: UUID,
         traceId: String,
+        source: RevisionSource? = null,
     ): Content {
         draft.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
+        return append(lock(channelId, contentId, expectedVersion), draft, actorId, traceId, source, replacedSeq = null)
+    }
+
+    /**
+     * 현재 revision 의 장면 하나를 [scene] 으로 통째로 바꾼 새 revision 을 저장한다. 제목과 나머지 장면은 저장된 글자
+     * 그대로 옮긴다. 장면의 ID 는 revision 마다 달라, 지난 revision 을 보고 고른 장면은 거절된다.
+     *
+     * 나머지 규칙은 [addRevision] 과 같다.
+     * @throws UnprocessableRequestException 저장할 수 없는 장면이거나 [sceneId] 가 현재 revision 의 장면이 아니다
+     * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니거나 [actorId] 가 채널의 멤버가 아니다
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun replaceScene(
+        channelId: UUID,
+        contentId: UUID,
+        expectedVersion: Int,
+        sceneId: UUID,
+        scene: SceneDraft,
+        actorId: UUID,
+        traceId: String,
+        source: RevisionSource,
+    ): Content {
+        scene.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
+        val content = lock(channelId, contentId, expectedVersion)
+        val current = content.currentRevision?.let {
+            contents.findRevisionByMember(contentId, it.revisionNo, actorId) ?: throw ResourceNotFoundException()
+        }
+        val replaced = current?.scenes?.find { it.id == sceneId }
+            ?: throw UnprocessableRequestException(mapOf("sceneId" to "현재 revision 의 장면이 아닙니다"))
+        val scenes = current.scenes.map { if (it.id == sceneId) scene else it.content }
+        val draft = RevisionDraft(current.summary.title, scenes)
+        return append(content, draft, actorId, traceId, source, replaced.seq)
+    }
+
+    private fun lock(channelId: UUID, contentId: UUID, expectedVersion: Int): Content {
         val content = contents.lock(channelId, contentId) ?: throw ResourceNotFoundException()
         if (content.version != expectedVersion) throw VersionConflictException()
+        return content
+    }
+
+    private fun append(
+        content: Content,
+        draft: RevisionDraft,
+        actorId: UUID,
+        traceId: String,
+        source: RevisionSource?,
+        replacedSeq: Int?,
+    ): Content {
         val hash = contentHash(draft)
         if (content.currentRevision?.contentHash == hash) return content
         val state = content.state.afterNewRevision() ?: throw ContentStateConflictException(content.state)
-        val updated = contents.appendRevision(content, draft, hash, state)
+        val updated = contents.appendRevision(content, draft, hash, state, source, replacedSeq)
         val revisionId = checkNotNull(updated.currentRevision).id
-        audit.record(AuditEvent(actorId, channelId, "CONTENT_REVISION_CREATED", "CONTENT_REVISION", revisionId, traceId))
+        audit.record(
+            AuditEvent(actorId, content.channelId, "CONTENT_REVISION_CREATED", "CONTENT_REVISION", revisionId, traceId),
+        )
         return updated
     }
 }

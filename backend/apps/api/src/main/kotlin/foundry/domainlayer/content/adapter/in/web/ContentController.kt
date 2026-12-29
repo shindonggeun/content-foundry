@@ -7,8 +7,12 @@ import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.Revision
+import foundry.domainlayer.content.domain.model.RevisionDiff
+import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.Scene
+import foundry.domainlayer.content.domain.model.SceneChange
+import foundry.domainlayer.content.domain.model.SceneDiff
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -72,7 +76,20 @@ class RevisionResponse(
     val scriptSubjectHash: String,
     val createdAt: Instant,
     val scenes: List<SceneResponse>,
+    val source: RevisionSourceResponse?,
 )
+
+class RevisionSourceResponse(
+    val conversationId: UUID,
+    val messageId: UUID,
+    val sceneSeq: Int?,
+    val template: SourceTemplateResponse?,
+    val provider: String?,
+    val model: String?,
+    val importedFrom: String?,
+)
+
+class SourceTemplateResponse(val templateId: UUID, val version: Int)
 
 class SceneResponse(
     val sceneId: UUID,
@@ -82,6 +99,22 @@ class SceneResponse(
     val caption: String,
     val imagePrompt: String?,
     val videoPrompt: String?,
+)
+
+class RevisionDiffResponse(
+    val from: RevisionSummaryResponse,
+    val to: RevisionSummaryResponse,
+    val identical: Boolean,
+    val titleChanged: Boolean,
+    val scenes: List<SceneDiffResponse>,
+)
+
+class SceneDiffResponse(
+    val seq: Int,
+    val change: SceneChange,
+    val changedFields: List<String>,
+    val fromSceneId: UUID?,
+    val toSceneId: UUID?,
 )
 
 @RestController
@@ -157,11 +190,24 @@ class ContentController(
         @PathVariable revisionNo: String,
     ): RevisionResponse {
         val content = parseUuid("contentId", contentId)
-        // +1 이나 01 은 받지 않는다. 한 revision 의 경로는 하나다
-        val number = revisionNo.toIntOrNull()?.takeIf { it >= 1 && "$it" == revisionNo }
-            ?: invalid("revisionNo", "1 이상의 정수여야 합니다")
-        return contents.getRevision(session.actor, content, number).toResponse()
+        return contents.getRevision(session.actor, content, parseRevisionNo("revisionNo", revisionNo)).toResponse()
     }
+
+    @GetMapping("/api/v1/contents/{contentId}/revisions/{revisionNo}/diff")
+    fun diff(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable contentId: String,
+        @PathVariable revisionNo: String,
+        @RequestParam(required = false) from: String?,
+    ): RevisionDiffResponse {
+        val content = parseUuid("contentId", contentId)
+        val toNo = parseRevisionNo("revisionNo", revisionNo)
+        return contents.diff(session.actor, content, fromNo = parseRevisionNo("from", from), toNo = toNo).toResponse()
+    }
+
+    /** +1 이나 01 은 받지 않는다. 한 revision 의 경로는 하나다. */
+    private fun parseRevisionNo(name: String, value: String?): Int =
+        value?.toIntOrNull()?.takeIf { it >= 1 && "$it" == value } ?: invalid(name, "1 이상의 정수여야 합니다")
 
     private fun parseState(value: String): ContentState =
         ContentState.entries.find { it.name == value } ?: invalid("state", "모르는 상태입니다")
@@ -193,7 +239,28 @@ class ContentController(
         scriptSubjectHash = scriptSubjectHash(summary.id, summary.contentHash),
         createdAt = summary.createdAt,
         scenes = scenes.map { it.toResponse() },
+        source = source?.toResponse(replacedSeq),
     )
+
+    private fun RevisionSource.toResponse(replacedSeq: Int?) = RevisionSourceResponse(
+        conversationId = conversationId,
+        messageId = messageId,
+        sceneSeq = replacedSeq,
+        template = templateId?.let { SourceTemplateResponse(it, checkNotNull(templateVersion)) },
+        provider = provider,
+        model = model,
+        importedFrom = importedFrom,
+    )
+
+    private fun RevisionDiff.toResponse() = RevisionDiffResponse(
+        from = from.toResponse(),
+        to = to.toResponse(),
+        identical = identical,
+        titleChanged = titleChanged,
+        scenes = scenes.map { it.toResponse() },
+    )
+
+    private fun SceneDiff.toResponse() = SceneDiffResponse(seq, change, changedFields, from?.id, to?.id)
 
     private fun Scene.toResponse() = SceneResponse(
         sceneId = id,

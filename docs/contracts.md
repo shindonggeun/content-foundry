@@ -10,7 +10,7 @@
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
 | 주제와 근거 | `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
-| 콘텐츠와 파일 | `contents`, `content_revisions`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시 |
+| 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
@@ -37,6 +37,7 @@
 
 - 요청 해시 v1은 `idem-v1`, 메서드, 경로, 본문 필드의 (이름, 값) 쌍을 순서대로 넣고 값마다 길이를 붙인 SHA-256이다. 각 값은 `길이:값` 모양으로 구분자 없이 잇는다. 길이는 UTF-16 코드 단위이고, 이어 붙인 문자열을 UTF-8 바이트로 바꿔 해시한다. 경로는 받은 URI가 아니라 검증한 ID로 다시 만들고 쿼리는 넣지 않는다. 경로를 빼면 다른 작업에 보낸 재시도가 같은 요청으로 보인다.
 - 필드는 JSON Pointer 이름순으로 넣는다. 값은 다듬지 않고 받은 그대로, 정수는 10진 문자열로 넣는다. 값이 없는 선택 필드는 보내지 않은 것과 같다. 모르는 필드와 중복 키는 해시를 만들기 전에 400이다. 키 이름이 1,000바이트를 넘거나 값, 키, 괄호를 합쳐 10,000개를 넘는 본문도 같다. 그래서 키 순서와 공백, escape만 다른 본문은 같은 요청이다.
+- `If-Match`를 함께 받는 `POST`([답변을 초안으로 저장](#답변을-초안으로-저장))는 기대 버전을 `If-Match`라는 이름의 필드로 해시에 넣는다. 같은 키를 다른 버전에 다시 쓰면 지난 응답이 아니라 409 `IDEMPOTENCY_CONFLICT`를 받는다.
 - 쓰기가 없는 `POST`(템플릿 미리보기)는 `Idempotency-Key`를 받지 않는다. 값이 URL과 접근 로그에 남지 않게 본문으로 받을 뿐이다. ChatGPT 로그인의 시작과 마치기도 받지 않는다. 이유는 [ChatGPT 연결](#chatgpt-연결)에 있다.
 - 검사 순서는 401, 403(CSRF), 400(형식), 404·403(멤버십·역할·관리자), 멱등 기록, 422(업무 규칙), 쓰기다. 권한을 먼저 보므로 권한이 회수된 뒤의 재요청은 저장된 응답을 받지 못한다.
 - 파일 본문 올리기, 답변 가져오기, 콘텐츠 편집은 예외로 404·403을 본문의 400보다 먼저 확인한다. 본문을 받는 동안 동시 처리 자리를 잡으므로, 권한이 없는 요청이 자리를 차지하지 못하게 한다. 경로의 ID와 헤더가 틀린 400은 그대로 먼저다.
@@ -62,8 +63,29 @@
 
 - `If-Match`는 필수다. 조회가 준 강한 `ETag` 하나만 받고, 없거나 형식이 다르면 400, 버전이 지났으면 409 `VERSION_CONFLICT`다. 응답은 저장한 뒤의 콘텐츠와 새 `ETag`다.
 - `Idempotency-Key`는 받지 않는다. 응답을 잃고 같은 `If-Match`로 다시 보내면 이미 저장됐을 때 `VERSION_CONFLICT`를 받는다. 이때 콘텐츠를 다시 읽어 확인한다.
-- 글자와 길이의 규칙은 저장할 때와 같고 400으로 답한다. 보이지 않는 유니코드 태그 문자와 방향 제어 문자도 거절한다. 검수하는 사람이 보지 못한 글자가 승인되어 공급사와 자막으로 나가지 않게 하기 위해서다. 승인 메모도 같다. `details`의 `path`는 `/scenes/0/caption`처럼 틀린 장면을 가리킨다. 필드의 종류가 틀리면 그것만 먼저 답하고, 장면 수가 틀리면 장면마다의 이유는 적지 않는다.
+- 글자와 길이의 규칙은 저장할 때와 같고 400으로 답한다. 보이지 않는 유니코드 태그 문자와 방향 제어 문자도 거절한다. 검수하는 사람이 보지 못한 글자가 승인되어 공급사와 자막으로 나가지 않게 하기 위해서다. 승인 메모도 같다. `details`의 `path`는 `/scenes/0/caption`처럼 틀린 장면을 가리킨다. 필드의 종류가 틀리면 그것만 먼저 답하고, 장면 수가 틀리면 장면마다의 이유는 적지 않는다. 모르는 필드의 이름이 100자를 넘거나 제어 문자, 보이지 않는 글자, 짝 없는 surrogate가 있으면 이름 대신 그 필드가 든 객체의 위치를 적는다. 본문 자체의 위치는 빈 문자열이다.
 - 본문은 1MiB까지이고 60초 안에 모두 와야 한다. 한글로 가득 채운 60장면이 약 1,000,000바이트다. 한 서버에서 답변 가져오기와 합쳐 동시에 네 요청까지 받는다. 넘으면 409 `CONTENT_STATE_CONFLICT`이고 `message`로 구분한다.
+
+### 답변을 초안으로 저장
+
+대화의 답변에 든 JSON을 사람이 골라 콘텐츠의 새 revision으로 저장한다([ADR-066](decisions.md)). 저장하고 견주는 규칙과 차이 조회는 있고, 답변을 고르는 두 `POST`는 #38의 둘째 PR이 만든다.
+
+| 진입점 | 답변의 JSON | 저장하는 것 |
+| --- | --- | --- |
+| `POST /api/v1/conversations/{id}/drafts` | `script-draft.schema.json`의 객체 하나. `PATCH`의 본문과 같은 모양 | 제목과 장면 전체 |
+| `POST /api/v1/conversations/{id}/scene-drafts` | 같은 스키마의 `$defs/scene` 객체 하나 | 현재 revision에서 `sceneId` 장면만 통째로 바꾼 전체. 제목과 다른 장면은 저장된 글자 그대로 |
+
+- 본문은 `messageId`와 `contentId`이고, 장면 하나면 `sceneId`가 더 있다. `If-Match`에는 저장할 콘텐츠의 `ETag`를 보낸다. 대화가 콘텐츠에 연결돼 있으면 그 콘텐츠에만, 연결되지 않은 대화는 같은 채널의 어느 콘텐츠에나 저장한다. 그 밖의 콘텐츠는 422(`/contentId`)이고, 다른 채널의 콘텐츠는 없는 콘텐츠와 구분하지 않는다. 버전과 상태의 409보다 먼저 본다. 저장해도 대화의 연결은 바꾸지 않는다.
+- 새 revision이면 201, 현재 revision과 내용이 같으면 200이다. 본문의 `version`을 큰따옴표로 감싸면 다음 `If-Match`다. 응답을 잃으면 같은 키와 같은 `If-Match`로 다시 보내 처음의 응답을 받는다.
+- 답변 글에서 객체를 찾는 규칙은 가져오기의 `JSON`과 같다. 찾지 못했거나 모양이나 글자가 틀리면 422다. `path`는 찾지 못했으면 `/answer`, 찾은 객체 안이면 `/answer/scenes/2/caption`처럼 답변 속의 위치다. 요청 본문의 위치가 아니다. 객체의 맨 위에 이름을 옮길 수 없는 모르는 필드가 있을 때도 `/answer`다. 이름의 규칙은 [콘텐츠 편집](#콘텐츠-편집)과 같다.
+- 글자를 다듬거나 정규화하지 않고 편집과 같은 규칙으로 거절한다. 출처가 가리키는 답변과 저장된 글이 같아야 하기 때문이다. 답변은 고칠 수 없으므로 다시 받거나, 화면이 편집기로 옮겨 `PATCH`한다. 옮겨서 저장하면 출처는 남지 않는다.
+- 답변을 아직 받는 중이면 409 `ANSWER_IN_PROGRESS`다. 120초 넘게 저장이 없는 답변은 멈춘 것으로 보고 먼저 `INTERRUPTED`로 끝낸 뒤 판단한다. 끊긴 답변도 객체가 온전하면 저장한다. 사용자 메시지나 다른 대화의 메시지를 고르면 422(`/messageId`)다.
+- `sceneId`는 revision마다 새로 만든다. 그래서 지난 revision을 보고 고른 장면은 자리가 같아도 저장하지 않는다. `If-Match`도 지났으면 409 `VERSION_CONFLICT`이고, `If-Match`만 새로 받고 지난 장면을 고르면 422(`/sceneId`)다. 장면의 필드는 합치지 않는다. 답변에 프롬프트가 없으면 새 장면에도 없다.
+- 공급사를 부르지 않고 작업과 승인을 만들지 않는다. 콘텐츠의 상태는 [콘텐츠 상태](#콘텐츠-상태)의 "새 revision을 저장하면"을 따르므로 앞으로 가지 않는다.
+
+**출처**: revision 조회의 `source`가 그 revision을 만든 답변이다. 대화, 메시지, 질문의 템플릿 버전, 공급사와 모델(가져온 답변이면 `importedFrom`), 장면 하나만 바꿨으면 그 `sceneSeq`가 있다. 저장할 때 `content_revision_sources`에 한 번 옮겨 적고 고치지 않는다. 메시지가 그 대화와 채널의 것인지는 복합 FK가 확인한다. 직접 편집한 revision은 `null`이다. 내용 해시와 승인 해시에는 넣지 않는다.
+
+**차이**: `GET /api/v1/contents/{id}/revisions/{no}/diff?from={no}`는 같은 콘텐츠의 두 revision을 자리(`seq`)로 견준다. 자리마다 `UNCHANGED`, `CHANGED`, `ADDED`, `REMOVED`와 바뀐 필드, 양쪽의 `sceneId`를 준다. 글은 담지 않으므로 revision 조회로 읽는다. 장면을 끼워 넣으면 자리가 밀려 그 뒤의 장면도 바뀐 것으로 나온다. 한 콘텐츠의 revision은 갈라지지 않고 한 줄로 이어지므로, `sceneSeq`가 있는 revision은 그 자리만 앞 revision과 다르다. 장면에 붙는 정보는 `scenes`의 컬럼이 아니라 장면을 가리키는 테이블에 둔다.
 
 ### 대본 승인
 
@@ -108,7 +130,7 @@
 
 표에 없는 전이는 허용하지 않는다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려다. `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다.
 
-저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다.
+저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
 콘텐츠에 속한 것을 바꾸는 트랜잭션은 `contents` 행을 먼저 잠근다. 작업 행도 함께 바꾸면 `contents`, `jobs` 순서로 잠근다. worker가 결과를 저장할 때도 같다. 검수 요청 뒤에 내용이 바뀌면 상태가 되돌아가지만, 이전 승인의 무효 여부는 상태가 아니라 승인에 묶인 버전과 해시로 판단한다.
 
@@ -124,6 +146,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
+| 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`(둘 다 #38의 둘째 PR), `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
@@ -149,7 +172,7 @@
 | 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
 | 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 정산은 아래 규칙을 따른다 |
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. `path`는 요청 본문의 JSON Pointer나 매개변수 이름이다. 초안을 저장할 때만 `/answer`로 시작하는 `path`가 고른 답변 속의 위치다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
@@ -166,8 +189,8 @@
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집이나 대본 승인. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
-| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
 | `TOO_MANY_ATTEMPTS` | 429 | 로그인이나 코드 확인 시도가 많음. `Retry-After` 초 뒤에 다시 시도 |
@@ -307,7 +330,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
-| 콘텐츠, revision, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 콘텐츠, revision과 그 차이, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 소재 후보, 출처, 수집 결과 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -322,6 +345,7 @@
 | 대화 조회, 프롬프트 내보내기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 본인이 만든 대화에 답변 가져오기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
+| 답변을 초안으로 저장(대화를 만든 사람이 아니어도) | 404 | 403 | 가능 | 가능 | 가능 |
 | 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집 | 404 | 403 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
@@ -437,7 +461,7 @@
 - 본문은 1MiB까지이고 60초 안에 모두 와야 하며, 아니면 400이다. 한 서버가 콘텐츠 편집과 합쳐 동시에 4건까지 받고 넘치면 409다.
 - 답변은 맨 앞의 BOM 하나를 빼고 줄바꿈을 LF로 맞춘 뒤 1~100,000자다. 줄바꿈과 탭이 아닌 제어 문자, 짝 없는 surrogate, 화면에 보이지 않는 태그 문자(U+E0000~E007F)와 방향 제어 문자(U+202A~202E, U+2066~2069)는 고치지 않고 줄 번호와 함께 400으로 거절한다. 폭 없는 글자는 이모지가 쓰므로 받는다. 태그 문자로 만드는 잉글랜드·스코틀랜드·웨일스 깃발은 거절된다. 질문은 메시지와 같은 규칙이다. 요청 해시는 맞추기 전의 값으로 만들어, 줄바꿈만 달라도 다른 요청이다.
 - `format`이 `JSON`이면 내보낸 글이 JSON 객체 하나를 부탁하고, 가져올 때 객체 하나를 찾지 못하면 422(`/answer`)다. `{`로 시작하는 코드 블록이 하나면 그 안에서, 없으면 글의 첫 `{`에서 읽는다. 그런 블록이 둘 이상이거나, 객체 뒤에 쉼표나 세미콜론만 두고 다른 객체가 이어지거나, 배열이거나, 같은 키가 두 번 있으면 고르지 않고 거절한다. `{`로 시작하는 블록 없이 배열인 블록이 있어도 거절한다. 코드 블록 밖의 배열은 첫 객체 바로 앞이나 뒤에 대괄호가 있을 때만 알아본다. 저장하는 것은 찾은 객체가 아니라 받은 글 전체다.
-- 가져온 글은 믿지 않는 글이다. 서버는 그 안의 지시를 따르지 않고 공급사에는 답변 역할로만 보낸다. 작업, 초안, 승인을 만들지 않는다. 공급사의 모델이 그 안의 지시를 따르지 않는다는 보장은 없다.
+- 가져온 글은 믿지 않는 글이다. 서버는 그 안의 지시를 따르지 않고 공급사에는 답변 역할로만 보낸다. 가져오기는 작업, 초안, 승인을 만들지 않는다. 초안은 사람이 답변을 골라 [따로 저장한다](#답변을-초안으로-저장). 공급사의 모델이 그 안의 지시를 따르지 않는다는 보장은 없다.
 
 **한도**: 공급사가 한도에 닿았다고 답하면 답변을 끝내고 `text_provider_pauses`에 멈출 기간을 적는다. 기간은 `Retry-After`를 1분~24시간으로 자른 값이고, 없으면 사용 한도는 1시간, 짧은 요청 제한은 1분이다. 기간이 지나도 자동으로 부르지 않고 사용자가 보낸 다음 메시지가 다시 시도한다. 유료 API나 다른 공급사로 넘어가지 않는다.
 
@@ -587,7 +611,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 ## 스키마 파일
 
-`contracts/`의 스키마는 JSON Schema 2020-12이고 `schemaVersion`은 1이다. UUID는 소문자, 시각은 `Z`로 끝나는 UTC만 받는다. `format`은 검증기마다 동작이 달라 쓰지 않고 `pattern`으로 검사한다. `contracts/fixtures/`의 `<스키마>.valid.json`은 통과하고 `<스키마>.invalid.json`은 `expectedPath` 위치에서만 거절돼야 한다.
+`contracts/`의 스키마는 JSON Schema 2020-12이고 `schemaVersion`은 1이다. `script-draft`에는 이 필드가 없다. GPT나 사람이 쓰는 글이라 빠뜨리기 쉽기 때문이고, 호환되지 않게 바꿀 때 필수 필드로 더하면 닫힌 v1이 거절해 구분된다. UUID는 소문자, 시각은 `Z`로 끝나는 UTC만 받는다. `format`은 검증기마다 동작이 달라 쓰지 않고 `pattern`으로 검사한다. `contracts/fixtures/`의 `<스키마>.valid.json`은 통과하고 `<스키마>.invalid.json`은 `expectedPath` 위치에서만 거절돼야 한다.
 
 | 파일 | 스키마가 막는 것 | P1 이후 코드가 검사 |
 | --- | --- | --- |
@@ -596,6 +620,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `asset-ref.schema.json` | 정해진 모양이 아닌 `objectKey`, `kind`에 맞지 않는 `mediaType`, 길이 없는 영상·음성, 공개 가능으로 표시한 모의 결과 | `objectKey`의 채널·에셋 ID가 본문과 같은지, 실제 파일의 해시·크기·유형이 적힌 값과 같은지 |
 | `usage-receipt.schema.json` | 숫자형·음수·지수·뒤 0이 붙은 금액, 모르는 단위, 사용량 없는 `SETTLED`, 사용량이나 현금을 적은 `UNKNOWN`(모의 요청의 현금 0은 예외), 사용량이나 현금이 있는 `RELEASED`, 현금이 나간 모의 요청 | 같은 요청의 중복 정산, 예약한 단위·한도와의 대조, 예상 최대치 초과 |
 | `push-message-v1.schema.json` | 정해진 필드 말고 다른 값, 고정한 제목이 아님, `/notifications/<uuid>`가 아닌 경로 | 서버만 만들고 테스트가 맞춤. `kind`는 형식만 검사하므로 종류가 늘어도 `v`는 1이다 |
+| `script-draft.schema.json` | 정의하지 않은 필드, 빠진 필드, 장면 수와 길이 초과, 공백만 있는 값. 편집 본문(`ContentEdit`)과 같은 모양이고 테스트가 두 스키마와 코드의 판정을 맞춤 | 코드가 이미 검사: NFC, 제어 문자와 보이지 않는 글자, 한 줄 제목, 소수점이나 지수로 적은 `durationMs`. 초를 밀리초로 잘못 적은 값(`5`)은 막지 못함 |
 | `timeline.schema.json` | 렌더 입력의 형식. 자막 프리셋은 선택 필드 `captionPresetId`로 고르고, 없으면 `default`. 장면·음성·음악은 선택 필드이고 파일은 이름만 받아 경로와 URL을 막음 | `workers/render`가 이미 검사: 시간 순서와 NFC, 장면·음성·음악 규칙(`validateTimeline`), 등록된 프리셋과 폰트인지, 폰트 해시, 자막 글자의 글리프, 안전 영역, 입력 파일의 해시·종류·실제 길이 |
 
 봉투만 모르는 필드를 허용한다. 나머지는 닫힌 스키마라 필드를 더할 때 읽는 쪽을 먼저 배포한다. 달력에 없는 날짜(2월 31일 등)는 패턴으로 막지 못하므로 코드가 시각으로 바꿀 때 거절한다.

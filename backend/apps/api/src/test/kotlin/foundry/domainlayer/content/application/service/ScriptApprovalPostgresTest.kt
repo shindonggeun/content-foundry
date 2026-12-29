@@ -3,8 +3,10 @@ package foundry.domainlayer.content.application.service
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.VersionConflictException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
@@ -62,6 +64,7 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val approvals: ScriptApprovals,
+    private val contents: ContentService,
     transactions: PlatformTransactionManager,
 ) {
     private val transaction = TransactionTemplate(transactions)
@@ -276,6 +279,28 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         val third = edit(version = 4)
         assertNoEffective()
         assertNull(list(third.id).effective())
+    }
+
+    /** P2-18: 답변의 장면 하나로 바꿔도 전체를 편집한 것과 같다. */
+    @Test
+    fun `replacing one scene ends the approval`() {
+        val read = request(port, "GET", "/api/v1/contents/$content/revisions/1", *session.headers).json("Revision")
+        val sceneId = UUID.fromString(read["scenes"][1]["sceneId"].asString())
+        val source = jdbc.answerOf(port, session, channel)
+        fun replace(scene: SceneDraft, version: Int) = transaction.execute {
+            contents.replaceScene(channel, content, version, sceneId, scene, owner.id, "trace", source)
+        }
+        val approved = decide().approvalId()
+        val scene = sampleDraft.scenes[1]
+        // 승인은 내용을 그대로 두고 version 만 올린다
+        assertThrows(VersionConflictException::class.java) { replace(scene.copy(caption = "새 자막"), version = 2) }
+        replace(scene, version = 3)
+        assertContent("ASSETS_PENDING", version = 3)
+        assertEquals(approved, list().effective())
+
+        replace(scene.copy(caption = "새 자막"), version = 3)
+        assertContent("SCRIPT_READY", version = 4)
+        assertNoEffective()
     }
 
     @Test

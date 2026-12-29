@@ -6,6 +6,7 @@ import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.Revision
 import foundry.domainlayer.content.domain.model.RevisionDraft
+import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.Scene
 import foundry.domainlayer.content.domain.model.SceneDraft
@@ -35,7 +36,7 @@ private const val CONTENT_JOINS =
 /** 모든 콘텐츠보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = ContentPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
-/** `contents`, `content_revisions`, `scenes` */
+/** `contents`, `content_revisions`, `scenes`, `content_revision_sources` */
 @Repository
 class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
     /** 주제를 잠그고 상태를 확인한다. 잠그지 않으면 그 사이 반려된 주제에도 콘텐츠가 생긴다. */
@@ -89,10 +90,13 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .sql(
                 """
                 SELECT $REVISION_COLUMNS,
-                    s.id AS scene_id, s.seq, s.duration_ms, s.narration, s.caption, s.image_prompt, s.video_prompt
+                    s.id AS scene_id, s.seq, s.duration_ms, s.narration, s.caption, s.image_prompt, s.video_prompt,
+                    o.conversation_id, o.message_id, o.scene_seq, o.template_id, o.template_version,
+                    o.provider, o.model, o.imported_from
                 FROM content_revisions r
                 JOIN channel_members m ON m.channel_id = r.channel_id AND m.user_id = :userId
                 JOIN scenes s ON s.revision_id = r.id
+                LEFT JOIN content_revision_sources o ON o.revision_id = r.id
                 WHERE r.content_id = :contentId AND r.revision_no = :revisionNo
                 ORDER BY s.seq
                 """,
@@ -100,9 +104,14 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .param("contentId", contentId)
             .param("revisionNo", revisionNo)
             .param("userId", userId)
-            .query { rs, _ -> rs.toRevisionSummary() to rs.toScene() }
+            .query { rs, _ ->
+                val replacedSeq = rs.getObject("scene_seq", Int::class.javaObjectType)
+                Revision(contentId, rs.toRevisionSummary(), listOf(rs.toScene()), rs.toRevisionSource(), replacedSeq)
+            }
             .list()
-        return rows.firstOrNull()?.let { (summary, _) -> Revision(contentId, summary, rows.map { it.second }) }
+        return rows.firstOrNull()?.let {
+            Revision(contentId, it.summary, rows.flatMap(Revision::scenes), it.source, it.replacedSeq)
+        }
     }
 
     override fun findByChannel(
@@ -151,6 +160,8 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         draft: RevisionDraft,
         contentHash: String,
         state: ContentState,
+        source: RevisionSource?,
+        replacedSeq: Int?,
     ): Content {
         val revisionId = UUID.randomUUID()
         jdbc.sql(
@@ -168,6 +179,8 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .param("contentHash", contentHash)
             .update()
         insertScenes(content.channelId, revisionId, draft.scenes)
+        // 출처가 장면의 자리를 FK 로 가리켜 장면보다 먼저 넣을 수 없다
+        source?.let { insertSource(content.channelId, revisionId, it, replacedSeq) }
         return jdbc
             .sql(
                 """
@@ -221,6 +234,30 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         ).params(values).update()
     }
 
+    private fun insertSource(channelId: UUID, revisionId: UUID, source: RevisionSource, replacedSeq: Int?) {
+        jdbc.sql(
+            """
+            INSERT INTO content_revision_sources
+                (revision_id, channel_id, conversation_id, message_id, scene_seq, template_id, template_version,
+                 provider, model, imported_from)
+            VALUES
+                (:revisionId, :channelId, :conversationId, :messageId, :sceneSeq, :templateId, :templateVersion,
+                 :provider, :model, :importedFrom)
+            """,
+        )
+            .param("revisionId", revisionId)
+            .param("channelId", channelId)
+            .param("conversationId", source.conversationId)
+            .param("messageId", source.messageId)
+            .param("sceneSeq", replacedSeq)
+            .param("templateId", source.templateId)
+            .param("templateVersion", source.templateVersion)
+            .param("provider", source.provider)
+            .param("model", source.model)
+            .param("importedFrom", source.importedFrom)
+            .update()
+    }
+
     private fun ResultSet.toContent() = Content(
         id = uuid("id"),
         channelId = uuid("channel_id"),
@@ -254,4 +291,17 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             videoPrompt = getString("video_prompt"),
         ),
     )
+
+    /** 직접 편집한 revision 이면 LEFT JOIN 이 모든 컬럼을 NULL 로 채운다. */
+    private fun ResultSet.toRevisionSource(): RevisionSource? = getObject("conversation_id", UUID::class.java)?.let {
+        RevisionSource(
+            conversationId = it,
+            messageId = uuid("message_id"),
+            templateId = getObject("template_id", UUID::class.java),
+            templateVersion = getObject("template_version", Int::class.javaObjectType),
+            provider = getString("provider"),
+            model = getString("model"),
+            importedFrom = getString("imported_from"),
+        )
+    }
 }

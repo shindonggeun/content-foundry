@@ -35,23 +35,26 @@ private val SCENE_TEXT = MULTI_LINE_TEXT.withoutHiddenText()
 /**
  * 저장할 수 없는 이유. 이름은 `scenes/0/narration` 처럼 앞의 `/` 를 뺀 JSON Pointer 다. 문제가 없으면 비어 있다.
  *
- * 요청 본문으로 초안을 받는 컨트롤러는 한도를 다시 적지 않고 이 함수로 먼저 확인해 400 으로 답한다.
+ * JSON 으로 초안을 받는 쪽은 한도를 다시 적지 않고 이 함수로 먼저 확인한다.
  */
 fun RevisionDraft.problems(): Map<String, String> = buildMap {
-    fun check(name: String, text: String?, maxLength: Int, allowed: Regex = SCENE_TEXT) {
-        textProblem(text ?: return, maxLength, allowed)?.let { put(name, it) }
-    }
-    check("title", title, 100, TITLE_TEXT)
+    textProblem(title, 100, TITLE_TEXT)?.let { put("title", it) }
     sceneCountProblem(scenes.size)?.let { put("scenes", it) }
     scenes.forEachIndexed { index, scene ->
-        if (scene.durationMs !in DURATION_MS) {
-            put("scenes/$index/durationMs", "${DURATION_MS.first}~${DURATION_MS.last}ms 여야 합니다")
-        }
-        check("scenes/$index/narration", scene.narration, 1000)
-        check("scenes/$index/caption", scene.caption, 500)
-        check("scenes/$index/imagePrompt", scene.imagePrompt, 2000)
-        check("scenes/$index/videoPrompt", scene.videoPrompt, 2000)
+        scene.problems().forEach { (name, reason) -> put("scenes/$index/$name", reason) }
     }
+}
+
+/** 장면 하나를 저장할 수 없는 이유. 이름은 `narration` 처럼 장면 안의 위치다. */
+fun SceneDraft.problems(): Map<String, String> = buildMap {
+    fun check(name: String, text: String?, maxLength: Int) {
+        textProblem(text ?: return, maxLength, SCENE_TEXT)?.let { put(name, it) }
+    }
+    if (durationMs !in DURATION_MS) put("durationMs", "${DURATION_MS.first}~${DURATION_MS.last}ms 여야 합니다")
+    check("narration", narration, 1000)
+    check("caption", caption, 500)
+    check("imagePrompt", imagePrompt, 2000)
+    check("videoPrompt", videoPrompt, 2000)
 }
 
 /** 장면 수가 틀린 이유. 맞으면 null. 장면마다 이유를 적기 전에 먼저 보면 이유가 본문만큼 늘지 않는다. */
