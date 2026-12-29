@@ -33,7 +33,7 @@ background: false
    | 제목 | 값 |
    |------|-----|
    | `feat`·`fix`·`docs`·`test`·`refactor`·`chore` 그대로 | `type` |
-   | `[BE]` → `be`, `[WEB]` → `web`, `[MEDIA]` → `media`, `[INFRA]` → `infra`, `[DOCS]` → `docs` | `영역` |
+   | `[BE]` → `be`, `[FE]` → `fe`, `[MEDIA]` → `media`, `[INFRA]` → `infra`, `[DOCS]` → `docs` | `영역` |
    | 제목 요약을 영문 kebab-case 2~4단어로 | `요약` |
 
    예: `[BE] feat: 작업 수락 트랜잭션과 lease 추가` (#12) → `feat/be/12-job-acceptance-lease`

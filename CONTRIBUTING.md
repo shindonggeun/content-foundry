@@ -11,7 +11,7 @@
 | [설계 제안](.github/ISSUE_TEMPLATE/design-issue.md) | API, 이벤트·DB 스키마, 승인·운영 경계 변경 | 결정 근거, 의존 계약, 호환성, 검증 계획 |
 | [PR](.github/PULL_REQUEST_TEMPLATE.md) | 구현·설계 증분 리뷰 | 연관 이슈, 변경 계약, 검증 결과, 공유 환경 영향 |
 
-제목은 `[영역] type: 요약`을 사용한다. 주요 영역은 `BE`, `WEB`, `MEDIA`, `INFRA`, `DOCS`다. 타입은 `feat`, `fix`, `docs`, `test`, `refactor`, `chore` 중 실제 목적에 맞춘다. 예시는 `[BE] feat: 작업 수락 트랜잭션과 lease 추가`다.
+제목은 `[영역] type: 요약`을 사용한다. 주요 영역은 `BE`, `FE`, `MEDIA`, `INFRA`, `DOCS`다. 타입은 `feat`, `fix`, `docs`, `test`, `refactor`, `chore` 중 실제 목적에 맞춘다. 예시는 `[BE] feat: 작업 수락 트랜잭션과 lease 추가`다.
 
 이슈 본문에는 P0~P6 단계와 선행 이슈를 적는다. 2026-12-21 조회 기준으로 원격 기본 브랜치는 `main`이며 조회한 `develop` ref는 없다. 로컬 `develop`는 `origin/main`을 추적한다. 변경은 합의된 통합 브랜치에서 분기하고, 게시 전에 리뷰 및 브랜치 보호 설정을 확인한다.
 
