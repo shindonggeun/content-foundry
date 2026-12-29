@@ -1,0 +1,5 @@
+interface:
+  display_name: "Content Foundry Cloud 감독"
+  short_description: "현재 Codex 채팅에 감독 권한을 인계하고 Cloud 운영 상태를 복구합니다."
+policy:
+  allow_implicit_invocation: false

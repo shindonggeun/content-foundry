@@ -825,6 +825,23 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 검토 | DB, 보안, 계층, 전체 검토에서 CRITICAL, HIGH 0건. MEDIUM 1건(결정과 작업 기록 없음)과 LOW의 시험 보강, 규칙 위치를 반영함 |
 | 남은 위험 | #38의 V22가 먼저 적용된 DB에서는 V21 때문에 기동하지 않으므로 이 변경을 먼저 배포해야 함. #157이 배포된 뒤 되돌릴 때는 화면을 먼저 되돌려야 함. 눈에 보이지 않는 글자만 있는 이름도 저장됨 |
 
+## 2026-12-29 · Codex Cloud 감독 인계와 역할 이식
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 세션 식별 | Windows의 Codex CLI 0.180.0 실행 환경에서 `python -B -X utf8 scripts/codex_cloud_supervisor.py whoami`로 현재 `CODEX_THREAD_ID`, 저장소, 사용자·워크스페이스 범위를 읽음 |
+| 감독 검증 | `python -B -X utf8 -m unittest discover -s scripts -p test_codex_cloud_supervisor.py -v` 19건 통과. 테스트용 프로세스 강제 종료, 연결 Git 워크트리 범위, 동시 배정, 머지 결과 미확인, Windows CLI 경로와 UTF-8 전달을 확인 |
+| Codex 설정 | `python -B -X utf8 scripts/sync_codex_skills.py --check` 통과. 스킬 11개, 역할 TOML 11개와 한국어 파일의 UTF-8·LF 확인. Codex 앱 서버 `skills/list`에서 이 저장소의 스킬 11개를 확인 |
+| 미실행 | 운영 감독 등록, 예약 재개, 실제 Cloud 세션 생성·배정, GitHub 쓰기. 원격 동작은 모의 결과로 검증함 |
+
+### 기존 세션 선택과 신규 제목 (#170)
+
+- 채팅의 후속 요청과 `start reuse`·`start new`를 구분했다. 새 제목은 서울 날짜의 `Content Foundry S<번호> - YYYYMMDD` 형식으로 생성 요청에 기록한다. 실제 UUID와 제목의 일치가 확인될 때까지 슬롯은 검증 대기다.
+- `python -B -X utf8 -m unittest discover -s scripts -p test_codex_cloud_supervisor.py -v` 22건 통과. 재사용의 무변경, 날짜 경계, 권한 인계 뒤 제목 검증, 생성 요청 응답 유실 대조를 포함한다.
+- Windows 터미널의 TTY 입력·출력과 Codex CLI 0.180.0의 Cloud 재개 경로를 확인했다. 실제 Cloud 작업자 생성과 이름 변경은 운영 환경 검증으로 남겨 둔다.
+
+[감독 운영](codex-cloud-supervisor.md) · [검증 계획](verification-plan.md#codex-cloud-감독-인계)
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

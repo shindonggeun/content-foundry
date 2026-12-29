@@ -1,0 +1,54 @@
+# Codex Cloud 감독 운영
+
+Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 호출하면 그 채팅에 감독 권한을 등록한다. `$cloud-supervisor takeover`도 같은 동작을 한다. `status`, `whoami`, `environments`, `history`, `help`는 읽기 전용이다. 스킬 감지가 되지 않으면 저장소를 새 로컬 Codex 세션에서 열고 `.agents/skills` 로딩 여부를 확인한다.
+
+## 권한과 상태
+
+- 로컬 도구 실행 환경의 `CODEX_THREAD_ID`를 UUID로 검증한다. 스레드 목록의 시간순, 환경 이름, 대화 제목은 식별 근거로 쓰지 않는다. ID를 얻을 수 없으면 대상 저장소를 연 로컬 Codex 채팅에서 다시 호출한다.
+- `origin` GitHub 저장소와 Git common directory를 정규화해 상태 범위를 계산한다. 동일 OS 사용자의 연결 워크트리는 `~/.codex/cloud-supervisor/<범위>/supervisor.sqlite3`을 공유한다. 호스트를 여러 대 쓰는 운영은 이 로컬 잠금의 적용 범위 밖이다.
+- DB는 소유자·권한 세대·마지막 감독 접근, 인계 이력, 기본 Environment ID와 리비전, 모델 요청과 플러그인 검증, 슬롯과 작업자 ID, 이슈·브랜치·PR·CI, 운영 승인·대기열·외부 요청 이력을 저장한다. 현재 Cloud 화면의 사실과 저장 장부의 마지막 관측을 구분한다.
+- 감독 세대 변경과 상태 변경은 같은 OS 잠금을 쓴다. 감독 전용 명령은 잠금 안에서 현재 세션과 세대를 검사한다. 스케줄러는 저장된 운영 승인과 현재 세대를 잠금 안에서 읽는다. Windows 작업 스케줄러나 별도 서비스에서 실행할 때도 같은 OS 사용자, 저장소 및 `_scheduler` 진입점을 사용한다.
+- 외부 요청 전에 요청과 대상 트랜잭션을 커밋한다. 요청 준비·제출 확인까지는 권한 전환을 보류한다. 이후 기존 작업자의 Cloud 턴은 독립적으로 진행한다. 프로세스가 비정상 종료하면 OS가 잠금을 해제하고, 새 실행은 미확정 요청과 제출 중 작업을 `UNKNOWN`으로 복구한다.
+- 배정은 `QUEUED → SUBMITTING → SUBMITTED`를 거친다. Cloud의 대상 스레드와 턴 시작 이벤트까지 확인하면 `SUBMITTED`다. 작업자의 실제 수신·착수 근거는 `reconcile` 또는 브랜치·PR에서 확인한다. 브랜치가 일치하는 PR은 `PR_OPEN`, 실제 머지는 `DONE`, 닫힌 미머지 PR은 `BLOCKED`다. `UNKNOWN` 상태는 해당 이슈·슬롯과 겹치는 소유 경로의 재배정을 막는다. `DONE` 이후 슬롯의 유휴 상태는 재확인한다.
+- 같은 세션에서 다시 호출하면 세대를 유지한다. `handoff`는 기존 권한의 변경 작업과 예약 효과를 보류한다. 인수는 장부의 환경·슬롯·운영 승인을 보존한다. 이미 중지한 예약은 명시적으로 `resume`할 때 재개한다.
+- Claude 감독의 장부가 있으면 현황에서 감지한다. Claude 세션과 예약은 Claude 화면과 Cron 도구에서 확인하고 멈춘다. 같은 저장소의 Claude 예약, 별도 PR 봇이나 수동 직접 호출은 이 잠금에 참가하지 않으므로 운영 재개 전에 충돌을 정리한다. 기존 Claude 작업자의 작업과 PR은 계속 이어갈 수 있다.
+
+## 운영 명령
+
+아래 인자는 `python -B -X utf8 scripts/codex_cloud_supervisor.py` 뒤에 붙인다. 최초 호출은 세션 등록과 상태 조회만 수행한다.
+
+| 인자 | 확인과 동작 |
+| --- | --- |
+| `environments` | 저장된 기본 환경을 읽는다. 연결된 계정의 전체 목록은 [Codex Cloud 환경](https://chatgpt.com/codex/settings/environments)에서 확인한다. |
+| `environment ENV_ID REV --name 이름 --model gpt-6.2-sol --effort high --evidence 근거` | 연결된 Cloud 저장소와 공식 화면의 ID·리비전, 원하는 모델을 확인한 뒤 저장한다. 기존 슬롯을 유지한다. |
+| `reuse [S1 S2 …]` | 기존에 연결된 지정 슬롯을 읽는다. 슬롯을 생략하면 모든 기존 작업자를 조회한다. 세션과 제목, 스케줄러 설정을 유지한다. |
+| `provision S1` | 사용자 선택에 따라 새 슬롯에 검증 턴을 열고 서울 날짜로 작성한 제목과 Cloud UUID를 기록한다. 제목과 환경 검증을 마칠 때까지 `VERIFY_REQUIRED`다. |
+| `attach S1 WORKER_UUID ENV_ID REV --evidence 근거` | Cloud 화면에서 확인한 UUID·환경·리비전·실제 유휴 상태를 연결한다. `--role`로 슬롯 역할을 기록할 수 있다. |
+| `replace-idle S1 WORKER_UUID ENV_ID REV --evidence 근거` | 환경 변경·장애·명시적 교체 요청에서 유휴 확인 후 슬롯 연결을 바꾼다. 기존 연결은 이력에 남긴다. |
+| `plugins-verify passed\|failed --evidence 근거` | Cloud 작업자에서 사용자가 승인한 검증을 실행한 뒤 증거를 기록한다. 환경 리비전이나 모델 설정을 바꾸면 검증을 새로 확인한다. |
+| `enqueue 123 feat/be/123-scope backend/api` | 이슈·작업 브랜치와 소유 경로를 등록한다. 먼저 진행 중 작업, PR, 선행 이슈를 대조한다. |
+| `retry 123 feat/be/123-retry --evidence 근거` | `BLOCKED` 작업의 종료와 UNKNOWN 해소를 확인한 뒤 새 시도를 대기열에 등록한다. 이전 배정·브랜치·PR은 이력에 남기고 작업자 상태와 머지 승인을 다시 확인한다. |
+| `resume --evidence 근거` | Cloud 배정 승인과 기존 감독·예약 확인을 기록한다. 이미 실행 중인 스케줄러가 있으면 사용한다. 가동 확인은 `status`의 heartbeat에서 한다. |
+| `pause assign` / `pause pr` / `stop` | 지정 역할 또는 전체 예약 효과를 멈춘다. 배정과 작업자 연결은 저장된다. |
+| `tick pr` / `tick assign` | 현재 감독 권한으로 한 회차를 실행한다. 멈춘 상태의 `tick pr`은 관측용이다. |
+| `merge-approve 123 --evidence 근거` / `merge-revoke 123` | 이슈의 `main` 대상 PR 자동 머지 권한을 부여하거나 회수한다. 소유 경로, 최신 HEAD 필수 CI, GitHub 머지·리뷰 상태를 확인하고 `--match-head-commit`을 쓴다. 실제 머지는 다음 관측에서 확인한다. |
+| `reconcile EFFECT_ID applied\|not-applied --evidence 근거` | 원격 기록으로 확인한 UNKNOWN 요청의 실제 결과를 기록한다. 생성 성공은 `--thread`로 확인한 Cloud 작업자 UUID도 제공한다. |
+
+스케줄러는 1분 PR 점검, 5분 배정을 목표로 한다. 동시에 실행된 예약은 프로세스 잠금과 DB의 마지막 회차 시각으로 제어한다. 원격 요청 지연과 진행 중인 권한 작업에 따라 회차가 늦어질 수 있다. 감독 역할을 잃은 채팅은 스크립트에서 `STALE_OWNER`로 거절된다.
+
+## 신규 제목 설정
+
+로컬 Codex 채팅에서 `$cloud-supervisor start reuse S1 S2` 또는 `기존 S1, S2 이어 써줘`로 방식과 슬롯을 고를 수 있다. `$cloud-supervisor start new S3` 또는 `새 작업자 하나 만들어줘`는 신규 슬롯 생성 요청이다. 세션 선택과 스케줄러 가동은 독립적이다.
+
+1. `provision S3` 결과에서 해당 슬롯의 UUID와 `title.expected`를 읽는다. 제목 형식은 `Content Foundry S3 - 20261229`다. 생성 요청이 자정을 넘기거나 인계돼도 원래 기록한 서울 날짜를 쓴다. `UNKNOWN`이면 먼저 같은 요청의 Cloud UUID를 확인해 `reconcile … applied`로 연결한다.
+2. 대화형 터미널 도구를 사용할 수 있으면 `rename-session S3`을 TTY에서 실행한다. 이 명령은 현재 감독 권한을 확인한 뒤 `codex resume --cloud --no-alt-screen`으로 정확한 기존 Cloud UUID를 연다. Codex CLI 0.180.0의 비대화형 생성에는 제목 인자가 없으므로 프롬프트와 별도로 TUI에 `/rename <title.expected>`를 입력한다. Cloud의 이름 변경 확인 또는 같은 UUID의 제목 재조회 후 `/exit`으로 대화형 클라이언트를 닫는다. 공식 Cloud 화면에서 같은 UUID의 제목을 확인하는 경로도 사용할 수 있다.
+3. 읽어 온 제목으로 `verify-title S3 WORKER_UUID 'Content Foundry S3 - 20261229' --evidence 근거`를 실행한다. 같은 UUID와 정확히 일치한 문자열만 기록한다. Cloud 접근이나 제목 확인이 불가능하면 검증 대기 상태를 보고하고 같은 슬롯에 새 세션을 시작하지 않는다. 환경과 유휴 상태까지 확인한 뒤 `attach`한다.
+
+## 장애 복구
+
+1. 새 로컬 채팅에서 `$cloud-supervisor`를 호출한다. `BUSY`면 외부 요청이 정리될 때까지 상태를 대조한 뒤 다시 시도한다. 이전 채팅에 메시지를 보낼 필요는 없다.
+2. `status`에서 `UNKNOWN` 요청과 영향을 받은 작업을 확인한다. 상태 디렉터리의 `evidence/<요청 ID>.jsonl`, Cloud 작업자의 해당 턴과 프로젝트·환경, GitHub 브랜치·PR·머지 상태를 대조한다. 공개 자료에 로그나 세션 ID를 복사하지 않는다.
+3. 확인된 원격 효과를 `reconcile … applied`로 기록한다. 효과가 발생하지 않았다는 증거를 확인한 경우에만 `not-applied`를 기록한다. 재배정 전에 슬롯 유휴 상태와 플러그인 검증을 확인한다. 로그 부재·오래된 시각·종료 코드 하나만으로 재배정하지 않는다.
+4. 필수 CI·머지와 관련 이슈 인수 항목을 확인한다. PR 통합 뒤 이슈 체크와 종료는 전체 완료 근거 및 승인 범위에 맞춰 처리한다.
+
+Codex Cloud 입력과 JSONL은 UTF-8이며 자격증명은 장부에 저장하지 않는다. 비밀값을 요청 프롬프트나 `--evidence`에 넣지 않는다. 같은 사용자 범위의 CLI·서비스가 저장 파일을 공유하므로 해당 디렉터리를 공개하거나 네트워크 동기화 폴더로 옮기지 않는다.

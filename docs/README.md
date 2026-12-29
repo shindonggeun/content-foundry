@@ -1,5 +1,7 @@
 # 설계 문서 지도
 
+- [Codex 스킬과 역할](codex-agents.md) 및 [Cloud 감독 인계·복구](codex-cloud-supervisor.md)
+
 ## 기준 자료
 
 | 파일 | 용도 |
