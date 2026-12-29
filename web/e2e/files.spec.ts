@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { expectNoOverflow } from './support';
@@ -173,6 +174,46 @@ test('음성을 앞뒤로 넘기면 그 구간을 Range 로 받는다', async ({
   expect(Math.max(...starts())).toBeGreaterThan(rate * 100);
   expect(await seek(5)).toBe(5);
   await expect(page.getByText(/재생하지 못하는/)).toHaveCount(0);
+});
+
+test.describe('폰', () => {
+  test.use({ isMobile: true, hasTouch: true });
+
+  test('세로 영상의 이동 막대가 첫 화면에 있고, 손으로 눌러 앞뒤로 넘기면 그 장면이 보인다', async ({ page }) => {
+    // 45초. 15초마다 빨강, 초록, 파랑으로 바뀐다. H.264 가 없는 Chromium 빌드도 있어 VP9 다
+    const body = readFileSync(new URL('./portrait.mp4', import.meta.url));
+    const id = randomUUID();
+    const fields = { channelId: channel.channelId, kind: 'VIDEO', mediaType: 'video/mp4', sizeBytes: body.length, sourceNote: '세로 영상' };
+    assets.set(id, { fields, body, ready: true });
+
+    await page.goto(`/files/view?id=${id}`);
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate((media: HTMLVideoElement) => media.duration)).toBe(45);
+    await expect(video).toBeInViewport({ ratio: 1 });
+
+    const shown = () =>
+      video.evaluate((media: HTMLVideoElement) => {
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.drawImage(media, 0, 0);
+        const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+        if (alpha === 0) return '아직 없음';
+        const rgb = [red, green, blue];
+        return ['빨강', '초록', '파랑'][rgb.indexOf(Math.max(...rgb))];
+      });
+    // 이동 막대는 브라우저가 그려 요소로 찾을 수 없다. 아래 가장자리에 영상 너비만큼 있다
+    const touchBar = async (ratio: number) => {
+      const { x, y, width, height } = (await video.boundingBox())!;
+      await page.touchscreen.tap(x + width * ratio, y + height - 20);
+    };
+    await expect.poll(shown).toBe('빨강');
+    await touchBar(0.8);
+    await expect.poll(shown).toBe('파랑');
+    await touchBar(0.5);
+    await expect.poll(shown).toBe('초록');
+    await touchBar(0.2);
+    await expect.poll(shown).toBe('빨강');
+    await expectNoOverflow(page);
+  });
 });
 
 test('보관함에서 거른 조건은 파일을 열었다 돌아와도 남는다', async ({ page }) => {

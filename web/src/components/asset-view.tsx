@@ -163,14 +163,25 @@ function Preview({ asset }: { asset: Asset }) {
 }
 
 function Media({ kind, path, onError }: { kind: Asset['kind']; path: string; onError: () => void }) {
-  const shape = 'max-h-[70dvh] w-full rounded-lg';
+  const shape = 'w-full rounded-lg';
   switch (kind) {
     case 'IMAGE':
       // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
       // eslint-disable-next-line @next/next/no-img-element
-      return <img src={path} alt="미리보기" className={`${shape} object-contain`} onError={onError} />;
+      return <img src={path} alt="미리보기" className={`${shape} max-h-[70dvh] object-contain`} onError={onError} />;
     case 'VIDEO':
-      return <video src={path} aria-label="미리보기" className={shape} onError={onError} controls playsInline preload="metadata" />;
+      // 70dvh 면 360×740 화면에서 세로 영상의 이동 막대가 첫 화면 아래로 잘린다
+      return (
+        <video
+          src={path}
+          aria-label="미리보기"
+          className={`${shape} max-h-[60dvh]`}
+          onError={onError}
+          controls
+          playsInline
+          preload="metadata"
+        />
+      );
     case 'AUDIO':
       return <audio src={path} aria-label="미리듣기" className="w-full" onError={onError} controls preload="metadata" />;
     case 'CAPTION':
