@@ -1,7 +1,5 @@
-package foundry
+package foundry.domainlayer.channel.domain.model
 
-import foundry.application.channel.CAPTION_PRESET_IDS
-import foundry.application.channel.ProductionMode
 import foundry.support.Contracts
 import foundry.support.defaultSettings
 import org.junit.jupiter.api.Assertions.assertEquals

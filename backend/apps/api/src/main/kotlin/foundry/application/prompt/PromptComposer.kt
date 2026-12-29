@@ -1,6 +1,6 @@
 package foundry.application.prompt
 
-import foundry.application.channel.ProductionSettingsStore
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
 import foundry.global.hash.stableHash

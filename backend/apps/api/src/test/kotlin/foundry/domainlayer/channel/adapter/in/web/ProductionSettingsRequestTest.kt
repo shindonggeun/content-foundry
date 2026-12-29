@@ -1,4 +1,4 @@
-package foundry
+package foundry.domainlayer.channel.adapter.`in`.web
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.ApiServerTest

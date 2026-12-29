@@ -1,4 +1,4 @@
-package foundry.application.channel
+package foundry.domainlayer.channel.domain.model
 
 /** 뒤의 역할이 앞의 역할을 포함한다. 순서를 바꾸면 권한이 바뀐다. */
 enum class ChannelRole { VIEWER, EDITOR, REVIEWER, OWNER }

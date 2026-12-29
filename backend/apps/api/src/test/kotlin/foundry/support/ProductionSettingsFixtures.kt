@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.application.channel.ProductionMode
-import foundry.application.channel.ProductionSettingsValues
+import foundry.domainlayer.channel.domain.model.ProductionMode
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import tools.jackson.databind.node.ObjectNode
 
 /** `docs/contracts.md` 에 적은 기본값. */

@@ -1,11 +1,10 @@
-package foundry
+package foundry.domainlayer.channel.application.service
 
-import foundry.application.channel.ChannelRole
-import foundry.application.channel.ProductionSettings
-import foundry.application.channel.ProductionSettingsService
-import foundry.application.channel.ProductionSettingsStore
-import foundry.application.channel.ProductionSettingsValues
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.ChannelRole
+import foundry.domainlayer.channel.domain.model.ProductionSettings
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException

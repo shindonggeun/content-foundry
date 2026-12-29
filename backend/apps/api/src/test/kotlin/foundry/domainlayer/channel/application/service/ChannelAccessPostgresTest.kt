@@ -1,9 +1,8 @@
-package foundry
+package foundry.domainlayer.channel.application.service
 
-import foundry.application.channel.ChannelAccess
-import foundry.application.channel.ChannelAction
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.support.Contracts

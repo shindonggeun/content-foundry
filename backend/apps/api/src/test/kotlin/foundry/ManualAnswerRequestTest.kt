@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.application.channel.ChannelRole
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.support.ApiServerTest
 import foundry.support.Contracts
 import foundry.support.FakeAuthStore

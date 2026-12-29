@@ -1,9 +1,9 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.channel.adapter.out.persistence
 
-import foundry.application.channel.ProductionMode
-import foundry.application.channel.ProductionSettings
-import foundry.application.channel.ProductionSettingsStore
-import foundry.application.channel.ProductionSettingsValues
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.ProductionMode
+import foundry.domainlayer.channel.domain.model.ProductionSettings
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient

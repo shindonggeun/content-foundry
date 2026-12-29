@@ -1,5 +1,6 @@
-package foundry.application.channel
+package foundry.domainlayer.channel.application.port.out
 
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import java.time.Instant
 import java.util.UUID
 
