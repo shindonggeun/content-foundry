@@ -19,8 +19,6 @@ description: content-foundry 백엔드의 도메인·global·계층(domain·appl
 2. [docs/decisions.md](../../../docs/decisions.md) ADR-063 — `global` 에 둘 수 있는 것과 이유
 3. [docs/media-and-publication.md](../../../docs/media-and-publication.md) "공급사 계약 및 import"
 
-옮기는 중이라 아직 옮기지 않은 도메인은 `foundry/{application,api,adapter}` 에 있다. 두 위치 모두 같은 규칙으로 본다.
-
 ## 빠른 탐지
 
 아직 없는 패키지는 결과가 비어 있다. 빈 결과를 통과로 읽지 말고 대상 경로가 있는지 먼저 본다.
@@ -44,8 +42,8 @@ git grep -nE --untracked "val \w+: \w*(Repository|JdbcClient|KafkaTemplate)" -- 
 cd backend && ./gradlew :apps:api:test --tests '*ArchitectureTest'
 ```
 
-- 보는 것: 모든 운영 클래스가 정해진 자리에 있는지, `global` 이 도메인과 루트를 참조하지 않는지, 도메인이 표에 있는 도메인만 참조하고 순환하지 않는지, `application` · `domain` 과 `global` 의 공통 코드가 허용한 타입에만 의존하고 DB · HTTP · 파일 · 외부 프로세스를 직접 쓰지 않는지, 나가는 어댑터가 진입점에 의존하지 않는지, `web` · `cli` 진입점이 나가는 어댑터와 서로에, JDBC · Kafka · S3 · HTTP 클라이언트에 의존하지 않는지, 다른 도메인의 어댑터를 쓰는 곳이 늘지 않았는지
-- 보지 않는 것: 다른 도메인의 저장소 포트 주입, 진입점의 포트 직접 주입, SQL 이 건드리는 테이블, 아직 옮기지 않은 `foundry.adapter` 의 도메인 참조, `const val` 참조, 포트 이름과 반환 타입의 책임, 모델 분리, 트랜잭션 안의 외부 I/O
+- 보는 것: 모든 운영 클래스가 정해진 자리에 있는지, `global` 이 도메인과 루트를 참조하지 않는지, 도메인이 표에 있는 도메인만 참조하고 순환하지 않는지, `application` · `domain` 과 `global` 의 공통 코드가 허용한 타입에만 의존하고 DB · HTTP · 파일 · 외부 프로세스를 직접 쓰지 않는지, 나가는 어댑터가 `web` · `cli` 진입점에 의존하지 않는지, `web` · `cli` 진입점이 나가는 어댑터와 서로에, JDBC · Kafka · S3 · HTTP 클라이언트에 의존하지 않는지, 다른 도메인의 어댑터를 쓰는 곳이 늘지 않았는지
+- 보지 않는 것: 다른 도메인의 저장소 포트 주입, 진입점의 포트 직접 주입, SQL 이 건드리는 테이블, 나가는 어댑터의 `kafka` · `schedule` 진입점 참조, `const val` 참조, 포트 이름과 반환 타입의 책임, 모델 분리, 트랜잭션 안의 외부 I/O
 
 ## What to Check
 

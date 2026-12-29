@@ -58,7 +58,7 @@ flowchart LR
 
 ### 백엔드 패키지
 
-도메인을 먼저 나누고 그 안에서 계층을 나눈다([ADR-063](decisions.md)). 지금은 옮기는 중이라 아직 옮기지 않은 도메인은 이전 위치인 `foundry/{application,api,adapter}`에 있다.
+도메인을 먼저 나누고 그 안에서 계층을 나눈다([ADR-063](decisions.md)).
 
 ```text
 foundry/
@@ -81,47 +81,47 @@ foundry/
 - `in`은 Kotlin 예약어라 `package`와 `import` 줄에 백틱을 쓴다(``foundry.domainlayer.auth.adapter.`in`.web``).
 - `global`에서 `web`, `persistence`, `kafka`, `metrics`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
 
-| 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 | 옮기는 이슈 |
-| --- | --- | --- | --- | --- |
-| auth | 사용자, 세션, 2단계 인증, 시도 제한, 보안 체인 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles` | 없음 | #116 |
-| channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth | #116 |
-| connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth | #116 |
-| storage | 객체 저장 포트와 키 | 없음 | 없음 | #118 |
-| asset | 업로드, 가져오기, 권리 상태 | `assets` | auth, channel, provider, storage | #118 |
-| topic | 주제 | `topics` | auth, channel | #118 |
-| content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals` | auth, channel, topic | #118 |
-| audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider | #118 |
-| text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection | #119 |
-| search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text | #119 |
-| prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel | #119 |
-| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안으로 저장 | `conversations`, `conversation_messages` | auth, channel, connection, content, prompt, search, text | #119 |
-| job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content | #120 |
-| notification | 알림, 읽음, 푸시 | `notifications`, `notification_*`, `push_*` | auth, job | #120 |
-| provider | 생성 공급사 포트와 능력 | 없음 | 없음 | #120 |
-| budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider | #120 (권장) |
-| discovery | 소재 출처, 후보, 예약 수집 | `discovery_*`, `topic_sources`, `topic_candidates` | auth, channel, connection, content, job, search, topic | #120 (권장) |
+| 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 |
+| --- | --- | --- | --- |
+| auth | 사용자, 세션, 2단계 인증, 시도 제한, 보안 체인 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles` | 없음 |
+| channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth |
+| connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth |
+| storage | 객체 저장 포트와 키 | 없음 | 없음 |
+| asset | 업로드, 가져오기, 권리 상태 | `assets` | auth, channel, provider, storage |
+| topic | 주제 | `topics` | auth, channel |
+| content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals` | auth, channel, topic |
+| audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
+| text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
+| search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
+| prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |
+| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안으로 저장 | `conversations`, `conversation_messages` | auth, channel, connection, content, prompt, search, text |
+| job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content |
+| notification | 알림, 읽음, 푸시 | `notifications`, `notification_*`, `push_*` | auth, job |
+| provider | 생성 공급사 포트와 능력 | 없음 | 없음 |
+| budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider |
+| discovery | 소재 출처, 후보, 예약 수집 | `discovery_*`, `topic_sources`, `topic_candidates` | auth, channel, connection, content, job, search, topic |
 
 **다른 도메인을 부르는 방법**
 
 - 표에 있는 도메인의 `application/service`와 `domain/model`을 쓴다. 표에 없는 도메인이 필요하면 표와 `ArchitectureTest`를 같은 PR에서 고치고 이유를 적는다. 순환은 허용하지 않는다.
 - storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다.
-- 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 옮기면서 그대로 둔다.
+- 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 그대로 둔다.
 - 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 네 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP)이다.
 - 쓰기 SQL은 자기 테이블에만 쓴다. 다른 도메인 테이블의 조회, 조인, 행 잠금은 영속성 어댑터의 SQL 안에서만 하고, 새로 더하면 PR에 적는다. 예외는 알림 소비자가 자기 역할의 행을 넣는 `inbox_events`다. SQL은 `ArchitectureTest`가 볼 수 없어 검토에서 확인한다.
 
-**옮길 때의 기준**
+**코드를 둘 자리**
 
-- `application/<도메인>`은 `application/{port/out,service}`와 `domain/model`로, `api/<도메인>`은 `adapter/in/web`으로, `adapter/persistence/Jdbc*`는 소유 도메인의 `adapter/out/persistence`로 보낸다. 다른 기술 어댑터는 `adapter/{in,out}/<기술>`이다. 주기 실행은 `adapter/in/schedule`에 둔다. 다만 outbox relay는 Kafka로 내보내기만 하므로 발행기, 설정과 함께 job의 `adapter/out/kafka`에 있고, 상태를 세는 `WorkflowStateGauges`는 job의 `adapter/out/metrics`에, 임시 업로드를 지우는 `TempUploadSchedule`은 `AssetConfig`에 있다. 외부를 부르지 않는 가짜 구현은 `adapter/out/fake`에, 공급사를 고르는 설정은 실제 구현 옆에 둔다. provider에는 아직 실제 구현이 없어 `ProviderConfig`가 `fake`에 있고, 실제 공급사를 더할 때 그 옆으로 옮긴다.
-- 파일째 옮긴다. 다만 `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입이 포트나 서비스 파일 안에 있으면 옮길 때 선언을 `domain/model`로 나눈다. 나중에 나누면 이 둘만으로 70개 파일의 import를 두 번 바꾼다. asset과 audio의 모델이 쓰는 `SourceMode`도 여기에 든다. 검사나 판정을 가진 값 타입(`AuthSettings`)도 선언만 옮기면 되므로 함께 나눈다. 어댑터도 던지는 예외(`ConnectionException`)와 다른 도메인의 포트가 쓰는 타입(`UsePurpose`)도 `domain/model`에 둔다. 서비스만 던지는 예외는 서비스 파일에, 규칙이 없고 이 도메인의 포트만 쓰는 값(`User`, `ClientInfo`, `ThrottleScope`)은 포트 파일에 그대로 둔다.
-- 값과 저장소 인터페이스 하나가 한 파일에 있고 위 기준에 드는 값이 있으면(`Asset.kt`), 인터페이스만 `port/out/<이름>Store.kt`로 떼고 값은 모두 `domain/model`로 보낸다. 목록의 자리(`AssetPosition`) 같은 값을 따로 떼지 않는다.
-- 테스트는 대상 클래스와 같은 패키지로 옮긴다. DB 없이 API의 모양을 보는 `@ApiServerTest`는 `adapter/in/web`, `@PostgresApiTest`와 `@StorageApiTest`는 API로 불러도 `application/service`에 둔다. 어댑터의 동작을 보는 테스트(`AssetLogTest`)는 그 어댑터를 따라간다. 여러 도메인을 함께 보는 테스트와 `support`는 `foundry`에 남긴다.
+- 유스케이스는 `application/service`에, 저장소와 외부 연결의 인터페이스는 `application/port/out`에, HTTP 진입점은 `adapter/in/web`에, `Jdbc*`는 테이블을 소유한 도메인의 `adapter/out/persistence`에 둔다. 다른 기술 어댑터는 `adapter/{in,out}/<기술>`이다. 주기 실행은 `adapter/in/schedule`에 둔다. 다만 outbox relay는 Kafka로 내보내기만 하므로 발행기, 설정과 함께 job의 `adapter/out/kafka`에 있고, 상태를 세는 `WorkflowStateGauges`는 job의 `adapter/out/metrics`에, 임시 업로드를 지우는 `TempUploadSchedule`은 `AssetConfig`에 있다. 외부를 부르지 않는 가짜 구현은 `adapter/out/fake`에, 공급사를 고르는 설정은 실제 구현 옆에 둔다. provider에는 아직 실제 구현이 없어 `ProviderConfig`가 `fake`에 있고, 실제 공급사를 더할 때 그 옆으로 옮긴다. 주기 실행까지 함께 조립하는 `PushConfig`와 `DiscoveryConfig`도 실제 구현 옆에 있다. 나가는 어댑터가 `schedule`을 참조하는 곳은 이 둘뿐이고 늘리지 않는다.
+- `Actor`와 `Session`처럼 다른 도메인이 널리 쓰는 타입은 포트나 서비스 파일이 아니라 `domain/model`에 둔다. asset과 audio의 모델이 쓰는 `SourceMode`도 여기에 든다. 검사나 판정을 가진 값 타입(`AuthSettings`)도 같다. 어댑터도 던지는 예외(`ConnectionException`)와 다른 도메인의 포트가 쓰는 타입(`UsePurpose`)도 `domain/model`에 둔다. 서비스만 던지는 예외는 서비스 파일에, 규칙이 없고 이 도메인의 포트만 쓰는 값(`User`, `ClientInfo`, `ThrottleScope`)은 포트 파일에 그대로 둔다.
+- 저장소 인터페이스가 하나이고 그 값이 위 기준에 들면 인터페이스는 `port/out/<이름>Store.kt`에, 값은 모두 `domain/model`에 둔다(`AssetStore.kt`와 `Asset.kt`). 인터페이스가 여럿이면 `<도메인>Ports.kt`에 모아도 된다(`JobPorts.kt`). 목록의 자리(`AssetPosition`) 같은 값을 따로 떼지 않는다.
+- 테스트는 대상 클래스와 같은 패키지에 둔다. DB 없이 API의 모양을 보는 `@ApiServerTest`는 `adapter/in/web`, `@PostgresApiTest`와 `@StorageApiTest`는 API로 불러도 `application/service`에 둔다. 어댑터의 동작을 보는 테스트(`AssetLogTest`)는 그 어댑터를 따라간다. 여러 도메인을 함께 보는 테스트와 `support`는 `foundry`에 남긴다.
 - 이름과 소속이 다른 진입점이 둘 있다. `ContentEventController`는 job, `WebActivityController`는 conversation이다. 이름대로 두면 순환이 생긴다.
-- 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - `ChatGptText`는 text의 `adapter/out/chatgpt`에 있다. connection의 `Http`와 `Endpoints`를 쓰므로 connection에 두면 text와 순환한다. 나머지 ChatGPT 어댑터와 `cli`는 connection에 있고, `startCli`가 기동 클래스를 참조하는 것은 그대로 두었다.
 - 검색 도구의 이름과 칸(`WebToolNames`)은 text의 `domain/model`에 둔다. search의 `SearchTools`와 text의 `FakeText`가 함께 쓰고, search는 text를 참조해도 된다. `const val`은 바이트코드에 남지 않아 text가 search의 상수를 쓰면 순환이 생겨도 테스트가 잡지 못한다.
 - Kafka의 공통 코드는 접속 정보와 이름을 정하는 `KafkaSettings`만 `global/kafka`에 둔다. `listenerContainer`와 `EnvelopeReader`는 job만 쓴다. 알림은 결함이 있는 레코드를 넘기므로 구독과 해석을 따로 만들었다.
 - 지표는 재는 도구(`ExternalCallMetrics`), 설정, 포트만 `global/metrics`에 두고, 무엇을 재고 실패를 어떻게 나눌지는 도메인의 `adapter/out/metrics`가 정한다. 라벨 값의 목록(`CallTarget`, `CallOperation`, `CallOutcome`)은 한곳에서 보도록 `global/metrics`에 둔다. 포트를 감싸는 `MeteredProvider`는 provider에, `MeteredObjectStorage`는 storage에, 작업과 outbox의 지표와 그 조립(`JobMetricsConfig`)은 job에 둔다.
-- `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 새 패키지에도 `kafka`가 있어야 검사가 뜻을 잃지 않는다. 또 패키지가 바뀌면 `foundry.adapter`에 있는 같은 phase의 `SmartLifecycle` 빈 여섯 개의 시작·종료 순서가 바뀔 수 있어, #120에서 순서에 기대는 곳이 없는지 확인한다.
+- `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 패키지에는 `kafka`가 있어야 한다.
+- 같은 phase의 `SmartLifecycle` 빈은 등록된 순서로 시작하고 멈추며, 이 순서는 패키지 이름에 따라 바뀐다. 루프와 구독은 서로의 순서에 기대지 않는다. 순서가 필요하면 `MetricsServer`처럼 phase로 정한다.
 
 ## 검수 화면과 역할
 

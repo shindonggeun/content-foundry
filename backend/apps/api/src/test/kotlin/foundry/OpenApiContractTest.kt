@@ -1,9 +1,5 @@
 package foundry
 
-import foundry.application.discovery.CandidateStatus
-import foundry.application.discovery.PickOutcome
-import foundry.application.discovery.ScoreItem
-import foundry.application.discovery.SignalKind
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
@@ -21,6 +17,10 @@ import foundry.domainlayer.conversation.application.service.AnswerFormat
 import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.ImportedFrom
+import foundry.domainlayer.discovery.domain.model.CandidateStatus
+import foundry.domainlayer.discovery.domain.model.PickOutcome
+import foundry.domainlayer.discovery.domain.model.ScoreItem
+import foundry.domainlayer.discovery.domain.model.SignalKind
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.notification.domain.model.NotificationKind
 import foundry.domainlayer.notification.domain.model.SubjectType

@@ -1,10 +1,6 @@
 package foundry
 
 import com.zaxxer.hikari.HikariDataSource
-import foundry.adapter.discovery.DiscoveryScheduleLoop
-import foundry.adapter.discovery.FeedReader
-import foundry.application.discovery.DiscoveryHandler
-import foundry.application.discovery.FeedPort
 import foundry.domainlayer.asset.application.service.TempUploadSweeper
 import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
@@ -16,6 +12,10 @@ import foundry.domainlayer.connection.application.service.ChatGptAppSignIn
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.conversation.application.service.AnswerService
+import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
+import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
+import foundry.domainlayer.discovery.application.port.out.FeedPort
+import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
 import foundry.domainlayer.job.adapter.`in`.schedule.JobRecoveryLoop
 import foundry.domainlayer.job.adapter.out.kafka.DeadLetterPublisher

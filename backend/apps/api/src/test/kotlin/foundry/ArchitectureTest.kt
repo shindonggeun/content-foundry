@@ -18,14 +18,13 @@ import org.junit.jupiter.api.Test
 
 /**
  * 계층은 core(유스케이스 · 포트 · 모델) ← infra(밖으로 나가는 어댑터, Kafka · 주기 실행) · web · cli 다 (ADR-063).
- * 옮기는 동안에는 이전 패키지와 domainlayer 를 같은 계층으로 묶어 본다. 도메인을 옮긴 이슈는 [MOVED] 에 이름만 더한다.
  * 바이트코드로 보므로 import 없이 쓴 타입도 잡지만 const val 참조는 남지 않는다.
  */
 class ArchitectureTest {
     @Test
     fun `모든 운영 클래스는 정해진 자리에 있다`() {
         // 새 최상위 패키지나 새 도메인이 아래 규칙을 모두 비켜 가지 않게 한다
-        classes().should(ArchConditions.be(those("정해진 자리에 있는 것") { it.isRoot() || placed(it) || legacy(it) })).check(production)
+        classes().should(ArchConditions.be(those("정해진 자리에 있는 것") { it.isRoot() || placed(it) })).check(production)
     }
 
     @Test
@@ -73,15 +72,8 @@ class ArchitectureTest {
 
     @Test
     fun `global 은 도메인과 조립 코드를 참조하지 않는다`() {
-        // 공통 코드를 모두 옮긴 뒤라 이전 패키지에 남은 것은 모두 도메인 코드다
         noClasses().that().resideInAPackage("foundry.global..")
-            .should().dependOnClassesThat().resideInAnyPackage(
-                "foundry",
-                "foundry.domainlayer..",
-                "foundry.application..",
-                "foundry.api..",
-                "foundry.adapter..",
-            )
+            .should().dependOnClassesThat().resideInAnyPackage("foundry", "foundry.domainlayer..")
             .check(production)
     }
 
@@ -115,15 +107,6 @@ class ArchitectureTest {
     }
 
     private companion object {
-        /** 옮기기를 마친 도메인. 이슈마다 여기에 더하고, 모두 옮기면 [legacy] 와 함께 지운다. */
-        val MOVED = setOf(
-            "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "job",
-            "notification", "prompt", "provider", "search", "storage", "text", "topic",
-        )
-
-        /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
-        val LEGACY_ADAPTERS = setOf("discovery", "persistence")
-
         val DOMAINS = setOf(
             "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "discovery",
             "job", "notification", "prompt", "provider", "search", "storage", "text", "topic",
@@ -169,29 +152,10 @@ class ArchitectureTest {
             return SLOTS.any { "${rest.substringAfter('.')}.".startsWith("$it.") }
         }
 
-        /** 아직 옮기지 않은 코드의 자리. 여러 도메인이 섞인 adapter 폴더에 옮긴 도메인의 파일이 남아도 알 수 없다. */
-        fun legacy(c: JavaClass): Boolean {
-            val parts = c.packageName.split('.')
-            return when (parts.getOrNull(1)) {
-                "application", "api" -> parts.size > 2 && parts[2] in DOMAINS && parts[2] !in MOVED
-                "adapter" -> parts.getOrNull(2) in LEGACY_ADAPTERS
-                else -> false
-            }
-        }
+        fun domainOf(c: JavaClass): String? =
+            c.packageName.split('.').takeIf { it.getOrNull(1) == "domainlayer" }?.getOrNull(2)?.takeIf { it in DOMAINS }
 
-        /** 이전 패키지에서는 application 과 api 만 도메인을 알 수 있다. adapter 는 기술 이름이라 옮긴 뒤에 본다. */
-        fun domainOf(c: JavaClass): String? {
-            val parts = c.packageName.split('.')
-            val name = when (parts.getOrNull(1)) {
-                "domainlayer", "application", "api" -> parts.getOrNull(2)
-                else -> null
-            }
-            return name?.takeIf { it in DOMAINS }
-        }
-
-        /** 이전 `foundry.adapter.<기술>` 은 이름으로 도메인을 알 수 없어 옮긴 뒤에야 검사한다. */
-        fun isAdapter(c: JavaClass): Boolean = domainOf(c) != null &&
-            (c.packageName.startsWith("foundry.api.") || ".adapter." in "${c.packageName}.")
+        fun isAdapter(c: JavaClass): Boolean = domainOf(c) != null && ".adapter." in "${c.packageName}."
 
         val onlyUseAllowedDomains = object : ArchCondition<JavaClass>("허용한 도메인만 참조한다") {
             override fun check(item: JavaClass, events: ConditionEvents) {
@@ -228,7 +192,7 @@ class ArchitectureTest {
         )
 
         val web: DescribedPredicate<JavaClass> = resideInAnyPackage(
-            "foundry.api..", "foundry.global.web..", "foundry.domainlayer.*.adapter.in.web..",
+            "foundry.global.web..", "foundry.domainlayer.*.adapter.in.web..",
         ).or(those("ApiExceptionHandler") { it.isRoot() && it.top() == "ApiExceptionHandler" })
 
         val cli: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.domainlayer.*.adapter.in.cli..")
@@ -239,11 +203,11 @@ class ArchitectureTest {
         )
 
         val infra: DescribedPredicate<JavaClass> = resideInAnyPackage(
-            "foundry.adapter..", "foundry.domainlayer.*.adapter.out..", "foundry.domainlayer.*.adapter.in..",
+            "foundry.domainlayer.*.adapter.out..", "foundry.domainlayer.*.adapter.in..",
         ).and(not(web)).and(not(cli)).or(globalInfra)
 
         val core: DescribedPredicate<JavaClass> = resideInAnyPackage(
-            "foundry.application..", "foundry.domainlayer.*.application..", "foundry.domainlayer.*.domain..",
+            "foundry.domainlayer.*.application..", "foundry.domainlayer.*.domain..",
         ).or(resideInAnyPackage("foundry.global..").and(not(web)).and(not(globalInfra)))
 
         val production: JavaClasses = ClassFileImporter()
