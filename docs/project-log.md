@@ -650,6 +650,8 @@
 | P2-16 일부 | 같은 버전으로 두 장면을 동시에 바꾸면 하나만 저장. API의 409는 둘째 PR |
 | P2-18 일부 | 승인한 콘텐츠의 장면 하나를 바꾸면 승인이 무효이고 `SCRIPT_READY`. 같은 장면이면 승인 유지. API로 저장하는 것은 둘째 PR |
 | P2-19 일부 | `RevisionDiffTest`, `ContentRevisionPostgresTest`, `RevisionSourcePostgresTest`, `RevisionDiffPostgresTest`, `PostgresMigrationTest`로 확인. 저장 권한은 둘째 PR |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. `./gradlew test` 3209건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). 임시 PostgreSQL 17에서 `backend-startup.sh` 통과(V22까지 적용). 바뀐 계약으로 화면의 lint, typecheck, test(582건), build 통과 |
+| 미실행 | 화면 e2e. V22가 적용된 DB에서 이전 버전의 앱 기동. 메시지가 많은 DB에서 V22의 인덱스를 만드는 시간 |
 | 남은 위험 | GPT가 초를 적은 `durationMs: 5`도 저장됨. 장면을 끼워 넣으면 차이 조회가 뒤의 장면도 바뀐 것으로 보여 줌 |
 | 남은 조건 | V21(#156)보다 먼저 배포하면 안 됨 |
 
