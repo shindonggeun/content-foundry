@@ -121,7 +121,7 @@
 | 로그인과 세션 | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session` | 세션 쿠키 생성과 폐기, CSRF 토큰 재조회. 실패 이유를 구분하지 않는 401, 시도가 많으면 429 |
 | 2단계 인증 | `POST /api/v1/auth/mfa/verify`, `/mfa/totp`, `/mfa/totp/confirm`, `/mfa/totp/disable`, `/mfa/recovery-codes` | TOTP 등록·확인·해제, 복구 코드 발급. 같은 코드는 한 번만 받음 |
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
-| 채널 관리 | `POST/GET /api/v1/channels` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만 |
+| 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
@@ -264,6 +264,15 @@
 - 서버마다 50개까지 연다. 넘으면 snapshot 하나를 보내고 닫는다. `Last-Event-ID`가 같아도 보낸다. 화면은 10초마다 다시 받는 것과 같다.
 - `EventSource`는 연결이 끊기면 스스로 다시 연결하지만 200이 아닌 응답을 받으면 영구히 멈춘다. API나 화면 서버를 다시 띄우는 동안의 500과 502도 그렇다. 그래서 화면은 `readyState`가 `CLOSED`가 되면 `GET /auth/session`으로 세션을 확인하고, 유효하면 간격을 두고 `EventSource`를 새로 연다. 콘텐츠를 조회해 404면 다시 열지 않는다. 새로 연 것은 `Last-Event-ID`를 보내지 않으므로 지금 상태부터 받는다.
 
+### 채널 이름
+
+채널에는 주소에 쓰는 `slug`와 화면에 보이는 `name`이 있다. `slug`는 겹치지 않고 바꿀 수 없다. `name`은 다른 채널과 같아도 되고 `OWNER`가 `PATCH /api/v1/channels/{id}`로 바꾼다.
+
+- `name`은 한 줄 1~100자다. 길이는 코드 포인트로 센다. NFC가 아니거나 공백만 있는 값, 제어 문자, 보이지 않는 태그 문자와 방향 제어 문자는 400이다. 그래서 태그 문자를 쓰는 일부 깃발 이모지(잉글랜드 등)도 받지 않는다. 앞뒤 공백을 포함해 받은 글자를 그대로 저장한다.
+- 채널을 만들 때 `name`을 보내지 않거나 `null`로 보내면 `slug`를 쓴다. 이때 요청 해시는 `name`이 없던 때와 같다.
+- 변경은 `name` 하나만 받는다. 지금 이름과 같으면 아무것도 쓰지 않는다. `If-Match`와 `Idempotency-Key`는 받지 않으므로 동시에 바꾸면 나중에 저장한 이름이 남는다. 바꾸기 전과 후의 이름은 감사 기록 `CHANNEL_RENAMED`에 남는다.
+- V21은 이미 있는 채널의 이름을 `slug`로 채운다. 이름을 모르는 이전 버전의 API가 채널을 만들어도 트리거가 `slug`를 넣는다. 이전 버전이 저장한 멱등 응답에는 `name`이 없으므로, 응답에 없으면 `slug`를 이름으로 본다.
+
 ### 채널 제작 설정
 
 채널마다 다른 제작 값을 버전으로 저장한다([ADR-039](decisions.md)). 저장할 때마다 `version`이 1 오르고 이전 버전은 바뀌지 않는다. 모든 채널은 `version` 1을 기본값으로 가지며, 운영자가 저장한 적이 없으면 응답의 `usingDefaults`가 `true`다.
@@ -321,6 +330,7 @@
 | 작업 대조(결과 불명, 외부 효과가 있는 작업의 실패, 사라졌거나 DLT로 간 명령), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 제작 설정 변경 | 404 | 403 | 403 | 403 | 가능 |
+| 채널 이름 변경 | 404 | 403 | 403 | 403 | 가능 |
 
 편집한 사람이 검수자이면 자기 편집을 승인할 수 있다. 한 사람이 운영하는 것을 전제로 하며, 여러 명이 쓰기 전에 다시 정한다.
 
