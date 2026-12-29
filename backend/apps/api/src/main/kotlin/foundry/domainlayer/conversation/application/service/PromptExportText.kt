@@ -37,8 +37,35 @@ internal fun exportText(context: List<TextMessage>, question: String?, format: A
     }
 }
 
-private fun outputRule(format: AnswerFormat): String = when (format) {
+private const val JSON_RULE =
+    "JSON 객체 하나만 ```json 코드 블록 하나에 담아 주세요. 코드 블록 밖에는 아무것도 적지 않습니다. 같은 키를 두 번 쓰지 않습니다."
+
+/** 한도는 `script-draft.schema.json` 과 같다. 초로 적은 5 도 1~60000 안이라 저장되므로 단위를 예로 보여 준다. */
+private const val SCENE_RULE =
+    """- durationMs 는 장면의 목표 길이를 밀리초로 적은 정수입니다. 5초면 5000 이고 60000 을 넘지 않습니다.
+- narration 은 1000자, caption 은 500자, imagePrompt 와 videoPrompt 는 2000자까지입니다. 탭은 쓰지 않습니다.
+- 이미지나 영상의 프롬프트가 없으면 그 키를 뺍니다."""
+
+private const val SCENE_EXAMPLE =
+    """{"durationMs":5000,"narration":"소리 내어 읽을 문장","caption":"화면에 띄울 자막","imagePrompt":"글자가 없는 이미지의 프롬프트","videoPrompt":"글자가 없는 영상의 프롬프트"}"""
+
+/** 예시는 읽는 함수([draftIn], [sceneIn])가 그대로 받는 모양이다. */
+internal fun outputRule(format: AnswerFormat): String = when (format) {
     AnswerFormat.TEXT -> "답만 적어 주세요. 이 글의 구분선과 지침은 다시 적지 않습니다."
-    AnswerFormat.JSON ->
-        "JSON 객체 하나만 ```json 코드 블록 하나에 담아 주세요. 코드 블록 밖에는 아무것도 적지 않습니다. 같은 키를 두 번 쓰지 않습니다."
+    AnswerFormat.JSON -> JSON_RULE
+    AnswerFormat.SCRIPT_DRAFT ->
+        """
+        |$JSON_RULE 모양은 아래와 같고 다른 키를 더하지 않습니다.
+        |{"title":"한 줄 제목","scenes":[$SCENE_EXAMPLE]}
+        |- title 은 줄바꿈 없이 100자까지입니다.
+        |- scenes 는 1~60개이고 적은 순서가 장면의 순서입니다.
+        |$SCENE_RULE
+        """.trimMargin()
+    AnswerFormat.SCENE_DRAFT ->
+        """
+        |$JSON_RULE 모양은 아래와 같고 다른 키를 더하지 않습니다.
+        |$SCENE_EXAMPLE
+        |- 장면 하나만 적고 title 이나 scenes 로 감싸지 않습니다.
+        |$SCENE_RULE
+        """.trimMargin()
 }

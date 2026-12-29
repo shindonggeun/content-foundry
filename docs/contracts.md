@@ -68,7 +68,7 @@
 
 ### 답변을 초안으로 저장
 
-대화의 답변에 든 JSON을 사람이 골라 콘텐츠의 새 revision으로 저장한다([ADR-067](decisions.md)). 저장하고 견주는 규칙과 차이 조회는 있고, 답변을 고르는 두 `POST`는 #38의 둘째 PR이 만든다.
+대화의 답변에 든 JSON을 사람이 골라 콘텐츠의 새 revision으로 저장한다([ADR-067](decisions.md)). 이 모양으로 답해 달라는 글은 [내보내기](#gpt-대화)의 `outputRule`이 준다.
 
 | 진입점 | 답변의 JSON | 저장하는 것 |
 | --- | --- | --- |
@@ -81,6 +81,7 @@
 - 글자를 다듬거나 정규화하지 않고 편집과 같은 규칙으로 거절한다. 출처가 가리키는 답변과 저장된 글이 같아야 하기 때문이다. 답변은 고칠 수 없으므로 다시 받거나, 화면이 편집기로 옮겨 `PATCH`한다. 옮겨서 저장하면 출처는 남지 않는다.
 - 답변을 아직 받는 중이면 409 `ANSWER_IN_PROGRESS`다. 120초 넘게 저장이 없는 답변은 멈춘 것으로 보고 먼저 `INTERRUPTED`로 끝낸 뒤 판단한다. 끊긴 답변도 객체가 온전하면 저장한다. 사용자 메시지나 다른 대화의 메시지를 고르면 422(`/messageId`)다.
 - `sceneId`는 revision마다 새로 만든다. 그래서 지난 revision을 보고 고른 장면은 자리가 같아도 저장하지 않는다. `If-Match`도 지났으면 409 `VERSION_CONFLICT`이고, `If-Match`만 새로 받고 지난 장면을 고르면 422(`/sceneId`)다. 장면의 필드는 합치지 않는다. 답변에 프롬프트가 없으면 새 장면에도 없다.
+- 권한은 저장하기 직전에도 확인한다. 같은 키의 앞 요청이나 콘텐츠의 잠금을 기다리는 사이 역할이 내려갔거나 채널에서 빠졌으면 저장하지 않고 403이나 404다.
 - 공급사를 부르지 않고 작업과 승인을 만들지 않는다. 콘텐츠의 상태는 [콘텐츠 상태](#콘텐츠-상태)의 "새 revision을 저장하면"을 따르므로 앞으로 가지 않는다.
 
 **출처**: revision 조회의 `source`가 그 revision을 만든 답변이다. 대화, 메시지, 질문의 템플릿 버전, 공급사와 모델(가져온 답변이면 `importedFrom`), 장면 하나만 바꿨으면 그 `sceneSeq`가 있다. 저장할 때 `content_revision_sources`에 한 번 옮겨 적고 고치지 않는다. 메시지가 그 대화와 채널의 것인지는 복합 FK가 확인한다. 직접 편집한 revision은 `null`이다. 내용 해시와 승인 해시에는 넣지 않는다.
@@ -146,7 +147,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
-| 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`(둘 다 #38의 둘째 PR), `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
+| 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
@@ -172,7 +173,7 @@
 | 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
 | 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 정산은 아래 규칙을 따른다 |
 
-오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. `path`는 요청 본문의 JSON Pointer나 매개변수 이름이다. 초안을 저장할 때만 `/answer`로 시작하는 `path`가 고른 답변 속의 위치다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
+오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. `path`는 요청 본문의 JSON Pointer나 매개변수 이름이다. 초안을 저장하거나 답변을 가져올 때는 `/answer`로 시작하는 `path`가 답변 속의 위치다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기와 콘텐츠 편집만 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
 | 코드 | HTTP | 조건 |
 | --- | --- | --- |
@@ -461,6 +462,8 @@
 - 본문은 1MiB까지이고 60초 안에 모두 와야 하며, 아니면 400이다. 한 서버가 콘텐츠 편집과 합쳐 동시에 4건까지 받고 넘치면 409다.
 - 답변은 맨 앞의 BOM 하나를 빼고 줄바꿈을 LF로 맞춘 뒤 1~100,000자다. 줄바꿈과 탭이 아닌 제어 문자, 짝 없는 surrogate, 화면에 보이지 않는 태그 문자(U+E0000~E007F)와 방향 제어 문자(U+202A~202E, U+2066~2069)는 고치지 않고 줄 번호와 함께 400으로 거절한다. 폭 없는 글자는 이모지가 쓰므로 받는다. 태그 문자로 만드는 잉글랜드·스코틀랜드·웨일스 깃발은 거절된다. 질문은 메시지와 같은 규칙이다. 요청 해시는 맞추기 전의 값으로 만들어, 줄바꿈만 달라도 다른 요청이다.
 - `format`이 `JSON`이면 내보낸 글이 JSON 객체 하나를 부탁하고, 가져올 때 객체 하나를 찾지 못하면 422(`/answer`)다. `{`로 시작하는 코드 블록이 하나면 그 안에서, 없으면 글의 첫 `{`에서 읽는다. 그런 블록이 둘 이상이거나, 객체 뒤에 쉼표나 세미콜론만 두고 다른 객체가 이어지거나, 배열이거나, 같은 키가 두 번 있으면 고르지 않고 거절한다. `{`로 시작하는 블록 없이 배열인 블록이 있어도 거절한다. 코드 블록 밖의 배열은 첫 객체 바로 앞이나 뒤에 대괄호가 있을 때만 알아본다. 저장하는 것은 찾은 객체가 아니라 받은 글 전체다.
+- `SCRIPT_DRAFT`와 `SCENE_DRAFT`는 `JSON`과 같고, 부탁하는 모양이 `script-draft.schema.json`의 객체와 그 장면 하나다. 가져올 때 [초안으로 저장](#답변을-초안으로-저장)할 수 있는지까지 보고, 아니면 같은 위치(`/answer/scenes/2/caption`)의 422다. 저장한 답변은 고칠 수 없으므로 고칠 수 있을 때 알리기 위해서다. 초안을 저장하지는 않는다.
+- `outputRule`은 `text`의 "출력 형식"에 적은 글이다. 앱에서 바로 물을 때는 화면이 이 글을 메시지 끝에 붙인다. 모델이 지킨다는 보장은 없어 저장할 때 다시 확인한다.
 - 가져온 글은 믿지 않는 글이다. 서버는 그 안의 지시를 따르지 않고 공급사에는 답변 역할로만 보낸다. 가져오기는 작업, 초안, 승인을 만들지 않는다. 초안은 사람이 답변을 골라 [따로 저장한다](#답변을-초안으로-저장). 공급사의 모델이 그 안의 지시를 따르지 않는다는 보장은 없다.
 
 **한도**: 공급사가 한도에 닿았다고 답하면 답변을 끝내고 `text_provider_pauses`에 멈출 기간을 적는다. 기간은 `Retry-After`를 1분~24시간으로 자른 값이고, 없으면 사용 한도는 1시간, 짧은 요청 제한은 1분이다. 기간이 지나도 자동으로 부르지 않고 사용자가 보낸 다음 메시지가 다시 시도한다. 유료 API나 다른 공급사로 넘어가지 않는다.

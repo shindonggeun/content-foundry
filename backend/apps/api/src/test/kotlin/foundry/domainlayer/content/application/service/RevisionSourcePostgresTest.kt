@@ -48,7 +48,7 @@ internal fun JdbcClient.answerOf(port: Int, session: TestSession, channel: UUID)
     return RevisionSource(conversation, answer, provider = "CHATGPT", model = "gpt-test-1")
 }
 
-/** P2-19: 대화의 답변으로 만든 revision 의 출처. 답변을 고르는 API 는 아직 없어 서비스를 직접 부른다. */
+/** P2-19: 대화의 답변으로 만든 revision 의 출처. 서비스를 직접 부른다. 답변을 고르는 API 는 `DraftPostgresTest` 가 본다. */
 @PostgresApiTest
 class RevisionSourcePostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
