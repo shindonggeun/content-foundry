@@ -1,5 +1,7 @@
 package foundry.api.content
 
+import foundry.api.LargeBodies
+import foundry.api.expectedVersion
 import foundry.api.idempotencyKey
 import foundry.api.invalid
 import foundry.api.parseLimit
@@ -11,18 +13,22 @@ import foundry.application.content.Content
 import foundry.application.content.ContentPosition
 import foundry.application.content.ContentService
 import foundry.application.content.ContentState
+import foundry.application.content.ContentStateConflictException
 import foundry.application.content.Revision
 import foundry.application.content.RevisionSummary
 import foundry.application.content.Scene
+import foundry.application.content.scriptSubjectHash
 import foundry.application.idempotency.IdempotentRequest
 import foundry.application.idempotency.StoredResponse
 import foundry.application.idempotency.requestHash
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -63,6 +69,7 @@ class RevisionResponse(
     val title: String,
     val sceneCount: Int,
     val contentHash: String,
+    val scriptSubjectHash: String,
     val createdAt: Instant,
     val scenes: List<SceneResponse>,
 )
@@ -79,7 +86,11 @@ class SceneResponse(
 
 @RestController
 @Profile("api")
-class ContentController(private val contents: ContentService, private val json: JsonMapper) {
+class ContentController(
+    private val contents: ContentService,
+    private val bodies: LargeBodies,
+    private val json: JsonMapper,
+) {
     /** 요청 본문은 없다. 보내도 읽지 않는다. */
     @PostMapping("/api/v1/topics/{topicId}/contents")
     fun create(
@@ -120,9 +131,23 @@ class ContentController(private val contents: ContentService, private val json: 
 
     /** ETag 는 응답의 해시가 아니라 `version` 이다. 편집 요청이 If-Match 로 돌려보낸다. */
     @GetMapping("/api/v1/contents/{contentId}")
-    fun get(@AuthenticationPrincipal session: Session, @PathVariable contentId: String): ResponseEntity<ContentResponse> {
-        val content = contents.get(session.actor, parseUuid("contentId", contentId))
-        return ResponseEntity.ok().eTag("\"${content.version}\"").body(content.toResponse())
+    fun get(@AuthenticationPrincipal session: Session, @PathVariable contentId: String): ResponseEntity<ContentResponse> =
+        contents.get(session.actor, parseUuid("contentId", contentId)).withEtag()
+
+    /** 바뀐 필드만이 아니라 제목과 장면 전체를 받는다. 다시 보낸 요청은 버전에서 거절되므로 멱등 키를 받지 않는다. */
+    @PatchMapping("/api/v1/contents/{contentId}", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun edit(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable contentId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<ContentResponse> {
+        val content = parseUuid("contentId", contentId)
+        val expected = request.expectedVersion()
+        contents.requireEditable(session.actor, content)
+        val full = { ContentStateConflictException("서버가 받는 큰 요청이 많습니다. 잠시 뒤 다시 보내 주세요") }
+        return bodies.receive(request.inputStream, full) { body ->
+            contents.edit(session.actor, content, expected, parseRevisionDraft(body), request.traceId).withEtag()
+        }
     }
 
     @GetMapping("/api/v1/contents/{contentId}/revisions/{revisionNo}")
@@ -140,6 +165,9 @@ class ContentController(private val contents: ContentService, private val json: 
 
     private fun parseState(value: String): ContentState =
         ContentState.entries.find { it.name == value } ?: invalid("state", "모르는 상태입니다")
+
+    private fun Content.withEtag(): ResponseEntity<ContentResponse> =
+        ResponseEntity.ok().eTag("\"$version\"").body(toResponse())
 
     private fun Content.toResponse() = ContentResponse(
         contentId = id,
@@ -162,6 +190,7 @@ class ContentController(private val contents: ContentService, private val json: 
         title = summary.title,
         sceneCount = summary.sceneCount,
         contentHash = summary.contentHash,
+        scriptSubjectHash = scriptSubjectHash(summary.id, summary.contentHash),
         createdAt = summary.createdAt,
         scenes = scenes.map { it.toResponse() },
     )

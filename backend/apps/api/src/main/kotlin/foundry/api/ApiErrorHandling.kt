@@ -1,6 +1,7 @@
 package foundry.api
 
 import foundry.application.ActionNotAllowedException
+import foundry.application.ApprovalStaleException
 import foundry.application.IdempotencyConflictException
 import foundry.application.ResourceNotFoundException
 import foundry.application.UnprocessableRequestException
@@ -14,6 +15,7 @@ import foundry.application.auth.RecentMfaRequiredException
 import foundry.application.auth.SessionEndedException
 import foundry.application.auth.TooManyAttemptsException
 import foundry.application.budget.ReceiptMismatchException
+import foundry.application.content.ContentStateConflictException
 import foundry.application.conversation.AnswerInProgressException
 import foundry.application.conversation.ProviderPausedException
 import foundry.application.discovery.CandidateStateConflictException
@@ -124,6 +126,7 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
             is ResourceNotFoundException, is NoHandlerFoundException, is HttpRequestMethodNotSupportedException ->
                 errors.write(request, response, ErrorCode.RESOURCE_NOT_FOUND)
             is VersionConflictException -> errors.write(request, response, ErrorCode.VERSION_CONFLICT)
+            is ApprovalStaleException -> errors.write(request, response, ErrorCode.APPROVAL_STALE)
             is IdempotencyConflictException -> errors.write(request, response, ErrorCode.IDEMPOTENCY_CONFLICT)
             is UnprocessableRequestException -> {
                 // 경로 매개변수는 이름 그대로, 본문 필드는 JSON Pointer 로 적는다
@@ -144,6 +147,8 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
             is CandidateStateConflictException ->
                 errors.write(request, response, ErrorCode.TOPIC_CANDIDATE_STATE_CONFLICT, message = e.message)
+            is ContentStateConflictException ->
+                errors.write(request, response, ErrorCode.CONTENT_STATE_CONFLICT, message = e.message)
             is AnswerInProgressException ->
                 errors.write(request, response, ErrorCode.ANSWER_IN_PROGRESS, message = e.message)
             is ProviderPausedException ->

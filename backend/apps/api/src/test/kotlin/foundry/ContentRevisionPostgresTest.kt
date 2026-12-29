@@ -50,7 +50,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** revision 저장. 아직 부르는 API 가 없어 서비스를 직접 부르고, 결과는 API 로 읽는다. */
+/** revision 저장. 서비스를 직접 부르고 결과는 API 로 읽는다. 편집 API 는 [ContentEditPostgresTest] 가 본다. */
 @PostgresApiTest
 class ContentRevisionPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,

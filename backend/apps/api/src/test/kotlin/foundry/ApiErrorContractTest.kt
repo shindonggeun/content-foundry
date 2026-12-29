@@ -9,6 +9,7 @@ import foundry.support.assertError
 import foundry.support.createChannel
 import foundry.support.createContent
 import foundry.support.createTopic
+import foundry.support.decideScript
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.sendHead
@@ -265,8 +266,10 @@ class ApiErrorContractTest @Autowired constructor(
         listOf(conversations to "{}", messages to """{"text":"a"}""").forEach { (path, body) ->
             assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers, body = body), "Idempotency-Key")
         }
-        val reconcile = request(port, "POST", "/api/v1/jobs/${UUID.randomUUID()}/reconcile", *admin.headers, body = "{}")
-        assertError(400, "VALIDATION_FAILED", reconcile, "Idempotency-Key")
+        listOf("jobs/${UUID.randomUUID()}/reconcile", "revisions/${UUID.randomUUID()}/script-approvals").forEach {
+            val decision = request(port, "POST", "/api/v1/$it", *admin.headers, body = "{}")
+            assertError(400, "VALIDATION_FAILED", decision, "Idempotency-Key")
+        }
     }
 
     @ParameterizedTest
@@ -285,6 +288,44 @@ class ApiErrorContractTest @Autowired constructor(
     )
     fun `a decision on a job names the status and generation it is about`(body: String, paths: String) =
         assertError(400, "VALIDATION_FAILED", postJob("${UUID.randomUUID()}/reconcile", body), *paths.split(",").toTypedArray())
+
+    /** `{H}` 는 올바른 해시다. 계약도 같은 본문을 거절한다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/decision,/subjectVersion,/subjectHash'""",
+            """'{"decision":"HOLD","subjectVersion":-1,"subjectHash":"A"}' | '/decision,/subjectVersion,/subjectHash'""",
+            """'{"decision":null,"subjectVersion":"1","subjectHash":1}' | '/decision,/subjectVersion,/subjectHash'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","notes":" ","revisionId":"a"}' | '/notes,/revisionId'""",
+            """'{"decision":"REJECT","subjectVersion":1.5,"subjectHash":"{H}","notes":""}' | '/subjectVersion,/notes'""",
+        ],
+    )
+    fun `script decision is checked before it is looked up`(body: String, paths: String) {
+        val sent = body.replace("{H}", "0a".repeat(32))
+        val contract = Contracts.violations(Contracts.openApiSchema("ApprovalRequest"), Contracts.json.readTree(sent))
+        assertTrue(contract.isNotEmpty(), sent)
+        assertError(400, "VALIDATION_FAILED", decideScript(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
+    }
+
+    /** 계약의 schema 로 적지 않은 글자다. 여기서 걸리지 않으면 DB 가 거절해 500 이 된다. */
+    @Test
+    fun `script notes hold only what can be stored`() {
+        fun decide(notes: String, revision: Any = UUID.randomUUID()) = decideScript(
+            port, admin, revision,
+            Contracts.json.writeValueAsString(
+                mapOf("decision" to "REJECT", "subjectVersion" to 1, "subjectHash" to "0a".repeat(32), "notes" to notes),
+            ),
+        )
+        listOf("a\u0000", "a\tb", "가".repeat(2001)).forEach {
+            assertError(400, "VALIDATION_FAILED", decide(it), "/notes")
+        }
+        // H2 에는 테이블이 없어 형식을 지나면 500 이다
+        assertError(500, "INTERNAL_ERROR", decide("가\n".repeat(1000)))
+        assertError(400, "VALIDATION_FAILED", decide("이유", revision = "1-1-1-1-1"), "revisionId")
+        val list = get("/api/v1/revisions/1-1-1-1-1/script-approvals")
+        assertError(400, "VALIDATION_FAILED", list, "revisionId")
+    }
 
     /** 제목과 설명은 사람이 쓴 문구다. DB 가 거절할 값이 여기서 걸리지 않으면 500 이 된다. */
     @ParameterizedTest

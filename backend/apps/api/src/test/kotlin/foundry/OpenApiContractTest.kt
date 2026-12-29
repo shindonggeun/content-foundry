@@ -11,6 +11,7 @@ import foundry.application.audio.EffectPurpose
 import foundry.application.audio.RightsDecision
 import foundry.application.budget.BlockReason
 import foundry.application.budget.RequestState
+import foundry.application.content.ApprovalDecision
 import foundry.application.content.ContentState
 import foundry.application.conversation.AnswerFormat
 import foundry.application.conversation.AnswerReason
@@ -76,6 +77,8 @@ class OpenApiContractTest @Autowired constructor(
             "SignalKind" to SignalKind.entries,
             "ScoreItem" to ScoreItem.entries,
             "PickOutcome" to PickOutcome.entries,
+            "ApprovalRequest/properties/decision" to ApprovalDecision.entries,
+            "ScriptDecision/properties/decision" to ApprovalDecision.entries,
         )
         enums.forEach { (schema, entries) ->
             val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

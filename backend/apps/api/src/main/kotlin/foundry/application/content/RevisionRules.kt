@@ -37,7 +37,7 @@ fun RevisionDraft.problems(): Map<String, String> = buildMap {
         textProblem(text ?: return, maxLength, allowed)?.let { put(name, it) }
     }
     check("title", title, 100, ONE_LINE_TEXT)
-    if (scenes.size !in SCENES) put("scenes", "장면은 ${SCENES.first}~${SCENES.last}개여야 합니다")
+    sceneCountProblem(scenes.size)?.let { put("scenes", it) }
     scenes.forEachIndexed { index, scene ->
         if (scene.durationMs !in DURATION_MS) {
             put("scenes/$index/durationMs", "${DURATION_MS.first}~${DURATION_MS.last}ms 여야 합니다")
@@ -48,6 +48,10 @@ fun RevisionDraft.problems(): Map<String, String> = buildMap {
         check("scenes/$index/videoPrompt", scene.videoPrompt, 2000)
     }
 }
+
+/** 장면 수가 틀린 이유. 맞으면 null. 장면마다 이유를 적기 전에 먼저 보면 이유가 본문만큼 늘지 않는다. */
+fun sceneCountProblem(count: Int): String? =
+    if (count in SCENES) null else "장면은 ${SCENES.first}~${SCENES.last}개여야 합니다"
 
 private fun textProblem(text: String, maxLength: Int, allowed: Regex): String? = when {
     text.codePointCount(0, text.length) !in 1..maxLength -> "1~${maxLength}자여야 합니다"
