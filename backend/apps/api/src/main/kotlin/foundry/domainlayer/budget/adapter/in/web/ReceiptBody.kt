@@ -1,4 +1,4 @@
-package foundry.api.budget
+package foundry.domainlayer.budget.adapter.`in`.web
 
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.InvalidReceiptException

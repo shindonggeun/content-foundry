@@ -1,8 +1,5 @@
-package foundry
+package foundry.domainlayer.budget.domain.model
 
-import foundry.application.budget.Period
-import foundry.application.budget.PeriodUnit
-import foundry.application.budget.periodAt
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test

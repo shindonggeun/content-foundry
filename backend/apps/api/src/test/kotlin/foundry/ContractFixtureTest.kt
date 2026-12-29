@@ -1,7 +1,7 @@
 package foundry
 
-import foundry.api.budget.reconcileProblems
-import foundry.api.budget.toReconcile
+import foundry.domainlayer.budget.adapter.`in`.web.reconcileProblems
+import foundry.domainlayer.budget.adapter.`in`.web.toReconcile
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageOutcome

@@ -1,4 +1,4 @@
-package foundry.application.budget
+package foundry.domainlayer.budget.domain.model
 
 import java.time.Instant
 import java.time.ZoneId

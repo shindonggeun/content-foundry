@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.application.budget.PeriodUnit
-import foundry.application.budget.periodAt
+import foundry.domainlayer.budget.domain.model.PeriodUnit
+import foundry.domainlayer.budget.domain.model.periodAt
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageUnit
