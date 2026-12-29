@@ -1,13 +1,22 @@
-package foundry.application.budget
+package foundry.domainlayer.budget.application.service
 
+import foundry.domainlayer.budget.application.port.out.BudgetStore
+import foundry.domainlayer.budget.domain.model.BlockReason
+import foundry.domainlayer.budget.domain.model.BudgetRequest
+import foundry.domainlayer.budget.domain.model.PoolUsage
+import foundry.domainlayer.budget.domain.model.ProviderAccount
+import foundry.domainlayer.budget.domain.model.QuotaObservation
+import foundry.domainlayer.budget.domain.model.QuotaPool
+import foundry.domainlayer.budget.domain.model.RequestState
+import foundry.domainlayer.budget.domain.model.ReserveCommand
+import foundry.domainlayer.budget.domain.model.isStorable
+import foundry.domainlayer.budget.domain.model.periodAt
 import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.notification.domain.model.NotificationKind
-import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
-import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
@@ -28,29 +37,6 @@ enum class BudgetRefusal {
 
 /** 정산의 결과. CONFLICT 는 이미 다르게 닫힌 요청이라 요청과 원장을 바꾸지 않았다는 뜻이다. */
 enum class Settlement { APPLIED, ALREADY_APPLIED, CONFLICT }
-
-/**
- * 작업이 낼 요청 하나. [provider], [sourceMode], [model] 은 어댑터가 실제로 부르는 곳이다.
- * [replaces] 는 결과를 다시 받을 수 없다고 확인한 앞 요청이다. 이것이 없으면 이미 정산한 같은 입력의 요청이 있을 때
- * 새로 예약하지 않는다.
- */
-data class ReserveCommand(
-    val requestKey: String,
-    val jobId: UUID,
-    val accountId: UUID,
-    val provider: String,
-    val sourceMode: SourceMode,
-    val model: String,
-    val capability: Capability,
-    val unit: UsageUnit,
-    val estimatedMax: BigDecimal,
-    val inputHash: String,
-    val replaces: UUID? = null,
-) {
-    init {
-        require(estimatedMax.signum() > 0 && estimatedMax.isStorable()) { "예상 최대 사용량을 저장할 수 없습니다" }
-    }
-}
 
 sealed interface Reservation {
     /** 이 요청 키의 예약이다. [BudgetLedger.markSubmitting] 이 true 일 때만 보낸다. */
@@ -389,9 +375,3 @@ internal fun available(
 internal fun BigDecimal.plainText(): String = stripTrailingZeros().toPlainString()
 
 private fun sameAmount(a: BigDecimal?, b: BigDecimal?) = if (a == null || b == null) a == b else a.compareTo(b) == 0
-
-/** 정수 12자리와 소수 9자리 안의 0 이상인 값. 넘는 값은 DB 가 반올림하거나 거절한다. */
-private fun BigDecimal.isStorable(): Boolean {
-    val plain = stripTrailingZeros()
-    return signum() >= 0 && plain.scale() <= 9 && plain.precision().toLong() - plain.scale() <= 12
-}

@@ -1,6 +1,5 @@
 package foundry
 
-import foundry.application.budget.ReceiptMismatchException
 import foundry.application.discovery.CandidateStateConflictException
 import foundry.domainlayer.asset.application.service.TransferLimitExceededException
 import foundry.domainlayer.asset.domain.model.AssetStateConflictException
@@ -10,6 +9,7 @@ import foundry.domainlayer.auth.application.service.MfaStateConflictException
 import foundry.domainlayer.auth.application.service.RecentMfaRequiredException
 import foundry.domainlayer.auth.application.service.SessionEndedException
 import foundry.domainlayer.auth.application.service.TooManyAttemptsException
+import foundry.domainlayer.budget.application.service.ReceiptMismatchException
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
 import foundry.domainlayer.conversation.domain.model.ProviderPausedException

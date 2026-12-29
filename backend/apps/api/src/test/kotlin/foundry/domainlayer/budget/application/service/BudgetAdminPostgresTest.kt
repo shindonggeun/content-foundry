@@ -1,13 +1,9 @@
-package foundry
+package foundry.domainlayer.budget.application.service
 
-import foundry.application.budget.BudgetAdmin
-import foundry.application.budget.BudgetLedger
-import foundry.application.budget.BudgetRefusal
-import foundry.application.budget.BudgetRequest
-import foundry.application.budget.PeriodUnit
-import foundry.application.budget.Reservation
-import foundry.application.budget.ReserveCommand
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.budget.domain.model.BudgetRequest
+import foundry.domainlayer.budget.domain.model.PeriodUnit
+import foundry.domainlayer.budget.domain.model.ReserveCommand
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.SourceMode
@@ -533,7 +529,7 @@ class BudgetAdminPostgresTest @Autowired constructor(
         assertEquals(0, jdbc.count("audit_log WHERE entity_id IN (?, ?)", sent.id, unsent.id))
     }
 
-    /** 필드마다의 규칙은 [ContractFixtureTest] 가 본다. 여기서는 틀린 필드를 알려 주는 400 으로 나가는지 본다. */
+    /** 필드마다의 규칙은 `ContractFixtureTest` 가 본다. 여기서는 틀린 필드를 알려 주는 400 으로 나가는지 본다. */
     @Test
     fun `a malformed receipt is a client error`() {
         val account = TestAccount(jdbc)

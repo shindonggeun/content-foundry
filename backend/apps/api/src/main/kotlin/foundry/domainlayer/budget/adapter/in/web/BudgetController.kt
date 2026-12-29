@@ -1,16 +1,16 @@
-package foundry.api.budget
+package foundry.domainlayer.budget.adapter.`in`.web
 
-import foundry.application.budget.AccountBudget
-import foundry.application.budget.BlockReason
-import foundry.application.budget.BudgetAdmin
-import foundry.application.budget.BudgetRequest
-import foundry.application.budget.PoolBudget
-import foundry.application.budget.PricedAccount
-import foundry.application.budget.ProviderAccount
-import foundry.application.budget.ProviderPrice
-import foundry.application.budget.RequestState
-import foundry.application.budget.plainText
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.budget.application.service.AccountBudget
+import foundry.domainlayer.budget.application.service.BudgetAdmin
+import foundry.domainlayer.budget.application.service.PoolBudget
+import foundry.domainlayer.budget.application.service.PricedAccount
+import foundry.domainlayer.budget.application.service.plainText
+import foundry.domainlayer.budget.domain.model.BlockReason
+import foundry.domainlayer.budget.domain.model.BudgetRequest
+import foundry.domainlayer.budget.domain.model.ProviderAccount
+import foundry.domainlayer.budget.domain.model.ProviderPrice
+import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageUnit
