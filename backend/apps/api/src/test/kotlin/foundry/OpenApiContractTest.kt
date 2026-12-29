@@ -27,12 +27,12 @@ import foundry.application.text.TextFailure
 import foundry.application.text.TextProvider
 import foundry.application.text.TextRole
 import foundry.application.text.ToolState
-import foundry.application.topic.TopicStatus
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
+import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.web.ErrorCode
 import foundry.support.ApiServerTest
 import foundry.support.Contracts

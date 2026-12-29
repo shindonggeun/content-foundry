@@ -1,10 +1,10 @@
-package foundry.api.topic
+package foundry.domainlayer.topic.adapter.`in`.web
 
-import foundry.application.topic.NewTopic
-import foundry.application.topic.Topic
-import foundry.application.topic.TopicService
-import foundry.application.topic.TopicStatus
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.topic.application.service.TopicService
+import foundry.domainlayer.topic.domain.model.NewTopic
+import foundry.domainlayer.topic.domain.model.Topic
+import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

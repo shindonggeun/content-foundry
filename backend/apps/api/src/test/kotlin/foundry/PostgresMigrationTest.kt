@@ -4,7 +4,7 @@ import foundry.application.content.ContentState
 import foundry.application.notification.DeliveryStatus
 import foundry.application.notification.NotificationKind
 import foundry.application.notification.SubjectType
-import foundry.application.topic.TopicStatus
+import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.hash.sha256Hex
 import foundry.global.hash.stableHash
 import foundry.support.Contracts

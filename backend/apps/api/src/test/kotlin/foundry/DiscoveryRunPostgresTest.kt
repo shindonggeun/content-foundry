@@ -26,9 +26,9 @@ import foundry.application.job.JobType
 import foundry.application.job.Lease
 import foundry.application.job.OutboxStore
 import foundry.application.job.RetryableJobException
-import foundry.application.topic.TopicStore
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.FakeConnectionStore
