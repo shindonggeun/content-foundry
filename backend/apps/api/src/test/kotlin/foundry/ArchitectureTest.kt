@@ -100,7 +100,7 @@ class ArchitectureTest {
     fun `도메인 안에서는 model ← port ← service ← adapter 방향이다`() {
         noClasses().that().resideInAPackage("foundry.domainlayer.*.domain..")
             .should().dependOnClassesThat().resideInAnyPackage(
-                "foundry.domainlayer.*.application..", "foundry.domainlayer.*.adapter..", "org.springframework..",
+                "foundry.domainlayer.*.application..", "foundry.domainlayer.*.adapter..", "org.springframework..", "tools.jackson..",
             )
             .allowEmptyShould(true).check(production)
         noClasses().that().resideInAPackage("foundry.domainlayer.*.application.port..")
@@ -118,6 +118,12 @@ class ArchitectureTest {
     private companion object {
         /** 옮기기를 마친 도메인. 이슈마다 여기에 더하고, 모두 옮기면 [legacy] 와 함께 지운다. */
         val MOVED = emptySet<String>()
+
+        /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
+        val LEGACY_ADAPTERS = setOf(
+            "chatgpt", "discovery", "kafka", "metrics", "persistence", "provider", "push", "recovery", "search", "security",
+            "storage", "text",
+        )
 
         val DOMAINS = setOf(
             "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "discovery",
@@ -142,7 +148,7 @@ class ArchitectureTest {
             "topic" to setOf("auth", "channel"),
         )
 
-        /** 이전 패키지 이름과 소속 도메인이 다른 진입점 파일. 옮길 때 소속 도메인으로 간다. */
+        /** 이전 패키지 이름과 소속 도메인이 다른 진입점 파일. 패키지 이름의 도메인을 옮길 때 소속 도메인으로 먼저 간다. */
         val REHOMED = mapOf("ContentEventController.kt" to "job", "WebActivityController.kt" to "conversation")
 
         /** 다른 도메인의 어댑터를 쓰는 곳 (docs/system-design.md). 늘리지 않는다. */
@@ -167,12 +173,12 @@ class ArchitectureTest {
             return SLOTS.any { "${rest.substringAfter('.')}.".startsWith("$it.") }
         }
 
-        /** 아직 옮기지 않은 코드의 자리. 도메인을 옮길 때마다 좁아진다. */
+        /** 아직 옮기지 않은 코드의 자리. 여러 도메인이 섞인 adapter 폴더에 옮긴 도메인의 파일이 남아도 알 수 없다. */
         fun legacy(c: JavaClass): Boolean {
             val parts = c.packageName.split('.')
             return when (parts.getOrNull(1)) {
                 "application", "api" -> parts.size > 2 && parts[2] in DOMAINS && parts[2] !in MOVED
-                "adapter" -> parts.size > 2
+                "adapter" -> parts.getOrNull(2) in LEGACY_ADAPTERS
                 "cli" -> true
                 else -> false
             }
