@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { assetContentPath, checkAssetContent, getAsset, type Asset } from '@/api/client';
 import { KIND_NAMES } from '@/files/formats';
 import { useSession } from '@/session/auth-gate';
@@ -163,28 +163,59 @@ function Preview({ asset }: { asset: Asset }) {
 }
 
 function Media({ kind, path, onError }: { kind: Asset['kind']; path: string; onError: () => void }) {
-  const shape = 'w-full rounded-lg';
   switch (kind) {
     case 'IMAGE':
       // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
       // eslint-disable-next-line @next/next/no-img-element
-      return <img src={path} alt="미리보기" className={`${shape} max-h-[70dvh] object-contain`} onError={onError} />;
+      return <img src={path} alt="미리보기" className="w-full max-h-[70dvh] rounded-lg object-contain" onError={onError} />;
     case 'VIDEO':
-      // 70dvh 면 360×740 화면에서 세로 영상의 이동 막대가 첫 화면 아래로 잘린다
-      return (
-        <video
-          src={path}
-          aria-label="미리보기"
-          className={`${shape} max-h-[60dvh]`}
-          onError={onError}
-          controls
-          playsInline
-          preload="metadata"
-        />
-      );
+      return <VideoPreview path={path} onError={onError} />;
     case 'AUDIO':
       return <audio src={path} aria-label="미리듣기" className="w-full" onError={onError} controls preload="metadata" />;
     case 'CAPTION':
       return <p>자막은 내려받아 확인합니다</p>;
   }
+}
+
+function VideoPreview({ path, onError }: { path: string; onError: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [canSeek, setCanSeek] = useState(false);
+
+  const updateCanSeek = () => {
+    const media = video.current;
+    setCanSeek(media !== null && media.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(media.duration) && media.duration > 0);
+  };
+  const seek = (seconds: number) => {
+    const media = video.current;
+    if (media && canSeek && Number.isFinite(media.duration)) {
+      media.currentTime = Math.min(media.duration, Math.max(0, media.currentTime + seconds));
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {/* 70dvh 면 360×740 화면에서 세로 영상의 이동 막대가 첫 화면 아래로 잘린다 */}
+      <video
+        ref={video}
+        src={path}
+        aria-label="미리보기"
+        className="w-full max-h-[60dvh] rounded-lg"
+        onError={onError}
+        onLoadedMetadata={updateCanSeek}
+        onDurationChange={updateCanSeek}
+        onEmptied={() => setCanSeek(false)}
+        controls
+        playsInline
+        preload="metadata"
+      />
+      <div role="group" aria-label="영상 재생 위치" className="flex flex-wrap gap-2">
+        <button type="button" className={`${button} flex-1 sm:flex-none`} disabled={!canSeek} onClick={() => seek(-10)}>
+          10초 뒤로
+        </button>
+        <button type="button" className={`${button} flex-1 sm:flex-none`} disabled={!canSeek} onClick={() => seek(10)}>
+          10초 앞으로
+        </button>
+      </div>
+    </div>
+  );
 }
