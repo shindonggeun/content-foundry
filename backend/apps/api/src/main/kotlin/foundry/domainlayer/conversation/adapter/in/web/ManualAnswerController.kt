@@ -34,9 +34,9 @@ import org.springframework.web.bind.annotation.RestController
 private val IMPORTED_FROM = TextField("importedFrom", 1..32, Regex(ImportedFrom.entries.joinToString("|")))
 private val QUESTION = TextField("question", 1..MAX_PROMPT_CHARS, MULTI_LINE_TEXT_WITH_TABS)
 private val ANSWER = CheckedTextField("answer") { importedProblem(normalizeImported(it)) }
-private val FORMAT = TextField("format", 1..4, Regex(AnswerFormat.entries.joinToString("|")), required = false)
+private val FORMAT = TextField("format", 1..32, Regex(AnswerFormat.entries.joinToString("|")), required = false)
 
-class PromptExportResponse(val text: String, val question: String?, val omittedMessages: Int)
+class PromptExportResponse(val text: String, val question: String?, val omittedMessages: Int, val outputRule: String)
 
 class ImportedTurnResponse(val userMessage: MessageResponse, val answer: MessageResponse)
 
@@ -51,7 +51,7 @@ class ManualAnswerController(private val answers: ManualAnswerService, private v
     ): PromptExportResponse {
         val conversation = parseUuid("conversationId", conversationId)
         val exported = answers.export(session.actor, conversation, format?.let(::parseFormat) ?: AnswerFormat.TEXT)
-        return PromptExportResponse(exported.text, exported.question, exported.omittedMessages)
+        return PromptExportResponse(exported.text, exported.question, exported.omittedMessages, exported.outputRule)
     }
 
     @PostMapping("/api/v1/conversations/{conversationId}/imports", consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -84,5 +84,5 @@ class ManualAnswerController(private val answers: ManualAnswerService, private v
     }
 
     private fun parseFormat(value: String): AnswerFormat =
-        AnswerFormat.entries.find { it.name == value } ?: invalid("format", "TEXT 나 JSON 이어야 합니다")
+        AnswerFormat.entries.find { it.name == value } ?: invalid("format", "모르는 형식입니다")
 }

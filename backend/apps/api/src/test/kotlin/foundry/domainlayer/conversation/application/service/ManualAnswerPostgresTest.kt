@@ -312,6 +312,26 @@ class ManualAnswerPostgresTest @Autowired constructor(
         assertEquals(201, import(answer = "JSON 이 없는 답", format = "TEXT").statusCode())
     }
 
+    /** 고칠 수 없는 메시지로 남기 전에, 초안으로 저장할 때와 같은 위치를 알린다. 초안을 저장하지는 않는다. */
+    @Test
+    fun `draft answers are checked before they are stored`() {
+        val scene = """{"durationMs":5000,"narration":"말","caption":"자막"}"""
+        val draft = """{"title":"제목","scenes":[$scene]}"""
+        fun refused(answer: String, format: String, vararg paths: String) =
+            assertError(422, "UNPROCESSABLE_REQUEST", import(key, answer = answer, format = format), *paths)
+        refused("초안이 없는 답", "SCRIPT_DRAFT", "/answer")
+        refused(draft.replace("자막", " "), "SCRIPT_DRAFT", "/answer/scenes/0/caption")
+        refused(draft, "SCENE_DRAFT", "/answer/title", "/answer/scenes", "/answer/durationMs", "/answer/narration", "/answer/caption")
+        assertEquals(0, messageCount())
+
+        val answer = "대본입니다.\n```json\n$draft\n```"
+        assertEquals(answer, import(key, answer = answer, format = "SCRIPT_DRAFT").json("ImportedTurn").at("/answer/text").asString())
+        assertEquals(201, import(answer = scene, format = "SCENE_DRAFT").statusCode())
+        assertEquals(0, jdbc.count("content_revisions WHERE channel_id = ?", channel))
+        val exported = export("?format=SCENE_DRAFT")
+        assertTrue("\n${exported["outputRule"].asString()}\n" in exported["text"].asString())
+    }
+
     /** 앱을 거치지 않아도 DB 가 모르는 값을 지어낸 답변과 고친 답변을 거절한다. */
     @Test
     fun `imported answers are checked by the database`() {

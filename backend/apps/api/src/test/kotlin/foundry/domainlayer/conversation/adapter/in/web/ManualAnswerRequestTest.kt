@@ -116,7 +116,7 @@ class ManualAnswerRequestTest @Autowired constructor(
             val response = request(port, "GET", "$export?format=$it", *session.headers)
             assertError(400, "VALIDATION_FAILED", response, "format")
         }
-        listOf("", "?format=JSON").forEach {
+        listOf("", "?format=JSON", "?format=SCRIPT_DRAFT").forEach {
             assertEquals(200, request(port, "GET", export + it, *session.headers).statusCode())
         }
     }
