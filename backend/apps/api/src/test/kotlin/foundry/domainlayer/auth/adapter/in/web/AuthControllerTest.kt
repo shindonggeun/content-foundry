@@ -19,7 +19,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 
-/** 로그인, 로그아웃, 세션 조회의 모양. 만료와 폐기는 [AuthPostgresTest] 가 본다. */
+/** 로그인, 로그아웃, 세션 조회의 모양. 만료와 폐기는 `AuthPostgresTest` 가 본다. */
 @ApiServerTest
 class AuthControllerTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
