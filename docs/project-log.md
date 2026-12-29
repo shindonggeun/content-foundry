@@ -616,13 +616,14 @@
 | 확인 항목 | 결과 |
 | --- | --- |
 | 범위 | V20의 승인과 작업의 revision 연결, `POST`·`GET /revisions/{revisionId}/script-approvals`, `PATCH /contents/{contentId}`, `Revision.scriptSubjectHash`, 오류 코드 `CONTENT_STATE_CONFLICT`([ADR-058](decisions.md)). 작업 수락 때의 승인 확인, 채널의 작업 목록, SSE는 둘째 PR |
-| 로컬 실행 | Linux x86_64, Docker 29.10.2. main(b4213aa) 위에서 `CI=true ./gradlew test` 2614건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). 임시 PostgreSQL 17에서 `backend-startup.sh` 통과. `web/`의 lint, 타입 검사, 테스트 581건, 빌드 통과 |
+| 로컬 실행 | Linux x86_64, Docker 29.10.2. main(1cd9906) 위에서 `CI=true ./gradlew test` 2809건 통과, 건너뜀 0건(PostgreSQL·Kafka·MinIO 컨테이너 포함). 임시 PostgreSQL 17에서 `backend-startup.sh` 통과. `web/`의 lint, 타입 검사, 테스트 582건, 빌드 통과 |
 | P1-14 일부 | 새 revision을 저장하거나, 뒤에 반려하거나, 저장된 해시가 다르면 유효한 승인이 없음. 같은 내용을 다시 저장하면 유지. 지난 revision, 버전, 해시로 보낸 승인은 409 `APPROVAL_STALE`이고 아무것도 저장하지 않음. 뒤의 반려와 다른 해시는 API로 만들 수 없어 행을 직접 넣어 확인. 접수한 작업을 막는 것은 둘째 PR |
 | P1-15 일부 | 다른 채널의 revision과 콘텐츠는 없는 것과 `traceId`만 다른 404. 조회 역할의 편집, 편집 역할의 승인은 403. 본문을 보내는 동안 역할이 내려가면 저장하지 않고 403 |
 | 동시성 | 승인과 편집을 두 순서로, 승인과 반려를 함께 잠금 앞에 세워 하나만 저장됨. 감사, 멱등 기록, 상태 중 하나라도 저장에 실패하면 모두 롤백 |
 | migration | V15까지 적용하고 작업이 있는 DB에 V20을 적용한 뒤 이전 앱의 INSERT가 통과. `approvals`에 행이 있으면 아무것도 바꾸지 않고 멈춤. 작업 30만, revision 5만 행에서 약 0.4초(PostgreSQL 16에서 따로 잼) |
-| 검토 | 워크플로, DB, 계층, 전체 diff 검토와 `/publish-guard`에서 CRITICAL, HIGH 0건. MEDIUM 2건(승인을 거두는 방법이 문서에 없음, 409 판정 순서가 계약과 반대)과 LOW(큰 본문의 자리를 두 경로가 함께 쓰게 함, 모르는 필드의 개수, migration의 잠금 순서 등)를 고침. 고친 뒤 검토를 다시 받지는 않음. 보안 전용 검토는 끝나지 않음 |
-| 남은 조건 | `AWAITING_SCRIPT_REVIEW`로 옮기는 API(#48)가 없어 운영에서는 아직 승인할 대상이 없음. V20은 V19를 쓰는 PR(#111)이 머지된 뒤에만 머지할 수 있음 |
+| 검토 | 워크플로, DB, 계층, 전체 diff 검토와 `/publish-guard`에서 CRITICAL, HIGH 0건. MEDIUM 2건(승인을 거두는 방법이 문서에 없음, 409 판정 순서가 계약과 반대)과 LOW(큰 본문의 자리를 두 경로가 함께 쓰게 함, 모르는 필드의 개수, migration의 잠금 순서 등)를 고침. 보안 검토는 CRITICAL, HIGH 0건이고 MEDIUM 1건(검수하는 사람에게 보이지 않는 글자를 대본과 메모가 받음)을 고침. 고친 뒤 검토를 다시 받지는 않음 |
+| 남은 위험 | `EDITOR` 한 명이 느린 본문으로 큰 본문 자리 넷을 모두 잡을 수 있음. 본문을 보내는 동안 세션이 끝나도 그 편집은 저장됨(역할은 다시 확인함). 모르는 필드의 이름이 길면 오류 응답도 그만큼 큼 |
+| 남은 조건 | `AWAITING_SCRIPT_REVIEW`로 옮기는 API(#48)가 없어 운영에서는 아직 승인할 대상이 없음. V20이 기다리던 V19(#111)는 머지됨 |
 
 ## 남은 작업
 

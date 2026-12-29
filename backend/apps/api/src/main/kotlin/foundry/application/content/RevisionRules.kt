@@ -3,6 +3,7 @@ package foundry.application.content
 import foundry.application.MULTI_LINE_TEXT
 import foundry.application.ONE_LINE_TEXT
 import foundry.application.stableHash
+import foundry.application.withoutHiddenText
 import java.text.Normalizer
 
 private val SCENES = 1..60
@@ -27,16 +28,20 @@ fun contentHash(draft: RevisionDraft): String {
     return stableHash(*parts.toTypedArray())
 }
 
+/** 검수하는 사람이 보지 못한 글자가 승인되어 공급사와 자막으로 나가지 않게 한다. */
+private val TITLE_TEXT = ONE_LINE_TEXT.withoutHiddenText()
+private val SCENE_TEXT = MULTI_LINE_TEXT.withoutHiddenText()
+
 /**
  * 저장할 수 없는 이유. 이름은 `scenes/0/narration` 처럼 앞의 `/` 를 뺀 JSON Pointer 다. 문제가 없으면 비어 있다.
  *
  * 요청 본문으로 초안을 받는 컨트롤러는 한도를 다시 적지 않고 이 함수로 먼저 확인해 400 으로 답한다.
  */
 fun RevisionDraft.problems(): Map<String, String> = buildMap {
-    fun check(name: String, text: String?, maxLength: Int, allowed: Regex = MULTI_LINE_TEXT) {
+    fun check(name: String, text: String?, maxLength: Int, allowed: Regex = SCENE_TEXT) {
         textProblem(text ?: return, maxLength, allowed)?.let { put(name, it) }
     }
-    check("title", title, 100, ONE_LINE_TEXT)
+    check("title", title, 100, TITLE_TEXT)
     sceneCountProblem(scenes.size)?.let { put("scenes", it) }
     scenes.forEachIndexed { index, scene ->
         if (scene.durationMs !in DURATION_MS) {
