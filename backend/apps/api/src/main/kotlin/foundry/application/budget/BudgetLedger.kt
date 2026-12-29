@@ -1,7 +1,7 @@
 package foundry.application.budget
 
-import foundry.application.notification.NotificationKind
-import foundry.application.notification.NotificationRequests
+import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.notification.domain.model.NotificationKind
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.SourceMode

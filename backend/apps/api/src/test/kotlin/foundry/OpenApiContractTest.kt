@@ -6,8 +6,6 @@ import foundry.application.discovery.CandidateStatus
 import foundry.application.discovery.PickOutcome
 import foundry.application.discovery.ScoreItem
 import foundry.application.discovery.SignalKind
-import foundry.application.notification.NotificationKind
-import foundry.application.notification.SubjectType
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
@@ -24,6 +22,8 @@ import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.ImportedFrom
 import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.notification.domain.model.NotificationKind
+import foundry.domainlayer.notification.domain.model.SubjectType
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.domainlayer.search.domain.model.PageProvider

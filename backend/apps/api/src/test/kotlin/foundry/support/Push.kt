@@ -2,16 +2,16 @@ package foundry.support
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import foundry.adapter.push.P256
-import foundry.application.notification.ClaimedDelivery
-import foundry.application.notification.DeliveryStatus
-import foundry.application.notification.NewSubscription
-import foundry.application.notification.NotificationKind
-import foundry.application.notification.PushStore
-import foundry.application.notification.PushTarget
-import foundry.application.notification.QuietHours
-import foundry.application.notification.SubscriptionOwner
-import foundry.application.notification.SubscriptionView
+import foundry.domainlayer.notification.adapter.out.push.P256
+import foundry.domainlayer.notification.application.port.out.ClaimedDelivery
+import foundry.domainlayer.notification.application.port.out.NewSubscription
+import foundry.domainlayer.notification.application.port.out.PushStore
+import foundry.domainlayer.notification.application.port.out.PushTarget
+import foundry.domainlayer.notification.application.port.out.SubscriptionOwner
+import foundry.domainlayer.notification.application.port.out.SubscriptionView
+import foundry.domainlayer.notification.domain.model.DeliveryStatus
+import foundry.domainlayer.notification.domain.model.NotificationKind
+import foundry.domainlayer.notification.domain.model.QuietHours
 import tools.jackson.databind.JsonNode
 import java.net.InetAddress
 import java.net.InetSocketAddress

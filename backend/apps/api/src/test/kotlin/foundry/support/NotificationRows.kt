@@ -1,10 +1,10 @@
 package foundry.support
 
-import foundry.application.notification.NewSubscription
-import foundry.application.notification.NotificationKind
-import foundry.application.notification.NotificationRequest
-import foundry.application.notification.PushStore
-import foundry.application.notification.SubjectType
+import foundry.domainlayer.notification.application.port.out.NewSubscription
+import foundry.domainlayer.notification.application.port.out.PushStore
+import foundry.domainlayer.notification.domain.model.NotificationKind
+import foundry.domainlayer.notification.domain.model.NotificationRequest
+import foundry.domainlayer.notification.domain.model.SubjectType
 import org.awaitility.Awaitility.await
 import org.springframework.jdbc.core.simple.JdbcClient
 import java.time.Duration
