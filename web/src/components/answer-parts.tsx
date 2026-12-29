@@ -26,6 +26,7 @@ const REASONS: Record<AnswerReason, Reason> = {
   PROVIDER_ERROR: { text: 'GPT 에서 오류가 났습니다' },
   REFUSED: { text: 'GPT 가 답하기를 거절했습니다' },
   INCOMPLETE: { text: 'GPT 가 답변을 다 만들지 못했습니다' },
+  TOOL_LIMIT: { text: 'GPT 가 검색과 원문 읽기만 되풀이해 답변을 끝내지 못했습니다' },
   TOO_LONG: { text: '답변이 저장할 수 있는 길이를 넘었습니다' },
   NOT_SENT: { text: 'GPT 에 보내기 전에 연결이 끊겼습니다', unused: true },
   CLIENT_DISCONNECTED: { text: '받던 화면의 연결이 끊겼습니다' },
@@ -46,7 +47,9 @@ const sourceOf = (answer: NonNullable<Message['answer']>) => {
   return answer.provider === 'FAKE' ? '시험용 답변. GPT 가 아닙니다' : answer.model;
 };
 
-export const mayHaveUsedQuota = ({ answer }: Message) => !(answer?.reason && REASONS[answer.reason].unused);
+/** 이유는 마지막 요청의 것이다. 받은 글이 있으면 검색 도구를 쓰느라 앞서 보낸 요청이 사용량을 썼다. */
+export const mayHaveUsedQuota = ({ text, answer }: Message) =>
+  text !== '' || !(answer?.reason && REASONS[answer.reason].unused);
 
 /** 이어 받는 중에는 마지막 답변만 다시 그린다. */
 export const MessageItem = memo(function MessageItem({ message }: { message: Message }) {

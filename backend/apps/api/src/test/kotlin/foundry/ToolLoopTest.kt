@@ -31,7 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
-/** P2-12. 도구 왕복이 스트림 하나로 이어지고, 앞 응답이 온전히 끝난 뒤 받는 쪽이 시작해야 다음 요청이 나간다. */
+/** P2-31. 도구 왕복이 스트림 하나로 이어지고, 앞 응답이 온전히 끝난 뒤 받는 쪽이 시작해야 다음 요청이 나간다. */
 class ToolLoopTest {
     private val provider = RoundsText()
     private val calls = CopyOnWriteArrayList<String>()

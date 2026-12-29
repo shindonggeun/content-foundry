@@ -40,7 +40,7 @@ import org.springframework.dao.DataAccessResourceFailureException
 import java.time.Duration
 import java.util.UUID
 
-/** P2-09, P2-11. 모델이 무엇을 부르든 할 수 있는 일은 검색, 허용된 주소의 읽기와 그 기록뿐이다. */
+/** P2-28, P2-30. 모델이 무엇을 부르든 할 수 있는 일은 검색, 허용된 주소의 읽기와 그 기록뿐이다. */
 @ExtendWith(OutputCaptureExtension::class)
 class SearchToolsTest {
     private val log = MemorySearchLog()
@@ -180,7 +180,7 @@ class SearchToolsTest {
         assertEquals("본문", tools.session(UUID.randomUUID(), request()).run(call("read_page", "url", "https://user.example.test/")) {}.output["text"])
     }
 
-    /** P2-12. 도구가 보이는 한 부르는 모델도 마지막 왕복에서는 모은 자료로 답한다. */
+    /** P2-31. 도구가 보이는 한 부르는 모델도 마지막 왕복에서는 모은 자료로 답한다. */
     @Test
     fun `answer that used every search and read still ends with text`() {
         val calls = List(3) { call("search_web", "query", "검색어 $it") } + List(5) { call("read_page", "url", "https://user.example.test/") }

@@ -1,6 +1,8 @@
 package foundry
 
 import foundry.application.auth.PasswordHasher
+import foundry.application.conversation.AnswerService
+import foundry.application.search.SearchTools
 import foundry.application.text.LimitKind
 import foundry.application.text.TextEvent
 import foundry.application.text.TextFailure
@@ -209,7 +211,10 @@ class ManualAnswerPostgresTest @Autowired constructor(
         val response = request(port, "GET", "/api/v1/conversations/$conversation/prompt-export", *session.headers)
         assertTrue("no-store" in response.headers().firstValue("Cache-Control").orElseThrow())
         val exported = response.json("PromptExport")["text"].asString()
-        assertTrue("이 대화의 글" in exported && text.requests.last().instructions in exported, exported)
+        assertTrue("이 대화의 글" in exported && AnswerService.INSTRUCTIONS in exported, exported)
+        // 공급사에는 같은 지침 뒤에 도구의 규칙이 붙는다. 다른 서비스에는 그 도구가 없으므로 내보내지 않는다
+        assertTrue(text.requests.last().instructions.startsWith(AnswerService.INSTRUCTIONS))
+        assertFalse(SearchTools.SEARCH_WEB in exported || SearchTools.READ_PAGE in exported, exported)
         listOf(
             "다른 대화", session.cookie.substringAfter('='), session.csrfToken, "http", "127.0.0.1", text.model, "FAKE",
         ).forEach { assertFalse(it in exported, exported) }

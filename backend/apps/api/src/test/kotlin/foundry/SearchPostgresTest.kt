@@ -48,7 +48,7 @@ import java.net.http.HttpResponse
 import java.time.Instant
 import java.util.UUID
 
-/** P2-10 과 V16: 검색 결과와 읽어 저장한 원문이 갈리고, 기록은 고칠 수 없다. */
+/** P2-29 과 V16: 검색 결과와 읽어 저장한 원문이 갈리고, 기록은 고칠 수 없다. */
 @PostgresApiTest
 @ExtendWith(OutputCaptureExtension::class)
 class SearchPostgresTest @Autowired constructor(
@@ -318,7 +318,7 @@ class SearchPostgresTest @Autowired constructor(
         assertFalse("canary" in output.all, output.all)
     }
 
-    /** P2-07, P2-10. 외부에 접속하지 않는 가짜로 메시지부터 기록까지 이어 본다. */
+    /** P2-26, P2-29. 외부에 접속하지 않는 가짜로 메시지부터 기록까지 이어 본다. */
     @Test
     fun `message that searches is answered and its activity is read by members`() {
         val events = readEvents(sendMessage(port, session, conversation, text = "검색: 바다").body())

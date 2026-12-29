@@ -310,7 +310,7 @@ class AnswerStreamerTest {
         assertEnded(AnswerState.INTERRUPTED, AnswerReason.PROVIDER_ERROR, "부분")
     }
 
-    /** P2-12. 도구를 써도 답변은 하나이고, 앞뒤의 글과 알림이 한 스트림으로 온다. */
+    /** P2-31. 도구를 써도 답변은 하나이고, 앞뒤의 글과 알림이 한 스트림으로 온다. */
     @Test
     fun `tool notices and the text around them are one answer`() {
         withTools { NOTHING_FOUND }
@@ -369,7 +369,7 @@ class AnswerStreamerTest {
         assertEnded(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR, "")
     }
 
-    /** P2-12. 저장 주기가 오기 전에 도구가 끝나도, 그사이 커밋된 중지를 보고 보내지 않는다. */
+    /** P2-31. 저장 주기가 오기 전에 도구가 끝나도, 그사이 커밋된 중지를 보고 보내지 않는다. */
     @Test
     fun `stop saved while a tool ran is seen before the next round`() {
         var stopped = false

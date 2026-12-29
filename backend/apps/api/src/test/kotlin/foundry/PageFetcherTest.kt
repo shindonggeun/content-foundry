@@ -40,7 +40,7 @@ import java.util.concurrent.TimeUnit.SECONDS
 import java.util.zip.GZIPOutputStream
 import javax.net.ssl.SSLContext
 
-/** P2-07, P2-08. 이름은 공인 주소로 풀고 접속만 127.0.0.1 의 가짜 서버로 돌려, 운영 규칙을 그대로 시험한다. */
+/** P2-26, P2-27. 이름은 공인 주소로 풀고 접속만 127.0.0.1 의 가짜 서버로 돌려, 운영 규칙을 그대로 시험한다. */
 @ExtendWith(OutputCaptureExtension::class)
 class PageFetcherTest {
     private val web = FakeWeb()

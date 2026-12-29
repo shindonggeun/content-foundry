@@ -7,7 +7,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.net.Inet4Address
 import java.net.InetAddress
 
-/** P2-07. 대역의 양 끝과 바로 바깥을 본다. */
+/** P2-26. 대역의 양 끝과 바로 바깥을 본다. */
 class PublicAddressesTest {
     @ParameterizedTest
     @ValueSource(
