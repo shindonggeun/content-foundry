@@ -447,7 +447,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 
-두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. 지금은 외부 피드에도 접속하지 않는다(#58의 접속 코드를 이은 뒤부터다). 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
+두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
 
 ### 자원 한도
 
@@ -506,7 +506,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
 | Vault | `kv/content-foundry/orchestrator/dev/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/dev/env` 후보. AppRole도 따로 만든다 |
 | Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
-| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka. 피드 접속을 이으면(#47) 공인 주소의 443을 더하고 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
+| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
 
 ### 올리는 순서
@@ -560,8 +560,8 @@ orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤
 | --- | --- |
 | 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
 | 메모리 한도를 넘어 죽은 worker의 작업 복구 | #21. 그 전에는 작업이 `RUNNING`으로 남고, worker는 세 번까지만 다시 뜬다 |
-| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 등록한 피드에 접속하기 시작하는 배포 전(#47). 지금 worker는 외부에 접속하지 않는다 |
-| 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 공급사를 연결하기 전. 지금 Compose는 막지 않는다 |
+| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 이 버전의 worker를 배포하기 전. 등록한 피드에 접속하므로 외부에서 온 글을 읽는 프로세스가 앱 계정을 쓴다. 맡을 이슈가 아직 없다 |
+| 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 이 버전의 worker를 배포하기 전. 피드의 호스트는 정해져 있지 않으므로 worker는 내부 대역만 막는다. 앱도 내부 주소를 막지만 지금 Compose는 막지 않는다 |
 | Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
 | CI에서 이미지 빌드와 역할별 기동 확인 | #41과 #77의 댓글에 제안. 워크플로는 바꾸지 않음 |
 | 대상 서버의 자원 측정과 실제 배포 | 운영자 승인 뒤 |
