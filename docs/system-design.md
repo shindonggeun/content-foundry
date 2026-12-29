@@ -52,7 +52,7 @@ flowchart LR
 | 검증·관측 | JUnit 5, MockK, Testcontainers, Vitest, Playwright, Actuator/Micrometer, 구조화 로그 |
 | 환경 | 로컬 Docker Compose, 승인 후 Jenkins/Vault 및 홈랩 관측 재사용 |
 
-명세의 디렉터리 구조를 따른다. `backend/domain/**`은 업무 규칙, `backend/application/**`은 유스케이스와 포트, `backend/adapters/**`는 PostgreSQL·Kafka·S3·공급사·미디어 어댑터, `backend/apps/**`는 부팅 및 역할 구성을 소유한다. `backend/integration-tests/`는 실제 로컬 브로커·DB·스토리지 다자간 계약을 검증한다. `web/`은 API 클라이언트와 검수 흐름을 관리하고, `contracts/`와 `deploy/`는 명세의 계약과 배치 자료를 둔다. P0에서 실제 Gradle 모듈과 경로를 결정할 때 [기준 명세](architecture.md)의 repository layout과 대조한다.
+명세의 디렉터리 구조를 따른다. `backend/domain/**`은 업무 규칙, `backend/application/**`은 유스케이스와 포트, `backend/adapters/**`는 PostgreSQL·Kafka·S3·공급사·미디어 어댑터, `backend/apps/**`는 부팅 및 역할 구성을 소유한다. `backend/integration-tests/`는 실제 로컬 브로커·DB·스토리지 다자간 계약을 검증한다. `frontend/`는 API 클라이언트와 검수 흐름을 관리하고, `contracts/`와 `deploy/`는 명세의 계약과 배치 자료를 둔다. P0에서 실제 Gradle 모듈과 경로를 결정할 때 [기준 명세](architecture.md)의 repository layout과 대조한다.
 
 기본 프로필의 공급사는 고정 fixture와 mock으로 동작한다. 수동 import를 우선하고, Ollama 등 선택형 로컬 기능은 자원 검증 이후 켠다. 유료 공급사·운영 계정·외부 발행은 승인과 환경별 설정을 함께 요구한다. 유료 호출은 P1에서 만드는 예산 예약을 거치며, 한도를 넘거나 사용량이 불명확하면 막는다.
 

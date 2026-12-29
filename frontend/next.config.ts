@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // 압축을 켜면 프록시를 지나는 SSE(#22)가 버퍼에 모였다가 한꺼번에 도착한다
   compress: false,
-  // 둘 다 끄지 않으면 next dev 가 web/AGENTS.md 를 만들어 저장소 지침과 섞인다
+  // 둘 다 끄지 않으면 next dev 가 frontend/AGENTS.md 를 만들어 저장소 지침과 섞인다
   agentRules: false,
   experimental: { agentUpgrade: false },
   headers: async () => [{ source: '/:path*', headers: securityHeaders }],

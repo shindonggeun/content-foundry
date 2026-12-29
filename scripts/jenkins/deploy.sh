@@ -7,7 +7,7 @@ set -euo pipefail
 
 case "$TARGET" in
   api) compose_file="$SOURCE/backend/apps/api/docker-compose-api.yml"; dockerfile="$SOURCE/backend/apps/api/api.Dockerfile"; variable=API_IMAGE ;;
-  web) compose_file="$SOURCE/web/docker-compose-web.yml"; dockerfile="$SOURCE/web/web.Dockerfile"; variable=WEB_IMAGE ;;
+  web) compose_file="$SOURCE/frontend/docker-compose-web.yml"; dockerfile="$SOURCE/frontend/web.Dockerfile"; variable=WEB_IMAGE ;;
   *) echo "TARGET 은 api 나 web 이다" >&2; exit 1 ;;
 esac
 service="content-foundry-$TARGET"

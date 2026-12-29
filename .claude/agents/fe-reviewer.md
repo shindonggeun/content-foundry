@@ -1,6 +1,6 @@
 ---
 name: fe-reviewer
-description: content-foundry 의 TypeScript 변경(web/ 관리 화면, workers/render/ Remotion 워커) diff 를 검토할 때 사용한다. 커밋·PR 직전, fe-implementer 가 구현을 끝냈을 때가 트리거다. 권한·버전 충돌 표시, SSE 복구, 멱등 키, 렌더 입력 검증과 결정성을 본다. 읽기 전용이며 코드를 수정하지 않는다.
+description: content-foundry 의 TypeScript 변경(frontend/ 관리 화면, workers/render/ Remotion 워커) diff 를 검토할 때 사용한다. 커밋·PR 직전, fe-implementer 가 구현을 끝냈을 때가 트리거다. 권한·버전 충돌 표시, SSE 복구, 멱등 키, 렌더 입력 검증과 결정성을 본다. 읽기 전용이며 코드를 수정하지 않는다.
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
@@ -13,14 +13,14 @@ effort: high
 ## 검토 대상 확보
 
 ```bash
-git diff --stat origin/main...HEAD -- web workers contracts
-git diff origin/main...HEAD -- web workers contracts
-git status --short -- web workers contracts
+git diff --stat origin/main...HEAD -- frontend workers contracts
+git diff origin/main...HEAD -- frontend workers contracts
+git status --short -- frontend workers contracts
 ```
 
 ## 보는 것
 
-**화면 (`web/`)**
+**화면 (`frontend/`)**
 1. **권한** — 서버가 준 권한·차단 사유를 쓰는가, 클라이언트 판단만으로 승인·공개를 열지 않는가
 2. **충돌** — 409(버전·승인 해시·상태)를 조용히 재시도하거나 덮어쓰지 않는가
 3. **SSE** — 재접속·cursor 만료 시 snapshot 으로 수렴하는가, 이벤트 역순에 상태가 되돌아가지 않는가

@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 렌더 확인 (5초 한글 자막과 45초 장면 합성 MP4) | `make render-spike` |
 | 백엔드 테스트 하나 | `cd backend && ./gradlew :apps:api:test --tests '*클래스명'` |
 | 렌더 워커 설치 · 타입 검사 | `npm --prefix workers/render ci` · `npm --prefix workers/render run typecheck` |
-| 관리 화면 설치 · 검사 | `npm --prefix web ci` · `npm --prefix web run lint` · `run typecheck` · `test` · `run build` |
+| 관리 화면 설치 · 검사 | `npm --prefix frontend ci` · `npm --prefix frontend run lint` · `run typecheck` · `test` · `run build` |
 | 렌더 테스트 하나 | `cd workers/render && node --test --test-name-pattern="이름 일부" tests/timeline.test.ts` |
 
 - Windows Git Bash 에 `make` 가 없으면 `Makefile` 의 명령을 직접 실행한다.

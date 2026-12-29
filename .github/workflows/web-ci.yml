@@ -5,7 +5,7 @@ name: web-ci
 on:
   pull_request:
     paths:
-      - 'web/**'
+      - 'frontend/**'
       - 'contracts/openapi.yaml'
       - 'backend/apps/api/src/main/**'
       - 'backend/apps/api/build.gradle.kts'
@@ -15,7 +15,7 @@ on:
     branches:
       - main
     paths:
-      - 'web/**'
+      - 'frontend/**'
       - 'contracts/openapi.yaml'
       - 'backend/apps/api/src/main/**'
       - 'backend/apps/api/build.gradle.kts'
@@ -43,14 +43,14 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: web
+        working-directory: frontend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - name: lint
         run: npm run lint
@@ -86,12 +86,12 @@ jobs:
         with:
           node-version: '26'
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
       - name: API 빌드
         working-directory: backend
         run: ./gradlew :apps:api:bootJar
       - name: 화면 빌드
-        working-directory: web
+        working-directory: frontend
         run: |
           npm ci
           npm run build
@@ -120,7 +120,7 @@ jobs:
           exit 1
       - name: 브라우저 확인
         timeout-minutes: 5
-        working-directory: web
+        working-directory: frontend
         run: npm run test:e2e
       # Playwright 가 함께 남기는 텍스트에는 입력한 비밀번호가 들어갈 수 있어 화면만 올린다
       - name: API 로그와 실패 화면 보관
@@ -130,6 +130,6 @@ jobs:
           name: web-e2e-result
           path: |
             api.log
-            web/test-results/**/*.png
+            frontend/test-results/**/*.png
           retention-days: 7
           if-no-files-found: ignore
