@@ -1,6 +1,5 @@
-package foundry
+package foundry.global.kafka
 
-import foundry.adapter.kafka.KafkaSettings
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test

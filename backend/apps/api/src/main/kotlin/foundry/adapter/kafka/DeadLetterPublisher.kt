@@ -1,6 +1,7 @@
 package foundry.adapter.kafka
 
 import foundry.application.job.DeadLetterReason
+import foundry.global.kafka.KafkaSettings
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.clients.producer.ProducerRecord

@@ -12,6 +12,9 @@ import foundry.application.job.JobStatus
 import foundry.application.job.JobType
 import foundry.application.job.Lease
 import foundry.global.error.kinds
+import foundry.global.metrics.label
+import foundry.global.metrics.recording
+import foundry.global.metrics.seconds
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import org.apache.kafka.clients.consumer.ConsumerRecord

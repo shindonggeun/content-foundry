@@ -1,11 +1,5 @@
-package foundry.adapter.metrics
+package foundry.domainlayer.storage.adapter.out.metrics
 
-import foundry.adapter.metrics.CallOperation.DELETE
-import foundry.adapter.metrics.CallOperation.DELETE_UPLOADS
-import foundry.adapter.metrics.CallOperation.EXISTS
-import foundry.adapter.metrics.CallOperation.OPEN
-import foundry.adapter.metrics.CallOperation.PUT
-import foundry.adapter.metrics.CallOperation.PUT_IF_ABSENT
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.ByteRange
 import foundry.domainlayer.storage.domain.model.FinalKey
@@ -13,6 +7,16 @@ import foundry.domainlayer.storage.domain.model.ObjectKey
 import foundry.domainlayer.storage.domain.model.ObjectMissingException
 import foundry.domainlayer.storage.domain.model.StorageUnavailableException
 import foundry.domainlayer.storage.domain.model.TempKey
+import foundry.global.metrics.CallOperation
+import foundry.global.metrics.CallOperation.DELETE
+import foundry.global.metrics.CallOperation.DELETE_UPLOADS
+import foundry.global.metrics.CallOperation.EXISTS
+import foundry.global.metrics.CallOperation.OPEN
+import foundry.global.metrics.CallOperation.PUT
+import foundry.global.metrics.CallOperation.PUT_IF_ABSENT
+import foundry.global.metrics.CallOutcome
+import foundry.global.metrics.CallTarget
+import foundry.global.metrics.ExternalCallMetrics
 import java.io.InputStream
 import java.time.Duration
 import java.util.UUID

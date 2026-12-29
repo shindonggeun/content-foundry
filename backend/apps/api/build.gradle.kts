@@ -27,7 +27,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
-    // 내보내는 형식만 쓴다. 경로는 adapter/metrics 의 별도 포트가 연다
+    // 내보내는 형식만 쓴다. 경로는 global/metrics 의 별도 포트가 연다
     implementation("io.micrometer:micrometer-registry-prometheus")
     // 자동 구성은 쓰지 않는다. 역할별 설정은 adapter/kafka 에 있다
     implementation("org.springframework.kafka:spring-kafka")

@@ -1,4 +1,4 @@
-package foundry.adapter.metrics
+package foundry.global.metrics
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer

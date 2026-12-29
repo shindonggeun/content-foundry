@@ -1,4 +1,4 @@
-package foundry.adapter.kafka
+package foundry.global.kafka
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 

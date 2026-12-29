@@ -1,7 +1,7 @@
 package foundry.support
 
-import foundry.adapter.metrics.MetricsServer
-import foundry.adapter.metrics.MetricsSettings
+import foundry.global.metrics.MetricsServer
+import foundry.global.metrics.MetricsSettings
 import java.time.Duration
 
 /** 지표 서버만 있는 JVM. JDK 는 요청 시간 제한을 한 번만 읽으므로 서버를 이미 만든 테스트 JVM 에서는 확인할 수 없다. */

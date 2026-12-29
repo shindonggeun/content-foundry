@@ -1,4 +1,4 @@
-package foundry.adapter.metrics
+package foundry.global.metrics
 
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer

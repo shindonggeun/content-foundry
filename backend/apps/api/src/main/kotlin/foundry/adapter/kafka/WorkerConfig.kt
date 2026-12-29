@@ -10,6 +10,7 @@ import foundry.application.job.JobRunner
 import foundry.application.job.JobStore
 import foundry.application.job.OutboxStore
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.global.kafka.KafkaSettings
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties

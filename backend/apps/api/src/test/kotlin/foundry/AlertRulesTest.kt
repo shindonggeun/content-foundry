@@ -1,16 +1,16 @@
 package foundry
 
-import foundry.adapter.metrics.CallTarget
-import foundry.adapter.metrics.ExternalCallMetrics
 import foundry.adapter.metrics.JobMetrics
-import foundry.adapter.metrics.MeteredObjectStorage
-import foundry.adapter.metrics.MeteredProvider
-import foundry.adapter.metrics.MetricsSettings
 import foundry.adapter.metrics.WorkflowStateGauges
 import foundry.adapter.persistence.WorkflowStats
 import foundry.adapter.provider.FakeProvider
 import foundry.application.job.AcceptResult
+import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
+import foundry.domainlayer.storage.adapter.out.metrics.MeteredObjectStorage
 import foundry.domainlayer.storage.adapter.out.s3.DisabledObjectStorage
+import foundry.global.metrics.CallTarget
+import foundry.global.metrics.ExternalCallMetrics
+import foundry.global.metrics.MetricsSettings
 import foundry.support.Contracts
 import foundry.support.RecordingHandler
 import foundry.support.Series

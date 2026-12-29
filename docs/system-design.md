@@ -72,13 +72,14 @@ foundry/
 └── global/
     ├── web                                # 오류 본문, 요청 해석, 추적 ID, Host 검사
     ├── persistence                        # 감사·멱등 저장소와 JDBC 헬퍼
+    ├── kafka · metrics                    # Kafka 접속 정보와 이름, 지표 도구와 포트
     └── error · hash · logging · stream · validation · io · transaction · audit · idempotency
 ```
 
 - `application/port/in`은 필요한 코드가 생길 때 만든다. 빈 패키지를 미리 만들지 않는다.
 - 도메인 안의 방향은 `domain/model ← application/port ← application/service ← adapter`다.
 - `in`은 Kotlin 예약어라 `package`와 `import` 줄에 백틱을 쓴다(``foundry.domainlayer.auth.adapter.`in`.web``).
-- `global`에서 `web`과 `persistence`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
+- `global`에서 `web`, `persistence`, `kafka`, `metrics`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
 
 | 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 | 옮기는 이슈 |
 | --- | --- | --- | --- | --- |
@@ -105,7 +106,7 @@ foundry/
 - 표에 있는 도메인의 `application/service`와 `domain/model`을 쓴다. 표에 없는 도메인이 필요하면 표와 `ArchitectureTest`를 같은 PR에서 고치고 이유를 적는다. 순환은 허용하지 않는다.
 - storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다.
 - 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 옮기면서 그대로 둔다.
-- 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 다섯 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP), notification → job(`KafkaSettings`)이다.
+- 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 네 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP)이다.
 - 쓰기 SQL은 자기 테이블에만 쓴다. 다른 도메인 테이블의 조회, 조인, 행 잠금은 영속성 어댑터의 SQL 안에서만 하고, 새로 더하면 PR에 적는다. 예외는 알림 소비자가 자기 역할의 행을 넣는 `inbox_events`다. SQL은 `ArchitectureTest`가 볼 수 없어 검토에서 확인한다.
 
 **옮길 때의 기준**
@@ -118,10 +119,10 @@ foundry/
 - 옮긴 도메인은 `ArchitectureTest`의 `MOVED`에 더하고, 비운 기술 폴더는 `LEGACY_ADAPTERS`에서 지운다. `adapter/persistence`처럼 여러 도메인이 섞인 폴더에 남은 파일은 테스트가 알 수 없으므로 직접 확인한다.
 - `ChatGptText`는 text의 `adapter/out/chatgpt`에 있다. connection의 `Http`와 `Endpoints`를 쓰므로 connection에 두면 text와 순환한다. 나머지 ChatGPT 어댑터와 `cli`는 connection에 있고, `startCli`가 기동 클래스를 참조하는 것은 그대로 두었다.
 - 검색 도구의 이름과 칸(`WebToolNames`)은 text의 `domain/model`에 둔다. search의 `SearchTools`와 text의 `FakeText`가 함께 쓰고, search는 text를 참조해도 된다. `const val`은 바이트코드에 남지 않아 text가 search의 상수를 쓰면 순환이 생겨도 테스트가 잡지 못한다.
+- Kafka의 공통 코드는 접속 정보와 이름을 정하는 `KafkaSettings`만 `global/kafka`에 둔다. `listenerContainer`와 `EnvelopeReader`는 job만 쓴다. 알림은 결함이 있는 레코드를 넘기므로 구독과 해석을 따로 만들었다.
+- 지표는 재는 도구(`ExternalCallMetrics`), 설정, 포트만 `global/metrics`에 두고, 무엇을 재고 실패를 어떻게 나눌지는 도메인의 `adapter/out/metrics`가 정한다. 라벨 값의 목록(`CallTarget`, `CallOperation`, `CallOutcome`)은 한곳에서 보도록 `global/metrics`에 둔다. 포트를 감싸는 `MeteredProvider`는 provider에, `MeteredObjectStorage`는 storage에, 작업과 outbox의 지표와 그 조립(`JobMetricsConfig`)은 job에 둔다.
 - 아래는 기본안이고 해당 이슈가 확정한다.
-  - #120: `KafkaSettings`, `ListenerContainer`, `EnvelopeReader`는 `global/kafka`로, 알림 리스너와 푸시는 notification으로, 나머지 Kafka와 복구는 job으로 보낸다. 그러면 notification → job 어댑터 참조가 없어지므로 허용 목록에서도 지운다.
   - #120: `SourceMode`는 asset과 audio의 모델이 쓰므로 provider를 옮길 때 `domain/model`로 나눈다. 포트 파일에 두면 모델이 포트를 참조해 구조 테스트가 실패한다.
-  - #120: 지표는 이동만으로 나뉘지 않는다. `ExternalCallMetrics`가 provider와 storage의 예외를 직접 판정하므로, 판정을 각 도메인이 넘기게 고친 뒤 나눈다. 여러 지표가 함께 쓰는 함수(`seconds`, `label`, `recording`)와 모두를 조립하는 `MetricsConfig`도 나눈다. 포트를 감싸는 `MeteredObjectStorage`와 `MeteredProvider`는 각각 storage와 provider로, 이 둘이 함께 쓰는 `ExternalCallMetrics`의 공통 부분은 `global`로 보내고 `globalInfra`에 적는다. 도메인에 두면 storage와 provider가 그 도메인을 참조하게 된다.
 - `RoleStartupTest`는 Kafka 빈을 패키지 이름의 `kafka`로 찾는다. Kafka를 쓰는 클래스의 새 패키지에도 `kafka`가 있어야 검사가 뜻을 잃지 않는다. 또 패키지가 바뀌면 `foundry.adapter`에 있는 같은 phase의 `SmartLifecycle` 빈 여섯 개의 시작·종료 순서가 바뀔 수 있어, #120에서 순서에 기대는 곳이 없는지 확인한다.
 
 ## 검수 화면과 역할

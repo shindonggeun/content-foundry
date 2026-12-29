@@ -1,6 +1,7 @@
 package foundry.adapter.metrics
 
 import foundry.adapter.persistence.JdbcWorkflowStats
+import foundry.global.metrics.MetricsSettings
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
