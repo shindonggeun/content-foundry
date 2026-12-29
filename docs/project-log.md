@@ -687,6 +687,19 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | P1-16 | 통과. 재생 대신 snapshot(ADR-058). 실제 브라우저로는 확인하지 않음 | #22 둘째 PR |
 | P1-17 | 통과. 가짜 공급사로 확인. 자동 재제출 없음, `OWNER`의 대조로만 재개 | #21 두 PR |
 
+## 2026-12-29 · 관리 화면 폴더를 frontend로 변경 (#121)
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 범위 | `web/`을 `frontend/`로 옮기고 CI, Makefile, 이미지, Jenkins 배포, 문서, 스킬의 경로를 고침. 화면 동작, API, DB, 이벤트 변경 없음. 이 기록의 앞 항목에 있는 `web/`은 당시 이름 그대로 둠 |
+| 그대로 둔 이름 | Jenkins 대상 `web`, `Jenkinsfile-web`, 워크플로 `web-ci`, 이미지와 컨테이너 `content-foundry-web`, `web.Dockerfile`, `docker-compose-web.yml`, npm 패키지 `@content-foundry/web` |
+| 되돌리기 배포 | Jenkins는 `main`의 최신 스크립트로 `DEPLOY_COMMIT`의 소스를 빌드하므로, 경로만 바꾸면 이름을 바꾸기 전 커밋으로 되돌릴 수 없음. 그 커밋의 `web/`을 `frontend/` 자리에도 복사하게 함 |
+| 로컬 실행 | Linux. `frontend/`의 lint, 타입 검사, 테스트 582건, 빌드 통과. 브라우저 테스트 47건 통과(실제 API와 PostgreSQL 17.9 컨테이너) |
+| 이미지 | 바꾼 뒤 커밋과 바꾸기 전 커밋(`e6ed8b1`)의 소스로 `web.Dockerfile`을 각각 빌드. 둘 다 띄워 `/channels` 200, 로그인하지 않은 `/api/v1/channels` 401 확인. 빌드할 때만 이 환경의 프록시 인증서를 넣은 기반 이미지를 씀 |
+| 배포 스크립트 | 가짜 `docker`로 `deploy.sh`를 두 커밋의 소스에서 실행해 화면과 API의 파일 경로를 확인 |
+| 검토 | 전체 diff 검토에서 CRITICAL, HIGH, MEDIUM 0건. README에 남은 경로 한 곳을 고침 |
+| 미실행 | 실제 Jenkins에서의 배포와 되돌리기. Infra 레포가 `web/` 경로를 쓰는지는 접근할 수 없어 확인하지 못함 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
