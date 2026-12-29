@@ -64,8 +64,9 @@ class ProgressStreamerTest {
 
     @Test
     fun `the stream starts with the retry and the whole progress`() {
-        val jobs = listOf(JobStatus.READY, JobStatus.READY, JobStatus.BLOCKED).map { JobProgress(UUID.randomUUID(), it, 1) }
-        val current = DRAFT.copy(version = 3, state = ContentState.ASSETS_PENDING, revisionNo = 2, jobs = jobs)
+        val jobs = listOf(JobStatus.READY, JobStatus.READY, JobStatus.BLOCKED).map { JobProgress(UUID.randomUUID(), it, 1, true) }
+        val old = JobProgress(UUID.randomUUID(), JobStatus.BLOCKED, 1, onCurrentRevision = false)
+        val current = DRAFT.copy(version = 3, state = ContentState.ASSETS_PENDING, revisionNo = 2, jobs = jobs + old)
         progress = { current }
         stopAfter(1)
         val lines = run().lines()
@@ -80,13 +81,13 @@ class ProgressStreamerTest {
     /** 화면이 알아야 할 것만 값을 바꾼다. 읽은 순서는 상관없다. */
     @Test
     fun `the id follows the version and every job of the revision`() {
-        val (a, b) = List(2) { JobProgress(UUID.randomUUID(), JobStatus.READY, 1) }
+        val (a, b) = List(2) { JobProgress(UUID.randomUUID(), JobStatus.READY, 1, true) }
         fun id(vararg jobs: JobProgress) = DRAFT.copy(jobs = jobs.toList()).id
         assertTrue(id(a, b).matches(Regex("1-[0-9a-f]{16}")), id(a, b))
         assertEquals(id(a, b), id(b, a))
         val changed = listOf(
             id(), id(a), id(b), id(a, b),
-            id(a, JobProgress(b.jobId, JobStatus.RUNNING, 1)), id(a, JobProgress(b.jobId, JobStatus.READY, 2)),
+            id(a, JobProgress(b.jobId, JobStatus.RUNNING, 1, true)), id(a, JobProgress(b.jobId, JobStatus.READY, 2, true)),
             DRAFT.copy(version = 2, jobs = listOf(a, b)).id,
         )
         assertEquals(changed.size, changed.toSet().size)
@@ -177,7 +178,7 @@ class ProgressStreamerTest {
         progress = { null }
         val response = MockHttpServletResponse()
         assertThrows(ResourceNotFoundException::class.java) {
-            streamer.stream(session, CONTENT, lastEventId = null, ProgressEvents(response, JSON))
+            streamer.stream(session, CONTENT, knownId = null, ProgressEvents(response, JSON))
         }
         assertFalse(response.isCommitted)
         assertEquals("", response.contentAsString)
@@ -193,7 +194,7 @@ class ProgressStreamerTest {
 
             override fun heartbeat() = error("보내지 않는다")
         }
-        repeat(60) { streamer.stream(session, CONTENT, lastEventId = null, gone) }
+        repeat(60) { streamer.stream(session, CONTENT, knownId = null, gone) }
         assertEquals(0, elapsed)
     }
 
