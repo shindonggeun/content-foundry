@@ -99,7 +99,7 @@ gh issue list -R shindonggeun/content-foundry --state open --limit 100 \
 
 목표: <이슈 제목 한 줄>
 범위·완료 기준: 이슈 본문의 작업 범위·인수 기준을 따른다. <추가 범위가 있으면>
-소유 경로: <예: backend/application/workflow/**> · 건드리지 말 것: <겹치는 다른 슬롯의 경로>
+소유 경로: <예: backend/**/domainlayer/job/**> · 건드리지 말 것: <겹치는 다른 슬롯의 경로>
 선행: <선행 이슈·PR 또는 없음>
 
 권한 — 이 배정에서 아래를 모두 허용한다. 해도 되는지 묻거나 확인을 기다리지 말고 진행한다.

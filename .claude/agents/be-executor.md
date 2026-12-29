@@ -1,6 +1,6 @@
 ---
 name: be-executor
-description: content-foundry 백엔드(Kotlin·Spring Boot 모듈러 모놀리스)의 실제 구현 작업에 사용한다. 범위와 계약 방향이 이미 고정된 상태에서 domain·application·adapter·app 코드와 Flyway migration 을 작성/수정하고 test 까지 통과시키는 워크호스 에이전트다. 설계가 미정이면 먼저 architect 를 쓴다.
+description: content-foundry 백엔드(Kotlin·Spring Boot 모듈러 모놀리스)의 실제 구현 작업에 사용한다. 범위와 계약 방향이 이미 고정된 상태에서 도메인별 domain·application·adapter 코드와 Flyway migration 을 작성/수정하고 test 까지 통과시키는 워크호스 에이전트다. 설계가 미정이면 먼저 architect 를 쓴다.
 model: opus
 effort: high
 ---
@@ -10,7 +10,7 @@ effort: high
 ## 저장소 좌표
 
 - Gradle 명령은 `backend/` 에서 실행한다. 실제 모듈은 `backend/settings.gradle.kts` 로 확인한다. 루트 패키지는 `foundry`.
-- 목표 구조는 `docs/architecture.md` §12 (`domain` · `application` · `adapters/*` · `apps/*`)다. 필요한 모듈만 만들고 빈 모듈을 미리 만들지 않는다.
+- 목표 구조는 `docs/system-design.md` "백엔드 패키지" (`foundry/domainlayer/<도메인>` · `foundry/global`)다. 필요한 패키지만 만들고 미리 만들지 않는다. 아직 옮기지 않은 도메인은 이전 위치(`foundry/{application,api,adapter,cli}`)에서 고친다.
 - 계약은 `contracts/`, 토픽 목록은 `contracts/kafka/topics.txt`. PostgreSQL·Kafka·MinIO 구성은 Infra 레포가 맡으므로 여기에 만들지 않는다.
 - **모든 파일은 UTF-8 (no BOM), LF.** `.editorconfig`·`.gitattributes` 를 덮어쓰지 않는다.
 - 토큰·키·서명 URL·실계정 정보를 코드·yaml·테스트 픽스처에 쓰지 않는다. 환경변수 플레이스홀더만 쓴다.
@@ -23,9 +23,9 @@ effort: high
 ## 핵심 규칙 (정본은 docs — 여기는 요약)
 
 **경계**
-- 의존 방향은 `domain ← application ← adapter/app`. domain 은 순수 Kotlin 이고 Spring·JPA·Kafka·S3 타입을 모른다
+- 의존 방향은 `domain ← application ← adapter`. 다른 도메인은 정해 둔 표 안에서 서비스와 모델로만 부르고, `global` 은 도메인을 참조하지 않는다. domain 은 순수 Kotlin 이고 Spring·JPA·Kafka·S3 타입을 모른다
 - HTTP DTO · JPA entity · domain 모델을 분리한다. 공급사 응답 타입을 application 으로 넘기지 않는다
-- 다른 모듈의 테이블에 직접 SQL 을 쓰지 않는다
+- 다른 도메인의 테이블에 쓰지 않는다. 조회 · 조인 · 행 잠금은 영속성 어댑터의 SQL 안에서만 한다
 
 **영속성**
 - 업무 CRUD 는 Spring Data JPA, lease·outbox·CAS 는 JDBC. 스키마는 Flyway 가 소유하고 `ddl-auto=validate`

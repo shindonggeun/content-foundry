@@ -872,7 +872,7 @@ content-foundry/
 └── LICENSE                  # private repo 정책 확인
 ```
 
-논리적 경계를 제안한다. P0/P1에서는 domain/application/adapters/api/worker 중심으로, 처음부터 빈 subproject 수십 개 만들지 않기. 방향 domain ← application ← adapter/app, ArchUnit 등으로 경계 확인; DTO/JPA entity/domain 분리, migration owner 한 명, 모듈 간 무단 direct SQL 금지. 기존 repo가 있으면 조사 후 구조 조정. app은 필요한 role만 활성화, Gradle convention plugin은 반복 시 도입.
+(백엔드의 실제 패키지는 `foundry/domainlayer/<도메인>`과 `foundry/global`이다. ADR-063, 2026-12-29.) 논리적 경계를 제안한다. P0/P1에서는 domain/application/adapters/api/worker 중심으로, 처음부터 빈 subproject 수십 개 만들지 않기. 방향 domain ← application ← adapter/app, ArchUnit 등으로 경계 확인; DTO/JPA entity/domain 분리, migration owner 한 명, 모듈 간 무단 direct SQL 금지. 기존 repo가 있으면 조사 후 구조 조정. app은 필요한 role만 활성화, Gradle convention plugin은 반복 시 도입.
 
 ## 13. 운영 대시보드 요구사항
 
@@ -998,6 +998,8 @@ Performance benchmark: 30초 샘플 3회 이상, CPU/GPU/메모리/peak disk/enc
 - 의존성 호환 버전 잠금, 계약/DB migration owner 하나, 작업 분리, PR/CI. 단계별 acceptance test 결과/실패·새 결정·남은 이슈/실행 명령 기록. 코드·테스트 없이 문서만 작성하고 완료 선언 금지.
 
 ### 병렬 작업 배분 예시 (사용자가 Codex 세션을 직접 운용할 때)
+
+백엔드의 소유 경계는 `foundry/domainlayer/<도메인>`으로 읽는다(ADR-063).
 
 | 작업 세션 | 책임 | 소유 경계 |
 |---|---|---|
