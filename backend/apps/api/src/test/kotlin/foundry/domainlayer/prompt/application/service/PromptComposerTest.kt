@@ -1,8 +1,8 @@
-package foundry
+package foundry.domainlayer.prompt.application.service
 
-import foundry.application.prompt.PromptInput
-import foundry.application.prompt.PromptTemplate
-import foundry.application.prompt.PromptText
+import foundry.domainlayer.prompt.domain.model.PromptInput
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptText
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
 import foundry.support.MemoryPrompts

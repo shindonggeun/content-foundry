@@ -1,16 +1,16 @@
 package foundry.support
 
-import foundry.application.prompt.PromptComposer
-import foundry.application.prompt.PromptTemplate
-import foundry.application.prompt.PromptTemplatePosition
-import foundry.application.prompt.PromptTemplateStore
-import foundry.application.prompt.PromptTemplateSummary
-import foundry.application.prompt.WritingStyle
-import foundry.application.prompt.WritingStyleStore
-import foundry.application.prompt.WritingStyleValues
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.domainlayer.prompt.application.port.out.PromptTemplateStore
+import foundry.domainlayer.prompt.application.port.out.WritingStyleStore
+import foundry.domainlayer.prompt.application.service.PromptComposer
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptTemplatePosition
+import foundry.domainlayer.prompt.domain.model.PromptTemplateSummary
+import foundry.domainlayer.prompt.domain.model.WritingStyle
+import foundry.domainlayer.prompt.domain.model.WritingStyleValues
 import java.time.Instant
 import java.util.UUID
 

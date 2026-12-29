@@ -1,11 +1,11 @@
-package foundry.api.prompt
+package foundry.domainlayer.prompt.adapter.`in`.web
 
-import foundry.application.prompt.PromptTemplate
-import foundry.application.prompt.PromptTemplatePosition
-import foundry.application.prompt.PromptTemplateService
-import foundry.application.prompt.PromptTemplateSummary
-import foundry.application.prompt.PromptText
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.prompt.application.service.PromptTemplateService
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptTemplatePosition
+import foundry.domainlayer.prompt.domain.model.PromptTemplateSummary
+import foundry.domainlayer.prompt.domain.model.PromptText
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

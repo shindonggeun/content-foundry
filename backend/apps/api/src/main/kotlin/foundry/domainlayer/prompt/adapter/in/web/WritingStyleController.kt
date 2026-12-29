@@ -1,9 +1,9 @@
-package foundry.api.prompt
+package foundry.domainlayer.prompt.adapter.`in`.web
 
-import foundry.application.prompt.WritingStyle
-import foundry.application.prompt.WritingStyleService
-import foundry.application.prompt.WritingStyleValues
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.prompt.application.service.WritingStyleService
+import foundry.domainlayer.prompt.domain.model.WritingStyle
+import foundry.domainlayer.prompt.domain.model.WritingStyleValues
 import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.ONE_LINE_TEXT
 import foundry.global.validation.withoutHiddenText

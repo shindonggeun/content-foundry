@@ -1,11 +1,11 @@
 package foundry.application.conversation
 
-import foundry.application.prompt.PromptComposer
-import foundry.application.prompt.TemplateRef
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.prompt.application.service.PromptComposer
+import foundry.domainlayer.prompt.domain.model.TemplateRef
 import foundry.domainlayer.text.application.port.out.TextLimitStore
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextRequest

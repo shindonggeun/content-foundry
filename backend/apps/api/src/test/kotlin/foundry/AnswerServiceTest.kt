@@ -7,8 +7,6 @@ import foundry.application.conversation.AnswerStreamer
 import foundry.application.conversation.Conversation
 import foundry.application.conversation.MessageInput
 import foundry.application.conversation.ProviderPausedException
-import foundry.application.prompt.PromptInput
-import foundry.application.prompt.PromptTemplate
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.ChannelStore
@@ -16,6 +14,8 @@ import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.prompt.domain.model.PromptInput
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
 import foundry.domainlayer.text.application.port.out.TextLimitStore
 import foundry.domainlayer.text.domain.model.LimitKind
 import foundry.domainlayer.text.domain.model.TextEvent

@@ -1,7 +1,5 @@
-package foundry
+package foundry.domainlayer.prompt.domain.model
 
-import foundry.application.prompt.ChannelVariable
-import foundry.application.prompt.PromptText
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest

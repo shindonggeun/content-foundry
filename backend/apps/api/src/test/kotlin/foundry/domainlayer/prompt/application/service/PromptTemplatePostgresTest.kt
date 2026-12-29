@@ -1,4 +1,4 @@
-package foundry
+package foundry.domainlayer.prompt.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.Contracts
@@ -40,7 +40,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** 프롬프트 템플릿과 채널 말투(ADR-053). DB 제약은 [PostgresMigrationTest], 채우는 규칙은 [PromptComposerTest] 가 본다. */
+/** 프롬프트 템플릿과 채널 말투(ADR-053). DB 제약은 `PostgresMigrationTest`, 채우는 규칙은 [PromptComposerTest] 가 본다. */
 @PostgresApiTest
 @ExtendWith(OutputCaptureExtension::class)
 class PromptTemplatePostgresTest @Autowired constructor(

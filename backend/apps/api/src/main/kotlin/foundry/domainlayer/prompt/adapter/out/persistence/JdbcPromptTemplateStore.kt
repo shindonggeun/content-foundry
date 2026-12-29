@@ -1,9 +1,9 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.prompt.adapter.out.persistence
 
-import foundry.application.prompt.PromptTemplate
-import foundry.application.prompt.PromptTemplatePosition
-import foundry.application.prompt.PromptTemplateStore
-import foundry.application.prompt.PromptTemplateSummary
+import foundry.domainlayer.prompt.application.port.out.PromptTemplateStore
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptTemplatePosition
+import foundry.domainlayer.prompt.domain.model.PromptTemplateSummary
 import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid

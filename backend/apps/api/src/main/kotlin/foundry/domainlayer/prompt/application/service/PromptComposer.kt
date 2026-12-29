@@ -1,28 +1,21 @@
-package foundry.application.prompt
+package foundry.domainlayer.prompt.application.service
 
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.prompt.application.port.out.PromptTemplateStore
+import foundry.domainlayer.prompt.application.port.out.WritingStyleStore
+import foundry.domainlayer.prompt.domain.model.CHANNEL_VARIABLE_PREFIX
+import foundry.domainlayer.prompt.domain.model.ChannelVariable
+import foundry.domainlayer.prompt.domain.model.ComposedPrompt
+import foundry.domainlayer.prompt.domain.model.PromptInput
+import foundry.domainlayer.prompt.domain.model.PromptTemplate
+import foundry.domainlayer.prompt.domain.model.PromptText
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
-import foundry.global.hash.stableHash
 import org.springframework.stereotype.Service
 import java.util.UUID
 
 /** 채운 글은 메시지가 되므로 메시지 하나의 한도와 같다. */
 const val MAX_PROMPT_CHARS = 10_000
-
-/** 보내는 사람이 고른 버전과 채운 값. [textHash] 는 미리 본 글의 것이고, 없으면 비교하지 않는다. */
-class PromptInput(
-    val templateId: UUID,
-    val version: Int,
-    val variables: Map<String, String>,
-    val textHash: String?,
-)
-
-/** 변수를 모두 채운 글. */
-class ComposedPrompt(val template: PromptTemplate, val text: String) {
-    /** 채운 글의 해시. 규칙을 바꾸면 접두어를 올린다. */
-    val textHash: String = stableHash("prompt-v1", text)
-}
 
 /**
  * 템플릿의 변수를 보내는 사람의 값과 채널의 말투, 제작 설정으로 채운다.
