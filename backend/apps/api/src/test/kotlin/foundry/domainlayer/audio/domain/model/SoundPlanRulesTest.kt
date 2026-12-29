@@ -1,15 +1,5 @@
-package foundry
+package foundry.domainlayer.audio.domain.model
 
-import foundry.application.audio.AudioTrack
-import foundry.application.audio.AudioTrackKind
-import foundry.application.audio.EffectPurpose
-import foundry.application.audio.SoundPlanRequest
-import foundry.application.audio.musicGainDb
-import foundry.application.audio.placeEffects
-import foundry.application.audio.problems
-import foundry.application.audio.selectEffect
-import foundry.application.audio.selectMusic
-import foundry.application.audio.soundPlanInputHash
 import foundry.application.provider.SourceMode
 import foundry.support.sampleSoundRequest
 import org.junit.jupiter.api.Assertions.assertEquals

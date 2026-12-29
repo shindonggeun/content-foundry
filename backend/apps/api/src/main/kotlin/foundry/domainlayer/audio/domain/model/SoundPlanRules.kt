@@ -1,4 +1,4 @@
-package foundry.application.audio
+package foundry.domainlayer.audio.domain.model
 
 import foundry.global.hash.stableHash
 import java.time.Instant

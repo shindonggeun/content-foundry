@@ -1,4 +1,4 @@
-package foundry
+package foundry.domainlayer.audio.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.support.PostgresApiTest

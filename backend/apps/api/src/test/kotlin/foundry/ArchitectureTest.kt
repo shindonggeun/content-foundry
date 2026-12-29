@@ -116,7 +116,7 @@ class ArchitectureTest {
 
     private companion object {
         /** 옮기기를 마친 도메인. 이슈마다 여기에 더하고, 모두 옮기면 [legacy] 와 함께 지운다. */
-        val MOVED = setOf("asset", "auth", "channel", "connection", "content", "storage", "topic")
+        val MOVED = setOf("asset", "audio", "auth", "channel", "connection", "content", "storage", "topic")
 
         /** 아직 옮기지 않은 `foundry.adapter.<기술>`. 비면 지우고, 새로 더하지 않는다. */
         val LEGACY_ADAPTERS = setOf(
