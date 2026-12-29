@@ -322,7 +322,8 @@ class DraftPostgresTest @Autowired constructor(
         editContent(port, session, content, sampleDraft.toBody()).json("Content")
         val old = revision(1)["scenes"][1]["sceneId"].asString()
 
-        val response = save(answer, version = 2, scene = old)
+        val key = randomKey()
+        val response = save(answer, version = 2, scene = old, key = key)
         assertEquals("/api/v1/contents/$content/revisions/2", response.headers().firstValue("Location").orElseThrow())
         assertEquals(2, response.json("DraftSaved", 201)["revisionNo"].asInt())
         val replaced = revision(2)
@@ -332,6 +333,8 @@ class DraftPostgresTest @Autowired constructor(
         val diff = request(port, "GET", "/api/v1/contents/$content/revisions/2/diff?from=1", *session.headers)
         assertEquals(listOf("UNCHANGED", "CHANGED"), diff.json("RevisionDiff")["scenes"].values().map { it["change"].asString() })
 
+        assertEquals(response.body(), save(answer, version = 2, scene = old, key = key).body())
+        assertError(409, "IDEMPOTENCY_CONFLICT", save(answer, version = 2, scene = UUID.randomUUID(), key = key))
         // 자리가 같아도 지난 revision 의 장면은 바꾸지 않는다
         assertError(409, "VERSION_CONFLICT", save(answer, version = 2, scene = old))
         assertRefused(save(answer, version = 3, scene = old), "/sceneId")
