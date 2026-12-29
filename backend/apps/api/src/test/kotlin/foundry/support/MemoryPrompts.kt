@@ -1,8 +1,5 @@
 package foundry.support
 
-import foundry.application.channel.ProductionSettings
-import foundry.application.channel.ProductionSettingsStore
-import foundry.application.channel.ProductionSettingsValues
 import foundry.application.prompt.PromptComposer
 import foundry.application.prompt.PromptTemplate
 import foundry.application.prompt.PromptTemplatePosition
@@ -11,6 +8,9 @@ import foundry.application.prompt.PromptTemplateSummary
 import foundry.application.prompt.WritingStyle
 import foundry.application.prompt.WritingStyleStore
 import foundry.application.prompt.WritingStyleValues
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.ProductionSettings
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import java.time.Instant
 import java.util.UUID
 

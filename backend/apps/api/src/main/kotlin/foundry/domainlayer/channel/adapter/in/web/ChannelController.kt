@@ -1,9 +1,9 @@
-package foundry.api.channel
+package foundry.domainlayer.channel.adapter.`in`.web
 
-import foundry.application.channel.Channel
-import foundry.application.channel.ChannelService
-import foundry.application.channel.NewChannel
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.NewChannel
+import foundry.domainlayer.channel.application.service.ChannelService
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash

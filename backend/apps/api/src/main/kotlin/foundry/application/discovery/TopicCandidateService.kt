@@ -1,11 +1,11 @@
 package foundry.application.discovery
 
-import foundry.application.channel.ChannelAccess
-import foundry.application.channel.ChannelAction
 import foundry.application.topic.NewTopic
 import foundry.application.topic.TopicStatus
 import foundry.application.topic.TopicStore
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ChannelAccess
+import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ResourceNotFoundException

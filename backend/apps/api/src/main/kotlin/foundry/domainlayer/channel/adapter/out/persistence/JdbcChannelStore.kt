@@ -1,9 +1,9 @@
-package foundry.adapter.persistence
+package foundry.domainlayer.channel.adapter.out.persistence
 
-import foundry.application.channel.Channel
-import foundry.application.channel.ChannelRole
-import foundry.application.channel.ChannelStore
-import foundry.application.channel.NewChannel
+import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.NewChannel
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient

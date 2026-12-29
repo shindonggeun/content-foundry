@@ -1,6 +1,10 @@
-package foundry.application.channel
+package foundry.domainlayer.channel.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.channel.domain.model.ProductionSettings
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.UnprocessableRequestException

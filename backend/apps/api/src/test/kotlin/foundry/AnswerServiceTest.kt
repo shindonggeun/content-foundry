@@ -1,10 +1,5 @@
 package foundry
 
-import foundry.application.channel.Channel
-import foundry.application.channel.ChannelAccess
-import foundry.application.channel.ChannelRole
-import foundry.application.channel.ChannelStore
-import foundry.application.channel.NewChannel
 import foundry.application.connection.UsePurpose
 import foundry.application.conversation.AnswerInProgressException
 import foundry.application.conversation.AnswerService
@@ -21,6 +16,11 @@ import foundry.application.text.TextFailure
 import foundry.application.text.TextLimitStore
 import foundry.application.text.TextProvider
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.NewChannel
+import foundry.domainlayer.channel.application.service.ChannelAccess
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException

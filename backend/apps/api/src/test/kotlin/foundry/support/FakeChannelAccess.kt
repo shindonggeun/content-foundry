@@ -1,10 +1,10 @@
 package foundry.support
 
-import foundry.application.channel.Channel
-import foundry.application.channel.ChannelAccess
-import foundry.application.channel.ChannelRole
-import foundry.application.channel.ChannelStore
-import foundry.application.channel.NewChannel
+import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.NewChannel
+import foundry.domainlayer.channel.application.service.ChannelAccess
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import java.util.UUID
 
 /** 누구나 모든 채널에서 [role] 이다. null 이면 멤버가 아니다. */

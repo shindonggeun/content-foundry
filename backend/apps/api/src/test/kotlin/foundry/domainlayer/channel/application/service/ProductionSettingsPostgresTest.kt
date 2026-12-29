@@ -1,7 +1,7 @@
-package foundry
+package foundry.domainlayer.channel.application.service
 
-import foundry.application.channel.ProductionSettingsStore
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
@@ -37,7 +37,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** 채널별 제작 설정(ADR-039). DB 제약은 [PostgresMigrationTest] 가 본다. */
+/** 채널별 제작 설정(ADR-039). DB 제약은 `PostgresMigrationTest` 가 본다. */
 @PostgresApiTest
 class ProductionSettingsPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
