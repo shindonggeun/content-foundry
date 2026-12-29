@@ -10,7 +10,7 @@ effort: high
 ## 저장소 좌표
 
 - Gradle 명령은 `backend/` 에서 실행한다. 실제 모듈은 `backend/settings.gradle.kts` 로 확인한다. 루트 패키지는 `foundry`.
-- 목표 구조는 `docs/system-design.md` "백엔드 패키지" (`foundry/domainlayer/<도메인>` · `foundry/global`)다. 필요한 패키지만 만들고 미리 만들지 않는다. 아직 옮기지 않은 도메인은 이전 위치(`foundry/{application,api,adapter}`)에서 고친다.
+- 패키지 구조는 `docs/system-design.md` "백엔드 패키지" (`foundry/domainlayer/<도메인>` · `foundry/global`)다. 필요한 패키지만 만들고 미리 만들지 않는다.
 - 계약은 `contracts/`, 토픽 목록은 `contracts/kafka/topics.txt`. PostgreSQL·Kafka·MinIO 구성은 Infra 레포가 맡으므로 여기에 만들지 않는다.
 - **모든 파일은 UTF-8 (no BOM), LF.** `.editorconfig`·`.gitattributes` 를 덮어쓰지 않는다.
 - 토큰·키·서명 URL·실계정 정보를 코드·yaml·테스트 픽스처에 쓰지 않는다. 환경변수 플레이스홀더만 쓴다.

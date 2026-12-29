@@ -1,9 +1,9 @@
 package foundry.support
 
 import foundry.ContentFoundryApplication
-import foundry.application.discovery.DiscoveryHandler
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.DeadLetter
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
 import foundry.domainlayer.job.application.port.out.JobHandler
