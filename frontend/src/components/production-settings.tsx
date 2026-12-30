@@ -1,20 +1,22 @@
 'use client';
 
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  updateProductionSettings,
+  newKey, postJson, request, updateProductionSettings,
   type ProductionSettings,
   type ProductionSettingsValues,
 } from '@/api/client';
+import type { components } from '@/api/schema.gen';
+import { currentCsrfToken, reloadSession } from '@/session/session';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { ProductionStatus, useSettings } from './setup-readiness';
-import { button, heading, input, primaryButton } from './styles';
+import { button, heading, input, primaryButton, sectionHeading } from './styles';
 import { TextField } from './text-field';
 import { useChannelName } from './use-channels';
 
@@ -117,6 +119,7 @@ function Settings({ channelId }: { channelId: string }) {
       </h1>
       {data && !error && <ProductionStatus saved={data} />}
       {user.admin && <Link href="/connections" className={button}>계정 연결과 예약 동의 확인</Link>}
+      {user.admin && data && !error && <ProductionPauses channelId={channelId} name={nameOfChannel} />}
       {data && <SettingsForm channelId={channelId} loaded={data} />}
       {!data && !error && <p role="status">제작 설정을 불러오는 중입니다</p>}
       {!data && error && (
@@ -376,4 +379,135 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
       )}
     </>
   );
+}
+
+const PAUSES = '/api/v1/admin/production-pauses';
+type Pause = components['schemas']['ProductionPauseScope'];
+type PauseChange = components['schemas']['ProductionPauseChange'];
+type PauseSnapshot = components['schemas']['ProductionPauseSnapshot'];
+
+const scopes: Record<Pause['scope'], string> = {
+  CHANNEL: '이 채널', GLOBAL: '전체 채널', PROVIDER: '공급사', PUBLICATION: '전체 공개 작업',
+};
+const reasons: Record<PauseChange['reason'], string> = {
+  MAINTENANCE: '점검', INCIDENT: '장애 대응', COST_REVIEW: '비용 검토', RIGHTS_REVIEW: '권리 검토', RESOLVED: '문제 해결',
+};
+const impact: Record<Pause['scope'], string> = {
+  CHANNEL: '이 채널의 새 작업 시작, 외부 요청과 공개',
+  GLOBAL: '모든 채널의 새 작업 시작, 외부 요청과 공개',
+  PROVIDER: '모든 채널에서 이 공급사를 쓰는 새 작업 시작, 외부 요청과 공개',
+  PUBLICATION: '모든 채널의 즉시 공개, 공개 예약 등록과 실행',
+};
+
+function ProductionPauses({ channelId, name }: { channelId: string; name: string }) {
+  const { user } = useSession();
+  const client = useQueryClient();
+  const queryKey = ['production-pauses', user.userId];
+  const snapshot = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => request<PauseSnapshot>(PAUSES, { signal, cache: 'no-store' }),
+    gcTime: 0,
+  });
+  const [scope, setScope] = useState<Pause['scope']>('CHANNEL');
+  const [provider, setProvider] = useState('');
+  const sending = useRef(false);
+  const change = useMutation({
+    mutationFn: (body: PauseChange) => request<components['schemas']['ProductionPauseChanged']>(
+      PAUSES, postJson(body, { 'X-CSRF-Token': currentCsrfToken(client), 'Idempotency-Key': newKey() }),
+    ),
+    onSettled: async (_, error) => {
+      // changed는 최초 전환 여부다. 응답을 잃었을 때도 재전송 없이 현재 상태를 읽는다.
+      if (error?.status === 403) {
+        // 권한이 회수됐을 수 있으므로 이전 관리자 조회 결과를 숨기고 다시 확인한다.
+        await Promise.all([client.resetQueries({ queryKey }), reloadSession(client)]);
+      } else if (!error || error.outcomeUnknown) {
+        await client.invalidateQueries({ queryKey });
+      }
+      sending.current = false;
+    },
+  });
+
+  const active = snapshot.data?.active.filter(item => item.scope !== 'CHANNEL' || item.channelId === channelId);
+  const valid = scope !== 'PROVIDER' || /^[A-Z][A-Z0-9_]{0,39}$/.test(provider);
+  const target: Pause = scope === 'CHANNEL' ? { scope, channelId } : scope === 'PROVIDER' ? { scope, provider } : { scope };
+  const paused = active?.some(item => item.scope === scope && item.provider === target.provider) ?? false;
+  const label = scope === 'PROVIDER' ? `공급사 ${provider}` : scopes[scope];
+  const busy = change.isPending || snapshot.isFetching;
+
+  return <section aria-label="자동 제작 일시 정지" className="flex min-w-0 flex-col gap-3 rounded-xl border border-line p-4 wrap-anywhere">
+    <h2 className={sectionHeading}>자동 제작 일시 정지</h2>
+    <p>관리자 전용입니다. 지금은 정지 상태만 기록합니다. 실제 작업 시작, 외부 전송과 공개를 차단하지 않습니다.</p>
+    {snapshot.error ? <ErrorNotice error={snapshot.error}>
+      <p>현재 정지 상태를 확인할 수 없습니다.</p>
+      <button className={button} type="button" disabled={busy} onClick={() => void snapshot.refetch()}>정지 상태 다시 확인</button>
+    </ErrorNotice> : active ? <>
+      <p role="status">이 채널에 관련된 정지 범위 · {active.map(item =>
+        item.scope === 'PROVIDER' ? `공급사 ${item.provider}` : scopes[item.scope]).join(', ') || '없음'}</p>
+      <label className="flex flex-col gap-1">변경 범위
+        <select className={input} value={scope} disabled={change.isPending} onChange={event => {
+          change.reset();
+          setScope(event.target.value as Pause['scope']);
+        }}>
+          {Object.entries(scopes).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+        </select>
+      </label>
+      {scope === 'PROVIDER' && <label className="flex flex-col gap-1">공급사 코드
+        <input className={input} value={provider} disabled={change.isPending} aria-invalid={!!provider && !valid} onChange={event => {
+          change.reset();
+          setProvider(event.target.value);
+        }} />
+        <span className="text-sm">영문 대문자로 시작하고 대문자, 숫자, 밑줄만 사용하세요. 최대 40자입니다.</span>
+      </label>}
+      {valid && <>
+        <p>{label} · {paused ? '정지 중' : '정지 없음'}</p>
+        {change.isPending ? <p role="status">변경 결과를 확인하고 있습니다.</p> :
+          <PauseAction key={`${label}:${paused}`} label={label} scope={scope} channelName={name} paused={paused}
+            disabled={busy} reset={change.reset} confirm={reason => {
+              if (sending.current || busy) return;
+              sending.current = true;
+              change.mutate({ ...target, paused: !paused, reason });
+            }} />}
+      </>}
+      {change.error && <ErrorNotice error={change.error}>
+        <p>{change.error.outcomeUnknown ? '응답을 확인하지 못해 정지 상태를 다시 조회했습니다.' : '서버가 변경을 거절했습니다.'}</p>
+      </ErrorNotice>}
+      <button className={button} type="button" disabled={busy} onClick={() => void snapshot.refetch()}>정지 상태 다시 확인</button>
+    </> : <p role="status">정지 상태를 확인하고 있습니다.</p>}
+  </section>;
+}
+
+function PauseAction({ label, scope, channelName, paused, disabled, reset, confirm }: {
+  label: string; scope: Pause['scope']; channelName: string; paused: boolean; disabled: boolean;
+  reset: () => void; confirm: (reason: PauseChange['reason']) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<PauseChange['reason'] | ''>('');
+  if (!open) return <button type="button" className={button} disabled={disabled} onClick={() => {
+    reset();
+    setOpen(true);
+  }}>{label} {paused ? '재개' : '일시 정지'}</button>;
+
+  return <fieldset className="flex min-w-0 flex-col gap-3 rounded-lg bg-surface p-4">
+    <legend className="font-semibold">{label} {paused ? '재개' : '일시 정지'} 확인</legend>
+    {scope === 'CHANNEL' && <p>대상 채널 · {channelName}</p>}
+    <p>정지 정책의 대상은 {impact[scope]}입니다. 지금은 상태만 기록하며 실제 작업을 차단하지 않습니다.</p>
+    <p>{paused ? '선택한 범위의 정지만 해제합니다. 다른 정지는 유지되며 완료된 작업을 다시 실행하지 않습니다.' :
+      '이미 보낸 요청의 결과 회수와 정산은 계속합니다. 이미 등록된 예약은 별도로 확인하고 취소하세요.'}</p>
+    <label className="flex flex-col gap-1">변경 사유
+      <select className={input} value={reason} onChange={event => setReason(event.target.value as typeof reason)}>
+        <option value="">사유 선택</option>
+        {Object.entries(reasons).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+      </select>
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className={button} onClick={() => { setReason(''); setOpen(false); }}>취소</button>
+      <button type="button" className={primaryButton} disabled={disabled || !reason}
+        onClick={() => {
+          if (!reason) return;
+          setOpen(false);
+          setReason('');
+          confirm(reason);
+        }}>{paused ? '재개 확인' : '정지 확인'}</button>
+    </div>
+  </fieldset>;
 }
