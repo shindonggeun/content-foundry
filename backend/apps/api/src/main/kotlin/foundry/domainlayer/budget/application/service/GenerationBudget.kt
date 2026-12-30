@@ -1,11 +1,15 @@
 package foundry.domainlayer.budget.application.service
 
 import foundry.domainlayer.budget.application.port.out.BudgetStore
+import foundry.domainlayer.budget.domain.model.BudgetRequest
 import foundry.domainlayer.budget.domain.model.PeriodUnit
 import foundry.domainlayer.budget.domain.model.QuotaPool
+import foundry.domainlayer.budget.domain.model.RequestState
+import foundry.domainlayer.budget.domain.model.ReserveCommand
 import foundry.domainlayer.budget.domain.model.isStorable
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.global.hash.stableHash
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
@@ -76,7 +80,7 @@ internal class GenerationBudget(private val store: BudgetStore) {
             return GenerationBudgetDecision.Refused(GenerationBudgetRefusal.INVALID_DEMAND)
         }
 
-        val accounts = demands.map { it.accountId }.distinct().sorted().associateWith(store::lockAccount)
+        val accounts = store.lockAccounts(demands.map { it.accountId })
         for (demand in demands) {
             val account = accounts[demand.accountId]
             if (account == null || account.provider != demand.purpose.provider ||
@@ -144,4 +148,70 @@ internal class GenerationBudget(private val store: BudgetStore) {
         val expiresAt: Instant? = null,
         val refusal: GenerationBudgetRefusal? = null,
     )
+}
+
+/**
+ * 계획에서 지정한 기간의 한도와 작업별 요청. command.requestKey는 항목의 고정 키다.
+ * 원장과 후속 처리에는 reserve 결과의 requestKey를 사용한다.
+ */
+internal data class PlanBudgetItem(val poolId: UUID, val command: ReserveCommand)
+
+internal class PlanBudgetRefused(val reason: BudgetRefusal) : RuntimeException("계획 예약 거절: $reason")
+
+internal class PlanReservationConflict : RuntimeException("기존 요청과 계획의 예약 항목이 일치하지 않습니다")
+
+/** 승인 검사를 마친 계획의 예약만 담당한다. 거절도 예외로 전파해 앞 항목의 원장 기록까지 롤백한다. */
+@Service
+@Transactional
+internal class GenerationBudgetReservation(private val store: BudgetStore, private val ledger: BudgetLedger) {
+    fun reserve(items: List<PlanBudgetItem>, now: Instant): List<BudgetRequest> {
+        val plan = items.toList()
+        val commands = plan.map { it.command }
+        require(commands.isNotEmpty() && commands.all { it.replaces == null })
+        require(commands.distinctBy { it.requestKey }.size == commands.size)
+        require(commands.distinctBy { it.jobId }.size == commands.size)
+
+        val accounts = store.lockAccounts(commands.map { it.accountId })
+        if (accounts.values.any { it == null }) throw PlanBudgetRefused(BudgetRefusal.ACCOUNT_MISMATCH)
+
+        // 단건 원장은 같은 작업의 이전 예약을 해제할 수 있다. 일괄 요청은 전부 신규이거나 전부 재시도여야 한다.
+        val bound = bindPools(plan, now)
+        val existing = bound.sortedBy { it.jobId }.count { command ->
+            val last = store.lockLastRequest(command.jobId) ?: return@count false
+            if (last.requestKey != command.requestKey || last.state != RequestState.RESERVED) {
+                throw PlanReservationConflict()
+            }
+            true
+        }
+        if (existing != 0 && existing != plan.size) throw PlanReservationConflict()
+
+        return bound.map { command ->
+            when (val result = ledger.reserve(command, now)) {
+                is Reservation.Refused -> throw PlanBudgetRefused(result.reason)
+                is Reservation.Pending, is Reservation.Paid -> throw PlanReservationConflict()
+                is Reservation.Held -> result.request.also {
+                    if (it.jobId != command.jobId || it.state != RequestState.RESERVED) throw PlanReservationConflict()
+                }
+            }
+        }
+    }
+
+    // 원장의 단건 재시도는 한도를 다시 잡지 않는다. 같은 작업이라도 기간·추가 한도·구성이
+    // 바뀌면 기존 예약으로 인정하지 않도록 전체 묶음을 원장 키에 고정한다.
+    private fun bindPools(plan: List<PlanBudgetItem>, now: Instant): List<ReserveCommand> {
+        val lines = plan.map { (poolId, command) ->
+            val pools = store.findPools(command.accountId, command.unit, now)
+            if (pools.none { it.id == poolId } || pools.any { now < it.startsAt || now >= it.endsAt }) {
+                throw PlanBudgetRefused(BudgetRefusal.NO_POOL)
+            }
+            stableHash(
+                command.requestKey, poolId.toString(),
+                *pools.map { it.id.toString() }.sorted().toTypedArray(),
+            )
+        }
+        val batch = stableHash("plan-reservation-v1", *lines.sorted().toTypedArray())
+        return plan.map { (_, command) ->
+            command.copy(requestKey = "plan:" + stableHash(batch, command.requestKey))
+        }
+    }
 }
