@@ -6,9 +6,9 @@ import { createChannel, expectNoOverflow, logIn, newSlug, notice } from './suppo
 test('새 채널의 소리 목록은 비어 있다', async ({ page }) => {
   const slug = newSlug().padEnd(80, 'x');
   await logIn(page);
-  await createChannel(page, slug);
-  await page.getByRole('link', { name: `${slug} 음악과 효과음` }).click();
-  await expect(page.getByRole('heading', { name: `음악과 효과음 ${slug}` })).toBeVisible();
+  const channelName = await createChannel(page, slug);
+  await page.getByRole('link', { name: `${channelName} 음악과 효과음` }).click();
+  await expect(page.getByRole('heading', { name: `음악과 효과음 ${channelName}` })).toBeVisible();
   await expect(page.getByText('등록한 소리가 없습니다')).toBeVisible();
   await page.getByRole('button', { name: '효과음', exact: true }).click();
   await expect(page.getByText('등록한 효과음이 없습니다')).toBeVisible();

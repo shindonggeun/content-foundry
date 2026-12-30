@@ -41,7 +41,8 @@ describe('목록', () => {
     );
     await screen.findByText('볼 수 있는 채널이 없습니다');
     expect(screen.queryByRole('link', { name: '채널 등록' })).toBeNull();
-    expect(screen.queryByLabelText('slug')).toBeNull();
+    expect(screen.queryByLabelText('채널 이름')).toBeNull();
+    expect(screen.queryByLabelText('영문 주소 이름')).toBeNull();
     screen.getByText('관리자만 채널을 등록할 수 있습니다');
   });
 
@@ -57,7 +58,8 @@ describe('등록', () => {
   async function openForm(create: () => Response | Promise<Response>) {
     const api = stubApi({ [SESSION]: () => reply(200, session()), [CREATE]: create });
     const { user } = renderApp(<ChannelForm />);
-    const slug = await screen.findByLabelText<HTMLInputElement>('slug');
+    await user.type(await screen.findByLabelText('채널 이름'), '역사 이야기');
+    const slug = screen.getByLabelText<HTMLInputElement>('영문 주소 이름');
     await user.type(slug, 'history');
     const submit = () => user.click(screen.getByRole('button', { name: '등록' }));
     const sentKeys = () =>
@@ -74,7 +76,7 @@ describe('등록', () => {
     const calls = api.callsTo(CREATE);
     expect(calls).toHaveLength(1);
     expect(calls[0].init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1' });
-    expect(JSON.parse(String(calls[0].init.body))).toEqual({ slug: 'history', locale: 'ko-KR', zoneId: 'Asia/Seoul' });
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ name: '역사 이야기', slug: 'history', locale: 'ko-KR', zoneId: 'Asia/Seoul' });
   });
 
   it('실패한 뒤에는 내용을 고쳐도 같은 키를 쓰고, 409 를 받은 다음에만 새 키를 쓴다', async () => {
@@ -116,7 +118,7 @@ describe('등록', () => {
     const { submit } = await openForm(() => failure(401, 'AUTHENTICATION_REQUIRED'));
     await submit();
     await screen.findByRole('alert');
-    expect(screen.queryByLabelText('slug')).not.toBeNull();
+    expect(screen.queryByLabelText('영문 주소 이름')).not.toBeNull();
   });
 
   it('등록한 뒤 이미 읽은 목록을 다시 읽는다', async () => {
@@ -133,7 +135,8 @@ describe('등록', () => {
     );
     await screen.findByText('볼 수 있는 채널이 없습니다');
     api.routes[LIST] = () => page(['history']);
-    await user.type(screen.getByLabelText('slug'), 'history');
+    await user.type(screen.getByLabelText('채널 이름'), '역사 이야기');
+    await user.type(screen.getByLabelText('영문 주소 이름'), 'history');
     await user.click(screen.getByRole('button', { name: '등록' }));
     await screen.findByText('history');
   });
@@ -145,7 +148,8 @@ describe('등록', () => {
     await submit();
     await screen.findByRole('alert');
     const described = slug.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent);
-    expect(described).toContain('이미 쓰는 slug');
+    expect(described).toContain('이미 사용 중인 영문 주소 이름입니다.');
+    expect(screen.queryByText(/slug/i)).toBeNull();
     expect(slug.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByLabelText('시간대').getAttribute('aria-invalid')).toBe('false');
     expect(screen.queryByText(/등록됐을 수 있습니다/)).toBeNull();

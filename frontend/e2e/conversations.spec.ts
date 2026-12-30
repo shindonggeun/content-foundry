@@ -24,8 +24,8 @@ function countPosts(page: Page) {
 
 async function startConversation(page: Page) {
   const slug = newSlug();
-  await createChannel(page, slug);
-  await page.getByRole('link', { name: `${slug} GPT 작업실` }).click();
+  const channelName = await createChannel(page, slug);
+  await page.getByRole('link', { name: `${channelName} GPT 작업실` }).click();
   await expect(page.getByText('대화가 없습니다')).toBeVisible();
   await page.getByRole('button', { name: '새 자유 메모' }).click();
   await expect(page.getByRole('heading', { name: '제목 없는 대화' })).toBeVisible();
@@ -356,8 +356,8 @@ for (const viewport of [PHONE, PC]) {
     await page.setViewportSize(viewport);
     await logIn(page);
     const slug = newSlug();
-    await createChannel(page, slug);
-    await page.getByRole('link', { name: `${slug} GPT 작업실` }).click();
+    const channelName = await createChannel(page, slug);
+    await page.getByRole('link', { name: `${channelName} GPT 작업실` }).click();
     await expect(page.getByText('대화가 없습니다')).toBeVisible();
     const channel = '/api/v1/channels/' + new URL(page.url()).searchParams.get('id');
     const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();

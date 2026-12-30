@@ -7,12 +7,12 @@ const TITLE = '훈민정음은 왜 백성에게 필요했나';
 async function openContents(page: Page) {
   const slug = newSlug();
   await logIn(page);
-  await createChannel(page, slug);
-  await page.getByRole('link', { name: `${slug} 콘텐츠` }).click();
+  const channelName = await createChannel(page, slug);
+  await page.getByRole('link', { name: `${channelName} 콘텐츠` }).click();
   await expect(page.getByText('콘텐츠가 없습니다', { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(slug);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(channelName);
   await expectNoOverflow(page);
-  return slug;
+  return channelName;
 }
 
 /** 첫 요청만 서버에 보내고 응답을 버린다. */
@@ -30,7 +30,7 @@ const backToList = (page: Page) => page.getByRole('link', { name: '이 채널의
 const items = (page: Page) => page.getByRole('main').getByRole('listitem');
 
 test('주제를 적어 콘텐츠를 만들고 구분에 따라 목록에서 찾는다', async ({ page }) => {
-  const slug = await openContents(page);
+  const channelName = await openContents(page);
   const list = page.url();
   await page.getByRole('link', { name: '콘텐츠 만들기' }).click();
   await page.getByLabel('제목').fill(`${TITLE} ${'x'.repeat(120)}`);
@@ -41,7 +41,7 @@ test('주제를 적어 콘텐츠를 만들고 구분에 따라 목록에서 찾�
   await expect(page).toHaveURL(/\/contents\/view\?id=/);
   await expect(page.getByRole('heading', { level: 1 })).toContainText(TITLE);
   await expect(page.getByText('아직 대본이 없습니다')).toBeVisible();
-  await expect(channelNamed(page, slug)).toBeVisible();
+  await expect(channelNamed(page, channelName)).toBeVisible();
   await expectNoOverflow(page);
   // 뒤로 가면 폼이 아니라 목록이다
   await page.goBack();
@@ -162,8 +162,8 @@ for (const width of [360, 1280]) {
     test('처리 중, 차단, 수정 필요 상태와 쓰기 권한 부족을 구분한다', async ({ page }) => {
       await logIn(page);
       const slug = newSlug();
-      await createChannel(page, slug);
-      await page.getByRole('link', { name: `${slug} 주제 입력` }).click();
+      const channelName = await createChannel(page, slug);
+      await page.getByRole('link', { name: `${channelName} 주제 입력` }).click();
       const channel = new URL(page.url()).searchParams.get('channel');
       await page.route('**/channels/*/topics', route => route.fulfill({
         status: 403, json: { code: 'CHANNEL_ACCESS_DENIED', message: '권한 부족', traceId: 'test', details: [] },

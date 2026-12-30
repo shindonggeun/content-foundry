@@ -14,7 +14,7 @@ function required(name: string): string {
 export const newSlug = () => `0-${1e13 - Date.now()}-${randomUUID().slice(0, 8)}`;
 
 export const loginHeading = (page: Page) => page.getByRole('heading', { name: /로그인/ });
-export const channelNamed = (page: Page, slug: string) => page.getByText(slug, { exact: true });
+export const channelNamed = (page: Page, name: string) => page.getByText(name, { exact: true });
 export const notice = (page: Page) => page.locator('main [role=alert]');
 
 export async function logIn(page: Page, path = '/channels') {
@@ -26,14 +26,18 @@ export async function logIn(page: Page, path = '/channels') {
 }
 
 export async function submitChannel(page: Page, slug: string) {
-  await page.getByLabel('slug').fill(slug);
+  const name = `시험 채널 ${slug}`;
+  await page.getByLabel('채널 이름').fill(name);
+  await page.getByLabel('영문 주소 이름').fill(slug);
   await page.getByRole('button', { name: '등록' }).click();
+  return name;
 }
 
 export async function createChannel(page: Page, slug: string) {
   await page.goto('/channels/new');
-  await submitChannel(page, slug);
-  await expect(channelNamed(page, slug)).toHaveCount(1);
+  const name = await submitChannel(page, slug);
+  await expect(channelNamed(page, name)).toHaveCount(1);
+  return name;
 }
 
 export async function expectNoOverflow(page: Page) {

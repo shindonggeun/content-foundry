@@ -46,16 +46,16 @@ test('로그인하고 채널을 하나 등록한 뒤 로그아웃한다', async 
 test('서버에서 세션이 끝나면 다음 요청에서 채널을 지우고 로그인 화면을 보인다', async ({ page }) => {
   await logIn(page);
   const slug = newSlug();
-  await createChannel(page, slug);
+  const channelName = await createChannel(page, slug);
 
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const logout = await page.request.post('/api/v1/auth/logout', { headers: { 'X-CSRF-Token': csrfToken } });
   expect(logout.status()).toBe(204);
-  await expect(channelNamed(page, slug)).toHaveCount(1);
+  await expect(channelNamed(page, channelName)).toHaveCount(1);
 
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByText('세션이 끝났습니다. 다시 로그인하세요')).toBeVisible();
-  await expect(channelNamed(page, slug)).toHaveCount(0);
+  await expect(channelNamed(page, channelName)).toHaveCount(0);
 });
 
 test.describe('등록 응답을 잃음', () => {
@@ -105,7 +105,7 @@ test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모
 
   await logIn(page);
   const slug = newSlug().padEnd(80, 'x');
-  await createChannel(page, slug);
+  const channelName = await createChannel(page, slug);
   await expectFits();
 
   await page.goto('/channels/new');
@@ -118,7 +118,7 @@ test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모
   await expectFits();
 
   await page.goto('/files');
-  await expect(page.getByRole('option', { name: slug })).toBeAttached();
+  await expect(page.getByRole('option', { name: channelName, exact: true })).toBeAttached();
   await page.getByLabel('파일', { exact: true }).setInputFiles({ name: `${'x'.repeat(120)}.mov`, mimeType: '', buffer: Buffer.from('a') });
   await expect(page.getByText(/받지 않는 형식입니다/)).toBeVisible();
   await expectFits();
@@ -131,8 +131,8 @@ test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모
 test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async ({ page }) => {
   const slug = newSlug();
   await logIn(page);
-  await createChannel(page, slug);
-  await page.getByRole('link', { name: `${slug} 파일 보관함` }).click();
+  const channelName = await createChannel(page, slug);
+  await page.getByRole('link', { name: `${channelName} 파일 보관함` }).click();
   await expect(page.getByText('확정한 파일이 없습니다')).toBeVisible();
   await expect(page.getByText('전체 0개, 0B')).toBeVisible();
   await expectNoOverflow(page);
@@ -142,9 +142,9 @@ test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async
 test('저장소가 꺼져 있으면 가져오기를 완료로 보이지 않고 안내한다', async ({ page }) => {
   await logIn(page);
   const slug = newSlug();
-  await createChannel(page, slug);
+  const channelName = await createChannel(page, slug);
   await page.goto('/files');
-  await page.getByLabel('채널', { exact: true }).selectOption(slug);
+  await page.getByLabel('채널', { exact: true }).selectOption({ label: channelName });
   await page.getByLabel('파일', { exact: true }).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('a') });
   await page.getByLabel('출처 메모').fill('시험 파일');
   await page.getByRole('button', { name: '가져오기' }).click();
