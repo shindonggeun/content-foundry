@@ -18,3 +18,8 @@ fun interface ClaimPackReader {
 fun interface EvidenceReviewReader {
     fun find(revision: ResearchRevision, keys: Set<EvidenceKey>): Collection<SourceReview>
 }
+
+/** 신뢰하는 내부 호출자가 새 조사 회차와 해당 원문 검토를 한 번에 저장한다. */
+fun interface ClaimPackWriter {
+    fun save(pack: ClaimPack, reviews: Collection<SourceReview>)
+}
