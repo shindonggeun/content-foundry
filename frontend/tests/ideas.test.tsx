@@ -112,3 +112,82 @@ it('제외 요청과 상태 변경이 겹치면 충돌을 표시하고 다시 �
   await screen.findByText('소재 상태가 맞지 않습니다');
   expect(callsTo(path)).toHaveLength(1);
 });
+
+const sources = list.replace('topic-candidates', 'topic-sources');
+it('현재 채널의 유효한 출처만 보이고 보관 확인 뒤 CSRF만 붙인다', async () => {
+  const { user, routes, callsTo } = setup();
+  const source = { name: '별 소식', channelId: CHANNEL_ID, sourceId: id, url: 'https://example.org/rss', archivedAt: null };
+  routes['GET ' + sources] = () => reply(200, { items: [
+    source, { ...source, channelId: id, name: '타 채널' }, { ...source, sourceId: '../', name: '잘못된 ID' },
+  ] });
+  const path = 'PUT /api/v1/topic-sources/' + id + '/archive';
+  routes[path] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+  await user.click(await screen.findByText('RSS 출처'));
+  await screen.findByText(source.name);
+  expect(screen.queryByText('타 채널')).toBeNull();
+  expect(screen.queryByText('잘못된 ID')).toBeNull();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const archive = screen.getByText('출처 보관');
+  await user.click(archive);
+  expect(callsTo(path)).toHaveLength(0);
+  await user.click(archive);
+  confirm.mockRestore();
+  await screen.findByText('권한이 없습니다');
+  const { init } = callsTo(path)[0];
+  expect(init.body).toBeUndefined();
+  expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-1');
+  expect(new Headers(init.headers).has('Idempotency-Key')).toBe(false);
+});
+
+it('CSV 오류는 원문을 유지하고 같은 요청만 같은 키로 재시도한다', async () => {
+  const { user, routes, callsTo } = setup();
+  const path = 'POST ' + list + '/import';
+  routes[path] = networkError;
+  await user.click(await screen.findByText('CSV 가져오기'));
+  const csv = screen.getByLabelText('CSV 내용');
+  const submit = screen.getByText('후보 가져오기');
+  await user.click(csv);
+  await user.paste('question,memo,link\n"별, 달",,');
+  await user.click(submit);
+  await screen.findByRole('alert');
+  routes[path] = () => failure(422, 'UNPROCESSABLE_REQUEST');
+  await user.click(submit);
+  await screen.findByText('쓸 수 없는 값이 있습니다');
+  expect((csv as HTMLTextAreaElement).value).toBe('question,memo,link\n"별, 달",,');
+  await user.type(csv, 'https://example.org');
+  routes[path] = () => reply(200, { created: 0, merged: 1 });
+  await user.click(submit);
+  await screen.findByText('새 후보 0건 · 기존 후보에 묶음 1건');
+  const keys = callsTo(path).map(call => new Headers(call.init.headers).get('Idempotency-Key'));
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toBe(keys[1]);
+  expect(keys[2]).not.toBe(keys[1]);
+  expect(callsTo('GET ' + list)).toHaveLength(2);
+});
+
+it('CSV는 한글과 JSON 이스케이프를 포함한 바이트 크기를 제한한다', async () => {
+  const { user } = setup();
+  await user.click(await screen.findByText('CSV 가져오기'));
+  await user.click(screen.getByLabelText('CSV 내용'));
+  await user.paste('별"'.repeat(14000));
+  await screen.findByRole('alert');
+  expect((screen.getByText('후보 가져오기') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('HTTPS가 아니거나 계정 정보 또는 포트가 있는 주소는 등록하지 않는다', async () => {
+  const { user, routes } = setup();
+  routes['GET ' + sources] = () => reply(200, { items: [] });
+  await user.click(await screen.findByText('RSS 출처'));
+  await user.type(screen.getByLabelText('출처 이름'), '과학');
+  const url = screen.getByLabelText('피드 주소');
+  const submit = screen.getByText('출처 등록') as HTMLButtonElement;
+  for (const address of ['http://example.org', 'https://user@example.org', 'https://example.org:443']) {
+    await user.clear(url);
+    await user.click(url);
+    await user.paste(address);
+    expect(submit.disabled).toBe(true);
+  }
+  await user.clear(url);
+  await user.paste('https://example.org/feed');
+  expect(submit.disabled).toBe(false);
+});

@@ -25,3 +25,8 @@ export function addIdea(channel: string, text: string, csrf: string, key: string
 
 export const decide = (id: string, action: Decision, csrf: string, key: string) =>
   request<Candidate>(`${item(id)}/${action}`, { method: 'POST', headers: headers(csrf, key) });
+
+export function importCandidates(channel: string, csv: string, csrf: string, key: string) {
+  const body: Schema['TopicCandidateImport'] = { csv };
+  return request<Schema['ImportedTopicCandidates']>(candidates(channel) + '/import', postJson(body, headers(csrf, key)));
+}

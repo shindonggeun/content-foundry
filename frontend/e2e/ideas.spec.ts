@@ -68,6 +68,13 @@ async function openIdeas(page: Page) {
       }
       if (resource === detail) return reply({ candidate: candidate(), signals: [signal, feed] });
       if (resource === `/conversations/${conversationId}`) return reply({ conversation, messages: [], nextCursor: null });
+      if (resource === path + '/discovery-runs') return reply({ items: [{
+        jobId: randomUUID(), status: 'SUCCEEDED', createdAt, runDate: '2026-12-29', pickOutcome: 'NO_CANDIDATE',
+        waitingCount: 0, sources: [
+          { sourceId: randomUUID(), name: '과학 소식', errorCode: null, itemCount: 0, finishedAt: createdAt },
+          { sourceId: randomUUID(), name: '<b>별 소식</b>', errorCode: 'RSS_TIMEOUT', itemCount: null, finishedAt: createdAt },
+        ],
+      }] });
       if (/\/(topic-sources|discovery-runs)$/.test(resource)) return reply({ items: [] });
       return route.abort();
     }
@@ -102,6 +109,20 @@ async function openIdeas(page: Page) {
 for (const width of [360, 1280]) {
   test.describe(`아이디어 ${width}px`, () => {
     test.use({ viewport: { width, height: 800 } });
+
+    test('수집 완료에서도 출처별 실패와 0건을 구분하고 채널 전환 시 결과를 비운다', async ({ page }) => {
+      const writes = await openIdeas(page);
+      await page.getByText('최근 수집', { exact: true }).click();
+      await expect(page.getByText('확인 대기 0건')).toBeVisible();
+      await expect(page.getByText('과학 소식 · 0건 읽음')).toBeVisible();
+      await expect(page.getByText('<b>별 소식</b>')).toContainText('읽기 실패 (RSS_TIMEOUT)');
+      await expectNoOverflow(page);
+      await page.getByLabel('채널', { exact: true }).selectOption(otherId);
+      await page.getByText('최근 수집', { exact: true }).click();
+      await expect(page.getByText('최근 수집 기록이 없습니다.')).toBeVisible();
+      await expect(page.getByText(/RSS_TIMEOUT/)).toHaveCount(0);
+      expect(writes).toEqual([]);
+    });
 
     test('메모 저장 후 출처와 미확인 점수를 보고 보류했다가 선택한다', async ({ page }) => {
       const writes = await openIdeas(page);
@@ -140,17 +161,7 @@ for (const width of [360, 1280]) {
 
 for (const width of [360, 1280]) {
   test(`채널별 저장·중복·선택 결과가 새로고침 뒤에도 남는다 (${width}px)`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
-    const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
-    const response = await page.request.post('/api/v1/channels', {
-      headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': randomUUID() },
-      data: { slug: newSlug(), name: '별 관찰', locale: 'ko-KR', zoneId: 'Asia/Seoul' },
-    });
-    expect(response.status()).toBe(201);
-    const { channelId } = await response.json();
-    await page.goto('/ideas');
-    await page.getByRole('combobox', { name: '채널', exact: true }).selectOption(channelId);
+    await openNewChannel(page, width);
     const note = page.getByLabel('아이디어 메모');
     const submit = page.getByRole('button', { name: '후보로 저장' });
     await note.fill(idea);
@@ -171,4 +182,41 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('button', { name: new RegExp(question.slice(0, -1)) })).toHaveCount(1);
     await expectNoOverflow(page);
   });
+
+  test(`RSS 등록·보관과 CSV 중복 가져오기 (${width}px)`, async ({ page }) => {
+    await openNewChannel(page, width);
+    await page.getByText('RSS 출처', { exact: true }).click();
+    await page.getByLabel('출처 이름').fill('과학 뉴스');
+    const url = 'https://example.org/' + 'feed'.repeat(30);
+    await page.getByLabel('피드 주소').fill(url);
+    await page.getByText('출처 등록', { exact: true }).click();
+    await expect(page.getByText(url)).toBeVisible();
+    await expectNoOverflow(page);
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByText('출처 보관', { exact: true }).click();
+    await expect(page.getByText('등록한 출처가 없습니다.')).toBeVisible();
+    await page.getByText('CSV 가져오기', { exact: true }).click();
+    await page.getByLabel('후보 상태').selectOption('SELECTED');
+    await page.getByLabel('CSV 파일').setInputFiles({
+      name: 'ideas.csv', mimeType: 'text/csv', buffer: Buffer.from('question,memo,link\n별의 색,,\n별의 색,,'),
+    });
+    await page.getByText('후보 가져오기', { exact: true }).click();
+    await expect(page.getByText('새 후보 1건 · 기존 후보에 묶음 1건')).toBeVisible();
+    await expect(page.getByRole('button', { name: /별의 색/ })).toHaveCount(1);
+    await expectNoOverflow(page);
+  });
+}
+
+async function openNewChannel(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 800 });
+  await logIn(page);
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+  const response = await page.request.post('/api/v1/channels', {
+    headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': randomUUID() },
+    data: { slug: newSlug(), name: '별 관찰', locale: 'ko-KR', zoneId: 'Asia/Seoul' },
+  });
+  expect(response.status()).toBe(201);
+  const { channelId } = await response.json();
+  await page.goto('/ideas');
+  await page.getByRole('combobox', { name: '채널', exact: true }).selectOption(channelId);
 }

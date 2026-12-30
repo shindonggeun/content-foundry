@@ -12,6 +12,7 @@ import { addIdea, listCandidates, type Candidate } from '@/api/topics';
 import { writeDraft } from '@/conversations/drafts';
 import { Score, states } from '@/ideas/candidate';
 import { Review } from '@/ideas/review';
+import { Collection } from '@/ideas/collection';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
 import { UUID } from './asset-view';
@@ -143,6 +144,7 @@ function Board({ channel }: { channel: string }) {
     .filter(c => c.channelId === channel && UUID.test(c.candidateId)).map(c => [c.candidateId, c]));
   return <>
     <Note channel={channel} note={note} setNote={setNote} onSaved={id => { setOpen(id); setStatus(''); }} />
+    <Collection channel={channel} onCreated={() => { setOpen(''); setStatus(''); }} />
     {open && !list.error && <Review writing={writing} key={open} channel={channel} id={open} close={() => setOpen('')} reuse={text => {
       if (note.text && !window.confirm('입력 중인 메모를 이 후보로 바꿀까요?')) return;
       setNote({ text, key: newKey() });
