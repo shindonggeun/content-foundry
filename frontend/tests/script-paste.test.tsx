@@ -1,0 +1,207 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import ScriptsPage from '@/app/scripts/page';
+import { forgetDrafts } from '@/conversations/drafts';
+import { keepSourceNewlines, mergeScenes, seedPaste, splitScene } from '@/prompts/paste-script-draft';
+import { CONTENT_ID, content, revision, withScript } from './content-helpers';
+import { CHANNEL_ID, channel, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
+
+vi.mock('next/navigation', () => ({ usePathname: () => '/scripts' }));
+afterEach(() => {
+  forgetDrafts();
+  vi.restoreAllMocks();
+});
+
+const otherId = 'fd1f5283-3011-4587-9603-0ee5715d20a8';
+const base = content('내 소재', { version: 11 });
+const other = content('다른 소재', { contentId: otherId });
+const path = '/api/v1/contents/' + CONTENT_ID;
+const patch = 'PATCH ' + path;
+const get = 'GET ' + path;
+const save = () => screen.getByRole<HTMLButtonElement>('button', { name: '새 버전으로 저장' });
+const source = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '대본 원문' });
+const change = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+
+function fakeApi(routes: Parameters<typeof stubApi>[0] = {}) {
+  return stubApi({
+    'GET /api/v1/auth/session': () => reply(200, session()),
+    'GET /api/v1/channels': () => reply(200, { items: [{ ...channel('테스트'), channelId: CHANNEL_ID }], nextCursor: null }),
+    ['GET /api/v1/channels/' + CHANNEL_ID + '/contents']: () => reply(200, { items: [base, other], nextCursor: null }),
+    [get]: () => reply(200, base),
+    ['GET /api/v1/contents/' + otherId]: () => reply(200, other),
+    ...routes,
+  });
+}
+
+async function openContent(id = CONTENT_ID) {
+  const channelSelect = await screen.findByRole('combobox', { name: /^채널$/ });
+  await screen.findByRole('option', { name: '테스트' });
+  if (!(channelSelect as HTMLSelectElement).value) change(channelSelect, CHANNEL_ID);
+  await screen.findByRole('option', { name: '다른 소재' });
+  change(screen.getByRole('combobox', { name: /^소재$/ }), id);
+  fireEvent.click(await screen.findByRole('button', { name: /^대본 붙여넣기$/ }));
+}
+
+function seed(text = '첫 문장\n두 번째 문장') {
+  change(source(), text);
+  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+}
+
+it('일반 대본의 원문과 편집을 새로고침 및 다른 소재 사이에서 유지한다', async () => {
+  const api = fakeApi();
+  const original = '  첫 줄\r\n둘째 줄\r\n  ';
+  renderApp(<ScriptsPage />);
+  expect(screen.queryByRole('button', { name: '대본 붙여넣기' })).toBeNull();
+  await openContent();
+  fireEvent.paste(source(), { clipboardData: { getData: () => original } });
+  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+  change(screen.getByLabelText('대본 제목'), '내가 다듬은 제목');
+
+  const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
+  expect(JSON.parse(stored!).text).toBe(original);
+  await openContent(otherId);
+  expect(source().value).toBe('');
+  seed('다른 글');
+  await openContent();
+  expect(source().value).toBe('  첫 줄\n둘째 줄\n  ');
+  expect(screen.getByLabelText<HTMLInputElement>('대본 제목').value).toBe('내가 다듬은 제목');
+
+  cleanup();
+  renderApp(<ScriptsPage />);
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('대본 원문')).value).toBe('  첫 줄\n둘째 줄\n  ');
+  expect(screen.getByLabelText<HTMLInputElement>('대본 제목').value).toBe('내가 다듬은 제목');
+  expect(api.callsTo('POST /api/v1/channels/' + CHANNEL_ID + '/conversations')).toHaveLength(0);
+  expect(api.callsTo('GET /api/v1/provider-connections/chatgpt')).toHaveLength(0);
+  expect(api.callsTo(patch)).toHaveLength(0);
+});
+
+it('JSON 없이 장면을 나누고 수정한 대본만 If-Match로 저장한다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed('첫 장면둘째 장면');
+  const first = screen.getByRole('group', { name: '장면 1' });
+  within(first).getByLabelText<HTMLTextAreaElement>('내레이션').setSelectionRange(4, 4);
+  fireEvent.click(within(first).getByRole('button', { name: '장면 나누기' }));
+  const second = screen.getByRole('group', { name: '장면 2' });
+  change(within(second).getByLabelText('자막'), '둘째 자막');
+  change(screen.getByLabelText('대본 제목'), '한글'.normalize('NFD'));
+  fireEvent.submit(save().closest('form')!);
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  const receipt = localStorage.getItem('content-foundry.draft.user-1.script-paste-receipt-' + CONTENT_ID);
+  expect(JSON.parse(JSON.parse(receipt!).text)).toMatchObject({ kind: 'saved', fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(receipt).not.toContain('둘째 자막');
+
+  const calls = api.callsTo(patch);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].init.headers).toEqual({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf-1', 'If-Match': '"11"' });
+  expect(JSON.parse(String(calls[0].init.body))).toEqual({
+    title: '한글',
+    scenes: [
+      { durationMs: 2500, narration: '첫 장면', caption: '첫 장면', imagePrompt: null, videoPrompt: null },
+      { durationMs: 2500, narration: '둘째 장면', caption: '둘째 자막', imagePrompt: null, videoPrompt: null },
+    ],
+  });
+  expect(source().value).toBe('첫 장면둘째 장면');
+});
+
+it('필수 값이 비어 있으면 원문과 편집값을 두고 입력을 안내한다', async () => {
+  const api = fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed();
+  change(screen.getByLabelText('대본 제목'), '');
+  change(screen.getByLabelText('내레이션'), '편집 중인 내레이션');
+  fireEvent.click(save());
+  expect(await screen.findByText('대본 제목을(를) 입력하세요.')).toBeTruthy();
+  expect(source().value).toBe('첫 문장\n두 번째 문장');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('편집 중인 내레이션');
+  expect(api.callsTo(patch)).toHaveLength(0);
+});
+
+it('충돌 후에도 원문과 입력을 유지하고 최신 대본을 명시적으로 채택한 뒤에만 저장한다', async () => {
+  const api = fakeApi({ [patch]: () => failure(409, 'VERSION_CONFLICT') });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed();
+  change(screen.getByLabelText('대본 제목'), '내 편집');
+  api.routes[get] = () => reply(200, withScript('내 소재', { version: 12 }));
+  api.routes[get + '/revisions/3'] = () => reply(200, revision());
+  fireEvent.click(save());
+  fireEvent.click(await screen.findByRole('button', { name: '최신 대본 확인' }));
+  const adopt = await screen.findByRole('button', { name: '최신 버전을 기준으로 편집 계속' });
+
+  expect(screen.getByLabelText<HTMLInputElement>('대본 제목').value).toBe('내 편집');
+  expect(source().value).toBe('첫 문장\n두 번째 문장');
+  expect(save().disabled).toBe(true);
+  expect(api.callsTo(patch)).toHaveLength(1);
+
+  fireEvent.click(adopt);
+  await waitFor(() => expect(save().disabled).toBe(false));
+  api.routes[patch] = () => reply(200, withScript('내 소재', { version: 13 }));
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(new Headers(api.callsTo(patch)[1].init.headers).get('If-Match')).toBe('"12"');
+});
+
+it('저장하지 않았다는 상태 충돌은 최신 버전 검토 없이 같은 기준으로 명시적으로 재시도한다', async () => {
+  const api = fakeApi({ [patch]: () => failure(409, 'CONTENT_STATE_CONFLICT') });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed();
+  fireEvent.click(save());
+  await screen.findByText('CONTENT_STATE_CONFLICT 설명');
+  expect(screen.queryByRole('button', { name: '최신 대본 확인' })).toBeNull();
+  expect(save().disabled).toBe(false);
+  api.routes[patch] = () => reply(200, withScript('내 소재', { version: 12 }));
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(new Headers(api.callsTo(patch)[1].init.headers).get('If-Match')).toBe('"11"');
+});
+
+it('응답을 받지 못했다는 상태를 다시 열어도 PATCH를 재전송하지 않는다', async () => {
+  const api = fakeApi({ [patch]: networkError });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed('보낸 대본');
+  fireEvent.click(save());
+  await screen.findByText(/저장 결과를 확인하지 못했습니다/);
+  cleanup();
+  renderApp(<ScriptsPage />);
+  await screen.findByText(/저장 결과를 확인하지 못했습니다/);
+  expect(save().disabled).toBe(true);
+  expect(source().value).toBe('보낸 대본');
+  expect(api.callsTo(patch)).toHaveLength(1);
+});
+
+it('명시적인 Markdown 제목과 장면 경계만 활용하고 다른 글을 남긴다', () => {
+  const markdown = '# 편집 제목\r\n도입 문장\r\n## 장면 1 · 소개\r\n첫 내용\r\n장면 2: 마무리\r\n둘째 내용';
+  const draft = seedPaste(markdown, '소재 제목');
+  expect(draft.title).toBe('편집 제목');
+  expect(draft.scenes.map(scene => scene.narration)).toEqual([
+    '도입 문장\n## 장면 1 · 소개\n첫 내용', '장면 2: 마무리\n둘째 내용',
+  ]);
+  const ambiguous = '장면 1\n장면 2\n본문';
+  expect(seedPaste(ambiguous, '제목').scenes.map(scene => scene.narration)).toEqual([ambiguous]);
+  expect(keepSourceNewlines('첫 줄\r\n둘째 줄', '첫 줄\n바꾼 줄')).toBe('첫 줄\r\n바꾼 줄');
+});
+
+it('독립된 JSON만 구조화하고 JSON을 인용한 산문은 편집에 모두 남긴다', () => {
+  const json = '{"title":"제목","scenes":[{"durationMs":5000,"narration":"내레이션","caption":"자막"}]}';
+  const embedded = '앞 설명\n' + json + '\n뒤 설명';
+  expect(seedPaste(embedded, '소재 제목').scenes.map(scene => scene.narration)).toEqual([embedded]);
+  const fenced = ['```json', json, '```'].join('\n');
+  expect(seedPaste(fenced, '소재 제목').title).toBe('제목');
+  const quoted = ['앞 설명', fenced, '뒤 설명'].join('\n');
+  expect(seedPaste(quoted, '소재 제목').scenes.map(scene => scene.narration)).toEqual([quoted]);
+});
+
+it('장면 나누기와 합치기에서 글, 두 프롬프트와 전체 시간을 보존한다', () => {
+  const edit = seedPaste('{"title":"제목","scenes":[{"durationMs":5001,"narration":"첫 글둘째 글","caption":"자막","imagePrompt":"그림","videoPrompt":"영상"}]}', '소재');
+  const split = splitScene(edit.scenes[0], 3)!;
+  expect(split[0]).toMatchObject({ narration: '첫 글', caption: '자막', imagePrompt: '그림', videoPrompt: '영상' });
+  expect(split[1].narration).toBe('둘째 글');
+  expect(mergeScenes(split[0], { ...split[1], imagePrompt: '새 그림', videoPrompt: '새 영상' })).toEqual({
+    durationMs: 5001, narration: '첫 글\n둘째 글', caption: '자막', imagePrompt: '그림\n새 그림', videoPrompt: '영상\n새 영상',
+  });
+});

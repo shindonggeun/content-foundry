@@ -2,11 +2,12 @@ import { UUID } from '@/components/asset-view';
 import { useDraft, writeDraft } from '@/conversations/drafts';
 
 export type Method = 'external' | 'direct';
+type ScriptMethod = Method | 'paste';
 type Progress = {
   channelId: string;
   contentId: string;
   conversationId: string;
-  method?: Method;
+  method?: ScriptMethod;
   savedMessage?: string;
 };
 
@@ -17,6 +18,9 @@ function resume(text: string): Progress {
     const value = JSON.parse(text);
     if (!UUID.test(value.channelId)) return empty;
     if (!UUID.test(value.contentId)) return { ...empty, channelId: value.channelId };
+    if (value.method === 'paste') {
+      return { ...value, conversationId: UUID.test(value.conversationId) ? value.conversationId : '' };
+    }
     if (!UUID.test(value.conversationId) || !['external', 'direct'].includes(value.method)) {
       return { ...empty, channelId: value.channelId, contentId: value.contentId };
     }
@@ -36,7 +40,7 @@ export function useScriptProgress(userId: string) {
   return {
     progress: matches ? previous : selected,
     update: (next: Progress) => {
-      if (next.conversationId) writeDraft(userId, contentKey, JSON.stringify(next));
+      if (next.method && next.contentId === selected.contentId) writeDraft(userId, contentKey, JSON.stringify(next));
       else writeDraft(userId, key, JSON.stringify(next));
     },
   };
