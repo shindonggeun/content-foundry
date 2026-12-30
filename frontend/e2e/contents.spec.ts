@@ -196,3 +196,134 @@ for (const width of [360, 1280]) {
     });
   });
 }
+
+const reviewContent = '6a56c8ec-6b07-4566-aaf6-c95ba450a421';
+const conversationId = 'ea190a2c-0f41-4d92-865b-e5bebe370801';
+const messageId = '5daa6512-2e93-4e86-9fad-1c11e36f2611';
+const activity = `/api/v1/conversations/${conversationId}/messages/${messageId}/web-activity`;
+
+async function reviewApi(page: Page, scope: number | null | 'direct') {
+  const calls: string[] = [];
+  const now = '2026-10-01T03:04:05Z';
+  const source = scope === 'direct' ? null : { conversationId, messageId, sceneSeq: scope,
+    provider: 'CHATGPT', model: 'test', importedFrom: null, template: null };
+  const revision = {
+    contentId: reviewContent, revisionId: '8c7b6a59-4444-4555-8666-ddddeeeeffff', revisionNo: 3,
+    sceneCount: 2, title: '위성과 시간', createdAt: now, source,
+    scenes: [1, 2].map(seq => ({
+      sceneId: `8c7b6a59-4444-4555-8666-ddddeeeefff${seq}`, seq, durationMs: 5000,
+      caption: `신호 ${seq}`, narration: '위성이 신호를 보낸다. 거리를 계산한다.', imagePrompt: null, videoPrompt: null,
+    })),
+  };
+  const channelId = '3f0c2a10-1111-4222-8333-444455556666';
+  const state = { status: 200, empty: false };
+  const read = { provider: 'HTTP', title: '관측 자료', url: 'https://example.test/article?secret=private-canary',
+    reason: null, version: { versionId: 'page-1', versionNo: 2, provider: 'HTTP', truncated: true } };
+  await page.route('**/api/v1/**', route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    calls.push(request.method() + ' ' + path);
+    const send = (json: unknown) => route.fulfill({ json });
+    if (path === '/api/v1/auth/session') return send({
+      user: { userId: 'viewer', loginId: 'viewer', admin: false }, csrfToken: 'fake',
+      expiresAt: new Date(Date.now() + 3600000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null },
+    });
+    if (path === '/api/v1/channels') return send({ items: [{ channelId, slug: 'test' }], nextCursor: null });
+    if (path === `/api/v1/contents/${reviewContent}`) return send({
+      contentId: reviewContent, channelId, topic: { title: '위치 측정' }, currentRevision: revision,
+      state: 'SCRIPT_READY', version: 5, createdAt: now, updatedAt: now,
+    });
+    if (path === `/api/v1/contents/${reviewContent}/revisions/3`) return send(revision);
+    if (path.endsWith('/events')) return route.fulfill({ status: 204 });
+    if (path === activity) {
+      if (state.status !== 200) return route.fulfill({ status: state.status, json: {
+        code: 'CHANNEL_ACCESS_DENIED', message: '권한 없음', traceId: 'test', details: [],
+      } });
+      return send({
+        searches: [{ results: [{ title: '검색만 한 자료', url: 'https://example.test/search' }] }],
+        reads: [
+          { ...read, provider: 'FAKE', title: '시험 자료 A' },
+          { ...read, title: '시험 자료 B', version: { ...read.version, provider: 'FAKE' } },
+          { ...read, title: '읽기 실패 자료', reason: 'TIMEOUT', version: null },
+          ...state.empty ? [] : [read, read],
+        ],
+      });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  return { calls, state };
+}
+
+for (const width of [360, 1280]) {
+  test(`문장별 근거 · 한 장면의 답변과 원문 후보를 검증 결과로 취급하지 않는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { calls } = await reviewApi(page, 2);
+    await page.goto(`/contents/view?id=${reviewContent}`);
+    const review = page.getByRole('region', { name: '문장별 근거' });
+    await expect(review).toBeVisible();
+    expect(calls).not.toContain('GET ' + activity);
+    await review.getByRole('button').click();
+    await expect(review).toContainText('장면 2만 · 답변에서 읽은 원문 후보 1개');
+    await expect(review.getByText('근거 연결 미확인')).toHaveCount(7);
+    await expect(review.getByRole('combobox')).toHaveCount(3);
+    const pick = review.getByRole('combobox', { name: '장면 2 내레이션 · 2번 문장 원문 후보' });
+    await expect(pick.locator('option')).toHaveCount(2);
+    await pick.selectOption('page-1');
+    await expect(review.getByText('임시 후보 선택 · 검증 미확인')).toHaveCount(1);
+    await expect(review).toContainText('관측 자료 · example.test · 원문 버전 2 (일부만 저장)');
+    await expect(review).not.toContainText(/시험 자료 [AB]|읽기 실패 자료|검색만 한 자료|private-canary/);
+    await expectNoOverflow(page);
+    await review.getByText('문장별 근거 닫기').click();
+    await review.getByText('문장별 근거 살펴보기').click();
+    await expect(pick).toHaveValue('');
+    expect(calls.every(call => /^(GET|HEAD) /.test(call))).toBe(true);
+  });
+}
+
+test('문장별 근거 · 오류와 빈 기록을 구분하고 편집한 문장에 이전 후보를 붙이지 않는다', async ({ page }) => {
+  const { calls, state } = await reviewApi(page, null);
+  state.status = 403;
+  await page.goto(`/contents/edit?id=${reviewContent}`);
+  const review = page.getByRole('region', { name: '문장별 근거' });
+  await review.getByText('문장별 근거 살펴보기').click();
+  await expect(review.getByRole('alert')).toContainText('원문 기록을 읽지 못했습니다');
+  state.status = 200;
+  state.empty = true;
+  await review.getByText('원문 기록 다시 읽기').click();
+  await expect(review).toContainText('원문 후보 0개');
+  await review.getByText('문장별 근거 닫기').click();
+  state.empty = false;
+  await review.getByText('문장별 근거 살펴보기').click();
+  await review.getByRole('combobox', { name: '제목 · 1번 문장 원문 후보' }).selectOption('page-1');
+  await page.getByLabel('대본 제목').fill('편집한 제목');
+  await expect(review).toContainText('편집한 제목');
+  await expect(review.getByRole('combobox')).toHaveCount(0);
+  await expect(review).not.toContainText('관측 자료');
+  await expectNoOverflow(page);
+  expect(calls.every(call => call.startsWith('GET '))).toBe(true);
+});
+
+test('문장별 근거 · 직접 작성한 버전은 대화 기록을 요청하지 않는다', async ({ page }) => {
+  const { calls } = await reviewApi(page, 'direct');
+  await page.goto(`/contents/edit?id=${reviewContent}`);
+  await page.getByText('문장별 근거 살펴보기').click();
+  await expect(page.getByText('이 버전에 연결된 대화 답변이 없습니다.')).toBeVisible();
+  await expect(page.getByText('근거 연결 미확인')).toHaveCount(7);
+  expect(calls.some(call => call.includes('web-activity'))).toBe(false);
+});
+
+test('문장별 근거 · 긴 입력을 나눠 보고 줄이면 첫 화면으로 돌아온다', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(Intl, 'Segmenter', { value: undefined }));
+  await reviewApi(page, 'direct');
+  await page.goto(`/contents/edit?id=${reviewContent}`);
+  await page.getByText('문장별 근거 살펴보기').click();
+  const first = page.getByRole('group', { name: '장면 1', exact: true }).getByLabel('내레이션');
+  await first.fill('무엇일까? '.repeat(23));
+  const review = page.getByRole('region', { name: '문장별 근거' });
+  await expect(review.getByRole('listitem')).toHaveCount(20);
+  await review.getByText('다음 문장').click();
+  await expect(review).toContainText('장면 1 내레이션 · 23번 문장');
+  await first.fill('짧은 문장.');
+  await expect(review).toContainText('짧은 문장.');
+  await expect(review.getByText('다음 문장')).toHaveCount(0);
+});

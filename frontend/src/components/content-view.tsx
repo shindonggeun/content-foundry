@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
+import { SentenceReview } from '@/contents/sentence-review';
 import { editPolicy } from '@/contents/revisions';
 import { GROUPS, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
@@ -199,6 +200,7 @@ function Script({ contentId, revisionNo, review, canApprove, readOnly }: {
           `저장 ${localTime(revision.createdAt)}`,
         ]}
       />
+      <SentenceReview revision={revision} />
       <SceneStrip scenes={revision.scenes} />
       <ol className={rows}>
         {revision.scenes.map((scene) => (
