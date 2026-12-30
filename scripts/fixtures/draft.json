@@ -1,0 +1,17 @@
+{
+  "title": "종이배의 작은 여행",
+  "scenes": [
+    {
+      "durationMs": 5000,
+      "narration": "파란 종이배 한 척이 물 위에 떠요.",
+      "caption": "파란 종이배",
+      "videoPrompt": "A blue paper boat floats on calm water"
+    },
+    {
+      "durationMs": 6000,
+      "narration": "작은 물결을 따라 다리 밑으로 지나가요.",
+      "caption": "다리 아래로",
+      "videoPrompt": "The paper boat drifts under a small bridge"
+    }
+  ]
+}
