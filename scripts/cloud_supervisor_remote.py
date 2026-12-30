@@ -7,12 +7,12 @@ import subprocess
 import time
 from pathlib import PurePosixPath
 
-from cloud_supervisor_state import SupervisorError, uuid_text
+from cloud_supervisor_state import NO_CONSOLE_WINDOW, SupervisorError, uuid_text
 
 
 def command(args, cwd):
     return subprocess.run(args, cwd=cwd, encoding="utf-8", errors="strict", capture_output=True,
-                          timeout=45, check=False)
+                          timeout=45, check=False, creationflags=NO_CONSOLE_WINDOW)
 
 
 def codex_cli():
@@ -115,8 +115,7 @@ class Remote:
             env = {key: value for key, value in os.environ.items()
                    if key not in {"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID"}}
             child = subprocess.Popen(args, cwd=self.cwd, env=env, stdin=message, stdout=stdout, stderr=stderr,
-                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                                     start_new_session=os.name != "nt")
+                                     creationflags=NO_CONSOLE_WINDOW, start_new_session=os.name != "nt")
             self.children.append(child)
         deadline = time.monotonic() + 45
         observed_thread = None

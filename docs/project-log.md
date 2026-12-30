@@ -863,6 +863,12 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 감사 | `PASSWORD_CHANGED` 이벤트와 시각을 기록하고 응답, 애플리케이션 로그, 감사 상세에 비밀번호 값을 남기지 않음을 확인함 |
 | 검증 | Codex Cloud의 JDK 21, Gradle 8.14.3과 Docker 29.9.2에서 Cloud 테스트 실행기로 `./gradlew test --rerun` 실행. API 3,200건, 스파이크 78건으로 총 3,278건 통과, 실패·건너뜀 0건. OpenAPI 로컬 참조와 operationId 중복 검사, `git diff --check` 통과 |
 
+## 2026-12-30 · Windows Cloud 감독 콘솔 깜빡임 수정 (#190)
+
+- 저장소 확인용 Git과 운영 중 Git·GitHub CLI 조회에 Windows의 `CREATE_NO_WINDOW`를 적용했다. 기존 Cloud CLI의 백그라운드 실행도 같은 플래그를 사용한다. 스케줄러의 분리 실행과 `rename-session`의 TTY 입력 경로를 유지했다.
+- CS-16. Windows, Python 3.13.5에서 `python -B -X utf8 -m unittest discover -s scripts -p test_codex_cloud_supervisor.py` 23건 통과. 플래그가 없던 두 경로에서 회귀 테스트가 먼저 실패하는 것을 확인했다. `python -B -X utf8 scripts/sync_codex_skills.py --check`와 `git diff --check`도 통과했다.
+- 콘솔에서 분리한 Windows 부모에서 플래그 유무를 비교했다. 창을 숨긴 대조군은 콘솔 창 핸들이 있었고 `CREATE_NO_WINDOW`를 준 자식은 핸들이 없었다. 같은 부모에서 저장소 확인, 원격 Git 브랜치 조회, GitHub 이슈 조회, 읽기 전용 `whoami`가 성공했다. 실제 Cloud 배정·세션 제목 변경은 실행하지 않았다.
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

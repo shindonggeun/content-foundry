@@ -12,6 +12,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+NO_CONSOLE_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+
+
 class SupervisorError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
@@ -31,7 +34,8 @@ def current_thread(env=None):
 
 def workspace():
     def git(*args):
-        return subprocess.check_output(["git", *args], encoding="utf-8").strip()
+        return subprocess.check_output(["git", *args], encoding="utf-8",
+                                       creationflags=NO_CONSOLE_WINDOW).strip()
 
     remote = git("remote", "get-url", "origin")
     match = re.fullmatch(r"(?:https?://github\.com/|ssh://git@github\.com/|git@github\.com:)"
