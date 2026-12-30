@@ -12,6 +12,7 @@ import foundry.domainlayer.content.domain.model.Scene
 import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -26,7 +27,7 @@ private const val REVISION_COLUMNS =
         "r.created_at AS revision_created_at"
 
 private const val CONTENT_COLUMNS =
-    "c.id, c.channel_id, c.topic_id, t.title AS topic_title, c.state, c.version, c.created_at, c.updated_at, " +
+    "c.id, c.channel_id, c.topic_id, t.title AS topic_title, c.state, c.version, c.created_at, c.updated_at, c.archived_at, " +
         REVISION_COLUMNS
 
 /** `contents` 나, 방금 쓴 행을 담은 CTE 를 `c` 로 두고 붙인다. */
@@ -119,11 +120,16 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         state: ContentState?,
         after: ContentPosition?,
         limit: Int,
+        archived: Boolean,
+        q: String?,
     ): List<Content> = jdbc
         .sql(
             """
             SELECT $CONTENT_COLUMNS FROM contents c $CONTENT_JOINS
             WHERE c.channel_id = :channelId
+              AND (c.archived_at IS NOT NULL) = :archived
+              AND (CAST(:q AS text) IS NULL OR strpos(lower(t.title), lower(:q)) > 0
+                   OR strpos(lower(r.title), lower(:q)) > 0)
               AND (CAST(:state AS varchar) IS NULL OR c.state = :state)
               AND (c.created_at, c.id) < (:afterCreatedAt, :afterId)
             ORDER BY c.created_at DESC, c.id DESC
@@ -132,6 +138,8 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         )
         .param("channelId", channelId)
         .param("state", state?.name)
+        .param("archived", archived)
+        .param("q", q)
         .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
         .param("afterId", (after ?: START).id)
         .param("limit", limit)
@@ -269,6 +277,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         currentRevision = if (getObject("revision_id") == null) null else toRevisionSummary(),
         createdAt = instant("created_at"),
         updatedAt = instant("updated_at"),
+        archivedAt = instantOrNull("archived_at"),
     )
 
     private fun ResultSet.toRevisionSummary() = RevisionSummary(

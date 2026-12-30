@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -357,6 +357,76 @@ paths:
           description: 없거나 이미 끝났거나 다른 사용자의 세션. RESOURCE_NOT_FOUND
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/channels/{channelId}/archive:
+    put:
+      operationId: archiveChannel
+      tags: [channels]
+      summary: 채널 보관 (OWNER)
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '204':
+          description: 보관 완료. 이미 요청한 상태여도 같다
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      operationId: restoreChannel
+      tags: [channels]
+      summary: 채널 복원 (OWNER)
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '204':
+          description: 복원 완료. 이미 요청한 상태여도 같다
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /api/v1/contents/{contentId}/archive:
+    put:
+      operationId: archiveContent
+      tags: [contents]
+      summary: 콘텐츠 보관 (EDITOR 이상)
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+      responses:
+        '204':
+          description: 보관 완료. 이미 요청한 상태여도 같다
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    delete:
+      operationId: restoreContent
+      tags: [contents]
+      summary: 콘텐츠 복원 (EDITOR 이상)
+      x-phase: P1
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+      responses:
+        '204':
+          description: 복원 완료. 이미 요청한 상태여도 같다
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /api/v1/channels:
     get:
       operationId: listChannels
@@ -364,6 +434,10 @@ paths:
       summary: 호출자가 멤버인 채널 목록
       x-phase: P1
       parameters:
+        - name: archived
+          in: query
+          description: true이면 보관한 항목만 반환한다
+          schema: { type: boolean, default: false }
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -556,7 +630,7 @@ paths:
       operationId: startDiscoveryRun
       tags: [channels]
       summary: 소재 수집 작업 접수
-      description: 등록한 출처를 읽어 후보로 묶는다. 고르지는 않는다. 고르는 것은 예약 실행뿐이다. 요청 본문은 없고, 보내도 읽지 않는다. 다른 Idempotency-Key 로 보내면 다른 실행이지만 같은 항목을 다시 읽어도 신호는 하나다. 입력이 없어 409, 422 는 나오지 않는다.
+      description: 등록한 출처를 읽어 후보로 묶는다. 고르지는 않는다. 고르는 것은 예약 실행뿐이다. 요청 본문은 없고, 보내도 읽지 않는다. 다른 Idempotency-Key 로 보내면 다른 실행이지만 같은 항목을 다시 읽어도 신호는 하나다. 보관한 채널은 409 CONTENT_STATE_CONFLICT 를 돌려준다.
       x-phase: P1
       security: [{ sessionCookie: [], csrfToken: [] }]
       parameters:
@@ -894,6 +968,14 @@ paths:
       summary: 채널의 콘텐츠 목록. 최근에 만든 것부터
       x-phase: P1
       parameters:
+        - name: archived
+          in: query
+          description: true이면 보관한 항목만 반환한다
+          schema: { type: boolean, default: false }
+        - name: q
+          in: query
+          description: 양끝 공백을 뺀 한 줄로 주제 또는 현재 대본 제목을 검색한다. 대소문자를 구분하지 않는 부분 일치
+          schema: { type: string, minLength: 1, maxLength: 200 }
         - $ref: '#/components/parameters/ChannelId'
         - name: state
           in: query
@@ -3318,6 +3400,11 @@ components:
       type: object
       required: [channelId, slug, locale, zoneId, createdAt]
       properties:
+        archivedAt:
+          description: 보관 시각. 미보관이면 null이며 이전 응답에서는 생략될 수 있다
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
         channelId: { $ref: '#/components/schemas/Uuid' }
         slug: { type: string }
         name: { description: 화면에 보일 이름. 이전 버전이 저장한 등록 응답에는 없을 수 있다. 없으면 slug 를 이름으로 본다, type: string }
@@ -3827,6 +3914,11 @@ components:
       type: object
       required: [contentId, channelId, topic, state, version, currentRevision, createdAt, updatedAt]
       properties:
+        archivedAt:
+          description: 보관 시각. 미보관이면 null이며 이전 응답에서는 생략될 수 있다
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
         contentId: { $ref: '#/components/schemas/Uuid' }
         channelId: { $ref: '#/components/schemas/Uuid' }
         topic:

@@ -898,6 +898,17 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 계약 호환 | 최초 web-ci에서 기존 화면의 입력 목록에 새 필드가 포함되어 타입 검사와 빌드가 실패했다. 공통 필드와 확장 계약을 분리했고 allOf의 오류 위치 문제를 필드별 참조로 수정했다. 같은 실행 환경에서 `:apps:api:test --tests '*ProductionSettings*' --tests '*SceneVideo*' --tests '*SceneTool*' --tests '*OpenApiContractTest'` 61건 통과. 메모리에서 생성한 타입으로 제작 설정·API 오류 0건. 로컬 전체 화면 검사는 마크다운 패키지 누락으로 미완료 |
 | 미실행 | 실제 서비스와 기기별 열기·출력 확인(#153), 제작 계획 승인 실행(#46). 원격 backend-ci는 PR에서 확인 |
 
+## 2026-12-30 · 채널과 콘텐츠 보관 및 제목 검색 (#176)
+
+P1-29. 채널은 OWNER, 콘텐츠는 EDITOR 이상이 보관하고 복원한다. V24와 ADR-070에 보관 시각, 진행 중인 작업과 외부 요청의 확인, 새 접수와 보관이 겹칠 때의 잠금 순서를 기록했다.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud에서 `bash /workspace/.content-foundry/test-backend.sh --offline test` | Gradle 성공. API 3,224건 실행, chatgpt-plan은 UP-TO-DATE. `python3 .github/scripts/backend-test-count.py` 보고서 합계 3,302건, 건너뜀 0건 |
+| ArchivePostgresTest, ArchiveUploadPostgresTest | 8건 통과. 권한·반복 요청·제목 필터·이력 보존·접수 경합·외부 결과 미확정·예약 제외와 복원·업로드 재요청 확인 |
+| frontend에서 `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` | 모두 통과. Vitest 25개 파일 671건 |
+| 미실행 | 화면 변경이 없어 로컬 브라우저 E2E는 생략했다. 실제 외부 업로드·공개·계정 연결·유료 호출은 하지 않았다. 원격 CI 결과는 PR에 기록한다. |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

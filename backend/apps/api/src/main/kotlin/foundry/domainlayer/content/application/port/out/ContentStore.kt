@@ -22,7 +22,14 @@ interface ContentStore {
     fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision?
 
     /** 채널의 콘텐츠를 [after] 다음부터 [limit] 개까지. [after] 가 null 이면 처음부터, [state] 가 null 이면 모든 상태다. */
-    fun findByChannel(channelId: UUID, state: ContentState?, after: ContentPosition?, limit: Int): List<Content>
+    fun findByChannel(
+        channelId: UUID,
+        state: ContentState?,
+        after: ContentPosition?,
+        limit: Int,
+        archived: Boolean = false,
+        q: String? = null,
+    ): List<Content>
 
     /** 트랜잭션이 끝날 때까지 콘텐츠를 잠그고 읽는다. 이 채널의 콘텐츠가 아니면 null. */
     fun lock(channelId: UUID, contentId: UUID): Content?

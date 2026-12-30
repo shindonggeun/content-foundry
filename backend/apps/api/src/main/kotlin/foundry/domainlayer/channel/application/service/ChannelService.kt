@@ -53,8 +53,12 @@ class ChannelService(
         }
     }
 
-    fun list(actor: Actor, after: String?, limit: Int): ChannelPage {
-        val found = channels.findByMember(actor.userId, after, limit + 1)
+    fun list(actor: Actor, after: String?, limit: Int, archived: Boolean = false): ChannelPage {
+        val found = if (archived) {
+            channels.findArchivedByMember(actor.userId, after, limit + 1)
+        } else {
+            channels.findByMember(actor.userId, after, limit + 1)
+        }
         val items = found.take(limit)
         return ChannelPage(items, if (found.size > limit) items.last().slug else null)
     }

@@ -49,6 +49,7 @@ class ChannelResponse(
     val locale: String,
     val zoneId: String,
     val createdAt: Instant,
+    val archivedAt: Instant? = null,
 )
 
 class ChannelPageResponse(val items: List<ChannelResponse>, val nextCursor: String?)
@@ -61,10 +62,14 @@ class ChannelController(private val channels: ChannelService, private val json: 
         @AuthenticationPrincipal session: Session,
         @RequestParam(required = false) cursor: String?,
         @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) archived: String? = null,
     ): ChannelPageResponse {
         // cursor 는 앞 쪽의 마지막 slug 다
         if (cursor != null && SLUG.problem(cursor) != null) invalid("cursor", "앞 응답의 nextCursor 여야 합니다")
-        val page = channels.list(session.actor, cursor, parseLimit(limit))
+        val page = channels.list(
+            session.actor, cursor, parseLimit(limit),
+            archived?.let { it.toBooleanStrictOrNull() ?: invalid("archived", "true 나 false 여야 합니다") } ?: false,
+        )
         return ChannelPageResponse(page.items.map { it.toResponse() }, page.nextCursor)
     }
 
@@ -94,7 +99,7 @@ class ChannelController(private val channels: ChannelService, private val json: 
         return channels.rename(session.actor, id, name, request.traceId).toResponse()
     }
 
-    private fun Channel.toResponse() = ChannelResponse(id, slug, name, locale, zoneId, createdAt)
+    private fun Channel.toResponse() = ChannelResponse(id, slug, name, locale, zoneId, createdAt, archivedAt)
 }
 
 private fun requireChannelName(name: String) {
