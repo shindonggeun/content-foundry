@@ -41,7 +41,17 @@ Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 단독 �
 | `merge-approve 123 --evidence 근거` / `merge-revoke 123` | 이슈의 `main` 대상 PR 자동 머지 권한을 부여하거나 회수한다. 소유 경로, 최신 HEAD 필수 CI, GitHub 머지·리뷰 상태를 확인하고 `--match-head-commit`을 쓴다. 실제 머지는 다음 관측에서 확인한다. |
 | `reconcile EFFECT_ID applied\|not-applied --evidence 근거` | 원격 기록으로 확인한 UNKNOWN 요청의 실제 결과를 기록한다. 생성 성공은 `--thread`로 확인한 Cloud 작업자 UUID도 제공한다. |
 
-스케줄러는 1분 PR 점검, 5분 배정을 목표로 한다. 동시에 실행된 예약은 프로세스 잠금과 DB의 마지막 회차 시각으로 제어한다. 원격 요청 지연과 진행 중인 권한 작업에 따라 회차가 늦어질 수 있다. 감독 역할을 잃은 채팅은 스크립트에서 `STALE_OWNER`로 거절된다.
+스케줄러는 5분마다 PR을 점검하고 10분마다 배정을 확인한다. 작업별 마지막 시작 시각과 잠금으로 중복 실행을 막는다. 감독 역할을 잃은 채팅은 `STALE_OWNER`로 거절된다.
+
+### Windows 연속 운영
+
+사용자가 전체 자동 머지와 재배정을 승인한 경우 `resume --continuous --evidence 근거`로 시작한다. 기본 예약은 개별 이슈의 머지 승인을 사용한다. `stop`은 현재 모드를 보존한다. 모드 전환은 정지 후 `status`에서 runner 종료를 확인하고 `resume --no-continuous --evidence 근거` 또는 `resume --continuous --evidence 근거`를 사용한다.
+
+- 연속 운영은 같은 저장소의 모든 열린 main 대상 PR을 살핀다. 최신 커밋의 검사가 한 건 이상이고 전부 성공했으며 리뷰와 머지 상태가 허용할 때만 리베이스 머지한다. GitHub가 이전 머지로 상태를 재계산하면 한 회차 안에서 다시 확인한다. 등록된 작업은 `merge-revoke`로 제외할 수 있다.
+- 활성화 이후 머지한 PR의 연결 이슈는 로컬 Codex가 본문과 변경 파일 목록, 검사 결과로 검토한다. 증거가 있는 체크박스만 갱신하고 남은 항목이 있으면 이슈를 열어 둔다. 검토 도중 이슈가 변경되면 다음 회차에 다시 확인한다.
+- Cloud 목록에서 Ready를 확인한 작업자는 기존 작업 종료 후 환경 확인을 거친다. 열린 PR, 선행 이슈와 담당 경로를 대조하고 독립적인 개발·버그 작업을 기존 슬롯에 배정한다. 미확정 요청은 원격 상태를 대조할 때까지 보류한다.
+- Windows에서 Python 3.12와 `pywinpty` 3.1.2로 검증했다. 감독용 Python 환경에 `python -m pip install pywinpty==3.1.2`로 설치하거나 개별 감독 상태 디렉터리의 `lib`에 설치한다. Cloud 목록 조회에는 가상 터미널을 쓴다. 감독은 `pythonw.exe`가 있으면 이를 사용하며, npm으로 설치한 Codex의 Windows 실행 파일이 하나이면 직접 실행한다. 대화형 제목 변경은 기존 TTY를 사용한다.
+- PC가 켜져 있고 GitHub와 Codex에 로그인되어 있어야 한다. `status`에서 heartbeat, cloud_observation, last_ticks와 policy를 확인한다. 회차 오류는 상태 디렉터리의 `scheduler.log`에 남는다.
 
 ## 신규 제목 설정
 

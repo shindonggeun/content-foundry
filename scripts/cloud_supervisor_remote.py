@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 import time
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from cloud_supervisor_state import NO_CONSOLE_WINDOW, SupervisorError, uuid_text
 
@@ -20,6 +20,13 @@ def codex_cli():
     executable = shutil.which("codex")
     if not executable:
         raise SupervisorError("CODEX_UNAVAILABLE", "Codex CLI 실행 경로를 확인할 수 없습니다.")
+    # npm's Windows shim otherwise starts cmd and Node for each background call.
+    shim = Path(executable)
+    if os.name == "nt" and shim.suffix.lower() == ".cmd" and shim.is_absolute():
+        packages = shim.parent / "node_modules" / "@openai" / "codex" / "node_modules" / "@openai"
+        binaries = list(packages.glob("codex-win32-*/vendor/*-pc-windows-msvc/bin/codex.exe"))
+        if len(binaries) == 1:
+            return str(binaries[0])
     return executable
 
 
