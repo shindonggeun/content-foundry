@@ -1,0 +1,162 @@
+'use client';
+
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useEffect } from 'react';
+import type { VideoToolInfo } from '@/api/video-tools';
+import { UUID } from '@/components/asset-view';
+import { button, heading, section, sectionHeading } from '@/components/styles';
+import { useSession } from '@/session/auth-gate';
+import { applyTool, loadGuide, type GuideData, type GuideScene } from './guide-data';
+import { seconds, videoError } from './manual-tools';
+import { ScenePrompt, ToolPicker } from './scene-panel';
+
+export function SceneVideoGuide() {
+  const contentId = useSearchParams()?.get('id') ?? '';
+  const { user } = useSession();
+  const valid = UUID.test(contentId);
+  return <>
+    <h1 className={heading}>장면 영상 만들기</h1>
+    {valid
+      ? <Guide key={`${user.userId}:${contentId}`} contentId={contentId} userId={user.userId} />
+      : <p role="alert">콘텐츠를 찾을 수 없습니다. 대본 짜기에서 저장한 콘텐츠를 고르세요.</p>}
+    <Link href="/scripts" className={button}>대본 짜기로 돌아가기</Link>
+  </>;
+}
+
+const guideKey = (userId: string, contentId: string) => ['scene-video-guide', userId, contentId] as const;
+
+function Guide({ contentId, userId }: { contentId: string; userId: string }) {
+  const { data, error, isPending, isFetching, refetch } = useQuery({
+    queryKey: guideKey(userId, contentId),
+    queryFn: ({ signal }) => loadGuide(contentId, signal),
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    function refresh() {
+      if (document.visibilityState === 'visible') void refetch({ cancelRefetch: false });
+    }
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('pageshow', refresh);
+    return () => {
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('pageshow', refresh);
+    };
+  }, [refetch]);
+
+  return <>
+    {error && <p role="alert">{videoError(error)}</p>}
+    {isPending && <p role="status">현재 대본과 영상 도구를 불러오는 중입니다.</p>}
+    {data === null && !error && <p>저장한 대본이 없습니다. 대본을 먼저 저장하세요.</p>}
+    {data && !error && <Workspace key={data.revision.revisionId} guide={data} userId={userId} refreshing={isFetching}
+      refresh={() => void refetch({ cancelRefetch: false })} />}
+    {error && <button className={button} type="button" disabled={isFetching} onClick={() => void refetch()}>다시 불러오기</button>}
+  </>;
+}
+
+type WorkspaceProps = {
+  guide: GuideData;
+  userId: string;
+  refreshing: boolean;
+  refresh: () => void;
+};
+
+function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
+  const { revision, tools, scenes } = guide;
+  const client = useQueryClient();
+  const search = useSearchParams();
+  const scope = bytesToHex(sha256(new TextEncoder().encode(`${userId}:${revision.contentId}:${revision.revisionId}`))).slice(0, 24);
+  const current = scenes.find(({ scene }) => search?.get('scene') === `${scope}.${scene.seq}`) ?? scenes[0];
+  const queryKey = guideKey(userId, revision.contentId);
+  const apply = useMutation({
+    mutationFn: ({ tool, targets }: { tool: VideoToolInfo; targets: GuideScene[] }) =>
+      applyTool(client, userId, revision.revisionId, tool, targets),
+    onSuccess: async results => {
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData<GuideData | null>(queryKey, latest => {
+        if (!latest || latest.revision.revisionId !== revision.revisionId) return latest;
+        const updated = new Map(results.filter(result => 'video' in result).map(result => [result.scene.sceneId, result.video]));
+        return {
+          ...latest,
+          scenes: latest.scenes.map(item => {
+            const video = updated.get(item.scene.sceneId);
+            return video ? { scene: item.scene, video, error: null } : item;
+          }),
+        };
+      });
+      // 충돌하거나 응답을 잃은 경우에도 쓰기를 다시 보내지 않고 서버에서 현재 상태를 읽는다.
+      await client.invalidateQueries({ queryKey, exact: true });
+    },
+  });
+
+  if (!current) return <p>이 대본에 장면이 없습니다.</p>;
+  const busy = refreshing || apply.isPending;
+  const issues = apply.data?.filter(result => 'message' in result) ?? [];
+  const applied = (apply.data?.length ?? 0) - issues.length;
+  const { scene, video } = current;
+
+  function selectScene(seq: number) {
+    const params = new URLSearchParams(window.location.search);
+    params.set('scene', `${scope}.${seq}`);
+    window.history.replaceState(null, '', `?${params}`);
+  }
+
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="min-w-0 break-words">{revision.title} · 대본 버전 {revision.revisionNo}</p>
+      <button type="button" className={button} disabled={busy} onClick={refresh}>최신 상태 불러오기</button>
+    </div>
+    <p className="text-sm text-muted">영상 파일을 기기에 보관하세요. 장면에 파일을 연결하는 기능은 준비 중입니다.</p>
+    <nav aria-label="장면 목록" className="flex flex-wrap gap-2">
+      <p className="basis-full text-sm text-muted">장면 {scenes.length}개</p>
+      {scenes.map(({ scene: item, video: snapshot }) => (
+        <button key={item.sceneId} type="button"
+          className={`${button} flex-col py-1 aria-[current=step]:bg-ink aria-[current=step]:text-page`}
+          aria-describedby={`tool-${item.seq}`} aria-label={`장면 ${item.seq}`}
+          aria-current={item.sceneId === scene.sceneId ? 'step' : undefined}
+          onClick={() => selectScene(item.seq)}>
+          장면 {item.seq}
+          <span className="text-xs" id={`tool-${item.seq}`}>
+            {tools.find(tool => tool.tool === snapshot?.prompt.selection.tool)?.name ?? '조회 실패'}
+          </span>
+        </button>
+      ))}
+    </nav>
+    <section className={section} aria-labelledby="all-scene-tools">
+      <h2 className={sectionHeading} id="all-scene-tools">전체 장면 도구 바꾸기</h2>
+      <ToolPicker tools={tools} targets={scenes} all busy={busy}
+        onApply={tool => apply.mutate({ tool, targets: scenes })} />
+    </section>
+    {apply.isPending && <p role="status">영상 도구 선택을 저장하는 중입니다.</p>}
+    {apply.data && !apply.isPending && <>
+      {applied > 0 && <p role="status">{applied}개 장면의 도구를 적용했습니다.</p>}
+      {issues.length > 0 && (
+        <div role="alert" className="rounded-lg bg-danger-soft p-4">
+          <p className="font-semibold">확인이 필요한 장면 {issues.length}개</p>
+          <ul className="mt-2 list-disc pl-5">
+            {issues.map(({ scene, message }) => <li key={scene.sceneId}>장면 {scene.seq} · {message}</li>)}
+          </ul>
+        </div>
+      )}
+    </>}
+    <section className={section} aria-labelledby="scene-details">
+      <h2 className={sectionHeading} id="scene-details">장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
+      <dl className="grid gap-4 sm:grid-cols-2">
+        <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
+        <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
+      </dl>
+      {current.error && <p role="alert">{videoError(current.error)}</p>}
+      {video && <ToolPicker key={`picker:${scene.sceneId}:${video.etag}`} tools={tools} targets={[current]} busy={busy}
+        onApply={tool => apply.mutate({ tool, targets: [current] })}>
+        {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}`} prompt={video.prompt}
+          tools={tools} busy={busy} hasUnappliedChoice={hasUnappliedChoice} />}
+      </ToolPicker>}
+    </section>
+  </>;
+}
