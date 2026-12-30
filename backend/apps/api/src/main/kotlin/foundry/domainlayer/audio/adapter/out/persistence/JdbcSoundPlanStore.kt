@@ -137,7 +137,7 @@ class JdbcSoundPlanStore(private val jdbc: JdbcClient) : SoundPlanStore {
         .sql(
             """
             SELECT t.id AS track_id, t.asset_id, t.title, $RIGHTS_COLUMNS,
-                r.expires_at <= GREATEST(CAST(:at AS timestamptz), now()) AS expired
+                r.expires_at <= GREATEST(CAST(:at AS timestamptz), statement_timestamp()) AS expired
             FROM sound_plans p
             LEFT JOIN sound_plan_items i ON i.plan_id = p.id
             LEFT JOIN audio_tracks t ON t.id = i.track_id

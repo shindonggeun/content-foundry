@@ -1,6 +1,7 @@
 package foundry.domainlayer.audio.application.service
 
 import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.PublicationAudio
 import foundry.domainlayer.audio.domain.model.RightsBlockReason
 import foundry.domainlayer.audio.domain.model.SoundPlan
 import foundry.domainlayer.audio.domain.model.SoundPlanCheck
@@ -179,13 +180,13 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertEquals(spare, plan(target = newDraft()).music?.trackId)
     }
 
-    /** 한 트랜잭션에서는 DB 시각이 멈춰 있어 경계를 정확히 볼 수 있다. */
+    /** 후보 조회 시각까지 유효한 곡만 남긴다. 마이크로초 경계는 예약 공개 검사에서 확인한다. */
     @Test
-    fun `rights end at the moment they expire`() {
+    fun `selection excludes rights expired by the candidate query`() {
         val (ended, lasting) = List(2) { newTrack() }
         val plan = transaction.execute {
-            jdbc.addClearedUntil(ended, evidence, owner, "now()")
-            jdbc.addClearedUntil(lasting, evidence, owner, "now() + interval '1 microsecond'")
+            jdbc.addClearedUntil(ended, evidence, owner, "statement_timestamp()")
+            jdbc.addClearedUntil(lasting, evidence, owner, "statement_timestamp() + interval '1 hour'")
             addPlan()
         }!!
         assertEquals(lasting, plan.music?.trackId)
@@ -292,6 +293,56 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertEquals(listOf(music, emphasis, transition).map(::lastRecordOf), assertCheck(early).rightsRecordIds)
         clear(music)
         assertEquals(listOf("효과음: 다", "효과음: 가"), assertCheck(early).attributions)
+    }
+
+    @Test
+    fun `publication binds the rendered plan and exact rights records to the credited description`() {
+        val silent = plan()
+        val noCredits = PublicationAudio.Prepared(silent.id, emptyList(), "본문")
+        assertEquals(noCredits, plans.preparePublication(channel, silent.id, "본문"))
+        val music = newTrack().also { clear(it, "attributionText" to "작곡가") }
+        val transition = newTrack(effect("TRANSITION")).also { clear(it, "attributionText" to "효과음") }
+        val emphasis = newTrack(effect("EMPHASIS")).also { clear(it, "attributionText" to "작곡가") }
+        val rendered = plan()
+        val records = listOf(music, transition, emphasis).map(::lastRecordOf)
+        val approved = PublicationAudio.Prepared(rendered.id, records, "본문\n\n작곡가\n효과음")
+        assertEquals(approved, plans.preparePublication(channel, rendered.id, "본문"))
+        assertEquals(approved.copy(description = "작곡가\n효과음"), plans.preparePublication(channel, rendered.id, ""))
+        fun check(id: UUID = rendered.id, text: String = "본문") = plans.recheckPublication(channel, id, text, approved)
+        assertEquals(approved, check())
+        assertEquals(PublicationAudio.ApprovalChanged, check(text = "수정"))
+        assertEquals(PublicationAudio.ApprovalChanged, check(plan(request.copy(narrationLufs = -19)).id))
+        clear(music, "attributionText" to "작곡가")
+        assertEquals(PublicationAudio.ApprovalChanged, check())
+        confirmRights(port, session, transition).audioTrack(201)
+        val blocked = check() as PublicationAudio.Blocked
+        assertEquals(transition, blocked.blockers.single().trackId)
+        assertThrows(ResourceNotFoundException::class.java) {
+            plans.recheckPublication(UUID.randomUUID(), rendered.id, "본문", approved)
+        }
+    }
+
+    @Test
+    fun `rights expiring after transaction start block both reuse and publication`() {
+        val track = usable()
+        val rendered = plan()
+        transaction.executeWithoutResult {
+            jdbc.sql("SELECT now()").query().singleRow()
+            jdbc.addClearedUntil(track, evidence, owner, "statement_timestamp()")
+            assertCheck(rendered, track to RightsBlockReason.EXPIRED)
+            assertEquals(null, addPlan().music)
+        }
+    }
+
+    @Test
+    fun `scheduled publication blocks at the instant rights expire`() {
+        val expiry = Instant.parse("2126-01-01T00:00:00Z")
+        val track = newTrack().also { clear(it, "expiresAt" to "$expiry") }
+        val rendered = plan()
+        val approved = plans.preparePublication(channel, rendered.id, "본문") as PublicationAudio.Prepared
+        val result = plans.recheckPublication(channel, rendered.id, "본문", approved, expiry) as PublicationAudio.Blocked
+        assertEquals(track, result.blockers.single().trackId)
+        assertEquals(RightsBlockReason.EXPIRED, result.blockers.single().reason)
     }
 
     @Test

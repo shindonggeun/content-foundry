@@ -6,6 +6,7 @@ import foundry.domainlayer.audio.domain.model.AudioTrackKind
 import foundry.domainlayer.audio.domain.model.EffectPurpose
 import foundry.domainlayer.audio.domain.model.NewSoundPlan
 import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.PublicationAudio
 import foundry.domainlayer.audio.domain.model.SoundPlan
 import foundry.domainlayer.audio.domain.model.SoundPlanCheck
 import foundry.domainlayer.audio.domain.model.SoundPlanRequest
@@ -87,4 +88,30 @@ class SoundPlanService(
      */
     fun checkPublishable(channelId: UUID, planId: UUID, at: Instant? = null): SoundPlanCheck =
         checkRights(plans.findRights(channelId, planId, at) ?: throw ResourceNotFoundException())
+
+    /** 출처를 붙이기 전의 원문을 받는다. 같은 문구를 여러 트랙이 요구해도 한 번만 붙인다. */
+    fun preparePublication(channelId: UUID, planId: UUID, original: String, at: Instant? = null): PublicationAudio {
+        val check = checkPublishable(channelId, planId, at)
+        if (check.blockers.isNotEmpty()) return PublicationAudio.Blocked(check.blockers)
+        val credits = check.attributions.joinToString("\n")
+        val description = when {
+            credits.isEmpty() -> original
+            original.isBlank() -> credits
+            else -> "$original\n\n$credits"
+        }
+        return PublicationAudio.Prepared(planId, check.rightsRecordIds, description)
+    }
+
+    /** 렌더 기록의 계획과 승인한 소리 정보가 일치할 때만 공개용 설명을 돌려준다. */
+    fun recheckPublication(
+        channelId: UUID,
+        renderedPlanId: UUID,
+        original: String,
+        approved: PublicationAudio.Prepared,
+        at: Instant? = null,
+    ): PublicationAudio {
+        val current = preparePublication(channelId, renderedPlanId, original, at)
+        if (current is PublicationAudio.Prepared && current != approved) return PublicationAudio.ApprovalChanged
+        return current
+    }
 }

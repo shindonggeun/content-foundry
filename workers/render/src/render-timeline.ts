@@ -8,7 +8,7 @@ import {openBrowser, renderMedia, renderStill, selectComposition} from '@remotio
 import {VERSION} from 'remotion/version';
 import {assertVoicesAboveMusic} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
-import {parseTimeline} from './parse-timeline.ts';
+import {resolveTimeline, type RenderSoundPlan} from './sound-plan.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
 import {prepareInputs} from './render-inputs.ts';
 import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
@@ -50,8 +50,10 @@ export async function withRenderSession<T>(
 }
 
 /** 타임라인과 입력 파일을 모두 확인하고 렌더할 준비를 한다. 거절할 입력은 여기서 멈춘다. */
-async function prepareTimeline({publicDir, shared}: RenderSession, timelineJson: string, inputDir: string) {
-  const timeline = parseTimeline(JSON.parse(timelineJson));
+async function prepareTimeline(
+  {publicDir, shared}: RenderSession, {timelineJson, inputDir, soundPlan}: Omit<RenderRequest, 'name'>,
+) {
+  const {timeline, ...identity} = resolveTimeline(timelineJson, soundPlan);
   if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
   const style = resolveCaptionStyle(timeline);
   const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
@@ -60,11 +62,12 @@ async function prepareTimeline({publicDir, shared}: RenderSession, timelineJson:
   const inputProps: SceneVideoProps = captionProps(timeline, style);
   const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps});
   const {captionBoxes} = composition.props as SceneVideoProps;
-  return {timeline, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes: captionBoxes!};
+  return {timeline, identity, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes: captionBoxes!};
 }
 
 export interface RenderRequest {
   readonly timelineJson: string;
+  readonly soundPlan?: RenderSoundPlan;
   /** 타임라인의 assets[].file 이 있는 폴더. */
   readonly inputDir: string;
   /** 결과 파일 이름. <name>.mp4 와 <name>.json 을 만든다. */
@@ -72,17 +75,19 @@ export interface RenderRequest {
 }
 
 /** 자동 검사를 모두 통과한 MP4 와 기록만 결과 폴더에 옮긴다. */
-export async function renderTimeline(session: RenderSession, {timelineJson, inputDir, name}: RenderRequest) {
+export async function renderTimeline(session: RenderSession, {name, ...request}: RenderRequest) {
   assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/, 'Render name must be a plain file name');
   const started = performance.now();
-  const {timeline, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes} =
-    await prepareTimeline(session, timelineJson, inputDir);
+  const {timeline, identity, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes} =
+    await prepareTimeline(session, request);
   const inputMilliseconds = Math.round(performance.now() - started);
 
   const draft = join(session.stage, `${name}.mp4`);
   const encodeStarted = performance.now();
   await renderMedia({
     ...session.shared, composition, inputProps,
+    // JPEG 프레임의 전체 범위가 출력에 남지 않도록 BT.709 제한 범위로 변환한다.
+    colorSpace: 'bt709', pixelFormat: 'yuv420p',
     codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft, concurrency: '100%',
   });
   const encodeMilliseconds = Math.round(performance.now() - encodeStarted);
@@ -97,7 +102,7 @@ export async function renderTimeline(session: RenderSession, {timelineJson, inpu
   const {loudnessLufs, truePeakDbtp, longestSilenceMs, longestBlackMs} = measured;
   const report = {
     ...timeline.target, frames: measured.frames,
-    timelineSha256: createHash('sha256').update(timelineJson).digest('hex'),
+    ...identity,
     inputs,
     sceneEffectsVersion: SCENE_EFFECTS_VERSION,
     captionPreset: {id: style.preset.id, version: style.preset.version},
@@ -122,9 +127,9 @@ export async function renderTimeline(session: RenderSession, {timelineJson, inpu
 
 /** 영상을 만들지 않고 고른 프레임만 PNG 로 그린다. */
 export async function renderFrames(
-  session: RenderSession, {timelineJson, inputDir}: Omit<RenderRequest, 'name'>, frames: readonly number[],
+  session: RenderSession, request: Omit<RenderRequest, 'name'>, frames: readonly number[],
 ): Promise<Buffer[]> {
-  const {inputProps, composition} = await prepareTimeline(session, timelineJson, inputDir);
+  const {inputProps, composition} = await prepareTimeline(session, request);
   const images: Buffer[] = [];
   for (const frame of frames) {
     const {buffer} = await renderStill({...session.shared, composition, inputProps, frame, imageFormat: 'png'});

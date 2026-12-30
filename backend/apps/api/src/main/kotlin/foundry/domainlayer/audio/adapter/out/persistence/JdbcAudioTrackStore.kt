@@ -32,7 +32,7 @@ internal const val RIGHTS_COLUMNS =
 
 private const val TRACK_COLUMNS =
     "t.id, t.channel_id, t.asset_id, t.kind, t.title, t.mood, t.bpm, t.loudness_lufs, t.effect_purpose, t.created_at, " +
-        "a.duration_ms, a.source_mode, $RIGHTS_COLUMNS, r.expires_at <= now() AS expired"
+        "a.duration_ms, a.source_mode, $RIGHTS_COLUMNS, r.expires_at <= statement_timestamp() AS expired"
 
 /** `audio_tracks` 나, 방금 쓴 행을 담은 CTE 를 `t` 로 두고 붙인다. */
 private const val TRACK_JOINS = "JOIN assets a ON a.id = t.asset_id $LATEST_RIGHTS"
@@ -170,7 +170,7 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
             """
             SELECT $TRACK_COLUMNS FROM audio_tracks t $TRACK_JOINS
             WHERE t.channel_id = :channelId AND t.kind = :kind
-              AND r.decision = 'CLEARED' AND (r.expires_at IS NULL OR r.expires_at > now())
+              AND r.decision = 'CLEARED' AND (r.expires_at IS NULL OR r.expires_at > statement_timestamp())
             """,
         )
         .param("channelId", channelId)
