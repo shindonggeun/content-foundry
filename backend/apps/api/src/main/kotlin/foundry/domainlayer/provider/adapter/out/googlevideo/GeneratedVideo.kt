@@ -15,13 +15,13 @@ private val mapper = JsonMapper.builder().build()
 private val mp4Brands = setOf("isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1")
 
 /** 공급사 URL을 프로세스에 넘기지 않는다. 손상된 파일과 검사 자체가 불가능한 경우를 구분한다. */
-internal fun validVideo(bytes: ByteArray, durationMs: Int): Boolean {
+internal fun validVideo(bytes: ByteArray, durationMs: Int, ffprobe: String): Boolean {
     if (bytes.size !in 12..MAX_VIDEO_BYTES || bytes.decodeToString(4, 8) != "ftyp") return false
     try {
         val path = Files.createTempFile("generated-", ".mp4")
         try {
             Files.write(path, bytes)
-            val report = probe(path) ?: return false
+            val report = probe(path, ffprobe) ?: return false
             return report.matchesVideo(durationMs)
         } finally {
             Files.deleteIfExists(path)
@@ -50,10 +50,10 @@ private fun JsonNode.matchesVideo(durationMs: Int): Boolean {
     return listOf(video, format).all { it.path("duration").stringValue("").toBigDecimalOrNull()?.compareTo(expected) == 0 }
 }
 
-private fun probe(path: Path): JsonNode? {
+private fun probe(path: Path, ffprobe: String): JsonNode? {
     // count_frames로 끝까지 디코딩한다. 대상을 MOV 계열로 한정하고 외부 데이터 참조는 끈다.
     val process = ProcessBuilder(
-        "ffprobe", "-v", "error", "-threads", "1", "-max_pixels", "2073600", "-err_detect", "explode",
+        ffprobe, "-v", "error", "-threads", "1", "-max_pixels", "2073600", "-err_detect", "explode",
         "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
         "-count_frames", "-show_entries",
         "stream=codec_type,width,height,display_aspect_ratio,duration,nb_frames,nb_read_frames:" +

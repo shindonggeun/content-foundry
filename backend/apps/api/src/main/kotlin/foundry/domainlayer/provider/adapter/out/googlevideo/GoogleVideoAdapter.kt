@@ -88,7 +88,11 @@ internal class VideoSubmission(
     }
 }
 
-internal class GoogleVideoAdapter(private val transport: VideoTransport, private val clock: Clock) {
+internal class GoogleVideoAdapter(
+    private val transport: VideoTransport,
+    private val clock: Clock,
+    private val ffprobe: String = "ffprobe",
+) {
     fun submit(request: VideoSubmission): VideoReceipt {
         requireNoTransaction()
         val body = request.takeBody()
@@ -145,7 +149,7 @@ internal class GoogleVideoAdapter(private val transport: VideoTransport, private
     private fun download(pending: VideoProgress.Processing): VideoProgress {
         val reply = get("/download/v1beta/${pending.file}:download?alt=media", MAX_VIDEO_BYTES)
         if (reply.status != 200) unavailable()
-        return if (validVideo(reply.body, pending.receipt.durationMs)) {
+        return if (validVideo(reply.body, pending.receipt.durationMs, ffprobe)) {
             VideoProgress.Ready(pending.file, reply.body)
         } else VideoProgress.Failed(VideoFailure.FILE)
     }
