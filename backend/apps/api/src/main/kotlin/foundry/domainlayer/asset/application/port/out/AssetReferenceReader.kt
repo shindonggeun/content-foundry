@@ -12,7 +12,10 @@ enum class AssetReferenceKind {
 
 data class AssetReference(val kind: AssetReferenceKind, val id: UUID)
 
-fun interface AssetReferenceReader {
+interface AssetReferenceReader {
+    /** 호출자 트랜잭션이 끝날 때까지 같은 채널의 READY 행에 대한 신규 FK 참조를 차단한다. */
+    fun lockReady(channelId: UUID, assetId: UUID): Boolean
+
     /** 같은 채널의 READY 파일이 아니면 null. 빈 목록은 조회 가능한 참조가 없다는 뜻뿐이다. */
     fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>?
 }
