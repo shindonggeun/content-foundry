@@ -55,7 +55,7 @@ class JobRecoveryLoop(
             do {
                 val changed = recover()
                 changed.forEach { job ->
-                    withLogContext(job.traceId, job.id) {
+                    withLogContext(job.traceId, job.id, job.revision?.contentId) {
                         log.info("{}을 처리했습니다 jobId={} status={} generation={}", target, job.id, job.status, job.dispatchGeneration)
                     }
                 }

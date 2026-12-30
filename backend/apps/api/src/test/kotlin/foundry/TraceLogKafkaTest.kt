@@ -9,6 +9,7 @@ import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.support.KafkaEnv
 import foundry.support.RecordingHandler
+import foundry.support.ReviewedScript
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.addUser
@@ -30,13 +31,18 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.context.ApplicationContext
 import org.springframework.dao.DataAccessException
 import java.util.UUID
 
 /** P5-01. 요청 하나의 traceId 로 세 역할의 로그를 잇는다. */
 @WorkflowTest
 @ExtendWith(OutputCaptureExtension::class)
-class TraceLogKafkaTest @Autowired constructor(private val workflow: Workflow, private val jobs: JobService) {
+class TraceLogKafkaTest @Autowired constructor(
+    private val workflow: Workflow,
+    private val jobs: JobService,
+    private val beans: ApplicationContext,
+) {
     private val env = KafkaEnv("job.discovery.v1", "workflow.events.v1")
     private val admin = workflow.jdbc.addUser(BcryptPasswordHasher(), admin = true)
 
@@ -84,6 +90,23 @@ class TraceLogKafkaTest @Autowired constructor(private val workflow: Workflow, p
             steps.drop(7).filterNot { it.startsWith(published) }.map { it.substringBefore("니다") + "니다" },
         )
         assertEquals(listOf("RETRY_WAIT", "FAILED"), steps.filter { "실패를 적었습니다" in it }.map { it.substringAfter("status=") })
+    }
+
+    @Test
+    fun `a revision job carries the same content id through relay worker and join`(output: CapturedOutput) {
+        val script = ReviewedScript(beans, workflow.actor, workflow.channel)
+        val revision = script.edit()
+        val job = script.start(revision, script.decide(revision))
+        val ids = "[traceId=${job.traceId} jobId=${job.id} contentId=${script.content}]"
+        startRole(env, "orchestrator", "--foundry.relay.poll-interval=100ms").use {
+            startRole(env, "worker", handler = RecordingHandler()).use {
+                eventually { output.all.lines().any { ids in it && "결과 이벤트를 처리했습니다" in it } }
+            }
+        }
+        val lines = output.all.lines().filter { ids in it }
+        listOf("이벤트를 발행했습니다", "명령을 수락했습니다", "작업을 시작합니다", "작업의 결과를 적었습니다").forEach { step ->
+            assertTrue(lines.any { step in it }, step)
+        }
     }
 
     /** 다른 요청이 바꾼 작업도 접수한 요청의 traceId 로 찾는다. 바꾼 요청의 traceId 는 감사 기록에 있다. */

@@ -23,7 +23,7 @@ internal const val CLAIM_DUE_SQL = """
     SET relay_token = :token, relay_lease_until = CURRENT_TIMESTAMP + :ttlSeconds * INTERVAL '1 second'
     FROM due WHERE o.event_id = due.event_id
     RETURNING o.event_id, o.topic_suffix, o.partition_key, o.envelope::text AS envelope, o.created_at,
-        o.envelope ->> 'traceId' AS trace_id, o.job_id
+        o.envelope ->> 'traceId' AS trace_id, o.job_id, o.envelope ->> 'contentId' AS content_id
 """
 
 /** `outbox_events`. 컬럼과 봉투의 값이 다르면 DB 가 거절한다. */
@@ -64,6 +64,14 @@ class JdbcOutboxStore(private val jdbc: JdbcClient, private val json: JsonMapper
                 createdAt = rs.instant("created_at"),
                 traceId = rs.getString("trace_id"),
                 jobId = rs.getObject("job_id", UUID::class.java),
+                // 로그용 값의 결함이 발행을 막지 않게 한다
+                contentId = rs.getString("content_id")?.let { value ->
+                    try {
+                        UUID.fromString(value).takeIf { it.toString() == value }
+                    } catch (_: IllegalArgumentException) {
+                        null
+                    }
+                },
             )
         }
         .list()

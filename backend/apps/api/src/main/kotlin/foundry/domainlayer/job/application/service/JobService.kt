@@ -196,7 +196,7 @@ class JobService(
     /** 롤백된 변경을 했다고 남기지 않는다. 이 요청이 아니라 작업을 접수한 요청의 traceId 를 붙인다. */
     private fun logAfterCommit(job: Job, write: () -> Unit) = TransactionSynchronizationManager.registerSynchronization(
         object : TransactionSynchronization {
-            override fun afterCommit() = withLogContext(job.traceId, job.id, write)
+            override fun afterCommit() = withLogContext(job.traceId, job.id, job.revision?.contentId, write)
         },
     )
 }

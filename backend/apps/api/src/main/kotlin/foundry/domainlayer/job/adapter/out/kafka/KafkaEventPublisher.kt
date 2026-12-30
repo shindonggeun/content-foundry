@@ -59,7 +59,7 @@ class KafkaEventPublisher(private val kafka: KafkaSettings) : EventPublisher, Di
     private fun logSent(event: ClaimedEvent) =
         log.info("이벤트를 발행했습니다 eventId={} topic={}", event.eventId, kafka.topic(event.topicSuffix))
 
-    private fun <T : Any> attempt(event: ClaimedEvent, action: () -> T): T? = withLogContext(event.traceId, event.jobId) {
+    private fun <T : Any> attempt(event: ClaimedEvent, action: () -> T): T? = withLogContext(event.traceId, event.jobId, event.contentId) {
         try {
             action()
         } catch (failure: InterruptedException) {

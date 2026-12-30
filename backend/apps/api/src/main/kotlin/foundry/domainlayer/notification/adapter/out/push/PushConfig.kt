@@ -1,10 +1,12 @@
 package foundry.domainlayer.notification.adapter.out.push
 
 import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
+import foundry.domainlayer.notification.adapter.out.metrics.MeteredPushGateway
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.port.out.PushStore
 import foundry.domainlayer.notification.application.service.NotificationRetention
 import foundry.domainlayer.notification.application.service.PushDispatcher
+import foundry.global.metrics.ExternalCallMetrics
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -54,10 +56,12 @@ class PushConfig {
         retention: NotificationRetention,
         vapid: VapidProperties,
         settings: PushSettings,
+        calls: ExternalCallMetrics,
     ): PushLoop {
         val dispatcher = vapid.takeIf { it.enabled }?.let {
             val signer = VapidSigner(it.publicKey, it.privateKey, it.subject)
-            PushDispatcher(push, webPushGateway(signer, settings.requestTimeout), signer.keyId, settings.claimTtl)
+            val gateway = MeteredPushGateway(webPushGateway(signer, settings.requestTimeout), calls)
+            PushDispatcher(push, gateway, signer.keyId, settings.claimTtl)
         }
         return PushLoop(dispatcher, settings.pollInterval, retention::purge)
     }

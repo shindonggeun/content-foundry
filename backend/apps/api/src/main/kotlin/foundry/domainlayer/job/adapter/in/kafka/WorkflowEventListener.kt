@@ -27,7 +27,7 @@ class WorkflowEventListener(
         val event = record.readOrDeadLetter(
             acknowledgment, WorkflowEvents.CONSUMER_ROLE, deadLetter, log, json::readWorkflowEvent,
         ) ?: return
-        withLogContext(event.traceId, event.jobId) {
+        withLogContext(event.traceId, event.jobId, event.contentId) {
             val result = handle(event)
             checkNotNull(acknowledgment).acknowledge()
             when (result) {
@@ -43,7 +43,7 @@ internal fun JsonMapper.readWorkflowEvent(value: String?): WorkflowEvent {
     val envelope = EnvelopeReader(this, value)
     val jobId = envelope.uuidOrNull("jobId")
     if (envelope.eventType in WorkflowEvents.JOB_RESULTS && jobId == null) throw RejectedEnvelopeException("jobId")
-    return WorkflowEvent(envelope.eventId, envelope.eventType, envelope.traceId, envelope.channelId, jobId)
+    return WorkflowEvent(envelope.eventId, envelope.eventType, envelope.traceId, envelope.channelId, jobId, envelope.contentId)
 }
 
 internal fun workflowEventContainer(

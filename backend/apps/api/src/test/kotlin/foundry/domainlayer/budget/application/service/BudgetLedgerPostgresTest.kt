@@ -1,5 +1,6 @@
 package foundry.domainlayer.budget.application.service
 
+import foundry.domainlayer.budget.adapter.out.metrics.BudgetGauges
 import foundry.domainlayer.budget.domain.model.BlockReason
 import foundry.domainlayer.budget.domain.model.BudgetRequest
 import foundry.domainlayer.budget.domain.model.PeriodUnit
@@ -13,11 +14,17 @@ import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
 import foundry.global.hash.stableHash
+import foundry.global.metrics.MetricsSettings
 import foundry.support.BUDGET_NOW
+import foundry.support.MovableClock
 import foundry.support.PostgresApiTest
 import foundry.support.TestAccount
 import foundry.support.count
+import foundry.support.parseScrape
 import foundry.support.poolUsage
+import foundry.support.value
+import io.micrometer.prometheusmetrics.PrometheusConfig
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -43,6 +50,86 @@ import java.util.UUID
 class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClient, private val ledger: BudgetLedger) {
     private val now = BUDGET_NOW
     private val tomorrow = now + Duration.ofDays(1)
+
+    @Test
+    fun `quota gauges combine active accounts but preserve the highest ratio and expire`() {
+        val at = Instant.parse("2041-03-15T03:00:00Z")
+        val clock = MovableClock(at)
+        val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+        val settings = MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(15))
+        val gauges = BudgetGauges(jdbc, registry, settings, clock)
+        val labels = arrayOf("provider" to "fake", "pool" to "per_month", "unit" to "images")
+        fun value(name: String) = parseScrape(registry.scrape()).value("foundry_quota_$name", *labels)
+        fun open() = parseScrape(registry.scrape()).value("foundry_provider_requests_unresolved", "provider" to "fake")
+        val account = TestAccount(jdbc)
+        account.pool("4", at = at)
+        val second = TestAccount(jdbc, SourceMode.OFFICIAL_API)
+        val pool = second.pool("16", at = at)
+        TestAccount(jdbc, SourceMode.OFFICIAL_API, enabled = false).pool("0", at = at)
+        val blocked = TestAccount(jdbc, SourceMode.MANUAL_IMPORT).pool("0", at = at)
+        ledger.changePolicy(blocked, 1, BigDecimal.ZERO, blocked = true)
+        gauges.sample()
+        val before = open()
+        assertTrue(value("observation_age_seconds").isNaN())
+        assertEquals(1.0, value("observation_stale"))
+        val request = held(account.command("3"), at)
+        ledger.observe(pool, BigDecimal.TEN, at, at)
+        gauges.sample()
+        assertEquals(0.0, value("observation_stale"))
+        assertEquals(0.0, value("observation_age_seconds"))
+        assertEquals(before + 1, open())
+        assertEquals(3.0, value("used"))
+        assertEquals(20.0, value("limit"))
+        assertEquals(0.75, value("max_ratio"))
+        assertFalse(registry.scrape().contains(account.id.toString()))
+        ledger.release(request.id, at)
+        clock.advance(Duration.ofHours(25))
+        assertTrue(value("used").isNaN())
+        assertTrue(open().isNaN())
+        gauges.sample()
+        assertEquals(1.0, value("observation_stale"))
+        assertEquals(90000.0, value("observation_age_seconds"))
+        assertEquals(0.0, value("used"))
+        assertEquals(before, open())
+        clock.advance(Duration.ofDays(31))
+        gauges.sample()
+        assertTrue(value("limit").isNaN())
+    }
+
+    @Test
+    fun `unknown budget labels stay bounded and a failed query clears the previous sample`() {
+        val account = UUID.randomUUID()
+        jdbc.sql("INSERT INTO provider_accounts (id, provider, label, source_mode) VALUES (?, 'PRIVATE_PROVIDER', ?, 'MOCK')")
+            .params(account, account.toString()).update()
+        jdbc.sql(
+            """
+            INSERT INTO quota_pools
+                (id, account_id, pool_kind, unit, period_key, starts_at, ends_at, period_unit, reset_timezone, app_limit, created_at)
+            VALUES (?, ?, 'PRIVATE_POOL', 'USD', 'test', '2042-01-01', '2042-02-01', 'NONE', 'UTC', 7, CURRENT_TIMESTAMP)
+            """,
+        ).params(UUID.randomUUID(), account).update()
+        val registry = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+        val settings = MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(15))
+        var down = false
+        val flaky = object : JdbcClient by jdbc {
+            override fun sql(sql: String): JdbcClient.StatementSpec {
+                check(!down) { "temporarily unavailable" }
+                return jdbc.sql(sql)
+            }
+        }
+        val gauges = BudgetGauges(flaky, registry, settings, MovableClock(Instant.parse("2042-01-15T12:00:00Z")))
+        fun limit() = parseScrape(registry.scrape()).value("foundry_quota_limit", "provider" to "other", "pool" to "other", "unit" to "usd")
+        gauges.sample()
+        assertFalse("private_" in registry.scrape().lowercase())
+        assertEquals(7.0, limit())
+        down = true
+        assertThrows(IllegalStateException::class.java) { gauges.sample() }
+        assertTrue(limit().isNaN())
+        assertEquals(1.0, parseScrape(registry.scrape()).value("foundry_budget_sample_failures_total"))
+        down = false
+        gauges.sample()
+        assertEquals(7.0, limit())
+    }
 
     /** P1-18. 세 실행이 같은 잠금을 기다리다 차례로 들어온다. */
     @Test

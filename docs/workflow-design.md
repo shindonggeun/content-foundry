@@ -273,4 +273,4 @@ heartbeat 15초, lease 60초로 시작한다. heartbeat 주기는 lease의 1/3�
 
 브로커 lag와 별도로 `READY` 지연, 이미 ACK한 `RUNNING` 수와 oldest age, outbox pending age, lease 만료, 시도 횟수, 포화 시간, DLT 증가량, 미해결 외부 요청을 확인한다. 로그의 `traceId`, `eventId`, `jobId`, generation으로 상관 분석한다. 외부 토큰, 원문 전체, presigned URL 및 발행 세션 URL은 로그에 포함하지 않는다.
 
-지표 이름, 라벨, 로그 식별자, 경고 기준은 [운영 지표](observability.md)에 있다. 미해결 외부 요청은 #23이 더한다. 포화 시간은 따로 재지 않고 `READY` 지연과 `RUNNING` 수로 본다.
+지표 이름, 라벨, 로그 식별자, 경고 기준은 [운영 지표](observability.md)에 있다. 미해결 외부 요청은 공급사별로 예약·제출·결과 불명 상태를 합산한다. revision 작업의 로그에는 contentId를 함께 남긴다. 포화 시간은 따로 재지 않고 `READY` 지연과 `RUNNING` 수로 본다.

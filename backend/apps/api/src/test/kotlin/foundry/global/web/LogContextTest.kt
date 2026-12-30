@@ -39,8 +39,8 @@ class LogContextTest @Autowired constructor(
     fun `the outer ids come back after nested work`() {
         val (outer, inner) = List(2) { UUID.randomUUID() }
         withLogContext("trace-outer", outer) {
-            withLogContext("trace-inner", inner) {
-                assertEquals(listOf("trace-inner", "$inner", null), ids())
+            withLogContext("trace-inner", inner, outer) {
+                assertEquals(listOf("trace-inner", "$inner", "$outer"), ids())
             }
             assertEquals(listOf("trace-outer", "$outer", null), ids())
             withLogContext(null) { assertEquals(listOf("trace-outer", "$outer", null), ids(), "모르는 값은 바꾸지 않는다") }
@@ -53,7 +53,7 @@ class LogContextTest @Autowired constructor(
         val failure = IllegalStateException()
         withLogContext("trace-outer") {
             val thrown = assertThrows(IllegalStateException::class.java) {
-                withLogContext("trace-inner", UUID.randomUUID()) { throw failure }
+                withLogContext("trace-inner", UUID.randomUUID(), UUID.randomUUID()) { throw failure }
             }
             assertTrue(thrown === failure)
             assertEquals(listOf("trace-outer", null, null), ids())

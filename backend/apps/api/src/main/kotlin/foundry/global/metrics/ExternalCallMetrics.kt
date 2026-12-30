@@ -4,9 +4,9 @@ import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import java.util.concurrent.TimeUnit
 
-enum class CallTarget { PROVIDER_FAKE, STORAGE }
+enum class CallTarget { PROVIDER_FAKE, STORAGE, WEB_PUSH }
 
-enum class CallOperation { SUBMIT, POLL, COLLECT, FIND, PUT, PUT_IF_ABSENT, EXISTS, OPEN, DELETE, DELETE_UPLOADS }
+enum class CallOperation { SUBMIT, POLL, COLLECT, FIND, PUT, PUT_IF_ABSENT, EXISTS, OPEN, DELETE, DELETE_UPLOADS, SEND }
 
 enum class CallOutcome { OK, REJECTED, LOST, UNAVAILABLE, NOT_FOUND, ERROR }
 
@@ -17,11 +17,20 @@ class ExternalCallMetrics(private val registry: MeterRegistry) {
         operations.forEach { operation -> outcomes.forEach { timer(target, operation, it) } }
 
     /** 실패의 뜻은 포트마다 달라 부르는 쪽이 [outcomeOf] 로 정한다. */
-    fun <T> timed(target: CallTarget, operation: CallOperation, outcomeOf: (Throwable) -> CallOutcome, call: () -> T): T {
+    fun <T> timed(target: CallTarget, operation: CallOperation, outcomeOf: (Throwable) -> CallOutcome, call: () -> T): T =
+        timedResult(target, operation, { CallOutcome.OK }, outcomeOf, call)
+
+    fun <T> timedResult(
+        target: CallTarget,
+        operation: CallOperation,
+        resultOf: (T) -> CallOutcome,
+        outcomeOf: (Throwable) -> CallOutcome,
+        call: () -> T,
+    ): T {
         val started = System.nanoTime()
         var outcome = CallOutcome.OK
         try {
-            return call()
+            return call().also { outcome = resultOf(it) }
         } catch (failure: Throwable) {
             outcome = outcomeOf(failure)
             throw failure

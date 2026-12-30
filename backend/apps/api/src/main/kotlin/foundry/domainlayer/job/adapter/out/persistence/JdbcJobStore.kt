@@ -226,7 +226,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = :jobId AND status = 'READY' AND dispatch_generation = :generation
                 RETURNING id, channel_id, type, dispatch_generation, attempt, max_attempts, lease_token, trace_id,
-                    input::text AS input
+                    input::text AS input,
+                    (SELECT r.content_id FROM content_revisions r WHERE r.id = jobs.revision_id) AS content_id
                 """,
             )
             .param("workerId", workerId)
@@ -246,6 +247,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                     traceId = rs.getString("trace_id"),
                     input = json.readValue(rs.getString("input"), object : TypeReference<Map<String, String>>() {}),
                     commandEventId = commandEventId,
+                    contentId = rs.getObject("content_id", UUID::class.java),
                 )
             }
             .single()

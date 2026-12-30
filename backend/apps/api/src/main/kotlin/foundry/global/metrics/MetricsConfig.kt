@@ -35,6 +35,11 @@ class MetricsSettings(val port: Int?, bindAddress: String, allowedHosts: List<St
     }
 }
 
+/** orchestrator가 작업 상태를 읽는 스레드에서 차례로 실행한다. 추가 DB 연결을 점유하지 않는다. */
+fun interface StateProbe {
+    fun sample()
+}
+
 /** `foundry_*` 미터는 여기와 도메인의 `metrics` 어댑터에서만 만든다. 이름과 라벨 규칙은 `docs/observability.md` 에 있다. cli 는 재지 않는다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!cli")

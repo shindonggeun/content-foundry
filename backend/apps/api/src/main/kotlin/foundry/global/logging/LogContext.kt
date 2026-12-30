@@ -15,8 +15,10 @@ internal object LogKeys {
  *
  * 끝나면 바깥 값을 되돌린다. `MDC.putCloseable` 은 닫을 때 지우기만 해서, 겹쳐 쓰면 뒤 로그의 traceId 가 사라진다.
  */
-internal inline fun <T> withLogContext(traceId: String?, jobId: UUID? = null, work: () -> T): T {
-    val before = putLogContext(mapOf(LogKeys.TRACE_ID to traceId, LogKeys.JOB_ID to jobId?.toString()))
+internal inline fun <T> withLogContext(traceId: String?, jobId: UUID? = null, contentId: UUID? = null, work: () -> T): T {
+    val before = putLogContext(
+        mapOf(LogKeys.TRACE_ID to traceId, LogKeys.JOB_ID to jobId?.toString(), LogKeys.CONTENT_ID to contentId?.toString()),
+    )
     try {
         return work()
     } finally {

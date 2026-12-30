@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.job.domain.model.DeadLetterReason
 import foundry.domainlayer.job.domain.model.IgnoreReason
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.metrics.CallOperation
 import foundry.global.metrics.CallOutcome
 import foundry.global.metrics.CallTarget
@@ -73,6 +74,7 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
                         countDeadLetters(orchestrator, worker)
 
                         val (web, state, work) = listOf(api, orchestrator, worker).map { it.series() }
+                        assertTrue(state.value("foundry_provider_requests_unresolved", "provider" to "fake").isFinite())
                         assertTrue(state.value("foundry_outbox_published_total", "result" to "acked") >= 3.0)
                         assertEquals(3.0, work.value("foundry_job_queue_wait_seconds_count", "job_type" to "discovery_run"))
                         val uris = web.filter { it.name == "http_server_requests_seconds_count" }.map { it.labels.getValue("uri") }.toSet()
@@ -175,12 +177,16 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
 
         /** `docs/observability.md` 의 라벨 규칙. 키나 값을 더하면 함께 고친다. */
         val ALLOWED = mapOf(
+            "provider" to setOf("fake", "openai", "google", "elevenlabs", "youtube", "other"),
+            "pool" to setOf("per_day", "per_month", "per_none", "other"),
+            "unit" to labels(UsageUnit.entries),
             "job_type" to labels(JobType.entries) + "other",
             "status" to setOf(
                 "waiting_dependency", "ready", "running", "retry_wait", "awaiting_input", "blocked", "needs_reconciliation",
             ),
             "result" to setOf(
-                "accepted", "duplicate", "ignored", "error", "extended", "rejected", "succeeded", "lease_lost", "acked", "failed",
+                "processed", "skipped", "accepted", "duplicate", "ignored", "error", "extended", "rejected",
+                "succeeded", "lease_lost", "acked", "failed",
                 "retry_wait", "needs_reconciliation", "ready", "published", "unconfirmed",
             ),
             "reason" to labels(IgnoreReason.entries) + labels(DeadLetterReason.entries) + "none",
