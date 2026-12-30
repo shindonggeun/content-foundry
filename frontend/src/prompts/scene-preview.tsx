@@ -42,12 +42,12 @@ export function readScript(answer: string): Script | string {
   return { title, scenes };
 }
 
-export function ScenePreview({ result }: { result: Script | string }) {
+export function ScenePreview({ result, labels }: { result: Script | string; labels?: string[] }) {
   if (typeof result === 'string') return <p role="alert">{result}</p>;
   return <div className="flex flex-col gap-3 break-words">
     <h3 className="font-semibold">{result.title} · 장면 {result.scenes.length}개</h3>
     {result.scenes.map((scene, index) => <article key={index} className="rounded-lg bg-surface p-4 whitespace-pre-wrap">
-      <strong>장면 {index + 1} · {scene.durationMs / 1000}초</strong>
+      <strong>장면 {index + 1}{labels?.[index] && labels[index] !== '장면 ' + (index + 1) && ` · ${labels[index]}`} · {scene.durationMs / 1000}초</strong>
       <p>{scene.narration}</p>
       <p className="text-muted">자막 · {scene.caption}</p>
       {scene.imagePrompt && <p>이미지 · {scene.imagePrompt}</p>}

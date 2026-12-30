@@ -16,9 +16,10 @@ import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
 import { parseProductionOutline } from './production-outline';
 import { ProductionOutlinePreview } from './production-outline-preview';
+import { readingTenths, spliceFrame, suggestedOffset, type Marker } from './scene-splitting';
 import { ScenePreview } from './scene-preview';
 import {
-  keepSourceNewlines, mergeScenes, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint, seedPaste,
+  changeFrame, frameOf, keepSourceNewlines, mergeScenes, preparePaste, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint,
   sourceForDisplay, splitScene, type PasteReceipt, type PasteWork,
 } from './paste-script-draft';
 
@@ -90,14 +91,14 @@ export function PasteScript({ target }: { target: Content }) {
     if (!source.trim() || needsReview || save.isPending || submitting.current) return;
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
     // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
-    const edit = outline ? {
+    const prepared = outline ? { edit: {
       title: target.topic.title,
       scenes: outline.scenes.map(({ narration, durationMs }) => {
         const text = sourceForDisplay(narration);
         return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
       }),
-    } : seedPaste(source, target.topic.title);
-    writeWork({ version: target.version, edit });
+    } } : preparePaste(source, target.topic.title);
+    writeWork({ version: target.version, ...prepared });
     if (outline) requestAnimationFrame(() => titleField.current?.focus());
     writeReceipt(null);
     save.reset();
@@ -160,14 +161,14 @@ export function PasteScript({ target }: { target: Content }) {
             setErrors([]);
           }} />
         </label>
-        <PasteScenes scenes={work.edit.scenes} onEdit={scenes => {
-          writeWork({ ...work, edit: { ...work.edit, scenes } });
+        <PasteScenes work={work} onEdit={next => {
+          writeWork(next);
           setErrors([]);
         }} />
       </fieldset>
       <details className="rounded-lg bg-surface p-4">
         <summary className="cursor-pointer font-medium">대본 미리보기</summary>
-        <div className="mt-3"><ScenePreview result={work.edit} /></div>
+        <div className="mt-3"><ScenePreview result={work.edit} labels={work.markers?.map(marker => marker.label)} /></div>
       </details>
       {policy === 'review' && <p>변경한 대본과 장면을 다시 승인해야 합니다.</p>}
       {policy === 'readonly' && <p role="status">현재 상태에서는 대본을 저장할 수 없습니다. 이 기기의 초안은 유지됩니다.</p>}
@@ -205,26 +206,87 @@ export function PasteScript({ target }: { target: Content }) {
   </section>;
 }
 
-function PasteScenes({ scenes, onEdit }: { scenes: Edit['scenes']; onEdit: (scenes: Edit['scenes']) => void }) {
+function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWork) => void }) {
   const narration = useRef(new Map<number, HTMLTextAreaElement>());
   const [splitError, setSplitError] = useState<number>();
-  type EditableScene = Edit['scenes'][number];
+  const frame = frameOf(work);
+  const { scenes, markers } = frame;
+  const estimates = scenes.map(scene => readingTenths(scene.narration));
+  const undo = work.undo?.[0];
+  const redo = work.redo?.[0];
 
-  function replaceScene(index: number, count: number, ...items: Edit['scenes']) {
-    const next = scenes.slice();
-    next.splice(index, count, ...items);
-    onEdit(next);
+  function replace(index: number, count: number, items: Edit['scenes'], labels: Marker[]) {
+    onEdit(changeFrame(work, spliceFrame(frame, index, count, items, labels), 'structure'));
     setSplitError(undefined);
+  }
+
+  function split(index: number, offset: number) {
+    const parts = splitScene(scenes[index], offset);
+    if (!parts) {
+      setSplitError(index);
+      narration.current.get(index)?.focus();
+      return;
+    }
+    const marker = markers[index];
+    const mirrored = scenes[index].caption === scenes[index].narration;
+    if (!mirrored) parts[1].caption = parts[1].narration;
+    replace(index, 1, parts, [marker, {
+      label: marker.label, continuation: true, captionJoin: mirrored ? 'direct' : 'generated',
+    }]);
+  }
+
+  function merge(index: number) {
+    const first = scenes[index];
+    const next = scenes[index + 1];
+    const combined = mergeScenes(first, next);
+    const left = markers[index];
+    const right = markers[index + 1];
+    // 커서로 나눈 조각 사이에는 새 줄을 추가하지 않는다.
+    if (right.continuation) {
+      combined.narration = first.narration + next.narration;
+      if (right.captionJoin === 'direct') combined.caption = first.caption + next.caption;
+      if (right.captionJoin === 'generated') combined.caption = first.caption;
+    }
+    const labels = [left.label, right.label].flatMap(value => value.split(' · ')).filter(Boolean);
+    const label = [...new Set(labels)].join(' · ');
+    const captionJoin = left.captionJoin === 'generated' ? undefined : left.captionJoin;
+    replace(index, 2, [combined], [{ ...left, label, captionJoin }]);
   }
 
   return <>
     <h3 className={sectionHeading}>장면 {scenes.length}개</h3>
-    <p className="text-sm text-muted">내레이션에 커서를 놓고 장면을 나누세요. 내레이션과 같은 자막도 나뉩니다.
-      다른 자막과 프롬프트는 앞 장면에 남습니다.</p>
+    <p>예상 낭독 시간 합계 {estimates.reduce((sum, time) => sum + time, 0) / 10}초</p>
+    <p className="text-sm text-muted">공백을 빼고 초당 5자, 문장부호마다 0.3초 쉬는 기준입니다. 저장할 길이는 따로 조정하세요.
+      내레이션에 커서를 놓고 나누면 같은 자막도 나뉩니다. 별도 자막과 프롬프트는 앞 장면에 남고, 뒤 장면은 내레이션으로 자막을 채웁니다.</p>
+    {(undo || redo) && <div className="flex flex-wrap gap-2">
+      <button type="button" className={button} disabled={!undo} onClick={() => {
+        if (undo) onEdit(changeFrame(work, undo, 'undo'));
+        setSplitError(undefined);
+      }}>장면 편집 실행 취소</button>
+      <button type="button" className={button} disabled={!redo} onClick={() => {
+        if (redo) onEdit(changeFrame(work, redo, 'redo'));
+        setSplitError(undefined);
+      }}>다시 실행</button>
+    </div>}
     {scenes.map((scene, index) => {
-      const patch = (values: Partial<EditableScene>) => replaceScene(index, 1, { ...scene, ...values });
+      const suggested = suggestedOffset(scene.narration);
+      const patch = (values: Partial<typeof scene>) => {
+        const next = scenes.slice();
+        next[index] = { ...scene, ...values };
+        const labels = markers.slice();
+        if (values.caption !== undefined) {
+          labels[index] = { ...labels[index], captionJoin: undefined };
+          if (labels[index + 1]?.captionJoin === 'direct') labels[index + 1] = { ...labels[index + 1], captionJoin: undefined };
+        }
+        onEdit(changeFrame(work, { scenes: next, markers: labels }, { field: index + ':' + Object.keys(values)[0] }));
+        setSplitError(undefined);
+      };
       return <fieldset key={index} className="grid min-w-0 gap-3 rounded-xl bg-surface p-4 sm:grid-cols-2">
         <legend className="px-1 font-semibold">장면 {index + 1}</legend>
+        <div className="flex flex-wrap items-center gap-2 wrap-anywhere sm:col-span-2">
+          {markers[index].label && <strong>{markers[index].label}</strong>}
+          <span className="text-sm text-muted">예상 낭독 {estimates[index] / 10}초</span>
+        </div>
         {fields.map(([key, label]) => (
           <label key={key} className="min-w-0">{label}
             <textarea className={`${input} block py-2`} rows={3} value={scene[key] ?? ''}
@@ -235,24 +297,20 @@ function PasteScenes({ scenes, onEdit }: { scenes: Edit['scenes']; onEdit: (scen
         <label>길이(ms)<input className={input} type="number" min={1} max={60000} value={scene.durationMs || ''}
           onChange={event => patch({ durationMs: Number(event.target.value) })} /></label>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <button type="button" className={button} disabled={scenes.length >= 60} onClick={() => {
-            const parts = splitScene(scene, narration.current.get(index)?.selectionStart ?? 0);
-            if (parts) replaceScene(index, 1, ...parts);
-            else {
-              setSplitError(index);
-              narration.current.get(index)?.focus();
-            }
-          }}>장면 나누기</button>
+          <button type="button" className={button} disabled={scenes.length >= 60}
+            onClick={() => split(index, narration.current.get(index)?.selectionStart ?? 0)}>장면 나누기</button>
+          {suggested !== null && <button type="button" className={button} disabled={scenes.length >= 60}
+            onClick={() => split(index, suggested)}>문단·문장 경계에서 나누기</button>}
           <button type="button" className={button} disabled={index === scenes.length - 1}
-            onClick={() => replaceScene(index, 2, mergeScenes(scene, scenes[index + 1]))}>다음 장면과 합치기</button>
+            onClick={() => merge(index)}>다음 장면과 합치기</button>
           <button type="button" className={button} disabled={scenes.length === 1} onClick={() => {
-            if (window.confirm(`장면 ${index + 1}을 삭제할까요?`)) replaceScene(index, 1);
+            if (window.confirm(`장면 ${index + 1}을 삭제할까요?`)) replace(index, 1, [], []);
           }}>장면 삭제</button>
         </div>
         {splitError === index && <p role="alert" className="sm:col-span-2">내레이션 중간에 커서를 놓고 길이를 2밀리초 이상으로 입력하세요.</p>}
       </fieldset>;
     })}
     <button type="button" className={button} disabled={scenes.length >= 60}
-      onClick={() => replaceScene(scenes.length, 0, blankScene())}>장면 추가</button>
+      onClick={() => replace(scenes.length, 0, [blankScene()], [{ label: '' }])}>장면 추가</button>
   </>;
 }

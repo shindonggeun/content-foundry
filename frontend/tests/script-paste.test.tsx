@@ -240,3 +240,75 @@ it('장면 나누기와 합치기에서 글, 두 프롬프트와 전체 시간�
     durationMs: 5001, narration: '첫 글\n둘째 글', caption: '자막', imagePrompt: '그림\n새 그림', videoPrompt: '영상\n새 영상',
   });
 });
+
+it('GPS 장면을 나누고 합친 뒤 새로고침해도 구분, 작성한 필드, 실행 취소와 다시 실행이 남는다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  const original = '# GPS\n**[도입]**\n시작.\n**[설명]**\n위성 신호를 분석한다.\n**[마무리]**\n끝.';
+  seed(original);
+  const group = (n: number) => within(screen.getByRole('group', { name: '장면 ' + n }));
+  const field = (n: number, name: string) => group(n).getByLabelText<HTMLTextAreaElement>(name);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  expect(group(2).getByText('설명')).toBeTruthy();
+  change(field(2, '자막'), '직접 쓴 자막');
+  change(field(2, '이미지 프롬프트'), '위성 사진');
+  change(field(2, '영상 프롬프트'), '시계 확대');
+  change(field(2, '길이(ms)'), '5101');
+  field(2, '내레이션').setSelectionRange(3, 3);
+  fireEvent.click(group(2).getByRole('button', { name: '장면 나누기' }));
+  expect(field(2, '내레이션').value + field(3, '내레이션').value).toBe('위성 신호를 분석한다.');
+  change(field(3, '자막'), '추가 자막');
+  change(field(3, '이미지 프롬프트'), '지도');
+  fireEvent.click(group(2).getByRole('button', { name: '다음 장면과 합치기' }));
+  cleanup();
+  renderApp(<ScriptsPage />);
+  await screen.findByLabelText('대본 원문');
+  expect(source().value).toBe(original);
+  expect(field(2, '내레이션').value).toBe('위성 신호를 분석한다.');
+  expect(field(2, '자막').value).toBe('직접 쓴 자막\n추가 자막');
+  expect(field(2, '이미지 프롬프트').value).toBe('위성 사진\n지도');
+  expect(field(2, '영상 프롬프트').value).toBe('시계 확대');
+  expect(field(2, '길이(ms)').value).toBe('5101');
+  click('장면 편집 실행 취소');
+  expect(field(3, '자막').value).toBe('추가 자막');
+  expect(group(4).getByText('마무리')).toBeTruthy();
+  click('다시 실행');
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  const sent = JSON.parse(String(api.callsTo(patch)[0].init.body));
+  expect(sent.scenes[1]).toEqual({
+    durationMs: 5101, narration: '위성 신호를 분석한다.', caption: '직접 쓴 자막\n추가 자막',
+    imagePrompt: '위성 사진\n지도', videoPrompt: '시계 확대',
+  });
+});
+
+it('긴 설명은 제안 버튼을 눌러야 나뉘고 실행 취소하면 원래 한 장면으로 돌아간다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  const text = '위성과 수신기의 거리를 구합니다. '.repeat(8);
+  seed(text);
+  expect(screen.getAllByLabelText('내레이션')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: '문단·문장 경계에서 나누기' }));
+  const fields = screen.getAllByLabelText<HTMLTextAreaElement>('내레이션');
+  expect(fields).toHaveLength(2);
+  expect(fields.map(f => f.value).join('')).toBe(text);
+  fireEvent.click(screen.getByRole('button', { name: '장면 편집 실행 취소' }));
+  expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe(text);
+});
+
+it('나눈 뒤 내레이션만 고쳐도 연속 병합에서 자막 원문과 표제를 중복 없이 유지한다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed('[도입]\n가나다라\n[설명]\n마바사');
+  const field = screen.getAllByLabelText<HTMLTextAreaElement>('내레이션')[0];
+  field.setSelectionRange(2, 2);
+  fireEvent.click(screen.getAllByRole('button', { name: '장면 나누기' })[0]);
+  change(field, '수정');
+  for (const i of [1, 0]) fireEvent.click(screen.getAllByRole('button', { name: '다음 장면과 합치기' })[i]);
+  expect(screen.getByText('도입 · 설명')).toBeTruthy();
+  expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('수정다라\n마바사');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('가나다라\n마바사');
+});

@@ -151,6 +151,83 @@ for (const width of [360, 1280]) {
     expect((await unrelatedContent.json() as Content).currentRevision).toBeNull();
     expect(unrelated).toEqual([]);
   });
+
+  test(`GPS 대본 ${width}px · 커서로 나눈 장면을 새로고침 후 합쳐 저장한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await logIn(page, '/scripts');
+    const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+    const target = await createScriptTarget(page, csrfToken, '위치 찾기');
+    const path = `/api/v1/contents/${target.contentId}`;
+    await page.reload();
+    await selectTarget(page, target);
+    await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+
+    const title = 'GPS는 어떻게 위치를 찾을까요?';
+    const opening = '휴대전화는 어떻게 위치를 알까요?';
+    const continuation = ' GPS 위성이 그 단서를 줍니다.';
+    const explanation = '여러 위성의 신호가 도착하는 시간을 비교합니다.';
+    const closing = '그 차이로 지도 위의 내 위치를 찾습니다.';
+    const original = [
+      `# ${title}`, `**[도입]**\n${opening}${continuation}`, `**[설명]**\n${explanation}`, `**[마무리]**\n${closing}`,
+    ].join('\n\n');
+    const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await raw.fill(original);
+    await page.getByRole('button', { name: '편집 초안 만들기', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: '대본 제목', exact: true })).toHaveValue(title);
+    await expect(page.getByRole('textbox', { name: '내레이션', exact: true })).toHaveCount(3);
+    const scene = (number: number) => page.getByRole('group', { name: `장면 ${number}`, exact: true });
+    const field = (number: number, name: string) => scene(number).getByRole('textbox', { name, exact: true });
+    for (const [index, label] of ['도입', '설명', '마무리'].entries()) {
+      await expect(scene(index + 1).getByText(label, { exact: true })).toBeVisible();
+    }
+
+    const caption = 'GPS로 위치 찾기';
+    const imagePrompt = '지구 주위의 GPS 위성 그림';
+    const videoPrompt = '위성에서 휴대전화로 이어지는 신호';
+    await field(1, '자막').fill(caption);
+    await field(1, '이미지 프롬프트').fill(imagePrompt);
+    await field(1, '영상 프롬프트').fill(videoPrompt);
+    await field(1, '내레이션').evaluate((element, offset) => {
+      const narration = element as HTMLTextAreaElement;
+      narration.focus();
+      narration.setSelectionRange(offset, offset);
+    }, opening.length);
+    await scene(1).getByRole('button', { name: '장면 나누기', exact: true }).click();
+    await expect(field(2, '내레이션')).toHaveValue(continuation);
+
+    await page.reload();
+    await expect(raw).toHaveValue(original);
+    await expect(page.getByRole('textbox', { name: '내레이션', exact: true })).toHaveCount(4);
+    await expect(field(1, '내레이션')).toHaveValue(opening);
+    await expect(field(2, '내레이션')).toHaveValue(continuation);
+    for (const [name, value] of [['자막', caption], ['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]]) {
+      await expect(field(1, name)).toHaveValue(value);
+      await expect(field(2, name)).toHaveValue(name === '자막' ? continuation : '');
+    }
+
+    await scene(2).getByRole('button', { name: '다음 장면과 합치기', exact: true }).click();
+    await expect(scene(2).getByText('도입 · 설명', { exact: true })).toBeVisible();
+    const narration = `${continuation}\n${explanation}`;
+    await expect(field(2, '내레이션')).toHaveValue(narration);
+    await expectNoOverflow(page);
+
+    const scenes = [
+      { durationMs: 2500, narration: opening, caption, imagePrompt, videoPrompt },
+      { durationMs: 7500, narration, caption: narration, imagePrompt: null, videoPrompt: null },
+      { durationMs: 5000, narration: closing, caption: closing, imagePrompt: null, videoPrompt: null },
+    ];
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'PATCH');
+    await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual({ title, scenes });
+    const revision = await page.request.get(`${path}/revisions/1`);
+    expect(revision.status()).toBe(200);
+    const script = await revision.json() as Revision;
+    expect(script.title).toBe(title);
+    expect(script.scenes).toEqual(scenes.map((scene, index) => ({ ...scene, seq: index + 1, sceneId: expect.any(String) })));
+    await expect(raw).toHaveValue(original);
+  });
 }
 
 test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 저장한다', async ({ page }) => {
