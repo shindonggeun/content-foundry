@@ -12,10 +12,15 @@ export type Scene = Schemas['Scene'];
 /** 최근에 만든 것부터 온다. 상태는 하나만 거를 수 있다. */
 export function listContentsIn(
   channelId: string,
-  { state, cursor }: { state: ContentState | null; cursor: string | null },
+  { state, cursor, archived, q }: { state: ContentState | null; cursor: string | null; archived?: boolean; q?: string },
   signal: AbortSignal,
 ) {
-  const query = new URLSearchParams({ ...(state && { state }), ...(cursor !== null && { cursor }) }).toString();
+  const query = new URLSearchParams({
+    ...(state && { state }),
+    ...(archived && { archived: 'true' }),
+    ...(q?.trim() && { q: q.trim() }),
+    ...(cursor !== null && { cursor }),
+  }).toString();
   return request<Schemas['ContentPage']>(`/api/v1/channels/${channelId}/contents${query && `?${query}`}`, { signal });
 }
 
@@ -33,4 +38,10 @@ export const createContent = (topicId: string, csrfToken: string, idempotencyKey
   request<Content>(`/api/v1/topics/${topicId}/contents`, {
     method: 'POST',
     headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey },
+  });
+
+export const setContentArchived = (id: string, archived: boolean, csrf: string) =>
+  request<void>(`/api/v1/contents/${id}/archive`, {
+    method: archived ? 'PUT' : 'DELETE',
+    headers: { 'X-CSRF-Token': csrf },
   });
