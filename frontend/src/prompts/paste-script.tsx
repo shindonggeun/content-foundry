@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import type { Content } from '@/api/conversations';
 import { denied } from '@/api/jobs';
@@ -14,6 +14,8 @@ import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from
 import { useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
+import { parseProductionOutline } from './production-outline';
+import { ProductionOutlinePreview } from './production-outline-preview';
 import { ScenePreview } from './scene-preview';
 import {
   keepSourceNewlines, mergeScenes, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint, seedPaste,
@@ -30,6 +32,8 @@ export function PasteScript({ target }: { target: Content }) {
   const workKey = 'script-paste-work-' + contentId;
   const receiptKey = 'script-paste-receipt-' + contentId;
   const source = useDraft(user.userId, sourceKey).text;
+  const outline = useMemo(() => parseProductionOutline(source), [source]);
+  const titleField = useRef<HTMLInputElement>(null);
   const work = readPasteWork(useDraft(user.userId, workKey).text);
   const storedReceipt = readPasteReceipt(useDraft(user.userId, receiptKey).text);
   const receipt = storedReceipt?.version === work?.version ? storedReceipt : null;
@@ -85,7 +89,16 @@ export function PasteScript({ target }: { target: Content }) {
   function seed() {
     if (!source.trim() || needsReview || save.isPending || submitting.current) return;
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
-    writeWork({ version: target.version, edit: seedPaste(source, target.topic.title) });
+    // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
+    const edit = outline ? {
+      title: target.topic.title,
+      scenes: outline.scenes.map(({ narration, durationMs }) => {
+        const text = sourceForDisplay(narration);
+        return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
+      }),
+    } : seedPaste(source, target.topic.title);
+    writeWork({ version: target.version, edit });
+    if (outline) requestAnimationFrame(() => titleField.current?.focus());
     writeReceipt(null);
     save.reset();
     setErrors([]);
@@ -135,12 +148,14 @@ export function PasteScript({ target }: { target: Content }) {
           writeSource(replaceSource(source, field.selectionStart, field.selectionEnd, pasted));
         }} />
     </label>
-    <button type="button" className={button} disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>편집 초안 만들기</button>
+    {outline
+      ? <ProductionOutlinePreview outline={outline} disabled={!!needsReview || save.isPending} onReview={seed} />
+      : <button type="button" className={button} disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>편집 초안 만들기</button>}
     {work && <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
       <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
       <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
         <label>대본 제목
-          <input className={input} value={work.edit.title} onChange={event => {
+          <input ref={titleField} className={input} value={work.edit.title} onChange={event => {
             writeWork({ ...work, edit: { ...work.edit, title: event.target.value } });
             setErrors([]);
           }} />
