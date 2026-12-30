@@ -47,30 +47,26 @@ internal data class GenerationPlanEstimate(
 /** 두 대안을 독립적으로 확인한다. 선택하거나 원장을 변경하지 않는다. */
 @Service
 internal class GenerationPlanPreview(private val budget: GenerationBudget) {
-    fun compare(scenes: List<PreviewScene>, rates: PreviewRates, now: Instant): List<GenerationPlanEstimate> {
+    fun compare(scenes: List<PreviewScene>, rates: PreviewRates, now: Instant): List<GenerationPlanEstimate> =
+        PreviewMode.entries.map { estimate(it, scenes, rates, now) }
+
+    fun estimate(mode: PreviewMode, scenes: List<PreviewScene>, rates: PreviewRates, now: Instant): GenerationPlanEstimate {
         require(scenes.size in 1..60) { "장면 수는 1~60개여야 합니다" }
-        val videoSeconds = scenes.sumOf { it.videoSeconds ?: 0 }
-        val images = scenes.count { it.videoSeconds == null }
+        val withVideo = mode == PreviewMode.AI_VIDEO_INCLUDED
+        val seconds = if (withVideo) scenes.sumOf { it.videoSeconds ?: 0 } else 0
+        val count = scenes.count { !withVideo || it.videoSeconds == null }
         val characters = scenes.sumOf { it.spokenText.codePointCount(0, it.spokenText.length).toLong() }
-
-        fun estimate(mode: PreviewMode, seconds: Int, count: Int): GenerationPlanEstimate {
-            val demands = buildList {
-                if (seconds > 0) add(rates.video.demand(GOOGLE_VIDEO, rates.usdPerVideoSecond * seconds.toBigDecimal()))
-                if (count > 0) add(rates.image.demand(OPENAI_IMAGE, rates.usdPerImage * count.toBigDecimal()))
-                add(rates.speech.demand(GOOGLE_SPEECH, characters.toBigDecimal()))
-            }
-            val decision = if (mode == PreviewMode.AI_VIDEO_INCLUDED && seconds == 0) {
-                GenerationBudgetDecision.Refused(GenerationBudgetRefusal.INVALID_DEMAND)
-            } else {
-                budget.decide(demands, now)
-            }
-            return GenerationPlanEstimate(mode, seconds, count, characters, decision)
+        val demands = buildList {
+            if (seconds > 0) add(rates.video.demand(GOOGLE_VIDEO, rates.usdPerVideoSecond * seconds.toBigDecimal()))
+            if (count > 0) add(rates.image.demand(OPENAI_IMAGE, rates.usdPerImage * count.toBigDecimal()))
+            add(rates.speech.demand(GOOGLE_SPEECH, characters.toBigDecimal()))
         }
-
-        return listOf(
-            estimate(PreviewMode.AI_VIDEO_INCLUDED, videoSeconds, images),
-            estimate(PreviewMode.IMAGE_CENTRIC, 0, scenes.size),
-        )
+        val decision = if (mode == PreviewMode.AI_VIDEO_INCLUDED && seconds == 0) {
+            GenerationBudgetDecision.Refused(GenerationBudgetRefusal.INVALID_DEMAND)
+        } else {
+            budget.decide(demands, now)
+        }
+        return GenerationPlanEstimate(mode, seconds, count, characters, decision)
     }
 
     private fun PreviewQuota.demand(purpose: GenerationBudgetPurpose, amount: BigDecimal) =
