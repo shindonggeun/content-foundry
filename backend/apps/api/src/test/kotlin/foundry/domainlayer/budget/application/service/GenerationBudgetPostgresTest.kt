@@ -18,8 +18,11 @@ import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.hash.stableHash
 import foundry.support.BUDGET_NOW
 import foundry.support.PostgresApiTest
+import foundry.support.TestAccount
+import foundry.support.count
 import foundry.support.poolUsage
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -29,12 +32,13 @@ import java.time.Instant
 import java.time.ZoneOffset.UTC
 import java.util.UUID
 
-/** #46. 테스트 DB 안에서만 한도와 관측을 만든다. 실제 예약과 늦은 정산은 BudgetLedgerPostgresTest에서 확인한다. */
+/** #46. 테스트 DB 안에서만 한도와 관측을 만든다. 단건 예약과 늦은 정산은 BudgetLedgerPostgresTest에서 확인한다. */
 @PostgresApiTest
 internal class GenerationBudgetPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val ledger: BudgetLedger,
     private val budget: GenerationBudget,
+    private val reservations: GenerationBudgetReservation,
 ) {
     private val now = BUDGET_NOW
 
@@ -157,6 +161,135 @@ internal class GenerationBudgetPostgresTest @Autowired constructor(
         assertEquals(GenerationBudgetRefusal.POOL_MISMATCH, refused(need))
         jdbc.sql("UPDATE provider_accounts SET enabled = false WHERE id = ?").param(owner).update()
         assertEquals(GenerationBudgetRefusal.ACCOUNT_DISABLED, refused(need))
+    }
+
+    @Test
+    fun `second refusal rolls back the first request reservations and ledger entries`() {
+        val first = TestAccount(jdbc)
+        val second = TestAccount(jdbc)
+        val day = first.pool("3", PeriodUnit.DAY)
+        val items = listOf(first.item(first.pool("2")), second.item(second.pool("1")))
+        val failure = assertThrows(PlanBudgetRefused::class.java) { reservations.reserve(items, now) }
+        assertEquals(BudgetRefusal.EXHAUSTED, failure.reason)
+        assertEquals(emptyList<String>(), first.states())
+        assertEquals(emptyList<String>(), second.states())
+        for (pool in items.map { it.poolId } + day) {
+            assertEquals(0, jdbc.count("budget_reservations WHERE pool_id = ?", pool))
+            assertEquals(0, jdbc.count("budget_ledger WHERE pool_id = ?", pool))
+        }
+    }
+
+    @Test
+    fun `replaying a full plan in reverse returns the same requests even at the cap`() {
+        val account = TestAccount(jdbc)
+        val month = account.pool("4")
+        val day = account.pool("4", PeriodUnit.DAY)
+        val plan = listOf(account.item(month), account.item(month))
+        val held = reservations.reserve(plan, now)
+        val replay = reservations.reserve(plan.reversed(), now.plusSeconds(1))
+        held.forEach { assertEquals(true, it.requestKey.matches(Regex("plan:[0-9a-f]{64}"))) }
+        assertEquals(held.map { it.id }.reversed(), replay.map { it.id })
+        assertEquals(listOf("RESERVED", "RESERVED"), account.states())
+        for (pool in listOf(day, month)) {
+            assertEquals("4/0", jdbc.poolUsage(pool))
+            assertEquals(2, jdbc.count("budget_reservations WHERE pool_id = ?", pool))
+            assertEquals(2, jdbc.count("budget_ledger WHERE pool_id = ?", pool))
+        }
+    }
+
+    @Test
+    fun `opposite order plans racing for the same accounts cannot overdraw or partially reserve`() {
+        val first = TestAccount(jdbc)
+        val second = TestAccount(jdbc)
+        val a = first.pool("3")
+        val b = second.pool("4")
+        val results = first.race(2) { index ->
+            val items = listOf(first.item(a), second.item(b))
+            try {
+                val held = reservations.reserve(if (index == 0) items else items.reversed(), now)
+                assertEquals(2, held.size)
+                null
+            } catch (e: PlanBudgetRefused) {
+                e.reason
+            }
+        }
+        assertEquals(1, results.count { it == null })
+        assertEquals(1, results.count { it == BudgetRefusal.EXHAUSTED })
+        assertEquals("2/0", jdbc.poolUsage(a))
+        assertEquals("2/0", jdbc.poolUsage(b))
+        assertEquals(listOf("RESERVED"), first.states())
+        assertEquals(listOf("RESERVED"), second.states())
+    }
+
+    @Test
+    fun `concurrent retries reserve each job once`() {
+        val account = TestAccount(jdbc)
+        val pool = account.pool("10")
+        val plan = listOf(account.item(pool), account.item(pool))
+        val answers = account.race(2) { reservations.reserve(plan, now).map { it.id } }
+        assertEquals(answers.first(), answers.last())
+        assertEquals("4/0", jdbc.poolUsage(pool))
+    }
+
+    @Test
+    fun `conflicting retries cannot replace release or extend existing reservations`() {
+        val account = TestAccount(jdbc)
+        val pool = account.pool("10")
+        val item = account.item(pool)
+        val request = reservations.reserve(listOf(item), now).single()
+        val changedKey = item.copy(command = item.command.copy(requestKey = "other-" + item.command.requestKey))
+        val changedJob = item.copy(command = item.command.copy(jobId = UUID.randomUUID()))
+        for (plan in listOf(listOf(changedKey), listOf(changedJob), listOf(item, account.item(pool)))) {
+            assertThrows(PlanReservationConflict::class.java) { reservations.reserve(plan, now) }
+        }
+        assertEquals("2/0", jdbc.poolUsage(pool))
+        ledger.release(request.id, now)
+        assertThrows(PlanReservationConflict::class.java) { reservations.reserve(listOf(item), now) }
+        assertEquals("0/0", jdbc.poolUsage(pool))
+    }
+
+    @Test
+    fun `a retry cannot carry a previous reservation into a new period or added cap`() {
+        val account = TestAccount(jdbc)
+        val month = account.pool("10")
+        val item = account.item(month)
+        reservations.reserve(listOf(item), now)
+        val day = account.pool("5", PeriodUnit.DAY)
+        assertThrows(PlanReservationConflict::class.java) { reservations.reserve(listOf(item), now) }
+        assertEquals("0/0", jdbc.poolUsage(day))
+        assertEquals("2/0", jdbc.poolUsage(month))
+
+        val other = TestAccount(jdbc)
+        val original = other.item(other.pool("10"))
+        reservations.reserve(listOf(original), now)
+        val next = now.plus(Duration.ofDays(31))
+        val nextPool = other.pool("10", at = next)
+        assertThrows(PlanReservationConflict::class.java) {
+            reservations.reserve(listOf(original.copy(poolId = nextPool)), next)
+        }
+        assertEquals("0/0", jdbc.poolUsage(nextPool))
+        assertEquals("2/0", jdbc.poolUsage(original.poolId))
+    }
+
+    @Test
+    fun `a different account pool or duplicate job cannot be reserved`() {
+        val first = TestAccount(jdbc)
+        val second = TestAccount(jdbc)
+        val item = first.item(first.pool("10"))
+        val wrong = item.copy(poolId = second.pool("10"))
+        val failure = assertThrows(PlanBudgetRefused::class.java) { reservations.reserve(listOf(wrong), now) }
+        assertEquals(BudgetRefusal.NO_POOL, failure.reason)
+        assertThrows(IllegalArgumentException::class.java) { reservations.reserve(listOf(item, item), now) }
+        assertEquals(emptyList<String>(), first.states())
+    }
+
+    private fun TestAccount.item(pool: UUID): PlanBudgetItem {
+        val job = UUID.randomUUID()
+        val command = ReserveCommand(
+            "$job:1", job, id, "FAKE", sourceMode, model, Capability.IMAGE, UsageUnit.IMAGES,
+            BigDecimal("2"), stableHash("test", job.toString()),
+        )
+        return PlanBudgetItem(pool, command)
     }
 
     private fun refused(need: GenerationBudgetDemand, at: Instant = now) =

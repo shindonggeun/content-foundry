@@ -18,3 +18,7 @@ internal fun BudgetStore.lockAccountAndPool(poolId: UUID): Pair<ProviderAccount,
     val accountId = findPool(poolId)?.accountId ?: throw ResourceNotFoundException()
     return checkNotNull(lockAccount(accountId)) to checkNotNull(findPool(poolId))
 }
+
+/** 미리보기와 일괄 예약이 요청 순서와 무관하게 같은 순서로 계정을 잠근다. */
+internal fun BudgetStore.lockAccounts(ids: List<UUID>): Map<UUID, ProviderAccount?> =
+    ids.distinct().sorted().associateWith(::lockAccount)
