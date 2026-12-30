@@ -32,7 +32,7 @@ function NavLink({ href, children }: { href: string; children: ReactNode }) {
     <Link
       href={href}
       aria-current={inside ? 'page' : undefined}
-      className="inline-flex min-h-11 min-w-11 items-center justify-center border-b-2 border-transparent px-3 font-medium text-muted hover:text-ink aria-[current]:border-ink aria-[current]:text-ink lg:justify-start lg:rounded-lg lg:border-b-0 lg:aria-[current]:bg-surface lg:aria-[current]:font-semibold"
+      className="inline-flex min-h-11 min-w-11 items-center justify-center border-b-2 border-transparent px-1.5 text-sm font-medium text-muted hover:text-ink sm:px-3 sm:text-base aria-[current]:border-ink aria-[current]:text-ink lg:justify-start lg:rounded-lg lg:border-b-0 lg:aria-[current]:bg-surface lg:aria-[current]:font-semibold"
     >
       {children}
     </Link>
@@ -72,7 +72,7 @@ function Header() {
           <p className="hidden text-sm break-all text-muted sm:block">{user.loginId}</p>
         </div>
         {!mfa.pending && (
-          <nav className="order-last -mx-3 flex w-[calc(100%+1.5rem)] flex-wrap lg:order-none lg:mx-0 lg:w-full lg:flex-col lg:gap-1">
+          <nav className="order-last -mx-1.5 flex w-[calc(100%+0.75rem)] flex-wrap sm:-mx-3 sm:w-[calc(100%+1.5rem)] lg:order-none lg:mx-0 lg:w-full lg:flex-col lg:gap-1">
             <NavLink href="/channels">채널</NavLink>
             <NavLink href="/ideas">아이디어</NavLink>
             <NavLink href="/scripts">대본 짜기</NavLink>
