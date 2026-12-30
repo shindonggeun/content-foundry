@@ -50,6 +50,8 @@ data class Job(
     val updatedAt: Instant,
     val revision: JobRevision? = null,
     val attempts: List<JobAttempt> = emptyList(),
+    /** 조회 시 채널이나 이 작업의 revision이 속한 콘텐츠가 보관되어 있다. */
+    val targetArchived: Boolean = false,
 )
 
 /** `job_attempts.outcome` 에 적는 값. 뜻은 `docs/contracts.md` 에 있다. */

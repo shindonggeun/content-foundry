@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
@@ -19,6 +20,7 @@ import foundry.domainlayer.provider.domain.model.ProviderResponseLostException
 import foundry.domainlayer.provider.domain.model.ResearchInput
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
+import foundry.support.ReviewedScript
 import foundry.support.TestSession
 import foundry.support.TestUser
 import foundry.support.addMember
@@ -40,6 +42,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -72,6 +75,7 @@ class JobControlApiTest @Autowired constructor(
     private val approvals: ScriptApprovals,
     private val outbox: OutboxStore,
     private val externalEffects: ExternalEffects,
+    private val beans: BeanFactory,
 ) {
     @TestConfiguration(proxyBeanMethods = false)
     class EffectConfig {
@@ -179,6 +183,43 @@ class JobControlApiTest @Autowired constructor(
         assertError(409, "JOB_STATE_CONFLICT", control(job, action))
         assertEquals(before, state(job))
         assertAction(getJob(job), action, "JOB_STATE_CONFLICT")
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `archiving a channel or content disables retry until restored`(archiveContent: Boolean) {
+        val channelJob = jobIn(JobStatus.FAILED)
+        val script = ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = false), channel)
+        val revision = script.edit()
+        val contentJob = script.start(revision, script.decide(revision)).id
+        jdbc.sql("UPDATE jobs SET status = 'FAILED' WHERE id = ?").param(contentJob).update()
+        val path = if (archiveContent) "/api/v1/contents/${script.content}/archive" else "/api/v1/channels/$channel/archive"
+        val jobs = listOf(channelJob, contentJob)
+        jobs.forEach { assertAction(getJob(it), RETRY, null) }
+
+        val archived = request(port, "PUT", path, *session.headers)
+        assertEquals(204, archived.statusCode(), archived.body())
+        val listed = listJobs()
+        for (job in jobs) {
+            val detail = getJob(job)
+            val blocked = job == contentJob || !archiveContent
+            assertAction(detail, RETRY, "TARGET_ARCHIVED".takeIf { blocked })
+            assertEquals(detail["actions"], listed.getValue(job)["actions"])
+            if (blocked) {
+                val before = state(job)
+                assertError(409, "CONTENT_STATE_CONFLICT", control(job, RETRY))
+                assertEquals(before, state(job))
+            }
+        }
+
+        val restored = request(port, "DELETE", path, *session.headers)
+        assertEquals(204, restored.statusCode(), restored.body())
+        val restoredList = listJobs()
+        jobs.forEach {
+            assertAction(getJob(it), RETRY, null)
+            assertAction(restoredList.getValue(it), RETRY, null)
+        }
+        assertAccepted(contentJob, "READY", control(contentJob, RETRY))
     }
 
     /** 적지 않은 상태는 모두 409 이고 아무것도 바꾸지 않는다. */
