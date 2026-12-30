@@ -895,6 +895,7 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 실행 | JDK 21, 로컬 PostgreSQL·Kafka 컨테이너. 처음 `cd backend && ./gradlew test`는 배포본 DNS 오류, 캐시를 쓴 두 빌드가 겹쳐 Kotlin 캐시 충돌과 메모리 부족이 발생했다. 종료 후 저장소 루트에서 `bash ../.content-foundry/test-backend.sh --offline -Dorg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process test`로 단일 실행해 10분 33초에 통과. `python3 .github/scripts/backend-test-count.py` 보고서 합계 3,289건, 건너뜀 0건. spike 테스트는 기존 결과 재사용 |
 | P3-17 | SceneVideoPostgresTest에서 EDITOR 변경 후 다른 장면과 기존 승인·해시 유지, 계획 입력 버전 변경, 오래된 요청 409, VIEWER 403, 비멤버 404 확인 |
 | P3-18 | SceneToolTest와 ProductionSettings 테스트에서 길이 경계와 위험한 문구 차단, 초기 MUSE, 이전 형식 요청의 기본값 보존과 비활성 도구 거부 확인. 공급사 호출 코드 없음 |
+| 계약 호환 | 최초 web-ci에서 기존 화면의 입력 목록에 새 필드가 포함되어 타입 검사와 빌드가 실패했다. 공통 필드와 확장 계약을 분리했고 allOf의 오류 위치 문제를 필드별 참조로 수정했다. 같은 실행 환경에서 `:apps:api:test --tests '*ProductionSettings*' --tests '*SceneVideo*' --tests '*SceneTool*' --tests '*OpenApiContractTest'` 61건 통과. 메모리에서 생성한 타입으로 제작 설정·API 오류 0건. 로컬 전체 화면 검사는 마크다운 패키지 누락으로 미완료 |
 | 미실행 | 실제 서비스와 기기별 열기·출력 확인(#153), 제작 계획 승인 실행(#46). 원격 backend-ci는 PR에서 확인 |
 
 ## 남은 작업
