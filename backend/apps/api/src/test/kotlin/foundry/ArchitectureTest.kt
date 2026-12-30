@@ -109,7 +109,7 @@ class ArchitectureTest {
     private companion object {
         val DOMAINS = setOf(
             "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "discovery",
-            "job", "notification", "prompt", "provider", "search", "speech", "storage", "text", "topic",
+            "job", "notification", "prompt", "provider", "publishing", "search", "speech", "storage", "text", "topic",
         )
 
         /** 도메인이 참조해도 되는 다른 도메인 (docs/system-design.md 의 표). 간선을 더하려면 표와 함께 고친다. */
@@ -125,6 +125,7 @@ class ArchitectureTest {
             "job" to setOf("auth", "channel", "content"),
             "notification" to setOf("auth", "job"),
             "prompt" to setOf("auth", "channel"),
+            "publishing" to setOf("discovery"),
             "search" to setOf("connection", "text"),
             "text" to setOf("connection"),
             "topic" to setOf("auth", "channel"),
