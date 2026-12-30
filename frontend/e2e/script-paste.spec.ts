@@ -261,3 +261,72 @@ test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 �
   expect((await revision.json() as Revision).scenes).toMatchObject(scenes);
   await expect(raw).toHaveValue(original);
 });
+
+for (const width of [360, 1280]) {
+  test(`구조화 답변 ${width}px · 장면 검토에서 편집한 초안만 저장한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const channel = { channelId: randomUUID(), slug: 'paste-review', locale: 'ko-KR', zoneId: 'Asia/Seoul' };
+    const target = {
+      channelId: channel.channelId, contentId: randomUUID(), topic: { topicId: randomUUID(), title: '밤하늘' },
+      state: 'DRAFT', version: 7, currentRevision: null,
+    };
+    const first = {
+      narration: '하늘을 봅니다.', caption: '밤하늘', durationMs: 4500,
+      imagePrompt: '푸른 하늘', videoPrompt: '천천히 이동',
+    };
+    const second = { narration: '달을 찾습니다.', caption: '달', durationMs: 3000 };
+    const raw = JSON.stringify({ title: '별 관측', scenes: [first, second] }, null, 2);
+    const path = '/api/v1/contents/' + target.contentId;
+    const writes: unknown[] = [];
+    const unexpected: string[] = [];
+    const userId = randomUUID();
+    await page.route('**/api/v1/**', route => {
+      const req = route.request();
+      const key = req.method() + ' ' + new URL(req.url()).pathname;
+      const json = (value: unknown) => route.fulfill({ json: value });
+      switch (key) {
+        case 'GET /api/v1/auth/session':
+          return json({
+            user: { userId, loginId: 'writer', admin: false }, csrfToken: 'test-csrf',
+            expiresAt: new Date(Date.now() + 3600000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null },
+          });
+        case 'GET /api/v1/channels': return json({ items: [channel], nextCursor: null });
+        case 'GET /api/v1/channels/' + channel.channelId + '/contents': return json({ items: [target], nextCursor: null });
+        case 'GET ' + path: return json(target);
+        case 'PATCH ' + path:
+          expect(req.headers()['if-match']).toBe('"7"');
+          expect(req.headers()['x-csrf-token']).toBe('test-csrf');
+          writes.push(req.postDataJSON());
+          return json({ ...target, version: 8, state: 'SCRIPT_READY',
+            currentRevision: { revisionId: randomUUID(), revisionNo: 1, title: '별 관측', sceneCount: 2 } });
+        default:
+          unexpected.push(key);
+          return route.fulfill({ status: 404 });
+      }
+    });
+    await page.goto(`/scripts?channel=${channel.channelId}&id=${target.contentId}`);
+    await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+    const source = page.getByLabel('대본 원문');
+    await source.fill(raw);
+    await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
+    const review = page.getByRole('region', { name: '답변 검토' });
+    await expect(review.getByRole('heading', { name: '답변 검토' })).toBeFocused();
+    await expect(review.getByRole('article')).toHaveCount(2);
+    await expect(review.getByLabel('대본 제목')).toHaveValue('별 관측');
+    const scene = review.getByRole('group', { name: '장면 2', exact: true });
+    await expect(scene.getByLabel('내레이션')).toHaveValue(second.narration);
+    const narration = '둥근 달을 찾습니다.';
+    await scene.getByLabel('내레이션').fill(narration);
+    await scene.getByLabel('길이(ms)').fill('3750');
+    await expect(review.getByRole('article').nth(1)).toContainText(narration);
+    await expectNoOverflow(page);
+    expect(writes).toEqual([]);
+    await review.getByRole('button', { name: '답변을 초안으로 저장' }).click();
+    await expect(page.getByRole('link', { name: '저장한 대본 검수하기' })).toBeVisible();
+    expect(writes).toEqual([{ title: '별 관측', scenes: [
+      first, { ...second, narration, durationMs: 3750, imagePrompt: null, videoPrompt: null },
+    ] }]);
+    await expect(source).toHaveValue(raw);
+    expect(unexpected).toEqual([]);
+  });
+}
