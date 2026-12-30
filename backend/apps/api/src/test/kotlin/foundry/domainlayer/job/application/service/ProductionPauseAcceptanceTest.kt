@@ -1,0 +1,29 @@
+package foundry.domainlayer.job.application.service
+
+import foundry.domainlayer.job.domain.model.IgnoreReason
+import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.LockedJob
+import foundry.domainlayer.job.domain.model.ProductionPausePolicy
+import foundry.domainlayer.job.domain.model.ProductionStep
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import java.util.UUID
+
+class ProductionPauseAcceptanceTest {
+    @Test
+    fun `an empty pause list cannot make finished or unresolved jobs eligible again`() {
+        val channel = UUID.randomUUID()
+        val command = JobCommand(UUID.randomUUID(), "trace", channel, 1, UUID.randomUUID(), 2, JobType.DISCOVERY_RUN)
+        val ready = LockedJob(channel, command.type, 1, JobStatus.READY, 2, 1, 3, true, null)
+        val resumed = ProductionPausePolicy(emptySet())
+        assertEquals(true, resumed.blockers(channel, ProductionStep.Start()).isEmpty())
+        fun reason(job: LockedJob) = decide(command, job) { _, _ -> error("채널 작업에는 승인이 없습니다") }
+        assertEquals(null, reason(ready))
+        assertEquals(IgnoreReason.STALE_GENERATION, reason(ready.copy(generation = 3)))
+        JobStatus.entries.filterNot { it == JobStatus.READY }.forEach {
+            assertEquals(IgnoreReason.JOB_NOT_READY, reason(ready.copy(status = it)), it.name)
+        }
+    }
+}
