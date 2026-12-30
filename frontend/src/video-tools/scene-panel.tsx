@@ -1,6 +1,8 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import type { Scene } from '@/api/contents';
 import type { SceneVideoPrompt, VideoTool, VideoToolInfo } from '@/api/video-tools';
 import { button, input, primaryButton } from '@/components/styles';
+import { promptDrafts, safePrompt } from './clip-planning';
 import { sceneToolProblem, type GuideScene } from './guide-data';
 import { manualTool, seconds, toolProblem } from './manual-tools';
 
@@ -57,63 +59,113 @@ export function ToolPicker({ tools, targets, all, busy, onApply, children }: Pic
 }
 
 type PromptProps = {
+  scene: Scene;
   prompt: SceneVideoPrompt;
   tools: VideoToolInfo[];
   busy: boolean;
   hasUnappliedChoice: boolean;
 };
 
-export function ScenePrompt({ prompt, tools, busy, hasUnappliedChoice }: PromptProps) {
-  const [copy, setCopy] = useState('');
+type CopyProps = { value: string; label: string; disabled: boolean; url?: string };
+
+export function CopyButton({ value, label, disabled, url }: CopyProps) {
+  const [message, setMessage] = useState('');
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      setMessage('복사하지 못했습니다. 글을 직접 선택해 복사하거나 다시 시도하세요.');
+      return;
+    }
+    // 복사가 끝나기 전 장면이나 도구를 바꿨으면 이전 도구를 열지 않는다.
+    if (!buttonRef.current || buttonRef.current.disabled) return;
+    setMessage(url ? '프롬프트를 복사했습니다. 새 탭이 열리지 않으면 아래 링크를 사용하세요.' : '복사했습니다.');
+    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+  }
+  return <>
+    <button ref={buttonRef} className={url ? primaryButton : button} type="button" disabled={disabled} onClick={copy}>
+      {label}
+    </button>
+    {message && !disabled && <p role="status">{message}</p>}
+  </>;
+}
+
+export function ScenePrompt({ scene, prompt, tools, busy, hasUnappliedChoice }: PromptProps) {
   const { durationMs, aspectRatio, text, selection } = prompt;
   const info = tools.find(tool => tool.tool === selection.tool);
   const known = manualTool(selection.tool);
   const name = known?.name;
   const safeUrl = known && info?.openUrl === known.url ? known.url : null;
   const problem = prompt.problem ?? (info ? toolProblem(info, durationMs) : '현재 도구 정보를 불러올 수 없습니다.');
-
-  async function copyAndOpen() {
-    if (!text || busy || hasUnappliedChoice || problem || !safeUrl) return;
-    const clipboard = navigator.clipboard;
-    if (!clipboard?.writeText) {
-      setCopy('복사할 프롬프트를 직접 선택해 복사한 뒤 아래 링크를 사용하세요.');
-      return;
-    }
-    try {
-      await clipboard.writeText(text);
-    } catch {
-      setCopy('복사하지 못했습니다. 프롬프트를 직접 선택해 복사한 뒤 아래 링크를 사용하세요.');
-      return;
-    }
-    // 비동기 복사 뒤 새 창을 차단하는 브라우저에서는 같은 주소의 직접 링크를 쓴다.
-    setCopy('프롬프트를 복사했습니다. 새 탭이 열리지 않으면 아래 링크를 사용하세요.');
-    window.open(safeUrl, '_blank', 'noopener,noreferrer');
-  }
+  const [first, setFirst] = useState(false);
+  const [drafts, setDrafts] = useState(() => promptDrafts(scene, text ?? ''));
+  const mode = first ? 'motion' : 'direct';
+  const video = drafts[mode];
+  const valid = safePrompt(video);
+  const ready = !!text && !problem && !hasUnappliedChoice;
+  // 서버가 거절한 설명을 원문으로 대체하지 않는다. 설명 자체가 없는 장면만 빈 편집기를 연다.
+  const blank = !scene.imagePrompt && !scene.videoPrompt && !text && info && !toolProblem(info, durationMs);
 
   return <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
     <h3 className="font-semibold">{name ? `${name}에서 영상 만들기` : '수동 영상 만들기'}</h3>
     {hasUnappliedChoice && <p>고른 도구를 적용하면 해당 도구의 프롬프트를 복사할 수 있습니다.</p>}
     {problem && <p>{problem}</p>}
     {!problem && !safeUrl && <p>이 도구의 주소를 확인할 수 없습니다.</p>}
-    {text && !problem && !hasUnappliedChoice && <>
-      <label className="flex flex-col gap-1">
-        복사할 프롬프트
-        <textarea className={`${input} py-2`} value={text} rows={5} readOnly />
+    {blank && <p>자막과 내레이션에서 대상과 배경을 골라 직접 입력하세요. 도구로 열려면 대본 짜기에서 설명을 저장하세요.</p>}
+    {(ready || (blank && !hasUnappliedChoice)) && <>
+      <div role="group" aria-label="제작 경로" className="grid gap-2 sm:grid-cols-2">
+        {[true, false].map(image => (
+          <button type="button" key={String(image)} aria-pressed={first === image}
+            className="min-h-11 rounded-lg border border-line px-2 aria-pressed:bg-ink aria-pressed:text-page"
+            onClick={() => setFirst(image)}>
+            {image ? '이미지 먼저 만들기' : '텍스트로 영상 만들기'}
+          </button>
+        ))}
+      </div>
+      <p className="text-sm text-muted">수정한 문구는 이 화면에서만 사용합니다. 장면이나 도구를 바꾸기 전에 복사하세요. 개인 정보나 인증 정보는 빼세요.</p>
+      {first && <>
+        <p>1. 아래 구도를 검토해 이미지 도구에서 세로 이미지를 만드세요. 참조 이미지가 있다면 같은 대상의 색과 형태를 유지하세요.</p>
+        {!scene.imagePrompt && scene.videoPrompt && <p>영상 설명을 가져왔습니다. 동작 대신 첫 순간의 자세와 구도를 적으세요.</p>}
+        <label className="flex flex-col gap-1">시작 이미지 프롬프트
+          <textarea className={`${input} py-2`} rows={4} value={drafts.image}
+            placeholder="예시 · 세로 9:16 지구 위에 GPS 위성을 중앙에 배치한다."
+            onChange={event => setDrafts({ ...drafts, image: event.target.value })} />
+        </label>
+        {!safePrompt(drafts.image) && <p>주소나 인증 정보 없이 대상과 구도를 입력하세요.</p>}
+        <CopyButton key={drafts.image} value={drafts.image} label="이미지 프롬프트 복사" disabled={busy || !safePrompt(drafts.image)} />
+        <p>2. 만든 이미지를 시작 프레임으로 지정하고 동작과 카메라 움직임을 확인하세요.</p>
+      </>}
+      {!first && <p>시작 이미지 없이 영상 도구에 바로 붙여넣으세요. 대상의 동작과 카메라 방향을 확인하세요.</p>}
+      <p className="text-sm text-muted">초안의 길이는 저장한 장면 전체 기준입니다. 여러 클립으로 나눌 때는 복사 전 각 클립의 길이와 동작을 따로 적으세요.</p>
+      <label className="flex flex-col gap-1">영상 프롬프트
+        <textarea className={`${input} py-2`} value={video} rows={6}
+          placeholder="예시 · 지구 위의 GPS 위성을 중앙에 두고 카메라가 위성 궤도를 따라간다."
+          onChange={event => setDrafts({ ...drafts, [mode]: event.target.value })} />
       </label>
-      <p className="text-sm text-muted">복사하기 전에 개인 정보나 인증 정보가 없는지 확인하세요.</p>
+      {!valid && <p>주소나 인증 정보 없이 한글, 영문, 숫자와 기본 문장 부호로 장면 설명을 입력하세요.</p>}
+      <CopyButton key={mode + video} value={video} label="영상 프롬프트 복사" disabled={busy || !valid} />
+      {!blank && <details>
+        <summary className="min-h-11 cursor-pointer py-2">저장한 원문 확인 및 복사</summary>
+        {([['이미지 설명', scene.imagePrompt], ['영상 설명', scene.videoPrompt]] as const)
+          .map(([title, original]) => original && <div key={title} className="mb-3">
+            <p className="font-medium">{title} 원문</p>
+            <textarea readOnly aria-label={title + ' 원문'} className={`${input} py-2`} value={original} rows={2} />
+            <CopyButton label={title + ' 원문 복사'} value={original} disabled={busy || !safePrompt(original)} />
+          </div>)}
+      </details>}
     </>}
-    {name && <button className={primaryButton} type="button" disabled={busy || hasUnappliedChoice || !text || !!problem || !safeUrl}
-      onClick={copyAndOpen}>프롬프트 복사하고 {name} 열기</button>}
-    {copy && !hasUnappliedChoice && <p role="status">{copy}</p>}
-    {safeUrl && text && !busy && !hasUnappliedChoice && !problem &&
+    {name && !blank && <CopyButton key={selection.tool + mode + video} value={video} label={`프롬프트 복사하고 ${name} 열기`}
+      disabled={busy || !ready || !valid || !safeUrl} url={safeUrl ?? undefined} />}
+    {safeUrl && ready && !busy && valid &&
       <a className="flex min-h-11 items-center underline" href={safeUrl} target="_blank" rel="noopener noreferrer">
         {name} 직접 열기 (새 탭)
       </a>}
-    {name && <ol className="list-decimal space-y-2 pl-5">
+    {name && ready && <ol className="list-decimal space-y-2 pl-5">
       <li>{selection.tool === 'GOOGLE_FLOW'
         ? 'Flow에서 영상 만들기를 열고 프롬프트를 붙여넣으세요.'
         : 'Meta AI에서 Muse 영상 만들기가 보이면 프롬프트를 붙여넣으세요. 메뉴가 없으면 다른 도구를 선택하세요.'}</li>
-      <li>세로 {aspectRatio}, 목표 길이 {seconds(durationMs)}, 무음으로 직접 만드세요. 설정할 수 없는 항목은 내려받은 뒤 편집기에서 조정하세요.</li>
+      <li>세로 {aspectRatio}, 무음으로 만드세요. 편집 후 장면 전체의 목표 길이는 {seconds(durationMs)}입니다. 설정할 수 없는 항목은 내려받은 뒤 편집기에서 조정하세요.</li>
       <li>MP4로 내려받고 길이와 비율을 확인하세요. 아이폰에서 MOV로 저장되면 파일 앱에 원본 MP4를 저장하거나 편집기에서 MP4로 내보내세요.</li>
     </ol>}
     {selection.tool === 'GOOGLE_FLOW' &&
