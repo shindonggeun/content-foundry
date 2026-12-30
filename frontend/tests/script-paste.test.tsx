@@ -174,6 +174,41 @@ it('응답을 받지 못했다는 상태를 다시 열어도 PATCH를 재전송�
   expect(api.callsTo(patch)).toHaveLength(1);
 });
 
+it.each(['## 장면 2', '장면 2', '  ### 장면 02  ', '장면2'])('번호 표제 %s는 장면을 나누고 두 필드에서 빠진다', heading => {
+  const original = '# 밤하늘 관측\n\n## 장면 1\n달을 바라봅니다.\n\n' + heading + '\n별빛이 비칩니다.';
+  const draft = seedPaste(original, '소재');
+  expect(draft.title).toBe('밤하늘 관측');
+  expect(draft.scenes).toMatchObject([
+    { narration: '달을 바라봅니다.', caption: '달을 바라봅니다.' },
+    { narration: '별빛이 비칩니다.', caption: '별빛이 비칩니다.' },
+  ]);
+});
+
+it('원문의 줄바꿈과 도입부, 설명 표제, 본문 안의 빈 줄과 들여쓰기를 보존한다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  const original = '# 제목\r\n도입부\r\n장면 1\r\n  첫 줄\r\n\r\n둘째 줄\r\n## 장면 2 · 소개\r\n마지막';
+  fireEvent.paste(source(), { clipboardData: { getData: () => original } });
+  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+  const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
+  expect(JSON.parse(stored!).text).toBe(original);
+  expect(source().value).toBe(original.replaceAll('\r\n', '\n'));
+  for (const label of ['내레이션', '자막']) {
+    expect(screen.getAllByLabelText<HTMLTextAreaElement>(label).map(field => field.value)).toEqual([
+      '도입부\n  첫 줄\n\n둘째 줄', '## 장면 2 · 소개\n마지막',
+    ]);
+  }
+});
+
+it('구조화 대본의 명시적인 내레이션과 자막 속 번호 줄은 지우지 않는다', () => {
+  const scene = { durationMs: 5000, narration: '장면 1\n첫 내용', caption: '## 장면 2\n다른 자막' };
+  const json = JSON.stringify({ title: '구조화 제목', scenes: [scene] });
+  for (const source of [json, ['~~~json', json, '~~~'].join('\n')]) {
+    expect(seedPaste(source, '소재')).toMatchObject({ title: '구조화 제목', scenes: [scene] });
+  }
+});
+
 it('명시적인 Markdown 제목과 장면 경계만 활용하고 다른 글을 남긴다', () => {
   const markdown = '# 편집 제목\r\n도입 문장\r\n## 장면 1 · 소개\r\n첫 내용\r\n장면 2: 마무리\r\n둘째 내용';
   const draft = seedPaste(markdown, '소재 제목');
