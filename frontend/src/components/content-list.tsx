@@ -136,6 +136,9 @@ function ContentItem({ content }: { content: Content }) {
           {STATES[state].name}
         </span>
       </div>
+      {currentRevision && currentRevision.title !== topic.title && (
+        <p className="text-sm wrap-anywhere text-muted">대본 · {currentRevision.title}</p>
+      )}
       <Meta
         id={`${id}-traits`}
         items={[
