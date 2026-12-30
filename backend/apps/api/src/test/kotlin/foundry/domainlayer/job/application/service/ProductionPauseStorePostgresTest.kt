@@ -37,7 +37,7 @@ class ProductionPauseStorePostgresTest @Autowired constructor(
         paused: Boolean,
         key: UUID = UUID.randomUUID(),
         reason: PauseReason = if (paused) PauseReason.INCIDENT else PauseReason.RESOLVED,
-    ) = admin.change(actor, scope, paused, reason, key, key.toString())
+    ) = admin.change(actor, scope, paused, reason, key.toString(), key.toString())
 
     private fun history(channel: ProductionPause.Channel) = jdbc.sql(
         """
@@ -60,7 +60,7 @@ class ProductionPauseStorePostgresTest @Autowired constructor(
         assertThrows<ActionNotAllowedException> { admin.policy(denied) }
         for (paused in listOf(true, false)) {
             assertThrows<ActionNotAllowedException> {
-                admin.change(denied, channel, paused, PauseReason.INCIDENT, key, "denied")
+                admin.change(denied, channel, paused, PauseReason.INCIDENT, key.toString(), "denied")
             }
         }
         assertEquals(1, history(channel).size)

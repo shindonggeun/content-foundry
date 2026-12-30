@@ -22,6 +22,12 @@ class JdbcProductionPauseStore(private val jdbc: JdbcClient) : ProductionPauseSt
         }
     }.list().toSet()
 
+    override fun holdChannel(channelId: UUID): Boolean = jdbc
+        .sql("SELECT id FROM channels WHERE id = :channelId FOR KEY SHARE")
+        .param("channelId", channelId)
+        .query(UUID::class.java)
+        .optional().isPresent
+
     override fun change(scope: ProductionPause, paused: Boolean): PauseTransition? {
         // 최초 재개도 비활성 행을 만든다. 이후에는 같은 행을 잠근 뒤 최신 상태와 비교한다.
         return jdbc.sql(

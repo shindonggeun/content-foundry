@@ -19,6 +19,7 @@
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
+| 자동 제작 정지 관리 | `GET/POST /api/v1/admin/production-pauses` | 관리자만. 활성 범위 조회와 범위별 정지·재개. 변경은 사유·CSRF·멱등 키가 필요함. 규칙은 아래 [자동 제작 정지 관리자 API](#자동-제작-정지-관리자-api) |
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
@@ -41,6 +42,7 @@
 - 쓰기가 없는 `POST`(템플릿 미리보기)는 `Idempotency-Key`를 받지 않는다. 값이 URL과 접근 로그에 남지 않게 본문으로 받을 뿐이다. ChatGPT 로그인의 시작과 마치기도 받지 않는다. 이유는 [ChatGPT 연결](#chatgpt-연결)에 있다.
 - 검사 순서는 401, 403(CSRF), 400(형식), 404·403(멤버십·역할·관리자), 멱등 기록, 422(업무 규칙), 쓰기다. 권한을 먼저 보므로 권한이 회수된 뒤의 재요청은 저장된 응답을 받지 못한다.
 - 파일 본문 올리기, 답변 가져오기, 콘텐츠 편집, 대본 초안 저장(`/drafts`)은 예외로 404·403을 본문의 400보다 먼저 확인한다. 본문을 받는 동안 동시 처리 자리를 잡으므로, 권한이 없는 요청이 자리를 차지하지 못하게 한다. 경로의 ID와 헤더가 틀린 400은 그대로 먼저다.
+- [자동 제작 정지 변경](#자동-제작-정지-관리자-api)은 인증과 CSRF 확인 뒤 관리자 여부를 헤더·본문 검증보다 먼저 확인한다. 트랜잭션에서 세션과 관리자 권한을 다시 읽은 뒤 조회와 쓰기를 진행한다.
 - 멱등 기록은 업무 쓰기보다 먼저 같은 트랜잭션에 넣는다. 같은 키의 요청은 앞의 트랜잭션이 끝날 때까지 기다렸다가 저장된 응답이나 409를 받고, 앞의 트랜잭션이 롤백되면 첫 요청이 된다. 10초 안에 끝나지 않으면 롤백하고 500이며, 같은 키로 다시 보낼 수 있다.
 - 성공한 응답의 상태, `Location`, 본문만 저장하고 재요청에 그대로 돌려준다. 오류는 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다. 응답을 받지 못한 요청은 같은 키로 다시 보내 결과를 확인한다.
 
@@ -281,6 +283,18 @@
 - 실패한 이유는 `lastErrorCode`와 시도의 `errorCode`에 코드로만 준다. 예외 메시지와 공급사의 응답은 저장하지 않으므로 응답에도 없다.
 - 서버가 모르는 종류의 작업은 목록에서 뺀다. 새 버전을 배포하는 동안 이전 버전이 답할 때 생긴다.
 - `BLOCKED`와 `APPROVAL_STALE`인 작업은 승인이 무효가 돼 다음 실행을 막은 것이다. `retry`는 409이고 `cancel`만 받는다. 다시 승인하면 새 작업을 만든다.
+
+### 자동 제작 정지 관리자 API
+
+`GET /api/v1/admin/production-pauses`는 관리자가 현재 활성 범위를 읽는 경로다. `200`의 `active`에는 전체(`GLOBAL`), 채널(`CHANNEL`), 공급사(`PROVIDER`), 공개(`PUBLICATION`) 순으로 나온다. 같은 종류에서는 채널 UUID 또는 공급사 코드로 정렬한다. `CHANNEL`에는 `channelId`, `PROVIDER`에는 `provider`가 있다. 적용 중인 범위가 없으면 `active`는 빈 배열이다.
+
+`POST /api/v1/admin/production-pauses`는 관리자 세션, 해당 세션의 `X-CSRF-Token`, `Idempotency-Key`를 요구한다. 본문의 필수 값은 `scope`, `paused`(정지 `true`, 재개 `false`), `reason`이다. `CHANNEL`은 소문자 UUID `channelId`, `PROVIDER`는 영문 대문자로 시작하는 대문자·숫자·밑줄 1~40자의 `provider`만 추가로 받는다. `GLOBAL`과 `PUBLICATION`은 추가 식별자가 없다. 사유는 `MAINTENANCE`, `INCIDENT`, `COST_REVIEW`, `RIGHTS_REVIEW`, `RESOLVED` 중 하나다.
+
+- 인증과 CSRF 확인 뒤 관리자 여부를 먼저 확인한다. 다른 필드, null, 중복 키와 범위·식별자 조합 오류는 400이다. 채널이 없으면 404이고 같은 멱등 범위에서 다른 명령에 키를 쓰면 409다.
+- `200`의 `changed`는 최초 명령이 실제 전환을 했는지 여부다. 동일 명령을 다시 보내면 최초 결과를 돌려주며, 그 뒤의 정지나 재개를 되돌리지 않는다. 현재 값은 GET으로 새로 읽는다.
+- 실제 전환과 감사 기록은 한 트랜잭션에서 저장한다. 범위, 사유 코드, 행위자, 채널 또는 공급사, 전환 번호와 서버 추적 ID의 저장 규칙은 [정지 상태와 감사 기록](production-pause-persistence.md#트랜잭션과-이력)을 따른다.
+
+이 경로로 정지 상태를 기록할 수 있다. 작업 수락과 외부 제출·공개에 적용하는 단계, 자동 정지, 원격 예약 취소 확인은 후속 범위다.
 
 ### 콘텐츠 진행 스트림
 

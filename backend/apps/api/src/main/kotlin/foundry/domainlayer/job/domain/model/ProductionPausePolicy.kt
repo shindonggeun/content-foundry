@@ -9,7 +9,11 @@ sealed interface ProductionPause {
     data class Provider(val code: String) : ProductionPause {
         init {
             // V18 provider_accounts.provider와 같은 식별자. 계정 ID나 표시 이름으로 대체하지 않는다.
-            require(Regex("[A-Z][A-Z0-9_]{0,39}").matches(code)) { "공급사 코드 형식이 올바르지 않습니다" }
+            require(CODE_PATTERN.matches(code)) { "공급사 코드 형식이 올바르지 않습니다" }
+        }
+
+        internal companion object {
+            val CODE_PATTERN = Regex("[A-Z][A-Z0-9_]{0,39}")
         }
     }
     data object Publication : ProductionPause
