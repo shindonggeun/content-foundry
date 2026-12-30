@@ -278,6 +278,54 @@ class ValidatePublicationMetadataTest {
         assertTrue(result.warnings.isEmpty())
     }
 
+    @Test
+    fun `spacing punctuation and small phrase changes warn once per candidate without blocking`() {
+        val fixture = Fixture(titleTexts = listOf("바닷물이 짠 이유는 무엇일까?", "물이 얼면 부피가 늘어나는 이유", "여름철 구름의 종류"))
+        val recent = listOf(
+            "바닷물이…짠 이유는, 무엇일까!",
+            "물이 얼면 부피가 커지는 이유",
+            "물이 얼면 부피가 더 늘어나는 이유",
+            "여름철 바다에 안개가 끼는 이유",
+        ).map { RecentTitle(fixture.scope.research.channelId, it) }
+        for (history in listOf(recent, recent.reversed(), recent.take(2))) {
+            val result = fixture.validator(recentTitles = history).validate(fixture.scope, fixture.input, fixture.now)
+            assertTrue(result.errors.isEmpty(), result.errors.toString())
+            assertEquals(setOf("/titles/0", "/titles/1"), result.warnings)
+        }
+    }
+
+    @Test
+    fun `a shared phrase or short title edit is insufficient and empty history is silent`() {
+        val fixture = Fixture(titleTexts = listOf("바닷물이 짠 이유", "빙하의 색", "구름의 종류"))
+        val recent = listOf("바닷물이 파랗게 보이는 이유", "빙하의 빛", "구름의 생성 과정")
+            .map { RecentTitle(fixture.scope.research.channelId, it) }
+        for (history in listOf(recent, emptyList())) {
+            val result = fixture.validator(recentTitles = history).validate(fixture.scope, fixture.input, fixture.now)
+            assertTrue(result.errors.isEmpty(), result.errors.toString())
+            assertTrue(result.warnings.isEmpty(), result.warnings.toString())
+        }
+    }
+
+    @Test
+    fun `a matching recent title cannot downgrade a blocking evidence error`() {
+        val fixture = Fixture()
+        val recent = RecentTitle(fixture.scope.research.channelId, fixture.input.titles.first().text)
+        val validator = fixture.validator(reviewRecords = fixture.reviews.drop(1), recentTitles = listOf(recent))
+        val result = validator.validate(fixture.scope, fixture.input, fixture.now)
+        assertEquals(setOf(MetadataProblem("/titles/0", MetadataError.UNVERIFIED_CLAIM)), result.errors)
+        assertTrue(result.warnings.isEmpty())
+    }
+
+    @Test
+    fun `two edits in eight code points warn but three do not`() {
+        val fixture = Fixture(titleTexts = listOf("바닷물이짠이유🌊", "구름이생기는이유", "물의순환과정"))
+        val recent = listOf("바닷물이짠까닭🌊", "구름이생긴이유🌧", "물의자연순환과정")
+            .map { RecentTitle(fixture.scope.research.channelId, it) }
+        val result = fixture.validator(recentTitles = recent).validate(fixture.scope, fixture.input, fixture.now)
+        assertTrue(result.errors.isEmpty(), result.errors.toString())
+        assertEquals(setOf("/titles/0", "/titles/2"), result.warnings)
+    }
+
     private class Fixture(
         titleTexts: List<String> = listOf("Water freezes at zero degrees", "Ice melts when heated", "Water can evaporate"),
         descriptionTexts: List<String> = listOf("Clouds consist of droplets or ice crystals."),

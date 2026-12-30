@@ -80,23 +80,26 @@ internal fun PublicationMetadata.similarTitles(recent: List<RecentTitle>): Set<S
     }
 }
 
-/** 짧은 제목은 정규화 후 일치할 때만, 6자 이상은 한 글자의 추가·삭제·교체까지 경고한다. */
+/** 정규화한 코드 포인트 기준으로 6자 미만은 일치만, 그 외에는 긴 쪽의 25%까지 편집을 허용한다. */
 private fun similar(a: IntArray, b: IntArray): Boolean {
     if (a.contentEquals(b)) return true
-    if (minOf(a.size, b.size) < 6 || abs(a.size - b.size) > 1) return false
-    var i = 0
-    var j = 0
-    var edited = false
-    while (i < a.size && j < b.size) {
-        if (a[i] == b[j]) {
-            i++
-            j++
-        } else {
-            if (edited) return false
-            edited = true
-            if (a.size >= b.size) i++
-            if (b.size >= a.size) j++
+    val limit = maxOf(a.size, b.size) / 4
+    if (minOf(a.size, b.size) < 6 || abs(a.size - b.size) > limit) return false
+
+    // 레벤슈타인 거리의 직전 행만 유지한다. 한 행 전체가 한도를 넘으면 이후에도 일치할 수 없다.
+    val distances = IntArray(a.size + 1) { it }
+    for (i in b.indices) {
+        var diagonal = distances[0]
+        distances[0] = i + 1
+        var minimum = distances[0]
+        for (j in a.indices) {
+            val above = distances[j + 1]
+            val replace = if (a[j] == b[i]) diagonal else diagonal + 1
+            distances[j + 1] = minOf(replace, above + 1, distances[j] + 1)
+            minimum = minOf(minimum, distances[j + 1])
+            diagonal = above
         }
+        if (minimum > limit) return false
     }
-    return true
+    return distances.last() <= limit
 }
