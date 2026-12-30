@@ -1,5 +1,9 @@
 'use client';
 
+import { useInfiniteQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { listContents } from '@/api/conversations';
+import { STATES } from '@/contents/states';
 import Link from 'next/link';
 import type { Channel } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
@@ -25,7 +29,21 @@ export function ChannelList() {
         )}
       </div>
       {channels.isPending && <p role="status">채널을 불러오는 중입니다</p>}
-      {items?.length === 0 && <p>볼 수 있는 채널이 없습니다</p>}
+      {items && !channels.error && (
+        <section className="rounded-xl bg-surface p-4">
+          <h2 className="text-lg font-semibold">첫 영상 만들기</h2>
+          {items.length === 0 ? (
+            <>
+              <p>볼 수 있는 채널이 없습니다</p>
+              <p>{user.admin
+                ? '채널 등록을 눌러 영상을 만들 공간을 먼저 마련하세요. 등록 후 주제를 입력할 수 있습니다.'
+                : '관리자에게 작업할 채널에 초대해 달라고 요청하세요. 주제를 저장하려면 편집 권한이 필요합니다.'}</p>
+            </>
+          ) : (
+            <p>아래 채널에서 주제를 입력하세요. 이미 시작했다면 이어하기에서 저장한 영상을 고르세요.</p>
+          )}
+        </section>
+      )}
       {items && items.length > 0 && (
         <ul className={rows}>
           {items.map((channel) => (
@@ -57,6 +75,7 @@ export function ChannelList() {
 }
 
 function ChannelItem({ channel }: { channel: Channel }) {
+  const [open, setOpen] = useState(false);
   return (
     <li className={row}>
       <p className="text-lg font-semibold break-all">{channel.slug}</p>
@@ -73,6 +92,15 @@ function ChannelItem({ channel }: { channel: Channel }) {
         <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${channel.slug} 콘텐츠`} className={button}>
           콘텐츠
         </Link>
+        <Link href={`/contents/new?channel=${channel.channelId}`} aria-label={`${channel.slug} 주제 입력`} className={primaryButton}>
+          주제 입력
+        </Link>
+        <button className={button} aria-label={`${channel.slug} 이어하기`} aria-expanded={open} onClick={() => setOpen(!open)}>
+          이어하기
+        </button>
+      </div>
+      {open && <Resume channelId={channel.channelId} />}
+      <div className="mt-3 flex flex-wrap gap-2">
         <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${channel.slug} 제작 설정`} className={button}>
           제작 설정
         </Link>
@@ -87,5 +115,38 @@ function ChannelItem({ channel }: { channel: Channel }) {
         </Link>
       </div>
     </li>
+  );
+}
+
+// 모든 채널을 한꺼번에 조회하지 않고 사용자가 연 채널만 읽는다.
+function Resume({ channelId }: { channelId: string }) {
+  const { user } = useSession();
+  const list = useInfiniteQuery({
+    queryKey: ['contents', user.userId, channelId, 'resume'],
+    queryFn: ({ pageParam, signal }) => listContents(channelId, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
+    gcTime: 0,
+  });
+  if (list.isPending) return <p role="status">저장한 영상을 찾고 있습니다</p>;
+  if (list.error) return (
+    <ErrorNotice error={list.error}>
+      <button className={button} onClick={() => void list.refetch()}>다시 확인</button>
+    </ErrorNotice>
+  );
+  const items = list.data.pages.flatMap((page) => page.items)
+    .filter(({ state }) => state !== 'PUBLISHED' && state !== 'CANCELLED');
+  return (
+    <section aria-label="제작 중인 영상" className="mt-2 flex flex-col divide-y divide-line rounded-lg bg-surface px-4">
+      {items.map(({ contentId, topic, state, updatedAt }) => (
+        <Link key={contentId} href={`/contents/view?id=${contentId}`} className="flex flex-col gap-1 py-3 break-words hover:text-accent">
+          <strong>{topic.title}</strong>
+          <span className="text-sm text-muted">{STATES[state].name} · {localTime(updatedAt)}</span>
+        </Link>
+      ))}
+      {list.hasNextPage ? (
+        <button className={button} disabled={list.isFetching} onClick={() => void list.fetchNextPage()}>이전 영상 더 보기</button>
+      ) : !items.length && <p className="py-3">제작 중인 영상이 없습니다. 주제 입력으로 시작하세요.</p>}
+    </section>
   );
 }

@@ -240,3 +240,16 @@ test('허용하지 않은 Host 는 화면, API, 정적 파일 모두 400 이다'
   expect(headers['cache-control']).toContain('no-store');
   expect(headers['x-content-type-options']).toBe('nosniff');
 });
+
+test('채널이 없는 일반 사용자는 등록 대신 접근 요청 방법을 본다', async ({ page }) => {
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    user: { userId: randomUUID(), loginId: 'viewer', admin: false },
+    mfa: { enrolled: false, pending: false }, csrfToken: 'a'.repeat(64),
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  } }));
+  await page.route(CHANNELS, route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.goto('/');
+  await expect(page.getByText(/관리자에게 작업할 채널에 초대/)).toBeVisible();
+  await expect(page.getByRole('link', { name: '채널 등록' })).toHaveCount(0);
+  await expectNoOverflow(page);
+});

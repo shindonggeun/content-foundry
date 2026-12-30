@@ -14,6 +14,7 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { VideoGuide } from './video-guide';
 import { Meta } from './meta';
 import { Facts, seconds, type Fact } from './sound-parts';
 import { button, heading, rows, sectionHeading } from './styles';
@@ -116,8 +117,9 @@ function Details({ content, review }: { content: Content; review: ReviewProps })
   ];
   return (
     <>
+      <VideoGuide content={content} />
       <Facts facts={facts} />
-      <section className="flex flex-col gap-4">
+      <section id="script" tabIndex={-1} className="flex flex-col gap-4">
         <h2 className={sectionHeading}>대본</h2>
         {currentRevision ? (
           <Script

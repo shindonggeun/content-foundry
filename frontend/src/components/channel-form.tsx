@@ -68,7 +68,7 @@ export function ChannelForm() {
         <TextField
           label="slug"
           name="slug"
-          hint="영문 소문자와 숫자, 사이의 하이픈. 80자까지"
+          hint="채널 주소에 쓸 이름입니다. 예시 my-video. 영문 소문자와 숫자, 사이의 하이픈. 80자까지"
           title="영문 소문자와 숫자, 사이의 하이픈"
           pattern="[a-z0-9]+(-[a-z0-9]+)*"
           maxLength={80}

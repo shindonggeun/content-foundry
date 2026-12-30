@@ -107,7 +107,7 @@ function Form({ channelId }: { channelId: string }) {
         콘텐츠 만들기 <span className="font-normal break-all text-muted">{slug}</span>
       </h1>
       <p className="text-sm text-muted">
-        적은 주제를 등록하고 그 주제의 초안을 만듭니다. 이 채널의 EDITOR 이상만 할 수 있습니다.
+        제목만 입력하면 주제를 저장하고 대본 작업으로 넘어갈 수 있습니다. ChatGPT 연결과 제작 설정은 나중에 해도 됩니다.
       </p>
       {missed && (
         <p role="status">
@@ -120,7 +120,10 @@ function Form({ channelId }: { channelId: string }) {
       {attempt && error && (
         <ErrorNotice error={error}>
           <p>{outcome(attempt)}</p>
-          {error.code === 'CHANNEL_ACCESS_DENIED' && <p>콘텐츠는 이 채널의 EDITOR 이상만 만들 수 있습니다.</p>}
+          {error.code === 'CHANNEL_ACCESS_DENIED' && <>
+            <p>콘텐츠는 이 채널의 EDITOR 이상만 만들 수 있습니다.</p>
+            <p>채널 관리자에게 편집 권한을 요청하세요.</p>
+          </>}
         </ErrorNotice>
       )}
       {attempt && !error && locked && !sending && <p role="status">{outcome(attempt)}</p>}
@@ -128,7 +131,7 @@ function Form({ channelId }: { channelId: string }) {
         <TextField
           label="제목"
           name="title"
-          hint="무엇을 다룰지 한 줄로. 200자까지"
+          hint="필수 · 예시 — 훈민정음은 왜 필요했을까? (200자까지)"
           title="공백이 아닌 글자"
           pattern=".*\S.*"
           required
@@ -153,7 +156,7 @@ function Form({ channelId }: { channelId: string }) {
             aria-describedby={`${id}-hint ${id}-errors`}
           />
           <p id={`${id}-hint`} className="text-sm text-muted">
-            다룰 내용이나 방향. 4000자까지. 없으면 비웁니다
+            선택 · 예시 — 초등학생도 이해할 수 있게 1분으로 설명해 주세요. (4000자까지)
           </p>
           <p id={`${id}-errors`} className="text-sm break-words text-danger empty:hidden">
             {errors.brief.join(' ')}
