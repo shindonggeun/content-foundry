@@ -9,6 +9,9 @@ interface ProductionPauseStore {
     /** 한 SQL 문에서 읽은 현재 정지 범위. */
     fun active(): Set<ProductionPause>
 
+    /** 실제 채널이면 커밋까지 삭제되지 않도록 키를 잠근다. */
+    fun holdChannel(channelId: UUID): Boolean
+
     /** 같은 범위의 변경을 직렬화한다. 이미 요청한 상태면 null이다. */
     fun change(scope: ProductionPause, paused: Boolean): PauseTransition?
 }

@@ -21,6 +21,7 @@ import foundry.domainlayer.discovery.domain.model.CandidateStatus
 import foundry.domainlayer.discovery.domain.model.PickOutcome
 import foundry.domainlayer.discovery.domain.model.ScoreItem
 import foundry.domainlayer.discovery.domain.model.SignalKind
+import foundry.domainlayer.job.application.service.PauseReason
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.notification.domain.model.NotificationKind
 import foundry.domainlayer.notification.domain.model.SubjectType
@@ -88,6 +89,46 @@ class OpenApiContractTest @Autowired constructor(
             val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }
             assertEquals(entries.map { it.name }, states, schema)
         }
+    }
+
+    @Test
+    fun `production pause HTTP schemas match allowed scope shapes and reasons`() {
+        fun violations(schema: String, json: String) =
+            Contracts.violations(Contracts.openApiSchema(schema), Contracts.json.readTree(json))
+
+        val reason = document.at("/components/schemas/ProductionPauseReason/enum").values().map { it.asString() }
+        assertEquals(PauseReason.entries.map { it.name }, reason)
+
+        val channel = "da23f439-2268-449d-ba7a-8a9cb48e5932"
+        val scopes = listOf(
+            """"scope":"GLOBAL"""",
+            """"scope":"CHANNEL","channelId":"$channel"""",
+            """"scope":"PROVIDER","provider":"FAKE_TEST"""",
+            """"scope":"PUBLICATION"""",
+        )
+        scopes.forEach { scope ->
+            val json = """{$scope,"paused":false,"reason":"RESOLVED"}"""
+            assertTrue(violations("ProductionPauseChange", json).isEmpty(), json)
+        }
+        listOf(
+            """"scope":"CHANNEL"""",
+            """"scope":"CHANNEL","channelId":null""",
+            """"scope":"CHANNEL","channelId":"$channel","provider":"FAKE_TEST"""",
+            """"scope":"GLOBAL","provider":"FAKE_TEST"""",
+            """"scope":"GLOBAL","channelId":null""",
+            """"scope":"PROVIDER","provider":"fake-test"""",
+            """"scope":"PUBLICATION","channelId":"$channel"""",
+        ).forEach { scope ->
+            val json = """{$scope,"paused":true,"reason":"INCIDENT"}"""
+            assertTrue(violations("ProductionPauseChange", json).isNotEmpty(), json)
+        }
+        assertTrue(violations("ProductionPauseChange", """{"scope":"GLOBAL","paused":"true","reason":"INCIDENT"}""").isNotEmpty())
+        assertTrue(violations("ProductionPauseChange", """{"scope":"GLOBAL","paused":true,"reason":"free text"}""").isNotEmpty())
+        assertTrue(violations("ProductionPauseChange", """{"scope":"GLOBAL","paused":true,"reason":"INCIDENT","actor":"other"}""").isNotEmpty())
+        val snapshot = scopes.joinToString(",", "{\"active\":[", "]}") { "{$it}" }
+        assertTrue(violations("ProductionPauseSnapshot", snapshot).isEmpty())
+        assertTrue(violations("ProductionPauseSnapshot", """{"active":[{"scope":"GLOBAL","reason":"INCIDENT"}]}""").isNotEmpty())
+        assertTrue(violations("ProductionPauseChanged", """{"changed":false}""").isEmpty())
     }
 
     @Test
