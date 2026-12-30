@@ -15,6 +15,9 @@ import java.util.concurrent.TimeUnit.NANOSECONDS
 
 /** 답변 하나가 쓰는 도구. 호출을 하나씩 차례로 받는다. */
 interface ToolSession {
+    /** 저장하지 못하면 null. 저장을 마쳐야 이어지는 함수가 그 주소를 읽을 수 있다. */
+    fun record(search: TextEvent.WebSearch): ToolNotice? = null
+
     /**
      * 실패도 결과로 돌려주고 예외를 던지지 않는다. 부르는 스레드가 interrupt 되면 그 표시를 남긴 채 돌아온다.
      * [notify] 에는 시작과 끝을 알린다.
@@ -36,6 +39,7 @@ class ToolLoop(
     /** 도구를 돌리는 동안과 다음 왕복을 시작하기 전에는 null. */
     private var current: TextStream? = provider.start(request)
     private var rounds = 1
+    private var searchesLeft = request.webSearchLimit
 
     /** 도구 스레드가 넣고 [next] 를 부르는 스레드가 돌린다. */
     private val steps = LinkedBlockingQueue<() -> TextEvent>()
@@ -50,6 +54,11 @@ class ToolLoop(
         val stream = current ?: return steps.poll(wait.toNanos(), NANOSECONDS)?.invoke()
         return when (val event = stream.next(wait)) {
             is TextEvent.Delta -> joined(event)
+            is TextEvent.WebSearch -> {
+                if (event.calls !in 1..searchesLeft) return TextEvent.Failed(TextFailure.TOOL_LIMIT)
+                searchesLeft -= event.calls
+                TextEvent.Tool(session.record(event) ?: return TextEvent.Failed(TextFailure.PROVIDER_ERROR))
+            }
             is TextEvent.ToolCalls -> if (rounds < MAX_ROUNDS) runTools(event) else TextEvent.Failed(TextFailure.TOOL_LIMIT)
             else -> event
         }
@@ -86,7 +95,9 @@ class ToolLoop(
     private fun nextRound(turn: ToolTurn) = TextEvent.NextRound {
         rounds++
         val offered = if (rounds < MAX_ROUNDS) request.tools else emptyList()
-        request = request.run { TextRequest(requestedBy, purpose, instructions, messages, offered, turns + turn) }
+        request = request.run {
+            TextRequest(requestedBy, purpose, instructions, messages, offered, turns + turn, if (offered.isEmpty()) 0 else searchesLeft)
+        }
         current = provider.start(request)
         separate = written
     }

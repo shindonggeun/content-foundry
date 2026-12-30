@@ -6,7 +6,15 @@ import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
 import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.connection.domain.model.ConnectionStatus
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.search.adapter.out.http.PageFetcher
+import foundry.domainlayer.search.adapter.out.http.WebGet
+import foundry.domainlayer.search.adapter.out.http.SearchConfig
+import foundry.domainlayer.search.adapter.out.http.SearchMode
+import foundry.domainlayer.search.adapter.out.http.SearchSettings
+import foundry.domainlayer.search.domain.model.SearchProvider
+import foundry.domainlayer.search.domain.model.ToolFailure
 import foundry.domainlayer.text.adapter.out.fake.FakeText
+import foundry.domainlayer.text.application.service.ToolLoop
 import foundry.domainlayer.text.application.port.out.TextStream
 import foundry.domainlayer.text.domain.model.LimitKind
 import foundry.domainlayer.text.domain.model.TextEvent
@@ -21,6 +29,8 @@ import foundry.domainlayer.text.domain.model.ToolTurn
 import foundry.support.ChatGptFixture
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
+import foundry.support.FakeWeb
+import foundry.support.MemorySearchLog
 import foundry.support.reply
 import foundry.support.sendEvents
 import org.junit.jupiter.api.AfterEach
@@ -37,7 +47,9 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import javax.net.ssl.SSLContext
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -518,6 +530,162 @@ class ChatGptTextTest : ChatGptFixture() {
         assertEquals("access-canary-1", tokens!!.issued.access)
     }
 
+    private val history = MemorySearchLog()
+    private val answer = UUID.randomUUID()
+    private fun activity() = history.findByAnswer(UUID.randomUUID(), answer)
+
+    @Test
+    fun `hosted search requires ChatGPT text`() {
+        assertThrows<IllegalArgumentException> { SearchConfig().searchPort(SearchSettings(SearchMode.CHATGPT, ""), FakeText()) }
+    }
+
+    private fun hosted(web: FakeWeb): List<TextEvent> {
+        val pages = PageFetcher(WebGet(
+            resolve = { listOf(InetAddress.getByName(if (it == "inner.example.test") "10.0.0.1" else "93.184.216.34")) },
+            dial = { _, _ -> InetSocketAddress("127.0.0.1", web.port) },
+            tls = SSLContext.getDefault(),
+        ))
+        val config = SearchConfig()
+        val settings = SearchSettings(SearchMode.CHATGPT, "")
+        val search = config.searchPort(settings, text)
+        assertNull(search)
+        assertTrue(config.pagePort(search, settings) is PageFetcher)
+        val tools = checkNotNull(config.searchTools(settings, search, pages, history))
+        val request = TextRequest(owner.userId, UsePurpose.USER_REQUEST, "조사", listOf(TextMessage(TextRole.USER, "http://user.example.test/")))
+        return ToolLoop(text, tools.offer(request), tools.session(answer, request)).use { stream ->
+            buildList {
+                repeat(40) {
+                    val event = checkNotNull(stream.next(WAIT))
+                    add(event)
+                    if (event is TextEvent.NextRound) event.start()
+                    if (event is TextEvent.Completed || event is TextEvent.Failed || event is TextEvent.Lost) return@buildList
+                }
+                error("응답이 끝나지 않았다")
+            }
+        }
+    }
+
+    @Test
+    fun `hosted citations commit together before reads and never bypass DNS or the allowlist`() {
+        connect()
+        val citation = """{"type":"url_citation","url":"http://news.example.test/","title":"뉴스"}"""
+        val inner = """{"type":"url_citation","url":"http://inner.example.test/","title":"내부"}"""
+        val message = """{"type":"message","content":[{"type":"output_text","annotations":[$citation,$inner]}]}"""
+        val searches = (1..3).map { """{"type":"web_search_call","id":"s$it","status":"completed"}""" }
+        val reads = listOf("news", "inner", "unknown", "user").map {
+            functionCall("""{\"url\":\"http://$it.example.test/\"}""", it)
+        }
+        val output = (searches + message + reads).joinToString(",")
+        server.onRespond = {
+            if (server.responseRequests.size == 1) {
+                it.sendEvents(
+                    """{"type":"response.output_text.annotation.added","annotation":$citation}""",
+                    itemDone(message), """{"type":"response.completed","response":{"output":[$output]}}""",
+                )
+            } else it.sendEvents(delta("완료"), COMPLETED)
+        }
+        FakeWeb().use { web ->
+            assertEquals(TextEvent.Completed, hosted(web).last())
+            assertEquals(2, web.requests.size)
+        }
+        val (first, second) = server.responseRequests.map { it.second }
+        assertEquals("web_search", first.at("/tools/1/type").asString())
+        assertEquals("read_page", first.at("/tools/0/tools/0/name").asString())
+        assertFalse("search_web" in first.toString())
+        assertEquals(3, first["max_tool_calls"].asInt())
+        assertFalse(second.has("max_tool_calls"))
+        assertEquals(1, second["tools"].size())
+        val record = activity().searches.single()
+        assertEquals(SearchProvider.CHATGPT, record.provider)
+        assertEquals(listOf("뉴스", "내부"), record.results.map { it.title })
+        assertEquals(listOf(null, ToolFailure.BLOCKED_ADDRESS, ToolFailure.URL_NOT_ALLOWED, null), activity().reads.map { it.reason })
+        assertEquals(2, activity().reads.count { it.version != null })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["http", "stream", "call"])
+    fun `policy rejection is visible without fallback or a fabricated result`(kind: String) {
+        connect()
+        val error = """{"code":"web_search_not_allowed","param":"tools[0]","message":"canary"}"""
+        when (kind) {
+            "http" -> server.onRespond = { it.reply(403, """{"error":$error}""") }
+            "stream" -> respond("""{"type":"response.failed","response":{"error":$error}}""")
+            else -> respond(itemDone("""{"type":"web_search_call","status":"failed"}"""), COMPLETED)
+        }
+        FakeWeb().use {
+            val events = hosted(it)
+            assertEquals(TextFailure.REJECTED, (events.last() as TextEvent.Failed).reason)
+            val notice = events.filterIsInstance<TextEvent.Tool>().single().notice
+            assertEquals("SEARCH_REJECTED", notice.reason)
+            assertTrue("계정 정책" in notice.target)
+            assertTrue(it.requests.isEmpty())
+        }
+        assertEquals(1, server.responseRequests.size)
+        assertTrue(activity().searches.single().results.isEmpty())
+    }
+
+    @Test
+    fun `citations are capped after normalization and never create a page version`() {
+        connect()
+        val annotations = (1..10).joinToString(",") {
+            """{"type":"url_citation","url":"https://news.example.test/$it","title":"제목"}"""
+        }
+        respond(itemDone("""{"type":"message","content":[{"type":"output_text","annotations":[$annotations]}]}"""), COMPLETED)
+        FakeWeb().use { assertEquals(TextEvent.Completed, hosted(it).last()) }
+        assertEquals(8, activity().searches.single().results.size)
+        assertTrue(activity().reads.isEmpty())
+    }
+
+    @Test
+    fun `no page is fetched if citation storage fails`() {
+        connect()
+        history.beforeSave = { error("canary") }
+        respond(
+            """{"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","url":"http://news.example.test/"}}""",
+            itemDone(functionCall("""{\"url\":\"http://news.example.test/\"}""")), COMPLETED,
+        )
+        FakeWeb().use {
+            assertEquals(TextFailure.PROVIDER_ERROR, (hosted(it).last() as TextEvent.Failed).reason)
+            assertTrue(it.requests.isEmpty())
+        }
+        assertTrue(activity().searches.isEmpty())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["incomplete", "searching", "in_progress"])
+    fun `unfinished hosted search cannot authorize a read`(status: String) {
+        connect()
+        respond(
+            itemDone("""{"type":"web_search_call","status":"$status"}"""),
+            """{"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","url":"http://news.example.test/"}}""",
+            itemDone(functionCall("""{\"url\":\"http://news.example.test/\"}""")), COMPLETED,
+        )
+        FakeWeb().use {
+            assertEquals(TextFailure.INCOMPLETE, (hosted(it).last() as TextEvent.Failed).reason)
+            assertTrue(it.requests.isEmpty())
+        }
+        assertTrue(activity().searches.isEmpty())
+    }
+
+    @Test
+    fun `only final citations survive a replacement output`() {
+        connect()
+        respond(
+            """{"type":"response.output_text.annotation.added","annotation":{"type":"url_citation","url":"http://news.example.test/"}}""",
+            """{"type":"response.completed","response":{"output":[{"type":"web_search_call","status":"completed"}]}}""",
+        )
+        FakeWeb().use { assertEquals(TextEvent.Completed, hosted(it).last()) }
+        assertTrue(activity().searches.single().results.isEmpty())
+    }
+
+    @Test
+    fun `a namespace error is not a web search policy decision`() {
+        connect()
+        server.onRespond = { it.reply(400, """{"error":{"code":"invalid_value","param":"tools[0].name"}}""") }
+        FakeWeb().use { assertEquals(TextFailure.REJECTED, (hosted(it).last() as TextEvent.Failed).reason) }
+        assertTrue(activity().searches.isEmpty())
+    }
+
     private fun chatGpt(
         endpoints: Endpoints,
         errorBodyWait: Duration = Duration.ofSeconds(10),
@@ -561,7 +729,7 @@ class ChatGptTextTest : ChatGptFixture() {
                 is TextEvent.Completed -> return seen + "completed"
                 is TextEvent.Failed -> return seen + "failed ${event.reason}"
                 is TextEvent.Lost -> return seen + "lost"
-                is TextEvent.Tool, is TextEvent.NextRound, is TextEvent.ToolCalls -> error("도구를 주지 않았다")
+                is TextEvent.Tool, is TextEvent.NextRound, is TextEvent.WebSearch, is TextEvent.ToolCalls -> error("도구를 주지 않았다")
             }
         }
     }

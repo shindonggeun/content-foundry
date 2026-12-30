@@ -223,7 +223,7 @@ class ToolLoopTest {
         is TextEvent.Tool -> "${notice.tool} ${notice.state}"
         is TextEvent.NextRound -> "next"
         is TextEvent.Completed -> "completed"
-        is TextEvent.ToolCalls -> error("밖으로 나오지 않는다")
+        is TextEvent.WebSearch, is TextEvent.ToolCalls -> error("밖으로 나오지 않는다")
         is TextEvent.Failed -> "failed $reason"
         is TextEvent.Lost -> "lost"
     }

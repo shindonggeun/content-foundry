@@ -2,6 +2,7 @@ package foundry.domainlayer.search.adapter.out.http
 
 import foundry.domainlayer.search.adapter.out.fake.FakePages
 import foundry.domainlayer.search.adapter.out.fake.FakeSearch
+import foundry.domainlayer.search.application.port.out.HostedSearch
 import foundry.domainlayer.search.application.port.out.PagePort
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.application.port.out.SearchPort
@@ -18,7 +19,7 @@ import org.springframework.context.annotation.Profile
 import java.net.URI
 import java.net.URISyntaxException
 
-enum class SearchMode { OFF, FAKE, SEARXNG }
+enum class SearchMode { OFF, FAKE, SEARXNG, CHATGPT }
 
 /** 모르는 값이면 기동하지 않는다. */
 @ConfigurationProperties("foundry.search")
@@ -48,6 +49,10 @@ class SearchConfig {
     @Bean
     fun searchPort(settings: SearchSettings, text: TextPort): SearchPort? = when (settings.provider) {
         SearchMode.OFF -> null
+        SearchMode.CHATGPT -> {
+            require(text.provider == TextProvider.CHATGPT) { "SEARCH_PROVIDER=chatgpt 에는 TEXT_PROVIDER=chatgpt 가 필요합니다" }
+            null
+        }
         SearchMode.FAKE ->
             if (text.provider == TextProvider.FAKE) {
                 FakeSearch()
@@ -60,13 +65,16 @@ class SearchConfig {
     }
 
     @Bean
-    fun pagePort(search: SearchPort?): PagePort? = when (search?.provider) {
-        null -> null
-        SearchProvider.FAKE -> FakePages()
-        SearchProvider.SEARXNG -> PageFetcher(webGet())
+    fun pagePort(search: SearchPort?, settings: SearchSettings): PagePort? = when {
+        settings.provider == SearchMode.CHATGPT -> PageFetcher(webGet())
+        search == null -> null
+        search.provider == SearchProvider.FAKE -> FakePages()
+        else -> PageFetcher(webGet())
     }
 
     @Bean
-    fun searchTools(search: SearchPort?, pages: PagePort?, log: SearchLog): SearchTools? =
-        if (search == null || pages == null) null else SearchTools(search, pages, log)
+    fun searchTools(settings: SearchSettings, search: SearchPort?, pages: PagePort?, log: SearchLog): SearchTools? {
+        val source = if (settings.provider == SearchMode.CHATGPT) HostedSearch else search ?: return null
+        return SearchTools(source, pages ?: return null, log)
+    }
 }

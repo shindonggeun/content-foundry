@@ -16,6 +16,9 @@ sealed interface TextEvent {
      */
     class NextRound(val start: () -> Unit) : TextEvent
 
+    /** 한 응답에서 받은 검색을 원문 읽기 전에 함께 기록한다. */
+    class WebSearch(val calls: Int, val citations: List<Citation>, val rejected: Boolean = false) : TextEvent
+
     data object Completed : TextEvent
 
     /** 응답은 온전히 끝났고 도구의 결과를 기다린다. 결과를 붙인 새 요청으로 이어 간다. */
@@ -27,6 +30,8 @@ sealed interface TextEvent {
     /** 보낸 뒤 완료 신호 없이 끊겼다. 결과를 모른다. */
     data object Lost : TextEvent
 }
+
+class Citation(val url: String, val title: String)
 
 enum class ToolState { STARTED, DONE, FAILED }
 

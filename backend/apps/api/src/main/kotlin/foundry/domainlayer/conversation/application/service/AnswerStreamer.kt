@@ -175,7 +175,7 @@ class AnswerStreamer(
                     return failed(text, event.reason)
                 }
                 // 도구를 주지 않았는데 불렀다
-                is TextEvent.ToolCalls -> return failed(text, TextFailure.PROVIDER_ERROR)
+                is TextEvent.WebSearch, is TextEvent.ToolCalls -> return failed(text, TextFailure.PROVIDER_ERROR)
                 is TextEvent.Lost -> return LOST
             }
             if (remaining() <= Duration.ZERO) return LOST

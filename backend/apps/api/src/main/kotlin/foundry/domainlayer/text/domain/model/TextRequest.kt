@@ -35,4 +35,6 @@ class TextRequest(
     val messages: List<TextMessage>,
     val tools: List<ToolSpec> = emptyList(),
     val turns: List<ToolTurn> = emptyList(),
+    /** 이 왕복에서 공급사에 허용한 내장 검색 횟수. 0 이면 도구를 보내지 않는다. */
+    val webSearchLimit: Int = 0,
 )

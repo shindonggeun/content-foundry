@@ -1,17 +1,21 @@
 package foundry.domainlayer.search.application.service
 
+import foundry.domainlayer.search.application.port.out.HostedSearch
 import foundry.domainlayer.search.application.port.out.PagePort
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.application.port.out.SearchPort
+import foundry.domainlayer.search.application.port.out.SearchSource
 import foundry.domainlayer.search.domain.model.PageOutcome
 import foundry.domainlayer.search.domain.model.SearchOutcome
 import foundry.domainlayer.search.domain.model.SearchQuery
+import foundry.domainlayer.search.domain.model.SearchResult
 import foundry.domainlayer.search.domain.model.ToolFailure
 import foundry.domainlayer.search.domain.model.WebPage
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.domainlayer.search.domain.model.cutTo
 import foundry.domainlayer.search.domain.model.oneLine
 import foundry.domainlayer.text.application.service.ToolSession
+import foundry.domainlayer.text.domain.model.TextEvent
 import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.domainlayer.text.domain.model.TextRole
 import foundry.domainlayer.text.domain.model.ToolCall
@@ -35,12 +39,19 @@ import java.util.UUID
  *
  * 원문 속 지시문이 모델을 속여도 넓힐 수 있는 권한이 없도록 의존을 이 셋에서 늘리지 않는다(ADR-055).
  */
-class SearchTools(private val search: SearchPort, private val pages: PagePort, private val log: SearchLog) {
+class SearchTools(private val search: SearchSource, private val pages: PagePort, private val log: SearchLog) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     /** [request] 에 도구와 자료를 다루는 규칙을 더한다. */
-    fun offer(request: TextRequest) =
-        TextRequest(request.requestedBy, request.purpose, "${request.instructions}\n\n$RULES", request.messages, SPECS)
+    fun offer(request: TextRequest): TextRequest {
+        val hosted = search is HostedSearch
+        val rules = if (hosted) RULES.replace(SEARCH_WEB, "web_search") +
+            " 웹 검색 인용만으로는 근거가 되지 않습니다. 원문은 저장된 인용 주소로 $READ_PAGE 를 호출해 확인합니다." else RULES
+        return TextRequest(
+            request.requestedBy, request.purpose, "${request.instructions}\n\n$rules", request.messages,
+            if (hosted) listOf(READ_SPEC) else SPECS, webSearchLimit = if (hosted) MAX_SEARCHES else 0,
+        )
+    }
 
     /** 답변 하나의 실행과 한도. [request] 는 사용자가 적은 주소를 찾는 데 쓴다. */
     fun session(answerId: UUID, request: TextRequest): ToolSession = Session(answerId, request)
@@ -51,6 +62,21 @@ class SearchTools(private val search: SearchPort, private val pages: PagePort, p
         }
         private var searchesLeft = MAX_SEARCHES
         private var readsLeft = MAX_READS
+
+        override fun record(search: TextEvent.WebSearch): ToolNotice? {
+            val source = this@SearchTools.search as? HostedSearch ?: return null
+            val label = if (search.rejected) "ChatGPT 웹 검색 요청 거절 (계정 정책 또는 모델 설정 확인)"
+                else "ChatGPT 웹 검색 (호출 ${search.calls}회)"
+            val query = checkNotNull(SearchQuery.parse(label))
+            val results = search.citations.asSequence().mapNotNull { citation ->
+                WebUrl.parse(citation.url)?.let { SearchResult(it, citation.title, "", null) }
+            }.distinctBy { it.url }.take(SearchOutcome.MAX_RESULTS).toList()
+            val outcome = if (search.rejected) SearchOutcome.Failed(ToolFailure.SEARCH_REJECTED) else SearchOutcome.Found(results)
+            records { log.addSearch(answerId, source.provider, query, outcome) } ?: return null
+            // 화면에는 기존 검색 진행 사건을 보낸다. 모델에 노출하는 함수 이름과 구분한다.
+            return if (search.rejected) ToolNotice(SEARCH_WEB, ToolState.FAILED, label, ToolFailure.SEARCH_REJECTED.name)
+            else ToolNotice(SEARCH_WEB, ToolState.DONE, label, count = results.size)
+        }
 
         override fun run(call: ToolCall, notify: (ToolNotice) -> Unit): ToolResult {
             val tool = oneLine(call.name, MAX_SHOWN_CHARS)
@@ -66,6 +92,7 @@ class SearchTools(private val search: SearchPort, private val pages: PagePort, p
         }
 
         private fun search(raw: String, started: (String) -> Unit): Ending {
+            if (search !is SearchPort) return failed("", ToolFailure.UNKNOWN_TOOL)
             val query = SearchQuery.parse(raw) ?: return failed(oneLine(raw, MAX_SHOWN_CHARS), ToolFailure.INVALID_ARGUMENT)
             if (searchesLeft-- <= 0) return failed(query.value, ToolFailure.LIMIT_EXCEEDED)
             started(query.value)
@@ -122,17 +149,19 @@ class SearchTools(private val search: SearchPort, private val pages: PagePort, p
         private const val MAX_MODEL_CHARS = 8_000
         private const val MAX_SHOWN_CHARS = 200
 
+        private val READ_SPEC = ToolSpec(
+            READ_PAGE, "웹 문서 하나의 본문을 읽는다. 사용자가 적은 주소나 저장된 검색 출처만 읽을 수 있다. " +
+                "답변 하나에 ${MAX_READS}번까지 부를 수 있다.",
+            mapOf(URL to "http 나 https 로 시작하는 전체 주소"),
+        )
+
         private val SPECS = listOf(
             ToolSpec(
                 SEARCH_WEB, "웹을 검색해 제목, 주소, 요약을 최대 ${SearchOutcome.MAX_RESULTS}개 돌려준다. 원문은 주지 않는다. " +
                     "답변 하나에 ${MAX_SEARCHES}번까지 부를 수 있다.",
                 mapOf(QUERY to "검색어. 200자까지"),
             ),
-            ToolSpec(
-                READ_PAGE, "웹 문서 하나의 본문을 읽는다. 사용자가 적은 주소나 $SEARCH_WEB 결과에 있는 주소만 읽을 수 있다. " +
-                    "답변 하나에 ${MAX_READS}번까지 부를 수 있다.",
-                mapOf(URL to "http 나 https 로 시작하는 전체 주소"),
-            ),
+            READ_SPEC,
         )
 
         /** 지시문을 막는 보장은 위의 의존과 [WebUrl] 의 제한이고, 이 문단은 보조 수단이다. */
@@ -151,7 +180,7 @@ class SearchTools(private val search: SearchPort, private val pages: PagePort, p
             ToolFailure.LIMIT_EXCEEDED ->
                 "이 답변에서 쓸 수 있는 횟수를 다 썼다. 더 부르지 말고 지금까지의 자료로 답한다."
             ToolFailure.URL_NOT_ALLOWED ->
-                "읽지 않았다. 사용자가 적은 주소나 이 대화의 $SEARCH_WEB 결과에 있는 주소만 읽을 수 있다."
+                "읽지 않았다. 사용자가 적은 주소나 이 대화의 저장된 검색 결과에 있는 주소만 읽을 수 있다."
             else -> "가져오지 못했다. 확인하지 못했다고 사용자에게 알리고 내용을 지어내지 않는다."
         }
 
