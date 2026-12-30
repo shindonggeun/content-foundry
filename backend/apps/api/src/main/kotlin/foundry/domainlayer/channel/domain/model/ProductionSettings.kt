@@ -4,6 +4,13 @@ import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
 
+enum class VideoTool(val enabled: Boolean) {
+    MUSE(true),
+    GOOGLE_FLOW(true),
+    OFFICIAL_API(false),
+    SELF_HOSTED(false),
+}
+
 /** 제작 방식. 공급사를 고르는 값이 아니다. */
 enum class ProductionMode {
     /** 이미지와 움직임 효과 */
@@ -30,9 +37,11 @@ data class ProductionSettingsValues(
     val discoveryTime: LocalTime?,
     val dailyTopicCount: Int,
     val defaultPublishTime: LocalTime?,
+    val defaultVideoTool: VideoTool = VideoTool.MUSE,
 ) {
     /** 형식은 맞지만 저장할 수 없는 이유. 필드 이름별로 답한다. 필드 하나의 범위는 컨트롤러와 DB 가 본다. */
     fun problems(): Map<String, String> = buildMap {
+        if (!defaultVideoTool.enabled) put("defaultVideoTool", "꺼진 영상 도구입니다")
         if (voiceId != null && voiceId !in VOICE_IDS) put("voiceId", "등록되지 않은 음색입니다")
         if (captionPresetId !in CAPTION_PRESET_IDS) put("captionPresetId", "등록되지 않은 자막 프리셋입니다")
         if (targetDurationSeconds !in targetSceneCount * 3..targetSceneCount * 15) {

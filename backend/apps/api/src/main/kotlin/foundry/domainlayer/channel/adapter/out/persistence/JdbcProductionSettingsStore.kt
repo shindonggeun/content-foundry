@@ -4,6 +4,7 @@ import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -54,9 +55,9 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
             """
             INSERT INTO channel_production_settings
                 (channel_id, version, voice_id, caption_preset_id, target_duration_seconds, target_scene_count,
-                 production_mode_priority, discovery_time, daily_topic_count, default_publish_time, created_by)
+                 production_mode_priority, discovery_time, daily_topic_count, default_publish_time, default_video_tool, created_by)
             VALUES (:channelId, :version, :voiceId, :captionPresetId, :duration, :sceneCount,
-                    string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :actorId)
+                    string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :videoTool, :actorId)
             ON CONFLICT (channel_id, version) DO NOTHING
             """,
         )
@@ -70,6 +71,7 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
         .param("discoveryTime", values.discoveryTime)
         .param("dailyTopicCount", values.dailyTopicCount)
         .param("publishTime", values.defaultPublishTime)
+        .param("videoTool", values.defaultVideoTool.name)
         .param("actorId", actorId)
         .update() == 1
 
@@ -77,6 +79,7 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
         channelId = uuid("channel_id"),
         version = getInt("version"),
         values = ProductionSettingsValues(
+            defaultVideoTool = VideoTool.valueOf(getString("default_video_tool")),
             voiceId = getString("voice_id"),
             captionPresetId = getString("caption_preset_id"),
             targetDurationSeconds = getInt("target_duration_seconds"),
