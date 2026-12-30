@@ -17,7 +17,7 @@ from cloud_supervisor_state import (Store, SupervisorError, authorize, current_t
                                     outcome, owner, recover, rows, save, setting, uuid_text, workspace)
 
 
-CADENCE = {"pr": 60, "assign": 300}
+CADENCE = {"pr": 300, "assign": 600}
 OCCUPIED = ("SUBMITTING", "SUBMITTED", "RUNNING", "PR_OPEN", "UNKNOWN", "BLOCKED")
 WORKER_MODELS = {"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"}
 SLOTS = tuple(f"S{number}" for number in range(1, 11))
@@ -93,6 +93,7 @@ class Supervisor:
         self.store = store
         self.remote = remote
         self.thread = thread
+        self.ready_slots = None
 
     def snapshot(self):
         with self.store.connect(read_only=True) as db:
@@ -115,10 +116,13 @@ class Supervisor:
                            "unknown_jobs": sum(j["state"] in ("SUBMITTING", "UNKNOWN") for j in jobs)},
                 "scheduler": {"enabled": enabled, "runner": runner,
                               "observed": ("RECENT_HEARTBEAT" if recent else "UNVERIFIED") if enabled else "DISABLED",
-                              "cadence_seconds": CADENCE, "pause": setting(db, "pause", []),
+                "cadence_seconds": CADENCE, "pause": setting(db, "pause", []),
+                "cloud_observation": setting(db, "cloud_observation"),
                               "last_ticks": setting(db, "ticks", {}),
                               "last_observation_error": setting(db, "last_observation_error")},
-                "policy": {"merge_approvals": setting(db, "merge_approvals", {}),
+                "policy": {"continuous_delivery": setting(db, "continuous_delivery"),
+                           "merge_exclusions": setting(db, "merge_exclusions", []),
+                           "merge_approvals": setting(db, "merge_approvals", {}),
                            "operation_approval": setting(db, "operation_approval")},
                 "last_handoff": next(iter(rows(db, "SELECT * FROM history WHERE action='takeover' ORDER BY id DESC LIMIT 1")), None),
                 "effects": rows(db, "SELECT * FROM effect ORDER BY id DESC LIMIT 50"),
@@ -138,6 +142,18 @@ class Supervisor:
                            (self.thread, self.thread, registered["generation"], "prepared", time.time()))
                 save(db, "enabled", False)
             elif action == "resume":
+                if args.continuous is not None:
+                    policy = setting(db, "continuous_delivery")
+                    require(bool(policy) == args.continuous or not setting(db, "runner"),
+                            "BUSY", "예약 모드를 바꾸려면 stop 후 기존 실행 종료를 확인하세요.")
+                    if args.continuous and not policy:
+                        since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        save(db, "cleanup_start", time.time())
+                        save(db, "continuous_delivery", {"since": since, "repository": self.remote.repo,
+                                                         "merge": "rebase", "all_checks": True,
+                                                         "issue_cleanup": True, "refill": True})
+                    elif not args.continuous:
+                        save(db, "continuous_delivery", None)
                 db.execute("UPDATE ownership SET phase='active' WHERE id=1")
                 save(db, "operation_approval", {"evidence": args.evidence, "at": time.time()})
                 save(db, "enabled", True)
@@ -223,6 +239,12 @@ class Supervisor:
                 else:
                     approvals.pop(str(args.issue), None)
                 save(db, "merge_approvals", approvals)
+                exclusions = set(setting(db, "merge_exclusions", []))
+                if action == "merge-revoke":
+                    exclusions.add(args.issue)
+                else:
+                    exclusions.discard(args.issue)
+                save(db, "merge_exclusions", sorted(exclusions))
             elif action == "reconcile":
                 self.reconcile(db, args)
         return action
@@ -397,6 +419,7 @@ class Supervisor:
             jobs = rows(db, "SELECT * FROM job ORDER BY added,issue")
             active = [job for job in jobs if job["state"] in OCCUPIED]
             worker = next((item for item in candidates if worker_matches_profile(db, item, profile)
+                           and (self.ready_slots is None or item["slot"] in self.ready_slots)
                            and all(job["slot"] != item["slot"] for job in active)), None)
             if candidates and not worker and (profile.get("plugins") or {}).get("result") != "passed":
                 return "environment_verification_required"
@@ -413,11 +436,17 @@ class Supervisor:
         prompt = (f"배정 키 CF-{effect}. {self.remote.repo} 이슈 #{job['issue']}, 브랜치 {job['branch']}, "
                   f"소유 경로 {scope}, 기준 main. 동일 키 작업이 이미 진행 중이면 현황만 보고하세요. "
                   "키를 확인한 뒤 $issue-start → $orchestrator → 검증 → $pr로 진행하세요. "
-                  "지정 범위의 수정·테스트·작업 브랜치 push·main 대상 PR 생성을 승인합니다. "
+                  "저장소 읽기와 이슈 전용 작업 영역의 소유 경로에서 파일 생성·쓰기·수정·삭제, 검증, 커밋, "
+                  "지정 브랜치 push와 main 대상 PR 생성을 승인합니다. 필요하면 정상 권한 요청 절차를 사용하세요. "
+                  "최신 origin/main에서 시작하고 다른 작업자의 변경을 보존하세요. "
                   "머지, 공유 인프라·배포, 계정 연결, 유료 호출, 실제 업로드·공개는 별도 승인 대상입니다. "
                   "PR은 이슈를 연결하고 실제 검증 결과를 한국어로 기록하세요. 배정 키와 세션 ID는 공개하지 마세요.")
         if not overlap(json.loads(job["paths"]), ["docs/project-log.md"]):
             prompt += " 공통 작업 기록은 감독이 합칩니다. 실행한 검증과 결과를 PR 본문에 남겨 주세요."
+        with self.store.connect(read_only=True) as db:
+            task = setting(db, "scope:" + job["branch"])
+        if task:
+            prompt += f" 이번 구현 범위: {task} 부분 완료는 Refs를 사용하세요. 경로의 대소문자는 저장소 기준입니다."
         received = self.remote.cloud_turn(effect, prompt, thread=worker["thread"])
         with self.store.connect() as db:
             state = "SUBMITTED" if received == worker["thread"] else "UNKNOWN"
@@ -510,6 +539,13 @@ class Supervisor:
 
     def scheduler(self):
         with lock(self.store.root / "scheduler.lock", wait=8):
+            with self.store.connect() as db:
+                if setting(db, "continuous_delivery"):
+                    from cloud_supervisor_schedule import run
+                else:
+                    run = None
+            if run:
+                return run(self)
             try:
                 while True:
                     with self.store.connect() as db:
@@ -560,6 +596,8 @@ def options(argv=None):
     for name in ("enter", "takeover", "status", "environments", "whoami", "history", "help", "handoff", "stop", "_scheduler"):
         commands.add_parser(name)
     resume = commands.add_parser("resume")
+    resume.add_argument("--continuous", action=argparse.BooleanOptionalAction, default=None,
+                        help="중지 후 재개할 때 전체 PR 자동 머지·이슈 정리·대기열 보충을 명시적으로 설정")
     resume.add_argument("--evidence", type=evidence, required=True,
                         help="같은 저장소의 기존 감독·예약 작업 확인과 사용자 배정 승인 근거")
     pause = commands.add_parser("pause")
@@ -631,11 +669,17 @@ def launch_scheduler(store, cwd):
         if error.code == "BUSY":
             return
         raise
+    executable = Path(sys.executable)
+    flags = 0
+    if os.name == "nt":
+        windowless = executable.with_name("pythonw.exe")
+        if windowless.is_file():
+            executable = windowless
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     with (store.root / "scheduler.log").open("ab") as log:
-        subprocess.Popen([sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), "_scheduler"],
+        subprocess.Popen([str(executable), "-B", "-X", "utf8", str(Path(__file__).resolve()), "_scheduler"],
                          cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         creationflags=(subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
-                         if os.name == "nt" else 0, start_new_session=os.name != "nt")
+                         creationflags=flags, start_new_session=os.name != "nt")
 
 
 def main(argv=None):

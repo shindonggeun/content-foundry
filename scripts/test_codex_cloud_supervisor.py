@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 
 from cloud_supervisor_remote import Remote, command
 from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, workspace
-from codex_cloud_supervisor import Supervisor, options, worker_title
+from codex_cloud_supervisor import Supervisor, launch_scheduler, options, worker_title
+from cloud_supervisor_schedule import merge_open, refresh_workers
 
 
 A = "11111111-1111-4111-8111-111111111111"
@@ -47,6 +48,56 @@ class SupervisorTest(unittest.TestCase):
         with self.assertRaises(SupervisorError) as error:
             call(*args, **kwargs)
         self.assertEqual(error.exception.code, code)
+
+    def test_merge_batch_waits_for_base_recalculation_and_skips_unfinished_ci(self):
+        self.prepare()
+        first = dict(number=12, state="OPEN", baseRefName="main", headRefName="feat/be/1-job", headRefOid="a" * 40,
+                     isDraft=False, isCrossRepository=False, reviewDecision="", mergeStateStatus="CLEAN",
+                     statusCheckRollup=[dict(status="COMPLETED", conclusion="SUCCESS")])
+        second = dict(first, number=13, headRefOid="b" * 40)
+        pending = dict(first, number=14, statusCheckRollup=[dict(status="IN_PROGRESS")])
+        self.remote.github_json.side_effect = [
+            [first, second, pending], first, dict(second, mergeStateStatus="UNKNOWN"), second,
+        ]
+        self.remote.merge.return_value = True
+        with patch("cloud_supervisor_schedule.time.sleep"), redirect_stdout(io.StringIO()):
+            merge_open(self.old, 1)
+        self.assertEqual([call.args[0]["number"] for call in self.remote.merge.call_args_list], [12, 13])
+
+    def test_live_ready_triggers_probe_without_terminal_log_and_collects_in_same_pass(self):
+        self.prepare()
+        with self.store.connect() as db:
+            db.execute("UPDATE worker SET status='VERIFY_REQUIRED'")
+        self.remote.terminal_event.return_value = None
+        self.remote.worker_probe_report.return_value = dict(
+            repository=self.remote.repo, checkout_clean=True, workflow_skills_ready=True)
+        with patch("cloud_supervisor_schedule.cloud_states", return_value={"S1": "Working"}):
+            refresh_workers(self.old, 1)
+        self.remote.cloud_turn.assert_not_called()
+        with patch("cloud_supervisor_schedule.cloud_states", return_value={"S1": "Ready"}):
+            refresh_workers(self.old, 1)
+        self.remote.cloud_turn.assert_called_once()
+        self.assertEqual(self.old.snapshot()["workers"][0]["status"], "IDLE")
+
+    def test_scheduler_background_launch_and_explicit_continuous_mode(self):
+        self.prepare()
+        self.assertIsNone(self.old.snapshot()["policy"]["continuous_delivery"])
+        self.update("resume", "--continuous", "--evidence", "전체 PR과 재배정 승인")
+        with patch("codex_cloud_supervisor.subprocess.Popen") as launch:
+            launch_scheduler(self.store, self.store.root)
+        args, kwargs = launch.call_args
+        self.assertEqual(args[0][-1], "_scheduler")
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(Path(kwargs["stdout"].name), self.store.root / "scheduler.log")
+        if os.name == "nt":
+            self.assertTrue(kwargs["creationflags"] & subprocess.CREATE_NO_WINDOW)
+            if Path(sys.executable).with_name("pythonw.exe").is_file():
+                self.assertEqual(Path(args[0][0]).name, "pythonw.exe")
+        self.update("stop")
+        self.update("resume", "--evidence", "기존 설정 유지")
+        self.assertTrue(self.old.snapshot()["policy"]["continuous_delivery"]["all_checks"])
+        self.update("resume", "--no-continuous", "--evidence", "일반 예약")
+        self.assertIsNone(self.old.snapshot()["policy"]["continuous_delivery"])
 
     def test_01_first_registration_uses_the_runtime_thread_only(self):
         self.assertEqual(options([])[1].action, "enter")
