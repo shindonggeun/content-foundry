@@ -62,3 +62,10 @@ class SoundPlanCheck(
     val attributions: List<String>,
     val rightsRecordIds: List<UUID>,
 )
+
+/** 승인할 때와 공개 직전에 같은 원문으로 계산해 비교한다. 권리 확인에 실패하면 설명을 내주지 않는다. */
+sealed interface PublicationAudio {
+    data class Prepared(val planId: UUID, val rightsRecordIds: List<UUID>, val description: String) : PublicationAudio
+    class Blocked(val blockers: List<RightsBlocker>) : PublicationAudio
+    data object ApprovalChanged : PublicationAudio
+}
