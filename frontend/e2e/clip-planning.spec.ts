@@ -9,7 +9,7 @@ const tools = [
   { tool: 'MUSE', name: 'Muse', openUrl: 'https://www.meta.ai/', maxDurationMs: 30000 },
 ].map(tool => ({ ...tool, aspectRatios: ['9:16'], enabled: true, manual: true, minDurationMs: 4000 }));
 
-async function savedScenes(page: Page) {
+async function savedScenes(page: Page, first?: { imagePrompt: string; videoPrompt: string; narration: string }) {
   const scenes = [8, 5, 7, 7, 7, 7, 9, 9, 9, 5, 6].map((seconds, index) => ({
     sceneId: `4e2d9881-3333-4222-8333-${String(index + 1).padStart(12, '0')}`,
     durationMs: seconds * 1000, seq: index + 1,
@@ -18,6 +18,7 @@ async function savedScenes(page: Page) {
     caption: index ? '달' : 'GPS는 어떻게 작동할까',
     narration: index ? '이어서 살펴봅니다.' : '위성 신호로 위치를 계산한다. '.repeat(5).trim(),
   }));
+  if (first) Object.assign(scenes[0], first);
   const revision = { contentId: id, revisionId, title: 'GPS의 원리', revisionNo: 1, scenes };
   const writes: string[] = [];
   let version = 0;
@@ -51,7 +52,96 @@ async function savedScenes(page: Page) {
   return { writes, scenes };
 }
 
+async function mockClipboard(page: Page, denyOnce = false) {
+  await page.evaluate(deny => {
+    let text = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      async writeText(value: string) {
+        if (deny) {
+          deny = false;
+          throw new DOMException('거부', 'NotAllowedError');
+        }
+        text = value;
+      },
+      async readText() { return text; },
+    } });
+  }, denyOnce);
+  return () => page.evaluate(() => navigator.clipboard.readText());
+}
+
 for (const width of [360, 1280]) {
+  test(`제작 경로별 문구와 저장한 원문을 공백과 줄바꿈까지 그대로 복사한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const original = {
+      imagePrompt: '  지구  위의 위성  \n  태양 전지판  ',
+      videoPrompt: '  위성이  움직인다.\n\n  카메라는 고정한다.  ',
+      narration: '  위성은  어디에 있을까요?\n\n  하늘을 봅니다.  ',
+    };
+    const { writes } = await savedScenes(page, original);
+    const clipboard = await mockClipboard(page);
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    const copy = async (name: string, expected: string) => {
+      await click(name);
+      await expect.poll(clipboard).toBe(expected);
+    };
+    const image = page.getByRole('textbox', { name: '시작 이미지 프롬프트' });
+    const video = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    const direct = 'Google Flow · Vertical 9:16, 8000 ms, no audio.\n' + original.videoPrompt;
+
+    await click('이미지 먼저 만들기');
+    await expect(image).toHaveValue(/9:16/);
+    expect(await image.inputValue()).toContain(original.imagePrompt);
+    await copy('이미지 프롬프트 복사', await image.inputValue());
+    await expect(video).toHaveValue(/시작 프레임/);
+    expect(await video.inputValue()).toContain(direct);
+    await copy('영상 프롬프트 복사', await video.inputValue());
+
+    const still = '  새벽  하늘\n  중앙에 위성  ';
+    const motion = '  첫 프레임 유지  \n\n  오른쪽으로 이동  ';
+    await image.fill(still);
+    await video.fill(motion);
+    await copy('이미지 프롬프트 복사', still);
+    await copy('영상 프롬프트 복사', motion);
+    await click('텍스트로 영상 만들기');
+    await expect(video).toHaveValue(direct);
+    await copy('영상 프롬프트 복사', direct);
+    const edited = '  바다  위로\n\n  천천히 이동한다.  ';
+    await video.fill(edited);
+    await copy('영상 프롬프트 복사', edited);
+
+    await page.getByText('저장한 원문 확인 및 복사', { exact: true }).click();
+    await copy('이미지 설명 원문 복사', original.imagePrompt);
+    await copy('영상 설명 원문 복사', original.videoPrompt);
+    await copy('저장한 내레이션 복사', original.narration);
+    await expect(video).toHaveValue(edited);
+    expect(writes).toEqual([]);
+  });
+
+  test(`클립보드 거부 후 편집한 영상 문구를 직접 선택하고 다시 복사한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { writes } = await savedScenes(page);
+    const clipboard = await mockClipboard(page, true);
+    const video = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    const copy = page.getByRole('button', { name: '영상 프롬프트 복사', exact: true });
+    const failure = page.getByRole('status').filter({ hasText: /직접 선택해 복사하거나 다시 시도/ });
+    const edited = '  위성을  따라가며\n\n  지구를 비춘다.  ';
+    await video.fill(edited);
+    await copy.click();
+    await expect(failure).toBeVisible();
+    expect(await clipboard()).toBe('');
+    await expect(video).toHaveValue(edited);
+    await video.selectText();
+    expect(await video.evaluate((field: HTMLTextAreaElement) =>
+      field.value.slice(field.selectionStart, field.selectionEnd))).toBe(edited);
+    await expectNoOverflow(page);
+
+    await copy.click();
+    await expect(page.getByText('복사했습니다.', { exact: true })).toBeVisible();
+    await expect(failure).toHaveCount(0);
+    expect(await clipboard()).toBe(edited);
+    expect(writes).toEqual([]);
+  });
+
   test(`도구별 클립 길이를 저장 없이 비교하고 영상 프롬프트를 유지한다 · ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const { writes } = await savedScenes(page);
