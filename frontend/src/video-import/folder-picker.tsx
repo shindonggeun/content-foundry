@@ -45,10 +45,12 @@ export function FolderPicker({ onFiles }: { onFiles: (files: File[]) => void }) 
     }
     async function poll(directory: VideoFolder) {
       try {
-        const { files, waiting } = await watch.scan(directory, controller.signal);
+        const { files, waiting, manual } = await watch.scan(directory, controller.signal);
         if (controller.signal.aborted) return;
         if (files.length) deliver(files);
-        setMessage(waiting ? '다운로드가 끝났는지 확인 중…' : '새 MP4 영상 확인 중');
+        setMessage(manual
+          ? '다운로드 완료를 확인할 수 없는 영상이 있습니다. 다운로드가 끝난 뒤 ‘영상 파일 선택’에서 직접 고르세요.'
+          : waiting ? '다운로드가 끝났는지 확인 중…' : '새 MP4 영상 확인 중');
         timer = window.setTimeout(() => void poll(directory), 2000);
       } catch {
         if (controller.signal.aborted) return;
