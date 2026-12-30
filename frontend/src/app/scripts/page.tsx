@@ -1,0 +1,161 @@
+'use client';
+
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { createConversation, getContent, listContents } from '@/api/conversations';
+import { ErrorNotice } from '@/components/error-notice';
+import { button, choiceButton, heading, input, primaryButton, section, sectionHeading } from '@/components/styles';
+import { useChannels } from '@/components/use-channels';
+import { chatGptQuery } from '@/components/use-chatgpt';
+import { threadQuery, useAnswers } from '@/conversations/answers';
+import { useDraft } from '@/conversations/drafts';
+import { isStreaming } from '@/conversations/thread';
+import { DraftEditor } from '@/prompts/draft-editor';
+import { PromptExchange } from '@/prompts/exchange';
+import { useRequestKey } from '@/prompts/request-key';
+import { readScript, ScenePreview } from '@/prompts/scene-preview';
+import { empty, useScriptProgress, type Method } from '@/prompts/script-progress';
+import { useSession } from '@/session/auth-gate';
+import { currentCsrfToken } from '@/session/session';
+
+export default function ScriptsPage() {
+  const { user } = useSession();
+  const { progress, update } = useScriptProgress(user.userId);
+  const { channelId, contentId } = progress;
+  const channels = useChannels();
+  const items = channels.data?.pages.flatMap(page => page.items) ?? [];
+  const contents = useInfiniteQuery({
+    queryKey: ['contents', user.userId, channelId],
+    queryFn: ({ pageParam, signal }) => listContents(channelId, pageParam, signal),
+    enabled: !!channelId,
+    initialPageParam: null as string | null,
+    getNextPageParam: page => page.nextCursor,
+  });
+  const options = contents.data?.pages.flatMap(page => page.items) ?? [];
+  const target = useQuery({
+    queryKey: ['content', user.userId, contentId],
+    queryFn: ({ signal }) => getContent(contentId, signal),
+    enabled: !!contentId,
+  });
+  const selected = target.data?.channelId === channelId && target.data.contentId === contentId;
+  const error = channels.error ?? contents.error ?? target.error;
+
+  return <>
+    <h1 className={heading}>대본 짜기</h1>
+    <section className={section}>
+      <h2 className={sectionHeading}>1. 채널과 소재 고르기</h2>
+      <p>대본을 쓸 콘텐츠를 고른 뒤 ChatGPT 사용 방법을 선택하세요.</p>
+      <label>채널
+        <select className={input} value={channelId} onChange={e => update({ ...empty, channelId: e.target.value })}>
+          <option value="">채널 선택</option>
+          {channelId && !items.some(c => c.channelId === channelId) && <option value={channelId}>이전 채널</option>}
+          {items.map(c => <option key={c.channelId} value={c.channelId}>{c.slug}</option>)}
+        </select>
+      </label>
+      {channels.hasNextPage && <button className={button} onClick={() => void channels.fetchNextPage()}>채널 더 보기</button>}
+      {channelId && <>
+        <label>소재
+          <select className={input} value={contentId} onChange={e => update({ ...empty, channelId, contentId: e.target.value })}>
+            <option value="">소재 선택</option>
+            {contentId && !options.some(c => c.contentId === contentId) &&
+              <option value={contentId}>{selected ? target.data?.topic.title : '이전 소재'}</option>}
+            {options.map(c => <option key={c.contentId} value={c.contentId}>{c.topic.title}</option>)}
+          </select>
+        </label>
+        {contents.hasNextPage && <button className={button} onClick={() => void contents.fetchNextPage()}>소재 더 보기</button>}
+        <Link href={`/contents/new?channel=${channelId}`} className="underline">새 소재 등록</Link>
+      </>}
+      {error && <ErrorNotice error={error} />}
+    </section>
+    {selected && target.isFetchedAfterMount && !target.error && <Methods key={contentId} />}
+  </>;
+}
+
+function Methods() {
+  const { user } = useSession();
+  const client = useQueryClient();
+  const { progress, update } = useScriptProgress(user.userId);
+  const { channelId, contentId, conversationId, method } = progress;
+  const connection = useQuery({ ...chatGptQuery(user.userId), enabled: user.admin });
+  const connected = !connection.error && connection.data?.status === 'CONNECTED';
+  const keyFor = useRequestKey();
+  const start = useMutation({
+    mutationFn: () => createConversation(channelId, contentId, currentCsrfToken(client), keyFor(contentId)),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['conversations', user.userId, channelId] }),
+  });
+  function select(next: Method) {
+    if (conversationId) update({ ...progress, method: next });
+    else start.mutate(undefined, {
+      onSuccess: created => update({ ...progress, conversationId: created.conversationId, method: next }),
+    });
+  }
+  return <>
+    <section className={section}>
+      <h2 className={sectionHeading}>2. 방법 고르기</h2>
+      <p>앱에서 바로 대화하거나, ChatGPT에서 받은 답변을 여기에 붙여넣으세요.</p>
+      {connected && <p>ChatGPT가 연결되어 있습니다.</p>}
+      {!connected && <p>연결 없이도 ‘ChatGPT에서’를 선택하면 초안까지 저장할 수 있습니다.{' '}
+        {user.admin ? <Link className="underline" href="/connections">ChatGPT 연결 관리</Link> : '연결 설정은 관리자에게 문의하세요.'}
+      </p>}
+      <div className="flex flex-wrap gap-2">
+        <button className={choiceButton} aria-pressed={method === 'direct'} disabled={start.isPending}
+          onClick={() => select('direct')}>앱에서 바로</button>
+        <button className={choiceButton} aria-pressed={method === 'external'} disabled={start.isPending}
+          onClick={() => select('external')}>ChatGPT에서</button>
+      </div>
+      {start.error && <ErrorNotice error={start.error} />}
+    </section>
+    {conversationId && method && <Writing key={conversationId} method={method} />}
+  </>;
+}
+
+function Writing({ method }: { method: Method }) {
+  const { user } = useSession();
+  const { progress, update } = useScriptProgress(user.userId);
+  const { channelId, contentId, conversationId: id } = progress;
+  const { activityOf } = useAnswers();
+  const activity = activityOf(id);
+  const thread = useQuery({
+    ...threadQuery(user.userId, id),
+    refetchInterval: query => isStreaming(query.state.data?.messages.at(-1)) ? 2000 : false,
+  });
+  const pasted = useDraft(user.userId, 'script-answer-' + id);
+  if (thread.error) return <ErrorNotice error={thread.error} />;
+  if (!thread.data || !thread.isFetchedAfterMount) return <p role="status">대화를 불러오는 중입니다.</p>;
+  const { conversation, messages } = thread.data;
+  if (conversation.createdBy !== user.userId || conversation.channelId !== channelId ||
+      conversation.contentId !== contentId || conversation.conversationId !== id) {
+    return <p role="alert">이 소재에 연결된 내 대화를 찾을 수 없습니다.</p>;
+  }
+  const last = messages.at(-1);
+  const busy = isStreaming(last) || activity?.step === 'sending' || activity?.step === 'receiving';
+  const answer = last?.role === 'ASSISTANT' && last.answer?.state === 'COMPLETED' ? last : null;
+  const imported = answer?.answer?.importedFrom === 'CHATGPT';
+  const samePaste = imported && answer.text === pasted.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const review = answer && (method === 'direct' || imported);
+  const saved = answer && progress.savedMessage === answer.messageId;
+  return <>
+    <section className={section}>
+      <h2 className={sectionHeading}>3. 대본 받기</h2>
+      <p>{method === 'external' ? '요청을 복사해 ChatGPT에 보내세요. 돌아와 답변을 붙여넣고 장면을 확인한 뒤 대화에 가져오세요.'
+        : '요청을 보내고 아래에서 답변을 확인하세요. 수정 요청도 이 대화에서 이어갈 수 있습니다.'}</p>
+      <PromptExchange key={method} method={method} conversation={conversation} busy={busy} alreadyImported={samePaste} />
+      <Link className="underline" href={`/conversations/view?id=${id}`}>전체 대화 보기</Link>
+      {busy && <p role="status">답변 받는 중입니다.</p>}
+      {!busy && last?.answer && !answer && <p role="alert">답변이 완료되지 않았습니다. 전체 대화를 확인하거나 ChatGPT에서 직접 받아 오세요.</p>}
+    </section>
+    {review && !busy && <section className={section}>
+      <h2 className={sectionHeading}>4. 장면 확인하고 저장</h2>
+      {method === 'external' && !samePaste && <p>아래는 마지막으로 가져온 답변입니다. 수정한 글을 저장하려면 먼저 대화에 가져오세요.</p>}
+      {(method === 'direct' || !samePaste) && <><p className="whitespace-pre-wrap break-words">{answer.text}</p>
+        <ScenePreview result={readScript(answer.text)} /></>}
+      <DraftEditor key={answer.messageId} contentId={contentId} conversationId={id} messageId={method === 'external' && !samePaste && pasted.text ? undefined : answer.messageId}
+        onSaved={() => update({ ...progress, savedMessage: answer.messageId })} />
+      {saved && <>
+        <h2 className={sectionHeading}>5. 영상 만들기</h2>
+        <p>초안 저장과 대본 승인은 별도입니다. 콘텐츠에서 최신 대본과 검수 단계를 확인하세요.</p>
+        <Link className={primaryButton} href={`/contents/view?id=${contentId}`}>영상 만들기 안내로 이동</Link>
+      </>}
+    </section>}
+  </>;
+}
