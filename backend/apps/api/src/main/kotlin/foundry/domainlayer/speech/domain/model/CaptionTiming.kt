@@ -9,7 +9,7 @@ private val captionLine = ONE_LINE_TEXT.withoutHiddenText()
 private val narration = MULTI_LINE_TEXT.withoutHiddenText()
 
 /** 승인한 표시 문구는 줄바꿈과 공백을 포함해 원본 그대로 둔다. */
-data class SpeechSegment(val seq: Int, val displayText: String, val spokenText: String) {
+data class SpeechSegment(val seq: Int, val displayText: String, val spokenText: String = displayText) {
     init {
         require(seq > 0) { "구간 번호는 1부터 시작합니다" }
         require(Normalizer.isNormalized(displayText, Normalizer.Form.NFC)) {

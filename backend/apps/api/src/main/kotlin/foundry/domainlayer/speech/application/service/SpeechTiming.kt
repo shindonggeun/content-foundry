@@ -3,6 +3,7 @@ package foundry.domainlayer.speech.application.service
 import foundry.domainlayer.speech.application.port.out.SpeechPort
 import foundry.domainlayer.speech.domain.model.CaptionCue
 import foundry.domainlayer.speech.domain.model.CaptionTarget
+import foundry.domainlayer.speech.domain.model.PronunciationDictionary
 import foundry.domainlayer.speech.domain.model.SpeechSegment
 
 /** 한 편의 대본을 편집하는 동안만 사용한다. 다른 채널이나 음색과 공유하지 않는다. */
@@ -14,6 +15,7 @@ class SpeechTiming(private val speech: SpeechPort) {
         segments: List<SpeechSegment>,
         target: CaptionTarget,
         gapMs: Int = 0,
+        dictionary: PronunciationDictionary = PronunciationDictionary(),
     ): List<CaptionCue> {
         require(gapMs in 0..2000) { "구간 사이 쉼은 0~2000ms여야 합니다" }
         require(segments.isNotEmpty() && segments.indices.all { segments[it].seq == it + 1 }) {
@@ -21,7 +23,8 @@ class SpeechTiming(private val speech: SpeechPort) {
         }
         val durations = mutableMapOf<String, Int>()
         var startMs = 0
-        val cues = segments.map { segment ->
+        val readings = segments.map(dictionary::applyTo)
+        val cues = readings.map { segment ->
             val duration = durations.getOrPut(segment.spokenText) {
                 previous[segment.spokenText] ?: speech.durationMs(segment.spokenText)
             }
