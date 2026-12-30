@@ -4,7 +4,8 @@ import SceneVideosPage from '@/app/scene-videos/page';
 import type { Revision } from '@/api/contents';
 import { suggestSceneMatches } from '@/video-import/matches';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
-import { failure, renderApp, reply, session, stubApi } from './helpers';
+import type { VideoInput } from '@/api/scene-video-links';
+import { asset, ASSET_ID, CHANNEL_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/scene-videos',
@@ -46,6 +47,22 @@ function prompt(script: Revision, index: number) {
   return response;
 }
 
+const statusPath = 'GET /api/v1/revisions/' + initial.revisionId + '/scene-videos';
+const linkPath = (index: number) => 'PUT /api/v1/revisions/' + initial.revisionId + '/scenes/' + initial.scenes[index].sceneId + '/video';
+const list = 'GET /api/v1/channels/' + CHANNEL_ID + '/assets?kind=VIDEO';
+const create = 'POST /api/v1/assets/uploads';
+const complete = 'POST /api/v1/assets/' + ASSET_ID + '/complete';
+function readiness(links: Record<number, VideoInput> = {}, version = 3, script = initial) {
+  const response = reply(200, {
+    revisionId: script.revisionId, remainingScenes: script.scenes.length - Object.keys(links).length,
+    scenes: script.scenes.map(({ sceneId, durationMs, seq }, i) => ({
+      sceneId, seq, durationMs, ready: !!links[i], video: links[i] ? { ...links[i], includeSourceAudio: false } : null,
+    })),
+  });
+  response.headers.set('ETag', '"' + version + '"');
+  return response;
+}
+
 function open(overrides: Parameters<typeof stubApi>[0] = {}) {
   const api = stubApi({
     'GET /api/v1/auth/session': () => reply(200, session()),
@@ -54,6 +71,8 @@ function open(overrides: Parameters<typeof stubApi>[0] = {}) {
     [revisionRoute(initial)]: () => reply(200, initial),
     [promptRoute(initial, 0)]: () => prompt(initial, 0),
     [promptRoute(initial, 1)]: () => prompt(initial, 1),
+    [statusPath]: () => readiness(),
+    [list]: () => reply(200, { items: [], nextCursor: null }),
     ...overrides,
   });
   const fetches = vi.spyOn(globalThis, 'fetch');
@@ -65,7 +84,10 @@ function mp4(name: string, modified = 1) {
   return new File(['video'], name, { type: 'video/mp4', lastModified: modified });
 }
 
-const picker = () => screen.findByLabelText<HTMLInputElement>('영상 파일 선택');
+async function picker() {
+  await screen.findByText(/남은 장면 [0-9]+개/);
+  return screen.getByLabelText<HTMLInputElement>('영상 파일 선택');
+}
 const change = (input: HTMLInputElement, files: File[]) => fireEvent.change(input, { target: { files } });
 const row = (name: string) => within(screen.getByRole('listitem', { name }));
 const control = (name: string, word: string) => row(name).getByRole('button', { name: `${name} ${word}` });
@@ -110,7 +132,7 @@ it('직접 고른 MP4의 순서를 유지하고 도구 선택과 무관하게 �
   expect(releasePreview).not.toHaveBeenCalled();
   expect(callsTo(view)).toHaveLength(1);
   expect(callsTo(revisionRoute(initial))).toHaveLength(1);
-  expect(fetches.mock.calls).toHaveLength(6);
+  expect(fetches.mock.calls).toHaveLength(7);
   expect(fetches.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
 });
 
@@ -143,6 +165,7 @@ it('도구 조회 실패는 장면 순서를 바꾸지 않고 최신 대본이 �
   routes[view] = () => reply(200, {
     ...initialContent, currentRevision: { ...initialContent.currentRevision, revisionId: next.revisionId, revisionNo: next.revisionNo },
   });
+  routes['GET /api/v1/revisions/' + next.revisionId + '/scene-videos'] = () => readiness({}, 4, next);
   routes[revisionRoute(next)] = () => reply(200, next);
   routes[promptRoute(next, 0)] = () => prompt(next, 0);
   routes[promptRoute(next, 1)] = () => prompt(next, 1);
@@ -172,4 +195,187 @@ it('현재 대본이 없으면 영상 파일을 선택하지 않는다', async (
   await screen.findByText('저장한 대본이 없습니다. 대본을 먼저 저장하세요.');
   expect(screen.queryByLabelText('영상 파일 선택')).toBeNull();
   expect(callsTo(revisionRoute(initial))).toHaveLength(0);
+});
+
+const input: VideoInput = {
+  assetId: ASSET_ID, width: 1080, height: 1920, durationMs: 6000, visibleWatermark: false, tool: 'MUSE',
+};
+const video = asset({
+  channelId: CHANNEL_ID, kind: 'VIDEO', mediaType: 'video/mp4', durationMs: 6000,
+  sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+});
+const clip = (name = 'a.mp4', bytes = 'abc') => new File([bytes], name, { type: 'video/mp4' });
+const confirm = () => screen.getByRole<HTMLButtonElement>('button', { name: '확인하고 연결' });
+function measure(name: string, width = 1080, duration = 6) {
+  const element = row(name).getByLabelText(name + ' 미리보기');
+  Object.defineProperties(element, {
+    videoWidth: { value: width, configurable: true }, videoHeight: { value: 1920, configurable: true },
+    duration: { value: duration, configurable: true },
+  });
+  fireEvent.loadedMetadata(element);
+  fireEvent.change(row(name).getByLabelText(name + ' 제작 도구'), { target: { value: 'MUSE' } });
+}
+function watermark(name: string, value = 'no') {
+  fireEvent.change(row(name).getByLabelText(name + ' 워터마크'), { target: { value } });
+}
+
+it('조회 실패나 누락된 ETag는 빈 장면으로 간주하지 않는다', async () => {
+  open({ [statusPath]: () => reply(200, { revisionId: initial.revisionId, scenes: [] }) });
+  await screen.findByText('장면 연결 상태를 확인하지 못했습니다.');
+  change(screen.getByLabelText('영상 파일 선택'), [clip()]);
+  expect(row('a.mp4').getByText('배치할 장면 없음')).toBeTruthy();
+});
+
+it('잘못된 형식과 비율, 짧은 파일, 워터마크 미확인을 연결하지 않는다', async () => {
+  const { callsTo } = open();
+  change(await picker(), [new File(['abc'], 'wrong.mp4', { type: 'image/png' }), clip()]);
+  expect(screen.getByRole('alert').textContent).toContain('wrong.mp4');
+  measure('a.mp4', 1920);
+  expect(screen.getByText(/세로 9:16 영상이 필요/)).toBeTruthy();
+  measure('a.mp4', 1080, 4);
+  expect(screen.getByText('영상이 장면보다 짧습니다.')).toBeTruthy();
+  measure('a.mp4');
+  expect(confirm().disabled).toBe(true);
+  watermark('a.mp4');
+  expect(confirm().disabled).toBe(false);
+  expect(callsTo(create)).toHaveLength(0);
+  expect(callsTo(linkPath(0))).toHaveLength(0);
+});
+
+it('페이지를 넘겨 같은 해시의 확정 파일을 찾고 이름만 다른 중복을 거절한다', async () => {
+  const { callsTo } = open({
+    [list]: () => reply(200, { items: [], nextCursor: 'next' }),
+    [list + '&cursor=next']: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => readiness({ 0: input }, 4),
+  });
+  change(await picker(), [clip(), clip('copy.mp4')]);
+  for (const name of ['a.mp4', 'copy.mp4']) { measure(name); watermark(name); }
+  fireEvent.click(confirm());
+  await screen.findByText(/같은 영상이 이미/);
+  expect(callsTo(create)).toHaveLength(0);
+  expect(callsTo(linkPath(1))).toHaveLength(0);
+  const request = callsTo(linkPath(0))[0].init;
+  expect(request.headers).toMatchObject({ 'If-Match': '"3"', 'X-CSRF-Token': 'csrf-1' });
+  expect(JSON.parse(String(request.body))).toEqual(input);
+});
+
+const otherInput = { ...input, assetId: '1c2d3e4f-2222-4333-8444-555566667777', visibleWatermark: true };
+const second = asset({
+  ...video, assetId: otherInput.assetId, sha256: 'cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34',
+});
+
+it('같은 확인에서 첫 연결 응답의 ETag로 두 번째 연결을 요청한다', async () => {
+  const { callsTo } = open({
+    [list]: () => reply(200, { items: [{ ...video, uploaded: false }, second], nextCursor: null }),
+    [linkPath(0)]: () => readiness({ 0: input }, 7),
+    [linkPath(1)]: () => readiness({ 0: input, 1: otherInput }, 8),
+  });
+  change(await picker(), [clip(), clip('b.mp4', 'def')]);
+  measure('a.mp4'); watermark('a.mp4');
+  measure('b.mp4'); watermark('b.mp4', 'yes');
+  fireEvent.click(confirm());
+  await screen.findByText('남은 장면 0개');
+  expect(callsTo(linkPath(1))[0].init.headers).toMatchObject({ 'If-Match': '"7"' });
+  expect(callsTo(create)).toHaveLength(0);
+});
+
+it('첫 파일 연결이 실패해도 다음 파일을 연결하고 실패만 새 ETag로 재시도한다', async () => {
+  const other = otherInput;
+  const { callsTo, routes } = open({
+    [list]: () => reply(200, { items: [video, second], nextCursor: null }),
+    [linkPath(0)]: () => failure(422, 'UNPROCESSABLE_REQUEST'),
+    [linkPath(1)]: () => readiness({ 1: other }, 4),
+  });
+  change(await picker(), [clip(), clip('b.mp4', 'def')]);
+  measure('a.mp4'); watermark('a.mp4');
+  measure('b.mp4'); watermark('b.mp4', 'yes');
+  fireEvent.click(confirm());
+  await screen.findByText('장면 2 연결 완료');
+  expect(JSON.parse(String(callsTo(linkPath(1))[0].init.body))).toEqual(other);
+  routes[statusPath] = () => readiness({ 1: other }, 4);
+  routes[linkPath(0)] = () => readiness({ 0: input, 1: other }, 5);
+  fireEvent.click(screen.getByRole('button', { name: '실패한 항목만 재시도' }));
+  await screen.findByText('남은 장면 0개');
+  expect(callsTo(linkPath(1))).toHaveLength(1);
+  expect(callsTo(linkPath(0))[1].init.headers).toMatchObject({ 'If-Match': '"4"' });
+});
+
+it('이미 연결된 장면을 건너뛰고 충돌 뒤 다른 사용자의 연결을 덮어쓰지 않는다', async () => {
+  const other = { ...input, assetId: '1c2d3e4f-2222-4333-8444-555566667777' };
+  let conflict = false;
+  const { callsTo } = open({
+    [statusPath]: () => conflict ? readiness({ 0: other, 1: other }, 5) : readiness({ 0: other }),
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(1)]: () => { conflict = true; return failure(409, 'VERSION_CONFLICT'); },
+  });
+  change(await picker(), [clip()]);
+  expect(row('a.mp4').getByText('장면 2에 임시 배치 제안')).toBeTruthy();
+  measure('a.mp4'); watermark('a.mp4');
+  fireEvent.click(confirm());
+  await screen.findByText('남은 장면 0개');
+  expect(row('a.mp4').getByText('배치할 장면 없음')).toBeTruthy();
+  expect(callsTo(linkPath(0))).toHaveLength(0);
+  expect(callsTo(linkPath(1))).toHaveLength(1);
+});
+
+it('타 채널 임시 파일에 본문을 보내거나 연결하지 않는다', async () => {
+  const { callsTo } = open({
+    [create]: () => reply(201, { ...video, channelId: ASSET_ID, status: 'PENDING', uploaded: false }),
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4');
+  fireEvent.click(confirm());
+  await screen.findByText(/현재 채널에서 파일이나 대본/);
+  expect(callsTo(complete)).toHaveLength(0);
+  expect(callsTo(linkPath(0))).toHaveLength(0);
+});
+
+it('본문을 보낸 임시 파일은 확정 실패 뒤 상태를 조회하고 확정부터 재시도한다', async () => {
+  const pending = { ...video, status: 'PENDING', uploaded: true };
+  const { callsTo, routes } = open({
+    [create]: () => reply(201, pending),
+    ['GET /api/v1/assets/' + ASSET_ID]: () => reply(200, pending),
+    [complete]: () => failure(503, 'INTERNAL_ERROR'),
+    [linkPath(0)]: () => readiness({ 0: input }, 4),
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4');
+  fireEvent.click(confirm());
+  await screen.findByText(/처리 결과를 확인하지 못했습니다/);
+  expect(callsTo(linkPath(0))).toHaveLength(0);
+  routes[complete] = () => reply(200, video);
+  fireEvent.click(screen.getByRole('button', { name: '실패한 항목만 재시도' }));
+  await screen.findByText('장면 1 연결 완료');
+  expect(callsTo(create)).toHaveLength(1);
+  expect(callsTo(complete)).toHaveLength(2);
+});
+
+it('연결 응답만 잃었으면 서버에서 같은 연결을 확인하고 다음 파일의 배치를 지킨다', async () => {
+  const { callsTo, routes } = open({
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => {
+      routes[statusPath] = () => readiness({ 0: input }, 4);
+      throw new TypeError('응답 유실');
+    },
+  });
+  change(await picker(), [clip(), clip('b.mp4', 'def')]);
+  measure('a.mp4'); watermark('a.mp4');
+  fireEvent.click(confirm());
+  await waitFor(() => expect(screen.queryByLabelText('a.mp4 미리보기')).toBeNull());
+  expect(row('b.mp4').getByText('장면 2에 임시 배치 제안')).toBeTruthy();
+  expect(callsTo(linkPath(0))).toHaveLength(1);
+  expect(callsTo(linkPath(1))).toHaveLength(0);
+});
+
+it('연결 도중 404를 받으면 대본을 다시 조회하고 다음 파일을 보내지 않는다', async () => {
+  const { callsTo } = open({
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => failure(404, 'RESOURCE_NOT_FOUND'),
+  });
+  change(await picker(), [clip(), clip('b.mp4', 'def')]);
+  for (const name of ['a.mp4', 'b.mp4']) { measure(name); watermark(name); }
+  fireEvent.click(confirm());
+  await screen.findByText(/현재 채널에서 파일이나 대본/);
+  expect(callsTo(view)).toHaveLength(3);
+  expect(callsTo(create)).toHaveLength(0);
 });
