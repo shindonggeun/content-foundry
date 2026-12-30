@@ -50,7 +50,13 @@ internal class GenerationPlanPreviewTest {
         videoEnd: Instant = now.plusSeconds(600),
         input: List<PreviewScene> = scenes,
         at: Instant = now,
-    ): List<GenerationPlanEstimate> {
+    ): List<GenerationPlanEstimate> = service(rows, enabled, videoEnd).compare(input, rates, at)
+
+    private fun service(
+        rows: List<Balance> = balances,
+        enabled: Boolean = true,
+        videoEnd: Instant = now.plusSeconds(600),
+    ): GenerationPlanPreview {
         val store = object : BudgetStore by mock(BudgetStore::class.java, { call ->
             error("허용하지 않은 저장소 호출: " + call.method.name)
         }) {
@@ -76,7 +82,7 @@ internal class GenerationPlanPreviewTest {
             override fun usage(poolId: UUID) =
                 PoolUsage(rows.single { it.quota.poolId == poolId }.reserved.toBigDecimal(), BigDecimal.ZERO)
         }
-        return GenerationPlanPreview(GenerationBudget(store)).compare(input, rates, at)
+        return GenerationPlanPreview(GenerationBudget(store))
     }
 
     @Test
@@ -167,5 +173,89 @@ internal class GenerationPlanPreviewTest {
         listOf("0", "-1", "0.0000000001").forEach {
             assertThrows(IllegalArgumentException::class.java) { rates.copy(usdPerImage = it.toBigDecimal()) }
         }
+    }
+
+    private val pricing = PlanPricing(rates, UUID(0, 11), UUID(0, 12), UUID(0, 13))
+    private val input = GenerationPlanInput(UUID(0, 10), scenes, PreviewMode.AI_VIDEO_INCLUDED, pricing)
+    private val identities = GenerationPlanIdentityService(service())
+
+    @Test
+    fun `v1 hash binds the chosen pool even when the same pools are checked`() {
+        val approved = requireNotNull(identities.identify(input, now))
+        assertEquals("85b8d81a962b4fc2ab9ec9a2f93849ae324acb636a3b09a7b1f8b0d785aec256", approved.subjectHash)
+        val other = PreviewQuota(google, UUID(0, 7))
+        val both = GenerationPlanIdentityService(service(balances + Balance(other, UsageUnit.USD, "2")))
+        val first = requireNotNull(both.identify(input, now))
+        val switched = input.copy(pricing = pricing.copy(rates = rates.copy(video = other)))
+        assertEquals(PlanApprovalCheck.STALE, both.check(first, switched, now))
+    }
+
+    @Test
+    fun `identity ignores decimal scale and pool order but checks remaining again`() {
+        val extra = Balance(PreviewQuota(google, UUID(0, 7)), UsageUnit.USD, "2")
+        val rows = balances + extra
+        val first = GenerationPlanIdentityService(service(rows))
+        val approved = requireNotNull(first.identify(input, now))
+        val scaled = rates.copy(usdPerImage = BigDecimal("0.05300"), usdPerVideoSecond = BigDecimal("0.070"))
+        val second = GenerationPlanIdentityService(service(listOf(extra.copy(remaining = "3")) + balances))
+        assertEquals(PlanApprovalCheck.MATCH, second.check(approved, input.copy(pricing = pricing.copy(rates = scaled)), now))
+        assertEquals(PlanApprovalCheck.STALE, identities.check(approved, input, now))
+        for (amount in listOf(null, "1")) {
+            val changed = GenerationPlanIdentityService(service(balances + extra.copy(remaining = amount)))
+            assertEquals(null, changed.identify(input, now))
+            assertEquals(PlanApprovalCheck.UNAVAILABLE, changed.check(approved, input, now))
+        }
+    }
+
+    @Test
+    fun `equal totals cannot reuse approval for another revision script order or mode`() {
+        val approved = requireNotNull(identities.identify(input, now))
+        listOf(
+            input.copy(revisionId = UUID(0, 20)),
+            input.copy(scenes = scenes.reversed()),
+            input.copy(scenes = scenes.dropLast(1) + PreviewScene("라")),
+            input.copy(scenes = listOf(PreviewScene("가 나", 4), PreviewScene("🌙", 11), PreviewScene("다"))),
+            input.copy(mode = PreviewMode.IMAGE_CENTRIC),
+        ).forEach { assertEquals(PlanApprovalCheck.STALE, identities.check(approved, it, now)) }
+    }
+
+    @Test
+    fun `every used price version and credit rate binds independently`() {
+        val approved = requireNotNull(identities.identify(input, now))
+        val newer = UUID(0, 14)
+        listOf(
+            pricing.copy(videoVersion = newer),
+            pricing.copy(imageVersion = newer),
+            pricing.copy(speechVersion = newer),
+            pricing.copy(rates = rates.copy(usdPerVideoSecond = BigDecimal("0.06"))),
+            pricing.copy(rates = rates.copy(usdPerImage = BigDecimal("0.05"))),
+        ).forEach {
+            assertEquals(PlanApprovalCheck.STALE, identities.check(approved, input.copy(pricing = it), now))
+        }
+        listOf(pricing.copy(videoVersion = null), pricing.copy(imageVersion = null), pricing.copy(speechVersion = null))
+            .forEach { assertEquals(PlanApprovalCheck.UNAVAILABLE, identities.check(approved, input.copy(pricing = it), now)) }
+    }
+
+    @Test
+    fun `image plan does not require video pricing or inherit its expiry`() {
+        val still = input.copy(mode = PreviewMode.IMAGE_CENTRIC)
+        val approved = requireNotNull(identities.identify(still, now))
+        assertEquals(now.plus(OBSERVATION_TTL), approved.expiresAt)
+        val current = still.copy(pricing = pricing.copy(videoVersion = null))
+        assertEquals(PlanApprovalCheck.MATCH, identities.check(approved, current, now.plusSeconds(700)))
+        assertEquals(PlanApprovalCheck.EXPIRED, identities.check(approved, current, approved.expiresAt))
+    }
+
+    @Test
+    fun `expiry is exclusive and refreshed quota cannot extend prior approval`() {
+        val approved = requireNotNull(identities.identify(input, now))
+        assertEquals(now.plusSeconds(600), approved.expiresAt)
+        assertEquals(PlanApprovalCheck.MATCH, identities.check(approved, input, approved.expiresAt.minusNanos(1)))
+        val refreshed = GenerationPlanIdentityService(service(videoEnd = now.plusSeconds(900)))
+        assertEquals(PlanApprovalCheck.STALE, refreshed.check(approved, input, now))
+        assertEquals(PlanApprovalCheck.EXPIRED, refreshed.check(approved, input, approved.expiresAt))
+        assertEquals(PlanApprovalCheck.EXPIRED, refreshed.check(approved, input, approved.expiresAt.plusSeconds(1)))
+        val extended = approved.copy(expiresAt = now.plusSeconds(900))
+        assertEquals(PlanApprovalCheck.STALE, refreshed.check(extended, input, approved.expiresAt))
     }
 }
