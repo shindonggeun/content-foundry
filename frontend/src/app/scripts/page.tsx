@@ -2,27 +2,56 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ApiError } from '@/api/client';
 import { createConversation, getContent, listContents, type Content } from '@/api/conversations';
+import { UUID } from '@/components/asset-view';
+import { useContentArchive } from '@/components/content-archive';
 import { ErrorNotice } from '@/components/error-notice';
 import { button, choiceButton, heading, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { useChannels } from '@/components/use-channels';
 import { chatGptQuery } from '@/components/use-chatgpt';
+import { editPolicy } from '@/contents/revisions';
 import { threadQuery, useAnswers } from '@/conversations/answers';
 import { useDraft } from '@/conversations/drafts';
 import { isStreaming } from '@/conversations/thread';
 import { DraftEditor } from '@/prompts/draft-editor';
 import { PromptExchange } from '@/prompts/exchange';
 import { PasteScript } from '@/prompts/paste-script';
+import { ExistingScriptSources, ScriptSourceReview, eligibleAnswer } from '@/prompts/script-source-chooser';
 import { useRequestKey } from '@/prompts/request-key';
 import { readScript, ScenePreview } from '@/prompts/scene-preview';
 import { empty, useScriptProgress, type Method } from '@/prompts/script-progress';
 import { useSession } from '@/session/auth-gate';
-import { currentCsrfToken } from '@/session/session';
+import { currentCsrfToken, currentUserId } from '@/session/session';
+
+const queryString = () => window.location.search;
+const serverSearch = () => '';
+function watchAddress(listener: () => void) {
+  window.addEventListener('popstate', listener);
+  window.addEventListener('pageshow', listener);
+  return () => {
+    window.removeEventListener('popstate', listener);
+    window.removeEventListener('pageshow', listener);
+  };
+}
 
 export default function ScriptsPage() {
+  const address = useSyncExternalStore(watchAddress, queryString, serverSearch);
+  return <ScriptsWorkspace key={address} address={address} />;
+}
+
+function ScriptsWorkspace({ address }: { address: string }) {
+  const params = new URLSearchParams(address);
+  const [ignoreAddress, setIgnoreAddress] = useState(false);
+  const addressId = params.get('id') ?? '';
+  const addressChannel = params.get('channel') ?? '';
+  const hasAddress = !ignoreAddress && (params.has('id') || params.has('channel'));
+  const validAddress = UUID.test(addressId) && UUID.test(addressChannel);
+  const scoped = hasAddress ? validAddress ? { contentId: addressId, channelId: addressChannel } : empty : undefined;
   const { user } = useSession();
-  const { progress, update } = useScriptProgress(user.userId);
-  const { channelId, contentId } = progress;
+  const workflow = useScriptProgress(user.userId, scoped);
+  const { channelId, contentId } = workflow.progress;
   const channels = useChannels();
   const items = channels.data?.pages.flatMap(page => page.items) ?? [];
   const contents = useInfiniteQuery({
@@ -40,6 +69,17 @@ export default function ScriptsPage() {
   });
   const selected = target.data?.channelId === channelId && target.data.contentId === contentId;
   const error = channels.error ?? contents.error ?? target.error;
+  const wrongAddress = hasAddress && (!validAddress || (target.isSuccess && !selected));
+  function pick(channel: string, content = '') {
+    if (hasAddress) {
+      setIgnoreAddress(true);
+      const path = new URL(window.location.href);
+      path.searchParams.delete('id');
+      path.searchParams.delete('channel');
+      window.history.replaceState(window.history.state, '', path.pathname + path.search + path.hash);
+    }
+    workflow.update({ ...empty, channelId: channel, contentId: content });
+  }
 
   return <>
     <h1 className={heading}>대본 짜기</h1>
@@ -47,7 +87,7 @@ export default function ScriptsPage() {
       <h2 className={sectionHeading}>1. 채널과 소재 고르기</h2>
       <p>대본을 쓸 콘텐츠를 고른 뒤 작업 방법을 선택하세요.</p>
       <label>채널
-        <select className={input} value={channelId} onChange={e => update({ ...empty, channelId: e.target.value })}>
+        <select className={input} value={channelId} onChange={e => pick(e.target.value)}>
           <option value="">채널 선택</option>
           {channelId && !items.some(c => c.channelId === channelId) && <option value={channelId}>이전 채널</option>}
           {items.map(c => <option key={c.channelId} value={c.channelId}>{c.slug}</option>)}
@@ -56,7 +96,7 @@ export default function ScriptsPage() {
       {channels.hasNextPage && <button className={button} onClick={() => void channels.fetchNextPage()}>채널 더 보기</button>}
       {channelId && <>
         <label>소재
-          <select className={input} value={contentId} onChange={e => update({ ...empty, channelId, contentId: e.target.value })}>
+          <select className={input} value={contentId} onChange={e => pick(channelId, e.target.value)}>
             <option value="">소재 선택</option>
             {contentId && !options.some(c => c.contentId === contentId) &&
               <option value={contentId}>{selected ? target.data?.topic.title : '이전 소재'}</option>}
@@ -68,29 +108,56 @@ export default function ScriptsPage() {
       </>}
       {error && <ErrorNotice error={error} />}
     </section>
-    {selected && target.data && target.isFetchedAfterMount && !target.error && <Methods
-      key={contentId} target={target.data} />}
+    {wrongAddress && <p role="alert">콘텐츠 주소와 채널을 확인하세요.</p>}
+    {selected && target.data && target.isFetchedAfterMount && !target.error &&
+      <WritableTarget key={contentId} target={target.data} workflow={workflow} />}
   </>;
 }
 
-function Methods({ target }: { target: Content }) {
+type Workflow = ReturnType<typeof useScriptProgress>;
+
+function WritableTarget({ target, workflow }: { target: Content; workflow: Workflow }) {
+  const archive = useContentArchive(target);
+  if (archive.channel.loading) return <p role="status">채널 상태를 확인하고 있습니다.</p>;
+  if (archive.readOnly || editPolicy(target.state) === 'readonly') return <>
+    <p>현재 콘텐츠는 대본을 읽을 수 있습니다.</p>
+    {target.currentRevision && <SceneVideoLinks contentId={target.contentId} />}
+  </>;
+  return <Methods target={target} workflow={workflow} />;
+}
+
+function Methods({ target, workflow }: { target: Content; workflow: Workflow }) {
   const hasRevision = Boolean(target.currentRevision);
   const { user } = useSession();
   const client = useQueryClient();
-  const { progress, update } = useScriptProgress(user.userId);
+  const { progress, update } = workflow;
   const { channelId, contentId, conversationId, method } = progress;
   const chatMethod = method === 'direct' || method === 'external';
   const connection = useQuery({ ...chatGptQuery(user.userId), enabled: user.admin && chatMethod });
   const connected = !connection.error && connection.data?.status === 'CONNECTED';
   const keyFor = useRequestKey();
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const start = useMutation({
-    mutationFn: () => createConversation(channelId, contentId, currentCsrfToken(client), keyFor(contentId)),
+    mutationFn: () => {
+      const csrf = currentCsrfToken(client);
+      if (!mounted.current || currentUserId(client) !== user.userId || !csrf) throw new ApiError(null, null);
+      return createConversation(channelId, contentId, csrf, keyFor(contentId));
+    },
     onSuccess: () => void client.invalidateQueries({ queryKey: ['conversations', user.userId, channelId] }),
   });
   function select(next: Method) {
     if (conversationId) update({ ...progress, method: next });
     else start.mutate(undefined, {
-      onSuccess: created => update({ ...progress, conversationId: created.conversationId, method: next }),
+      onSuccess: created => {
+        if (currentUserId(client) === user.userId && created.createdBy === user.userId &&
+            created.channelId === channelId && created.contentId === contentId && UUID.test(created.conversationId)) {
+          update({ ...progress, conversationId: created.conversationId, method: next });
+        }
+      },
     });
   }
   return <>
@@ -104,23 +171,27 @@ function Methods({ target }: { target: Content }) {
       <div className="flex flex-wrap gap-2">
         <button className={choiceButton} aria-pressed={method === 'paste'} disabled={start.isPending}
           onClick={() => update({ ...progress, method: 'paste' })}>대본 붙여넣기</button>
+        <button className={choiceButton} aria-pressed={method === 'existing'} disabled={start.isPending}
+          onClick={() => update({ ...progress, method: 'existing' })}>기존 대화에서 고르기</button>
         <button className={choiceButton} aria-pressed={method === 'direct'} disabled={start.isPending}
           onClick={() => select('direct')}>앱에서 바로</button>
-        <button className={choiceButton} aria-pressed={method === 'external'} disabled={start.isPending}
-          onClick={() => select('external')}>ChatGPT에서</button>
       </div>
+      <button className={button} aria-pressed={method === 'external'} disabled={start.isPending}
+        onClick={() => select('external')}>ChatGPT에서</button>
       {start.error && <ErrorNotice error={start.error} />}
     </section>
     {method === 'paste' && <PasteScript target={target} />}
+    {method === 'existing' && <ExistingScriptSources target={target} />}
     {conversationId && chatMethod
-      ? <Writing key={conversationId} method={method} hasRevision={hasRevision} />
+      ? <Writing key={conversationId} method={method} target={target} workflow={workflow} />
       : hasRevision && <SceneVideoLinks contentId={contentId} />}
   </>;
 }
 
-function Writing({ method, hasRevision }: { method: Method; hasRevision: boolean }) {
+function Writing({ method, target, workflow }: { method: Method; target: Content; workflow: Workflow }) {
+  const hasRevision = Boolean(target.currentRevision);
   const { user } = useSession();
-  const { progress, update } = useScriptProgress(user.userId);
+  const { progress, update } = workflow;
   const { channelId, contentId, conversationId: id } = progress;
   const { activityOf } = useAnswers();
   const activity = activityOf(id);
@@ -147,7 +218,7 @@ function Writing({ method, hasRevision }: { method: Method; hasRevision: boolean
   const answer = last?.role === 'ASSISTANT' && last.answer?.state === 'COMPLETED' ? last : null;
   const imported = answer?.answer?.importedFrom === 'CHATGPT';
   const samePaste = imported && answer.text === pasted.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const review = answer && (method === 'direct' || imported);
+  const review = answer && method === 'external' && imported;
   const saved = answer && progress.savedMessage === answer.messageId;
   return <>
     <section className={section}>
@@ -159,14 +230,14 @@ function Writing({ method, hasRevision }: { method: Method; hasRevision: boolean
       {busy && <p role="status">답변 받는 중입니다.</p>}
       {!busy && last?.answer && !answer && <p role="alert">답변이 완료되지 않았습니다. 전체 대화를 확인하거나 ChatGPT에서 직접 받아 오세요.</p>}
     </section>
+    {method === 'direct' && eligibleAnswer(answer) && !busy && <ScriptSourceReview
+      key={answer.messageId} target={target} conversation={conversation} answer={answer} />}
     {review && !busy && <section className={section}>
       <h2 className={sectionHeading}>4. 장면 확인하고 저장</h2>
-      <p>대화 출처와 함께 저장하려면 제목과 장면을 담은 답변을 받아 ‘답변을 초안으로 저장’을 사용하세요.
-        일반 답변을 편집하려면 원문을 복사해 ‘대본 붙여넣기’로 가져갈 수 있습니다.</p>
-      {method === 'external' && !samePaste && <p>아래는 마지막으로 가져온 답변입니다. 수정한 글을 저장하려면 먼저 대화에 가져오세요.</p>}
-      {(method === 'direct' || !samePaste) && <><p className="whitespace-pre-wrap break-words">{answer.text}</p>
+      {!samePaste && <p>아래는 마지막으로 가져온 답변입니다. 수정한 글을 저장하려면 먼저 대화에 가져오세요.</p>}
+      {!samePaste && <><p className="whitespace-pre-wrap break-words">{answer.text}</p>
         <ScenePreview result={readScript(answer.text)} /></>}
-      <DraftEditor key={answer.messageId} contentId={contentId} conversationId={id} messageId={method === 'external' && !samePaste && pasted.text ? undefined : answer.messageId}
+      <DraftEditor key={answer.messageId} contentId={contentId} conversationId={id} messageId={!samePaste && pasted.text ? undefined : answer.messageId}
         onSaved={() => update({ ...progress, savedMessage: answer.messageId })} />
     </section>}
     {(saved || hasRevision) && <SceneVideoLinks contentId={contentId} />}

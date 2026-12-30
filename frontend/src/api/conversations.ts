@@ -23,8 +23,11 @@ export const getContent = (contentId: string, signal: AbortSignal) =>
   request<Content>(`/api/v1/contents/${contentId}`, { signal });
 
 /** 최근에 만든 것부터 온다. */
-export const listConversations = (channelId: string, contentId: string | null, cursor: string | null, signal: AbortSignal) =>
-  request<Schemas['ConversationPage']>(`/api/v1/channels/${channelId}/conversations${search({ contentId, cursor })}`, { signal });
+export const listConversations = (
+  channelId: string, contentId: string | null, cursor: string | null, signal: AbortSignal, archived = false,
+) => request<Schemas['ConversationPage']>(
+  `/api/v1/channels/${channelId}/conversations${search({ contentId, cursor, archived: archived ? 'true' : null })}`, { signal },
+);
 
 export const createConversation = (channelId: string, contentId: string | null, csrfToken: string, idempotencyKey: string) =>
   request<Conversation>(
