@@ -1,5 +1,6 @@
 package foundry.domainlayer.connection.application.service
 
+import foundry.domainlayer.auth.application.service.LockedSessions
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.MfaStatus
@@ -488,7 +489,8 @@ class ChatGptAppSignInTest : ChatGptFixture() {
     ): ChatGptAppSignIn {
         val client = OAuthClient(server.endpoints, clock)
         val pasted = PastedOAuthSignIn(endpoints, OAuthClient(endpoints, clock))
-        val state = ChatGptConnections(store, file, client, RecentMfa(FakeAuthStore()), audit, TRANSACTIONS, clock)
+        val authStore = FakeAuthStore()
+        val state = ChatGptConnections(store, file, client, RecentMfa(authStore), LockedSessions(authStore, authStore), audit, TRANSACTIONS, clock)
         return ChatGptAppSignIn(store, file, client, audit, TRANSACTIONS, wrap(pasted), state, clock)
     }
 

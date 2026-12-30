@@ -1,8 +1,11 @@
 package foundry.domainlayer.connection.application.service
 
+import foundry.domainlayer.auth.application.port.out.ActiveSession
 import foundry.domainlayer.auth.application.port.out.SessionStore
+import foundry.domainlayer.auth.application.service.LockedSessions
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.application.service.RecentMfaRequiredException
+import foundry.domainlayer.auth.application.service.SessionEndedException
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.MfaStatus
 import foundry.domainlayer.auth.domain.model.Session
@@ -39,7 +42,10 @@ import java.util.UUID
 class ChatGptConnectionsTest : ChatGptFixture() {
     /** 확인한 세션의 ID. */
     private val verified = mutableSetOf<UUID>()
-    private val sessions = object : SessionStore by FakeAuthStore() {
+    private val authStore = FakeAuthStore()
+    private val active = mutableMapOf<String, ActiveSession>()
+    private val sessions = object : SessionStore by authStore {
+        override fun findActive(tokenHash: String): ActiveSession? = active[tokenHash]
         override fun verifiedWithin(sessionId: UUID, window: Duration) = sessionId in verified
     }
     private val connections = connections()
@@ -240,9 +246,10 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         assertThrows(ActionNotAllowedException::class.java) { connections.consentToScheduledUse(session(otherAdmin), "trace") }
         assertNull(connections.status(owner).scheduledUseConsentedAt)
 
-        val first = connections.consentToScheduledUse(session(owner), "trace").scheduledUseConsentedAt
+        val unenrolled = session(owner, recent = false, enrolled = false)
+        val first = connections.consentToScheduledUse(unenrolled, "trace").scheduledUseConsentedAt
         assertNotNull(first)
-        assertEquals(first, connections.consentToScheduledUse(session(owner), "trace").scheduledUseConsentedAt)
+        assertEquals(first, connections.consentToScheduledUse(unenrolled, "trace").scheduledUseConsentedAt)
         assertEquals(listOf("SCHEDULED_USE_CONSENTED"), audit.actions)
 
         repeat(2) { assertNull(connections.withdrawScheduledUse(otherAdmin, "trace").scheduledUseConsentedAt) }
@@ -274,7 +281,7 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     }
 
     @Test
-    fun `turning on or disconnecting needs a recent second factor but turning off does not`() {
+    fun `an enrolled admin needs a recent second factor for consent or disconnect but not for withdrawal`() {
         val connectionId = connect()
         val stale = session(owner, recent = false)
         assertThrows(RecentMfaRequiredException::class.java) { connections.disconnect(stale, "trace") }
@@ -287,6 +294,41 @@ class ChatGptConnectionsTest : ChatGptFixture() {
         store.consentToScheduledUse(connectionId)
         assertNull(connections.withdrawScheduledUse(owner, "trace").scheduledUseConsentedAt)
         assertState(DISCONNECTED, CONFIRMED, connections.disconnect(session(owner), "trace"))
+    }
+
+    @Test
+    fun `consent checks current enrollment role and session even when the request snapshot is valid`() {
+        connect()
+        val request = session(owner, recent = false, enrolled = false)
+        val received = checkNotNull(active[request.tokenHash])
+        active[request.tokenHash] = ActiveSession(received.sessionId, owner, received.expiresAt, true, null)
+        assertThrows(RecentMfaRequiredException::class.java) { connections.consentToScheduledUse(request, "trace") }
+
+        val demoted = Actor(owner.userId, owner.loginId, admin = false)
+        active[request.tokenHash] = ActiveSession(received.sessionId, demoted, received.expiresAt, false, null)
+        assertThrows(ActionNotAllowedException::class.java) { connections.consentToScheduledUse(request, "trace") }
+
+        active.remove(request.tokenHash)
+        assertThrows(SessionEndedException::class.java) { connections.consentToScheduledUse(request, "trace") }
+        assertNull(connections.status(owner).scheduledUseConsentedAt)
+        assertTrue(audit.events.isEmpty())
+    }
+
+    @Test
+    fun `consent rejects a request admitted before MFA was disabled`() {
+        connect()
+        val admitted = session(owner)
+        active[admitted.tokenHash] = ActiveSession(admitted.sessionId, owner, admitted.expiresAt, false, null)
+
+        assertThrows(SessionEndedException::class.java) { connections.consentToScheduledUse(admitted, "trace") }
+        assertNull(connections.status(owner).scheduledUseConsentedAt)
+        assertTrue(audit.events.isEmpty())
+
+        val fresh = Session(
+            admitted.sessionId, owner, admitted.tokenHash, admitted.csrfToken, admitted.expiresAt,
+            MfaStatus(enrolled = false, pending = false, verifiedAt = null),
+        )
+        assertNotNull(connections.consentToScheduledUse(fresh, "trace").scheduledUseConsentedAt)
     }
 
     @Test
@@ -304,12 +346,19 @@ class ChatGptConnectionsTest : ChatGptFixture() {
     private fun connections(
         file: TokenFile = this.file,
         auth: AuthServer = OAuthClient(server.endpoints, clock),
-    ) = ChatGptConnections(store, file, auth, RecentMfa(sessions), audit, TransactionOperations.withoutTransaction(), clock)
+    ) = ChatGptConnections(
+        store, file, auth, RecentMfa(sessions), LockedSessions(sessions, authStore), audit,
+        TransactionOperations.withoutTransaction(), clock,
+    )
 
-    private fun session(actor: Actor, recent: Boolean = true): Session {
+    private fun session(actor: Actor, recent: Boolean = true, enrolled: Boolean = true): Session {
         val id = UUID.randomUUID()
+        val tokenHash = "hash-$id"
+        val expiresAt = clock.now.plusSeconds(3600)
+        val verifiedAt = clock.now.takeIf { recent }
         if (recent) verified += id
-        return Session(id, actor, "hash", "csrf", clock.now, MfaStatus(enrolled = true, pending = false, verifiedAt = null))
+        active[tokenHash] = ActiveSession(id, actor, expiresAt, enrolled, verifiedAt)
+        return Session(id, actor, tokenHash, "csrf", expiresAt, MfaStatus(enrolled, pending = false, verifiedAt))
     }
 
     private fun status() = connections.status(owner).status

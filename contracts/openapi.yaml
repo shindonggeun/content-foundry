@@ -2359,7 +2359,7 @@ paths:
       operationId: consentToChatGptScheduledUse
       tags: [provider-connections]
       summary: 예약 작업에 구독을 쓰는 데 동의. 연결한 본인만 할 수 있다
-      description: 요청 본문은 없고, 보내도 읽지 않는다. 이미 동의했으면 처음 동의한 시각을 그대로 둔다. 해제하거나 다시 로그인하면 꺼진다.
+      description: 요청 본문은 없고, 보내도 읽지 않는다. 유효한 연결의 소유자인 관리자만 동의할 수 있다. TOTP 를 등록한 관리자는 현재 세션에서 10분 안에 2단계 인증을 확인해야 한다. 서버 설정상 2단계 인증 대기가 아닌 미등록 관리자는 로그인과 CSRF 확인으로 동의한다. 이미 켜져 있으면 동의 시각을 그대로 둔다. 연결을 해제하거나 다시 로그인하면 꺼진다.
       x-phase: P2
       security: [{ sessionCookie: [], csrfToken: [] }]
       responses:
@@ -2367,7 +2367,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403':
           $ref: '#/components/responses/Forbidden'
-          description: 관리자가 아니거나 연결한 본인이 아님. CHANNEL_ACCESS_DENIED. 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
+          description: 관리자가 아니거나 연결한 본인이 아님. CHANNEL_ACCESS_DENIED. TOTP 를 등록했지만 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: 연결된 상태가 아님. UNPROCESSABLE_REQUEST 이고 details 의 path 는 /connection 이다

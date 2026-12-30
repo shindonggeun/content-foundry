@@ -1,5 +1,6 @@
 package foundry.domainlayer.connection.application.service
 
+import foundry.domainlayer.auth.application.service.LockedSessions
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.Session
@@ -20,13 +21,14 @@ import java.time.Clock
 import java.time.Duration
 import java.util.UUID
 
-/** 상태 조회, 해제, 예약 작업 동의. 모두 관리자만 쓰고, 해제와 동의는 최근 2단계 인증도 요구한다. */
+/** 상태 조회, 해제, 예약 작업 동의. 모두 관리자만 쓰고, 해제할 때는 최근 2단계 인증을 요구하고, 동의할 때는 TOTP 를 켠 계정만 확인한다. */
 @Service
 class ChatGptConnections(
     private val connections: ConnectionStore,
     private val file: TokenFile,
     private val auth: AuthServer,
     private val recentMfa: RecentMfa,
+    private val sessions: LockedSessions,
     private val audit: AuditStore,
     private val transactions: TransactionOperations,
     private val clock: Clock = Clock.systemUTC(),
@@ -89,20 +91,28 @@ class ChatGptConnections(
 
     /** 연결한 본인만 켠다. 이미 켜져 있으면 처음 동의한 시각을 그대로 둔다. */
     fun consentToScheduledUse(session: Session, traceId: String): ConnectionState {
-        val actor = session.actor
-        requireAdmin(actor)
+        requireNoTransaction()
+        requireAdmin(session.actor)
         val connection = connections.find()
-        if (connection != null && connection.connectedBy != actor.userId) throw ActionNotAllowedException()
+        requireOwner(session.actor, connection)
         requireConnected(connection)
         val connectionId = checkNotNull(connection).connectionId
+
         transactions.executeWithoutResult {
-            recentMfa.require(session.sessionId)
+            val current = sessions.requireActive(session)
+            val actor = current.actor
+            requireAdmin(actor)
+            val persisted = connections.find()?.takeIf {
+                it.connectionId == connectionId && it.status == ConnectionStatus.CONNECTED
+            } ?: throw notConnected()
+            requireOwner(actor, persisted)
+            if (current.mfaEnrolled) recentMfa.require(current.sessionId)
             if (connections.consentToScheduledUse(connectionId)) {
                 audit.record(connectionEvent(actor, "SCHEDULED_USE_CONSENTED", connectionId, traceId))
             }
         }
-        // 확인한 뒤 해제됐으면 켜지지 않는다
-        return requireConnected(connections.find())
+        // 확인한 뒤 연결이 바뀌었으면 그 연결을 동의 결과로 돌려주지 않는다
+        return requireConnected(connections.find()?.takeIf { it.connectionId == connectionId })
     }
 
     /** 멈추는 일은 늦어지지 않게 최근 2단계 인증을 요구하지 않는다. */
@@ -121,13 +131,15 @@ class ChatGptConnections(
         if (!actor.admin) throw ActionNotAllowedException()
     }
 
-    private fun requireConnected(connection: ProviderConnection?): ConnectionState {
-        val state = stateOf(connection)
-        if (state.status != ConnectionStatus.CONNECTED) {
-            throw UnprocessableRequestException(mapOf("connection" to "ChatGPT 에 연결된 상태가 아닙니다"))
-        }
-        return state
+    private fun requireOwner(actor: Actor, connection: ProviderConnection?) {
+        if (connection != null && connection.connectedBy != actor.userId) throw ActionNotAllowedException()
     }
+
+    private fun requireConnected(connection: ProviderConnection?): ConnectionState =
+        stateOf(connection).takeIf { it.status == ConnectionStatus.CONNECTED } ?: throw notConnected()
+
+    private fun notConnected() =
+        UnprocessableRequestException(mapOf("connection" to "ChatGPT 에 연결된 상태가 아닙니다"))
 
     private fun stateOf(connection: ProviderConnection?) = connectionState(connection, file, clock.instant())
 

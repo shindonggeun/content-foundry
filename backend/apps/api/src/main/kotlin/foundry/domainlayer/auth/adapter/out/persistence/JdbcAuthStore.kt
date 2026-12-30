@@ -92,7 +92,7 @@ class JdbcAuthStore(private val jdbc: JdbcClient) : UserStore, SessionStore {
                    m.user_id IS NOT NULL AS mfa_enrolled
             FROM user_sessions s JOIN users u ON u.id = s.user_id
             LEFT JOIN user_mfa m ON m.user_id = u.id AND m.enabled_at IS NOT NULL
-            WHERE s.token_hash = :tokenHash AND s.revoked_at IS NULL AND s.expires_at > now() AND u.enabled
+            WHERE s.token_hash = :tokenHash AND s.revoked_at IS NULL AND s.expires_at > statement_timestamp() AND u.enabled
             """,
         )
         .param("tokenHash", tokenHash)

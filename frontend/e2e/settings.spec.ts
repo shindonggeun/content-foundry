@@ -98,3 +98,50 @@ test('제작 설정 화면의 HTML 과 브라우저 저장소에 세션 값을 �
     expect(html.includes(secret)).toBe(false);
   }
 });
+
+test('2단계 인증 미등록 관리자가 예약 작업 동의를 켜고 시각을 확인한다', async ({ page }) => {
+  const connectionPath = '/api/v1/provider-connections/chatgpt';
+  const consentPath = `${connectionPath}/scheduled-use-consent`;
+  const connectedAt = '2026-10-01T03:04:05Z';
+  const consentAt = '2026-10-02T10:11:12Z';
+  let scheduledUseConsentedAt: string | null = null;
+  const connection = () => ({
+    status: 'CONNECTED',
+    connectedAt,
+    lastRefreshedAt: connectedAt,
+    scheduledUseConsentedAt,
+    remoteRevocation: null,
+  });
+  await page.route(`**${connectionPath}`, (route) => route.fulfill({ json: connection() }));
+  await page.route(`**${consentPath}`, (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    scheduledUseConsentedAt = consentAt;
+    return route.fulfill({ json: connection() });
+  });
+
+  await logIn(page, '/connections');
+  const response = await page.request.get('/api/v1/auth/session');
+  expect(response.ok()).toBe(true);
+  const { user, mfa, csrfToken } = await response.json();
+  expect(user.admin).toBe(true);
+  expect(mfa.enrolled).toBe(false);
+  await expect(page.getByRole('heading', { name: '계정 연결' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /^꺼짐$/ })).toBeVisible();
+
+  const label = '예약 작업 동의 켜기';
+  await page.getByRole('button', { name: label, exact: true }).click();
+  const confirmation = page.getByRole('group', { name: `${label} 확인` });
+  const sent = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === consentPath);
+  await confirmation.getByRole('button', { name: label, exact: true }).click();
+  expect((await sent).headers()['x-csrf-token'] === csrfToken).toBe(true);
+
+  const displayedTime = await page.evaluate(
+    (instant) => new Date(instant).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' }),
+    consentAt,
+  );
+  const status = page.getByRole('status').filter({ hasText: /^켜짐/ });
+  await expect(status).toHaveText(`켜짐 (${displayedTime}에 동의)`);
+  await expect(page.getByRole('button', { name: '예약 작업 동의 끄기' })).toBeVisible();
+  await page.reload();
+  await expect(status).toHaveText(`켜짐 (${displayedTime}에 동의)`);
+});

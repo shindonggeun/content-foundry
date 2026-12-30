@@ -14,14 +14,17 @@ import foundry.global.audit.AuditStore
 import foundry.support.Contracts
 import foundry.support.FakeAuthServer
 import foundry.support.PostgresApiTest
+import foundry.support.TestPostgres
 import foundry.support.TestUser
 import foundry.support.addUser
 import foundry.support.assertError
+import foundry.support.blocksAnother
 import foundry.support.count
 import foundry.support.reply
 import foundry.support.request
 import foundry.support.store
 import foundry.support.whileFailing
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -40,6 +43,8 @@ import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** 실제 PostgreSQL 에서 연결 상태의 조건부 갱신, 감사와의 원자성, API 흐름을 본다. 행과 토큰 파일이 하나뿐이라 테스트마다 지운다. */
 @PostgresApiTest
@@ -247,6 +252,57 @@ class ProviderConnectionPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `one consent and withdrawal are recorded for an unenrolled owner and scheduled access stops`() {
+        jdbc.sql("DELETE FROM user_mfa WHERE user_id = ?").param(admin.id).update()
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = NULL WHERE user_id = ?").param(admin.id).update()
+        connect(expiresAt = Instant.now().plusSeconds(3600))
+        val before = server.requests.get()
+
+        jdbc.whileFailing("INSERT", "audit_log", "NEW.actor_id = '${admin.id}'") {
+            assertError(500, "INTERNAL_ERROR", request(port, "PUT", PATH + CONSENT, *session.headers))
+        }
+        assertNull(store.find()!!.scheduledUseConsentedAt)
+        assertRefused(AccessRefusal.CONSENT_REQUIRED, UsePurpose.SCHEDULED_JOB)
+
+        val consenting = state("PUT", CONSENT)["scheduledUseConsentedAt"]
+        assertFalse(consenting.isNull)
+        assertEquals(consenting, state("PUT", CONSENT)["scheduledUseConsentedAt"])
+        access.accessToken(admin.id, UsePurpose.SCHEDULED_JOB)
+        repeat(2) { assertTrue(state("DELETE", CONSENT)["scheduledUseConsentedAt"].isNull) }
+        assertRefused(AccessRefusal.CONSENT_REQUIRED, UsePurpose.SCHEDULED_JOB)
+        assertEquals(before, server.requests.get())
+
+        val actions = jdbc.sql("SELECT action FROM audit_log WHERE actor_id = ? AND entity_type = 'PROVIDER_CONNECTION' ORDER BY created_at")
+            .param(admin.id).query(String::class.java).list()
+        assertEquals(listOf("SCHEDULED_USE_CONSENTED", "SCHEDULED_USE_CONSENT_WITHDRAWN"), actions)
+    }
+
+    @Test
+    fun `consent sees TOTP enrollment committed while it was waiting to authorize`() {
+        jdbc.sql("DELETE FROM user_mfa WHERE user_id = ?").param(admin.id).update()
+        jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() - INTERVAL '10 minutes' WHERE user_id = ?").param(admin.id).update()
+        connect(expiresAt = Instant.now().plusSeconds(3600))
+        TestPostgres.connect().use { holder ->
+            holder.autoCommit = false
+            holder.prepareStatement("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE").use {
+                it.setObject(1, admin.id)
+                it.execute()
+            }
+            val response = CompletableFuture.supplyAsync { request(port, "PUT", PATH + CONSENT, *session.headers) }
+            await().atMost(Duration.ofSeconds(9)).until { holder.blocksAnother() }
+            holder.prepareStatement(ENROLL_TOTP).use {
+                it.setObject(1, admin.id)
+                it.setBytes(2, ByteArray(48))
+                it.executeUpdate()
+            }
+            holder.commit()
+            assertError(403, "RECENT_MFA_REQUIRED", response.get(10, TimeUnit.SECONDS))
+        }
+        assertNull(store.find()!!.scheduledUseConsentedAt)
+        assertEquals(0, jdbc.count("audit_log WHERE actor_id = ? AND action = 'SCHEDULED_USE_CONSENTED'", admin.id))
+    }
+
+    @Test
     fun `second factor older than ten minutes changes nothing`() {
         connect(expiresAt = Instant.now().plusSeconds(3600))
         val revoked = server.revokeRequests.size
@@ -262,7 +318,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
 
     /** 이 사용자의 TOTP 를 켜고 세션을 방금 확인한 것으로 만든다. 등록과 확인은 `MfaPostgresTest` 가 본다. */
     private fun verifyMfa() {
-        jdbc.sql("INSERT INTO user_mfa (user_id, key_id, secret_ciphertext, enabled_at) VALUES (?, '0123456789abcdef', ?, now())")
+        jdbc.sql(ENROLL_TOTP)
             .params(admin.id, ByteArray(48)).update()
         jdbc.sql("UPDATE user_sessions SET mfa_verified_at = now() WHERE user_id = ?").param(admin.id).update()
     }
@@ -304,5 +360,7 @@ class ProviderConnectionPostgresTest @Autowired constructor(
     private companion object {
         const val PATH = "/api/v1/provider-connections/chatgpt"
         const val CONSENT = "/scheduled-use-consent"
+        const val ENROLL_TOTP =
+            "INSERT INTO user_mfa (user_id, key_id, secret_ciphertext, enabled_at) VALUES (?, '0123456789abcdef', ?, now())"
     }
 }
