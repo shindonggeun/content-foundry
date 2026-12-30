@@ -1,0 +1,243 @@
+'use client';
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useRef, useState } from 'react';
+import { ApiError } from '@/api/client';
+import type { Content } from '@/api/conversations';
+import { denied } from '@/api/jobs';
+import { editContent, readScript, type Edit } from '@/api/revisions';
+import { ErrorNotice } from '@/components/error-notice';
+import { button, input, primaryButton, section, sectionHeading } from '@/components/styles';
+import { Changes } from '@/contents/revision-history';
+import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from '@/contents/revisions';
+import { useDraft, writeDraft } from '@/conversations/drafts';
+import { useSession } from '@/session/auth-gate';
+import { currentCsrfToken, currentUserId } from '@/session/session';
+import { ScenePreview } from './scene-preview';
+import {
+  keepSourceNewlines, mergeScenes, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint, seedPaste,
+  sourceForDisplay, splitScene, type PasteReceipt, type PasteWork,
+} from './paste-script-draft';
+
+type SaveAttempt = Pick<PasteReceipt, 'version' | 'fingerprint'> & { sent: Edit };
+
+export function PasteScript({ target }: { target: Content }) {
+  const client = useQueryClient();
+  const { user } = useSession();
+  const { channelId, contentId } = target;
+  const sourceKey = 'script-paste-source-' + contentId;
+  const workKey = 'script-paste-work-' + contentId;
+  const receiptKey = 'script-paste-receipt-' + contentId;
+  const source = useDraft(user.userId, sourceKey).text;
+  const work = readPasteWork(useDraft(user.userId, workKey).text);
+  const storedReceipt = readPasteReceipt(useDraft(user.userId, receiptKey).text);
+  const receipt = storedReceipt?.version === work?.version ? storedReceipt : null;
+  const [errors, setErrors] = useState<string[]>([]);
+  const submitting = useRef(false);
+  const contentKey = ['content', user.userId, contentId];
+  const policy = editPolicy(target.state);
+  const writeSource = (text: string) => writeDraft(user.userId, sourceKey, text);
+  const writeWork = (value: PasteWork) => writeDraft(user.userId, workKey, JSON.stringify(value));
+  const writeReceipt = (value: PasteReceipt | null) =>
+    writeDraft(user.userId, receiptKey, value === null ? '' : JSON.stringify(value));
+
+  const latest = useQuery({
+    queryKey: ['paste-script-review', user.userId, contentId],
+    queryFn: ({ signal }) => readScript(contentId, signal),
+    enabled: false,
+    retry: false,
+    gcTime: 0,
+  });
+  const latestTarget = latest.data?.content;
+  const reviewed = !latest.error && !latest.isFetching && latestTarget?.contentId === contentId &&
+    latestTarget.channelId === channelId && latestTarget.version >= target.version ? latest.data : undefined;
+  const saved = receipt?.kind === 'saved' && work && scriptFingerprint(work.edit) === receipt.fingerprint ? receipt : null;
+  const needsReview = work && !saved && (target.version !== work.version || receipt?.kind === 'conflict' || receipt?.kind === 'unknown');
+
+  function publish(content: Content) {
+    client.setQueryData<Content>(contentKey, prior => prior && prior.version > content.version ? prior : content);
+  }
+
+  const save = useMutation({
+    retry: false,
+    networkMode: 'always',
+    mutationFn: ({ version, sent }: SaveAttempt) => {
+      if (currentUserId(client) !== user.userId) throw new ApiError(401, null);
+      return editContent({ contentId, version }, sent, currentCsrfToken(client));
+    },
+    onError: (error, { version, fingerprint }) => {
+      if (currentUserId(client) !== user.userId) return;
+      if (error.code === 'VERSION_CONFLICT') writeReceipt({ version, fingerprint, kind: 'conflict' });
+      else if (!error.outcomeUnknown) writeReceipt(null);
+    },
+    onSuccess: (content, { version, fingerprint }) => {
+      if (currentUserId(client) !== user.userId) return;
+      writeReceipt({
+        version, fingerprint, kind: 'saved', savedVersion: content.version, revisionNo: content.currentRevision?.revisionNo,
+      });
+      publish(content);
+      void client.invalidateQueries({ queryKey: ['contents', user.userId, channelId] });
+    },
+    onSettled: () => { submitting.current = false; },
+  });
+
+  function seed() {
+    if (!source.trim() || needsReview || save.isPending || submitting.current) return;
+    if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
+    writeWork({ version: target.version, edit: seedPaste(source, target.topic.title) });
+    writeReceipt(null);
+    save.reset();
+    setErrors([]);
+  }
+
+  function submit() {
+    if (!work || policy === 'readonly' || needsReview || saved || submitting.current || latest.isFetching ||
+        currentUserId(client) !== user.userId) return;
+    const sent = normalized(work.edit);
+    const problems = validation(sent);
+    if (sent.title.includes('\n')) problems.push('대본 제목은 한 줄로 입력하세요.');
+    setErrors(problems);
+    if (problems.length) return;
+    submitting.current = true;
+    const { version } = work;
+    const fingerprint = scriptFingerprint(sent);
+    // 응답을 받기 전에 창을 닫아도 먼저 서버에서 결과를 확인한다.
+    writeReceipt({ version, fingerprint, kind: 'unknown' });
+    void client.resetQueries({ queryKey: ['paste-script-review', user.userId, contentId], exact: true });
+    save.mutate({ version, fingerprint, sent });
+  }
+
+  function acceptLatest() {
+    if (!work || !reviewed || editPolicy(reviewed.content.state) === 'readonly') return;
+    writeWork({ ...work, version: reviewed.content.version });
+    writeReceipt(null);
+    publish(reviewed.content);
+    save.reset();
+    setErrors([]);
+  }
+
+  const serverScript = reviewed?.revision ? scriptOf(reviewed.revision) : null;
+  const foundSaved = receipt?.kind === 'unknown' && serverScript && scriptFingerprint(serverScript) === receipt.fingerprint;
+  const reviewHref = `/contents/view?id=${contentId}`;
+
+  return <section className={section}>
+    <h2 className={sectionHeading}>3. 대본 붙여넣고 편집</h2>
+    <p>일반 텍스트나 Markdown을 붙여넣으세요. 원문과 편집 중인 대본은 이 기기의 초안에 보관됩니다.</p>
+    <label className="flex flex-col gap-2">대본 원문
+      <textarea className={`${input} py-2`} rows={7} value={sourceForDisplay(source)}
+        onChange={event => writeSource(keepSourceNewlines(source, event.target.value))}
+        onPaste={event => {
+          const pasted = event.clipboardData.getData('text/plain');
+          if (!pasted) return;
+          event.preventDefault();
+          const field = event.currentTarget;
+          writeSource(replaceSource(source, field.selectionStart, field.selectionEnd, pasted));
+        }} />
+    </label>
+    <button type="button" className={button} disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>편집 초안 만들기</button>
+    {work && <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
+      <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
+      <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
+        <label>대본 제목
+          <input className={input} value={work.edit.title} onChange={event => {
+            writeWork({ ...work, edit: { ...work.edit, title: event.target.value } });
+            setErrors([]);
+          }} />
+        </label>
+        <PasteScenes scenes={work.edit.scenes} onEdit={scenes => {
+          writeWork({ ...work, edit: { ...work.edit, scenes } });
+          setErrors([]);
+        }} />
+      </fieldset>
+      <details className="rounded-lg bg-surface p-4">
+        <summary className="cursor-pointer font-medium">대본 미리보기</summary>
+        <div className="mt-3"><ScenePreview result={work.edit} /></div>
+      </details>
+      {policy === 'review' && <p>변경한 대본과 장면을 다시 승인해야 합니다.</p>}
+      {policy === 'readonly' && <p role="status">현재 상태에서는 대본을 저장할 수 없습니다. 이 기기의 초안은 유지됩니다.</p>}
+      {errors.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+      {save.error && <ErrorNotice error={save.error} />}
+      {needsReview && !save.isPending && <div className={section}>
+        <p role="status">{receipt?.kind === 'unknown' ? '저장 결과를 확인하지 못했습니다.' : '편집 기준이 최신 콘텐츠와 다릅니다.'}
+          {' '}원문과 편집 내용은 유지했습니다.</p>
+        <button type="button" className={button} disabled={latest.isFetching}
+          onClick={() => void latest.refetch()}>최신 대본 확인</button>
+        {latest.isFetching && <p role="status">서버에서 최신 대본을 불러오는 중입니다.</p>}
+        {latest.error && <ErrorNotice error={latest.error} />}
+        {reviewed && <>
+          <p>편집 기준 {work.version} · 서버 {reviewed.content.version}</p>
+          {serverScript ? <Changes before={normalized(work.edit)} after={normalized(serverScript)} left="내 편집" right="서버 최신 대본" />
+            : <p>서버에 저장된 대본이 아직 없습니다.</p>}
+          {foundSaved && <p role="status">서버에서 마지막으로 보낸 대본과 같은 내용을 확인했습니다.</p>}
+          {editPolicy(reviewed.content.state) === 'readonly' ? <p>서버의 현재 상태에서는 대본을 저장할 수 없습니다.</p>
+            : <button type="button" className={button} onClick={acceptLatest}>최신 버전을 기준으로 편집 계속</button>}
+          {foundSaved && <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>}
+        </>}
+      </div>}
+      {saved ? <>
+        <p role="status">{saved.revisionNo !== undefined && `대본 버전 ${saved.revisionNo} · `}저장했습니다.</p>
+        <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>
+        <button type="button" className={button} onClick={() => {
+          writeWork({ ...work, version: saved.savedVersion });
+          writeReceipt(null);
+          save.reset();
+        }}>계속 편집</button>
+      </> : <button className={primaryButton} disabled={policy === 'readonly' || !!needsReview || save.isPending || denied(latest.error)}>
+        {save.isPending ? '저장 중' : '새 버전으로 저장'}
+      </button>}
+    </form>}
+  </section>;
+}
+
+function PasteScenes({ scenes, onEdit }: { scenes: Edit['scenes']; onEdit: (scenes: Edit['scenes']) => void }) {
+  const narration = useRef(new Map<number, HTMLTextAreaElement>());
+  const [splitError, setSplitError] = useState<number>();
+  type EditableScene = Edit['scenes'][number];
+
+  function replaceScene(index: number, count: number, ...items: Edit['scenes']) {
+    const next = scenes.slice();
+    next.splice(index, count, ...items);
+    onEdit(next);
+    setSplitError(undefined);
+  }
+
+  return <>
+    <h3 className={sectionHeading}>장면 {scenes.length}개</h3>
+    <p className="text-sm text-muted">내레이션에 커서를 놓고 장면을 나누세요. 내레이션과 같은 자막도 나뉩니다.
+      다른 자막과 프롬프트는 앞 장면에 남습니다.</p>
+    {scenes.map((scene, index) => {
+      const patch = (values: Partial<EditableScene>) => replaceScene(index, 1, { ...scene, ...values });
+      return <fieldset key={index} className="grid min-w-0 gap-3 rounded-xl bg-surface p-4 sm:grid-cols-2">
+        <legend className="px-1 font-semibold">장면 {index + 1}</legend>
+        {fields.map(([key, label]) => (
+          <label key={key} className="min-w-0">{label}
+            <textarea className={`${input} block py-2`} rows={3} value={scene[key] ?? ''}
+              ref={key === 'narration' ? node => { if (node) narration.current.set(index, node); else narration.current.delete(index); } : undefined}
+              onChange={event => patch({ [key]: event.target.value })} />
+          </label>
+        ))}
+        <label>길이(ms)<input className={input} type="number" min={1} max={60000} value={scene.durationMs || ''}
+          onChange={event => patch({ durationMs: Number(event.target.value) })} /></label>
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <button type="button" className={button} disabled={scenes.length >= 60} onClick={() => {
+            const parts = splitScene(scene, narration.current.get(index)?.selectionStart ?? 0);
+            if (parts) replaceScene(index, 1, ...parts);
+            else {
+              setSplitError(index);
+              narration.current.get(index)?.focus();
+            }
+          }}>장면 나누기</button>
+          <button type="button" className={button} disabled={index === scenes.length - 1}
+            onClick={() => replaceScene(index, 2, mergeScenes(scene, scenes[index + 1]))}>다음 장면과 합치기</button>
+          <button type="button" className={button} disabled={scenes.length === 1} onClick={() => {
+            if (window.confirm(`장면 ${index + 1}을 삭제할까요?`)) replaceScene(index, 1);
+          }}>장면 삭제</button>
+        </div>
+        {splitError === index && <p role="alert" className="sm:col-span-2">내레이션 중간에 커서를 놓고 길이를 2밀리초 이상으로 입력하세요.</p>}
+      </fieldset>;
+    })}
+    <button type="button" className={button} disabled={scenes.length >= 60}
+      onClick={() => replaceScene(scenes.length, 0, blankScene())}>장면 추가</button>
+  </>;
+}

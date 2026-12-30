@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { createConversation, getContent, listContents } from '@/api/conversations';
+import { createConversation, getContent, listContents, type Content } from '@/api/conversations';
 import { ErrorNotice } from '@/components/error-notice';
 import { button, choiceButton, heading, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { useChannels } from '@/components/use-channels';
@@ -12,6 +12,7 @@ import { useDraft } from '@/conversations/drafts';
 import { isStreaming } from '@/conversations/thread';
 import { DraftEditor } from '@/prompts/draft-editor';
 import { PromptExchange } from '@/prompts/exchange';
+import { PasteScript } from '@/prompts/paste-script';
 import { useRequestKey } from '@/prompts/request-key';
 import { readScript, ScenePreview } from '@/prompts/scene-preview';
 import { empty, useScriptProgress, type Method } from '@/prompts/script-progress';
@@ -44,7 +45,7 @@ export default function ScriptsPage() {
     <h1 className={heading}>대본 짜기</h1>
     <section className={section}>
       <h2 className={sectionHeading}>1. 채널과 소재 고르기</h2>
-      <p>대본을 쓸 콘텐츠를 고른 뒤 ChatGPT 사용 방법을 선택하세요.</p>
+      <p>대본을 쓸 콘텐츠를 고른 뒤 작업 방법을 선택하세요.</p>
       <label>채널
         <select className={input} value={channelId} onChange={e => update({ ...empty, channelId: e.target.value })}>
           <option value="">채널 선택</option>
@@ -67,17 +68,19 @@ export default function ScriptsPage() {
       </>}
       {error && <ErrorNotice error={error} />}
     </section>
-    {selected && target.isFetchedAfterMount && !target.error && <Methods
-      key={contentId} hasRevision={Boolean(target.data?.currentRevision)} />}
+    {selected && target.data && target.isFetchedAfterMount && !target.error && <Methods
+      key={contentId} target={target.data} />}
   </>;
 }
 
-function Methods({ hasRevision }: { hasRevision: boolean }) {
+function Methods({ target }: { target: Content }) {
+  const hasRevision = Boolean(target.currentRevision);
   const { user } = useSession();
   const client = useQueryClient();
   const { progress, update } = useScriptProgress(user.userId);
   const { channelId, contentId, conversationId, method } = progress;
-  const connection = useQuery({ ...chatGptQuery(user.userId), enabled: user.admin });
+  const chatMethod = method === 'direct' || method === 'external';
+  const connection = useQuery({ ...chatGptQuery(user.userId), enabled: user.admin && chatMethod });
   const connected = !connection.error && connection.data?.status === 'CONNECTED';
   const keyFor = useRequestKey();
   const start = useMutation({
@@ -93,12 +96,14 @@ function Methods({ hasRevision }: { hasRevision: boolean }) {
   return <>
     <section className={section}>
       <h2 className={sectionHeading}>2. 방법 고르기</h2>
-      <p>앱에서 바로 대화하거나, ChatGPT에서 받은 답변을 여기에 붙여넣으세요.</p>
-      {connected && <p>ChatGPT가 연결되어 있습니다.</p>}
-      {!connected && <p>연결 없이도 ‘ChatGPT에서’를 선택하면 초안까지 저장할 수 있습니다.{' '}
+      <p>이미 쓴 대본은 바로 붙여넣어 장면을 편집할 수 있습니다. 새로 만들려면 대화 방법을 선택하세요.</p>
+      {chatMethod && connected && <p>ChatGPT가 연결되어 있습니다.</p>}
+      {chatMethod && !connected && <p>연결 없이도 ‘ChatGPT에서’를 선택하면 초안까지 저장할 수 있습니다.{' '}
         {user.admin ? <Link className="underline" href="/connections">ChatGPT 연결 관리</Link> : '연결 설정은 관리자에게 문의하세요.'}
       </p>}
       <div className="flex flex-wrap gap-2">
+        <button className={choiceButton} aria-pressed={method === 'paste'} disabled={start.isPending}
+          onClick={() => update({ ...progress, method: 'paste' })}>대본 붙여넣기</button>
         <button className={choiceButton} aria-pressed={method === 'direct'} disabled={start.isPending}
           onClick={() => select('direct')}>앱에서 바로</button>
         <button className={choiceButton} aria-pressed={method === 'external'} disabled={start.isPending}
@@ -106,7 +111,8 @@ function Methods({ hasRevision }: { hasRevision: boolean }) {
       </div>
       {start.error && <ErrorNotice error={start.error} />}
     </section>
-    {conversationId && method
+    {method === 'paste' && <PasteScript target={target} />}
+    {conversationId && chatMethod
       ? <Writing key={conversationId} method={method} hasRevision={hasRevision} />
       : hasRevision && <SceneVideoLinks contentId={contentId} />}
   </>;
@@ -155,6 +161,8 @@ function Writing({ method, hasRevision }: { method: Method; hasRevision: boolean
     </section>
     {review && !busy && <section className={section}>
       <h2 className={sectionHeading}>4. 장면 확인하고 저장</h2>
+      <p>대화 출처와 함께 저장하려면 제목과 장면을 담은 답변을 받아 ‘답변을 초안으로 저장’을 사용하세요.
+        일반 답변을 편집하려면 원문을 복사해 ‘대본 붙여넣기’로 가져갈 수 있습니다.</p>
       {method === 'external' && !samePaste && <p>아래는 마지막으로 가져온 답변입니다. 수정한 글을 저장하려면 먼저 대화에 가져오세요.</p>}
       {(method === 'direct' || !samePaste) && <><p className="whitespace-pre-wrap break-words">{answer.text}</p>
         <ScenePreview result={readScript(answer.text)} /></>}
