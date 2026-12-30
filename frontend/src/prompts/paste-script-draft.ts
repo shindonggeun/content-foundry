@@ -2,11 +2,47 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { Edit } from '@/api/revisions';
 import { blankScene, normalized } from '@/contents/revisions';
+import { plainSections, type Frame, type Marker } from './scene-splitting';
 import { readScript } from './scene-preview';
 
 type Scene = Edit['scenes'][number];
 
-export type PasteWork = { version: number; edit: Edit };
+export type PasteWork = {
+  version: number;
+  edit: Edit;
+  markers?: Marker[];
+  undo?: Frame[];
+  redo?: Frame[];
+  typing?: string;
+};
+
+export function frameOf(work: PasteWork): Frame {
+  const { scenes } = work.edit;
+  return { scenes, markers: work.markers ?? scenes.map(() => ({ label: '' })) };
+}
+
+// 한 기기의 저장 공간을 고려해 최근 구성만 남긴다. 글자 입력마다 전체 초안을 복제하지 않는다.
+function remember(previous: Frame[], frame: Frame) {
+  const history = [frame, ...previous.slice(0, 9)];
+  let size = 0;
+  return history.filter((entry, i) => {
+    size += JSON.stringify(entry).length;
+    return !i || size <= 200_000;
+  });
+}
+
+export function changeFrame(work: PasteWork, next: Frame, action: 'structure' | 'undo' | 'redo' | { field: string }): PasteWork {
+  const { undo = [], redo = [] } = work;
+  const current = frameOf(work);
+  const typing = typeof action === 'object' ? action.field : undefined;
+  return {
+    ...work, edit: { ...work.edit, scenes: next.scenes }, markers: next.markers,
+    typing,
+    undo: action === 'undo' ? undo.slice(1) :
+      typing && work.typing === typing ? undo : remember(undo, current),
+    redo: action === 'undo' ? remember(redo, current) : [],
+  };
+}
 
 export type PasteReceipt = {
   version: number;
@@ -43,32 +79,6 @@ export function keepSourceNewlines(source: string, next: string) {
   return replaceSource(source, left, visible.length - right, next.slice(left, next.length - right));
 }
 
-const sceneHeading = /^ {0,3}(?:#{2,6}[ \t]+\S|(?:#{1,6}[ \t]+)?장면[ \t]*\d+(?:[ \t.:：–—-]|$))/u;
-
-const numberOnly = /^ {0,3}(?:#{1,6}[ \t]+)?장면[ \t]*\d+[ \t]*$/u;
-
-function plainScenes(lines: string[]) {
-  const original = lines.join('\n');
-  const headings = lines.flatMap((line, index) => sceneHeading.test(line) ? [index] : []);
-  // 울타리 속 코드나 내용이 없는 연속 표제는 장면 구분으로 다루지 않는다.
-  if (!headings.length || headings.length > 60 || lines.some(line => /^ {0,3}(?:`{3,}|~{3,})/.test(line))) return [original];
-  const stops = [...headings.slice(1), lines.length];
-  for (const [index, heading] of headings.entries()) {
-    if (!lines.slice(heading + 1, stops[index]).some(line => line.trim())) return [original];
-  }
-  return stops.map((end, index) => {
-    const heading = headings[index];
-    const start = index === 0 ? 0 : heading;
-    const scene = lines.slice(start, end);
-    if (!numberOnly.test(lines[heading])) return scene.join('\n');
-
-    // 첫 표제 앞의 도입부를 남기고 구분 줄만 뺀다. 본문 안의 빈 줄과 들여쓰기는 유지한다.
-    scene.splice(heading - start, 1);
-    while (scene.length && !scene.at(-1)?.trim()) scene.pop();
-    return scene.slice(scene.findIndex(line => line.trim())).join('\n');
-  });
-}
-
 function structuredPaste(text: string) {
   const whole = text.trim();
   const fenced = whole.match(/^(`{3,}|~{3,})[ \t]*(?:json)?[ \t]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/i);
@@ -83,25 +93,26 @@ function structuredPaste(text: string) {
   }
 }
 
-export function seedPaste(source: string, fallbackTitle: string): Edit {
+export function preparePaste(source: string, fallbackTitle: string): Pick<PasteWork, 'edit' | 'markers'> {
   const text = sourceForDisplay(source);
   const structured = structuredPaste(text);
   if (structured) {
-    return { title: structured.title, scenes: structured.scenes.map(scene => ({ ...blankScene(), ...scene })) };
+    return { edit: { title: structured.title, scenes: structured.scenes.map(scene => ({ ...blankScene(), ...scene })) } };
   }
-  const lines = text.split('\n');
-  const first = lines.findIndex(line => line.trim());
-  const titleLine = lines[first]?.match(/^\uFEFF? {0,3}#[ \t]+(\S.*)$/u);
-  const heading = titleLine && !sceneHeading.test(lines[first]) ? titleLine[1].trim() : undefined;
-  if (heading) lines.splice(first, 1);
-  const title = heading ?? fallbackTitle;
-  return { title, scenes: plainScenes(lines).map(narration => ({ ...blankScene(), narration, caption: narration })) };
+  const { title, parts } = plainSections(text, fallbackTitle);
+  const scenes = parts.map(({ narration }) => ({ ...blankScene(), narration, caption: narration }));
+  return { edit: { title, scenes }, markers: parts.map(({ label }) => ({ label })) };
+}
+
+export function seedPaste(source: string, fallbackTitle: string): Edit {
+  return preparePaste(source, fallbackTitle).edit;
 }
 
 export function splitScene(scene: Scene, offset: number): [Scene, Scene] | null {
-  if (offset <= 0 || offset >= scene.narration.length || !Number.isInteger(scene.durationMs) || scene.durationMs < 2) return null;
+  if (!Number.isInteger(offset) || offset <= 0 || offset >= scene.narration.length || !Number.isInteger(scene.durationMs) || scene.durationMs < 2) return null;
   const first = scene.narration.slice(0, offset);
   const next = scene.narration.slice(offset);
+  if (!first.trim() || !next.trim()) return null;
   // A caret can be placed inside a surrogate pair by assistive technology or script.
   if (/[\uD800-\uDBFF]$/.test(first) && /^[\uDC00-\uDFFF]/.test(next)) return null;
   const durationMs = Math.floor(scene.durationMs / 2);
@@ -136,10 +147,25 @@ function storedEdit(value: unknown): value is Edit {
       (s.videoPrompt == null || typeof s.videoPrompt === 'string'));
 }
 
+function validMarkers(value: unknown, count: number): value is Marker[] {
+  return Array.isArray(value) && value.length === count &&
+    value.every(m => m && typeof m.label === 'string' && (m.continuation === undefined || typeof m.continuation === 'boolean') &&
+      (m.captionJoin === undefined || m.captionJoin === 'direct' || m.captionJoin === 'generated'));
+}
+
+function validHistory(value: unknown): value is Frame[] {
+  return Array.isArray(value) && value.length <= 10 && value.every(entry =>
+    entry && storedEdit({ title: '', scenes: entry.scenes }) && validMarkers(entry.markers, entry.scenes.length));
+}
+
 export function readPasteWork(text: string): PasteWork | null {
   try {
     const value = JSON.parse(text) as PasteWork;
-    return Number.isSafeInteger(value.version) && value.version >= 1 && storedEdit(value.edit) ? value : null;
+    if (!Number.isSafeInteger(value.version) || value.version < 1 || !storedEdit(value.edit)) return null;
+    if (!validMarkers(value.markers, value.edit.scenes.length)) delete value.markers;
+    if (!validHistory(value.undo)) delete value.undo;
+    if (!validHistory(value.redo)) delete value.redo;
+    return value;
   } catch {
     return null;
   }
