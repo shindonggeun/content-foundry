@@ -1,8 +1,10 @@
 # 기존 인프라 재사용과 격리
 
-API와 관리 화면을 개인용 운영 서버에 올리는 절차는 [API와 웹 배포](#api와-웹-배포)에, 작업을 전달하고 실행하는 역할은 [orchestrator와 worker 배포](#orchestrator와-worker-배포)에, 렌더 이미지는 [렌더 이미지](#렌더-이미지)에 있다. 나머지는 배치 후보와 자원 경계다.
+**[운영 구성의 담당 저장소](infra-ownership.md)**에서 배포·nginx·공유 자원·관측 설정별 Infra 경로와 변경 조건을 먼저 확인한다. 이 문서는 앱이 요구하는 연결·권한·자원 한도와 검증 기준을 설명한다. 운영 변경은 Infra 담당자가 승인된 작업으로 진행한다.
 
-설계 기준은 Infra 원격 `main`의 `c71b1e043396daa1c4ffdc5770204d16a53005fa`다. 로컬 체크아웃, 원격 추적 ref, `git ls-remote` 결과가 일치했다. 저장소에 선언된 구성과 운영에서 실제 적용된 구성은 별도 확인 항목이다. P0·P1은 로컬 의존성으로 진행한다. dev 환경은 두지 않고 `main`을 바로 운영에 올리며([ADR-062](decisions.md)), 공유 자원 연결과 배포는 승인을 받은 뒤 한다. [Infra 호스트 및 컴포넌트 배치](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/README.md)
+[API와 웹 배포](#api와-웹-배포) · [orchestrator와 worker 배포](#orchestrator와-worker-배포) · [렌더 이미지](#렌더-이미지) · [지표와 로그 수집](infra-ownership.md#관측-변경)
+
+아래 배치는 [Infra의 호스트 구성](https://github.com/8llow8llowMe/Infra/blob/main/README.md)을 바탕으로 한 후보다. 저장소의 선언과 실제 적용 상태는 따로 확인한다. P0·P1에서는 로컬 의존성을 사용하고, 운영은 별도 dev 서버 없이 CI를 통과한 `main`을 대상으로 한다([ADR-062](decisions.md)).
 
 ## 배치 후보
 
@@ -15,7 +17,7 @@ API와 관리 화면을 개인용 운영 서버에 올리는 절차는 [API와 �
 | API, 화면, Orchestrator, Worker | `backend-server`, x86_64 | 다른 운영 앱과 함께 쓰므로 별도 Compose project와 네트워크, 역할별 자원 한도를 둔다. 변경 승인 후 배치하고 실제 데이터를 쌓기 전에 복원을 시험 |
 | 렌더 | 렌더 전용 x86 후보 필요 | 렌더 초기 동시성 1과 scratch 상한. GPU는 CPU 기준을 측정한 뒤 검토 |
 
-출처는 [PostgreSQL 운영 문서](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/PostgreSQL/README.md), [MinIO 구성](https://github.com/8llow8llowMe/infra/tree/c71b1e043396daa1c4ffdc5770204d16a53005fa/MinIO), [관측 구성](https://github.com/8llow8llowMe/infra/tree/c71b1e043396daa1c4ffdc5770204d16a53005fa/monitoring)이다. 인그레스는 기존 도메인과 라우팅을 보존하는 신규 호스트 경로 후보만 검토하고, 실제 경로는 당시 Security Gateway 전환 상태와 SSE·multipart 요구사항 확인 후 정한다. [Security Gateway 전환 체크리스트](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/security-gateway/docs/ingress-cutover-checklist.md)
+실제 호스트와 수용량은 [공유 환경 연결의 종료 조건](#공유-환경-연결의-종료-조건)에 따라 확인한다. 운영 수집 대상과 경고 규칙은 [Infra 모니터링](https://github.com/8llow8llowMe/Infra/tree/main/monitoring)에서 관리한다. [앱 지표와 로그](observability.md)의 경고 초안은 CI 검증용이다.
 
 ## 환경별 자원 경계
 
@@ -27,13 +29,13 @@ API와 관리 화면을 개인용 운영 서버에 올리는 절차는 [API와 �
 | MinIO | fixture 및 결과 전용 테스트 bucket | `content-foundry-prod`의 private object만 허용. 보존 정책을 따로 둔다 |
 | Vault / Jenkins | 로컬 fixture 설정 | `kv/content-foundry/backend/prod/env` 후보, 전용 AppRole과 잡 credential, 배포 승인 |
 
-Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 접속에 SASL_SSL/SCRAM과 프로젝트별 ACL을 기술한다. 최초 접근 전 운영 담당자가 실제 이미지, 클라이언트용 리스너 상태, 인증서 SAN·CA, ACL 및 quota 지원을 확인한다. 전환 미완료 또는 권한 격리 미충족 시 공유 연결을 보류한다. 프로비저닝 주체가 토픽과 DLT를 생성하고 앱에는 업무별 read/write 권한만 준다. 인증 전환이나 브로커 재시작이 필요한 경우 영향 서비스와 별도 작업으로 조율한다. 3개 브로커가 같은 물리 호스트에 있어 호스트 장애 시 함께 내려갈 수 있다. [Kafka 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/README.md) · [공유 클러스터 온보딩](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/kafka/SHARED-CLUSTER.md)
+Kafka 저장소의 현재 Compose/가이드는 Apache Kafka `4.3.1` 3개, 앱 접속에 SASL_SSL/SCRAM과 프로젝트별 ACL을 기술한다. 최초 접근 전 운영 담당자가 실제 이미지, 클라이언트용 리스너 상태, 인증서 SAN·CA, ACL 및 quota 지원을 확인한다. 전환 미완료 또는 권한 격리 미충족 시 공유 연결을 보류한다. 프로비저닝 주체가 토픽과 DLT를 생성하고 앱에는 업무별 read/write 권한만 준다. 인증 전환이나 브로커 재시작이 필요한 경우 영향 서비스와 별도 작업으로 조율한다. 3개 브로커가 같은 물리 호스트에 있어 호스트 장애 시 함께 내려갈 수 있다. [Kafka 운영 가이드](https://github.com/8llow8llowMe/Infra/blob/main/kafka/README.md) · [공유 클러스터 온보딩](https://github.com/8llow8llowMe/Infra/blob/main/kafka/SHARED-CLUSTER.md)
 
-DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). 배포 자격증명은 다른 프로젝트의 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/infra/blob/c71b1e043396daa1c4ffdc5770204d16a53005fa/vault/README.md)
+DB 앱 role에는 업무 스키마의 필요 권한만 부여한다. MinIO는 버킷 한정 정책만 부여하고 V1에서 공개 object 권한을 부여하지 않는다. 앱에는 `GetObject`, `PutObject`, `ListBucket`과 `uploads/*`에 한정한 `DeleteObject`가 필요하고 multipart 권한은 필요 없다. `ListBucket`이 없으면 없는 파일이 404가 아니라 403으로 와서 확정이 503으로 멈춘다. 연결 전에 `If-None-Match: *`를 붙인 `PutObject`가 이미 있는 키에 412를 주는지 확인한다([ADR-033](decisions.md)). 배포 자격증명은 다른 프로젝트의 경로에 접근할 수 없어야 한다. 후보 Vault 경로와 credential 이름은 환경 소유자가 확정한다. [Vault 운영 가이드](https://github.com/8llow8llowMe/Infra/blob/main/vault/README.md)
 
 ## 렌더 이미지
 
-`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. [실행 구성](#렌더-실행-구성)은 `workers/render/docker-compose-render.yml`이고, 렌더 작업을 받는 Kotlin worker는 아직 붙이지 않았다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 아래 태그는 로컬 확인용이고, 배포용 태그는 [다른 이미지](#파일과-이미지)와 같이 커밋 SHA로 쓴다.
+`workers/render/render.Dockerfile`은 JRE 21, Node 26, 해시로 고정한 Chromium, Remotion에 든 FFmpeg·FFprobe, 저장소의 한글 폰트를 담는다. 압축한 크기는 약 320MB, 푼 크기는 약 950MB다. 결정과 이유는 [ADR-040](decisions.md)에 있다. [로컬·CI 실행 구성](#렌더-실행-구성)은 `workers/render/docker-compose-render.yml`이고, 렌더 작업을 받는 Kotlin worker는 아직 붙이지 않았다. 지금 기본 명령은 5초 한글 영상을 만드는 확인용이다. 아래 태그는 로컬 확인용이고, 운영용 이미지 태그는 [다른 이미지](#파일과-이미지)와 같이 커밋 SHA로 쓴다.
 
 ```bash
 docker build -f workers/render/render.Dockerfile -t content-foundry-render .
@@ -53,11 +55,12 @@ docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-
 
 ### 렌더 실행 구성
 
-`docker-compose-render.yml`은 위 명령과 같은 격리와 한도를 담는다. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 작업 ID가 프로젝트 이름에 들어가 컨테이너와 볼륨을 작업마다 새로 만들고, 결과를 꺼낸 뒤 함께 지운다. 같은 ID로 다시 돌리면 앞의 볼륨을 다시 쓰므로 먼저 지운다.
+`docker-compose-render.yml`은 로컬과 이미지 CI에서 위 명령과 같은 격리와 한도를 담는다. 계속 떠 있는 서비스가 아니라 한 번 렌더하고 끝난다. 작업 ID가 프로젝트 이름에 들어가 컨테이너와 볼륨을 작업마다 새로 만들고, 결과를 꺼낸 뒤 함께 지운다. 같은 ID로 다시 돌리면 앞의 볼륨을 다시 쓰므로 먼저 지운다.
 
 ```bash
-# 작업 ID 는 소문자, 숫자, - 로 적는다
-export RENDER_IMAGE=content-foundry-render:<커밋 SHA> RENDER_JOB_ID=<작업 ID>
+# 저장소 루트에서 위의 로컬 이미지를 빌드한 뒤 실행한다
+cd workers/render
+export RENDER_IMAGE=content-foundry-render RENDER_JOB_ID=local-$(date +%s)
 docker compose -f docker-compose-render.yml up --exit-code-from render   # 렌더의 종료 코드로 끝난다
 docker compose -f docker-compose-render.yml cp render:/app/workers/render/out ./out
 docker compose -f docker-compose-render.yml down -v
@@ -107,7 +110,7 @@ docker compose -f docker-compose-render.yml down -v
 
 ## API와 웹 배포
 
-폰에서 관리 화면을 쓰기 위해 API와 웹만 `backend-server`에 먼저 올리는 구성이다(#41, [ADR-041](decisions.md), [ADR-062](decisions.md)). dev 서버를 거치지 않으므로 [배포 전 확인](#배포-전-확인)을 마친 뒤 올린다. 지금은 파일과 절차만 있고 배포하지 않았다. 홈서버, DNS, nginx, Vault, DB를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다. orchestrator와 worker는 [따로 올린다](#orchestrator와-worker-배포).
+[Infra의 배포 작업](infra-ownership.md#배포와-공유-자원)에서 확인할 앱 쪽 요구사항이다(#41, [ADR-041](decisions.md), [ADR-062](decisions.md)). API와 웹의 변경 전 [배포 전 확인](#배포-전-확인)을 마친다. 작업 역할이 있으면 [호환 순서](#올리는-순서)도 확인한다.
 
 ```text
 폰 ─HTTPS─> nginx(기존 인그레스) ─내부망 HTTP─> 화면 서버:3000 ─content-foundry 네트워크─> API:18080 ──> PostgreSQL
@@ -120,12 +123,12 @@ docker compose -f docker-compose-render.yml down -v
 1. #64(PR #83)가 머지됐고, 그 코드가 든 API 이미지를 쓴다. 이전 이미지는 `AUTH_MFA_REQUIRED=true`를 오류 없이 무시하므로 설정만 보고 판단하지 않는다.
 2. 비밀번호로만 로그인한 세션이 `GET /api/v1/channels`에서 401 `MFA_REQUIRED`를 받는다.
 3. 운영자의 TOTP 등록을 터널 안에서 마쳤다. 첫 등록은 비밀번호로만 보호되므로 공개한 뒤에 하지 않는다.
-4. 화면에서 인증 코드를 넣을 수 있다. 이 화면은 #74 범위이고, 없으면 폰에서 로그인을 마칠 수 없다.
+4. 화면에서 인증 코드를 입력해 폰에서도 로그인을 마칠 수 있다.
 5. nginx 서버가 아닌 내부망 기기에서 화면 서버 포트에 접속하지 못한다.
 
 **2단계 인증 없이 여는 예외**([ADR-064](decisions.md)): Vault에 `AUTH_MFA_REQUIRED=false`와 `AUTH_MFA_OPTIONAL_IN_PROD=true`를 함께 넣으면 2번과 3번을 건너뛴다. 이때는 비밀번호를 아는 사람이 곧 관리자다. 로그인 시도 제한, fail2ban, 5번은 그대로 지킨다. 최근 2단계 인증을 요구하는 관리자 작업(예산 변경 등)은 TOTP를 등록하기 전까지 쓸 수 없다. 되돌리려면 두 값을 지우고 API를 다시 배포한 뒤 등록한다. 등록은 nginx 경로를 닫고 터널 안에서 한다.
 
-공개한 뒤에는 #64 이전 이미지를 서버에서 지워 자동 복귀로도 뜨지 않게 한다.
+공개 후 복귀 대상으로는 #64 이후의 인증 조건을 만족하는 이미지만 허용한다.
 
 ### 파일과 이미지
 
@@ -135,19 +138,7 @@ docker compose -f docker-compose-render.yml down -v
 | `*.Dockerfile.dockerignore` | 빌드에 보낼 파일만 적는다. `.env`는 들어가지 않는다 |
 | `backend/apps/api/docker-compose-api.yml`, `frontend/docker-compose-web.yml` | 실행 구성. 비밀값 없이 환경 변수 이름만 둔다 |
 
-두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. JVM과 Node.js의 실행 결과물은 CPU 구조와 상관없어서, x86_64에서 에뮬레이터 없이 ARM64 이미지도 만들 수 있다. 운영 서버는 x86_64다.
-
-`main`에 들어가 CI를 통과한 커밋만 빌드한다. 커밋하지 않은 변경이 섞이지 않게 `git status --short`가 비어 있는 곳에서 빌드한다.
-
-```bash
-git fetch origin
-# main 에 없는 커밋이면 sha 가 비어 아래 빌드가 태그 오류로 실패한다
-sha=$(git merge-base --is-ancestor HEAD origin/main && git rev-parse --short=12 HEAD)
-docker buildx build --platform linux/amd64 -f backend/apps/api/api.Dockerfile -t content-foundry-api:$sha --load .
-docker buildx build --platform linux/amd64 -f frontend/web.Dockerfile -t content-foundry-web:$sha --load .
-```
-
-[Jenkins로 배포](#jenkins로-배포)하면 서버의 agent가 그 자리에서 빌드하므로 이미지를 옮기지 않는다. 태그는 커밋 SHA로 쓰고, 되돌릴 수 있게 직전 이미지를 서버에 남긴다.
+두 이미지 모두 UID 10001로 돌고 파일 주인은 root다. 앱 Compose는 루트 파일 시스템을 읽기 전용으로 두고 권한(capability)을 모두 뺀다. 기존 [Jenkins 작업](#jenkins로-배포)이 참조하는 입력이므로 삭제하거나 별도 운영 스택으로 실행하지 않는다. 배포용 태그는 CI를 통과한 `main`의 커밋 SHA를 사용하고 직전 이미지를 보존한다.
 
 ### 환경 변수
 
@@ -172,123 +163,20 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 ### Infra 레포에 등록할 작업
 
-| 대상 | 요청할 내용 |
-| --- | --- |
-| PostgreSQL | 전용 DB와 계정 두 개(아래 SQL). `pg_hba`는 두 계정이 앱 서버에서 `content_foundry_prod`에만 `scram-sha-256`으로 접속하게 한다. 연결 풀은 API와 worker가 4개씩, orchestrator가 7개로 모두 15개이고, 앱 계정의 한도 23은 여기에 `chatgpt` 명령이 쓰는 4개와 점검용 4개를 더한 값이다. worker를 더 띄우거나 풀을 늘리면 함께 올린다. API가 기동할 때는 migration 계정의 연결이 잠깐 더해진다 |
-| Vault | `kv/content-foundry/backend/prod/env`에 위 표의 API 변수. 화면 서버의 `WEB_*` 값은 `kv/content-foundry/frontend/prod/env`에 두며 비밀값이 없다. Jenkins용 AppRole `jenkins-content-foundry`는 이 두 경로만 읽는다. orchestrator와 worker의 경로와 AppRole은 [따로 둔다](#필요한-권한) |
-| 정기 백업 | 이 인스턴스에는 정기 백업이 없으므로 새로 만든다. 매일 한 번 [백업 명령](#db-백업과-복원)을 실행해 DB 서버가 아닌 곳에 두고, 실패하거나 하루 넘게 새 백업이 없으면 알린다 |
-| Docker 네트워크 | 앱 서버에 `docker network create --subnet <비어 있는 대역> content-foundry`. 대역을 고정해야 `AUTH_TRUSTED_PROXIES`가 바뀌지 않는다 |
-| Docker 볼륨 | 앱 서버에 `docker volume create content-foundry-chatgpt`. ChatGPT 토큰만 둔다. 암호화하지 않으므로 백업 대상에서 뺀다. 빈 볼륨은 처음 붙일 때 UID 10001만 읽는 폴더가 된다. API만 쓴다 |
-| 방화벽 | 화면 서버 포트는 nginx 서버에서만 닿게 한다. 같은 서버의 다른 컨테이너도 막는다. Docker가 연 포트는 ufw 규칙을 거치지 않으므로 `DOCKER-USER` 체인에서 막고(아래 예시) 다른 기기에서 확인한다. API 포트는 호스트에 열지 않는다 |
-| SearXNG | `content-foundry` 네트워크에서 API가 닿게 하고 외부에는 열지 않는다. `search.formats`에 `json`을 넣는다. 없으면 검색이 403이다. limiter를 쓰면 API의 주소는 예외로 둔다 |
-| 원문 읽기의 바깥 접속 | API 컨테이너에서 DNS와 바깥의 80, 443 포트로 나갈 수 있어야 한다. API 컨테이너에서 내부 대역과 자기 공인 IP로 나가는 연결은 막고 SearXNG, DB, 파일 저장소처럼 필요한 곳만 예외로 둔다. 앱도 사설 대역을 막지만 자기 공인 IP는 구별하지 못한다 |
-| nginx | 전용 호스트 이름의 server 블록과 인증서(아래 예시) |
-| fail2ban | 로그인 실패 차단(아래 예시). 이 서비스 전용 로그를 쓴다 |
-| 배포 작업 | Jenkins 폴더 `content-foundry`와 멀티브랜치 작업 두 개([Jenkins로 배포](#jenkins로-배포)). 폴더 범위 credential `content-foundry-vault-role-id`, `content-foundry-vault-secret-id` |
+[담당 경로와 선행 조건](infra-ownership.md#배포와-공유-자원)을 기준으로 기존 설정과 필요한 차이만 요청한다.
 
-화면 서버 포트를 nginx 밖에서 부를 수 있으면 `X-Forwarded-For`를 지어내 주소별 시도 제한을 피할 수 있다. nginx와 화면 서버 사이는 암호화하지 않은 내부망이다. 이 구간을 믿을 수 없으면 VPN이나 TLS를 더한다.
-
-```bash
-# 이 체인에서는 목적지 포트가 이미 컨테이너 포트로 바뀌어 있다. --dport <WEB_PORT> 로는 막히지 않는다
-# 인터페이스를 정하지 않아 같은 서버의 다른 컨테이너에서 온 연결도 막는다. SSH 터널은 걸리지 않는다
-iptables -I DOCKER-USER -p tcp -m conntrack --ctorigdst <WEB_BIND_ADDRESS> --ctorigdstport <WEB_PORT> \
-  --ctdir ORIGINAL ! -s <nginx 서버 주소> -j DROP
-```
-
-DB는 관리자 계정의 `psql`에서 만든다. `\password`는 입력을 숨기고 해시만 보내므로 비밀번호가 셸 기록이나 DB 로그에 남지 않는다.
-
-```sql
-CREATE ROLE content_foundry_migrator LOGIN;
-CREATE ROLE content_foundry_app LOGIN CONNECTION LIMIT 23;
-\password content_foundry_migrator
-\password content_foundry_app
-CREATE DATABASE content_foundry_prod OWNER content_foundry_migrator;
-REVOKE ALL ON DATABASE content_foundry_prod FROM PUBLIC;
-GRANT CONNECT ON DATABASE content_foundry_prod TO content_foundry_app;
-\connect content_foundry_prod
-GRANT USAGE ON SCHEMA public TO content_foundry_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE content_foundry_migrator IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO content_foundry_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE content_foundry_migrator IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO content_foundry_app;
-```
-
-API가 처음 뜬 뒤 `REVOKE ALL ON flyway_schema_history FROM content_foundry_app`을 한 번 실행한다. 앱 계정이 migration 기록을 고치지 못하게 한다.
+- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API·worker 각 4개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 23개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
+- API와 화면만 신뢰 프록시 대역을 공유한다. API는 호스트에 공개하지 않고, 화면 포트는 nginx에서만 닿아야 한다. 같은 서버의 다른 컨테이너에서도 차단을 확인한다. 우회 접속은 로그인 시도 제한에 쓰는 주소를 위조할 수 있다. 내부 구간을 신뢰할 수 없으면 VPN이나 TLS가 필요하다. 토큰 볼륨은 UID 10001로 제한하고 백업에서 제외한다.
+- 검색을 켜려면 내부 SearXNG의 JSON 응답과 API 접근이 필요하다. 원문 읽기는 DNS와 외부 HTTP·HTTPS만 허용하고 내부망과 자기 공인 주소를 차단한다. DB, 저장소와 검색 등 필요한 내부 목적지만 예외로 요청한다.
 
 ### nginx와 스트리밍
 
-```nginx
-# 로그인 실패를 세는 로그. $uri 는 쿼리를 빼고 인코딩을 푼 경로라 주소를 바꿔 적어도 같은 줄이 된다
-log_format cf_auth '$remote_addr [$time_local] $request_method $uri $status';
+[Infra의 기존 studio 경로](https://github.com/8llow8llowMe/Infra/blob/main/nginx/conf.d/studio.8llow8llowme.conf)와 [로그인 실패 필터](https://github.com/8llow8llowMe/Infra/blob/main/fail2ban/filter.d/nginx-studio-login.conf)에서 아래 조건을 검토한다. 변경 시 Infra에서 설정 문법과 다른 호스트의 응답도 확인한다.
 
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name <WEB_PUBLIC_HOST>;
-    ssl_certificate     <인증서>;
-    ssl_certificate_key <개인 키>;
-    add_header Strict-Transport-Security "max-age=31536000" always;
-    access_log /var/log/nginx/content-foundry.access.log combined;
-    access_log /var/log/nginx/content-foundry.auth.log cf_auth;
-
-    proxy_http_version 1.1;
-    proxy_set_header Connection "";
-    proxy_set_header Host $host;
-    # 더하지 않고 덮어쓴다. 클라이언트가 적은 주소를 전달하지 않는다
-    proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    # API 의 내부 주소가 든 응답 헤더다
-    proxy_hide_header X-Middleware-Rewrite;
-    # 스트리밍과 내려받는 파일을 nginx 에 모으지 않는다
-    proxy_buffering off;
-    proxy_cache off;
-    gzip off;
-
-    location / {
-        proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
-        proxy_read_timeout 60s;
-        # 파일이 아닌 요청의 본문은 API 가 64KiB, 답변 가져오기와 콘텐츠 편집만 1MiB 까지 받는다. 이보다 작으면 nginx 가 413 으로 거절한다
-        client_max_body_size 1m;
-    }
-
-    # 파일 본문과 확정. 화면 서버도 이 두 경로만 따로 흘려보낸다(ADR-030)
-    location ~ ^/api/v1/assets/[^/]+/(content|complete)$ {
-        proxy_pass http://<화면 서버 내부 주소>:<WEB_PORT>;
-        # 영상 한도(ADR-033). 이보다 작으면 nginx 가 413 으로 거절한다
-        client_max_body_size 512m;
-        # 본문을 nginx 디스크에 모두 받은 뒤에 넘기지 않는다
-        proxy_request_buffering off;
-        # API 의 확정 제한 10분보다 길게 둔다
-        proxy_read_timeout 11m;
-    }
-}
-```
-
-- `http2 on`은 nginx 1.25.1부터 쓴다. 그 전 버전은 `listen 443 ssl http2`로 적는다.
-- API로 바로 가는 location을 만들지 않는다. 화면 서버가 `/api/v1/*`만 넘기므로 `/actuator`는 밖에서 404다.
-- 파일 두 경로를 뺀 나머지는 30초 동안 조용하면 화면 서버가 연결을 끊는다(ADR-030). SSE(#22)는 그보다 자주 heartbeat를 보내고, `proxy_read_timeout`은 30초보다 길게 둔다.
-- 파일은 512MiB까지 화면을 거쳐 올린다(#75). 한 번의 올리기는 API가 30분, 화면 서버가 31분에서 끊는다. nginx의 시간 제한은 전체 시간이 아니라 데이터가 멈춘 시간을 재므로 오래 걸리는 올리기를 끊지 않는다. 파일 한도를 바꾸면 `client_max_body_size`도 함께 바꾼다.
-- 앞에 CDN을 두면 그쪽의 본문 크기와 시간 제한이 먼저 걸린다. 큰 파일이 통과하는지 확인한다.
-- 앞에 다른 프록시나 CDN을 더 두면 `$remote_addr`가 그 서버의 주소가 된다. `real_ip` 설정을 먼저 맞춘다.
-- 이름이 맞지 않는 요청은 기본 server 블록에서 거절한다. 같은 nginx의 다른 서비스에 영향이 없게 `nginx -t`로 확인하고 reload만 한다.
-
-```ini
-# filter.d/content-foundry-login.conf
-[Definition]
-failregex = ^<HOST> \[[^\]]*\] POST /api/v1/auth/(?:login|mfa/verify) (?:401|422|429)$
-
-# jail.d/content-foundry.conf
-[content-foundry-login]
-enabled  = true
-port     = http,https
-logpath  = /var/log/nginx/content-foundry.auth.log
-findtime = 10m
-maxretry = 10
-bantime  = 1h
-```
-
-차단은 짧게 둔다. 이동통신망은 여러 사람이 한 주소를 쓰고 운영자도 막힐 수 있다. 앱의 시도 제한(PR #83)이 기본이고 fail2ban은 그 앞에서 요청 수를 줄인다.
-
+- 전용 Host만 허용하고 클라이언트가 보낸 `X-Forwarded-For`는 실제 접속 주소로 덮어쓴다. 앞단 프록시가 추가되면 신뢰할 주소 범위를 다시 검토한다. 로그인 실패 기록에는 쿼리를 넣지 않는다. 통신사 공유 주소를 고려해 차단 시간은 짧게 정하고 앱의 시도 제한도 유지한다.
+- 화면 서버를 거쳐 업무 API만 전달한다. `/actuator`와 `/metrics`는 외부에서 읽을 수 없어야 한다. 내부 주소가 든 응답 헤더도 노출하지 않는다.
+- SSE를 버퍼링하지 않는다. 화면 서버의 30초 무응답 제한보다 heartbeat는 짧게, nginx 읽기 제한은 길게 둔다([ADR-030](decisions.md)).
+- 답변 가져오기와 콘텐츠 편집은 1MiB, 파일은 512MiB까지 받는다. 파일 본문은 디스크에 모으지 않고 전달하며 확정 요청의 읽기 제한은 API의 10분보다 길어야 한다([ADR-033](decisions.md)).
 ### 배포 전 확인
 
 - [ ] 앱 서버의 여유 메모리, CPU, 디스크와 기존 서비스의 상태를 기록한다. 아래 한도를 더해도 여유가 남는지 본다
@@ -310,68 +198,13 @@ bantime  = 1h
 
 ### Jenkins로 배포
 
-| 작업 | Script Path | 배포하는 것 | Vault 경로 |
-| --- | --- | --- | --- |
-| `content-foundry-api` | `Jenkinsfile-api` | API | `kv/content-foundry/backend/prod/env` |
-| `content-foundry-web` | `Jenkinsfile-web` | 화면 | `kv/content-foundry/frontend/prod/env` |
+Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main/jenkins/README.md)를 따른다. 앱 저장소의 [기존 파이프라인과 Compose](infra-ownership.md#content-foundry에-남기는-파일과-사용처)는 해당 작업이 읽는 입력이다. PR 브랜치는 운영 agent에서 실행하지 않는다.
 
-작업을 등록할 때 지킬 것은 다음과 같다.
-
-- **`main` 브랜치만 찾고 PR은 찾지 않는다.** 공개 저장소이므로 PR의 Jenkinsfile이 서버의 Docker를 쓰는 agent에서 돌면 안 된다. Jenkinsfile도 `main`이 아니면 끝낸다.
-- **Build with Parameters로 시작한 빌드만 배포한다.** 브랜치를 처음 찾거나 `main`이 바뀌어 시작된 빌드는 아무것도 배포하지 않는다. 처음 한 번은 이 빌드가 끝나야 파라미터가 나타난다.
-
-배포는 다음 순서로 진행한다. 처음에는 API, 화면 순서로 시작한다.
-
-1. 배포할 내용이 `main`의 CI를 통과했는지 확인한다. API는 `backend-ci`와 `web-ci`, 화면은 `web-ci`를 본다. CI가 도는 경로가 바뀌지 않은 커밋은 같은 내용을 검사한 앞선 실행으로 판단한다. 이 저장소의 PR에서 통과한 실행도 그 경로의 내용이 배포할 커밋과 완전히 같으면 인정하므로, 머지 직후에도 기다리지 않는다. 다른 PR이 먼저 들어와 내용이 달라졌거나 `main`의 실행이 실패했으면 인정하지 않는다.
-2. Vault에서 Compose가 쓰는 값만 읽어 임시 파일로 만들고, 끝나면 지운다.
-3. 이미지를 빌드하고 컨테이너를 바꾼 뒤, 로그인하지 않은 업무 API 요청이 401인지 본다.
-4. 확인에 실패하면 직전 이미지로 되돌린다. 직전 이미지가 없는 첫 배포는 컨테이너를 멈춘다. DB는 되돌리지 않는다.
-
-이전 버전으로 되돌릴 때는 `DEPLOY_COMMIT`에 `main`의 이전 SHA를 넣는다. 먼저 [되돌리기](#되돌리기)를 읽는다. `ROLLBACK_DRILL`은 확인을 일부러 실패시켜 되돌림을 시험한다. orchestrator나 worker가 떠 있으면 API 작업은 멈추므로 [올리는 순서](#올리는-순서)를 따른다. DB 백업은 Jenkins가 하지 않는다.
+API는 `backend-ci`와 `web-ci`, 화면은 `web-ci` 결과를 확인한다. 경로가 같은 선행 실행을 인정하는 조건은 [CI 판정 스크립트](../scripts/jenkins/wait-ci.sh)에 있다. 배포 계정은 역할별 Vault 경로에서 필요한 변수만 읽고 임시 파일을 지운다. 확인 실패 시 직전 이미지로 복귀하며 첫 배포라면 해당 컨테이너를 중지한다.
 
 ### 배포
 
-Jenkins를 쓰지 않을 때의 명령이다.
-
-```bash
-# compose 파일과 env 파일이 있는 폴더에서 실행한다
-docker compose --env-file api.env -f docker-compose-api.yml up -d --wait
-docker compose --env-file web.env -f docker-compose-web.yml up -d --wait
-```
-
-orchestrator나 worker가 떠 있으면 API를 바꾸기 전에 [올리는 순서](#올리는-순서)를 따른다. API를 먼저 올리고 healthy가 된 뒤 화면을 올린다. 컨테이너를 바꾸는 동안 잠시 끊기고, 옮기던 파일은 처음부터 다시 올려야 한다. API는 한 개만 띄운다.
-
-**첫 관리자**는 처음 한 번, 외부에 열기 전에 만든다. `prod` 프로필은 관리자 생성을 거절하므로 이때만 `dev` 프로필로 따로 띄운다. 이 컨테이너는 포트와 서비스 이름이 없어 화면 서버도 닿지 못한다. "로컬 관리자를 만들었습니다"가 나오면 Ctrl+C로 끝낸다. 이미 있는 로그인 ID의 비밀번호는 바꾸지 않으며, 비밀번호를 바꾸는 기능은 아직 없다.
-
-```bash
-read -r BOOTSTRAP_ADMIN_LOGIN_ID; read -rs BOOTSTRAP_ADMIN_PASSWORD
-export BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
-docker compose --env-file api.env -f docker-compose-api.yml run --rm \
-  -e SPRING_PROFILES_ACTIVE=api,dev -e BOOTSTRAP_ADMIN_LOGIN_ID -e BOOTSTRAP_ADMIN_PASSWORD content-foundry-api
-unset BOOTSTRAP_ADMIN_LOGIN_ID BOOTSTRAP_ADMIN_PASSWORD
-```
-
-공개 전 확인은 `ssh -L 3000:<WEB_BIND_ADDRESS>:<WEB_PORT> <앱 서버>`로 연결하고 Chrome에서 `http://127.0.0.1:3000`을 연다.
-
-**ChatGPT 명령**([ChatGPT 연결](chatgpt-connection.md))도 같은 이미지와 볼륨으로 실행한다.
-
-```bash
-docker compose --env-file api.env -f docker-compose-api.yml run --rm content-foundry-api chatgpt status
-```
-
-`login`만 다르다. 로그인 결과를 컨테이너 안의 `127.0.0.1`로 받으므로 그 컨테이너만 서버의 네트워크를 그대로 쓴다. 아래 파일을 `login.yml`로 만들고, PC에서 앱 서버로 `ssh -L 1455:127.0.0.1:1455 <앱 서버>`를 연 상태에서 실행한다.
-
-```yaml
-services:
-  content-foundry-api:
-    network_mode: host
-    networks: !reset null
-```
-
-```bash
-docker compose --env-file api.env -f docker-compose-api.yml -f login.yml \
-  run --rm content-foundry-api chatgpt login --login-id <관리자 로그인 ID> --port 1455
-```
+Infra 운영자가 API 기동과 migration을 확인한 뒤 웹 연결을 확인한다. 첫 관리자는 공개 전 격리된 경로에서 준비한다. [ChatGPT 연결](chatgpt-connection.md)은 별도 승인이 필요하다. 명령을 사용할 때는 API와 같은 이미지·사용자·토큰 볼륨을 쓰며, 로그인 콜백은 컨테이너 루프백에 묶이므로 일회용 로그인 프로세스의 호스트 네트워크와 SSH 터널을 검토한다. 콜백 포트를 외부에 공개하지 않는다. [앱 명령](chatgpt-connection.md#명령)은 상태 확인에 `chatgpt status`, 로그인에 `chatgpt login --login-id <관리자 로그인 ID> --port 1455`를 사용한다.
 
 배포 뒤에는 다음을 확인하고 기록한다.
 
@@ -389,7 +222,7 @@ docker compose --env-file api.env -f docker-compose-api.yml -f login.yml \
 
 ### DB 백업과 복원
 
-Jenkins 작업 `content-foundry-backup`(`Jenkinsfile-backup`)이 매일 새벽 4시대(한국 시간)에 백업한다. 배포 직전에는 "지금 빌드"로 한 번 더 만든다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고, DB 서버가 아닌 MinIO에 둔다.
+[백업 파이프라인](../Jenkinsfile-backup)은 매일 새벽 4시대(한국 시간) 백업을 정의한다. Infra에서 작업 등록과 최근 성공 여부를 확인한다. 배포 직전 백업과 하루 이상 백업이 없을 때의 경고도 확인한다. 덤프에는 비밀번호 해시와 세션 해시가 있으므로 파일로 쓰기 전에 암호화하고 DB 서버와 분리한다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -398,57 +231,25 @@ Jenkins 작업 `content-foundry-backup`(`Jenkinsfile-backup`)이 매일 새벽 4
 | 암호화 | OpenSSL CMS, AES-256-GCM. 공개 인증서는 `kv/content-foundry/backend/prod/env`의 `BACKUP_CERT_BASE64` |
 | 복호화 키 | `kv/content-foundry/backup/prod/key`의 `BACKUP_PRIVATE_KEY`. 배포용 AppRole은 읽지 못한다. Vault를 잃으면 백업도 풀 수 없으므로 `AUTH_MFA_ENCRYPTION_KEY`와 함께 따로 보관한다 |
 
-백업은 DB만 담는다. 파일 버킷 `content-foundry-prod`는 백업하지 않는다. 아래 `psql`, `pg_restore`는 DB 서버에서 관리자 계정으로 실행한다.
+DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인을 받은 Infra 작업에서 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)에 따라 진행한다. 이전 백업에 TOTP 등록이 없을 수 있으므로 먼저 nginx 경로를 닫는다. 원본을 보존하고 별도 DB에 복원해 행 수와 Flyway 이력을 비교한다. [작업을 비우고](#올리는-순서) 연결을 종료한 뒤 전환하며, 되살아난 세션을 폐기하고 파일·Kafka와 대조한다. 대조가 끝날 때까지 orchestrator와 worker를 중지해 백업에 남은 명령이나 푸시가 다시 나가지 않게 한다.
 
-복원은 새 DB에 먼저 하고 확인한 뒤 이름을 바꾼다. 기존 DB를 지우거나 덮어쓰지 않는다.
-
-1. **nginx 경로를 닫는다.** 오래된 백업에는 TOTP 등록이 없을 수 있고, 그러면 비밀번호를 아는 사람이 먼저 등록할 수 있다.
-2. DB 서버에서 새 DB에 복원하고 행 수와 `flyway_schema_history`를 대조한다. 지난 복원의 `content_foundry_prod_old`가 남아 있으면 4번에서 멈추므로, 필요 없는지 확인하고 먼저 정리한다.
-
-   ```bash
-   psql -v ON_ERROR_STOP=1 <<'SQL'
-   CREATE DATABASE content_foundry_prod_restore OWNER content_foundry_migrator;
-   REVOKE ALL ON DATABASE content_foundry_prod_restore FROM PUBLIC;
-   GRANT CONNECT ON DATABASE content_foundry_prod_restore TO content_foundry_app;
-   SQL
-   openssl cms -decrypt -binary -inform DER -inkey <개인 키 파일> -in <백업 파일> \
-     | pg_restore --exit-on-error --no-owner --role=content_foundry_migrator -d content_foundry_prod_restore
-   ```
-
-3. 앱 서버에서 [작업을 비운 뒤](#올리는-순서) 세 역할을 차례로 멈춘다. 연결이 남아 있으면 이름을 바꿀 수 없다. 올리지 않은 역할은 건너뛴다.
-
-   ```bash
-   docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml stop
-   docker compose --env-file worker.env -f docker-compose-worker.yml stop
-   docker compose --env-file api.env -f docker-compose-api.yml stop
-   ```
-
-4. DB 서버에서 이름을 바꾸고 되살아난 세션을 모두 끝낸다.
-
-   ```bash
-   psql -v ON_ERROR_STOP=1 -c 'ALTER DATABASE content_foundry_prod RENAME TO content_foundry_prod_old' \
-     -c 'ALTER DATABASE content_foundry_prod_restore RENAME TO content_foundry_prod'
-   psql -d content_foundry_prod -c 'UPDATE user_sessions SET revoked_at = now() WHERE revoked_at IS NULL'
-   ```
-
-5. 앱 서버에서 API를 다시 띄운다. SSH 터널로 로그인해 TOTP 등록이 남아 있는지 확인하고, 없으면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 새로 발급한다. ChatGPT를 연결해 뒀으면 `chatgpt status`로 토큰과 어긋나지 않는지 본다.
-6. [공개 조건](#외부-공개-조건)을 다시 확인하고 nginx 경로를 연다.
-
-파일과 Kafka까지 쓰기 시작하면 [복원 리허설](recovery-runbook.md#백업-후-복원-리허설)의 대조도 함께 한다. orchestrator와 worker는 대조를 마친 뒤에 띄운다. 먼저 띄우면 백업에 남아 있던 명령과 푸시가 다시 나간다. 대조한 뒤에도 orchestrator는 `PUSH_VAPID_*`를 비워 띄우고, `push_deliveries`에 남은 `PENDING`을 확인한 뒤 키를 넣는다.
+- API를 복구한 뒤 SSH 터널에서 관리자 TOTP 등록 상태를 확인하고 필요하면 다시 등록한다. 이미 쓴 복구 코드도 되살아나므로 공개 전에 새로 발급한다. 기존 ChatGPT 연결은 `chatgpt status`로 DB와 토큰이 일치하는지 확인한다.
+- 대조가 끝나도 orchestrator의 `PUSH_VAPID_*`는 모두 비워 둔다. `push_deliveries`의 `PENDING` 항목을 확인한 뒤에만 푸시를 다시 켠다.
+- [공개 조건](#외부-공개-조건)을 다시 확인한 뒤 Infra 담당자가 경로를 연다.
 
 ### 되돌리기
 
 1. **외부 노출부터 판단한다.** 되돌릴 이미지가 #64(PR #83) 이전이면 nginx 경로를 먼저 닫는다. 이전 버전은 2단계 인증을 검사하지 않아, 인증 코드를 넣지 않은 세션도 바로 업무 API를 쓸 수 있다.
-2. env 파일의 `API_IMAGE`나 `WEB_IMAGE`를 직전 SHA로 바꾸고 `up -d --wait`를 다시 실행한다. orchestrator나 worker가 떠 있으면 [작업 역할을 되돌리는 순서](#작업-역할-되돌리기)를 따른다.
+2. Infra 배포 작업에서 직전 SHA를 지정한다. orchestrator나 worker가 떠 있으면 [작업 역할을 되돌리는 순서](#작업-역할-되돌리기)를 따른다.
 3. DB는 그대로 둔다. 이전 버전은 더 높은 번호의 migration이 적용된 DB에서도 뜬다. 다만 컬럼을 지우거나 뜻을 바꾼 migration이면 이전 버전이 동작하지 않을 수 있으므로 그 PR의 호환성 절을 확인한다.
 4. 데이터가 잘못됐을 때만 [백업에서 복원](#db-백업과-복원)한다. 백업 뒤에 쌓인 데이터는 사라진다.
 5. 확인 표를 다시 돌리고 원인, 시각, 결과를 기록한다.
 
-서비스를 내릴 때는 nginx 경로를 닫고 orchestrator, worker, 화면, API 순서로 `docker compose down`을 실행한다. DB와 네트워크는 남는다.
+서비스 중단 시 Infra에서 nginx 경로를 먼저 닫고 orchestrator, worker, 화면, API 순서로 중지한다. DB와 네트워크는 보존한다.
 
 ## orchestrator와 worker 배포
 
-작업 명령을 보내고 결과를 잇는 orchestrator와 작업을 실행하는 worker의 구성이다(#77, [ADR-049](decisions.md)). 파일과 절차만 있고 배포하지 않았다. 서버, Kafka, DB, Vault를 바꾸는 단계는 실행 직전에 운영자 승인을 받는다.
+작업 명령을 보내고 결과를 잇는 orchestrator와 작업을 실행하는 worker의 배포 조건이다(#77, [ADR-049](decisions.md)). [Infra의 배포·권한 관리 경로](infra-ownership.md#배포와-공유-자원)에 역할 추가를 별도 요청한다. 아래 Compose는 작업 이미지 CI에서 검증하는 앱 실행 조건이다.
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
@@ -568,14 +369,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 4. orchestrator를 올리고 아래 표로 확인한다.
 5. worker를 올리고 다시 확인한다.
 
-```bash
-# compose 파일과 역할별 env 파일이 있는 폴더에서 한 줄씩 실행한다
-docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml stop
-docker compose --env-file worker.env -f docker-compose-worker.yml stop
-docker compose --env-file api.env -f docker-compose-api.yml up -d --wait
-docker compose --env-file orchestrator.env -f docker-compose-orchestrator.yml up -d
-docker compose --env-file worker.env -f docker-compose-worker.yml up -d
-```
+위 순서는 Infra 작업의 호환성 검토 기준이다. 실제 중지·기동은 승인된 Infra 절차를 사용한다.
 
 작업만 멈추려면 1번과 2번만 한다. API와 화면은 계속 쓸 수 있고 새 작업은 접수만 된다. **worker만 오래 멈추지 않는다.** Kafka로 나간 명령은 7일 뒤 사라지지만 outbox에 있는 명령은 남는다.
 
@@ -607,9 +401,9 @@ orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤
 
 | 조건 | 맡을 곳 |
 | --- | --- |
-| 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
-| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 이 버전의 worker를 배포하기 전. 등록한 피드에 접속하므로 외부에서 온 글을 읽는 프로세스가 앱 계정을 쓴다. 맡을 이슈가 아직 없다 |
+| 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | Content Foundry에서 먼저 지원한 뒤 [Infra에 ACL과 계정을 요청](infra-ownership.md#배포와-공유-자원)한다 |
+| orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 이 버전의 worker를 배포하기 전. 등록한 피드에 접속하므로 외부에서 온 글을 읽는 프로세스가 앱 계정을 쓴다. Content Foundry가 필요한 테이블을 정하고 Infra에 역할 분리를 요청한다 |
 | 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 이 버전의 worker를 배포하기 전. 피드의 호스트는 정해져 있지 않으므로 worker는 내부 대역만 막는다. 앱도 내부 주소를 막지만 지금 Compose는 막지 않는다 |
 | Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
-| CI에서 이미지 빌드와 역할별 기동 확인 | #41과 #77의 댓글에 제안. 워크플로는 바꾸지 않음 |
+| CI에서 이미지 빌드와 역할별 기동 확인 | [작업 이미지 CI](#작업-이미지-ci)에서 검증한다. 공유 자원 연결은 별도 확인한다 |
 | 대상 서버의 자원 측정과 실제 배포 | 운영자 승인 뒤 |
