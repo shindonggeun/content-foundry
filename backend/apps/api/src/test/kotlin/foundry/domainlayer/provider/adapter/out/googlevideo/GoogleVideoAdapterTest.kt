@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -29,6 +30,38 @@ import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 
 class GoogleVideoAdapterTest {
+    private companion object {
+        private const val IMAGE = "mwader/static-ffmpeg@sha256:11a44711684c0b9f754c047dcd64235b8b52deab251bd0e0a86f22faa160749c"
+        private var ffmpeg = "ffmpeg"
+        private var ffprobe = "ffprobe"
+
+        // CI 러너에는 영상 도구가 없다. 고정한 7.1.1 이미지에서 두 실행 파일만 복사하고 컨테이너는 시작하지 않는다.
+        @JvmStatic
+        @BeforeAll
+        fun prepareTools(@TempDir tools: Path) {
+            if (System.getenv("CI") != "true") return
+            fun docker(vararg args: String) {
+                val process = ProcessBuilder("docker", *args).inheritIO().start()
+                try {
+                    check(process.waitFor(120, TimeUnit.SECONDS) && process.exitValue() == 0)
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }
+            val container = tools.resolve("container")
+            docker("create", "--network", "none", "--cidfile", container.toString(), IMAGE, "-version")
+            val id = Files.readString(container).trim()
+            try {
+                ffmpeg = tools.resolve("ffmpeg").toString()
+                ffprobe = tools.resolve("ffprobe").toString()
+                docker("cp", "$id:/ffmpeg", ffmpeg)
+                docker("cp", "$id:/ffprobe", ffprobe)
+            } finally {
+                docker("rm", id)
+            }
+        }
+    }
+
     private val clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)
     private val ref = ProviderRequestRef("scene_1")
     private fun receipt(id: ProviderRequestRef = ref, ms: Int = 5000) =
@@ -40,7 +73,7 @@ class GoogleVideoAdapterTest {
     private fun clip(size: String = "720x1280", seconds: Int = 3, sar: String = "1", format: String = "mp4"): ByteArray {
         val path = directory.resolve("sample.$format")
         val generator = ProcessBuilder(
-            "ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=$size:r=5:d=$seconds",
+            ffmpeg, "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=$size:r=5:d=$seconds",
             "-vf", "setsar=$sar", "-threads", "1", "-c:v", "libx264", "-preset", "ultrafast",
             "-movflags", "+faststart", path.toString(),
         ).start()
@@ -84,7 +117,7 @@ class GoogleVideoAdapterTest {
             val input = request(seconds * 1000, bytes = original)
             original.fill(0)
             server.reply("""{"id":"scene_1","status":"in_progress"}""")
-            val submitted = GoogleVideoAdapter(server, clock).submit(input).submission
+            val submitted = GoogleVideoAdapter(server, clock, ffprobe).submit(input).submission
             assertEquals(ref, submitted.ref)
             assertEquals(input.inputHash, submitted.inputHash)
             assertEquals(clock.instant(), submitted.submittedAt)
@@ -107,8 +140,8 @@ class GoogleVideoAdapterTest {
     fun `resume by id and wait for file activation and download only after activation`() {
         FakeVideoServer().use { server ->
             server.reply("""{"id":"scene_1","status":"in_progress"}""")
-            val submission = GoogleVideoAdapter(server, clock).submit(request(3000))
-            val resumed = GoogleVideoAdapter(server, clock)
+            val submission = GoogleVideoAdapter(server, clock, ffprobe).submit(request(3000))
+            val resumed = GoogleVideoAdapter(server, clock, ffprobe)
             server.reply("""{"id":"scene_1","status":"in_progress"}""")
             assertEquals(VideoProgress.Generating, resumed.poll(submission))
             server.reply("""{"id":"scene_1","status":"completed","output_video":{"uri":"files/clip-1"}}""")
@@ -136,7 +169,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `only model output is eligible and failed or non MP4 files are not ready`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             server.reply(
                 """{"id":"scene_1","status":"completed","steps":[
                 {"type":"user_input","content":[{"type":"video","uri":"files/input"}]},
@@ -156,7 +189,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `policy and quota failures stop without changing the prompt or retrying`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             for ((code, expected) in mapOf("SAFETY" to VideoFailure.POLICY, "RESOURCE_EXHAUSTED" to VideoFailure.QUOTA)) {
                 server.reply("""{"id":"scene_1","status":"failed","errors":[{"code":"$code","message":"canary"}]}""")
                 val failure = assertInstanceOf(VideoProgress.Failed::class.java, adapter.poll(receipt()))
@@ -170,7 +203,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `uncertain submission is not retried and definite rejection is distinct`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             for (status in listOf(0, 503, 200, 429)) {
                 if (status != 0) server.reply("""{"id":"../canary?x"}""", status)
                 val input = request()
@@ -186,7 +219,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `bad references and unknown responses never become a download target`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             assertThrows(IllegalArgumentException::class.java) { adapter.poll(receipt(ProviderRequestRef("../other"))) }
             assertEquals(0, server.calls.size)
             server.reply("{}", 404)
@@ -209,7 +242,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `active MP4 metadata cannot make malformed or mismatched bytes ready`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             val pending = VideoProgress.Processing("files/clip", receipt(ms = 3000))
             val original = clip()
             for ((reason, bytes) in listOf(
@@ -235,7 +268,7 @@ class GoogleVideoAdapterTest {
     @Test
     fun `download failure is not a successful file or another submission`() {
         FakeVideoServer().use { server ->
-            val adapter = GoogleVideoAdapter(server, clock)
+            val adapter = GoogleVideoAdapter(server, clock, ffprobe)
             val pending = VideoProgress.Processing("files/clip", receipt())
             for (status in listOf(302, 404, 503, 206)) {
                 server.reply("""{"name":"files/clip","state":"ACTIVE","mimeType":"video/mp4"}""")
