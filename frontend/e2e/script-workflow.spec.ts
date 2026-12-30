@@ -255,3 +255,39 @@ test('앱에서 바로 받은 모의 대본을 장면별로 확인한다', async
   expect(sent).toEqual([{ text: question + '\n\n' + outputRule }]);
   expect(unexpected).toEqual([]);
 });
+
+for (const width of [360, 1280]) {
+  test(`연결 없음과 한도 거절 ${width}px · 명시적으로 붙여넣기로 전환하고 요청을 복구한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { writes, unexpected } = await mockApi(page, true);
+    let sends = 0;
+    await page.route('**' + conversationApi + '/messages', route => {
+      sends++;
+      return route.fulfill({ status: 429, json: {
+        code: 'PROVIDER_LIMIT_REACHED', message: '잠시 뒤 시도하세요.', traceId: 'local-test', details: [],
+      } });
+    });
+    await page.goto(`/scripts?channel=${channel.channelId}&id=${content.contentId}`);
+    await page.getByRole('button', { name: '앱에서 바로' }).click();
+    await requestField(page).fill(question);
+    const fallback = page.getByRole('button', { name: '요청 유지하고 붙여넣기로 계속' });
+    await fallback.click();
+    const original = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await original.fill('기존 원문');
+    expect(sends).toBe(0);
+    await page.getByRole('button', { name: '요청으로 돌아가기' }).click();
+    await expect(requestField(page)).toHaveValue(question);
+    await page.getByRole('button', { name: 'GPT로 보내기' }).click();
+    await expect(page.getByText(/^사용 한도에 닿았습니다/)).toBeVisible();
+    await expect(requestField(page)).toHaveValue(question);
+    await fallback.click();
+    await page.reload();
+    await expect(original).toHaveValue('기존 원문');
+    await page.getByRole('button', { name: '요청으로 돌아가기' }).click();
+    await expect(requestField(page)).toHaveValue(question);
+    await expectNoOverflow(page);
+    expect(sends).toBe(1);
+    expect(writes.map(write => write.path)).toEqual([channelApi + '/conversations']);
+    expect(unexpected).toEqual([]);
+  });
+}

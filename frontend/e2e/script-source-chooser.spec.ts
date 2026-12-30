@@ -225,3 +225,58 @@ test('앱에서 받은 일반 답변도 같은 검토를 거쳐 가짜 공급사
   await expect(page.getByRole('link', { name: '저장한 대본 검수하기', exact: true })).toBeVisible();
   await expectNoOverflow(page);
 });
+
+for (const width of [360, 1280]) {
+  test(`요청 복원 ${width}px · 새로고침, 앱 전환과 뒤로 가기에서 소재별로 분리한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await logIn(page);
+    const api = await fixtureApi(page);
+    const channel = await api.channel('요청 복원');
+    const first = await api.content(channel, '첫 소재');
+    const second = await api.content(channel, '둘째 소재');
+    const foreign = await api.content(await api.channel('다른 채널'), '다른 소재');
+    const url = (item: Content) => `/scripts?channel=${item.channelId}&id=${item.contentId}`;
+    const request = page.getByRole('textbox', { name: '직접 쓴 요청', exact: true });
+    const direct = page.getByRole('button', { name: '앱에서 바로', exact: true });
+    const sent: string[] = [];
+    page.on('request', req => {
+      if (req.method() === 'POST' && /\/(messages|drafts|imports)$/.test(req.url())) sent.push(req.url());
+    });
+    await page.goto(url(first));
+    await direct.click();
+    await request.fill('첫 요청은 따로 보관');
+    await page.reload();
+    await expect(request).toHaveValue('첫 요청은 따로 보관');
+    await page.getByRole('combobox', { name: '소재', exact: true }).selectOption(second.contentId);
+    await expect(request).toHaveCount(0);
+    await direct.click();
+    await expect(request).toHaveValue('');
+    await request.fill('둘째 요청');
+    await page.goBack();
+    await expect(request).toHaveValue('첫 요청은 따로 보관');
+    await page.goto('/scripts');
+    await expect(request).toHaveValue('첫 요청은 따로 보관');
+    const other = await page.context().newPage();
+    await other.goto(new URL(url(foreign), page.url()).href);
+    await other.getByRole('button', { name: '앱에서 바로' }).click();
+    const foreignRequest = other.getByRole('textbox', { name: '직접 쓴 요청' });
+    await expect(foreignRequest).toHaveValue('');
+    await foreignRequest.fill('타 채널 요청');
+    await page.bringToFront();
+    await expect(request).toHaveValue('첫 요청은 따로 보관');
+    await page.reload();
+    await expect(request).toHaveValue('첫 요청은 따로 보관');
+    await other.close();
+    await page.goto(url(second));
+    await expect(request).toHaveValue('둘째 요청');
+    await page.getByRole('button', { name: '요청 유지하고 붙여넣기로 계속' }).click();
+    const original = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await original.fill('외부에서 받은 대본');
+    await page.reload();
+    await expect(original).toHaveValue('외부에서 받은 대본');
+    await page.getByRole('button', { name: '요청으로 돌아가기' }).click();
+    await expect(request).toHaveValue('둘째 요청');
+    await expectNoOverflow(page);
+    expect(sent).toEqual([]);
+  });
+}

@@ -198,3 +198,81 @@ it('주소가 다른 채널을 가리키면 콘텐츠의 쓰기 방법을 열지
   await waitFor(() => expect(api.callsTo('GET ' + contentPath)).toHaveLength(1));
   expect(api.callsTo(savePath)).toHaveLength(0);
 });
+
+it('상세 주소에서 고른 이전 답변과 편집값을 대본 메뉴로 돌아와도 복원한다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await chooseOlder();
+  change(title(), '계속 쓰던 제목');
+  cleanup();
+  window.history.replaceState(null, '', '/scripts');
+  renderApp(<ScriptsPage />);
+  await screen.findByRole('button', { name: '답변을 초안으로 저장' });
+  expect(title().value).toBe('계속 쓰던 제목');
+  expect(screen.getByRole('combobox', { name: '소재' })).toHaveProperty('value', CONTENT_ID);
+});
+
+it('한도 거절 뒤 직접 쓴 요청과 기존 붙여넣기 원문을 각각 유지하며 재전송하지 않는다', async () => {
+  const own = conversation({ contentId: CONTENT_ID });
+  const send = 'POST ' + detailsPath + '/messages';
+  const create = 'POST ' + channelPath + '/conversations';
+  const api = fakeApi({
+    [create]: () => reply(201, own),
+    ['GET ' + detailsPath]: () => detailReply([], own),
+    ['GET ' + detailsPath + '/prompt-export?format=SCRIPT_DRAFT']: () =>
+      reply(200, { text: '', outputRule: '대본으로 답하세요', question: null, omittedMessages: 0 }),
+    [send]: () => failure(429, 'PROVIDER_LIMIT_REACHED'),
+  });
+  renderApp(<ScriptsPage />);
+  const paste = () => screen.findByLabelText<HTMLTextAreaElement>('대본 원문');
+  const request = () => screen.findByLabelText<HTMLTextAreaElement>('직접 쓴 요청');
+  fireEvent.click(await screen.findByRole('button', { name: '대본 붙여넣기' }));
+  change(await paste(), '편집 중인 별도 원문');
+  fireEvent.click(screen.getByRole('button', { name: '앱에서 바로' }));
+  change(await request(), '보존할 요청');
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'GPT로 보내기' });
+  await waitFor(() => expect(submit.disabled).toBe(false));
+  fireEvent.click(submit);
+  await screen.findByText(/^사용 한도에 닿았습니다/);
+  fireEvent.click(screen.getByRole('button', { name: '요청 유지하고 붙여넣기로 계속' }));
+  expect((await paste()).value).toBe('편집 중인 별도 원문');
+  cleanup();
+  renderApp(<ScriptsPage />);
+  expect((await paste()).value).toBe('편집 중인 별도 원문');
+  fireEvent.click(screen.getByRole('button', { name: '요청으로 돌아가기' }));
+  expect((await request()).value).toBe('보존할 요청');
+  expect(api.callsTo(create)).toHaveLength(1);
+  expect(api.callsTo(send)).toHaveLength(1);
+  expect(api.callsTo(savePath)).toHaveLength(0);
+});
+
+it('전송 결과가 불명확하면 다시 열어 같은 요청을 보낼 때만 같은 키를 쓴다', async () => {
+  const own = conversation({ contentId: CONTENT_ID });
+  const send = 'POST ' + detailsPath + '/messages';
+  const api = fakeApi({
+    ['POST ' + channelPath + '/conversations']: () => reply(201, own),
+    ['GET ' + detailsPath]: () => detailReply([], own),
+    ['GET ' + detailsPath + '/prompt-export?format=SCRIPT_DRAFT']: () =>
+      reply(200, { text: '', outputRule: '대본으로 답하세요', question: null, omittedMessages: 0 }),
+    [send]: () => failure(503, 'INTERNAL_ERROR'),
+  });
+  const submit = async () => {
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: 'GPT로 보내기' });
+    await waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await screen.findByText(/HTTP 503/);
+  };
+  renderApp(<ScriptsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '앱에서 바로' }));
+  change(await screen.findByLabelText('직접 쓴 요청'), '결과를 모르는 요청');
+  await submit();
+  cleanup();
+  renderApp(<ScriptsPage />);
+  await submit();
+  change(screen.getByLabelText('직접 쓴 요청'), '바꾼 요청');
+  await submit();
+  const keys = api.callsTo(send).map(call => new Headers(call.init.headers).get('Idempotency-Key'));
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
+  expect(keys[2]).not.toBe(keys[0]);
+});
