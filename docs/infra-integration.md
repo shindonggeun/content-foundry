@@ -154,6 +154,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `AUTH_TRUSTED_PROXIES` | | `content-foundry` 네트워크의 대역(CIDR). 비우면 모든 사용자의 로그인 시도를 한 주소로 센다 |
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
+| `CHATGPT_REASONING_MODE`, `CHATGPT_REASONING_EFFORT` | | ChatGPT 대화의 추론 옵션(#165). 방식은 `pro`, 강도는 `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 비운 항목은 공급사 요청에서 생략한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `off`는 도구를 끈다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
@@ -175,7 +176,10 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 - 전용 Host만 허용하고 클라이언트가 보낸 `X-Forwarded-For`는 실제 접속 주소로 덮어쓴다. 앞단 프록시가 추가되면 신뢰할 주소 범위를 다시 검토한다. 로그인 실패 기록에는 쿼리를 넣지 않는다. 통신사 공유 주소를 고려해 차단 시간은 짧게 정하고 앱의 시도 제한도 유지한다.
 - 화면 서버를 거쳐 업무 API만 전달한다. `/actuator`와 `/metrics`는 외부에서 읽을 수 없어야 한다. 내부 주소가 든 응답 헤더도 노출하지 않는다.
-- SSE를 버퍼링하지 않는다. 화면 서버의 30초 무응답 제한보다 heartbeat는 짧게, nginx 읽기 제한은 길게 둔다([ADR-030](decisions.md)).
+- SSE를 버퍼링하거나 압축·캐시하지 않는다. 대화 답변 경로는 `POST /api/v1/conversations/{conversationId}/messages`다. API가 `accepted`를 먼저 보내고, 글이 없어도 약 10초마다 heartbeat를 흘려보낸다. 화면 서버 프록시의 30초는 응답 바이트 사이의 무응답 제한이다([ADR-030](decisions.md)).
+- Infra의 대화 경로에는 `proxy_http_version 1.1`, `proxy_buffering off`를 적용하고 `proxy_read_timeout`은 60초 이상으로 둔다. 이 값은 읽기 사이의 제한이다. 앞단에 전체 요청 시간 제한이 있으면 앱의 답변 한도인 15분과 마지막 상태 전달 시간을 합쳐 16분 이상을 확보한다.
+- 대화 POST를 프록시에서 재시도하지 않는다. 스트림이 열리기 전 JSON 오류와 `Retry-After`를 그대로 전달한다. 열린 뒤에 끊기면 화면은 저장된 상태를 조회한다. 공급사 이벤트가 5분 동안 없거나 전체 15분을 넘으면 API는 받은 글과 실패 상태를 저장한다.
+- Infra에서 모의 응답으로 첫 글자 전의 heartbeat, 쪼개진 답변과 마지막 상태가 차례로 도착하는지 확인한다. 수집은 경로 템플릿, HTTP 상태와 요청 시간으로 확인한다. SSE의 HTTP 200은 스트림 접수만 뜻하므로 답변의 완료 여부는 마지막 `finished` 이벤트나 저장된 답변 상태로 판단한다. 프롬프트·답변 본문, 인증 헤더와 공급사 토큰은 수집 대상에서 뺀다.
 - 답변 가져오기와 콘텐츠 편집은 1MiB, 파일은 512MiB까지 받는다. 파일 본문은 디스크에 모으지 않고 전달하며 확정 요청의 읽기 제한은 API의 10분보다 길어야 한다([ADR-033](decisions.md)).
 ### 배포 전 확인
 

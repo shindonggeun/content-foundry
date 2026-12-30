@@ -12,6 +12,7 @@ import foundry.domainlayer.text.domain.model.LimitKind
 import foundry.domainlayer.text.domain.model.TextEvent
 import foundry.domainlayer.text.domain.model.TextFailure
 import foundry.domainlayer.text.domain.model.TextMessage
+import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.domainlayer.text.domain.model.TextRole
 import foundry.domainlayer.text.domain.model.ToolResult
@@ -95,6 +96,27 @@ class ChatGptTextTest : ChatGptFixture() {
         assertEquals(Contracts.json.readTree(expected), body)
     }
 
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            "'' | '' | {}",
+            """pro | '' | {"mode":"pro"}""",
+            """'' | xhigh | {"effort":"xhigh"}""",
+            """pro | max | {"mode":"pro","effort":"max"}""",
+        ],
+    )
+    fun `request includes only the configured reasoning fields`(mode: String, effort: String, expected: String) {
+        connect()
+        respond(COMPLETED)
+        val options = TextSettings(TextProvider.CHATGPT, "gpt-test-1", mode, effort).reasoning()
+        chatGpt(server.endpoints, reasoning = options).use { read(it.start(request())) }
+
+        val sent = server.responseRequests.single().second
+        if (options.isEmpty()) assertFalse(sent.has("reasoning"))
+        else assertEquals(Contracts.json.readTree(expected), sent["reasoning"])
+    }
+
     /** 형식은 시험 도구가 보낸 것과 같다. 구독으로는 확인하지 못했다(#33). */
     @Test
     fun `offered tools are functions with required strings`() {
@@ -116,12 +138,18 @@ class ChatGptTextTest : ChatGptFixture() {
 
     /** 추론과 호출은 받은 그대로 돌려주고 결과를 그 뒤에 붙인다. */
     @Test
-    fun `call and its result go back in the next request`() {
+    fun `configuration and encrypted reasoning continue through the final tool round`() =
+        chatGpt(server.endpoints, reasoning = mapOf("mode" to "pro", "effort" to "high")).use { configured ->
+            assertToolContinuation(configured)
+        }
+
+    private fun assertToolContinuation(configured: ChatGptText) {
         connect()
         val reasoning = """{"type":"reasoning","id":"rs_1","encrypted_content":"canary","summary":[]}"""
         val call = functionCall("""{\"url\":\"https://a.example.test/\",\"page\":2}""")
         respond(CREATED, itemDone(reasoning), delta("볼게요"), itemDone(call), COMPLETED)
-        val stream = text.start(request())
+        val tools = listOf(ToolSpec("read_page", "읽는다", mapOf("url" to "주소")))
+        val stream = configured.start(request(tools = tools))
         assertEquals(listOf("progress", "progress", "볼게요", "progress"), List(4) { (stream.next(WAIT) as? TextEvent.Delta)?.text ?: "progress" })
         val round = stream.next(WAIT) as TextEvent.ToolCalls
         val asked = round.calls.single()
@@ -131,8 +159,12 @@ class ChatGptTextTest : ChatGptFixture() {
 
         respond(COMPLETED)
         val result = ToolResult(asked.id, mapOf("text" to "본문 \"canary\"", "title" to null, "truncated" to false))
-        read(text.start(request(turns = listOf(ToolTurn(round.carry, listOf(result))))))
-        val body = server.responseRequests.last().second
+        read(configured.start(request(turns = listOf(ToolTurn(round.carry, listOf(result))))))
+        val (initial, body) = server.responseRequests.map { it.second }
+        val options = Contracts.json.readTree("""{"mode":"pro","effort":"high"}""")
+        assertEquals(options, initial["reasoning"])
+        assertEquals(options, body["reasoning"])
+        assertEquals(listOf("reasoning.encrypted_content"), initial["include"].values().map { it.asString() })
         val input = body["input"].values().toList()
         assertEquals(6, input.size)
         assertFalse(listOf("tools", "include").any(body::has), "도구를 더 주지 않는 마지막 왕복이다")
@@ -232,11 +264,12 @@ class ChatGptTextTest : ChatGptFixture() {
         "403, subscription_sharing_user_not_eligible, NOT_ELIGIBLE",
         "403, forbidden, REJECTED",
         "400, model_not_found, REJECTED",
+        "400, opaque_canary, REJECTED",
         "302, moved, PROVIDER_ERROR",
         "500, server_error, PROVIDER_ERROR",
         "503, , PROVIDER_ERROR",
     )
-    fun `rejected request keeps only its code`(status: Int, code: String?, reason: TextFailure, output: CapturedOutput) {
+    fun `rejected request logs only the local failure reason and HTTP status`(status: Int, code: String?, reason: TextFailure, output: CapturedOutput) {
         connect()
         val body = code?.let { """{"error":{"code":"$it","message":"canary"}}""" } ?: "<html>canary"
         server.onRespond = { it.reply(status, body) }
@@ -244,7 +277,8 @@ class ChatGptTextTest : ChatGptFixture() {
         assertEquals(reason, failed.reason)
         assertNull(failed.limit)
         assertEquals(1, server.responseRequests.size)
-        assertTrue("HTTP $status 코드 $code" in output.all, output.all)
+        assertTrue("HTTP $status 사유 $reason" in output.all, output.all)
+        if (code != null) assertFalse(code in output.all)
         assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status, "연결 상태는 바꾸지 않는다")
     }
 
@@ -263,6 +297,86 @@ class ChatGptTextTest : ChatGptFixture() {
         connect()
         respond(event, COMPLETED)
         assertEquals(reason, readFailure(start()).reason)
+    }
+
+    @Test
+    fun `reasoning rejected over HTTP ends the request once without exposing details`() {
+        connect()
+        server.onRespond = {
+            it.reply(400, """{"error":{"code":"provider_canary","param":"reasoning.effort","message":"canary"}}""")
+        }
+        chatGpt(server.endpoints, reasoning = mapOf("effort" to "max")).use { configured ->
+            configured.start(request()).use { stream ->
+                assertEquals(TextFailure.REJECTED, readFailure(stream).reason)
+                assertNull(stream.next(Duration.ZERO))
+            }
+        }
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        """{"type":"error","code":"provider_canary","param":"reasoning.mode","message":"canary"}""",
+        """{"type":"error","error":{"code":"unsupported_value","param":"reasoning.effort","message":"canary"}}""",
+        """{"type":"response.failed","response":{"error":{"code":"invalid_request_error","message":"canary"}}}""",
+    ])
+    fun `reasoning rejected in the stream is a terminal rejection`(event: String) {
+        connect()
+        respond(delta("부분"), event, COMPLETED)
+        chatGpt(server.endpoints, reasoning = mapOf("mode" to "pro")).use { configured ->
+            configured.start(request()).use { stream ->
+                assertEquals("부분", (stream.next(WAIT) as TextEvent.Delta).text)
+                val failure = stream.next(WAIT) as TextEvent.Failed
+                assertEquals(TextFailure.REJECTED, failure.reason)
+                assertNull(failure.limit)
+                assertNull(stream.next(Duration.ZERO))
+            }
+        }
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+        "401, invalid_api_key, RELOGIN_REQUIRED",
+        "403, subscription_sharing_user_not_eligible, NOT_ELIGIBLE",
+        "200, subscription_sharing_user_not_eligible, NOT_ELIGIBLE",
+        "400, rate_limit_exceeded, LIMIT_REACHED",
+        "200, subscription_sharing_usage_limit_exceeded, LIMIT_REACHED",
+    )
+    fun `specific provider failures take precedence over a reasoning parameter`(
+        status: Int, code: String, reason: TextFailure, output: CapturedOutput,
+    ) {
+        connect()
+        val error = """{"code":"$code","param":"reasoning.effort","type":"type_canary","message":"canary"}"""
+        if (status == 200) respond("""{"type":"response.failed","response":{"error":$error}}""")
+        else server.onRespond = { it.reply(status, """{"error":$error}""") }
+
+        chatGpt(server.endpoints, reasoning = mapOf("effort" to "max")).use { configured ->
+            configured.start(request()).use { stream ->
+                val failure = readFailure(stream)
+                assertEquals(reason, failure.reason)
+                assertEquals(reason == TextFailure.LIMIT_REACHED, failure.limit != null)
+            }
+        }
+        assertTrue("HTTP $status 사유 $reason" in output.all)
+        assertFalse(code in output.all)
+        assertFalse("reasoning.effort" in output.all)
+        assertFalse("추론 설정을 거절했습니다" in output.all)
+        assertEquals(1, server.responseRequests.size)
+    }
+
+    @Test
+    fun `generic stream rejection is logged without attributing it to reasoning`(output: CapturedOutput) {
+        connect()
+        respond("""{"type":"response.failed","response":{"error":{"type":"invalid_request_error","message":"canary"}}}""")
+        chatGpt(server.endpoints, reasoning = mapOf("mode" to "pro")).use { configured ->
+            configured.start(request()).use { stream ->
+                assertEquals(TextFailure.REJECTED, readFailure(stream).reason)
+            }
+        }
+        assertTrue("ChatGPT 가 요청을 거절했습니다." in output.all)
+        assertFalse("추론 설정을 거절했습니다" in output.all)
+        assertEquals(1, server.responseRequests.size)
     }
 
     @Test
@@ -404,8 +518,12 @@ class ChatGptTextTest : ChatGptFixture() {
         assertEquals("access-canary-1", tokens!!.issued.access)
     }
 
-    private fun chatGpt(endpoints: Endpoints, errorBodyWait: Duration = Duration.ofSeconds(10)) = ChatGptText(
-        endpoints, ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock), "gpt-test-1", errorBodyWait,
+    private fun chatGpt(
+        endpoints: Endpoints,
+        errorBodyWait: Duration = Duration.ofSeconds(10),
+        reasoning: Map<String, String> = emptyMap(),
+    ) = ChatGptText(
+        endpoints, ChatGptAccess(store, file, OAuthClient(server.endpoints, clock), clock), "gpt-test-1", errorBodyWait, reasoning,
     )
 
     private fun request(

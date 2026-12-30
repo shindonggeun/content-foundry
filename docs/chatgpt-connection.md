@@ -84,6 +84,12 @@ DB만 복원했다면 파일의 연결과 어긋나 토큰을 쓰지 않는다. 
 
 `TEXT_PROVIDER=chatgpt`와 `CHATGPT_MODEL`을 적고 API를 다시 띄우면 웹 대화가 이 연결을 쓴다. 기본은 가짜 공급사다. 연결한 사람이 직접 만든 대화에서만 답한다. 모델 이름은 [시험 도구](chatgpt-plan-spike.md)의 `models` 출력에서 고른다.
 
+`CHATGPT_REASONING_MODE`는 비움 또는 `pro`, `CHATGPT_REASONING_EFFORT`는 비움 또는 `low`, `medium`, `high`, `xhigh`, `max`를 쓴다. 둘은 따로 설정할 수 있다. 예를 들어 모델에 `gpt-6.2-sol`, 방식에 `pro`, 강도에 `medium`을 적으면 `"reasoning": {"mode": "pro", "effort": "medium"}`을 보낸다. 각 값을 비우면 그 항목을 생략하고, 둘을 비우면 `reasoning`을 생략한다. 허용 목록 밖의 값을 적으면 API가 시작하지 않고 잘못된 설정 이름을 알린다.
+
+설정은 검색과 원문 읽기를 마친 뒤 이어 보내는 공급사 요청에도 적용된다. 공급사가 옵션을 거절하면 답변에 `REJECTED`가 남고 화면에 요청 거절을 표시한다. 같은 요청을 다시 보내거나 다른 모델과 옵션으로 전환하지 않는다. 이 구독 연결에서 모델별 `pro` 지원은 별도 승인된 실제 계정 검증에서 확인한다.
+
+공급사 이벤트가 5분 동안 없거나 답변 전체가 15분에 닿으면 그때까지 받은 글과 `RESPONSE_LOST` 상태를 저장한다. 기다리는 동안 API는 화면에 heartbeat를 보내며, 연결을 잃으면 화면은 저장된 답변 상태를 다시 읽는다.
+
 한도에 닿으면 새 메시지를 429로 막고 `text_provider_pauses`의 `paused_until`까지 기다린다. 다른 계정으로 다시 연결해 바로 써야 하면 `DELETE FROM text_provider_pauses WHERE provider = 'CHATGPT'`로 푼다.
 
 검색과 원문 읽기는 `SEARCH_PROVIDER=searxng`까지 적어야 켜진다. 구독 연결이 함수 도구를 어떤 형식으로 받는지는 확인하지 않았고 [시험 도구](chatgpt-plan-spike.md)와 같은 모양으로 보낸다(#33). 켠 뒤 모든 답변이 `REJECTED`로 끝나면 `SEARCH_PROVIDER=off`로 끄고 `ChatGptText`의 형식을 고친다.
