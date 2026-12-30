@@ -12,6 +12,7 @@ type Props = {
   contentId: string;
   conversationId: string;
   messageId?: string;
+  onSaved?: () => void;
   onRewrite?: (text: string) => void;
 };
 
@@ -29,7 +30,7 @@ export function DraftEditor(props: Props) {
   );
 }
 
-function Save({ contentId, conversationId, messageId, onRewrite, latest, reload }: Props & {
+function Save({ contentId, conversationId, messageId, onRewrite, onSaved, latest, reload }: Props & {
   latest: Content; reload: () => Promise<unknown>;
 }) {
   const client = useQueryClient();
@@ -74,7 +75,7 @@ function Save({ contentId, conversationId, messageId, onRewrite, latest, reload 
       {decisions.error && <ErrorNotice error={decisions.error} />}
       {last?.decision === 'REJECT' && <p className="whitespace-pre-wrap break-words">반려 · {last.notes}</p>}
       {revision.error && <ErrorNotice error={revision.error} />}
-      {no > 0 && <label>저장 범위
+      {!onSaved && no > 0 && <label>저장 범위
         <select className={input} disabled={save.isPending} value={sceneId} onChange={e => {
           onRewrite?.('');
           setSceneId(e.target.value);
@@ -93,7 +94,7 @@ function Save({ contentId, conversationId, messageId, onRewrite, latest, reload 
       </>}
       <p className="text-sm text-muted">새 초안은 승인되지 않은 대본입니다. 내용이 달라지면 이전 승인은 무효가 됩니다.</p>
       <button className={primaryButton} disabled={!messageId || conflict || save.isPending || (!!sceneId && !scene)}
-        onClick={() => save.mutate()}>{sceneId ? '이 장면만 초안으로 저장' : '답변을 초안으로 저장'}</button>
+        onClick={() => save.mutate(undefined, { onSuccess: onSaved })}>{sceneId ? '이 장면만 초안으로 저장' : '답변을 초안으로 저장'}</button>
       {save.error && <ErrorNotice error={save.error} />}
       {save.data && <p role="status">버전 {save.data.revisionNo} · {save.data.created ? '초안 저장 완료' : '내용이 같아 기존 버전을 유지했습니다'} · {save.data.state}</p>}
       {conflict && <div role="alert" className="flex flex-col gap-3">
