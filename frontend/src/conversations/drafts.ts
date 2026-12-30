@@ -57,6 +57,10 @@ function subscribe(listener: () => void) {
   };
 }
 
+export function readDraft(userId: string, conversationId: string): Draft {
+  return parse(read(nameOf(userId, conversationId)));
+}
+
 export function useDraft(userId: string, conversationId: string): Draft {
   const name = nameOf(userId, conversationId);
   const value = useSyncExternalStore(subscribe, () => read(name), () => null);
