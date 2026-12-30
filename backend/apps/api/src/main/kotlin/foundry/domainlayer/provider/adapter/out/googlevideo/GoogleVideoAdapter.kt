@@ -25,18 +25,26 @@ private val fileName = Regex("files/[a-zA-Z0-9_-]{1,128}")
 /** 이 모듈에는 인증 정보와 운영 전송 구현이 없다. 테스트에서만 루프백 서버에 연결한다. */
 internal interface VideoTransport {
     fun post(path: String, body: ByteArray): VideoReply
-    fun get(path: String): VideoReply
+    fun get(path: String, maxBytes: Int): VideoReply
 }
 
 internal class VideoReply(val status: Int, val body: ByteArray)
 
 internal enum class VideoFailure { POLICY, QUOTA, CANCELLED, GENERATION, FILE }
 
-/** 파일 참조는 URL이 아니다. ACTIVE만 후속 파일 검증 대상으로 넘길 수 있다. */
+/** 재조회에 필요한 요청 규격은 공급사가 응답한 길이가 아니라 제출한 길이다. */
+internal class VideoReceipt(val submission: Submission, val durationMs: Int) {
+    init {
+        require(durationMs in 3000..15000 && durationMs % 1000 == 0)
+    }
+}
 internal sealed class VideoProgress(val status: ProviderStatus) {
     data object Generating : VideoProgress(ProviderStatus.ACCEPTED)
-    class Processing(val file: String) : VideoProgress(ProviderStatus.ACCEPTED)
-    class Ready(val file: String) : VideoProgress(ProviderStatus.SUCCEEDED)
+    class Processing(val file: String, val receipt: VideoReceipt) : VideoProgress(ProviderStatus.ACCEPTED)
+    class Ready(val file: String, bytes: ByteArray) : VideoProgress(ProviderStatus.SUCCEEDED) {
+        private val verified = bytes.copyOf()
+        fun bytes(): ByteArray = verified.copyOf()
+    }
     class Failed(val reason: VideoFailure) : VideoProgress(ProviderStatus.FAILED)
 }
 
@@ -46,7 +54,7 @@ internal class VideoSubmission(
     prompt: String,
     image: ByteArray,
     mimeType: String,
-    durationMs: Int,
+    val durationMs: Int,
     aspectRatio: String,
     resolution: String,
 ) {
@@ -81,7 +89,7 @@ internal class VideoSubmission(
 }
 
 internal class GoogleVideoAdapter(private val transport: VideoTransport, private val clock: Clock) {
-    fun submit(request: VideoSubmission): Submission {
+    fun submit(request: VideoSubmission): VideoReceipt {
         requireNoTransaction()
         val body = request.takeBody()
         val key = request.requestKey
@@ -96,11 +104,12 @@ internal class GoogleVideoAdapter(private val transport: VideoTransport, private
         if (reply.status in setOf(400, 401, 403, 422, 429)) throw ProviderRejectedException(key, null)
         val id = reply.document()?.path("id")?.stringValue(null)
         if (id == null || !interactionId.matches(id)) throw ProviderResponseLostException(key)
-        return Submission(ProviderRequestRef(id), key, request.inputHash, clock.instant())
+        return VideoReceipt(Submission(ProviderRequestRef(id), key, request.inputHash, clock.instant()), request.durationMs)
     }
 
     /** 재시작 뒤에도 저장한 interaction ID로 조회한다. 여기서는 절대로 POST하지 않는다. */
-    fun poll(ref: ProviderRequestRef): VideoProgress {
+    fun poll(receipt: VideoReceipt): VideoProgress {
+        val ref = receipt.submission.ref
         require(interactionId.matches(ref.value))
         val interaction = read("$INTERACTIONS/${ref.value}", ref)
         if (interaction.path("id").stringValue(null) != ref.value) unavailable()
@@ -111,7 +120,7 @@ internal class GoogleVideoAdapter(private val transport: VideoTransport, private
             "completed" -> {
                 val name = outputFile(interaction)
                 if (!fileName.matches(name)) unavailable()
-                VideoProgress.Processing(name)
+                VideoProgress.Processing(name, receipt)
             }
             else -> unavailable()
         }
@@ -124,7 +133,7 @@ internal class GoogleVideoAdapter(private val transport: VideoTransport, private
         return when (file.path("state").stringValue(null)) {
             "PROCESSING" -> pending
             "ACTIVE" -> if (file.path("mimeType").stringValue(null) == "video/mp4") {
-                VideoProgress.Ready(pending.file)
+                download(pending)
             } else {
                 VideoProgress.Failed(VideoFailure.FILE)
             }
@@ -133,16 +142,28 @@ internal class GoogleVideoAdapter(private val transport: VideoTransport, private
         }
     }
 
-    private fun read(path: String, ref: ProviderRequestRef? = null): JsonNode {
+    private fun download(pending: VideoProgress.Processing): VideoProgress {
+        val reply = get("/download/v1beta/${pending.file}:download?alt=media", MAX_VIDEO_BYTES)
+        if (reply.status != 200) unavailable()
+        return if (validVideo(reply.body, pending.receipt.durationMs)) {
+            VideoProgress.Ready(pending.file, reply.body)
+        } else VideoProgress.Failed(VideoFailure.FILE)
+    }
+
+    private fun get(path: String, maxBytes: Int): VideoReply {
         requireNoTransaction()
-        val reply = try {
-            transport.get(path)
+        return try {
+            transport.get(path, maxBytes)
         } catch (_: IOException) {
             unavailable()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             unavailable()
         }
+    }
+
+    private fun read(path: String, ref: ProviderRequestRef? = null): JsonNode {
+        val reply = get(path, 256 * 1024)
         if (reply.status == 404 && ref != null) throw UnknownProviderRequestException(ref)
         return reply.document() ?: unavailable()
     }
