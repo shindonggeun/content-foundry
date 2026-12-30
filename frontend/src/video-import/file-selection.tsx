@@ -1,0 +1,166 @@
+'use client';
+
+import { useEffect, useId, useRef, useState } from 'react';
+import type { Scene } from '@/api/contents';
+import { fileSize } from '@/components/file-parts';
+import { button, input, section, sectionHeading } from '@/components/styles';
+import { findFormat, rejectionOf } from '@/files/formats';
+import { suggestSceneMatches } from './matches';
+
+type MatchScene = Pick<Scene, 'sceneId' | 'seq' | 'caption' | 'durationMs'>;
+
+type Props = {
+  revisionNo: number;
+  scenes: readonly MatchScene[];
+  refreshFailed: boolean;
+  occupiedSceneIds?: ReadonlySet<string>;
+};
+
+type Candidate = { id: number; file: File; identity: string };
+
+const VIDEO_ACCEPT = '.mp4,video/mp4';
+const fileInput = `${input} min-w-0 py-2 file:mr-3 file:underline file:underline-offset-4`;
+
+function fileIdentity(file: File): string {
+  return JSON.stringify([file.name, file.size, file.lastModified]);
+}
+
+function rejectedFile(file: File): string | null {
+  const format = findFormat(file);
+  return format?.kind === 'VIDEO' ? rejectionOf(file, format) : 'MP4 영상 파일을 선택하세요.';
+}
+
+function selectedFiles(field: HTMLInputElement) {
+  const files = Array.from(field.files ?? []);
+  field.value = '';
+  return files;
+}
+
+export function VideoFileSelection({ revisionNo, scenes, refreshFailed, occupiedSceneIds }: Props) {
+  const scope = useId();
+  const picker = useRef<HTMLInputElement>(null);
+  const nextId = useRef(0);
+  const focusCandidate = useRef<number | null>(null);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [issues, setIssues] = useState<string[]>([]);
+  const matches = suggestSceneMatches(candidates, scenes, occupiedSceneIds);
+  const matched = matches.filter(match => match.scene).length;
+
+  function pick(files: File[], replaceId?: number) {
+    if (!files.length) return;
+    const identities = new Set(candidates.filter(candidate => candidate.id !== replaceId).map(candidate => candidate.identity));
+    const accepted: Candidate[] = [];
+    const errors: string[] = [];
+    for (const file of files) {
+      const identity = fileIdentity(file);
+      const problem = rejectedFile(file);
+      if (problem) errors.push(`${file.name} · ${problem}`);
+      else if (identities.has(identity)) errors.push(`${file.name} · 같은 이름, 크기, 수정 시각의 파일이 이미 목록에 있습니다.`);
+      else {
+        identities.add(identity);
+        accepted.push({ id: ++nextId.current, file, identity });
+      }
+    }
+    setIssues(errors);
+    if (!accepted.length) return;
+    const replacement = accepted[0];
+    if (replaceId !== undefined) focusCandidate.current = replacement.id;
+    setCandidates(items => replaceId === undefined ? [...items, ...accepted]
+      : items.map(item => item.id === replaceId ? replacement : item));
+  }
+
+  function move(index: number, step: -1 | 1) {
+    setCandidates(items => {
+      const nextIndex = index + step;
+      if (nextIndex < 0 || nextIndex >= items.length) return items;
+      const order = [...items];
+      [order[index], order[nextIndex]] = [order[nextIndex], order[index]];
+      return order;
+    });
+  }
+
+  function remove(id: number, index: number) {
+    const neighbor = candidates[index + 1] ?? candidates[index - 1];
+    focusCandidate.current = neighbor?.id ?? null;
+    setCandidates(items => items.filter(item => item.id !== id));
+    setIssues([]);
+    if (!neighbor) picker.current?.focus();
+  }
+
+  return <section className={section} aria-labelledby={`${scope}-heading`}>
+    <h2 id={`${scope}-heading`} className={sectionHeading}>영상 파일 고르기</h2>
+    <p>대본 버전 {revisionNo}의 장면 순서에 맞춰 임시 배치를 제안합니다. 고른 파일과 제안은 이 화면에만 남습니다.</p>
+    {occupiedSceneIds === undefined && <p className="text-sm text-muted">이미 연결된 영상은 이 화면에서 확인할 수 없습니다.</p>}
+    {refreshFailed && <p role="status" className="text-sm text-muted">최신 대본을 다시 확인하지 못했습니다. 마지막으로 읽은 버전의 제안입니다.</p>}
+    <div className="flex min-w-0 flex-col gap-2">
+      <label htmlFor={`${scope}-files`} className="font-medium">영상 파일 선택</label>
+      <input id={`${scope}-files`} ref={picker} className={fileInput} type="file" accept={VIDEO_ACCEPT} multiple
+        aria-describedby={`${scope}-hint`} onChange={event => pick(selectedFiles(event.currentTarget))} />
+      <p className="text-sm text-muted" id={`${scope}-hint`}>MP4 파일을 한 번에 여러 개 고를 수 있습니다. 파일당 최대 512MiB입니다.</p>
+    </div>
+    {issues.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger wrap-anywhere">
+      {issues.map((issue, index) => <li key={index}>{issue}</li>)}
+    </ul>}
+    {matches.length > 0 && <>
+      <p role="status">파일 {matches.length}개 · 임시 배치 제안 {matched}개
+        {matches.length > matched && ` · 남은 파일 ${matches.length - matched}개`}</p>
+      <ol aria-label="영상 파일과 장면 제안" className="grid min-w-0 gap-4 sm:grid-cols-2">
+        {matches.map(({ file: { file, id }, scene }, index) => <li key={id} aria-label={file.name}
+          tabIndex={-1} ref={element => {
+            if (element && focusCandidate.current === id) {
+              focusCandidate.current = null;
+              element.focus();
+            }
+          }}
+          className="flex min-w-0 flex-col gap-3 rounded-xl bg-surface p-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <p className="font-semibold wrap-anywhere">{file.name}</p>
+            <p className="text-sm text-muted">{fileSize(file.size)}</p>
+            <p className="font-medium">{scene ? `장면 ${scene.seq}에 임시 배치 제안` : '배치할 장면 없음'}</p>
+            {scene && <p className="text-sm text-muted wrap-anywhere">{scene.durationMs / 1000}초 · {scene.caption}</p>}
+          </div>
+          <VideoPreview file={file} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} aria-label={`${file.name} 위로 이동`} disabled={index === 0}
+              onClick={() => move(index, -1)}>위로 이동</button>
+            <button type="button" className={button} aria-label={`${file.name} 아래로 이동`} disabled={index === matches.length - 1}
+              onClick={() => move(index, 1)}>아래로 이동</button>
+            <label className={`${button} cursor-pointer focus-within:outline-2 focus-within:outline-offset-2`}>
+              교체
+              <input className="sr-only" type="file" accept={VIDEO_ACCEPT} aria-label={`${file.name} 교체`}
+                onChange={event => pick(selectedFiles(event.currentTarget), id)} />
+            </label>
+            <button type="button" className={button} aria-label={`${file.name} 목록에서 빼기`} onClick={() => remove(id, index)}>
+              목록에서 빼기
+            </button>
+          </div>
+        </li>)}
+      </ol>
+    </>}
+  </section>;
+}
+
+function VideoPreview({ file }: { file: File }) {
+  const media = useRef<HTMLVideoElement>(null);
+  const canPreview = typeof URL.createObjectURL === 'function';
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const element = media.current;
+    if (!element || !canPreview) return;
+    const url = URL.createObjectURL(file);
+    element.src = url;
+    return () => {
+      element.removeAttribute('src');
+      element.load();
+      URL.revokeObjectURL(url);
+    };
+  }, [file, canPreview]);
+
+  return <>
+    {canPreview && <video ref={media} controls playsInline preload="metadata" aria-label={`${file.name} 미리보기`}
+      className="aspect-video max-h-64 w-full min-w-0 rounded-md bg-black object-contain"
+      onError={() => setFailed(true)} />}
+    {(!canPreview || failed) && <p role="status" className="text-sm text-muted">이 브라우저에서 영상 미리보기를 열지 못했습니다.</p>}
+  </>;
+}
