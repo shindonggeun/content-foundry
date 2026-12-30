@@ -60,12 +60,25 @@ for (const width of [360, 1280]) {
     const first = page.getByRole('textbox', { name: '내레이션', exact: true }).first();
     await expect(title).toHaveValue(width === 360 ? '밤하늘 관측' : target.topic.title);
     await expect(page.getByRole('textbox', { name: '내레이션', exact: true })).toHaveCount(width === 360 ? 2 : 1);
+    const bodies = ['달을 바라봅니다.', '별빛이 비칩니다.'];
+    if (width === 360) {
+      await expect(raw).toHaveValue(original);
+      for (const [index, text] of bodies.entries()) {
+        for (const name of ['내레이션', '자막']) {
+          await expect(page.getByRole('textbox', { name, exact: true }).nth(index)).toHaveValue(text);
+        }
+      }
+    }
     const updatedTitle = '검토한 밤하늘 대본';
     const updatedNarration = '관측 노트에 달의 모양을 적습니다.';
     await title.fill(updatedTitle);
     await first.fill(updatedNarration);
     await page.getByText('대본 미리보기', { exact: true }).click();
     await expect(page.getByRole('article').first().getByText(updatedNarration, { exact: true })).toBeVisible();
+    if (width === 360) {
+      await expect(page.getByRole('article').nth(1).locator('p')).toHaveText([bodies[1], '자막 · ' + bodies[1]]);
+      await expect(page.getByRole('article').first().locator('p')).toHaveText([updatedNarration, '자막 · ' + bodies[0]]);
+    }
     await expectNoOverflow(page);
 
     await selectTarget(page, other);
@@ -114,7 +127,13 @@ for (const width of [360, 1280]) {
 
     const saved = waitForPatch();
     await save.click();
-    expect((await saved).status()).toBe(200);
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    const expected = [
+      { narration: updatedNarration, caption: bodies[0] },
+      { narration: bodies[1], caption: bodies[1] },
+    ];
+    if (width === 360) expect(response.request().postDataJSON().scenes).toMatchObject(expected);
     const review = page.getByRole('link', { name: '저장한 대본 검수하기', exact: true });
     await expect(review).toBeVisible();
     await expect(review).toHaveAttribute('href', `/contents/view?id=${target.contentId}`);
@@ -124,6 +143,7 @@ for (const width of [360, 1280]) {
     const revision = await page.request.get(`${path}/revisions/${savedNo}`);
     expect(revision.status()).toBe(200);
     const script = await revision.json() as Revision;
+    if (width === 360) expect(script.scenes).toMatchObject(expected);
     expect(script.title).toBe(updatedTitle);
     expect(script.scenes[0].narration).toBe(updatedNarration);
     const unrelatedContent = await page.request.get(`/api/v1/contents/${other.contentId}`);
@@ -132,3 +152,35 @@ for (const width of [360, 1280]) {
     expect(unrelated).toEqual([]);
   });
 }
+
+test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 저장한다', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await logIn(page, '/scripts');
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+  const target = await createScriptTarget(page, csrfToken, '밤하늘 관측');
+  const path = `/api/v1/contents/${target.contentId}`;
+  await page.reload();
+  await selectTarget(page, target);
+  await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+  const original = '# 밤하늘 관측\n\n## 장면 1\n달을 바라봅니다.\n\n장면 2\n별빛이 비칩니다.';
+  const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+  await raw.fill(original);
+  await page.getByRole('button', { name: '편집 초안 만들기' }).click();
+  await page.getByText('대본 미리보기', { exact: true }).click();
+  const scenes = ['달을 바라봅니다.', '별빛이 비칩니다.'].map(text => ({ narration: text, caption: text }));
+  const preview = page.getByRole('article');
+  await expect(preview).toHaveCount(2);
+  for (const [index, scene] of scenes.entries()) {
+    await expect(preview.nth(index).locator('p')).toHaveText([scene.narration, '자막 · ' + scene.caption]);
+  }
+  await expectNoOverflow(page);
+  const saved = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'PATCH');
+  await page.getByRole('button', { name: '새 버전으로 저장' }).click();
+  const response = await saved;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON().scenes).toMatchObject(scenes);
+  const revision = await page.request.get(path + '/revisions/1');
+  expect(revision.status()).toBe(200);
+  expect((await revision.json() as Revision).scenes).toMatchObject(scenes);
+  await expect(raw).toHaveValue(original);
+});

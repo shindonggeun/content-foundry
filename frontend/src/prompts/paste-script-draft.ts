@@ -45,6 +45,8 @@ export function keepSourceNewlines(source: string, next: string) {
 
 const sceneHeading = /^ {0,3}(?:#{2,6}[ \t]+\S|(?:#{1,6}[ \t]+)?장면[ \t]*\d+(?:[ \t.:：–—-]|$))/u;
 
+const numberOnly = /^ {0,3}(?:#{1,6}[ \t]+)?장면[ \t]*\d+[ \t]*$/u;
+
 function plainScenes(lines: string[]) {
   const original = lines.join('\n');
   const headings = lines.flatMap((line, index) => sceneHeading.test(line) ? [index] : []);
@@ -54,8 +56,17 @@ function plainScenes(lines: string[]) {
   for (const [index, heading] of headings.entries()) {
     if (!lines.slice(heading + 1, stops[index]).some(line => line.trim())) return [original];
   }
-  // 첫 표제 앞의 글도 첫 장면에 둔다. 장면 표제에는 이름을 적었을 수 있어 글과 함께 둔다.
-  return stops.map((end, index) => lines.slice(index === 0 ? 0 : headings[index], end).join('\n'));
+  return stops.map((end, index) => {
+    const heading = headings[index];
+    const start = index === 0 ? 0 : heading;
+    const scene = lines.slice(start, end);
+    if (!numberOnly.test(lines[heading])) return scene.join('\n');
+
+    // 첫 표제 앞의 도입부를 남기고 구분 줄만 뺀다. 본문 안의 빈 줄과 들여쓰기는 유지한다.
+    scene.splice(heading - start, 1);
+    while (scene.length && !scene.at(-1)?.trim()) scene.pop();
+    return scene.slice(scene.findIndex(line => line.trim())).join('\n');
+  });
 }
 
 function structuredPaste(text: string) {
