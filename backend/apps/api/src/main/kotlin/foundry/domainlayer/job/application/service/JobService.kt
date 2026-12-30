@@ -13,6 +13,7 @@ import foundry.domainlayer.job.domain.model.LockedJob
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.IdempotentRequests
@@ -38,8 +39,18 @@ enum class Resolution {
     ABANDON,
 }
 
+enum class JobActionReason { CHANNEL_ACCESS_DENIED, NEEDS_RECONCILIATION, JOB_STATE_CONFLICT }
+
+class JobActionAvailability(val reasonCode: JobActionReason?) {
+    val allowed: Boolean get() = reasonCode == null
+}
+
+class JobActions(val retry: JobActionAvailability, val cancel: JobActionAvailability)
+
+class JobWithActions(val job: Job, val actions: JobActions)
+
 /** [next] 는 이 쪽의 마지막 자리다. 다음 쪽이 없으면 null. */
-class JobPage(val items: List<Job>, val next: JobPosition?)
+class JobPage(val items: List<JobWithActions>, val next: JobPosition?)
 
 /** [externalEffect] 는 테스트만 바꾼다. Spring 은 넣을 빈이 없으면 기본값을 쓴다. */
 @Service
@@ -77,6 +88,11 @@ class JobService(
     fun get(actor: Actor, jobId: UUID): Job =
         jobs.findByMember(jobId, actor.userId) ?: throw ResourceNotFoundException()
 
+    fun getWithActions(actor: Actor, jobId: UUID): JobWithActions {
+        val job = get(actor, jobId)
+        return JobWithActions(job, actions(job, canControl(actor, job.channelId)))
+    }
+
     fun list(
         actor: Actor,
         channelId: UUID,
@@ -86,10 +102,11 @@ class JobService(
         limit: Int,
     ): JobPage {
         access.require(actor, channelId, ChannelAction.VIEW)
+        val canControl = canControl(actor, channelId)
         val found = jobs.findByChannel(channelId, status, contentId, after, limit + 1)
         val items = found.take(limit)
         val last = items.lastOrNull()?.takeIf { found.size > limit }
-        return JobPage(items, last?.let { JobPosition(it.createdAt, it.id) })
+        return JobPage(items.map { JobWithActions(it, actions(it, canControl)) }, last?.let { JobPosition(it.createdAt, it.id) })
     }
 
     /**
@@ -101,7 +118,7 @@ class JobService(
     fun retry(
         actor: Actor, jobId: UUID, request: IdempotentRequest, traceId: String, respond: (Job) -> StoredResponse,
     ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
-        if (job.status != JobStatus.FAILED || externalEffect(job.type)) throw JobStateConflictException()
+        if (retryReason(job.status, externalEffect(job.type)) != null) throw JobStateConflictException()
         val retried = redispatch(jobId)
         record(actor, "JOB_RETRIED", retried, traceId, "from" to job.status, "generation" to retried.dispatchGeneration)
         respond(retried)
@@ -172,6 +189,28 @@ class JobService(
         }
     }
 
+    /** 없는 채널과 멤버십 상실은 계속 같은 404 다. 역할이 모자란 멤버만 조회용 비활성 상태로 바꾼다. */
+    private fun canControl(actor: Actor, channelId: UUID): Boolean = try {
+        access.require(actor, channelId, ChannelAction.CONTROL_JOB)
+        true
+    } catch (_: ActionNotAllowedException) {
+        false
+    }
+
+    private fun actions(job: Job, canControl: Boolean): JobActions {
+        if (!canControl) {
+            val denied = JobActionAvailability(JobActionReason.CHANNEL_ACCESS_DENIED)
+            return JobActions(denied, denied)
+        }
+        val external = externalEffect(job.type)
+        val cancelReason = when {
+            cancelled(job.status, external) != null -> null
+            job.status == JobStatus.NEEDS_RECONCILIATION -> JobActionReason.NEEDS_RECONCILIATION
+            else -> JobActionReason.JOB_STATE_CONFLICT
+        }
+        return JobActions(JobActionAvailability(retryReason(job.status, external)), JobActionAvailability(cancelReason))
+    }
+
     private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }
 
     private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any?>) {
@@ -199,6 +238,12 @@ class JobService(
             override fun afterCommit() = withLogContext(job.traceId, job.id, job.revision?.contentId, write)
         },
     )
+}
+
+private fun retryReason(status: JobStatus, externalEffect: Boolean): JobActionReason? = when (status) {
+    JobStatus.NEEDS_RECONCILIATION -> JobActionReason.NEEDS_RECONCILIATION
+    JobStatus.FAILED -> JobActionReason.NEEDS_RECONCILIATION.takeIf { externalEffect }
+    else -> JobActionReason.JOB_STATE_CONFLICT
 }
 
 /**

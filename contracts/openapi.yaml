@@ -1882,7 +1882,7 @@ paths:
     get:
       operationId: getJob
       tags: [jobs]
-      summary: 작업 상태와 시도 이력
+      summary: 작업 상태, 시도 이력, 재시도·취소 가능 여부
       x-phase: P1
       parameters:
         - $ref: '#/components/parameters/JobId'
@@ -4775,7 +4775,7 @@ components:
         dispatchGeneration: { description: 확인한 작업의 dispatchGeneration. 현재 값과 다르면 409, type: integer, minimum: 1, maximum: 2147483647 }
     Job:
       type: object
-      required: [jobId, channelId, subjectType, contentId, revisionId, type, status, attempts, dispatchGeneration, lastErrorCode, nextRunAt, createdAt, updatedAt]
+      required: [jobId, channelId, subjectType, contentId, revisionId, type, status, actions, attempts, dispatchGeneration, lastErrorCode, nextRunAt, createdAt, updatedAt]
       properties:
         jobId: { $ref: '#/components/schemas/Uuid' }
         channelId: { $ref: '#/components/schemas/Uuid' }
@@ -4790,6 +4790,7 @@ components:
             - type: 'null'
         type: { type: string }
         status: { $ref: '#/components/schemas/JobStatus' }
+        actions: { $ref: '#/components/schemas/JobActions' }
         attempts:
           type: array
           items: { $ref: '#/components/schemas/JobAttempt' }
@@ -4802,6 +4803,33 @@ components:
             - type: 'null'
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
         updatedAt: { $ref: '#/components/schemas/UtcInstant' }
+    JobActions:
+      description: |
+        조회 시점의 작업 상태와 호출자 권한을 기준으로 계산한다.
+        명령 접수 시 권한과 잠근 작업 행의 현재 상태를 다시 검사한다.
+        채널이나 콘텐츠가 보관된 경우에는 별도 보관 규칙에 따라 재시도 명령이 409 CONTENT_STATE_CONFLICT를 반환한다.
+      type: object
+      required: [retry, cancel]
+      properties:
+        retry: { $ref: '#/components/schemas/JobActionAvailability' }
+        cancel: { $ref: '#/components/schemas/JobActionAvailability' }
+    JobActionAvailability:
+      type: object
+      required: [allowed, reasonCode]
+      properties:
+        allowed: { type: boolean }
+        reasonCode:
+          description: 허용되면 null이다. 제어 권한이 없으면 상태에 관계없이 CHANNEL_ACCESS_DENIED를 반환한다.
+          oneOf:
+            - $ref: '#/components/schemas/JobActionBlockReason'
+            - type: 'null'
+    JobActionBlockReason:
+      description: |
+        CHANNEL_ACCESS_DENIED는 작업 제어 권한이 없는 경우다.
+        NEEDS_RECONCILIATION은 대조가 필요한 작업이거나 외부 효과가 있는 실패 작업의 재시도를 요청하는 경우다.
+        JOB_STATE_CONFLICT는 그 밖에 현재 상태에서 해당 명령을 실행할 수 없는 경우다.
+      type: string
+      enum: [CHANNEL_ACCESS_DENIED, NEEDS_RECONCILIATION, JOB_STATE_CONFLICT]
     JobPage:
       type: object
       required: [items, nextCursor]

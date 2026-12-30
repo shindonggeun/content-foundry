@@ -1,7 +1,9 @@
 package foundry.domainlayer.job.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.job.application.service.JobActions
 import foundry.domainlayer.job.application.service.JobService
+import foundry.domainlayer.job.application.service.JobWithActions
 import foundry.domainlayer.job.application.service.Resolution
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobPosition
@@ -49,6 +51,7 @@ class JobResponse(
     val revisionId: UUID?,
     val type: String,
     val status: JobStatus,
+    val actions: JobActions,
     val attempts: List<JobAttemptResponse>,
     val dispatchGeneration: Int,
     val lastErrorCode: String?,
@@ -105,7 +108,7 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
 
     @GetMapping("/api/v1/jobs/{jobId}")
     fun get(@AuthenticationPrincipal session: Session, @PathVariable jobId: String): JobResponse =
-        jobs.get(session.actor, parseUuid("jobId", jobId)).toResponse()
+        jobs.getWithActions(session.actor, parseUuid("jobId", jobId)).toResponse()
 
     /** 요청 본문은 없다. 보내도 읽지 않는다. */
     @PostMapping("/api/v1/jobs/{jobId}/retry")
@@ -160,7 +163,9 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         return StoredResponse(HttpStatus.ACCEPTED.value(), body, location = url)
     }
 
-    private fun Job.toResponse() = JobResponse(
+    private fun JobWithActions.toResponse() = job.toResponse(actions)
+
+    private fun Job.toResponse(actions: JobActions) = JobResponse(
         jobId = id,
         channelId = channelId,
         subjectType = if (revision == null) "CHANNEL" else "REVISION",
@@ -168,6 +173,7 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         revisionId = revision?.id,
         type = type.name,
         status = status,
+        actions = actions,
         attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome, it.errorCode) },
         dispatchGeneration = dispatchGeneration,
         lastErrorCode = lastErrorCode,
