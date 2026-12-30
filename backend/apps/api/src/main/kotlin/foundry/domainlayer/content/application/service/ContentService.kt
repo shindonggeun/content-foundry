@@ -70,9 +70,17 @@ class ContentService(
     fun diff(actor: Actor, contentId: UUID, fromNo: Int, toNo: Int): RevisionDiff =
         getRevision(actor, contentId, fromNo).diffTo(getRevision(actor, contentId, toNo))
 
-    fun list(actor: Actor, channelId: UUID, state: ContentState?, after: ContentPosition?, limit: Int): ContentPage {
+    fun list(
+        actor: Actor,
+        channelId: UUID,
+        state: ContentState?,
+        after: ContentPosition?,
+        limit: Int,
+        archived: Boolean = false,
+        q: String? = null,
+    ): ContentPage {
         access.require(actor, channelId, ChannelAction.VIEW)
-        val found = contents.findByChannel(channelId, state, after, limit + 1)
+        val found = contents.findByChannel(channelId, state, after, limit + 1, archived, q)
         val items = found.take(limit)
         val last = items.lastOrNull()?.takeIf { found.size > limit }
         return ContentPage(items, last?.let { ContentPosition(it.createdAt, it.id) })

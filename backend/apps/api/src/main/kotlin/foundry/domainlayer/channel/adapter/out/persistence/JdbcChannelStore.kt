@@ -6,6 +6,7 @@ import foundry.domainlayer.channel.application.port.out.ChannelStore
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
@@ -13,7 +14,7 @@ import java.sql.ResultSet
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
-private const val COLUMNS = "id, slug, name, locale, zone_id, created_at"
+private const val COLUMNS = "id, slug, name, locale, zone_id, created_at, archived_at"
 
 /** `channels`, `channel_members` */
 @Repository
@@ -49,12 +50,18 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         .query { rs, _ -> ChannelRole.valueOf(rs.getString("role")) }
         .optional().getOrNull()
 
-    override fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel> = jdbc
+    override fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel> =
+        list(userId, after, limit, archived = false)
+
+    override fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<Channel> =
+        list(userId, after, limit, archived = true)
+
+    private fun list(userId: UUID, after: String?, limit: Int, archived: Boolean): List<Channel> = jdbc
         .sql(
             """
-            SELECT c.id, c.slug, c.name, c.locale, c.zone_id, c.created_at
+            SELECT c.id, c.slug, c.name, c.locale, c.zone_id, c.created_at, c.archived_at
             FROM channel_members m JOIN channels c ON c.id = m.channel_id
-            WHERE m.user_id = :userId AND c.slug > :after
+            WHERE m.user_id = :userId AND c.slug > :after AND (c.archived_at IS NOT NULL) = :archived
             ORDER BY c.slug
             LIMIT :limit
             """,
@@ -62,6 +69,7 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         .param("userId", userId)
         // 빈 문자열은 모든 slug 보다 앞이다
         .param("after", after.orEmpty())
+        .param("archived", archived)
         .param("limit", limit)
         .query { rs, _ -> rs.toChannel() }
         .list()
@@ -86,5 +94,6 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         locale = getString("locale"),
         zoneId = getString("zone_id"),
         createdAt = instant("created_at"),
+        archivedAt = instantOrNull("archived_at"),
     )
 }

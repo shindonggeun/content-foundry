@@ -43,7 +43,7 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
             """
             $SELECT_SETTINGS
             WHERE s.version = (SELECT max(version) FROM channel_production_settings WHERE channel_id = s.channel_id)
-              AND s.discovery_time IS NOT NULL
+              AND s.discovery_time IS NOT NULL AND c.archived_at IS NULL
             """,
         )
         .query { rs, _ -> rs.toSettings() }

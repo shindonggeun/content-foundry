@@ -16,6 +16,7 @@ class Channel(
     val locale: String,
     val zoneId: String,
     val createdAt: Instant,
+    val archivedAt: Instant? = null,
 )
 
 interface ChannelStore {
@@ -29,6 +30,9 @@ interface ChannelStore {
 
     /** 멤버인 채널을 slug 순서로, [after] 다음부터 [limit] 개까지. */
     fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel>
+
+    /** 보관 기능이 없는 저장소는 일반 채널만 제공한다. */
+    fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<Channel> = emptyList()
 }
 
 interface ChannelNameStore {

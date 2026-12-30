@@ -14,6 +14,7 @@ class Content(
     val currentRevision: RevisionSummary?,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val archivedAt: Instant? = null,
 )
 
 class RevisionSummary(

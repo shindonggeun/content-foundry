@@ -17,7 +17,9 @@ import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
+import foundry.global.validation.ONE_LINE_TEXT
 import foundry.global.web.LargeBodies
+import foundry.global.web.TextField
 import foundry.global.web.expectedVersion
 import foundry.global.web.idempotencyKey
 import foundry.global.web.invalid
@@ -42,6 +44,8 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
+private val SEARCH = TextField("q", 1..200, ONE_LINE_TEXT)
+
 class ContentResponse(
     val contentId: UUID,
     val channelId: UUID,
@@ -51,6 +55,7 @@ class ContentResponse(
     val currentRevision: RevisionSummaryResponse?,
     val createdAt: Instant,
     val updatedAt: Instant,
+    val archivedAt: Instant? = null,
 )
 
 class ContentTopicResponse(val topicId: UUID, val title: String)
@@ -151,6 +156,8 @@ class ContentController(
         @RequestParam(required = false) state: String?,
         @RequestParam(required = false) cursor: String?,
         @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) archived: String? = null,
+        @RequestParam(required = false) q: String? = null,
     ): ContentPageResponse {
         val page = contents.list(
             session.actor,
@@ -158,6 +165,8 @@ class ContentController(
             state?.let(::parseState),
             cursor?.let(::parseCursor),
             parseLimit(limit),
+            archived?.let { it.toBooleanStrictOrNull() ?: invalid("archived", "true 나 false 여야 합니다") } ?: false,
+            q?.trim()?.also { text -> SEARCH.problem(text)?.let { invalid("q", it) } },
         )
         return ContentPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())
     }
@@ -224,6 +233,7 @@ class ContentController(
         currentRevision = currentRevision?.toResponse(),
         createdAt = createdAt,
         updatedAt = updatedAt,
+        archivedAt = archivedAt,
     )
 
     private fun RevisionSummary.toResponse() =
