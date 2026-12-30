@@ -110,6 +110,21 @@ for (const width of [360, 1280]) {
   test.describe(`아이디어 ${width}px`, () => {
     test.use({ viewport: { width, height: 800 } });
 
+    test('공용 메뉴에서 아이디어 노트를 열고 현재 위치를 표시한다', async ({ page }) => {
+      await logIn(page);
+      const menu = page.getByRole('navigation');
+      const ideas = menu.getByRole('link', { name: '아이디어', exact: true });
+      const current = menu.locator('a[aria-current="page"]');
+      await expect(current).toHaveText('채널');
+      await expect(ideas).toBeInViewport();
+      await expectNoOverflow(page);
+      await ideas.click();
+      await expect(page).toHaveURL('/ideas');
+      await expect(page.getByRole('heading', { name: '아이디어 노트', level: 1 })).toBeVisible();
+      await expect(current).toHaveText('아이디어');
+      await expectNoOverflow(page);
+    });
+
     test('수집 완료에서도 출처별 실패와 0건을 구분하고 채널 전환 시 결과를 비운다', async ({ page }) => {
       const writes = await openIdeas(page);
       await page.getByText('최근 수집', { exact: true }).click();

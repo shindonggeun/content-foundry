@@ -74,6 +74,7 @@ function Header() {
         {!mfa.pending && (
           <nav className="order-last -mx-3 flex w-[calc(100%+1.5rem)] flex-wrap lg:order-none lg:mx-0 lg:w-full lg:flex-col lg:gap-1">
             <NavLink href="/channels">채널</NavLink>
+            <NavLink href="/ideas">아이디어</NavLink>
             <NavLink href="/scripts">대본 짜기</NavLink>
             <NavLink href="/files">파일</NavLink>
             {user.admin && (
