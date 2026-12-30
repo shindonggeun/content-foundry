@@ -10,9 +10,10 @@ import type { VideoToolInfo } from '@/api/video-tools';
 import { UUID } from '@/components/asset-view';
 import { button, heading, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
+import { ClipPlanPanel } from './clip-plan-panel';
 import { applyTool, loadGuide, type GuideData, type GuideScene } from './guide-data';
 import { seconds, videoError } from './manual-tools';
-import { ScenePrompt, ToolPicker } from './scene-panel';
+import { CopyButton, ScenePrompt, ToolPicker } from './scene-panel';
 
 export function SceneVideoGuide() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -112,9 +113,9 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
       <p className="min-w-0 break-words">{revision.title} · 대본 버전 {revision.revisionNo}</p>
       <button type="button" className={button} disabled={busy} onClick={refresh}>최신 상태 불러오기</button>
     </div>
-    <p className="text-sm text-muted">영상 파일을 기기에 보관하세요. 장면에 파일을 연결하는 기능은 준비 중입니다.</p>
+    <p className="text-sm text-muted">클립은 장면 번호와 순서가 보이도록 이름을 붙여 기기에 보관하세요.</p>
     <nav aria-label="장면 목록" className="flex flex-wrap gap-2">
-      <p className="basis-full text-sm text-muted">장면 {scenes.length}개</p>
+      <p className="basis-full text-sm text-muted">장면 {scenes.length}개 · 전체 계획 {seconds(scenes.reduce((sum, item) => sum + item.scene.durationMs, 0))}</p>
       {scenes.map(({ scene: item, video: snapshot }) => (
         <button key={item.sceneId} type="button"
           className={`${button} flex-col py-1 aria-[current=step]:bg-ink aria-[current=step]:text-page`}
@@ -151,10 +152,13 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
         <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
         <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
       </dl>
+      <CopyButton key={scene.sceneId} label="저장한 내레이션 복사" value={scene.narration} disabled={busy} />
+      <ClipPlanPanel key={`plan:${scene.sceneId}:${video?.etag}`} scene={scene} tools={tools}
+        selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)} />
       {current.error && <p role="alert">{videoError(current.error)}</p>}
       {video && <ToolPicker key={`picker:${scene.sceneId}:${video.etag}`} tools={tools} targets={[current]} busy={busy}
         onApply={tool => apply.mutate({ tool, targets: [current] })}>
-        {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}`} prompt={video.prompt}
+        {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}`} scene={scene} prompt={video.prompt}
           tools={tools} busy={busy} hasUnappliedChoice={hasUnappliedChoice} />}
       </ToolPicker>}
     </section>

@@ -1,0 +1,96 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import type { SceneVideoPrompt, VideoToolInfo } from '@/api/video-tools';
+import { clipPlan, clipRange, promptDrafts, readingMs, safePrompt } from '@/video-tools/clip-planning';
+import { ClipPlanPanel } from '@/video-tools/clip-plan-panel';
+import { ScenePrompt } from '@/video-tools/scene-panel';
+import { revision } from './content-helpers';
+
+const flow: VideoToolInfo = {
+  tool: 'GOOGLE_FLOW', name: 'Google Flow', manual: true, enabled: true, aspectRatios: ['9:16'],
+  openUrl: 'https://labs.google/fx/tools/flow', minDurationMs: 4000, maxDurationMs: 8000,
+};
+const scene = { ...revision().scenes[0], durationMs: 8000, narration: '가 나 다 라 마 '.repeat(13),
+  imagePrompt: '지구 위의 GPS 위성', videoPrompt: '위성 궤도를 따라간다' };
+const text = 'Google Flow · Vertical 9:16, 8000 ms, no audio. One continuous shot.\n위성 궤도를 따라간다\nNo text.';
+const prompt: SceneVideoPrompt = { text, aspectRatio: '9:16', audio: false, durationMs: scene.durationMs,
+  selection: { sceneId: scene.sceneId, tool: flow.tool, version: 1, settingsVersion: 2 }, problem: null };
+
+it('장면, 낭독, 선택한 모드 길이를 별도로 계산하고 저장값을 바꾸지 않는다', () => {
+  expect(readingMs(scene.narration)).toBe(13000);
+  render(<ClipPlanPanel scene={scene} tools={[flow]} selected={flow} />);
+  screen.getByText(/한 클립으로는 5초 부족/);
+  fireEvent.change(screen.getByLabelText('모델에서 확인한 클립 길이(초)'), { target: { value: '6' } });
+  screen.getByText(/클립 3개/);
+  screen.getByText(/한 클립으로는 2초 부족/);
+  expect(scene.durationMs).toBe(8000);
+});
+
+it('짧은 장면, 경계와 보조 클립에 맞춰 다듬을 부분을 계산한다', () => {
+  expect(clipPlan(5000, 8000)).toEqual({ count: 1, last: 5000, trim: 3000 });
+  expect(clipPlan(16000, 8000)).toEqual({ count: 2, last: 8000, trim: 0 });
+  expect(clipPlan(9000, 8000)).toEqual({ count: 2, last: 1000, trim: 7000 });
+  expect(clipPlan(13000, 0)).toBeNull();
+  expect(clipRange({ ...flow, maxDurationMs: null })).toBeNull();
+  expect(clipRange({ ...flow, enabled: false })).toBeNull();
+});
+
+it('서버가 허용한 영상 문구와 별개로 이미지 원문과 편집 입력을 검사한다', () => {
+  expect(safePrompt(text)).toBe(true);
+  expect(safePrompt('Muse · Vertical 9:16, 5000 ms, no audio. 720×1280, 24 fps.')).toBe(true);
+  for (const value of ['https://private.test', 'api key', 'bearer sample', 'example.org', '']) {
+    expect(safePrompt(value)).toBe(false);
+    expect(promptDrafts({ ...scene, imagePrompt: value || null, videoPrompt: null }, text).image).toBe('');
+  }
+});
+
+it('경로별 편집과 저장한 문구가 섞이지 않고 차단된 입력은 열리지 않는다', async () => {
+  const user = userEvent.setup();
+  render(<ScenePrompt scene={scene} prompt={prompt} tools={[flow]} busy={false} hasUnappliedChoice={false} />);
+  const field = screen.getByLabelText<HTMLTextAreaElement>('영상 프롬프트');
+  expect(field.value).toBe(text);
+  fireEvent.change(field, { target: { value: '편집한 화면' } });
+  await user.click(screen.getByText('이미지 먼저 만들기'));
+  expect(field.value).toContain('시작 프레임');
+  await user.click(screen.getByText('텍스트로 영상 만들기'));
+  expect(field.value).toBe('편집한 화면');
+  await user.click(screen.getByText('저장한 원문 확인 및 복사'));
+  await user.click(screen.getByText('영상 설명 원문 복사'));
+  expect(await navigator.clipboard.readText()).toBe(scene.videoPrompt);
+  fireEvent.change(field, { target: { value: '비밀번호' } });
+  expect(screen.getByText('프롬프트 복사하고 Flow 열기').hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('빈 설명은 직접 입력하도록 안내하고 복사 거절 후 다시 시도할 수 있다', async () => {
+  const user = userEvent.setup();
+  render(<ScenePrompt scene={{ ...scene, imagePrompt: null, videoPrompt: null }}
+    prompt={{ ...prompt, text: null, problem: '장면에 영상 또는 이미지 설명을 적어 주세요' }}
+    tools={[flow]} busy={false} hasUnappliedChoice={false} />);
+  const field = screen.getByLabelText<HTMLTextAreaElement>('영상 프롬프트');
+  expect(field.value).toBe('');
+  await user.type(field, '지구 위의 인공위성');
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
+  await user.click(screen.getByText('영상 프롬프트 복사'));
+  screen.getByText(/직접 선택/);
+  await user.click(screen.getByText('영상 프롬프트 복사'));
+  expect(await navigator.clipboard.readText()).toBe(field.value);
+  expect(screen.queryByRole('link')).toBeNull();
+});
+
+it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는다', async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  vi.stubGlobal('open', open);
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  vi.spyOn(navigator.clipboard, 'writeText').mockReturnValueOnce(pending);
+  const props = { scene, prompt, tools: [flow], busy: false };
+  const view = render(<ScenePrompt {...props} hasUnappliedChoice={false} />);
+  await user.click(screen.getByText('프롬프트 복사하고 Flow 열기'));
+  view.rerender(<ScenePrompt {...props} hasUnappliedChoice />);
+  finish();
+  await pending;
+  expect(open).not.toHaveBeenCalled();
+});
