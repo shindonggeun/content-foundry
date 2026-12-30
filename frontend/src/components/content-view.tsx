@@ -7,7 +7,7 @@ import { statuses, useProgress } from '@/jobs/progress';
 import { ScriptReview } from '@/jobs/script-review';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { getRevision, type Scene } from '@/api/contents';
+import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
 import { editPolicy } from '@/contents/revisions';
 import { GROUPS, STATES } from '@/contents/states';
@@ -19,7 +19,9 @@ import { VideoGuide } from './video-guide';
 import { Meta } from './meta';
 import { Facts, seconds, type Fact } from './sound-parts';
 import { button, heading, rows, sectionHeading } from './styles';
-import { useChannelName } from './use-channels';
+import { ContentArchive, useContentArchive } from './content-archive';
+import type { Snapshot } from '@/api/jobs';
+import { History } from '@/contents/revision-history';
 
 export function ContentView() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -98,16 +100,18 @@ function Loaded({ contentId }: { contentId: string }) {
               <span key={state}> · {statuses[state as keyof typeof statuses]} {count}건</span>
             ))}
           </p>
-          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} />}
+          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
         </>
       )}
     </>
   );
 }
 
-function Details({ content, review }: { content: Content; review: ReviewProps }) {
+function Details({ content, review, jobs }: { content: Content; review: ReviewProps; jobs?: Snapshot['jobs'] }) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
-  const nameOfChannel = useChannelName(channelId);
+  const archive = useContentArchive(content);
+  const { readOnly, channel } = archive;
+  const nameOfChannel = channel.name ?? (channel.loading ? '' : channelId);
   const { name, group } = STATES[state];
   const facts: Fact[] = [
     ['채널', nameOfChannel],
@@ -118,12 +122,13 @@ function Details({ content, review }: { content: Content; review: ReviewProps })
   ];
   return (
     <>
-      <VideoGuide content={content} />
+      {!readOnly && <VideoGuide content={content} />}
       <Facts facts={facts} />
+      <ContentArchive content={content} state={archive} jobs={jobs} />
       <section id="script" tabIndex={-1} className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={sectionHeading}>대본</h2>
-          {(currentRevision || editPolicy(state) !== 'readonly') && (
+          {!readOnly && (currentRevision || editPolicy(state) !== 'readonly') && (
             /* 별도 문서로 열어 뒤로 가기에서도 저장 전 beforeunload 확인을 받는다. */
             <a href={`/contents/edit?id=${contentId}`} className={button}>
               {editPolicy(state) === 'readonly' ? '버전 이력' : currentRevision ? '직접 편집 · 버전 이력' : '대본 직접 쓰기'}
@@ -134,7 +139,8 @@ function Details({ content, review }: { content: Content; review: ReviewProps })
           <Script
             key={currentRevision.revisionNo}
             review={review}
-            canApprove={state === 'AWAITING_SCRIPT_REVIEW'}
+            readOnly={readOnly}
+            canApprove={!readOnly && state === 'AWAITING_SCRIPT_REVIEW'}
             contentId={contentId}
             revisionNo={currentRevision.revisionNo}
           />
@@ -142,19 +148,19 @@ function Details({ content, review }: { content: Content; review: ReviewProps })
           <p>아직 대본이 없습니다</p>
         )}
       </section>
-      <Link href={`/channels/jobs?id=${channelId}`} className={button}>이 채널의 작업</Link>
-      <Link href={`/channels/contents?id=${channelId}`} className={button}>
+      {!readOnly && <Link href={`/channels/jobs?id=${channelId}`} className={button}>이 채널의 작업</Link>}
+      <Link href={`/channels/contents?id=${channelId}${archive.archived ? '&archived=true' : ''}`} className={button}>
         이 채널의 콘텐츠
       </Link>
-      <Link href={`/channels/conversations?id=${channelId}`} className={button}>
+      {!readOnly && <Link href={`/channels/conversations?id=${channelId}`} className={button}>
         GPT 작업실
-      </Link>
+      </Link>}
     </>
   );
 }
 
-function Script({ contentId, revisionNo, review, canApprove }: {
-  contentId: string; revisionNo: number; review: ReviewProps; canApprove: boolean;
+function Script({ contentId, revisionNo, review, canApprove, readOnly }: {
+  contentId: string; revisionNo: number; review: ReviewProps; canApprove: boolean; readOnly: boolean;
 }) {
   const { user } = useSession();
   const { data: revision, error, refetch } = useQuery({
@@ -199,11 +205,20 @@ function Script({ contentId, revisionNo, review, canApprove }: {
           <SceneItem key={scene.sceneId} scene={scene} />
         ))}
       </ol>
-      {(canApprove || review.compareFrom !== undefined) && (
+      {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
+      {!readOnly && (canApprove || review.compareFrom !== undefined) && (
         <ScriptReview key={revision.revisionId} revision={revision} canApprove={canApprove} {...review} />
       )}
     </>
   );
+}
+
+function ReadHistory({ revision, onDenied }: { revision: Revision; onDenied: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button className={button} aria-expanded={open} onClick={() => setOpen(!open)}>버전 이력</button>
+    {open && <History current={revision} onDenied={onDenied} />}
+  </>;
 }
 
 /** 장면 길이에 비례한 띠. 어느 장면이 긴지 읽지 않고 본다. 누르면 그 장면으로 간다. */

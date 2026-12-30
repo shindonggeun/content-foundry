@@ -1,12 +1,13 @@
 'use client';
 
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 import { listContents } from '@/api/conversations';
 import { STATES } from '@/contents/states';
 import Link from 'next/link';
 import { channelLabels } from '@/api/channel-names';
 import { useSession } from '@/session/auth-gate';
+import { ArchiveAction, useArchivedChannels } from './channel-archive';
 import { RenameChannelForm } from './channel-rename-form';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
@@ -16,7 +17,29 @@ import { useChannels } from './use-channels';
 
 export function ChannelList() {
   const { user } = useSession();
-  const channels = useChannels();
+  const client = useQueryClient();
+  const [archived, setArchived] = useState(false);
+  const [notice, setNotice] = useState<{ id: string; label: string; archived: boolean } | null>(null);
+  const active = useChannels();
+  const stored = useArchivedChannels(archived);
+  const channels = archived ? stored : active;
+
+  function changed(id: string, label: string, next: boolean) {
+    setNotice({ id, label, archived: next });
+    // 재조회가 늦거나 실패해도 방금 보관한 채널에서 새 작업을 시작하지 못하게 한다.
+    const queryKey = [next ? 'channels' : 'archived-channels', user.userId];
+    void client.cancelQueries({ queryKey });
+    client.setQueryData<typeof active.data>(queryKey, (cached) => cached && ({
+      ...cached,
+      pages: cached.pages.map((page) => ({
+        ...page,
+        items: page.items.filter((item) => item.channelId !== id),
+      })),
+    }));
+    void client.invalidateQueries({ queryKey: ['channels', user.userId] });
+    void client.invalidateQueries({ queryKey: ['archived-channels', user.userId] });
+  }
+
   const items = channels.data?.pages.flatMap((loaded) => loaded.items);
 
   return (
@@ -29,8 +52,22 @@ export function ChannelList() {
           </Link>
         )}
       </div>
+      <button type="button" className={button} onClick={() => {
+        setNotice(null);
+        setArchived(!archived);
+      }}>{archived ? '사용 중인 것 보기' : '보관한 것 보기'}</button>
+      {notice && (
+        <div className="rounded-xl bg-surface p-4 wrap-anywhere">
+          <p role="status">{notice.label} 채널을 {notice.archived ? '보관했습니다.' : '복원했습니다.'}</p>
+          {notice.archived && (
+            <ArchiveAction key={notice.id} kind="채널" id={notice.id} archived onSuccess={(next) => changed(notice.id, notice.label, next)} />
+          )}
+        </div>
+      )}
+      {archived && <h2 className="text-lg font-semibold">보관한 채널</h2>}
+      {archived && items?.length === 0 && !channels.error && <p>보관한 채널이 없습니다.</p>}
       {channels.isPending && <p role="status">채널을 불러오는 중입니다</p>}
-      {items && !channels.error && (
+      {!archived && items && !channels.error && (
         <section className="rounded-xl bg-surface p-4">
           <h2 className="text-lg font-semibold">첫 영상 만들기</h2>
           {items.length === 0 ? (
@@ -48,7 +85,12 @@ export function ChannelList() {
       {items && items.length > 0 && (
         <ul className={rows}>
           {channelLabels(items).map((item) => (
-            <ChannelItem key={item.channel.channelId} {...item} />
+            <ChannelItem
+              key={item.channel.channelId}
+              {...item}
+              archived={archived}
+              onSuccess={(next) => changed(item.channel.channelId, item.label, next)}
+            />
           ))}
         </ul>
       )}
@@ -75,7 +117,12 @@ export function ChannelList() {
   );
 }
 
-function ChannelItem({ channel, name, sharesName, label }: ReturnType<typeof channelLabels>[number]) {
+type ItemProps = ReturnType<typeof channelLabels>[number] & {
+  archived: boolean;
+  onSuccess: (next: boolean) => void;
+};
+
+function ChannelItem({ channel, name, sharesName, label, archived, onSuccess }: ItemProps) {
   const nameId = useId();
   const addressId = useId();
   const renameButton = useRef<HTMLButtonElement>(null);
@@ -107,45 +154,52 @@ function ChannelItem({ channel, name, sharesName, label }: ReturnType<typeof cha
         <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${label} 콘텐츠`} className={button}>
           콘텐츠
         </Link>
-        <Link href={`/contents/new?channel=${channel.channelId}`} aria-label={`${label} 주제 입력`} className={primaryButton}>
-          주제 입력
-        </Link>
-        <button className={button} aria-label={`${label} 이어하기`} aria-expanded={open} onClick={() => setOpen(!open)}>
-          이어하기
-        </button>
       </div>
-      {open && <Resume channelId={channel.channelId} />}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${label} 제작 설정`} className={button}>
-          제작 설정
-        </Link>
-        <Link href={`/channels/files?id=${channel.channelId}`} aria-label={`${label} 파일 보관함`} className={button}>
-          파일 보관함
-        </Link>
-        <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${label} 음악과 효과음`} className={button}>
-          음악과 효과음
-        </Link>
-        <Link href={`/channels/conversations?id=${channel.channelId}`} aria-label={`${label} GPT 작업실`} className={button}>
-          GPT 작업실
-        </Link>
-        <button
-          type="button"
-          ref={renameButton}
-          className={button}
-          aria-describedby={sharesName && showAddress ? `${nameId} ${addressId}` : nameId}
-          aria-expanded={editing}
-          aria-disabled={editing}
-          onClick={() => {
-            if (editing) return;
-            setSaved(false);
-            setEditing(true);
-          }}
-        >
-          채널 이름 바꾸기
-        </button>
-      </div>
-      {editing && <RenameChannelForm channel={channel} onClose={closeEditor} />}
-      {saved && <p role="status" className="text-sm text-muted">채널 이름을 저장했습니다.</p>}
+      {!archived && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <a href={`/contents/new?channel=${channel.channelId}`} aria-label={`${label} 주제 입력`} className={primaryButton}>
+              주제 입력
+            </a>
+            <button className={button} aria-label={`${label} 이어하기`} aria-expanded={open} onClick={() => setOpen(!open)}>
+              이어하기
+            </button>
+          </div>
+          {open && <Resume channelId={channel.channelId} />}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${label} 제작 설정`} className={button}>
+              제작 설정
+            </Link>
+            <Link href={`/channels/files?id=${channel.channelId}`} aria-label={`${label} 파일 보관함`} className={button}>
+              파일 보관함
+            </Link>
+            <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${label} 음악과 효과음`} className={button}>
+              음악과 효과음
+            </Link>
+            <Link href={`/channels/conversations?id=${channel.channelId}`} aria-label={`${label} GPT 작업실`} className={button}>
+              GPT 작업실
+            </Link>
+            <button
+              type="button"
+              ref={renameButton}
+              className={button}
+              aria-describedby={sharesName && showAddress ? `${nameId} ${addressId}` : nameId}
+              aria-expanded={editing}
+              aria-disabled={editing}
+              onClick={() => {
+                if (editing) return;
+                setSaved(false);
+                setEditing(true);
+              }}
+            >
+              채널 이름 바꾸기
+            </button>
+          </div>
+          {editing && <RenameChannelForm channel={channel} onClose={closeEditor} />}
+          {saved && <p role="status" className="text-sm text-muted">채널 이름을 저장했습니다.</p>}
+        </>
+      )}
+      <ArchiveAction kind="채널" id={channel.channelId} archived={archived} onSuccess={onSuccess} />
     </li>
   );
 }

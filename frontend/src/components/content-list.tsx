@@ -3,7 +3,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { listContentsIn, type ContentState } from '@/api/contents';
 import type { Content } from '@/api/conversations';
 import { GROUPS, STATES, statesIn, type Group } from '@/contents/states';
@@ -13,8 +13,8 @@ import { ErrorNotice } from './error-notice';
 import { Filter, filterBy, known } from './file-library';
 import { localTime } from './file-parts';
 import { Meta } from './meta';
-import { badge, button, heading, primaryButton, row, rowLink, rows, sectionHeading } from './styles';
-import { useChannelName } from './use-channels';
+import { badge, button, heading, input, primaryButton, row, rowLink, rows, sectionHeading } from './styles';
+import { useChannelArchiveState } from './channel-archive';
 
 const NOTES: Partial<Record<Group, string>> = {
   review: '정정이 필요한 콘텐츠는 여기 없고 전체에서만 보입니다.',
@@ -45,13 +45,16 @@ export function ContentList() {
 
 function Contents({ channelId, group }: { channelId: string; group: Group | null }) {
   const { user } = useSession();
-  const nameOfChannel = useChannelName(channelId);
+  const channel = useChannelArchiveState(channelId);
+  const params = useSearchParams();
+  const archived = params?.get('archived') === 'true';
+  const q = params?.get('q')?.trim() ?? '';
   // 서버는 상태를 하나씩만 거른다. 구분을 고르면 그 상태마다 한 쪽씩 받는다
   const states: (ContentState | null)[] = group ? statesIn(group) : [null];
   const contents = useInfiniteQuery({
-    queryKey: ['contents', user.userId, channelId, 'list', group],
+    queryKey: ['contents', user.userId, channelId, 'list', group, archived, q],
     queryFn: ({ pageParam, signal }) =>
-      Promise.all(pageParam.map(async (of) => ({ state: of.state, ...(await listContentsIn(channelId, of, signal)) }))),
+      Promise.all(pageParam.map(async (of) => ({ state: of.state, ...(await listContentsIn(channelId, { ...of, archived, q }, signal)) }))),
     initialPageParam: states.map((state) => ({ state, cursor: null as string | null })),
     getNextPageParam: (last) => {
       const left = last.filter(({ nextCursor }) => nextCursor !== null);
@@ -66,19 +69,29 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
   const count = sections.reduce((sum, { items }) => sum + items.length, 0);
   let result = '';
   if (contents.isPending) result = '콘텐츠를 불러오는 중입니다';
-  else if (loaded && count === 0 && !contents.hasNextPage) result = group ? '이 구분의 콘텐츠가 없습니다' : '콘텐츠가 없습니다';
-  else if (loaded) result = `불러온 콘텐츠 ${count}개${contents.hasNextPage ? ', 더 있습니다' : ''}`;
+  else if (loaded && count === 0 && !contents.hasNextPage) {
+    if (q) result = '검색 결과가 없습니다';
+    else if (group) result = '이 구분의 콘텐츠가 없습니다';
+    else result = archived ? '보관한 콘텐츠가 없습니다' : '콘텐츠가 없습니다';
+  } else if (loaded) result = `불러온 콘텐츠 ${count}개${contents.hasNextPage ? ', 더 있습니다' : ''}`;
 
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className={heading}>
-          콘텐츠 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
+          콘텐츠 <span className="font-normal wrap-anywhere text-muted">{channel.name ?? (channel.loading ? '' : channelId)}</span>
         </h1>
-        <Link href={`/contents/new?channel=${channelId}`} className={primaryButton}>
-          콘텐츠 만들기
-        </Link>
+        {!archived && !channel.loading && !channel.archived && !channel.unknown && (
+          <Link href={`/contents/new?channel=${channelId}`} className={primaryButton}>콘텐츠 만들기</Link>
+        )}
       </div>
+      {channel.archived && <p>보관한 채널입니다. 채널을 복원하기 전에는 읽기만 가능합니다.</p>}
+      {channel.unknown && <p role="alert">채널 상태를 확인할 수 없어 읽기만 가능합니다.</p>}
+      <Search key={q} q={q} />
+      <button className={button} onClick={() => setFilter('archived', archived ? '' : 'true')}>
+        {archived ? '사용 중인 것 보기' : '보관한 것 보기'}
+      </button>
+      {archived && <p>보관한 콘텐츠만 표시합니다. 콘텐츠를 열면 복원할 수 있습니다.</p>}
       <Filter label="구분" names={GROUPS} value={group} onChange={(value) => filterBy('group', value)} />
       {group && NOTES[group] && <p className="text-sm text-muted">{NOTES[group]}</p>}
       {/* 늘 있어야 거른 결과가 바뀐 것을 화면 낭독기가 읽는다 */}
@@ -118,6 +131,35 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
   );
 }
 
+function setFilter(name: 'archived' | 'q', value: string) {
+  const params = new URLSearchParams(window.location.search);
+  if (value) params.set(name, value);
+  else params.delete(name);
+  window.history.replaceState(null, '', `?${params}`);
+}
+
+function Search({ q }: { q: string }) {
+  const [text, setText] = useState(q);
+  return (
+    <form role="search" className="flex flex-col gap-2" onSubmit={event => {
+      event.preventDefault();
+      setFilter('q', text.trim());
+    }}>
+      <label>콘텐츠 검색
+        <input className={input} type="search" placeholder="주제 또는 현재 대본 제목" maxLength={200}
+          value={text} onChange={event => setText(event.target.value)} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button className={primaryButton}>검색</button>
+        {(q || text) && <button type="button" className={button} onClick={() => {
+          setText('');
+          setFilter('q', '');
+        }}>검색 지우기</button>}
+      </div>
+    </form>
+  );
+}
+
 function ContentItem({ content }: { content: Content }) {
   const id = useId();
   const { contentId, topic, state, currentRevision, createdAt, updatedAt } = content;
@@ -142,6 +184,7 @@ function ContentItem({ content }: { content: Content }) {
       <Meta
         id={`${id}-traits`}
         items={[
+          content.archivedAt && `보관 · ${localTime(content.archivedAt)}`,
           currentRevision ? `버전 ${currentRevision.revisionNo}` : '대본 없음',
           currentRevision && `장면 ${currentRevision.sceneCount}개`,
           <>
