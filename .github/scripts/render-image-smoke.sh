@@ -13,11 +13,15 @@ trap 'compose down -v' EXIT
 # Chromium 자식 프로세스가 생긴 뒤 tini가 그룹에 SIGTERM을 전달하는지 확인한다.
 compose up -d
 id=$(compose ps -q render)
+# Docker가 컨테이너에 속한 행을 거르려면 PID 열이 필요하다.
 for _ in {1..120}; do
-  if docker top "$id" -eo comm | grep -Ei 'chrome|headless' >/dev/null; then break; fi
+  children=$(docker top "$id" -eo pid,comm | awk 'tolower($2) ~ /chrome|headless/ {print $1}') || {
+    compose logs --tail 40 render
+    exit 1
+  }
+  if [[ -n $children ]]; then break; fi
   sleep 1
 done
-children=$(docker top "$id" -eo pid,comm | awk 'tolower($2) ~ /chrome|headless/ {print $1}')
 [[ -n $children ]]
 compose stop
 # CI 러너와 같은 호스트의 Docker에서 중단 직전 Chromium PID가 남지 않아야 한다.

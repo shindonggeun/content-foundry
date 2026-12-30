@@ -465,7 +465,7 @@ Jenkins 작업 `content-foundry-backup`(`Jenkinsfile-backup`)이 매일 새벽 4
 - 역할마다 Compose 프로젝트와 기본 네트워크가 따로다. API는 `content-foundry` 네트워크에서 온 `X-Forwarded-For`를 믿으므로(`AUTH_TRUSTED_PROXIES`) 두 역할을 그 네트워크에 넣지 않는다.
 - 두 역할에는 웹 서버가 없어 healthcheck도 없다. `up --wait`는 컨테이너가 시작하기만 하면 성공으로 끝나고, 설정이 틀려 재시작을 되풀이해도 0을 돌려준다. [기동은 로그로 확인한다](#올리는-순서).
 - 하나씩만 띄운다.
-- worker의 재시작 정책은 `on-failure:3`이다. 한도를 넘겨 멈추거나 서버를 재부팅하면 기동 상태를 확인하고 필요하면 손으로 올린다. 프로세스 재시작과 작업 회수는 별개다. orchestrator가 만료된 lease를 회수한다.
+- worker의 재시작 정책은 `unless-stopped`다. 직접 멈춘 컨테이너는 서버를 재부팅해도 자동으로 뜨지 않는다. 재시작이 반복되면 작업을 비우고 메모리 사용량과 한도를 확인한다. 프로세스 재시작과 작업 회수는 별개다. orchestrator가 만료된 lease를 회수한다.
 
 ### 작업 이미지 CI
 
@@ -608,7 +608,6 @@ orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤
 | 조건 | 맡을 곳 |
 | --- | --- |
 | 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
-| worker 자동 재시작 정책 | [작업 이미지 CI](#작업-이미지-ci)의 OOM 복구와 종료를 확인한 뒤 `unless-stopped`로 전환한다 |
 | orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 이 버전의 worker를 배포하기 전. 등록한 피드에 접속하므로 외부에서 온 글을 읽는 프로세스가 앱 계정을 쓴다. 맡을 이슈가 아직 없다 |
 | 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 이 버전의 worker를 배포하기 전. 피드의 호스트는 정해져 있지 않으므로 worker는 내부 대역만 막는다. 앱도 내부 주소를 막지만 지금 Compose는 막지 않는다 |
 | Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
