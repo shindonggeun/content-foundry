@@ -219,13 +219,14 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `login finished elsewhere is kept and the new one is revoked`() {
         val exit = login { start ->
             val connectionId = UUID.randomUUID()
-            val other = StoredTokens(connectionId, IssuedTokens("other", "other", clock.now, clock.now))
+            val other = StoredTokens(connectionId, IssuedTokens("other", "other-refresh", clock.now, clock.now.plusSeconds(3600)))
             file.locked(WAIT) { file.write(Credentials("host", "client", other)) }
             store.connect(connectionId, owner.userId)
             signIn(start)
         }
         assertEquals(1, exit)
         assertEquals("other", tokens!!.issued.access)
+        assertEquals("other-refresh", tokens!!.issued.refresh)
         assertEquals(owner.userId, store.find()!!.connectedBy)
         assertRevoked()
     }

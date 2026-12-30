@@ -35,6 +35,9 @@ class CredentialFileTest : ChatGptFixture() {
         if (posix) Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"))
         connect()
 
+        val stored = Files.readString(dir.resolve("credentials.json"))
+        assertFalse("access" in stored)
+        assertTrue("refresh-canary-1" in stored)
         val files = Files.list(dir).use { it.toList() }
         assertEquals(setOf("credentials.json", "credentials.lock"), files.map { it.fileName.toString() }.toSet())
         if (posix) {

@@ -46,6 +46,48 @@ class ChatGptAccessTest : ChatGptFixture() {
     }
 
     @Test
+    fun `legacy access is ignored and removed before sending the first refresh`() {
+        val id = connect()
+        val path = dir.resolve("credentials.json")
+        val old = """
+            {"hostId":"urn:uuid:host-canary","clientId":"${FakeAuthServer.CLIENT_ID}",
+             "tokens":{"connectionId":"$id","access":"legacy-access-canary","refresh":"refresh-canary-1",
+             "issuedAt":"${clock.now}","expiresAt":"${clock.now.plusSeconds(3600)}"}}
+        """.trimIndent()
+        Files.writeString(path, old)
+        assertNull(tokens!!.issued.access)
+        val marked = CountDownLatch(1)
+        server.onRefresh = {
+            if ("access" !in Files.readString(path) && tokens!!.refreshStartedAt != null) marked.countDown()
+            with(server) { it.replyTokens() }
+        }
+        assertTrue(access() == "access-canary-2")
+        assertEquals(0L, marked.count)
+        assertFalse("access" in Files.readString(path))
+        assertTrue(tokens!!.issued.refresh == "refresh-canary-2")
+        assertTrue(access() == "access-canary-2")
+        assertEquals(1, server.tokenRequests.size)
+    }
+
+    @Test
+    fun `retry deadline survives a cold read without falling back to disk access`() {
+        connect(expiresIn = Duration.ofMinutes(1))
+        server.onRefresh = { it.reply(503, "") }
+        assertTrue(access() == "access-canary-1")
+        val other = home.resolve("cold")
+        Files.createDirectory(other)
+        Files.copy(dir.resolve("credentials.json"), other.resolve("credentials.json"))
+        val cold = CredentialFile { other }
+        assertNull(cold.read()!!.tokens!!.issued.access)
+        assertRefused(AccessRefusal.TRY_LATER) { access(file = cold) }
+        assertEquals(1, server.tokenRequests.size)
+        clock.advance(Duration.ofMinutes(1))
+        server.onRefresh = { with(server) { it.replyTokens() } }
+        assertTrue(access(file = cold) == "access-canary-2")
+        assertEquals(2, server.tokenRequests.size)
+    }
+
+    @Test
     fun `expiring token is refreshed and both tokens are replaced`() {
         connect(expiresIn = Duration.ofMinutes(4))
         assertEquals("access-canary-2", access())
@@ -230,6 +272,8 @@ class ChatGptAccessTest : ChatGptFixture() {
         val failure = assertThrows(ConnectionException::class.java) { access(file = full) }
         assertNoSecret(failure)
         assertNotNull(tokens!!.refreshStartedAt)
+        assertNull(tokens!!.issued.access)
+        assertFalse("access" in Files.readString(dir.resolve("credentials.json")))
         assertEquals(1, server.tokenRequests.size)
         assertNeedsRelogin()
     }

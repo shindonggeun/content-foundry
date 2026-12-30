@@ -4,8 +4,22 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-/** 새로 발급된 토큰. 값이 로그에 찍히지 않도록 토큰을 담는 타입은 data class 로 만들지 않는다. */
-class IssuedTokens(val access: String, val refresh: String, val issuedAt: Instant, val expiresAt: Instant) {
+/** 파일로 복구할 수 있는 갱신 정보. refresh가 그대로인 응답도 새 발급으로 구별한다. */
+class RefreshGrant(val refresh: String, val issuedAt: Instant, val expiresAt: Instant, val generation: UUID) {
+    init {
+        require(refresh.isNotBlank())
+    }
+}
+
+/** access는 이 프로세스가 직접 받은 경우만 있다. 비밀값이 로그에 찍히지 않도록 data class로 만들지 않는다. */
+class IssuedTokens(val access: String?, val grant: RefreshGrant) {
+    constructor(access: String, refresh: String, issuedAt: Instant, expiresAt: Instant) :
+        this(access, RefreshGrant(refresh, issuedAt, expiresAt, UUID.randomUUID()))
+
+    val refresh get() = grant.refresh
+    val issuedAt get() = grant.issuedAt
+    val expiresAt get() = grant.expiresAt
+
     /** 이 시각이 지나면 갱신한다. 수명이 짧은 토큰을 받자마자 다시 갱신하지 않게 수명의 절반까지는 쓴다. */
     val refreshAt: Instant = expiresAt.minus(minOf(Duration.ofMinutes(5), Duration.between(issuedAt, expiresAt).dividedBy(2)))
 }

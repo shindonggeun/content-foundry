@@ -5,6 +5,7 @@ import foundry.domainlayer.connection.application.port.out.TokenFile
 import foundry.domainlayer.connection.domain.model.ConnectionException
 import foundry.domainlayer.connection.domain.model.Credentials
 import foundry.domainlayer.connection.domain.model.IssuedTokens
+import foundry.domainlayer.connection.domain.model.RefreshGrant
 import foundry.domainlayer.connection.domain.model.StoredTokens
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
@@ -34,11 +35,13 @@ import java.nio.file.attribute.UserPrincipalNotFoundException
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * 저장소 밖의 파일 하나에 토큰을 둔다. 현재 사용자만 읽을 수 있고, 바꿀 때는 통째로 교체한다.
+ * 저장소 밖의 파일 하나에 갱신 정보만 둔다. 현재 사용자만 읽을 수 있고, 바꿀 때는 통째로 교체한다.
  *
  * [location] 은 처음 쓸 때 확인한다. 이 연결을 쓰지 않는 프로세스는 폴더가 없어도 뜬다.
  */
@@ -55,7 +58,7 @@ class CredentialFile(location: () -> Path) : TokenFile {
         } catch (e: IOException) {
             throw ConnectionException("토큰 파일을 읽지 못했습니다(${e.javaClass.simpleName}).")
         }
-        return decode(bytes).also { if (it == null) log.warn("토큰 파일이 손상됐습니다. 다시 로그인해야 합니다") }
+        return decode(bytes, localAccess[file]).also { if (it == null) log.warn("토큰 파일이 손상됐습니다. 다시 로그인해야 합니다") }
     }
 
     /**
@@ -95,10 +98,30 @@ class CredentialFile(location: () -> Path) : TokenFile {
         } finally {
             Files.deleteIfExists(temporary)
         }
-        Unit
+        // 원자 교체와 디렉터리 동기화가 모두 끝난 뒤에만 같은 JVM에서 공유한다.
+        remember(credentials.tokens)
+    }
+
+    private class LocalAccess(val connectionId: UUID, val generation: UUID, val value: String)
+
+    private fun remember(tokens: StoredTokens?) {
+        val key = file
+        val issued = tokens?.issued
+        if (tokens == null || issued?.access == null || tokens.refreshStartedAt != null || issued.expiresAt <= issued.issuedAt) {
+            localAccess.remove(key)
+            return
+        }
+        val generation = issued.grant.generation
+        localAccess[key] = LocalAccess(tokens.connectionId, generation, issued.access)
+        // 만료 검사는 호출자의 시계로 한다. 호출이 끊겨도 메모리에 무기한 남기지 않는다.
+        val lifetime = Duration.between(issued.issuedAt, issued.expiresAt).coerceIn(Duration.ZERO, Duration.ofHours(1))
+        CompletableFuture.delayedExecutor(lifetime.toNanos(), NANOSECONDS).execute {
+            localAccess.computeIfPresent(key) { _, current -> current.takeUnless { it.generation == generation } }
+        }
     }
 
     override fun clearTokens() {
+        localAccess.remove(file)
         val saved = read()
         if (saved == null) {
             guarded { Files.deleteIfExists(file) }
@@ -159,6 +182,8 @@ class CredentialFile(location: () -> Path) : TokenFile {
     }
 
     companion object {
+        private val localAccess = ConcurrentHashMap<Path, LocalAccess>()
+
         /** 파일 잠금은 프로세스 사이에만 통하므로 같은 JVM 의 스레드는 이 잠금으로 막는다. */
         private val JVM_LOCK = ReentrantLock()
         private const val LOCK_POLL_MILLIS = 50L
@@ -229,9 +254,10 @@ class CredentialFile(location: () -> Path) : TokenFile {
             val root = json.createObjectNode().put("hostId", credentials.hostId)
             credentials.clientId?.let { root.put("clientId", it) }
             credentials.tokens?.let {
+                val grant = it.issued.grant
                 val tokens = root.putObject("tokens").put("connectionId", it.connectionId.toString())
-                    .put("access", it.issued.access).put("refresh", it.issued.refresh)
-                    .put("issuedAt", it.issued.issuedAt.toString()).put("expiresAt", it.issued.expiresAt.toString())
+                    .put("generation", grant.generation.toString()).put("refresh", grant.refresh)
+                    .put("issuedAt", grant.issuedAt.toString()).put("expiresAt", grant.expiresAt.toString())
                 it.refreshStartedAt?.let { at -> tokens.put("refreshStartedAt", at.toString()) }
                 it.retryAt?.let { at -> tokens.put("retryAt", at.toString()) }
             }
@@ -239,21 +265,29 @@ class CredentialFile(location: () -> Path) : TokenFile {
         }
 
         /** 한 값이라도 읽을 수 없으면 null. 갱신 표시를 놓치고 토큰을 쓰지 않게 한다. */
-        private fun decode(bytes: ByteArray): Credentials? = try {
+        private fun decode(bytes: ByteArray, cached: LocalAccess?): Credentials? = try {
             val root = json.readTree(bytes)
             Credentials(
                 hostId = root.get("hostId").stringValue(),
                 clientId = root.get("clientId")?.stringValue(),
                 tokens = root.get("tokens")?.let { tokens ->
+                    val id = UUID.fromString(tokens.get("connectionId").stringValue())
+                    // 예전 파일의 access는 무시하고 다음 잠금 쓰기에서 제거한다.
+                    val generation = tokens.get("generation")?.let { UUID.fromString(it.stringValue()) } ?: id
+                    val grant = RefreshGrant(
+                        refresh = tokens.get("refresh").stringValue(),
+                        issuedAt = tokens.instant("issuedAt")!!,
+                        expiresAt = tokens.instant("expiresAt")!!,
+                        generation = generation,
+                    )
+                    val started = tokens.instant("refreshStartedAt")
+                    val access = cached?.takeIf {
+                        started == null && it.connectionId == id && it.generation == generation
+                    }?.value
                     StoredTokens(
-                        connectionId = UUID.fromString(tokens.get("connectionId").stringValue()),
-                        issued = IssuedTokens(
-                            access = tokens.get("access").stringValue(),
-                            refresh = tokens.get("refresh").stringValue(),
-                            issuedAt = tokens.instant("issuedAt")!!,
-                            expiresAt = tokens.instant("expiresAt")!!,
-                        ),
-                        refreshStartedAt = tokens.instant("refreshStartedAt"),
+                        connectionId = id,
+                        issued = IssuedTokens(access, grant),
+                        refreshStartedAt = started,
                         retryAt = tokens.instant("retryAt"),
                     )
                 },

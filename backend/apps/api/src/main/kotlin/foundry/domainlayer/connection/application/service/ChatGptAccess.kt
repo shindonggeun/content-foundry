@@ -23,7 +23,7 @@ enum class AccessRefusal(val message: String) {
     OWNER_INACTIVE("ChatGPT 를 연결한 사용자가 활성 관리자가 아닙니다"),
     CONSENT_REQUIRED("예약 작업에 ChatGPT 구독을 쓰는 동의가 꺼져 있습니다"),
 
-    /** 토큰은 그대로다. 1분 뒤의 호출이 다시 시도한다. */
+    /** 일시적인 실패는 1분간 기다린다. 다른 JVM이 먼저 갱신했으면 다음 요청에서 새 세대를 읽는다. */
     TRY_LATER("ChatGPT 토큰을 지금 갱신할 수 없습니다"),
 }
 
@@ -32,7 +32,7 @@ class AccessRefusedException(val refusal: AccessRefusal) : ConnectionException(r
 /**
  * access token 을 내주는 유일한 입구. 받은 값은 저장하지 않고 요청 하나에만 쓴다.
  *
- * 호출마다 파일을 읽고 메모리에 두지 않으므로 해제가 바로 적용된다. 갱신은 파일 잠금 안에서 하나만 보낸다.
+ * 호출마다 파일의 연결과 발급 세대를 확인하므로 해제가 바로 적용된다. 갱신은 파일 잠금 안에서 하나만 보낸다.
  */
 @Service
 class ChatGptAccess(
@@ -51,9 +51,9 @@ class ChatGptAccess(
         requireNoTransaction()
         val connectionId = allowedConnection(requestedBy, purpose)
         val seen = readFile().tokens
-        if (seen?.connectionId == connectionId && !expiresSoon(seen)) return seen.issued.access
+        if (seen?.connectionId == connectionId) usable(seen)?.let { return it }
         // DB 에는 잠금을 푼 뒤 적는다. 그사이 해제되거나 새로 연결되면 조건이 맞지 않아 아무것도 바꾸지 않는다
-        return when (val outcome = file.locked(LOCK_WAIT) { renew(connectionId) }) {
+        return when (val outcome = file.locked(LOCK_WAIT) { renew(connectionId, seen?.issued?.grant?.generation) }) {
             is Outcome.Usable -> {
                 if (outcome.refreshed) record { connections.markRefreshed(connectionId) }
                 // 기다리는 동안 해제되거나 동의가 꺼졌을 수 있다
@@ -83,14 +83,15 @@ class ChatGptAccess(
     /** 파일이 없거나 읽을 수 없으면 폴더를 잘못 지정했거나 볼륨이 빠진 것일 수 있어 DB 를 바꾸지 않고 거절한다. */
     private fun readFile() = file.read() ?: throw AccessRefusedException(AccessRefusal.NOT_CONNECTED)
 
-    /** 잠금 안에서 다시 읽은 값으로 정한다. 기다리는 동안 다른 프로세스가 갱신했으면 그 토큰을 쓴다. */
-    private fun renew(connectionId: UUID): Outcome {
+    /** 잠금 안에서 다시 읽은 발급 세대가 바뀌었으면 같은 요청에서 연달아 갱신하지 않는다. */
+    private fun renew(connectionId: UUID, seenGeneration: UUID?): Outcome {
         val saved = readFile()
         // 전에 토큰을 지우고 DB 갱신에 실패했으면 여기서 DB 를 맞춘다
         val tokens = saved.tokens ?: return Outcome.Broken
         if (tokens.connectionId != connectionId) throw AccessRefusedException(AccessRefusal.NOT_CONNECTED)
         if (tokens.refreshStartedAt != null) return broken("refresh_interrupted")
-        if (!expiresSoon(tokens)) return Outcome.Usable(tokens.issued.access, refreshed = false)
+        usable(tokens)?.let { return Outcome.Usable(it, refreshed = false) }
+        if (tokens.issued.grant.generation != seenGeneration) throw AccessRefusedException(AccessRefusal.TRY_LATER)
         if (tokens.retryAt != null && clock.instant() < tokens.retryAt) return untilExpiry(tokens)
 
         file.write(saved.with(StoredTokens(connectionId, tokens.issued, refreshStartedAt = clock.instant())))
@@ -99,7 +100,7 @@ class ChatGptAccess(
             is RefreshResult.Refreshed -> {
                 // 저장이 끝난 토큰만 내준다. 저장하지 못한 refresh token 은 되찾을 수 없다
                 file.write(saved.with(StoredTokens(connectionId, result.tokens)))
-                Outcome.Usable(result.tokens.access, refreshed = true)
+                Outcome.Usable(checkNotNull(result.tokens.access), refreshed = true)
             }
             is RefreshResult.Unusable -> broken(result.reason)
             is RefreshResult.Deferred -> {
@@ -123,11 +124,15 @@ class ChatGptAccess(
     }
 
     private fun untilExpiry(tokens: StoredTokens): Outcome {
-        if (clock.instant() >= tokens.issued.expiresAt) throw AccessRefusedException(AccessRefusal.TRY_LATER)
-        return Outcome.Usable(tokens.issued.access, refreshed = false)
+        val access = tokens.issued.access
+        if (access == null || clock.instant() >= tokens.issued.expiresAt) throw AccessRefusedException(AccessRefusal.TRY_LATER)
+        return Outcome.Usable(access, refreshed = false)
     }
 
-    private fun expiresSoon(tokens: StoredTokens) = clock.instant() > tokens.issued.refreshAt
+    private fun usable(tokens: StoredTokens): String? = tokens.issued.access?.takeIf {
+        val now = clock.instant()
+        tokens.refreshStartedAt == null && now < tokens.issued.expiresAt && now <= tokens.issued.refreshAt
+    }
 
     /** 토큰 파일이 원본이다. DB 에 적지 못해도 결과를 바꾸지 않는다. */
     private fun record(update: () -> Unit) = try {
