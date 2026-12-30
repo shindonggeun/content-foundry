@@ -116,6 +116,7 @@ class AnswerStreamer(
         var savedAt = committedAt
         var saved = ""
         var next: TextEvent.NextRound? = null
+        fun remaining() = minOf(MAX_SILENCE - heardAt.elapsedNow(), MAX_TOTAL - startedAt.elapsedNow())
         while (true) {
             if (stopping) return SERVER_STOPPED
             if (next != null || savedAt.elapsedNow() >= SAVE_EVERY) {
@@ -136,6 +137,7 @@ class AnswerStreamer(
                     if (stopping) return SERVER_STOPPED
                     // 둘 중 하나라도 확인하지 못했으면 보내지 않고 다음 주기에 다시 본다
                     if (paused == false) {
+                        if (remaining() <= Duration.ZERO) return LOST
                         text.nextRound()
                         received.requests++
                         next.start()
@@ -145,7 +147,9 @@ class AnswerStreamer(
                 }
                 savedAt = time.markNow()
             }
-            val wait = (SAVE_EVERY - savedAt.elapsedNow()).coerceAtLeast(Duration.ZERO)
+            val timeLeft = remaining()
+            if (timeLeft <= Duration.ZERO) return LOST
+            val wait = minOf(SAVE_EVERY - savedAt.elapsedNow(), timeLeft).coerceAtLeast(Duration.ZERO)
             when (val event = stream.next(wait.toJavaDuration())) {
                 null -> Unit
                 is TextEvent.Progress -> heardAt = time.markNow()
@@ -174,7 +178,7 @@ class AnswerStreamer(
                 is TextEvent.ToolCalls -> return failed(text, TextFailure.PROVIDER_ERROR)
                 is TextEvent.Lost -> return LOST
             }
-            if (heardAt.elapsedNow() >= MAX_SILENCE || startedAt.elapsedNow() >= MAX_TOTAL) return LOST
+            if (remaining() <= Duration.ZERO) return LOST
             if (connection.idle >= HEARTBEAT_AFTER && !connection.send { heartbeat() }) return DISCONNECTED
         }
     }
@@ -231,8 +235,8 @@ class AnswerStreamer(
         /** 저장, 생존 표시, 중지 확인의 간격. 갑자기 죽으면 이만큼의 글을 잃는다. */
         val SAVE_EVERY = 2.seconds
 
-        val MAX_SILENCE = 3.minutes
-        val MAX_TOTAL = 10.minutes
+        val MAX_SILENCE = 5.minutes
+        val MAX_TOTAL = 15.minutes
         const val FINISH_ATTEMPTS = 3
         val FINISH_RETRY_DELAY = 300.milliseconds
 

@@ -50,6 +50,7 @@ internal class ChatGptText(
     override val model: String,
     /** 거절한 응답의 본문을 기다리는 시간. */
     private val errorBodyWait: Duration = Duration.ofSeconds(10),
+    private val reasoning: Map<String, String> = emptyMap(),
 ) : TextPort, AutoCloseable {
     private val log = LoggerFactory.getLogger(javaClass)
     private val http = Http(connectTimeout = Duration.ofSeconds(10))
@@ -93,6 +94,7 @@ internal class ChatGptText(
             put("store", false)
             put("stream", true)
             put("instructions", request.instructions)
+            if (reasoning.isNotEmpty()) put("reasoning", reasoning)
             val messages = request.messages.map {
                 val (role, type) = when (it.role) {
                     TextRole.USER -> "user" to "input_text"
@@ -211,10 +213,8 @@ internal class ChatGptText(
             }
         }
 
-        private fun rejection(): TextEvent.Failed {
-            val code = parseJson(errorBody.toByteArray())?.errorCode()
-            return failed(checkNotNull(head).status, code)
-        }
+        private fun rejection(): TextEvent.Failed =
+            failed(checkNotNull(head).status, parseJson(errorBody.toByteArray()))
 
         private fun read(data: String) {
             val event = parseJson(data.toByteArray()) ?: return
@@ -227,8 +227,8 @@ internal class ChatGptText(
                 }
                 "response.completed" -> ready += completed(event.get("response")?.get("output"))
                 "response.incomplete" -> ready += TextEvent.Failed(TextFailure.INCOMPLETE)
-                "response.failed" -> ready += failed(status = null, event.get("response")?.errorCode())
-                "error" -> ready += failed(status = null, event.errorCode() ?: safeErrorCode(event.text("code")))
+                "response.failed" -> ready += failed(status = null, event.get("response"))
+                "error" -> ready += failed(status = null, event)
                 else -> ready += TextEvent.Progress
             }
         }
@@ -248,9 +248,16 @@ internal class ChatGptText(
         }
 
         /** [status] 가 null 이면 이미 시작한 스트림 안에서 온 오류다. */
-        private fun failed(status: Int?, code: String?): TextEvent.Failed {
-            log.warn("ChatGPT 가 오류로 답했습니다. HTTP {} 코드 {}", status ?: 200, code)
-            return when {
+        private fun failed(status: Int?, envelope: JsonNode?): TextEvent.Failed {
+            val code = envelope?.errorCode() ?: safeErrorCode(envelope?.text("code"))
+            val error = envelope?.get("error") ?: envelope?.get("detail") ?: envelope
+            val param = error?.text("param") ?: envelope?.text("param")
+            val rejectedReasoning = reasoning.isNotEmpty() && (status == null || status in 400..499) &&
+                (param == "reasoning" || param?.startsWith("reasoning.") == true)
+            // 일부 스트림 오류는 필드 이름 없이 요청을 거절한 코드만 돌려준다
+            val rejectedRequest = reasoning.isNotEmpty() && status == null && param == null &&
+                (code in REQUEST_REJECTION_CODES || error?.text("type") == "invalid_request_error")
+            val failure = when {
                 status == 429 || code in LIMIT_CODES -> {
                     val kind = if (code == RATE_LIMIT_CODE) LimitKind.RATE_LIMIT else LimitKind.USAGE_LIMIT
                     // 초 단위만 읽는다. 날짜로 오면 기본 기간을 쓴다
@@ -260,9 +267,16 @@ internal class ChatGptText(
                 code?.endsWith("user_not_eligible") == true -> TextEvent.Failed(TextFailure.NOT_ELIGIBLE)
                 // 연결 상태는 바꾸지 않는다. 토큰이 정말 끊겼는지는 다음 갱신이 확인한다
                 status == 401 -> TextEvent.Failed(TextFailure.RELOGIN_REQUIRED)
-                status in 400..499 -> TextEvent.Failed(TextFailure.REJECTED)
+                rejectedReasoning || rejectedRequest || status in 400..499 -> TextEvent.Failed(TextFailure.REJECTED)
                 else -> TextEvent.Failed(TextFailure.PROVIDER_ERROR)
             }
+            val message = when {
+                failure.reason != TextFailure.REJECTED -> "ChatGPT 가 오류로 답했습니다."
+                rejectedReasoning -> "ChatGPT 가 추론 설정을 거절했습니다."
+                else -> "ChatGPT 가 요청을 거절했습니다."
+            }
+            log.warn("{} HTTP {} 사유 {}", message, status ?: 200, failure.reason)
+            return failure
         }
     }
 
@@ -271,6 +285,9 @@ internal class ChatGptText(
         val SEND_WAIT: Duration = Duration.ofSeconds(35)
         const val RATE_LIMIT_CODE = "rate_limit_exceeded"
         val LIMIT_CODES = setOf(RATE_LIMIT_CODE, "subscription_sharing_usage_limit_exceeded")
+        val REQUEST_REJECTION_CODES = setOf(
+            "invalid_request_error", "invalid_parameter", "invalid_value", "unsupported_parameter", "unsupported_value",
+        )
 
         fun failureOf(refusal: AccessRefusal) = when (refusal) {
             AccessRefusal.NOT_CONNECTED -> TextFailure.NOT_CONNECTED

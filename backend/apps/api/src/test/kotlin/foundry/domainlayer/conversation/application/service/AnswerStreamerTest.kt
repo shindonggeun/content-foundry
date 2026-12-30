@@ -96,25 +96,25 @@ class AnswerStreamerTest {
     }
 
     @Test
-    fun `three minutes of silence is a lost response`() {
+    fun `five minutes of silence is a lost response`() {
         run(text("부분"))
         assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, "부분")
-        assertEquals(3.minutes, elapsed)
+        assertEquals(5.minutes, elapsed)
     }
 
     /** 첫 글자까지 오래 생각하는 모델을 끊지 않는다. */
     @Test
     fun `provider that reports progress is not silent`() {
-        run(silence(170), event(TextEvent.Progress), silence(170), text("답"), event(TextEvent.Completed))
+        run(silence(290), event(TextEvent.Progress), silence(290), text("답"), event(TextEvent.Completed))
         assertEnded(AnswerState.COMPLETED, null, "답")
-        assertEquals(340.seconds, elapsed)
+        assertEquals(580.seconds, elapsed)
     }
 
     @Test
-    fun `an answer never takes more than ten minutes`() {
+    fun `an answer never takes more than fifteen minutes`() {
         run(*Array(100) { { time += 60.seconds; TextEvent.Delta("$it ") } })
-        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, (0..9).joinToString("") { "$it " })
-        assertEquals(10.minutes, elapsed)
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST, (0..14).joinToString("") { "$it " })
+        assertEquals(15.minutes, elapsed)
     }
 
     @Test
@@ -151,9 +151,10 @@ class AnswerStreamerTest {
     /** 토큰이나 첫 글자를 기다리는 동안에도 살아 있다고 적고, 프록시가 끊지 않게 보낸다. */
     @Test
     fun `waiting for the first text sends heartbeats and signs of life`() {
-        run(silence(60), text("답"), event(TextEvent.Completed))
-        assertEquals(30, store.kept.size)
-        assertEquals(6, client.events.count { it == "heartbeat" })
+        run(silence(240), text("답"), event(TextEvent.Completed))
+        assertEquals(120, store.kept.size)
+        assertEquals(24, client.events.count { it == "heartbeat" })
+        assertEnded(AnswerState.COMPLETED, null, "답")
     }
 
     @Test
@@ -354,6 +355,16 @@ class AnswerStreamerTest {
         run(text("비밀 글"), event(TextEvent.Completed))
         assertFalse("${store.lastAnswer.id}" in output, output.all)
         assertFalse("비밀 글" in output || "바다" in output, output.all)
+    }
+
+    @Test
+    fun `rejection after a tool round is stored and sends no further request`() {
+        withTools { NOTHING_FOUND }
+        run(text("부분"), search, event(TextEvent.Failed(TextFailure.REJECTED)), text("답"))
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.REJECTED, "부분")
+        assertEquals("finished INTERRUPTED", client.events.last())
+        assertEquals(2, starts)
+        assertEquals(emptyList<String>(), limits.pauses)
     }
 
     /** 도구를 쓰기 전의 글만 남은 답변을 완료로 보이지 않는다. */

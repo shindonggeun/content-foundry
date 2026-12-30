@@ -65,6 +65,33 @@ class TextConfigTest {
     }
 
     @Test
+    fun `reasoning settings are independent`() {
+        val chatGpt = api.withPropertyValues("TEXT_PROVIDER=chatgpt", "CHATGPT_MODEL=gpt-test-1")
+        chatGpt.withPropertyValues("CHATGPT_REASONING_MODE=pro").run {
+            assertEquals(mapOf("mode" to "pro"), it.getBean(TextSettings::class.java).reasoning())
+        }
+        for (effort in listOf("low", "medium", "high", "xhigh", "max")) {
+            chatGpt.withPropertyValues("CHATGPT_REASONING_EFFORT=$effort").run {
+                assertEquals(mapOf("effort" to effort), it.getBean(TextSettings::class.java).reasoning())
+            }
+        }
+        chatGpt.withPropertyValues("CHATGPT_REASONING_MODE= ", "CHATGPT_REASONING_EFFORT=").run {
+            assertTrue(it.getBean(TextSettings::class.java).reasoning().isEmpty())
+        }
+    }
+
+    @Test
+    fun `unknown reasoning settings stop startup without revealing their values`() {
+        for (setting in listOf("CHATGPT_REASONING_MODE", "CHATGPT_REASONING_EFFORT")) {
+            api.withPropertyValues("$setting=setting-canary").run {
+                val messages = generateSequence(it.startupFailure) { e -> e.cause }.map { e -> e.message.orEmpty() }.toList()
+                assertTrue(messages.any { message -> setting in message })
+                assertFalse(messages.any { message -> "setting-canary" in message })
+            }
+        }
+    }
+
+    @Test
     fun `unknown provider stops startup`() {
         assertEquals("\${TEXT_PROVIDER:fake}", yaml.toMap()["foundry.text.provider"])
         listOf("", "openai", "none").forEach { provider ->
