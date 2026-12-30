@@ -19,6 +19,7 @@ class Conversation(
     val messageCount: Int,
     val createdAt: Instant,
     val lastMessageAt: Instant?,
+    val archivedAt: Instant? = null,
 )
 
 /** [answer] 는 [TextRole.ASSISTANT] 에만 있다. [template] 은 템플릿으로 보낸 질문에만 있고, [text] 는 변수를 채운 글이다. */

@@ -35,10 +35,14 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestMethod
 import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
@@ -53,6 +57,7 @@ class ConversationResponse(
     val messageCount: Int,
     val createdAt: Instant,
     val lastMessageAt: Instant?,
+    val archivedAt: Instant?,
 )
 
 class ConversationPageResponse(val items: List<ConversationResponse>, val nextCursor: String?)
@@ -142,6 +147,8 @@ class ConversationController(
         @RequestParam(required = false) contentId: String?,
         @RequestParam(required = false) cursor: String?,
         @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) archived: String? = null,
+        @RequestParam(required = false) q: String? = null,
     ): ConversationPageResponse {
         val page = conversations.list(
             session.actor,
@@ -149,9 +156,30 @@ class ConversationController(
             contentId?.let { parseUuid("contentId", it) },
             cursor?.let { parseTimeCursor(it, ::ConversationPosition) },
             parseLimit(limit),
+            archived?.let { it.toBooleanStrictOrNull() ?: invalid("archived", "true 나 false 여야 합니다") } ?: false,
+            q?.trim()?.also { text -> SEARCH.problem(text)?.let { invalid("q", it) } },
         )
         return ConversationPageResponse(page.items.map { it.toResponse() }, page.next?.let { timeCursor(it.createdAt, it.id) })
     }
+
+    @PatchMapping("/api/v1/conversations/{conversationId}", consumes = [MediaType.APPLICATION_JSON_VALUE])
+    fun rename(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable conversationId: String,
+        request: HttpServletRequest,
+    ): ConversationResponse {
+        val id = parseUuid("conversationId", conversationId)
+        val title = request.readTextFields(NEW_TITLE).getValue("title")
+        return conversations.rename(session.actor, id, title, request.traceId).toResponse()
+    }
+
+    @RequestMapping("/api/v1/conversations/{conversationId}/archive", method = [RequestMethod.PUT, RequestMethod.DELETE])
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun archive(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable conversationId: String,
+        request: HttpServletRequest,
+    ) = conversations.archive(session.actor, parseUuid("conversationId", conversationId), request.method == "PUT", request.traceId)
 
     @GetMapping("/api/v1/conversations/{conversationId}")
     fun get(
@@ -218,12 +246,15 @@ class ConversationController(
         messageCount = messageCount,
         createdAt = createdAt,
         lastMessageAt = lastMessageAt,
+        archivedAt = archivedAt,
     )
 
     private companion object {
         val CONTENT_ID = TextField("contentId", 36..36, UUID_TEXT, required = false)
         val TITLE = TextField("title", 1..100, ONE_LINE_TEXT, required = false)
 
+        val NEW_TITLE = TextField("title", 1..100, ONE_LINE_TEXT)
+        val SEARCH = TextField("q", 1..200, ONE_LINE_TEXT)
         val SEQ = Regex("[1-9][0-9]{0,8}")
         const val CURSOR_PROBLEM = "앞 응답의 nextCursor 여야 합니다"
     }

@@ -30,7 +30,7 @@ import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
 private const val CONVERSATION_COLUMNS =
-    "c.id, c.channel_id, c.content_id, c.title, c.created_by, c.message_count, c.created_at, c.last_message_at"
+    "c.id, c.channel_id, c.content_id, c.title, c.created_by, c.message_count, c.created_at, c.last_message_at, c.archived_at"
 
 private const val MESSAGE_COLUMNS =
     "id, seq, role, body, created_at, state, reason, provider, model, omitted_messages, stop_requested_at, finished_at, " +
@@ -87,12 +87,16 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         contentId: UUID?,
         after: ConversationPosition?,
         limit: Int,
+        archived: Boolean,
+        q: String?,
     ): List<Conversation> = jdbc
         .sql(
             """
             SELECT $CONVERSATION_COLUMNS FROM conversations c
             WHERE c.channel_id = :channelId
               ${if (contentId == null) "" else "AND c.content_id = :contentId"}
+              AND (c.archived_at IS NOT NULL) = :archived
+              AND (CAST(:q AS text) IS NULL OR strpos(lower(c.title), lower(:q)) > 0)
               AND (c.created_at, c.id) < (:afterCreatedAt, :afterId)
             ORDER BY c.created_at DESC, c.id DESC
             LIMIT :limit
@@ -100,11 +104,27 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         )
         .param("channelId", channelId)
         .param("contentId", contentId)
+        .param("archived", archived)
+        .param("q", q)
         .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
         .param("afterId", (after ?: START).id)
         .param("limit", limit)
         .query { rs, _ -> rs.toConversation() }
         .list()
+
+    override fun rename(conversationId: UUID, title: String): Conversation = jdbc
+        .sql("UPDATE conversations AS c SET title = :title WHERE c.id = :id RETURNING $CONVERSATION_COLUMNS")
+        .param("title", title)
+        .param("id", conversationId)
+        .query { rs, _ -> rs.toConversation() }
+        .single()
+
+    override fun setArchived(conversationId: UUID, archived: Boolean) {
+        jdbc.sql("UPDATE conversations SET archived_at = CASE WHEN :archived THEN clock_timestamp() END WHERE id = :id")
+            .param("archived", archived)
+            .param("id", conversationId)
+            .update()
+    }
 
     /** 이 대화를 FK 로 가리키는 행의 INSERT 는 막지 않는다. */
     override fun lock(conversationId: UUID): Conversation = jdbc
@@ -330,6 +350,7 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         messageCount = getInt("message_count"),
         createdAt = instant("created_at"),
         lastMessageAt = instantOrNull("last_message_at"),
+        archivedAt = instantOrNull("archived_at"),
     )
 
     private fun ResultSet.toMessage() = Message(

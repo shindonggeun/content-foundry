@@ -115,7 +115,7 @@ class ManualAnswerService(
         val stored = transactions.execute {
             requests.run(RequestScope(actor.userId, channelId), request) {
                 requireFormat(text, format)
-                val locked = conversations.lock(conversationId)
+                val locked = conversations.lockForNewTurn(conversationId)
                 if (conversations.hasStreamingAnswer(conversationId)) throw answerInProgress()
                 val turn = conversations.appendImportedTurn(locked, question, titleOf(question), text, importedFrom)
                 val answerId = turn.answer.id

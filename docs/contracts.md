@@ -152,6 +152,7 @@
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
+| GPT 대화 관리 | `PATCH /api/v1/conversations/{id}`, `PUT/DELETE /api/v1/conversations/{id}/archive` | 편집 권한이 있는 생성자가 제목을 바꾸고 보관하거나 복원함. 목록은 보관 여부와 제목으로 검색. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |
 | 채널 말투 | `GET/PUT /api/v1/channels/{id}/writing-style` | 말투, 대상 시청자, 피할 표현. 변경은 `OWNER`만, `If-Match` 필수 |
 | 소재 출처 | `POST/GET /api/v1/channels/{id}/topic-sources`, `PUT /api/v1/topic-sources/{id}/archive` | 등록한 RSS만 읽는다. 등록과 보관은 `OWNER`만 |
@@ -191,7 +192,7 @@
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
@@ -455,6 +456,14 @@
 - 메시지와 진행 중인 답변을 커밋한 뒤 공급사를 부른다. 도구를 쓰지 않으면 한 번이고, 도구를 쓰면 앞 응답이 온전히 끝났을 때만 결과를 붙인 새 요청이 이어진다. 그 요청을 보내기 직전에 중지, 서버 종료, 공급사의 멈춤을 다시 확인하고, 확인하지 못하면 보내지 않는다. 실패했거나 결과를 모르는 요청은 다시 보내지 않는다. 같은 `Idempotency-Key`로 다시 보내면 공급사를 부르지 않고 저장된 상태를 돌려준다.
 - 대화 조회의 한 쪽은 `limit`보다 적을 수 있다. 최근 메시지부터 고르다가 고른 글의 합이 400,000자에 닿으면 멈추고, 적어도 한 건은 준다. 끝은 메시지 수가 아니라 `nextCursor`가 `null`인 것으로 안다.
 - 화면은 답변 글 속의 외부 이미지를 불러오지 않는다. 읽은 원문의 지시문에 속은 모델이 대화 내용을 이미지 주소에 실으면, 불러오는 것만으로 밖에 나간다.
+
+#### 제목 변경과 보관 (#177)
+
+- `PATCH /api/v1/conversations/{id}`는 `title` 하나를 필수로 받고 제목을 바꾼 뒤 대화를 200으로 돌려준다. 보관한 대화도 바꿀 수 있다. 제목은 한 줄 1~100자다. 제어 문자, 짝 없는 surrogate, 공백만 있는 값은 400이다. 제목이 같으면 현재 대화를 돌려준다.
+- 같은 대화의 `PUT /archive`는 보관, `DELETE /archive`는 복원이다. 두 요청의 응답은 본문 없이 204이며 이미 요청한 상태여도 같다. 보관 시 `archivedAt`에 시각을 기록하고 반복 보관 시 그대로 둔다. 복원하면 `null`이다. 예전에 저장한 대화 생성 응답에는 이 필드가 빠질 수 있다.
+- 제목 변경·보관·복원은 `EDIT_CONTENT` 권한이 있는 대화 생성자만 할 수 있다. 세션과 CSRF 토큰이 필요하다. 채널 멤버가 아니면 404, 채널 멤버지만 편집 권한이 없거나 생성자가 아니면 403이다. 세 요청에 `If-Match`와 `Idempotency-Key`는 필요 없다. 실제 변경은 각각 `CONVERSATION_RENAMED`, `CONVERSATION_ARCHIVED`, `CONVERSATION_RESTORED`로 감사 기록에 남는다.
+- 채널의 대화 목록에서 `archived=true`는 보관한 대화만, `archived=false` 또는 생략은 미보관 대화만 반환한다. `q`는 양끝 공백을 뺀 한 줄 1~200자다. 대화 제목에 대소문자 구분 없이 포함되는 글을 찾으며 `%`와 `_`도 문자 그대로 비교한다. `contentId`와 함께 거를 수 있고 기존 커서 순서를 유지한다.
+- 답변이 진행 중이면 보관은 409 `ANSWER_IN_PROGRESS`다. 120초 넘게 저장이 없는 답변은 `INTERRUPTED`로 끝낸 뒤 판단한다. 보관한 대화에 새 메시지를 보내거나 새 답변을 가져오면 409 `CONTENT_STATE_CONFLICT`다. 이미 저장한 요청은 보관한 뒤에도 같은 키와 요청으로 다시 받을 수 있다. 채널의 기존 권한으로 상세 조회, 프롬프트 내보내기, 답변을 초안으로 저장하는 기능을 계속 쓸 수 있다.
 
 **응답 스트림**: `text/event-stream`이고 `data`는 JSON 한 줄이다. `POST`의 응답이라 `EventSource`가 아니라 `fetch`로 읽는다.
 

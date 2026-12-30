@@ -103,18 +103,9 @@ class DraftPostgresTest @Autowired constructor(
 
     @Test
     fun `picked answer becomes the next revision`() {
-        val template = UUID.randomUUID()
-        jdbc.sql("INSERT INTO prompt_templates (id, channel_id) VALUES (?, ?)").params(template, channel).update()
-        jdbc.sql(
-            """
-            INSERT INTO prompt_template_versions (channel_id, template_id, version, name, body)
-            VALUES (?, ?, 1, '이름', '{{주제}} 대본')
-            """,
-        ).params(channel, template).update()
-        text.reset(TextEvent.Delta("결과입니다.\n```json\n${sampleDraft.toBody()}\n```"), TextEvent.Completed)
-        val path = "/api/v1/conversations/$conversation/messages"
-        val question = """{"template":{"templateId":"$template","version":1,"variables":{"주제":"해저 케이블"}}}"""
-        val answer = answerId(request(port, "POST", path, *session.headers, "Idempotency-Key", randomKey(), body = question))
+        val (template, answer) = answerWithTemplate(
+            TextEvent.Delta("결과입니다.\n```json\n${sampleDraft.toBody()}\n```"), TextEvent.Completed,
+        )
 
         val response = save(answer)
         val saved = response.json("DraftSaved", 201)
@@ -141,17 +132,49 @@ class DraftPostgresTest @Autowired constructor(
 
     @Test
     fun `imported answer is saved with its service`() {
-        val body = mapOf(
-            "importedFrom" to "GEMINI", "question" to "질문", "answer" to sampleDraft.toBody(), "format" to "SCRIPT_DRAFT",
-        )
-        val imported = request(
-            port, "POST", "/api/v1/conversations/$conversation/imports", *session.headers, "Idempotency-Key", randomKey(),
-            body = Contracts.json.writeValueAsString(body),
-        ).json("ImportedTurn", 201)
-        save(imported["answer"]["messageId"].asString()).json("DraftSaved", 201)
+        val imported = importDraft(sampleDraft.toBody())
+        val answer = imported.at("/answer/messageId").asString()
+        save(answer).json("DraftSaved", 201)
         val source = revision(1)["source"]
+        assertEquals("$conversation", source["conversationId"].asString())
+        assertEquals(answer, source["messageId"].asString())
         assertEquals("GEMINI", source["importedFrom"].asString())
-        listOf("provider", "model", "template").forEach { assertTrue(source[it].isNull, it) }
+        listOf("provider", "model", "sceneSeq", "template").forEach { assertTrue(source[it].isNull, it) }
+    }
+
+    @Test
+    fun `archive preserves both draft sources and allows saving from them`() {
+        val generatedText = "생성한 답변\n```json\n${sampleDraft.toBody()}\n```\n"
+        val (_, generated) = answerWithTemplate(TextEvent.Progress, TextEvent.Delta(generatedText), TextEvent.Completed)
+        val importedText = "가져온 답변\t\n```json\n${changed.toBody()}\n```\n"
+        val imported = importDraft(importedText).at("/answer/messageId").asString()
+        val path = "/api/v1/conversations/$conversation"
+        fun detail() = request(port, "GET", path, *session.headers).json("ConversationDetail")
+        val before = detail()
+        assertEquals(generatedText, before.at("/messages/1/text").asString())
+        assertEquals(importedText, before.at("/messages/3/text").asString())
+
+        val answers = listOf(generated, imported)
+        val drafts = listOf(sampleDraft, changed)
+        val revisions = answers.mapIndexed { i, answer ->
+            save(answer, version = i + 1).json("DraftSaved", 201)
+            revision(i + 1)
+        }
+
+        assertEquals(204, request(port, "PUT", "$path/archive", *session.headers).statusCode())
+        assertEquals(before["messages"], detail()["messages"])
+        answers.forEachIndexed { i, answer ->
+            val prior = revisions[i]
+            assertEquals(prior, revision(i + 1))
+            save(answer, version = i + 3).json("DraftSaved", 201)
+            val archivedSave = revision(i + 3)
+            assertEquals(prior["source"], archivedSave["source"])
+            assertEquals(prior["contentHash"], archivedSave["contentHash"])
+            assertEquals(drafts[i], archivedSave.toDraft())
+        }
+        assertEquals(204, request(port, "DELETE", "$path/archive", *session.headers).statusCode())
+        assertEquals(before, detail())
+        assertEquals(1, text.requests.size)
     }
 
     @Test
@@ -427,6 +450,30 @@ class DraftPostgresTest @Autowired constructor(
 
     private fun answer(text: String, conversation: UUID = this.conversation) =
         answer(TextEvent.Delta(text), TextEvent.Completed, conversation = conversation)
+
+    private fun answerWithTemplate(vararg events: TextEvent): Pair<UUID, String> {
+        val template = UUID.randomUUID()
+        jdbc.sql("INSERT INTO prompt_templates (id, channel_id) VALUES (?, ?)").params(template, channel).update()
+        jdbc.sql(
+            """
+            INSERT INTO prompt_template_versions (channel_id, template_id, version, name, body)
+            VALUES (?, ?, 1, '이름', '{{주제}} 대본')
+            """,
+        ).params(channel, template).update()
+        text.opening = events.toList()
+        val path = "/api/v1/conversations/$conversation/messages"
+        val question = """{"template":{"templateId":"$template","version":1,"variables":{"주제":"해저 케이블"}}}"""
+        val response = request(port, "POST", path, *session.headers, "Idempotency-Key", randomKey(), body = question)
+        return template to answerId(response)
+    }
+
+    private fun importDraft(answer: String): JsonNode {
+        val body = mapOf("importedFrom" to "GEMINI", "question" to "질문", "answer" to answer, "format" to "SCRIPT_DRAFT")
+        return request(
+            port, "POST", "/api/v1/conversations/$conversation/imports", *session.headers, "Idempotency-Key", randomKey(),
+            body = Contracts.json.writeValueAsString(body),
+        ).json("ImportedTurn", 201)
+    }
 
     /** 공급사가 [events] 로 답한 답변의 ID. */
     private fun answer(vararg events: TextEvent, conversation: UUID = this.conversation): String {
