@@ -140,8 +140,8 @@ for (const { name, ...profile } of profiles) {
   });
 }
 
-for (const width of [360, 1280]) {
-  test(`가짜 API로 수동 선택을 확인한 뒤 올린 영상만 장면에 연결한다 (${width}px)`, async ({ page }) => {
+for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as const) {
+  test(`가짜 API로 ${watch ? '폴더 감시를' : '수동 선택을'} 확인한 뒤 올린 영상만 장면에 연결한다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const contentId = randomUUID();
     const channelId = randomUUID();
@@ -232,8 +232,32 @@ for (const width of [360, 1280]) {
       return route.abort();
     });
 
+    if (watch) {
+      await page.addInitScript(({ name, base64 }) => {
+        const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+        let scans = 0;
+        Object.defineProperty(window, 'showDirectoryPicker', { value: async () => ({
+          name: '장면 영상', queryPermission: async () => 'granted',
+          async *values() {
+            if (++scans === 1) return;
+            for (const filename of [name, '복사본.mp4']) {
+              yield { kind: 'file', name: filename, getFile: async () =>
+                new File([bytes], filename, { lastModified: 1, type: 'video/mp4' }) };
+            }
+          },
+        }) });
+      }, { name: file.name, base64: file.buffer.toString('base64') });
+    }
     await page.goto(`/scene-videos?id=${contentId}`);
-    await page.getByLabel('영상 파일 선택', { exact: true }).setInputFiles(file);
+    if (watch) {
+      await page.getByRole('button', { name: '영상 폴더 선택' }).click();
+      await expect(page.getByText('다운로드가 끝났는지 확인 중…')).toBeVisible();
+      await expect(page.getByLabel(`${file.name} 제작 도구`)).toBeVisible({ timeout: 12000 });
+      await expect(page.getByText('복사본.mp4')).toHaveCount(0);
+      await page.getByRole('button', { name: '폴더 감시 중지' }).click();
+    } else {
+      await page.getByLabel('영상 파일 선택', { exact: true }).setInputFiles(file);
+    }
     await page.getByLabel(`${file.name} 제작 도구`).selectOption('MUSE');
     await page.getByLabel(`${file.name} 워터마크`).selectOption(visibleWatermark ? 'yes' : 'no');
     const confirm = page.getByRole('button', { name: '확인하고 연결', exact: true });

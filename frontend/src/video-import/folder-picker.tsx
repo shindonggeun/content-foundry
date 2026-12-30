@@ -1,0 +1,75 @@
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react';
+import { button } from '@/components/styles';
+import { FolderWatch, type VideoFolder } from './folder-watch';
+
+type Picker = (options: { mode: 'read'; startIn: 'downloads' }) => Promise<VideoFolder>;
+const picker = () => (window as Window & { showDirectoryPicker?: Picker }).showDirectoryPicker;
+const subscribe = () => () => {};
+const fallback = '폴더를 읽을 수 없습니다. 권한을 확인하고 폴더를 다시 고르거나 영상 파일을 직접 선택하세요.';
+
+export function FolderPicker({ onFiles }: { onFiles: (files: File[]) => void }) {
+  const supported = useSyncExternalStore(subscribe, () => typeof picker() === 'function', () => false);
+  const [folder, setFolder] = useState<VideoFolder | null>(null);
+  const [message, setMessage] = useState('');
+  const [choosing, setChoosing] = useState(false);
+  const deliver = useEffectEvent(onFiles);
+
+  async function select() {
+    const choose = picker();
+    if (!choose) return;
+    setChoosing(true);
+    try {
+      const selected = await choose.call(window, { mode: 'read', startIn: 'downloads' });
+      setMessage('기존 파일 확인 중…');
+      setFolder(selected);
+    } catch (error) {
+      setMessage(error instanceof DOMException && error.name === 'AbortError' ? '' : fallback);
+    } finally {
+      setChoosing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!folder) return;
+    const controller = new AbortController();
+    const watch = new FolderWatch();
+    let timer: number | undefined;
+    function stop() {
+      controller.abort();
+      window.clearTimeout(timer);
+    }
+    function leave() {
+      stop();
+      setFolder(null);
+      setMessage('');
+    }
+    async function poll(directory: VideoFolder) {
+      try {
+        const { files, waiting } = await watch.scan(directory, controller.signal);
+        if (controller.signal.aborted) return;
+        if (files.length) deliver(files);
+        setMessage(waiting ? '다운로드가 끝났는지 확인 중…' : '새 MP4 영상 확인 중');
+        timer = window.setTimeout(() => void poll(directory), 2000);
+      } catch {
+        if (controller.signal.aborted) return;
+        setFolder(null);
+        setMessage(fallback);
+      }
+    }
+    void poll(folder);
+    window.addEventListener('pagehide', leave);
+    return () => {
+      stop();
+      window.removeEventListener('pagehide', leave);
+    };
+  }, [folder]);
+
+  if (!supported) return <p className="text-sm text-muted">폴더 감시를 지원하지 않는 브라우저에서는 영상 파일을 직접 선택하세요.</p>;
+  return <div className="flex min-w-0 flex-col items-start gap-2">
+    <p className="text-sm">다운로드 안에 영상 전용 하위 폴더를 만들어 고르세요. 이 화면이 열려 있는 동안 그 폴더에 새로 저장되는 MP4만 제안합니다. 확인 전에는 올리지 않습니다.</p>
+    {folder ? <button type="button" className={button} onClick={() => { setFolder(null); setMessage(''); }}>
+      폴더 감시 중지
+    </button> : <button type="button" className={button} disabled={choosing} onClick={select}>영상 폴더 선택</button>}
+    <p role="status" className="text-sm wrap-anywhere">{folder && <bdi>{folder.name} · </bdi>}{message}</p>
+  </div>;
+}
