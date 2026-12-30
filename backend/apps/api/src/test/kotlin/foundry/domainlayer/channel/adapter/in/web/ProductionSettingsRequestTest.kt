@@ -28,7 +28,7 @@ class ProductionSettingsRequestTest @Autowired constructor(
 ) {
     private lateinit var session: TestSession
     private val path = "/api/v1/channels/${UUID.randomUUID()}/production-settings"
-    private val schema = Contracts.openApiSchema("ProductionSettingsValues")
+    private val schema = Contracts.openApiSchema("ChannelProductionSettingsValues")
 
     @BeforeEach
     fun login() {

@@ -473,7 +473,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ProductionSettingsValues' }
+            schema: { $ref: '#/components/schemas/ChannelProductionSettingsValues' }
       responses:
         '200':
           description: 저장한 뒤의 현재 설정
@@ -3362,8 +3362,23 @@ components:
         audio: { type: boolean, const: false }
         text: { type: [string, 'null'] }
         problem: { type: [string, 'null'] }
+    ChannelProductionSettingsValues:
+      description: 이전 클라이언트가 defaultVideoTool을 생략하면 기존 값을 유지한다
+      type: object
+      additionalProperties: false
+      required: [voiceId, captionPresetId, targetDurationSeconds, targetSceneCount, productionModePriority, discoveryTime, dailyTopicCount, defaultPublishTime]
+      properties:
+        defaultVideoTool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
+        voiceId: { $ref: '#/components/schemas/ProductionSettingsValues/properties/voiceId' }
+        captionPresetId: { $ref: '#/components/schemas/ProductionSettingsValues/properties/captionPresetId' }
+        targetDurationSeconds: { $ref: '#/components/schemas/ProductionSettingsValues/properties/targetDurationSeconds' }
+        targetSceneCount: { $ref: '#/components/schemas/ProductionSettingsValues/properties/targetSceneCount' }
+        productionModePriority: { $ref: '#/components/schemas/ProductionSettingsValues/properties/productionModePriority' }
+        discoveryTime: { $ref: '#/components/schemas/ProductionSettingsValues/properties/discoveryTime' }
+        dailyTopicCount: { $ref: '#/components/schemas/ProductionSettingsValues/properties/dailyTopicCount' }
+        defaultPublishTime: { $ref: '#/components/schemas/ProductionSettingsValues/properties/defaultPublishTime' }
     ProductionSettingsValues:
-      description: 운영자가 정하는 값. defaultVideoTool 생략 시 기존 값을 유지한다
+      description: 기존 제작 설정 화면이 편집하는 공통 필드
       type: object
       additionalProperties: false
       required:
@@ -3376,7 +3391,6 @@ components:
         - dailyTopicCount
         - defaultPublishTime
       properties:
-        defaultVideoTool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
         voiceId:
           description: 등록된 음색의 ID. 고르지 않았으면 null 이고, 음성을 만드는 쪽은 다른 음색으로 대신하지 않는다
           type: [string, 'null']
@@ -3414,7 +3428,7 @@ components:
         usingDefaults: { description: 운영자가 저장한 적이 없어 기본값을 쓰고 있으면 true, type: boolean }
         updatedAt: { $ref: '#/components/schemas/UtcInstant' }
         zoneId: { description: 시각을 해석하는 채널 시간대. 여기서는 바꿀 수 없다, type: string }
-        settings: { $ref: '#/components/schemas/ProductionSettingsValues' }
+        settings: { $ref: '#/components/schemas/ChannelProductionSettingsValues' }
     WritingStyleValues:
       description: 운영자가 정하는 말투. 템플릿의 채널_말투, 채널_시청자, 채널_피할표현 에 채운다. 변경 요청은 모든 필드를 보낸다. 보이지 않는 태그 문자와 방향 제어 문자는 받지 않는다
       type: object
