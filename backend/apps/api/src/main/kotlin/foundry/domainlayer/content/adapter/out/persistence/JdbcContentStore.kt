@@ -187,6 +187,9 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .param("contentHash", contentHash)
             .update()
         insertScenes(content.channelId, revisionId, draft.scenes)
+        if (replacedSeq != null) {
+            copyUnchangedVideos(checkNotNull(content.currentRevision).id, revisionId, replacedSeq)
+        }
         // 출처가 장면의 자리를 FK 로 가리켜 장면보다 먼저 넣을 수 없다
         source?.let { insertSource(content.channelId, revisionId, it, replacedSeq) }
         return jdbc
@@ -240,6 +243,20 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             VALUES $rows
             """,
         ).params(values).update()
+    }
+
+    // 장면 하나를 교체한 경우에만 나머지 자리의 내용이 동일하다고 보장된다.
+    private fun copyUnchangedVideos(previous: UUID, revisionId: UUID, replacedSeq: Int) {
+        jdbc.sql(
+            """
+            INSERT INTO scene_videos (channel_id, scene_id, asset_id, tool, visible_watermark, width, height, duration_ms)
+            SELECT v.channel_id, n.id, v.asset_id, v.tool, v.visible_watermark, v.width, v.height, v.duration_ms
+            FROM scenes p
+            JOIN scene_videos v ON v.scene_id = p.id AND v.channel_id = p.channel_id
+            JOIN scenes n ON n.channel_id = p.channel_id AND n.seq = p.seq
+            WHERE p.revision_id = ? AND n.revision_id = ? AND p.seq <> ?
+            """,
+        ).params(previous, revisionId, replacedSeq).update()
     }
 
     private fun insertSource(channelId: UUID, revisionId: UUID, source: RevisionSource, replacedSeq: Int?) {

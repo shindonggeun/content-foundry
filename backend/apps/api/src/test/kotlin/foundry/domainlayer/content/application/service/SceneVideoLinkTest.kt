@@ -1,0 +1,246 @@
+package foundry.domainlayer.content.application.service
+
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.application.port.out.ContentStore
+import foundry.domainlayer.content.domain.model.ContentState
+import foundry.support.AssetClient
+import foundry.support.ReviewedScript
+import foundry.support.StorageApiTest
+import foundry.support.TestFile
+import foundry.support.TestSession
+import foundry.support.addMember
+import foundry.support.addUser
+import foundry.support.asset
+import foundry.support.concurrently
+import foundry.support.errorWithoutTraceId
+import foundry.support.json
+import foundry.support.newChannel
+import foundry.support.request
+import foundry.support.setContentState
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
+import java.io.File
+import java.net.http.HttpResponse
+import java.util.UUID
+
+/** #151. 합성 영상만 로컬 MinIO에 넣는다. 첫 장면은 5초, 둘째는 7초다. */
+@StorageApiTest
+class SceneVideoLinkTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
+    private val jdbc: JdbcClient,
+    private val passwords: PasswordHasher,
+    beans: BeanFactory,
+    private val contents: ContentStore,
+    private val approvals: ScriptApprovals,
+    private val service: ContentService,
+    private val transaction: TransactionTemplate,
+) {
+    private val owner = jdbc.addUser(passwords, admin = true)
+    private val session = owner.openSession(port)
+    private val files = AssetClient(port, session)
+    private val channel = newChannel(port, session)
+    private val script = ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = true), channel)
+    private val revision = script.edit()
+    private val scenes = checkNotNull(contents.findRevisionByMember(script.content, 1, owner.id)).scenes
+    private val base = "/api/v1/revisions/${revision.id}"
+    private val path = "$base/scenes/${scenes.first().id}/video"
+    private val clip = sample("scene-tone.mp4", 5000)
+    private val longClip = sample("scene-silent.mp4", 7000)
+
+    private fun sample(name: String, duration: Int) = TestFile(
+        "VIDEO", "video/mp4",
+        File("src/test/kotlin/foundry/domainlayer/content/application/service/$name").readBytes(), duration,
+    )
+
+    private fun get(user: TestSession = session) = request(port, "GET", "$base/scene-videos", *user.headers)
+    private fun HttpResponse<String>.tag() = headers().firstValue("ETag").orElseThrow()
+    private fun body(id: UUID, width: Int = 180, duration: Int = 5000, watermark: Boolean = true) =
+        """{"assetId":"$id","tool":"GOOGLE_FLOW","visibleWatermark":$watermark,"width":$width,"height":320,"durationMs":$duration}"""
+
+    private fun put(id: UUID, tag: String, user: TestSession = session, json: String = body(id)) =
+        request(port, "PUT", path, *user.headers, "If-Match", tag, body = json)
+
+    private fun delete(tag: String, user: TestSession = session) =
+        request(port, "DELETE", path, *user.headers, "If-Match", tag)
+
+    @Test
+    fun `replacing one scene carries over only the other video`() {
+        val id = files.imported(channel, longClip)
+        val first = put(id, get().tag(), json = body(id, duration = 7000))
+        val second = "$base/scenes/${scenes.last().id}/video"
+        val linked = request(port, "PUT", second, *session.headers, "If-Match", first.tag(), body = body(id, duration = 7000))
+        val source = jdbc.answerOf(port, session, channel)
+        val scene = scenes.last()
+        val updated = checkNotNull(transaction.execute {
+            service.replaceScene(
+                channel, script.content, linked.tag().trim('"').toInt(), scene.id,
+                scene.content.copy(caption = "새 자막"), owner.id, "trace", source,
+            )
+        })
+        val next = "/api/v1/revisions/${checkNotNull(updated.currentRevision).id}/scene-videos"
+        val result = request(port, "GET", next, *session.headers).json("SceneVideos")
+        assertEquals(1, result["remainingScenes"].asInt())
+        assertEquals(linked.json("SceneVideos").at("/scenes/0/video"), result.at("/scenes/0/video"))
+        assertTrue(result.at("/scenes/1/video").isNull)
+        assertEquals(404, get().statusCode())
+    }
+
+    @Test
+    fun `database rejects invalid sources even on direct writes`() {
+        fun reject(id: UUID, duration: Int = 7000) {
+            assertThrows(DataIntegrityViolationException::class.java) {
+                jdbc.sql(
+                    """
+                    INSERT INTO scene_videos (channel_id, scene_id, asset_id, tool, visible_watermark, width, height, duration_ms)
+                    VALUES (?, ?, ?, 'MUSE', false, 180, 320, ?)
+                    """,
+                ).params(channel, scenes.last().id, id, duration).update()
+            }
+        }
+        reject(files.created(channel, longClip))
+        reject(files.imported(channel, TestFile.png()))
+        reject(files.imported(newChannel(port, session), longClip))
+        reject(files.imported(channel, clip))
+        reject(files.imported(channel, longClip), 6999)
+    }
+
+    @Test
+    fun `all scenes ready does not approve the content and metadata edits invalidate approval`() {
+        val id = files.imported(channel, longClip)
+        val first = put(id, get().tag(), json = body(id, duration = 7000))
+        val second = "$base/scenes/${scenes.last().id}/video"
+        val linked = request(port, "PUT", second, *session.headers, "If-Match", first.tag(), body = body(id, duration = 7000))
+        val status = linked.json("SceneVideos")
+        assertEquals(0, status["remainingScenes"].asInt())
+        assertTrue(status["scenes"].all { it["ready"].asBoolean() })
+        assertNotEquals(ContentState.APPROVED, contents.findByMember(script.content, owner.id)?.state)
+        jdbc.setContentState(script.content, ContentState.APPROVED)
+        val changed = put(id, linked.tag(), json = body(id, duration = 7000, watermark = false))
+        assertNotEquals(linked.tag(), changed.tag())
+        assertEquals(ContentState.ASSETS_PENDING, contents.findByMember(script.content, owner.id)?.state)
+        assertTrue(changed.json("SceneVideos").at("/scenes/1/video/visibleWatermark").asBoolean())
+    }
+
+    @Test
+    fun `link replace and unlink preserve the script and source but invalidate the final video`() {
+        val approval = script.decide(revision)
+        val editor = jdbc.addUser(passwords)
+        jdbc.addMember(channel, editor, "EDITOR")
+        val edit = editor.openSession(port)
+        val original = files.imported(channel, clip)
+        val other = files.imported(channel, longClip)
+        val initial = get()
+        val empty = initial.json("SceneVideos")
+        assertEquals(2, empty["remainingScenes"].asInt())
+        assertTrue(empty.at("/scenes/0/video").isNull)
+        val linked = put(original, initial.tag(), edit)
+        val ready = linked.json("SceneVideos")
+        assertEquals(1, ready["remainingScenes"].asInt())
+        assertTrue(ready.at("/scenes/0/ready").asBoolean())
+        val video = ready.at("/scenes/0/video")
+        assertEquals(original.toString(), video["assetId"].asString())
+        assertEquals("GOOGLE_FLOW", video["tool"].asString())
+        assertTrue(video["visibleWatermark"].asBoolean())
+        assertEquals(false, video["includeSourceAudio"].asBoolean())
+        assertEquals(ready, get().json("SceneVideos"))
+        assertNotEquals(initial.tag(), linked.tag())
+        assertEquals(409, delete(initial.tag()).statusCode())
+
+        // 최종 승인 API가 아직 없어 상태만 재현한다. 같은 값을 다시 보내면 승인을 보존한다.
+        jdbc.setContentState(script.content, ContentState.APPROVED)
+        fun state() = contents.findByMember(script.content, owner.id)?.state
+        assertEquals(linked.tag(), put(original, linked.tag()).tag())
+        assertEquals(ContentState.APPROVED, state())
+        val changed = put(other, linked.tag(), edit, body(other, duration = 7000, watermark = false))
+        assertEquals(false, changed.json("SceneVideos").at("/scenes/0/video/visibleWatermark").asBoolean())
+        assertEquals(ContentState.ASSETS_PENDING, state())
+        assertEquals(409, put(original, linked.tag()).statusCode())
+        assertEquals(other.toString(), get().json("SceneVideos").at("/scenes/0/video/assetId").asString())
+        jdbc.setContentState(script.content, ContentState.APPROVED)
+        val removed = delete(changed.tag(), edit)
+        assertEquals(empty, removed.json("SceneVideos"))
+        assertEquals(ContentState.ASSETS_PENDING, state())
+        assertEquals(removed.tag(), delete(removed.tag()).tag())
+        assertNotEquals(initial.tag(), removed.tag())
+        assertEquals(approval, approvals.findEffective(channel, revision.id)?.id)
+        assertArrayEquals(clip.bytes, files.content(original).body())
+        assertEquals("READY", files.get(other).asset(200)["status"].asString())
+    }
+
+    @Test
+    fun `reject unauthorised cross channel pending non video and unsuitable clips without changing the version`() {
+        val outsider = jdbc.addUser(passwords)
+        val viewer = outsider.openSession(port)
+        assertEquals(404, get(viewer).statusCode())
+        jdbc.addMember(channel, outsider, "VIEWER")
+        val tag = get(viewer).tag()
+        val id = files.imported(channel, clip)
+        val foreign = files.imported(newChannel(port, session), clip)
+        assertEquals(403, put(id, tag, viewer).statusCode())
+        assertEquals(403, delete(tag, viewer).statusCode())
+        val missing = put(UUID.randomUUID(), tag)
+        val hidden = put(foreign, tag)
+        assertEquals(404, hidden.statusCode())
+        assertEquals(errorWithoutTraceId(missing), errorWithoutTraceId(hidden))
+        assertEquals(422, put(files.created(channel, clip), tag).statusCode())
+        assertEquals(422, put(files.imported(channel, TestFile.png()), tag).statusCode())
+        assertEquals(422, put(id, tag, json = body(id, width = 181)).statusCode())
+        assertEquals(422, put(id, tag, json = body(id, duration = 4999)).statusCode())
+        // 7초라고 다시 적어도 파일 등록 때 적은 길이는 5초다.
+        val second = "$base/scenes/${scenes.last().id}/video"
+        assertEquals(422, request(port, "PUT", second, *session.headers, "If-Match", tag, body = body(id, duration = 7000)).statusCode())
+        assertEquals(400, request(port, "DELETE", path, *session.headers).statusCode())
+        assertEquals(400, put(id, "*").statusCode())
+        assertEquals(400, put(id, tag, json = body(id).replace("true", "null")).statusCode())
+        assertEquals(400, put(id, tag, json = body(id).replace("{", """{"includeSourceAudio":true,""")).statusCode())
+        assertEquals(tag, get().tag())
+        jdbc.setContentState(script.content, ContentState.SCHEDULED)
+        assertEquals(409, put(id, tag).statusCode())
+        assertEquals(tag, get().tag())
+    }
+
+    @Test
+    fun `old revisions and unrelated scenes are hidden and writes require csrf`() {
+        val id = files.imported(channel, clip)
+        val before = get().tag()
+        val wrong = "$base/scenes/${UUID.randomUUID()}/video"
+        assertEquals(404, request(port, "PUT", wrong, *session.headers, "If-Match", before, body = body(id)).statusCode())
+        assertEquals(403, request(port, "DELETE", path, "Cookie", session.cookie, "If-Match", before).statusCode())
+        script.edit()
+        assertEquals(404, get().statusCode())
+        assertEquals(404, put(id, before).statusCode())
+    }
+
+    @Test
+    fun `archived contents and channels allow reads only even on an empty scene`() {
+        val id = files.imported(channel, clip)
+        for (target in listOf("contents/${script.content}", "channels/$channel")) {
+            val archive = "/api/v1/$target/archive"
+            assertEquals(204, request(port, "PUT", archive, *session.headers).statusCode())
+            val tag = get().tag()
+            assertEquals(409, delete(tag).statusCode())
+            assertEquals(409, put(id, tag).statusCode())
+            assertEquals(204, request(port, "DELETE", archive, *session.headers).statusCode())
+        }
+    }
+
+    @Test
+    fun `only one concurrent writer can consume the same version`() {
+        val ids = listOf(clip, longClip).map { files.imported(channel, it) }
+        val tag = get().tag()
+        val results = concurrently(2) { put(ids[it], tag) }
+        assertEquals(listOf(200, 409), results.map { it.statusCode() }.sorted())
+        assertEquals(results.single { it.statusCode() == 200 }.body(), get().body())
+    }
+}
