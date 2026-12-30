@@ -528,6 +528,36 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertEquals("0/1", jdbc.poolUsage(pool))
     }
 
+    /** #46. 한 계정에서도 월 크레딧과 하루 횟수는 서로의 예약이나 다음 기간 잔액에 영향을 주지 않는다. */
+    @Test
+    fun `monthly credit reservations race independently of daily quota and settle in the original month`() {
+        val account = TestAccount(jdbc, SourceMode.OFFICIAL_API)
+        account.price(UsageUnit.USD)
+        account.price(UsageUnit.QUOTA_UNITS)
+        val month = account.pool("100", PeriodUnit.MONTH, UsageUnit.USD)
+        val day = account.pool("1", PeriodUnit.DAY, UsageUnit.QUOTA_UNITS)
+        ledger.observe(month, BigDecimal("0.37"), now, now)
+        ledger.observe(day, BigDecimal.ONE, now, now)
+        val daily = account.command().copy(unit = UsageUnit.QUOTA_UNITS)
+        held(daily)
+        val answers = account.race(2) {
+            ledger.reserve(account.command("0.37").copy(unit = UsageUnit.USD), now)
+        }
+        val credit = answers.filterIsInstance<Reservation.Held>().single().request
+        assertEquals(BudgetRefusal.EXHAUSTED, answers.filterIsInstance<Reservation.Refused>().single().reason)
+        assertTrue(ledger.markSubmitting(credit.id, now))
+        assertEquals(listOf("0.37/0", "1/0"), listOf(month, day).map(jdbc::poolUsage))
+
+        val next = Instant.parse("2026-12-31T15:00:00Z") // 서울의 1월 1일 0시
+        val command = account.command("1").copy(unit = UsageUnit.USD)
+        assertRefused(BudgetRefusal.OBSERVATION_MISSING, command, next)
+        val january = account.periods(PeriodUnit.MONTH).last()
+        ledger.observe(january, BigDecimal.ONE, next, next)
+        held(command, next)
+        ledger.settle(credit.id, account.receipt(credit, "0.35"), next)
+        assertEquals(listOf("0/0.35", "1/0", "1/0"), listOf(month, january, day).map(jdbc::poolUsage))
+    }
+
     /** P1-21. 다음 기간을 연 뒤에 온 비용은 그 기간의 한도를 쓰지 않고, 초과했으면 지금의 한도도 막는다. */
     @Test
     fun `a late settlement lands in the period that reserved it`() {
