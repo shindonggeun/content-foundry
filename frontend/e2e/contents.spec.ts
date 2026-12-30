@@ -81,3 +81,116 @@ for (const [what, url, lost] of [
     await expect(items(page)).toHaveCount(1);
   });
 }
+
+for (const width of [360, 1280]) {
+  test.describe(`첫 영상 ${width}px`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test('채널 등록부터 연결 없이 대본 작업을 시작하고 다시 로그인해 이어간다', async ({ page }) => {
+      // 다른 시험이 만든 채널은 첫 등록까지만 숨긴다. 등록부터는 로컬 API를 그대로 쓴다.
+      const writes: string[] = [];
+      await page.route('**/api/v1/**', async (route) => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (!['GET', 'HEAD'].includes(request.method())) {
+          writes.push(path);
+          if (!/\/(login|logout|channels|topics|contents|conversations)$/.test(path)) return route.abort();
+        }
+        return route.continue();
+      });
+      await page.route('**/api/v1/channels', route => route.fulfill({ json: { items: [], nextCursor: null } }));
+      await logIn(page, '/');
+      await expect(page.getByText('볼 수 있는 채널이 없습니다')).toBeVisible();
+      await expect(page.getByRole('heading', { name: '첫 영상 만들기' })).toBeVisible();
+      await expectNoOverflow(page);
+      await page.unroute('**/api/v1/channels');
+      await page.getByRole('link', { name: '채널 등록' }).click();
+      const slug = newSlug();
+      await page.getByLabel('slug').fill(slug);
+      await page.getByRole('button', { name: '등록' }).click();
+      await page.getByRole('link', { name: `${slug} 주제 입력` }).click();
+      await expect(page.getByText(/필수 · 예시/)).toBeVisible();
+      await expect(page.getByLabel('제목')).toHaveJSProperty('required', true);
+      await page.getByLabel('제목').fill(TITLE);
+      await expectNoOverflow(page);
+      await page.getByRole('button', { name: '만들기' }).click();
+      const next = page.getByRole('link', { name: '대본 작성하기' });
+      await expect(next).toBeVisible();
+      const detail = page.url();
+      const id = new URL(detail).searchParams.get('id');
+      await next.click();
+      await expect(page.getByRole('heading', { name: TITLE, exact: true })).toBeVisible();
+      await expect(page.getByText(/ChatGPT 계정을 연결하지 않아도/)).toBeVisible();
+      await expectNoOverflow(page);
+      const created = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/conversations'));
+      await page.getByRole('button', { name: '대본 작업 시작' }).click();
+      expect((await created).postDataJSON()).toEqual({ contentId: id });
+      await page.getByLabel('직접 쓴 요청').fill('이 주제로 1분짜리 대본을 써 주세요.');
+      await expect(page.getByRole('button', { name: '프롬프트 복사' })).toBeEnabled();
+      const answer = page.getByLabel('외부 답변 붙여넣기');
+      await answer.fill('아직 저장하지 않은 대본');
+      await expectNoOverflow(page);
+      // 다른 탭에서 답변을 복사해 돌아오며 상세 조회가 일시적으로 실패한다.
+      const contentPath = `**/api/v1/contents/${id}`;
+      await page.route(contentPath, route => route.fulfill({
+        status: 503, json: { code: 'INTERNAL_ERROR', message: '일시 오류', traceId: 'test', details: [] },
+      }));
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+      const retry = page.getByRole('button', { name: '콘텐츠 다시 확인' });
+      await expect(retry).toBeVisible();
+      await expect(answer).toHaveValue('아직 저장하지 않은 대본');
+      await page.unroute(contentPath);
+      await retry.click();
+      await expect(retry).toHaveCount(0);
+      await expect(page.getByLabel('직접 쓴 요청')).toHaveValue('이 주제로 1분짜리 대본을 써 주세요.');
+      await page.getByRole('button', { name: '로그아웃' }).click();
+      await expect(page.getByLabel('로그인 ID')).toBeVisible();
+      await logIn(page);
+      await page.getByRole('button', { name: `${slug} 이어하기` }).click();
+      await page.getByRole('link', { name: new RegExp(TITLE) }).click();
+      await expect(page).toHaveURL(detail);
+      await page.reload();
+      await expect(next).toBeVisible();
+      await expectNoOverflow(page);
+      expect(writes.map(path => path.split('/').pop())).toEqual([
+        'login', 'channels', 'topics', 'contents', 'conversations', 'logout', 'login',
+      ]);
+    });
+
+    test('처리 중, 차단, 수정 필요 상태와 쓰기 권한 부족을 구분한다', async ({ page }) => {
+      await logIn(page);
+      const slug = newSlug();
+      await createChannel(page, slug);
+      await page.getByRole('link', { name: `${slug} 주제 입력` }).click();
+      const channel = new URL(page.url()).searchParams.get('channel');
+      await page.route('**/channels/*/topics', route => route.fulfill({
+        status: 403, json: { code: 'CHANNEL_ACCESS_DENIED', message: '권한 부족', traceId: 'test', details: [] },
+      }));
+      await page.getByLabel('제목').fill(TITLE);
+      await page.getByRole('button', { name: '만들기' }).click();
+      await expect(notice(page)).toContainText('채널 관리자에게 편집 권한을 요청하세요');
+      await expectNoOverflow(page);
+      const id = '7616f878-21c7-4499-a197-df2960aa0f00';
+      const path = `**/api/v1/contents/${id}`;
+      await page.route(path + '/events', route => route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' }));
+      let state = '';
+      await page.route(path, route => route.fulfill({ json: {
+        contentId: id, channelId: channel, state, topic: { title: TITLE }, currentRevision: null, version: 1,
+        createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+      } }));
+      for (const [value, reason] of [
+        ['RENDERING', '한 편의 영상으로 합치고'],
+        ['BLOCKED', '차단 사유와 오류 코드'],
+        ['CORRECTION_REQUIRED', '관리자에게 수정할 부분'],
+        ['REVIEW_REQUIRED', '영상 검수 화면은 아직 제공되지 않습니다'],
+      ]) {
+        state = value;
+        await page.goto(`/contents/view?id=${id}`);
+        const guide = page.getByRole('region', { name: '영상 제작 안내' });
+        await expect(guide).toContainText(reason);
+        await expect(guide.getByRole('link')).toHaveAttribute('href', `/channels/jobs?id=${channel}`);
+        await expectNoOverflow(page);
+      }
+    });
+  });
+}
