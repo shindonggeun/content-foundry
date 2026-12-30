@@ -23,6 +23,9 @@ export function CurrentRevisionVideoImport() {
   const { revision } = guide.data;
   return <VideoFileSelection
     key={`${user.userId}:${contentId}:${revision.revisionId}`}
+    userId={user.userId}
+    contentId={contentId}
+    revisionId={revision.revisionId}
     revisionNo={revision.revisionNo}
     scenes={revision.scenes}
     refreshFailed={!!guide.error}

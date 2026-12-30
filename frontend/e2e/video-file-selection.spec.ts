@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
 import { expectNoOverflow, logIn, newSlug } from './support';
@@ -137,5 +137,112 @@ for (const { name, ...profile } of profiles) {
       await expect(blue).toHaveCount(0);
       expect(sideEffects).toEqual([]);
     });
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`가짜 API로 수동 선택을 확인한 뒤 올린 영상만 장면에 연결한다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const contentId = randomUUID();
+    const channelId = randomUUID();
+    const revisionId = randomUUID();
+    const sceneId = randomUUID();
+    const assetId = randomUUID();
+    const file = video('밤하늘.mp4', 0);
+    const scene = { ...scenes[0], sceneId, seq: 1, imagePrompt: '북쪽 하늘', videoPrompt: null };
+    const summary = { revisionId, revisionNo: 1, title: '밤하늘 대본', sceneCount: 1 };
+    const session = {
+      user: { userId: randomUUID(), loginId: 'operator', admin: true },
+      csrfToken: 'fake-csrf', expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      mfa: { enrolled: false, pending: false, verifiedAt: null },
+    };
+    const content = `/api/v1/contents/${contentId}`;
+    const revision = `/api/v1/revisions/${revisionId}`;
+    const link = `${revision}/scenes/${sceneId}/video`;
+    const asset = `/api/v1/assets/${assetId}`;
+    const upload = '/api/v1/assets/uploads';
+    const fields = {
+      channelId, kind: 'VIDEO', mediaType: file.mimeType, sizeBytes: file.buffer.length, durationMs: 6000,
+      sha256: createHash('sha256').update(file.buffer).digest('hex'),
+    };
+    const writes: string[] = [];
+    const visibleWatermark = width === 360;
+    const input = { assetId, tool: 'MUSE', visibleWatermark, width: 1080, height: 1920, durationMs: 6000 };
+    let linked = false;
+    const status = () => ({
+      revisionId, remainingScenes: linked ? 0 : 1,
+      scenes: [{ sceneId, seq: 1, durationMs: scene.durationMs, ready: linked,
+        video: linked ? { ...input, includeSourceAudio: false } : null }],
+    });
+
+    // 짧은 단색 샘플의 표시 크기와 길이만 대체한다. 파일 선택과 해시 계산은 브라우저가 수행한다.
+    await page.addInitScript(() => {
+      Object.defineProperties(HTMLVideoElement.prototype, {
+        videoWidth: { get: () => 1080 }, videoHeight: { get: () => 1920 }, duration: { get: () => 6 },
+      });
+    });
+    await page.route(/^https?:\/\//, async route => {
+      const request = route.request();
+      const { origin, pathname } = new URL(request.url());
+      if (origin !== 'http://127.0.0.1:3000') return route.abort();
+      if (request.method() === 'GET') {
+        if (!pathname.startsWith('/api/')) return route.continue();
+        if (pathname === '/api/v1/auth/session') return route.fulfill({ json: session });
+        if (pathname === `/api/v1/channels/${channelId}/assets`) return route.fulfill({ json: { items: [], nextCursor: null } });
+        if (pathname === content) return route.fulfill({ json: { contentId, channelId, currentRevision: summary } });
+        if (pathname === `${content}/revisions/1`) return route.fulfill({ json: { ...summary, contentId, scenes: [scene] } });
+        if (pathname === '/api/v1/video-tools') return route.fulfill({ json: [{
+          tool: 'MUSE', name: 'Muse', enabled: true, manual: true, openUrl: null,
+          minDurationMs: 1000, maxDurationMs: 10000, aspectRatios: ['9:16'],
+        }] });
+        if (pathname === `${link}-prompt`) return route.fulfill({
+          headers: { ETag: '"1-0"' },
+          json: {
+            selection: { sceneId, tool: 'MUSE', version: 0, settingsVersion: 1 },
+            text: '북쪽 하늘', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
+          },
+        });
+        if (pathname === `${revision}/scene-videos`) return route.fulfill({
+          headers: { ETag: linked ? '"4"' : '"3"' }, json: status(),
+        });
+        return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND', details: [] } });
+      }
+
+      writes.push(`${request.method()} ${pathname}`);
+      expect(request.headers()['x-csrf-token']).toBe(session.csrfToken);
+      if (pathname === upload) {
+        expect(request.postDataJSON()).toMatchObject(fields);
+        return route.fulfill({ status: 201, json: {
+          ...request.postDataJSON(), assetId, status: 'PENDING', uploaded: false, uploadUrl: `${asset}/content`,
+        } });
+      }
+      if (pathname === `${asset}/content`) {
+        expect(request.headers()['content-type']).toBe('application/octet-stream');
+        return route.fulfill({ status: 204 });
+      }
+      if (pathname === `${asset}/complete`) return route.fulfill({ json: {
+        ...fields, assetId, status: 'READY', uploaded: true, contentUrl: `${asset}/content`,
+      } });
+      if (pathname === link) {
+        expect(request.headers()['if-match']).toBe('"3"');
+        expect(request.postDataJSON()).toEqual(input);
+        linked = true;
+        return route.fulfill({ headers: { ETag: '"4"' }, json: status() });
+      }
+      return route.abort();
+    });
+
+    await page.goto(`/scene-videos?id=${contentId}`);
+    await page.getByLabel('영상 파일 선택', { exact: true }).setInputFiles(file);
+    await page.getByLabel(`${file.name} 제작 도구`).selectOption('MUSE');
+    await page.getByLabel(`${file.name} 워터마크`).selectOption(visibleWatermark ? 'yes' : 'no');
+    const confirm = page.getByRole('button', { name: '확인하고 연결', exact: true });
+    await expect(confirm).toBeEnabled();
+    await expectNoOverflow(page);
+    expect(writes).toEqual([]);
+    await confirm.click();
+    await expect(page.getByText('장면 1 연결 완료')).toBeVisible();
+    expect(writes).toEqual([`POST ${upload}`, `PUT ${asset}/content`, `POST ${asset}/complete`, `PUT ${link}`]);
+    await expectNoOverflow(page);
   });
 }

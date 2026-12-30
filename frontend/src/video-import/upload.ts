@@ -1,0 +1,74 @@
+import {
+  ApiError, completeAssetUpload, createAssetUpload, getAsset, listChannelAssets, newKey, putAssetContent,
+  type Asset,
+} from '@/api/client';
+import { UUID } from '@/components/asset-view';
+import { sha256Hex } from '@/files/hash';
+
+type Slot = { key: string; assetId?: string };
+
+export async function knownVideos(channelId: string, signal: AbortSignal) {
+  const videos = new Map<string, Asset>();
+  let cursor: string | null = null;
+  do {
+    const page = await listChannelAssets(channelId, { kind: 'VIDEO', cursor }, signal);
+    for (const asset of page.items) {
+      if (asset.channelId !== channelId || asset.status !== 'READY') throw new ApiError(404, null);
+      if (!videos.has(asset.sha256)) videos.set(asset.sha256, asset);
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return videos;
+}
+
+/** 한 대본에서만 유지한다. 응답을 잃으면 같은 접수 키와 임시 파일 상태에서 이어간다. */
+export class VideoUploads {
+  private slots = new Map<string, Slot>();
+
+  async prepare(
+    file: File, durationMs: number, channelId: string, videos: Map<string, Asset>,
+    csrf: () => string, signal: AbortSignal,
+  ) {
+    const hash = await sha256Hex(file, () => {}, signal);
+    const key = channelId + ':' + hash;
+    const check = (asset: Asset) => {
+      if (!UUID.test(asset.assetId) || asset.channelId !== channelId || asset.sha256 !== hash ||
+          asset.sizeBytes !== file.size || asset.kind !== 'VIDEO' || asset.mediaType !== 'video/mp4') {
+        throw new ApiError(404, null);
+      }
+      return asset;
+    };
+    const ready = videos.get(hash);
+    if (ready) return check(ready);
+
+    let slot = this.slots.get(key);
+    let asset = slot?.assetId ? check(await getAsset(slot.assetId, signal)) : null;
+    if (asset && asset.assetId !== slot?.assetId) throw new ApiError(404, null);
+    if (!slot || asset?.status === 'EXPIRED') {
+      slot = { key: newKey() };
+      this.slots.set(key, slot);
+    }
+    if (!asset || asset.status === 'EXPIRED') {
+      asset = check(await createAssetUpload({
+        channelId, sha256: hash, sizeBytes: file.size, durationMs, kind: 'VIDEO',
+        mediaType: 'video/mp4', sourceNote: '장면 영상 직접 가져오기',
+      }, csrf(), slot.key, signal));
+      slot.assetId = asset.assetId;
+    }
+    // uploaded는 임시 본문 전송 여부다. 연결 가능 여부는 READY로 판단한다.
+    if (asset.status === 'PENDING') {
+      try {
+        if (!asset.uploaded) await putAssetContent(asset.assetId, file, csrf(), () => {}, signal);
+        asset = check(await completeAssetUpload(asset.assetId, csrf(), signal));
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'ASSET_STATE_CONFLICT') this.slots.delete(key);
+        throw error;
+      }
+    }
+    if (asset.status !== 'READY' || asset.assetId !== slot.assetId) {
+      throw new ApiError(409, null);
+    }
+    videos.set(hash, asset);
+    return asset;
+  }
+}
