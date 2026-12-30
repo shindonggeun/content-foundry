@@ -1,0 +1,82 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import { expectNoOverflow, logIn, newSlug } from './support';
+
+async function savedScript(page: Page) {
+  await logIn(page);
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+  const post = async (path: string, data?: object) => {
+    const result = await page.request.post(path, {
+      headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': randomUUID() }, data,
+    });
+    expect(result.status()).toBe(201);
+    return result.json();
+  };
+  const slug = newSlug();
+  const { channelId } = await post('/api/v1/channels', {
+    name: '별 관측', slug, locale: 'ko-KR', zoneId: 'Asia/Seoul',
+  });
+  const title = '밤하늘에서 별을 찾는 방법';
+  const { topicId } = await post(`/api/v1/channels/${channelId}/topics`, { title });
+  const { contentId, version } = await post(`/api/v1/topics/${topicId}/contents`);
+  const scenes = [
+    { durationMs: 5000, caption: '북쪽 하늘', narration: '먼저 북쪽을 찾습니다.', imagePrompt: '밤하늘의 별자리' },
+    { durationMs: 6000, caption: '북극성', narration: '국자 끝의 두 별을 따라갑니다.', videoPrompt: '별 사이로 움직이는 카메라' },
+  ];
+  const response = await page.request.patch(`/api/v1/contents/${contentId}`, {
+    headers: { 'X-CSRF-Token': csrfToken, 'If-Match': `"${version}"` }, data: { title, scenes },
+  });
+  expect(response.status()).toBe(200);
+  return { channelId, contentId };
+}
+
+for (const width of [360, 1280]) {
+  test(`저장한 대본에서 장면별 도구를 고르고 작업 중인 장면으로 돌아온다 (${width}px)`, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { channelId, contentId } = await savedScript(page);
+    await page.goto('/scripts');
+    await page.getByRole('combobox', { name: '채널', exact: true }).selectOption(channelId);
+    await page.getByRole('combobox', { name: '소재', exact: true }).selectOption(contentId);
+    await page.getByRole('link', { name: '장면 영상 만들기', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '장면 영상 만들기' })).toBeVisible();
+    const scene = (n: number) => page.getByRole('button', { name: `장면 ${n}`, exact: true });
+    const tool = page.getByRole('combobox', { name: '이 장면의 영상 도구', exact: true });
+    await expect(tool).toHaveValue('MUSE');
+    await expectNoOverflow(page);
+    await scene(2).click();
+    await expect(page.getByText('국자 끝의 두 별을 따라갑니다.', { exact: true })).toBeVisible();
+    await tool.selectOption('GOOGLE_FLOW');
+    await page.getByRole('button', { name: '이 장면에 적용' }).click();
+    const copy = page.getByRole('button', { name: '프롬프트 복사하고 Flow 열기' });
+    await expect(copy).toBeEnabled();
+    await expectNoOverflow(page);
+    // 새 탭으로 여는 외부 요청은 브라우저에서 가로채고 실제 서비스에는 보내지 않는다.
+    const opened: string[] = [];
+    await context.route(/^https:\/\//, route => {
+      opened.push(route.request().url());
+      return route.fulfill({ contentType: 'text/html', body: '<title>Test</title>' });
+    });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await copy.click();
+    await expect.poll(() => opened).toEqual(['https://labs.google/fx/tools/flow']);
+    await page.bringToFront();
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    expect(text).toContain('별 사이로 움직이는 카메라');
+    expect(text).not.toContain('국자 끝');
+    await page.reload();
+    await expect(scene(2)).toHaveAttribute('aria-current', 'step');
+    await expect(tool).toHaveValue('GOOGLE_FLOW');
+    await scene(1).click();
+    await expect(tool).toHaveValue('MUSE');
+    await page.getByRole('button', { name: '프롬프트 복사하고 Muse 열기' }).click();
+    await expect.poll(() => opened.at(-1)).toBe('https://www.meta.ai/');
+    await page.bringToFront();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('밤하늘의 별자리');
+    await page.getByRole('combobox', { name: '전체 장면의 영상 도구', exact: true }).selectOption('GOOGLE_FLOW');
+    await page.getByRole('button', { name: '전체 장면에 적용' }).click();
+    await expect(copy).toBeEnabled();
+    await page.reload();
+    await expect(tool).toHaveValue('GOOGLE_FLOW');
+    await expectNoOverflow(page);
+  });
+}

@@ -67,11 +67,12 @@ export default function ScriptsPage() {
       </>}
       {error && <ErrorNotice error={error} />}
     </section>
-    {selected && target.isFetchedAfterMount && !target.error && <Methods key={contentId} />}
+    {selected && target.isFetchedAfterMount && !target.error && <Methods
+      key={contentId} hasRevision={Boolean(target.data?.currentRevision)} />}
   </>;
 }
 
-function Methods() {
+function Methods({ hasRevision }: { hasRevision: boolean }) {
   const { user } = useSession();
   const client = useQueryClient();
   const { progress, update } = useScriptProgress(user.userId);
@@ -105,11 +106,13 @@ function Methods() {
       </div>
       {start.error && <ErrorNotice error={start.error} />}
     </section>
-    {conversationId && method && <Writing key={conversationId} method={method} />}
+    {conversationId && method
+      ? <Writing key={conversationId} method={method} hasRevision={hasRevision} />
+      : hasRevision && <SceneVideoLinks contentId={contentId} />}
   </>;
 }
 
-function Writing({ method }: { method: Method }) {
+function Writing({ method, hasRevision }: { method: Method; hasRevision: boolean }) {
   const { user } = useSession();
   const { progress, update } = useScriptProgress(user.userId);
   const { channelId, contentId, conversationId: id } = progress;
@@ -120,12 +123,18 @@ function Writing({ method }: { method: Method }) {
     refetchInterval: query => isStreaming(query.state.data?.messages.at(-1)) ? 2000 : false,
   });
   const pasted = useDraft(user.userId, 'script-answer-' + id);
-  if (thread.error) return <ErrorNotice error={thread.error} />;
+  if (thread.error) return <>
+    <ErrorNotice error={thread.error} />
+    {hasRevision && <SceneVideoLinks contentId={contentId} />}
+  </>;
   if (!thread.data || !thread.isFetchedAfterMount) return <p role="status">대화를 불러오는 중입니다.</p>;
   const { conversation, messages } = thread.data;
   if (conversation.createdBy !== user.userId || conversation.channelId !== channelId ||
       conversation.contentId !== contentId || conversation.conversationId !== id) {
-    return <p role="alert">이 소재에 연결된 내 대화를 찾을 수 없습니다.</p>;
+    return <>
+      <p role="alert">이 소재에 연결된 내 대화를 찾을 수 없습니다.</p>
+      {hasRevision && <SceneVideoLinks contentId={contentId} />}
+    </>;
   }
   const last = messages.at(-1);
   const busy = isStreaming(last) || activity?.step === 'sending' || activity?.step === 'receiving';
@@ -151,11 +160,18 @@ function Writing({ method }: { method: Method }) {
         <ScenePreview result={readScript(answer.text)} /></>}
       <DraftEditor key={answer.messageId} contentId={contentId} conversationId={id} messageId={method === 'external' && !samePaste && pasted.text ? undefined : answer.messageId}
         onSaved={() => update({ ...progress, savedMessage: answer.messageId })} />
-      {saved && <>
-        <h2 className={sectionHeading}>5. 영상 만들기</h2>
-        <p>초안 저장과 대본 승인은 별도입니다. 콘텐츠에서 최신 대본과 검수 단계를 확인하세요.</p>
-        <Link className={primaryButton} href={`/contents/view?id=${contentId}`}>영상 만들기 안내로 이동</Link>
-      </>}
     </section>}
+    {(saved || hasRevision) && <SceneVideoLinks contentId={contentId} />}
   </>;
+}
+
+function SceneVideoLinks({ contentId }: { contentId: string }) {
+  return <section className={section}>
+    <h2 className={sectionHeading}>5. 영상 만들기</h2>
+    <p>초안 저장과 대본 승인은 별도입니다. 콘텐츠에서 최신 대본과 검수 단계를 확인하세요.</p>
+    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+      <Link className={primaryButton} href={`/scene-videos?id=${contentId}`}>장면 영상 만들기</Link>
+      <Link className={button} href={`/contents/view?id=${contentId}`}>영상 만들기 안내로 이동</Link>
+    </div>
+  </section>;
 }

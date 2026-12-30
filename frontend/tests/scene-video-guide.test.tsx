@@ -1,0 +1,161 @@
+import { screen, waitFor } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import SceneVideoPage from '@/app/scene-videos/page';
+import { getSceneVideoPrompt } from '@/api/video-tools';
+import type { components } from '@/api/schema.gen';
+import { CONTENT_ID, content, revision, withScript } from './content-helpers';
+import { failure, renderApp, reply, session, stubApi } from './helpers';
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/scene-videos',
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+beforeEach(() => window.history.replaceState(null, '', `/scene-videos?id=${CONTENT_ID}`));
+
+type Prompt = components['schemas']['SceneVideoPrompt'];
+type Tool = components['schemas']['VideoToolInfo'];
+const tools: Tool[] = [
+  { tool: 'MUSE', name: 'Muse', manual: true, enabled: true, openUrl: 'https://www.meta.ai/',
+    minDurationMs: 4000, maxDurationMs: 30000, aspectRatios: ['9:16'] },
+  { tool: 'GOOGLE_FLOW', name: 'Google Flow', manual: true, enabled: true, openUrl: 'https://labs.google/fx/tools/flow',
+    minDurationMs: 4000, maxDurationMs: 8000, aspectRatios: ['9:16'] },
+  { tool: 'SELF_HOSTED', name: '자체 모델 서버', manual: false, enabled: false, openUrl: null,
+    minDurationMs: null, maxDurationMs: null, aspectRatios: [] },
+];
+const script = revision();
+const scenes = script.scenes.map((scene, i) => ({ ...scene, sceneId: `aaaabbbb-1111-4222-8333-44445555666${i}` }));
+const view = `GET /api/v1/contents/${CONTENT_ID}`;
+const path = (i: number) => `/api/v1/revisions/${script.revisionId}/scenes/${scenes[i].sceneId}`;
+const get = (i: number) => `GET ${path(i)}/video-prompt`;
+const put = (i: number) => `PUT ${path(i)}/video-tool`;
+function prompt(i: number, version = 0, values: Partial<Prompt> = {}) {
+  const body: Prompt = {
+    selection: { sceneId: scenes[i].sceneId, tool: version ? 'GOOGLE_FLOW' : 'MUSE', version, settingsVersion: 3 },
+    text: '서버에서 받은 설명', problem: null, durationMs: scenes[i].durationMs, aspectRatio: '9:16', audio: false, ...values,
+  };
+  const response = reply(200, body);
+  response.headers.set('ETag', `"3-${version}"`);
+  return response;
+}
+
+function openGuide(routes: Parameters<typeof stubApi>[0] = {}) {
+  const api = stubApi({
+    'GET /api/v1/auth/session': () => reply(200, session()),
+    'GET /api/v1/video-tools': () => reply(200, tools),
+    [view]: () => reply(200, withScript('한글')),
+    [`${view}/revisions/3`]: () => reply(200, { ...script, scenes }),
+    [get(0)]: () => prompt(0),
+    [get(1)]: () => prompt(1),
+    ...routes,
+  });
+  return { ...api, ...renderApp(<SceneVideoPage />) };
+}
+
+const picker = () => screen.findByRole('combobox', { name: '이 장면의 영상 도구' });
+const copy = /프롬프트 복사하고/;
+
+it('서버가 설명을 차단하면 원래 장면 설명으로 대신 복사하지 않는다', async () => {
+  const problem = '주소나 인증 정보 없이 장면 설명만 적어 주세요';
+  openGuide({ [get(0)]: () => prompt(0, 0, { text: null, problem }) });
+  await screen.findByText(problem);
+  expect(screen.getByRole('button', { name: copy }).hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByRole('link', { name: /직접 열기/ })).toBeNull();
+});
+
+it('도구별 길이 제한을 적용하고 꺼진 도구를 선택할 수 없다', async () => {
+  openGuide({
+    [`${view}/revisions/3`]: () => reply(200, { ...script, scenes: [{ ...scenes[0], durationMs: 9000 }, scenes[1]] }),
+    [get(0)]: () => prompt(0, 0, { durationMs: 9000 }),
+  });
+  const select = await picker() as HTMLSelectElement;
+  await waitFor(() => expect(select.querySelector<HTMLOptionElement>('[value=GOOGLE_FLOW]')?.disabled).toBe(true));
+  expect(select.querySelector<HTMLOptionElement>('[value=SELF_HOSTED]')?.disabled).toBe(true);
+  expect(select.querySelector<HTMLOptionElement>('[value=MUSE]')?.disabled).toBe(false);
+});
+
+it('다른 기기에서 변경한 선택과 충돌하면 새 버전으로 자동 덮어쓰지 않는다', async () => {
+  const { user, callsTo } = openGuide({ [put(0)]: () => failure(409, 'VERSION_CONFLICT') });
+  await user.selectOptions(await picker(), 'GOOGLE_FLOW');
+  await user.click(screen.getByRole('button', { name: '이 장면에 적용' }));
+  await waitFor(() => expect(callsTo(put(0))).toHaveLength(1));
+  const { init } = callsTo(put(0))[0];
+  expect(new Headers(init.headers).get('If-Match')).toBe('"3-0"');
+  expect(new Headers(init.headers).get('X-CSRF-Token')).toBe('csrf-1');
+  expect(JSON.parse(String(init.body))).toEqual({ tool: 'GOOGLE_FLOW' });
+  await screen.findByRole('alert');
+  expect(callsTo(put(0))).toHaveLength(1);
+  expect(callsTo(put(1))).toHaveLength(0);
+});
+
+it('저장된 대본이 없으면 장면 API를 호출하지 않는다', async () => {
+  const { callsTo } = openGuide({ [view]: () => reply(200, content('한글')) });
+  await screen.findByText(/대본.*저장|저장.*대본/);
+  expect(callsTo(get(0))).toHaveLength(0);
+  expect(screen.queryByRole('button', { name: copy })).toBeNull();
+});
+
+it('전체 적용이 일부만 성공하면 저장된 선택과 실패한 장면을 구분한다', async () => {
+  let first = 0;
+  const { user, callsTo } = openGuide({
+    [get(0)]: () => prompt(0, first),
+    [put(0)]: () => prompt(0, ++first),
+    [put(1)]: () => failure(403, 'CHANNEL_ACCESS_DENIED'),
+  });
+  const all = await screen.findByRole('combobox', { name: '전체 장면의 영상 도구' });
+  await user.selectOptions(all, 'GOOGLE_FLOW');
+  await user.click(screen.getByRole('button', { name: '전체 장면에 적용' }));
+  await waitFor(() => expect(callsTo(put(1))).toHaveLength(1));
+  expect(callsTo(put(0))).toHaveLength(1);
+  expect((await screen.findByRole('alert')).textContent).toMatch(/장면 2.*권한/);
+  await waitFor(() => expect((screen.getByRole('combobox', { name: '이 장면의 영상 도구' }) as HTMLSelectElement).value)
+    .toBe('GOOGLE_FLOW'));
+});
+
+it('버전이나 장면 식별자가 누락되거나 다른 장면의 응답이면 사용하지 않는다', async () => {
+  const missingTag = prompt(0);
+  missingTag.headers.delete('ETag');
+  const { routes } = stubApi({ [get(0)]: () => missingTag });
+  const load = () => getSceneVideoPrompt(script.revisionId, scenes[0].sceneId, new AbortController().signal);
+  await expect(load()).rejects.toThrow();
+  routes[get(0)] = () => prompt(1);
+  await expect(load()).rejects.toThrow();
+});
+
+it('다른 앱에서 돌아오면 서버의 최신 선택을 읽고 이전 프롬프트를 교체한다', async () => {
+  const { routes, callsTo } = openGuide();
+  await screen.findByRole('button', { name: '프롬프트 복사하고 Muse 열기' });
+  routes[get(0)] = () => prompt(0, 1, { text: '새로 받은 장면 설명' });
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByRole('button', { name: '프롬프트 복사하고 Flow 열기' });
+  expect(screen.queryByRole('button', { name: '프롬프트 복사하고 Muse 열기' })).toBeNull();
+  expect(callsTo(put(0))).toHaveLength(0);
+});
+
+it('허용된 도구 주소와 다르면 새 탭이나 직접 링크로 열지 않는다', async () => {
+  openGuide({ 'GET /api/v1/video-tools': () => reply(200, [
+    { ...tools[0], openUrl: 'https://www.meta.ai.example.org/' }, tools[1],
+  ]) });
+  const launch = await screen.findByRole('button', { name: copy });
+  expect(launch.hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByRole('link', { name: /직접 열기/ })).toBeNull();
+});
+
+it('클립보드 쓰기가 거절되면 외부 탭을 열지 않고 수동 복사를 안내한다', async () => {
+  const { user } = openGuide();
+  const open = vi.fn();
+  vi.stubGlobal('open', open);
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
+  await user.click(await screen.findByRole('button', { name: '프롬프트 복사하고 Muse 열기' }));
+  await screen.findByText(/복사하지 못했습니다/);
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: /Muse 직접 열기/ }).getAttribute('href')).toBe('https://www.meta.ai/');
+});
+
+it('첫 장면에서 채널 권한이 거부되면 나머지 장면은 저장하지 않는다', async () => {
+  const { user, callsTo } = openGuide({ [put(0)]: () => failure(403, 'CHANNEL_ACCESS_DENIED') });
+  const all = await screen.findByRole('combobox', { name: '전체 장면의 영상 도구' });
+  await user.selectOptions(all, 'GOOGLE_FLOW');
+  await user.click(screen.getByRole('button', { name: '전체 장면에 적용' }));
+  await screen.findByText(/장면 2.*건너뛰었습니다/);
+  expect(callsTo(put(1))).toHaveLength(0);
+});
