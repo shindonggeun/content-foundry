@@ -45,3 +45,17 @@ export const setContentArchived = (id: string, archived: boolean, csrf: string) 
     method: archived ? 'PUT' : 'DELETE',
     headers: { 'X-CSRF-Token': csrf },
   });
+
+/** 답변 단위의 열람 이력이다. 문장별 주장이나 검증 결과를 제공하지 않는다. */
+export type RevisionSource = Schemas['RevisionSource'];
+export type PageRead = Schemas['WebPageRead'];
+
+export async function readSourcePages(source: RevisionSource, signal: AbortSignal) {
+  const conversation = encodeURIComponent(source.conversationId);
+  const message = encodeURIComponent(source.messageId);
+  const { reads } = await request<Schemas['WebActivity']>(
+    `/api/v1/conversations/${conversation}/messages/${message}/web-activity`,
+    { signal, cache: 'no-store' },
+  );
+  return reads;
+}

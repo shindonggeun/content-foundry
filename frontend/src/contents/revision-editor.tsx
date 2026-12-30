@@ -12,6 +12,7 @@ import { ErrorNotice } from '@/components/error-notice';
 import { button, heading, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
+import { SentenceReview } from './sentence-review';
 import { Changes, History } from './revision-history';
 import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from './revisions';
 import { STATES } from './states';
@@ -143,6 +144,7 @@ function Editor({ initial }: { initial: Snapshot }) {
       {!readonly && <button className={button} aria-expanded={history} onClick={() => showHistory(!history)}>버전 이력</button>}
       {(readonly || history) && <History current={revision} onDenied={() => setBlocked(true)} onCopy={readonly || save.isPending || conflict ? undefined : copy} />}
     </>}
+    <SentenceReview revision={revision} draft={dirty || !revision ? draft : undefined} />
     {readonly ? <p>현재 상태에서는 대본을 편집할 수 없습니다.</p> : <>
       {copied && <p role="status">버전 {copied}을 불러왔습니다. 저장하면 현재 버전 뒤에 새 버전이 추가됩니다. 내용이 같으면 기존 버전을 유지합니다.</p>}
       <form className="flex min-w-0 flex-col gap-4" onSubmit={e => { e.preventDefault(); submit(); }}>
