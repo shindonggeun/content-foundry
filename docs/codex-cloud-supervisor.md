@@ -1,6 +1,10 @@
 # Codex Cloud 감독 운영
 
-Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 호출하면 그 채팅에 감독 권한을 등록한다. `$cloud-supervisor takeover`도 같은 동작을 한다. `status`, `whoami`, `environments`, `history`, `help`는 읽기 전용이다. 스킬 감지가 되지 않으면 저장소를 새 로컬 Codex 세션에서 열고 `.agents/skills` 로딩 여부를 확인한다.
+Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 단독 호출하면 열린 이슈와 Cloud 슬롯을 확인하고, 동시에 시작할 수 있는 작업을 기존 유휴 세션에 바로 배정한다. 첫 요청에 작업과 소유 경로의 읽기·생성·쓰기·수정·삭제 권한을 함께 적는다. 신규 세션 생성과 감독 인계는 사용자의 선택을 받는다. 예약 실행은 별도 요청으로 재개한다. `status`, `whoami`, `environments`, `history`, `help`는 읽기 전용이다. 스킬이 표시되지 않으면 저장소를 새 로컬 Codex 세션에서 열고 `.agents/skills` 로딩 여부를 확인한다.
+
+## 일회 배정
+
+예약이 중지된 상태의 `tick assign`은 배정을 보류한다. 이번 호출에서 직접 배정하려면 기존 `Store.writer` 잠금 안에서 `authorize`로 현재 감독의 권한 세대를 확인하고 `recover`로 미확정 상태를 복구한 뒤 `Supervisor.dispatch`를 호출한다. 권한 문단을 추가할 때는 `Remote.cloud_turn`에 넘기는 배정 메시지만 보완한다. `Supervisor.dispatch`가 슬롯 유휴 상태, 변경 경로 충돌, 원격 요청 기록과 수신 결과를 처리한다.
 
 ## 권한과 상태
 
