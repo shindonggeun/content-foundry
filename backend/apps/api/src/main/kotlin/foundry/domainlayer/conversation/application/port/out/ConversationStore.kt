@@ -19,8 +19,19 @@ interface ConversationStore {
     /** 대화가 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(conversationId: UUID, userId: UUID): Conversation?
 
-    /** 채널의 대화를 [after] 다음부터 [limit] 개까지. [contentId] 가 null 이면 모든 대화다. */
-    fun findByChannel(channelId: UUID, contentId: UUID?, after: ConversationPosition?, limit: Int): List<Conversation>
+    /** 보관 여부와 제목, 선택한 콘텐츠로 거른 뒤 [after] 다음부터 [limit] 개까지 읽는다. */
+    fun findByChannel(
+        channelId: UUID,
+        contentId: UUID?,
+        after: ConversationPosition?,
+        limit: Int,
+        archived: Boolean = false,
+        q: String? = null,
+    ): List<Conversation>
+
+    fun rename(conversationId: UUID, title: String): Conversation
+
+    fun setArchived(conversationId: UUID, archived: Boolean)
 
     /** 트랜잭션이 끝날 때까지 대화를 잠그고 읽는다. */
     fun lock(conversationId: UUID): Conversation

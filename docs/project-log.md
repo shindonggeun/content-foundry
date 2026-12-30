@@ -909,6 +909,19 @@ P1-29. 채널은 OWNER, 콘텐츠는 EDITOR 이상이 보관하고 복원한다.
 | frontend에서 `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` | 모두 통과. Vitest 25개 파일 671건 |
 | 미실행 | 화면 변경이 없어 로컬 브라우저 E2E는 생략했다. 실제 외부 업로드·공개·계정 연결·유료 호출은 하지 않았다. 원격 CI 결과는 PR에 기록한다. |
 
+## 2026-12-30 · GPT 대화 제목 변경과 보관 (#177)
+
+P2-38 · ADR-071. 기준 main `c880b38`에서 V24 다음에 V25를 추가했다. 대화 생성자와 편집 권한을 확인하고 보관과 새 메시지 접수가 같은 대화 행을 잠근다.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, PostgreSQL 17.9, 모의 텍스트 공급사 | 기본 Wrapper 다운로드는 DNS 오류, 캐시만 지정한 실행은 JDK 도구 체인을 찾지 못했다. Cloud의 JDK·Gradle 캐시와 격리된 테스트 경로를 사용했다. |
+| `bash /workspace/.content-foundry/test-backend.sh --offline --console=plain :apps:api:test --tests 'foundry.domainlayer.conversation.*' --tests foundry.OpenApiContractTest --tests foundry.ArchitectureTest` | 종료 코드 0. 250건 통과. 이후 만료 및 감사 기록 검사를 추가했다. |
+| `bash /workspace/.content-foundry/test-backend.sh --offline --console=plain test` | 종료 코드 0. API 3,276건 통과. chatgpt-plan은 UP-TO-DATE. `python3 .github/scripts/backend-test-count.py` 보고서 합계 3,354건, 건너뜀 0건. |
+| ConversationPostgresTest 31건, DraftPostgresTest 20건 | 보관 중 새 전송·가져오기 거절, 성공한 요청 재생, 복원 후 재개, 만료와 감사 기록을 확인했다. 생성 답변과 외부 답변의 메시지, 기존 revision과 출처가 유지되고 보관 중 다시 저장해도 출처와 내용 해시가 같았다. |
+
+실제 계정 연결, 유료 공급사 호출, 업로드·공개와 배포는 실행하지 않았다. 원격 CI 결과는 PR에 기록한다.
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

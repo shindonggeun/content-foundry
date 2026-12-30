@@ -118,7 +118,18 @@ class MemoryConversationStore : ConversationStore {
 
     override fun insert(id: UUID, channelId: UUID, contentId: UUID?, title: String?, createdBy: UUID) = unused()
 
-    override fun findByChannel(channelId: UUID, contentId: UUID?, after: ConversationPosition?, limit: Int) = unused()
+    override fun rename(conversationId: UUID, title: String) = unused()
+
+    override fun setArchived(conversationId: UUID, archived: Boolean) = unused()
+
+    override fun findByChannel(
+        channelId: UUID,
+        contentId: UUID?,
+        after: ConversationPosition?,
+        limit: Int,
+        archived: Boolean,
+        q: String?,
+    ) = unused()
 
     override fun findMessage(conversationId: UUID, messageId: UUID) = unused()
 

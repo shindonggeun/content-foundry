@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
+import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
 import foundry.domainlayer.conversation.domain.model.Conversation
 import foundry.domainlayer.conversation.domain.model.ConversationPosition
 import foundry.domainlayer.conversation.domain.model.Message
@@ -11,6 +12,7 @@ import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.domain.model.WebActivity
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
+import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.idempotency.IdempotentRequest
@@ -19,6 +21,7 @@ import foundry.global.idempotency.RequestScope
 import foundry.global.idempotency.StoredResponse
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionOperations
 import java.util.UUID
 
 /** 답변 하나가 100,000자까지라 메시지 수만으로는 한 쪽의 크기를 막지 못한다. 느리게 읽는 연결마다 한 쪽이 메모리에 남는다. */
@@ -38,6 +41,7 @@ class ConversationService(
     private val conversations: ConversationStore,
     private val audit: AuditStore,
     private val searchLog: SearchLog,
+    private val transactions: TransactionOperations,
 ) {
     @Transactional
     fun create(
@@ -65,12 +69,49 @@ class ConversationService(
         contentId: UUID?,
         after: ConversationPosition?,
         limit: Int,
+        archived: Boolean = false,
+        q: String? = null,
     ): ConversationPage {
         access.require(actor, channelId, ChannelAction.VIEW)
-        val found = conversations.findByChannel(channelId, contentId, after, limit + 1)
+        val found = conversations.findByChannel(channelId, contentId, after, limit + 1, archived, q)
         val items = found.take(limit)
         val last = items.lastOrNull()?.takeIf { found.size > limit }
         return ConversationPage(items, last?.let { ConversationPosition(it.createdAt, it.id) })
+    }
+
+    @Transactional
+    fun rename(actor: Actor, conversationId: UUID, title: String, traceId: String): Conversation {
+        val channelId = editableChannel(actor, conversationId)
+        val current = conversations.lock(conversationId)
+        access.require(actor, channelId, ChannelAction.EDIT_CONTENT)
+        if (current.title == title) return current
+        val updated = conversations.rename(conversationId, title)
+        audit.record(AuditEvent(actor.userId, channelId, "CONVERSATION_RENAMED", "CONVERSATION", conversationId, traceId))
+        return updated
+    }
+
+    fun archive(actor: Actor, conversationId: UUID, archived: Boolean, traceId: String) {
+        val channelId = editableChannel(actor, conversationId)
+        // 중단된 답변의 만료 처리는 별도로 커밋한다. 접수와 같은 행을 잠근 뒤 진행 여부를 다시 읽는다.
+        if (archived) conversations.expireStale(conversationId)
+        transactions.executeWithoutResult {
+            val current = conversations.lock(conversationId)
+            access.require(actor, channelId, ChannelAction.EDIT_CONTENT)
+            if ((current.archivedAt != null) == archived) return@executeWithoutResult
+            if (archived && conversations.hasStreamingAnswer(conversationId)) {
+                throw AnswerInProgressException("답변을 받는 중입니다. 답변이 끝나면 대화를 보관하세요.")
+            }
+            conversations.setArchived(conversationId, archived)
+            val event = if (archived) "CONVERSATION_ARCHIVED" else "CONVERSATION_RESTORED"
+            audit.record(AuditEvent(actor.userId, channelId, event, "CONVERSATION", conversationId, traceId))
+        }
+    }
+
+    private fun editableChannel(actor: Actor, conversationId: UUID): UUID {
+        val conversation = findReadable(actor, conversationId)
+        access.require(actor, conversation.channelId, ChannelAction.EDIT_CONTENT)
+        if (conversation.createdBy != actor.userId) throw ActionNotAllowedException()
+        return conversation.channelId
     }
 
     /** 최근 메시지부터 [limit] 개까지. 글이 길면 더 적다. [before] 가 있으면 그 `seq` 보다 앞쪽을 읽는다. */

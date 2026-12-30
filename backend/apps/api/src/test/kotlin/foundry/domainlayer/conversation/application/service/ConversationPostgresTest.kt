@@ -136,6 +136,164 @@ class ConversationPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `changing a title preserves existing conversation history`() {
+        sendMessage(port, session, conversation, text = "첫 질문")
+        val before = detail(conversation)
+        val title = "다시 정한 제목"
+        val response = rename(title)
+        assertEquals(200, response.statusCode(), response.body())
+        val renamed = response.json("Conversation")
+        assertEquals(title, renamed["title"].asString())
+        val original = before["conversation"].properties().associate { it.key to it.value }
+        assertEquals(original + ("title" to renamed["title"]), renamed.properties().associate { it.key to it.value })
+        val after = detail(conversation)
+        assertEquals(renamed, after["conversation"])
+        assertEquals(before["messages"], after["messages"])
+        sendMessage(port, session, conversation, text = "다음 질문")
+        assertEquals(title, detail(conversation).at("/conversation/title").asString())
+    }
+
+    @Test
+    fun `title and list filters are validated`() {
+        val invalidBodies = listOf("{}", """{"title":null}""", """{"title":1}""") +
+            listOf("", " ", "첫째\n둘째", "a".repeat(101)).map(::titleBody)
+        invalidBodies.forEach { body ->
+            val response = request(port, "PATCH", "/api/v1/conversations/$conversation", *session.headers, body = body)
+            assertError(400, "VALIDATION_FAILED", response, "/title")
+        }
+        assertTrue(detail(conversation).at("/conversation/title").isNull)
+        val maximum = "가".repeat(100)
+        assertEquals(maximum, rename(maximum).json("Conversation")["title"].asString())
+
+        val list = "/api/v1/channels/$channel/conversations"
+        assertError(400, "VALIDATION_FAILED", get("$list?archived=yes"), "archived")
+        listOf("", "%20", "a".repeat(201)).forEach { q ->
+            assertError(400, "VALIDATION_FAILED", get("$list?q=$q"), "q")
+        }
+        assertTrue(get("$list?q=${"a".repeat(200)}").json("ConversationPage")["items"].isEmpty)
+    }
+
+    @Test
+    fun `listing combines archive, literal title search, and content filters`() {
+        val content = newContent(port, session, newTopic(port, session, channel))
+        val titled = createConversation(port, session, channel, contentId = content, title = "앞 AbC%_\\x 뒤")
+            .json("Conversation")
+        val id = UUID.fromString(titled["conversationId"].asString())
+        val other = createConversation(port, session, channel, title = "앞 abcXYZx 뒤").json("Conversation")
+        val otherId = other["conversationId"].asString()
+        assertTrue(titled["archivedAt"].isNull)
+
+        val list = "/api/v1/channels/$channel/conversations"
+        fun ids(query: String = "") = get("$list$query").json("ConversationPage")["items"].values()
+            .map { it["conversationId"].asString() }
+
+        assertEquals(listOf("$id"), ids("?q=%20aBc%25_%20"))
+        assertEquals(listOf("$id"), ids("?q=%5Cx"))
+        assertEquals(listOf(otherId, "$id"), ids("?q=ABC"))
+        setArchive("PUT", id)
+        val archived = detail(id)["conversation"]
+        assertTrue(archived["archivedAt"].isString)
+        setArchive("PUT", id)
+        assertEquals(archived, detail(id)["conversation"])
+        assertEquals(listOf(otherId, "$conversation"), ids())
+        assertEquals(ids(), ids("?archived=false"))
+        assertEquals(emptyList<String>(), ids("?q=abc%25_"))
+        assertEquals(listOf("$id"), ids("?archived=true&q=abc%25_&contentId=$content"))
+        assertEquals(emptyList<String>(), ids("?archived=false&q=abc&contentId=$content"))
+
+        repeat(2) { setArchive("DELETE", id) }
+        assertEquals(titled, detail(id)["conversation"])
+        assertEquals(emptyList<String>(), ids("?archived=true"))
+        assertEquals(listOf("$id"), ids("?q=abc%25_"))
+    }
+
+    @Test
+    fun `title and archive changes require creator, edit access, and csrf`() {
+        val editor = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "EDITOR") }.openSession(port)
+        val stranger = jdbc.addUser(passwords, admin = true).openSession(port)
+        val path = "/api/v1/conversations/$conversation"
+        val before = detail(conversation)
+        listOf("PATCH" to path, "PUT" to "$path/archive", "DELETE" to "$path/archive").forEach { (method, uri) ->
+            val body = titleBody("바꾼 제목").takeIf { method == "PATCH" }
+            assertError(403, "CSRF_TOKEN_INVALID", request(port, method, uri, "Cookie", session.cookie, body = body))
+            assertError(403, "CHANNEL_ACCESS_DENIED", request(port, method, uri, *editor.headers, body = body))
+            val hidden = request(port, method, uri, *stranger.headers, body = body)
+            val missing = request(port, method, uri.replace("$conversation", "${UUID.randomUUID()}"), *session.headers, body = body)
+            listOf(hidden, missing).forEach { assertError(404, "RESOURCE_NOT_FOUND", it) }
+            assertEquals(errorWithoutTraceId(missing), errorWithoutTraceId(hidden))
+        }
+
+        assertEquals(before, detail(conversation))
+        val creator = UUID.fromString(before.at("/conversation/createdBy").asString())
+        val updateRole = "UPDATE channel_members SET role = ? WHERE channel_id = ? AND user_id = ?"
+        jdbc.sql(updateRole).params("EDITOR", channel, creator).update()
+        assertEquals(200, rename("편집자가 정한 제목").statusCode())
+        setArchive("PUT")
+        setArchive("DELETE")
+        val edited = detail(conversation)
+
+        jdbc.sql(updateRole).params("VIEWER", channel, creator).update()
+        listOf(rename("바꾼 제목"), archive("PUT"), archive("DELETE")).forEach {
+            assertError(403, "CHANNEL_ACCESS_DENIED", it)
+        }
+        assertEquals(edited, detail(conversation))
+    }
+
+    @Test
+    fun `archive expires a stale stream and audits only changes`() {
+        leaveDead(conversation)
+        repeat(2) { setArchive("PUT") }
+        assertEquals("SERVER_STOPPED", detail(conversation).at("/messages/1/answer/reason").asString())
+        repeat(2) { assertEquals(200, rename("보관한 대화").statusCode()) }
+        repeat(2) { setArchive("DELETE") }
+        assertEquals("보관한 대화", detail(conversation).at("/conversation/title").asString())
+        listOf("CONVERSATION_ARCHIVED", "CONVERSATION_RENAMED", "CONVERSATION_RESTORED").forEach { action ->
+            assertEquals(1, jdbc.count("audit_log WHERE action = ? AND entity_id = ?", action, conversation), action)
+        }
+    }
+
+    @Test
+    fun `archive refuses a running answer until it finishes`() {
+        text.reset(TextEvent.Progress)
+        openAnswer(port, session, conversation).use { running ->
+            assertEquals("accepted", running.next()?.first)
+            val call = text.awaitCall()
+            assertError(409, "ANSWER_IN_PROGRESS", archive("PUT"))
+            assertTrue(detail(conversation).at("/conversation/archivedAt").isNull)
+            call.emit(TextEvent.Delta("끝난 답"), TextEvent.Completed)
+            val (name, finished) = running.rest().last()
+            assertEquals("finished", name)
+            setArchive("PUT")
+            assertEquals(finished["message"], detail(conversation).at("/messages/1"))
+        }
+    }
+
+    @Test
+    fun `archive rejects new turns and restore allows them with the same keys`() {
+        val sent = sendMessage(port, session, conversation, key)
+        val importedKey = randomKey()
+        val imported = importTurn(importedKey).json("ImportedTurn")
+        val before = detail(conversation)
+        val newSend = randomKey()
+        val newImport = randomKey()
+
+        setArchive("PUT")
+        assertError(409, "CONTENT_STATE_CONFLICT", sendMessage(port, session, conversation, newSend))
+        assertError(409, "CONTENT_STATE_CONFLICT", importTurn(newImport))
+        assertEquals(readEvents(sent.body()).last(), readEvents(sendMessage(port, session, conversation, key).body()).last())
+        assertEquals(imported, importTurn(importedKey).json("ImportedTurn"))
+        assertEquals(before["messages"], detail(conversation)["messages"])
+        assertEquals(1, text.requests.size)
+        assertEquals(4, messageCount())
+
+        setArchive("DELETE")
+        assertEquals(before, detail(conversation))
+        assertEquals("COMPLETED", ended(sendMessage(port, session, conversation, newSend))["state"].asString())
+        assertEquals(201, importTurn(newImport).statusCode())
+        assertEquals(8, messageCount())
+    }
+
+    @Test
     fun `same key stores and calls once`() {
         val first = sendMessage(port, session, conversation, key)
         val again = sendMessage(port, session, conversation, key)
@@ -530,6 +688,25 @@ class ConversationPostgresTest @Autowired constructor(
     private fun messageCount() = jdbc.count("conversation_messages WHERE conversation_id = ?", conversation)
 
     private fun get(path: String) = request(port, "GET", path, *session.headers)
+
+    private fun titleBody(title: String) = Contracts.json.writeValueAsString(mapOf("title" to title))
+
+    private fun rename(title: String) =
+        request(port, "PATCH", "/api/v1/conversations/$conversation", *session.headers, body = titleBody(title))
+
+    private fun archive(method: String, id: UUID = conversation) =
+        request(port, method, "/api/v1/conversations/$id/archive", *session.headers)
+
+    private fun setArchive(method: String, id: UUID = conversation) {
+        val response = archive(method, id)
+        assertEquals(204, response.statusCode(), response.body())
+        assertEquals("", response.body())
+    }
+
+    private fun importTurn(key: String) = request(
+        port, "POST", "/api/v1/conversations/$conversation/imports", *session.headers, "Idempotency-Key", key,
+        body = """{"importedFrom":"GEMINI","question":"외부 질문","answer":"가져온 답"}""",
+    )
 
     private fun detail(id: UUID) = get("/api/v1/conversations/$id").json("ConversationDetail")
 

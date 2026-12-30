@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.connection.domain.model.UsePurpose
+import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
 import foundry.domainlayer.conversation.domain.model.AnswerState
@@ -105,7 +106,7 @@ class AnswerService(
     }
 
     private fun lockIdle(conversationId: UUID): Conversation {
-        val conversation = conversations.lock(conversationId)
+        val conversation = conversations.lockForNewTurn(conversationId)
         if (conversations.hasStreamingAnswer(conversationId)) {
             throw AnswerInProgressException("앞 답변이 아직 끝나지 않았습니다")
         }
@@ -159,4 +160,11 @@ internal fun titleOf(text: String): String {
     val line = text.lineSequence().first { it.isNotBlank() }.replace('\t', ' ').trim()
     if (line.codePointCount(0, line.length) <= AUTO_TITLE_CHARS) return line
     return line.substring(0, line.offsetByCodePoints(0, AUTO_TITLE_CHARS))
+}
+
+/** 멱등 재전송을 판별한 뒤에만 호출한다. 보관과 새 턴 접수는 같은 대화 행을 잠근다. */
+internal fun ConversationStore.lockForNewTurn(id: UUID): Conversation {
+    val current = lock(id)
+    if (current.archivedAt != null) throw ContentStateConflictException("보관한 대화입니다. 보관을 해제한 뒤 다시 시도하세요.")
+    return current
 }
