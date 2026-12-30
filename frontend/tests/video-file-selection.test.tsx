@@ -35,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function prompt(script: Revision, index: number) {
@@ -378,4 +379,31 @@ it('연결 도중 404를 받으면 대본을 다시 조회하고 다음 파일�
   await screen.findByText(/현재 채널에서 파일이나 대본/);
   expect(callsTo(view)).toHaveLength(3);
   expect(callsTo(create)).toHaveLength(0);
+});
+
+it('폴더 선택은 명시적으로 시작하고 권한이 끊겨도 직접 고를 수 있다', async () => {
+  const choose = vi.fn(async () => ({
+    name: '장면', queryPermission: async () => 'denied', async *values() { yield { kind: 'directory' }; },
+  }));
+  vi.stubGlobal('showDirectoryPicker', choose);
+  const { callsTo } = open();
+  const field = await picker();
+  expect(choose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '영상 폴더 선택' }));
+  await screen.findByText(/권한을 확인하고 폴더를 다시/);
+  expect(choose).toHaveBeenCalledWith({ mode: 'read', startIn: 'downloads' });
+  expect(screen.getByRole('button', { name: '영상 폴더 선택' })).toBeTruthy();
+  change(field, [clip()]);
+  expect(row('a.mp4').getByText(/장면 1에/)).toBeTruthy();
+  expect(callsTo(create)).toHaveLength(0);
+});
+
+it('폴더 선택 미지원 환경에서는 직접 선택을 안내한다', async () => {
+  vi.stubGlobal('showDirectoryPicker', undefined);
+  open();
+  const field = await picker();
+  expect(screen.queryByRole('button', { name: '영상 폴더 선택' })).toBeNull();
+  expect(screen.getByText(/폴더 감시를 지원하지/)).toBeTruthy();
+  change(field, [clip()]);
+  expect(row('a.mp4').getByText(/장면 1에/)).toBeTruthy();
 });

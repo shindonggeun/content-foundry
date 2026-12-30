@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Scene } from '@/api/contents';
 import { fileSize } from '@/components/file-parts';
 import { button, input, primaryButton, section, sectionHeading } from '@/components/styles';
-import { findFormat, rejectionOf } from '@/files/formats';
+import { FolderPicker } from './folder-picker';
+import { rejectedFile } from './folder-watch';
 import { suggestSceneMatches } from './matches';
 import { isEmpty, mediaProblem, useLinks, type Candidate, type Media } from './use-links';
 
@@ -24,11 +25,6 @@ const fileInput = `${input} min-w-0 py-2 file:mr-3 file:underline file:underline
 
 function fileIdentity(file: File): string {
   return JSON.stringify([file.name, file.size, file.lastModified]);
-}
-
-function rejectedFile(file: File): string | null {
-  const format = findFormat(file);
-  return format?.kind === 'VIDEO' && (!file.type || file.type === 'video/mp4') ? rejectionOf(file, format) : 'MP4 영상 파일을 선택하세요.';
 }
 
 function selectedFiles(field: HTMLInputElement) {
@@ -119,6 +115,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
     <button className={button} type="button" disabled={busy || query.isFetching}
       onClick={() => void query.refetch()}>연결 상태 새로고침</button>
     {notice && <p role="status">{notice}</p>}
+    <FolderPicker onFiles={pick} />
     <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
       {refreshFailed && <p role="status" className="text-sm text-muted">최신 대본을 다시 확인하지 못했습니다. 마지막으로 읽은 버전의 제안입니다.</p>}
       <div className="flex min-w-0 flex-col gap-2">
