@@ -9,13 +9,22 @@ export function readingMs(narration: string) {
 
 export function clipRange(tool: VideoToolInfo) {
   const { minDurationMs: min, maxDurationMs: max } = tool;
-  if (toolProblem(tool) || min === null || max === null || min <= 0 || max < min) return null;
+  if (toolProblem(tool) || min === null || max === null) return null;
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min <= 0 || max < min) return null;
   return { min, max };
+}
+
+// 모델의 실제 고정 길이는 계약에 없다. 빈칸만 상한 예시로 대체한다.
+export function modeLengthMs(value: string, range: { min: number; max: number }) {
+  if (value === '') return range.max;
+  if (!/^\d+(?:\.\d{1,3})?$/.test(value)) return null;
+  const ms = Math.round(Number(value) * 1000);
+  return Number.isSafeInteger(ms) && ms >= range.min && ms <= range.max ? ms : null;
 }
 
 /** 같은 길이의 클립을 만든 뒤 마지막 클립에서 필요한 부분만 남기는 예시. */
 export function clipPlan(target: number, clip: number) {
-  if (!Number.isSafeInteger(clip) || clip <= 0 || target <= 0) return null;
+  if (!Number.isSafeInteger(clip) || clip <= 0 || !Number.isSafeInteger(target) || target <= 0) return null;
   const count = Math.ceil(target / clip);
   return { count, last: target - (count - 1) * clip, trim: count * clip - target };
 }

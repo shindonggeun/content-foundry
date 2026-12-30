@@ -94,3 +94,44 @@ it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는�
   await pending;
   expect(open).not.toHaveBeenCalled();
 });
+
+it('짧은 장면과 한 클립에 들어가는 예상 낭독의 편집 길이를 구분한다', () => {
+  const short = { ...scene, durationMs: 5000, narration: '가'.repeat(30) };
+  render(<ClipPlanPanel scene={short} tools={[flow]} selected={flow} />);
+  screen.getByText(/5초만 남기고 3초/);
+  screen.getByText(/6초만 남기고 2초/);
+  const length = screen.getByLabelText('모델에서 확인한 클립 길이(초)');
+  fireEvent.change(length, { target: { value: '5.125' } });
+  screen.getByText(/5초만 남기고 0.125초/);
+  screen.getByText(/0.875초만 남기고 4.25초/);
+  fireEvent.change(length, { target: { value: '5' } });
+  screen.getByText('클립 1개로 맞출 수 있습니다.');
+  screen.getByText(/1초만 남기고 4초/);
+});
+
+it('범위 밖이거나 밀리초보다 세밀한 모드 입력은 이전 제안을 숨기고 비우면 상한으로 돌아간다', () => {
+  render(<ClipPlanPanel scene={scene} tools={[flow]} selected={flow} />);
+  const length = screen.getByLabelText('모델에서 확인한 클립 길이(초)');
+  for (const value of ['3.999', '8.001', '6.0001', 'NaN', '0']) {
+    fireEvent.change(length, { target: { value } });
+    expect(length.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.queryByText(/클립으로 장면/)).toBeNull();
+    expect(screen.queryByRole('group', { name: '예상 낭독 기준' })).toBeNull();
+  }
+  fireEvent.change(length, { target: { value: '4' } });
+  screen.getByText(/클립 4개/);
+  fireEvent.change(length, { target: { value: '' } });
+  screen.getByText(/상한 예시 · 8초 클립/);
+  expect(length.getAttribute('aria-invalid')).toBe('false');
+});
+
+it('앱 최소 길이 미만은 외부 편집 예시로 구분하고 비활성 도구는 비교하지 않는다', () => {
+  const off: VideoToolInfo = { ...flow, name: 'Muse', tool: 'MUSE', enabled: false };
+  render(<ClipPlanPanel scene={{ ...scene, durationMs: 2000, narration: '가'.repeat(15) }} tools={[flow, off]} selected={flow} />);
+  screen.getByText(/앱의 최소 길이보다 짧습니다/);
+  screen.getByText(/외부 편집 예시 · 8초 클립/);
+  screen.getByText(/낭독에 맞춰도 앱 최소 길이보다 짧습니다/);
+  screen.getByText(/2초만 남기고 6초/);
+  screen.getByText(/3초만 남기고 5초/);
+  expect(screen.queryByRole('button', { name: 'Muse 길이 비교' })).toBeNull();
+});
