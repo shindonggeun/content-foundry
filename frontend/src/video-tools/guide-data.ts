@@ -1,6 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { getRevision, type Scene } from '@/api/contents';
+import type { VideoStatus } from '@/api/scene-video-links';
+import { UUID } from '@/components/asset-view';
 import { getContent } from '@/api/conversations';
 import { getSceneVideoPrompt, listVideoTools, selectSceneVideoTool, type SceneVideoSnapshot, type VideoToolInfo } from '@/api/video-tools';
 import { currentCsrfToken, currentUserId, recheckSession } from '@/session/session';
@@ -84,4 +86,21 @@ export async function applyTool(
     }
   }
   return results;
+}
+
+// 파일 선택 화면의 useLinks와 같은 사용자·대본 단위의 서버 응답을 구독한다.
+export const linksKey = (userId: string, contentId: string, revisionId: string) =>
+  ['scene-video-links', userId, contentId, revisionId] as const;
+
+export function sceneProgress(revision: GuideData['revision'], status: VideoStatus) {
+  if (status.revisionId !== revision.revisionId || status.scenes.length !== revision.scenes.length) return null;
+  const byId = new Map(status.scenes.map(row => [row.sceneId, row]));
+  let remaining = 0;
+  for (const scene of revision.scenes) {
+    const row = byId.get(scene.sceneId);
+    if (!row || row.seq !== scene.seq || row.durationMs !== scene.durationMs) return null;
+    if (row.ready === false && row.video === null) remaining++;
+    else if (row.ready !== true || !row.video || !UUID.test(row.video.assetId)) return null;
+  }
+  return remaining === status.remainingScenes ? { remaining, byId } : null;
 }

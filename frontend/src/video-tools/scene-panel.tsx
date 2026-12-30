@@ -1,4 +1,6 @@
 import { useId, useRef, useState, type ReactNode } from 'react';
+import { assetContentPath } from '@/api/client';
+import type { VideoInput } from '@/api/scene-video-links';
 import type { Scene } from '@/api/contents';
 import type { SceneVideoPrompt, VideoTool, VideoToolInfo } from '@/api/video-tools';
 import { button, input, primaryButton } from '@/components/styles';
@@ -171,4 +173,20 @@ export function ScenePrompt({ scene, prompt, tools, busy, hasUnappliedChoice }: 
     {selection.tool === 'GOOGLE_FLOW' &&
       <p>한국에서 만든 Flow 영상에는 화면에 보이는 워터마크가 붙을 수 있습니다. 내려받은 영상을 재생해 확인하세요.</p>}
   </div>;
+}
+
+export function LinkedVideo({ seq, video }: { seq: number; video: VideoInput }) {
+  const [failed, setFailed] = useState(false);
+  return <figure className="flex min-w-0 flex-col gap-2">
+    {failed ? <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
+      <p role="status">연결 영상을 재생할 수 없습니다.</p>
+      <button type="button" className={button} onClick={() => setFailed(false)}>미리보기 다시 시도</button>
+    </div> : <video controls playsInline muted preload="metadata" aria-label={`장면 ${seq} 연결 영상`}
+      src={assetContentPath(video.assetId)} onError={() => setFailed(true)}
+      className="aspect-[9/16] max-h-96 w-full rounded-xl bg-black object-contain" />}
+    <figcaption className="text-sm text-muted">
+      {video.tool === 'GOOGLE_FLOW' ? 'Google Flow' : 'Muse'} · {seconds(video.durationMs)}
+      {' · '}워터마크 {video.visibleWatermark ? '있음' : '없음'}
+    </figcaption>
+  </figure>;
 }
