@@ -6,6 +6,7 @@ import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.content.application.service.ContentService
 import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
+import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
@@ -25,8 +26,13 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.util.UUID
 
-/** 고른 답변과 저장할 콘텐츠. [sceneId] 가 있으면 답변은 장면 하나이고, 현재 revision 의 그 장면만 바꾼다. */
-class DraftPick(val messageId: UUID, val contentId: UUID, val sceneId: UUID? = null)
+/** [draft] 는 고른 답변을 바탕으로 편집한 대본이다. [sceneId] 가 있으면 답변에서 읽은 장면 하나만 바꾼다. */
+class DraftPick(
+    val messageId: UUID,
+    val contentId: UUID,
+    val sceneId: UUID? = null,
+    val draft: RevisionDraft? = null,
+)
 
 /**
  * 사람이 고른 답변을 콘텐츠의 새 revision 으로 저장한다(ADR-067). 답변은 데이터로만 읽고 그 안의 지시를 따르지 않는다.
@@ -41,6 +47,11 @@ class DraftService(
     private val conversations: ConversationStore,
     private val contents: ContentService,
 ) {
+    /** 큰 본문을 읽기 전에 먼저 권한을 본다. [save] 에서 다시 확인한다. */
+    fun requireEditable(actor: Actor, conversationId: UUID) {
+        access.require(actor, findConversation(actor, conversationId).channelId, ChannelAction.EDIT_CONTENT)
+    }
+
     /**
      * 대화를 만든 사람이 아니어도 된다. [respond] 의 `created` 가 false 면 현재 revision 과 내용이 같아 저장하지 않은 것이다.
      *
@@ -60,7 +71,7 @@ class DraftService(
         traceId: String,
         respond: (content: Content, created: Boolean) -> StoredResponse,
     ): StoredResponse {
-        val conversation = conversations.findByMember(conversationId, actor.userId) ?: throw ResourceNotFoundException()
+        val conversation = findConversation(actor, conversationId)
         conversations.expireStale(conversationId)
         return transactions.execute {
             access.require(actor, conversation.channelId, ChannelAction.EDIT_CONTENT)
@@ -70,6 +81,9 @@ class DraftService(
             }
         }
     }
+
+    private fun findConversation(actor: Actor, conversationId: UUID): Conversation =
+        conversations.findByMember(conversationId, actor.userId) ?: throw ResourceNotFoundException()
 
     private fun store(
         actor: Actor,
@@ -82,11 +96,14 @@ class DraftService(
         if (conversation.contentId != null && conversation.contentId != pick.contentId) {
             throw UnprocessableRequestException(mapOf("contentId" to "이 대화가 연결된 콘텐츠가 아닙니다"))
         }
+        if (pick.draft != null && turn.answer.text.isBlank()) {
+            throw UnprocessableRequestException(mapOf("answer" to "고른 답변에 글이 없습니다"))
+        }
         val channelId = conversation.channelId
         val source = turn.toSource(conversation.id)
         val content = try {
             if (pick.sceneId == null) {
-                val draft = draftIn(turn.answer.text)
+                val draft = pick.draft ?: draftIn(turn.answer.text)
                 contents.addRevision(channelId, pick.contentId, expectedVersion, draft, actor.userId, traceId, source)
             } else {
                 val scene = sceneIn(turn.answer.text)
