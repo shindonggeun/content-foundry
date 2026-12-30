@@ -41,7 +41,10 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
@@ -58,6 +61,7 @@ private val RECONCILABLE = listOf(JobStatus.NEEDS_RECONCILIATION, JobStatus.READ
 
 /** 작업의 재시도, 취소, 대조 API. P1-17 의 관리자 대조와 P1-15, P1-23 의 작업 제어 부분 */
 @PostgresApiTest
+@Import(JobControlApiTest.EffectConfig::class)
 class JobControlApiTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
@@ -67,7 +71,22 @@ class JobControlApiTest @Autowired constructor(
     private val inbox: InboxStore,
     private val approvals: ScriptApprovals,
     private val outbox: OutboxStore,
+    private val externalEffects: ExternalEffects,
 ) {
+    @TestConfiguration(proxyBeanMethods = false)
+    class EffectConfig {
+        @Bean
+        fun externalEffects() = ExternalEffects()
+
+        @Bean
+        fun classifyExternalEffect(effects: ExternalEffects): (JobType) -> Boolean =
+            { type -> effects.enabled || type.externalEffect }
+    }
+
+    class ExternalEffects {
+        @Volatile var enabled = false
+    }
+
     private lateinit var owner: TestUser
     private lateinit var session: TestSession
     private lateinit var channel: UUID
@@ -77,6 +96,89 @@ class JobControlApiTest @Autowired constructor(
         owner = jdbc.addUser(passwords, admin = true)
         session = owner.openSession(port)
         channel = newChannel(port, session)
+    }
+
+    @Test
+    fun `list and detail report retry and cancel availability in each state`() {
+        val jobsByStatus = JobStatus.entries.associateWith(::jobIn)
+        val listed = listJobs()
+        val cancellable = setOf(
+            JobStatus.WAITING_DEPENDENCY, JobStatus.READY, JobStatus.RUNNING,
+            JobStatus.RETRY_WAIT, JobStatus.AWAITING_INPUT, JobStatus.BLOCKED,
+        )
+        assertEquals(jobsByStatus.values.toSet(), listed.keys)
+        jobsByStatus.forEach { (status, job) ->
+            val detail = getJob(job)
+            val blockedReason = if (status == JobStatus.NEEDS_RECONCILIATION) "NEEDS_RECONCILIATION" else "JOB_STATE_CONFLICT"
+            assertAction(detail, RETRY, blockedReason.takeUnless { status == JobStatus.FAILED })
+            assertAction(detail, CANCEL, blockedReason.takeUnless { status in cancellable })
+            assertEquals(detail["actions"], listed.getValue(job)["actions"], status.name)
+        }
+    }
+
+    @Test
+    fun `a viewer sees denied actions and membership still limits the reads`() {
+        val failed = jobIn(JobStatus.FAILED)
+        val ready = jobIn(JobStatus.READY)
+        val viewer = jdbc.addUser(passwords, admin = true)
+        jdbc.addMember(channel, viewer, "VIEWER")
+        val theirs = viewer.openSession(port)
+        val listed = listJobs(theirs)
+        listOf(failed, ready).forEach { job ->
+            val detail = getJob(job, theirs)
+            assertAction(detail, RETRY, "CHANNEL_ACCESS_DENIED")
+            assertAction(detail, CANCEL, "CHANNEL_ACCESS_DENIED")
+            assertEquals(detail["actions"], listed.getValue(job)["actions"])
+        }
+        assertError(403, "CHANNEL_ACCESS_DENIED", control(failed, RETRY, session = theirs))
+        assertError(403, "CHANNEL_ACCESS_DENIED", control(ready, CANCEL, session = theirs))
+
+        val outsider = jdbc.addUser(passwords, admin = true).openSession(port)
+        newChannel(port, outsider)
+        val detail = request(port, "GET", "/api/v1/jobs/$failed", *outsider.headers)
+        val page = request(port, "GET", "/api/v1/channels/$channel/jobs", *outsider.headers)
+        val missingJob = request(port, "GET", "/api/v1/jobs/${UUID.randomUUID()}", *outsider.headers)
+        val missingChannel = request(port, "GET", "/api/v1/channels/${UUID.randomUUID()}/jobs", *outsider.headers)
+        assertError(404, "RESOURCE_NOT_FOUND", detail)
+        assertError(404, "RESOURCE_NOT_FOUND", page)
+        assertEquals(errorWithoutTraceId(missingJob), errorWithoutTraceId(detail))
+        assertEquals(errorWithoutTraceId(missingChannel), errorWithoutTraceId(page))
+    }
+
+    @Test
+    fun `external effects require reconciliation for failed retries and running cancellation`() {
+        externalEffects.enabled = true
+        try {
+            val failed = jobIn(JobStatus.FAILED)
+            val running = jobIn(JobStatus.RUNNING)
+            val listed = listJobs()
+            val failedDetail = getJob(failed)
+            assertAction(failedDetail, RETRY, "NEEDS_RECONCILIATION")
+            assertAction(failedDetail, CANCEL, "JOB_STATE_CONFLICT")
+            assertEquals(failedDetail["actions"], listed.getValue(failed)["actions"])
+            val runningDetail = getJob(running)
+            assertAction(runningDetail, CANCEL, null)
+            assertEquals(runningDetail["actions"], listed.getValue(running)["actions"])
+            assertError(409, "JOB_STATE_CONFLICT", control(failed, RETRY))
+            assertAccepted(running, "NEEDS_RECONCILIATION", control(running, CANCEL))
+            val cancelled = getJob(running)
+            assertAction(cancelled, RETRY, "NEEDS_RECONCILIATION")
+            assertAction(cancelled, CANCEL, "NEEDS_RECONCILIATION")
+        } finally {
+            externalEffects.enabled = false
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource("retry, FAILED", "cancel, READY")
+    fun `a command rechecks state after an allowed action was read`(action: String, status: JobStatus) {
+        val job = jobIn(status)
+        assertAction(getJob(job), action, null)
+        jdbc.sql("UPDATE jobs SET status = 'SUCCEEDED' WHERE id = ?").param(job).update()
+        val before = state(job)
+        assertError(409, "JOB_STATE_CONFLICT", control(job, action))
+        assertEquals(before, state(job))
+        assertAction(getJob(job), action, "JOB_STATE_CONFLICT")
     }
 
     /** 적지 않은 상태는 모두 409 이고 아무것도 바꾸지 않는다. */
@@ -365,7 +467,22 @@ class JobControlApiTest @Autowired constructor(
 
     private fun commands(job: UUID) = jdbc.count("outbox_events WHERE job_id = ? AND event_type = 'DISCOVERY_RUN_REQUESTED'", job)
 
-    private fun getJob(job: UUID): JsonNode {
+    private fun assertAction(job: JsonNode, action: String, reason: String?) {
+        val availability = job["actions"][action]
+        assertEquals(reason == null, availability["allowed"].asBoolean(), job.toString())
+        if (reason == null) assertTrue(availability["reasonCode"].isNull, job.toString())
+        else assertEquals(reason, availability["reasonCode"].asString(), job.toString())
+    }
+
+    private fun listJobs(session: TestSession = this.session): Map<UUID, JsonNode> {
+        val response = request(port, "GET", "/api/v1/channels/$channel/jobs", *session.headers)
+        assertEquals(200, response.statusCode(), response.body())
+        val body = Contracts.json.readTree(response.body())
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("JobPage"), body))
+        return body["items"].values().associateBy { UUID.fromString(it["jobId"].asString()) }
+    }
+
+    private fun getJob(job: UUID, session: TestSession = this.session): JsonNode {
         val response = request(port, "GET", "/api/v1/jobs/$job", *session.headers)
         assertEquals(200, response.statusCode(), response.body())
         val body = Contracts.json.readTree(response.body())
