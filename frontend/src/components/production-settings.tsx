@@ -1,11 +1,10 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
-  getProductionSettings,
   updateProductionSettings,
   type ProductionSettings,
   type ProductionSettingsValues,
@@ -14,6 +13,7 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { ProductionStatus, useSettings } from './setup-readiness';
 import { button, heading, input, primaryButton } from './styles';
 import { TextField } from './text-field';
 import { useChannelName } from './use-channels';
@@ -105,19 +105,9 @@ export function ProductionSettingsView() {
   );
 }
 
-function useSettings(channelId: string, refetchOnMount: boolean) {
-  const { user } = useSession();
-  const queryKey = ['production-settings', user.userId, channelId];
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => getProductionSettings(channelId, signal),
-    refetchOnMount,
-  });
-  return { queryKey, ...query };
-}
-
 function Settings({ channelId }: { channelId: string }) {
   const { data, error, refetch } = useSettings(channelId, true);
+  const { user } = useSession();
   const nameOfChannel = useChannelName(channelId);
 
   return (
@@ -125,6 +115,8 @@ function Settings({ channelId }: { channelId: string }) {
       <h1 className={heading}>
         제작 설정 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
+      {data && !error && <ProductionStatus saved={data} />}
+      {user.admin && <Link href="/connections" className={button}>계정 연결과 예약 동의 확인</Link>}
       {data && <SettingsForm channelId={channelId} loaded={data} />}
       {!data && !error && <p role="status">제작 설정을 불러오는 중입니다</p>}
       {!data && error && (
@@ -182,7 +174,7 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   });
 
   // 앞 저장의 결과를 모르는데 고치거나 또 보내면 무엇이 저장됐는지 견줄 수 없다
-  const locked = save.isPending || outcome === 'unknown';
+  const locked = save.isPending || outcome === 'unknown' || !!readError || (conflict && save.error?.code === 'VERSION_CONFLICT');
 
   /** 저장된 값을 다시 읽어 보낸 값과 견준다. 둘 다 아니면 충돌이고 conflict 가 보인다. */
   async function compare(base: ProductionSettings, sent: Draft) {
