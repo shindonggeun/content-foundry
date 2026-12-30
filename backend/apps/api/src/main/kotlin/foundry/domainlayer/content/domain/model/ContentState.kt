@@ -44,6 +44,15 @@ enum class ContentState {
         -> null
     }
 
+    /** 장면 영상이 바뀌면 합성과 최종 검수를 다시 한다. 대본 검수는 그대로 둔다. */
+    fun afterSceneVideoChange(): ContentState? = when (this) {
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW, ASSETS_PENDING -> this
+        RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED -> ASSETS_PENDING
+        UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> null
+    }
+
     /** 대본을 승인하거나 반려한 뒤의 상태. 검수를 기다리는 상태가 아니면 null. */
     fun afterScriptDecision(decision: ApprovalDecision): ContentState? = when {
         this != AWAITING_SCRIPT_REVIEW -> null

@@ -2359,6 +2359,73 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/VideoToolInfo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/revisions/{revisionId}/scene-videos:
+    get:
+      operationId: getSceneVideos
+      summary: 현재 revision의 장면별 영상 준비 상태와 남은 장면 수 조회
+      description: 채널 멤버가 조회한다. 준비 여부는 연결만 뜻하며 이용 권리나 공개 승인을 보장하지 않는다.
+      security: [{ sessionCookie: [] }]
+      x-phase: P3
+      tags: [contents]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+      responses:
+        '200': { $ref: '#/components/responses/SceneVideoStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/revisions/{revisionId}/scenes/{sceneId}/video:
+    put:
+      operationId: linkSceneVideo
+      summary: EDITOR 이상이 확정된 같은 채널 영상을 연결하거나 교체
+      description: |
+        scene-videos의 ETag를 사용한다. 운영자가 영상에서 확인한 표시 크기와 재생 길이를 보낸다.
+        입력한 크기가 9:16이 아니거나 확인한 길이 또는 파일 등록 길이가 장면보다 짧으면 422다. 서버는 파일을 분석하지 않는다.
+        타 채널 파일은 없는 파일과 같은 404다. 변경하면 기존 렌더와 최종 영상 승인은 무효가 된다.
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      x-phase: P3
+      tags: [contents]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - name: sceneId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - $ref: '#/components/parameters/ContentIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SceneVideoInput' }
+      responses:
+        '200': { $ref: '#/components/responses/SceneVideoStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      operationId: unlinkSceneVideo
+      summary: EDITOR 이상이 원본 파일을 보존하고 영상 연결 해제
+      description: scene-videos의 ETag를 사용한다. 이미 비어 있는 장면은 그대로 둔다.
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      x-phase: P3
+      tags: [contents]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - name: sceneId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - $ref: '#/components/parameters/ContentIfMatch'
+      responses:
+        '200': { $ref: '#/components/responses/SceneVideoStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/revisions/{revisionId}/scenes/{sceneId}/video-prompt:
     get:
       operationId: getSceneVideoPrompt
@@ -3205,6 +3272,15 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    SceneVideoStatus:
+      description: 현재 revision의 장면 순서별 연결 상태
+      headers:
+        ETag:
+          description: 콘텐츠 버전. 연결·교체·해제할 때 If-Match로 돌려준다
+          schema: { type: string, example: '"3"' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SceneVideos' }
     Forbidden:
       description: 채널 멤버지만 이 행동의 권한이 없거나, 관리자 전용 경로인데 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID. 되돌리기 어려운 작업인데 10분 안에 2단계 인증을 확인하지 않았으면 RECENT_MFA_REQUIRED
       content:
@@ -3489,6 +3565,48 @@ components:
       enum:
         - IMAGE_CENTRIC
         - AI_VIDEO_INCLUDED
+    SceneVideoInput:
+      type: object
+      additionalProperties: false
+      required: [assetId, tool, visibleWatermark, width, height, durationMs]
+      properties:
+        assetId: { $ref: '#/components/schemas/Uuid' }
+        tool: { type: string, enum: [MUSE, GOOGLE_FLOW] }
+        visibleWatermark: { type: boolean, description: 운영자가 확인한 보이는 워터마크 유무 }
+        width: { type: integer, minimum: 1, maximum: 2147483647 }
+        height: { type: integer, minimum: 1, maximum: 2147483647 }
+        durationMs: { type: integer, minimum: 1, maximum: 2147483647 }
+    LinkedSceneVideo:
+      type: object
+      required: [assetId, tool, visibleWatermark, width, height, durationMs, includeSourceAudio]
+      properties:
+        assetId: { $ref: '#/components/schemas/Uuid' }
+        tool: { type: string, enum: [MUSE, GOOGLE_FLOW] }
+        visibleWatermark: { type: boolean, description: 운영자가 확인한 보이는 워터마크 유무 }
+        width: { type: integer, minimum: 1, maximum: 2147483647 }
+        height: { type: integer, minimum: 1, maximum: 2147483647 }
+        durationMs: { type: integer, minimum: 1, maximum: 2147483647 }
+        includeSourceAudio: { type: boolean, const: false, description: 원본 영상 소리를 합성에서 제외 }
+    SceneVideos:
+      type: object
+      required: [revisionId, remainingScenes, scenes]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        remainingScenes: { type: integer, minimum: 0 }
+        scenes:
+          type: array
+          items:
+            type: object
+            required: [sceneId, seq, durationMs, ready, video]
+            properties:
+              sceneId: { $ref: '#/components/schemas/Uuid' }
+              seq: { type: integer, minimum: 1 }
+              durationMs: { type: integer, minimum: 1, description: 장면의 목표 길이 }
+              ready: { type: boolean }
+              video:
+                oneOf:
+                  - $ref: '#/components/schemas/LinkedSceneVideo'
+                  - type: 'null'
     VideoToolInfo:
       type: object
       additionalProperties: false
