@@ -5,15 +5,16 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
+import { getSceneVideos } from '@/api/scene-video-links';
 import type { VideoToolInfo } from '@/api/video-tools';
 import { UUID } from '@/components/asset-view';
 import { button, heading, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { ClipPlanPanel } from './clip-plan-panel';
-import { applyTool, loadGuide, type GuideData, type GuideScene } from './guide-data';
+import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
 import { seconds, videoError } from './manual-tools';
-import { CopyButton, ScenePrompt, ToolPicker } from './scene-panel';
+import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker } from './scene-panel';
 
 export function SceneVideoGuide() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -31,15 +32,24 @@ export function SceneVideoGuide() {
 const guideKey = (userId: string, contentId: string) => ['scene-video-guide', userId, contentId] as const;
 
 function Guide({ contentId, userId }: { contentId: string; userId: string }) {
+  const client = useQueryClient();
   const { data, error, isPending, isFetching, refetch } = useQuery({
     queryKey: guideKey(userId, contentId),
     queryFn: ({ signal }) => loadGuide(contentId, signal),
     refetchOnWindowFocus: false,
   });
 
+  const revisionId = data?.revision.revisionId;
+  const refreshGuide = useCallback(() => {
+    void refetch({ cancelRefetch: false });
+    if (revisionId) void client.refetchQueries({
+      queryKey: linksKey(userId, contentId, revisionId), exact: true,
+    }, { cancelRefetch: false });
+  }, [client, userId, contentId, revisionId, refetch]);
+
   useEffect(() => {
     function refresh() {
-      if (document.visibilityState === 'visible') void refetch({ cancelRefetch: false });
+      if (document.visibilityState === 'visible') refreshGuide();
     }
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
@@ -49,15 +59,15 @@ function Guide({ contentId, userId }: { contentId: string; userId: string }) {
       window.removeEventListener('focus', refresh);
       window.removeEventListener('pageshow', refresh);
     };
-  }, [refetch]);
+  }, [refreshGuide]);
 
   return <>
     {error && <p role="alert">{videoError(error)}</p>}
     {isPending && <p role="status">현재 대본과 영상 도구를 불러오는 중입니다.</p>}
     {data === null && !error && <p>저장한 대본이 없습니다. 대본을 먼저 저장하세요.</p>}
     {data && !error && <Workspace key={data.revision.revisionId} guide={data} userId={userId} refreshing={isFetching}
-      refresh={() => void refetch({ cancelRefetch: false })} />}
-    {error && <button className={button} type="button" disabled={isFetching} onClick={() => void refetch()}>다시 불러오기</button>}
+      refresh={refreshGuide} />}
+    {error && <button className={button} type="button" disabled={isFetching} onClick={refreshGuide}>다시 불러오기</button>}
   </>;
 }
 
@@ -71,6 +81,13 @@ type WorkspaceProps = {
 function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const { revision, tools, scenes } = guide;
   const client = useQueryClient();
+  const links = useQuery({
+    queryKey: linksKey(userId, revision.contentId, revision.revisionId),
+    queryFn: ({ signal }) => getSceneVideos(revision.revisionId, signal),
+    enabled: false,
+    select: status => sceneProgress(revision, status),
+  });
+  const progress = links.error ? null : links.data;
   const search = useSearchParams();
   const scope = bytesToHex(sha256(new TextEncoder().encode(`${userId}:${revision.contentId}:${revision.revisionId}`))).slice(0, 24);
   const current = scenes.find(({ scene }) => search?.get('scene') === `${scope}.${scene.seq}`) ?? scenes[0];
@@ -101,6 +118,7 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const issues = apply.data?.filter(result => 'message' in result) ?? [];
   const applied = (apply.data?.length ?? 0) - issues.length;
   const { scene, video } = current;
+  const linked = progress?.byId.get(scene.sceneId)?.video;
 
   function selectScene(seq: number) {
     const params = new URLSearchParams(window.location.search);
@@ -111,20 +129,28 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   return <>
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="min-w-0 break-words">{revision.title} · 대본 버전 {revision.revisionNo}</p>
-      <button type="button" className={button} disabled={busy} onClick={refresh}>최신 상태 불러오기</button>
+      <button type="button" className={button} disabled={busy || links.isFetching} onClick={refresh}>최신 상태 불러오기</button>
     </div>
     <p className="text-sm text-muted">클립은 장면 번호와 순서가 보이도록 이름을 붙여 기기에 보관하세요.</p>
     <nav aria-label="장면 목록" className="flex flex-wrap gap-2">
       <p className="basis-full text-sm text-muted">장면 {scenes.length}개 · 전체 계획 {seconds(scenes.reduce((sum, item) => sum + item.scene.durationMs, 0))}</p>
+      <p role="status" className="basis-full font-medium">
+        {progress ? <>남은 장면 <strong>{progress.remaining}개</strong></>
+          : links.isPending ? '영상 연결 확인 중…' : '연결 상태를 확인할 수 없습니다. 최신 상태를 불러오세요.'}
+      </p>
       {scenes.map(({ scene: item, video: snapshot }) => (
         <button key={item.sceneId} type="button"
           className={`${button} flex-col py-1 aria-[current=step]:bg-ink aria-[current=step]:text-page`}
-          aria-describedby={`tool-${item.seq}`} aria-label={`장면 ${item.seq}`}
+          aria-describedby={`tool-${item.seq} progress-${item.seq}`} aria-label={`장면 ${item.seq}`}
           aria-current={item.sceneId === scene.sceneId ? 'step' : undefined}
           onClick={() => selectScene(item.seq)}>
           장면 {item.seq}
           <span className="text-xs" id={`tool-${item.seq}`}>
             {tools.find(tool => tool.tool === snapshot?.prompt.selection.tool)?.name ?? '조회 실패'}
+          </span>
+          <span className="text-sm font-semibold" id={`progress-${item.seq}`}>
+            {progress ? progress.byId.get(item.sceneId)?.ready ? '가져옴' : '만들 차례'
+              : links.isPending ? '확인 중' : '확인 불가'}
           </span>
         </button>
       ))}
@@ -148,10 +174,13 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
     </>}
     <section className={section} aria-labelledby="scene-details">
       <h2 className={sectionHeading} id="scene-details">장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
-      <dl className="grid gap-4 sm:grid-cols-2">
-        <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
-        <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
-      </dl>
+      <div className={linked ? 'grid items-start gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
+        {linked && <LinkedVideo key={scene.sceneId + linked.assetId} seq={scene.seq} video={linked} />}
+        <dl className={linked ? 'grid min-w-0 gap-4' : 'grid gap-4 sm:grid-cols-2'}>
+          <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
+          <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
+        </dl>
+      </div>
       <CopyButton key={scene.sceneId} label="저장한 내레이션 복사" value={scene.narration} disabled={busy} />
       <ClipPlanPanel key={`plan:${scene.sceneId}:${video?.etag}`} scene={scene} tools={tools}
         selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)} />

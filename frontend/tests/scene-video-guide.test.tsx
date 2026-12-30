@@ -1,10 +1,10 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import SceneVideoPage from '@/app/scene-videos/page';
 import { getSceneVideoPrompt } from '@/api/video-tools';
 import type { components } from '@/api/schema.gen';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
-import { failure, renderApp, reply, session, stubApi } from './helpers';
+import { ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/scene-videos',
@@ -38,12 +38,29 @@ function prompt(i: number, version = 0, values: Partial<Prompt> = {}) {
   return response;
 }
 
+const links = `GET /api/v1/revisions/${script.revisionId}/scene-videos`;
+function progress(ids: (string | null)[], remaining = ids.filter(id => !id).length) {
+  const response = reply(200, {
+    revisionId: script.revisionId, remainingScenes: remaining,
+    scenes: scenes.map(({ sceneId, seq, durationMs }, i) => ({
+      sceneId, seq, durationMs, ready: !!ids[i],
+      video: ids[i] ? {
+        assetId: ids[i], width: 1080, height: 1920, durationMs, tool: 'GOOGLE_FLOW',
+        visibleWatermark: true, includeSourceAudio: false,
+      } : null,
+    })).reverse(),
+  });
+  response.headers.set('ETag', '"3"');
+  return response;
+}
+
 function openGuide(routes: Parameters<typeof stubApi>[0] = {}) {
   const api = stubApi({
     'GET /api/v1/auth/session': () => reply(200, session()),
     'GET /api/v1/video-tools': () => reply(200, tools),
     [view]: () => reply(200, withScript('한글')),
     [`${view}/revisions/3`]: () => reply(200, { ...script, scenes }),
+    [links]: () => progress([null, null]),
     [get(0)]: () => prompt(0),
     [get(1)]: () => prompt(1),
     ...routes,
@@ -158,4 +175,83 @@ it('첫 장면에서 채널 권한이 거부되면 나머지 장면은 저장하
   await user.click(screen.getByRole('button', { name: '전체 장면에 적용' }));
   await screen.findByText(/장면 2.*건너뛰었습니다/);
   expect(callsTo(put(1))).toHaveLength(0);
+});
+
+const sceneButton = (seq: number) => screen.getByRole('button', { name: '장면 ' + seq });
+const preview = '장면 1 연결 영상';
+const nav = () => within(screen.getByRole('navigation', { name: '장면 목록' }));
+
+it('장면 ID로 연결 상태를 맞추고 선택한 장면의 자막과 내레이션 옆에 영상만 표시한다', async () => {
+  const { callsTo } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  const player = await screen.findByLabelText<HTMLVideoElement>(preview);
+  expect(player.getAttribute('src')).toBe('/api/v1/assets/' + ASSET_ID + '/content');
+  expect(player.controls && player.playsInline).toBe(true);
+  expect(sceneButton(1).textContent).toContain('가져옴');
+  expect(sceneButton(2).textContent).toContain('만들 차례');
+  expect(nav().getByRole('status').textContent).toBe('남은 장면 1개');
+  const details = player.closest('section')!;
+  expect(details.textContent).toContain(scenes[0].caption);
+  expect(details.textContent).toContain(scenes[0].narration);
+  expect(details.textContent).toContain('워터마크 있음');
+  expect(callsTo(links)).toHaveLength(1);
+});
+
+it('최신 상태와 앱 복귀에서 서버의 연결 변경을 반영한다', async () => {
+  const { routes, user, callsTo } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  await screen.findByLabelText(preview);
+  routes[links] = () => progress([null, null]);
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await waitFor(() => expect(nav().getByRole('status').textContent).toBe('남은 장면 2개'));
+  expect(screen.queryByLabelText(preview)).toBeNull();
+  routes[links] = () => progress([ASSET_ID, ASSET_ID]);
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByLabelText(preview);
+  expect(nav().getByRole('status').textContent).toBe('남은 장면 0개');
+  expect(callsTo(links)).toHaveLength(3);
+});
+
+it('재생 오류가 나도 연결 상태와 자막을 보존하고 영상만 다시 연다', async () => {
+  const { user, callsTo } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  const player = await screen.findByLabelText(preview);
+  fireEvent.error(player);
+  expect(screen.getByText('연결 영상을 재생할 수 없습니다.')).toBeTruthy();
+  expect(sceneButton(1).textContent).toContain('가져옴');
+  expect(screen.getByText(scenes[0].caption)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: '미리보기 다시 시도' }));
+  expect(screen.getByLabelText(preview)).not.toBe(player);
+  expect(callsTo(links)).toHaveLength(1);
+});
+
+it('연결 조회 실패 시 이전 미리보기를 숨기고 빈 장면으로 표시하지 않는다', async () => {
+  const { routes, user } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  await screen.findByLabelText(preview);
+  routes[links] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await waitFor(() => expect(sceneButton(1).textContent).toContain('확인 불가'));
+  expect(screen.queryByLabelText(preview)).toBeNull();
+  expect(nav().queryByText('만들 차례')).toBeNull();
+  expect(screen.getByText(scenes[0].caption)).toBeTruthy();
+});
+
+it.each([
+  ['잘못된 파일 식별자', '../outside', 1],
+  ['장면 수 불일치', ASSET_ID, 0],
+] as const)('%s인 응답으로 영상을 요청하지 않는다', async (_, id, remaining) => {
+  openGuide({ [links]: () => progress([id, null], remaining) });
+  await screen.findByText(/연결 상태를 확인할 수 없습니다/);
+  expect(screen.queryByLabelText(preview)).toBeNull();
+  expect(sceneButton(1).textContent).toContain('확인 불가');
+});
+
+it('대본 조회 오류에서 다시 불러올 때 같은 버전의 연결도 함께 확인한다', async () => {
+  const { routes, user } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  await screen.findByLabelText(preview);
+  routes[view] = () => failure(503, 'INTERNAL_ERROR');
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  const retry = await screen.findByRole('button', { name: '다시 불러오기' }, { timeout: 4000 });
+  routes[view] = () => reply(200, withScript('한글'));
+  routes[links] = () => progress([null, null]);
+  await user.click(retry);
+  await waitFor(() => expect(nav().getByRole('status').textContent).toBe('남은 장면 2개'));
+  expect(screen.queryByLabelText(preview)).toBeNull();
 });

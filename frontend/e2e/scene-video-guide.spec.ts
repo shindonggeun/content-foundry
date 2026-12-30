@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoOverflow, logIn, newSlug } from './support';
 
@@ -78,5 +79,121 @@ for (const width of [360, 1280]) {
     await page.reload();
     await expect(tool).toHaveValue('GOOGLE_FLOW');
     await expectNoOverflow(page);
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`가짜 API로 장면별 연결 상태를 갱신하고 영상 미리보기를 다시 시도한다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const contentId = randomUUID();
+    const channelId = randomUUID();
+    const revisionId = randomUUID();
+    const summary = { revisionId, revisionNo: 1, title: '밤하늘 대본', sceneCount: 2 };
+    const scenes = [
+      { sceneId: randomUUID(), seq: 1, durationMs: 5000, caption: '북쪽 하늘', narration: '먼저 북쪽을 찾습니다.' },
+      { sceneId: randomUUID(), seq: 2, durationMs: 6000, caption: '북극성', narration: '국자 끝의 두 별을 따라갑니다.' },
+    ];
+    const session = {
+      user: { userId: randomUUID(), loginId: 'operator', admin: true },
+      csrfToken: 'fake-csrf', expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      mfa: { enrolled: false, pending: false, verifiedAt: null },
+    };
+    const content = `/api/v1/contents/${contentId}`;
+    const revision = `/api/v1/revisions/${revisionId}`;
+    const assets = [randomUUID(), randomUUID()];
+    const bytes = readFileSync(new URL('./portrait.mp4', import.meta.url));
+    let secondLinked = false;
+    let failPreview = true;
+    const writes: string[] = [];
+
+    await page.route(/^https?:\/\//, route => {
+      const request = route.request();
+      const { origin, pathname } = new URL(request.url());
+      if (origin !== 'http://127.0.0.1:3000') return route.abort();
+      if (request.method() !== 'GET') {
+        writes.push(`${request.method()} ${pathname}`);
+        return route.abort();
+      }
+      if (!pathname.startsWith('/api/')) return route.continue();
+      if (pathname === '/api/v1/auth/session') return route.fulfill({ json: session });
+      if (pathname === content) return route.fulfill({ json: { contentId, channelId, currentRevision: summary } });
+      if (pathname === `${content}/revisions/1`) return route.fulfill({ json: { ...summary, contentId, scenes } });
+      if (pathname === '/api/v1/video-tools') return route.fulfill({ json: [{
+        tool: 'MUSE', name: 'Muse', enabled: true, manual: true, openUrl: null,
+        minDurationMs: 1000, maxDurationMs: 10000, aspectRatios: ['9:16'],
+      }] });
+      const scene = scenes.find(item => pathname === `${revision}/scenes/${item.sceneId}/video-prompt`);
+      if (scene) return route.fulfill({
+        headers: { ETag: '"1-0"' },
+        json: {
+          selection: { sceneId: scene.sceneId, tool: 'MUSE', version: 0, settingsVersion: 1 },
+          text: '별이 빛나는 밤', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
+        },
+      });
+      if (pathname === `${revision}/scene-videos`) return route.fulfill({
+        headers: { ETag: secondLinked ? '"4"' : '"3"' },
+        json: {
+          revisionId, remainingScenes: secondLinked ? 0 : 1,
+          scenes: scenes.map(({ sceneId, seq, durationMs }, index) => {
+            const ready = index === 0 || secondLinked;
+            return { sceneId, seq, durationMs, ready, video: ready ? {
+              assetId: assets[index], tool: 'MUSE', visibleWatermark: false,
+              width: 180, height: 320, durationMs: 45000, includeSourceAudio: false,
+            } : null };
+          }),
+        },
+      });
+      const index = assets.findIndex(id => pathname === `/api/v1/assets/${id}/content`);
+      if (index < 0) return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND', details: [] } });
+      if (index === 1 && failPreview) return route.fulfill({ status: 503, body: '' });
+      // 브라우저의 일부 구간 요청에도 저장소에 있는 45초 세로 영상으로만 답한다.
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range ?? '');
+      const first = Number(range?.[1] ?? 0);
+      const last = Math.min(Number(range?.[2] || bytes.length - 1), bytes.length - 1);
+      return route.fulfill({
+        status: range ? 206 : 200, contentType: 'video/mp4', body: bytes.subarray(first, last + 1),
+        headers: { 'Accept-Ranges': 'bytes', ...(range ? { 'Content-Range': `bytes ${first}-${last}/${bytes.length}` } : {}) },
+      });
+    });
+
+    await page.goto(`/scene-videos?id=${contentId}`);
+    const nav = page.getByRole('navigation', { name: '장면 목록' });
+    const button = (seq: number) => nav.getByRole('button', { name: `장면 ${seq}`, exact: true });
+    const preview = (seq: number) => page.getByLabel(`장면 ${seq} 연결 영상`, { exact: true });
+    const details = page.locator('section[aria-labelledby="scene-details"]');
+    await expect(nav).toContainText('남은 장면 1개');
+    await expect(button(1)).toContainText('가져옴');
+    await expect(button(2)).toContainText('만들 차례');
+    await expect(details.getByText(scenes[0].caption, { exact: true })).toBeVisible();
+    await expect(details.getByText(scenes[0].narration, { exact: true })).toBeVisible();
+    await expect(preview(1)).toBeVisible();
+    await expect(preview(1)).toHaveJSProperty('duration', 45);
+    await expectNoOverflow(page);
+
+    await button(2).click();
+    await expect(details.getByText(scenes[1].caption, { exact: true })).toBeVisible();
+    await expect(details.getByText(scenes[1].narration, { exact: true })).toBeVisible();
+    await expect(preview(1)).toHaveCount(0);
+    await expect(preview(2)).toHaveCount(0);
+    secondLinked = true;
+    await page.getByRole('button', { name: '최신 상태 불러오기', exact: true }).click();
+    await expect(button(2)).toContainText('가져옴');
+    await expect(nav).toContainText('남은 장면 0개');
+    const failure = page.getByText('연결 영상을 재생할 수 없습니다.', { exact: true });
+    await expect(failure).toBeVisible();
+    await expectNoOverflow(page);
+    failPreview = false;
+    await page.getByRole('button', { name: '미리보기 다시 시도', exact: true }).click();
+    await expect(preview(2)).toBeVisible();
+    await expect(preview(2)).toHaveJSProperty('duration', 45);
+    await expect(failure).toHaveCount(0);
+    await preview(2).evaluate((video: HTMLVideoElement) => video.play());
+    await expect.poll(() => preview(2).evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+    await page.reload();
+    await expect(button(2)).toHaveAttribute('aria-current', 'step');
+    await expect(nav).toContainText('남은 장면 0개');
+    await expect(preview(2)).toHaveAttribute('src', `/api/v1/assets/${assets[1]}/content`);
+    await expectNoOverflow(page);
+    expect(writes).toEqual([]);
   });
 }
