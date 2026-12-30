@@ -130,9 +130,8 @@ class ProviderConnectionControllerTest @Autowired constructor(
         assertEquals(setOf(connectionId), connectionEvents().map { it.entityId }.toSet())
     }
 
-    /** 연결에는 비밀번호로 로그인한 세션이면 된다. 끊거나 예약 작업에 쓰게 하는 데에는 여전히 2단계 인증이 필요하다. */
     @Test
-    fun `password alone can connect but not disconnect or consent`() {
+    fun `an unenrolled admin can connect and consent but cannot disconnect`() {
         val session = admin.openSession(port)
         val address = browse(start(session))
         assertError(422, "UNPROCESSABLE_REQUEST", complete(session, "$address&state=canary").alsoClean(), "/callbackUrl")
@@ -143,9 +142,15 @@ class ProviderConnectionControllerTest @Autowired constructor(
         assertEquals(listOf("PROVIDER_CONNECTED" to admin.id), connectionEvents().map { it.action to it.actorId })
         assertEquals(store.find()!!.connectionId, file.read()!!.tokens!!.connectionId)
 
-        listOf("" to "DELETE", CONSENT to "PUT").forEach { (path, method) ->
-            assertError(403, "RECENT_MFA_REQUIRED", call(session, method, path))
-        }
+        assertError(403, "RECENT_MFA_REQUIRED", call(session, "DELETE"))
+        val consentedAt = state(call(session, "PUT", CONSENT))["scheduledUseConsentedAt"]
+        assertFalse(consentedAt.isNull)
+        assertEquals(consentedAt, state(call(session, "PUT", CONSENT))["scheduledUseConsentedAt"])
+        repeat(2) { assertTrue(state(call(session, "DELETE", CONSENT))["scheduledUseConsentedAt"].isNull) }
+        assertEquals(
+            listOf("PROVIDER_CONNECTED", "SCHEDULED_USE_CONSENTED", "SCHEDULED_USE_CONSENT_WITHDRAWN"),
+            connectionEvents().map { it.action },
+        )
         assertError(422, "UNPROCESSABLE_REQUEST", complete(session, address).alsoClean(), "/signIn")
         assertError(422, "UNPROCESSABLE_REQUEST", call(session, "POST", SIGN_IN).alsoClean(), "/connection")
         assertEquals("CONNECTED", state(call(session, "GET"))["status"].asString())
@@ -204,16 +209,13 @@ class ProviderConnectionControllerTest @Autowired constructor(
     }
 
     @Test
-    fun `old or missing second factor stops everything but looking and turning off`() {
+    fun `enrolled owner needs recent verification to consent but can withdraw with a stale verification`() {
         connect()
         val before = server.requests.get()
-        val plain = admin.openSession(port)
-        listOf("" to "DELETE", CONSENT to "PUT").forEach { (path, method) ->
-            assertError(403, "RECENT_MFA_REQUIRED", call(plain, method, path))
-        }
-
         val (session, secret) = admin.verifiedSession()
-        state(call(session, "PUT", CONSENT))
+        val pending = admin.openSession(port)
+        assertError(401, "MFA_REQUIRED", call(pending, "PUT", CONSENT))
+        assertFalse(state(call(session, "PUT", CONSENT))["scheduledUseConsentedAt"].isNull)
         users.now += Duration.ofMinutes(10)
         listOf("" to "DELETE", CONSENT to "PUT").forEach { (path, method) ->
             assertError(403, "RECENT_MFA_REQUIRED", call(session, method, path))
@@ -223,6 +225,7 @@ class ProviderConnectionControllerTest @Autowired constructor(
         assertTrue(state(call(session, "DELETE", CONSENT))["scheduledUseConsentedAt"].isNull)
 
         val again = session.after(verifyMfa(port, session, totpCode(secret, users.now)))
+        assertFalse(state(call(again, "PUT", CONSENT))["scheduledUseConsentedAt"].isNull)
         assertEquals("DISCONNECTED", state(call(again, "DELETE"))["status"].asString())
     }
 

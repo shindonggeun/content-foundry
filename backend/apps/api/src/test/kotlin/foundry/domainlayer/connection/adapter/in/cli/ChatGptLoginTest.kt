@@ -1,6 +1,7 @@
 package foundry.domainlayer.connection.adapter.`in`.cli
 
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.auth.application.service.LockedSessions
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
 import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthSignIn
@@ -501,7 +502,8 @@ class ChatGptLoginTest : ChatGptFixture() {
         val transactions = TransactionOperations.withoutTransaction()
         val context = GenericApplicationContext()
         context.beanFactory.registerSingleton("operator", ChatGptOperator(users, store, file, clock))
-        context.beanFactory.registerSingleton("connections", ChatGptConnections(store, file, client, RecentMfa(FakeAuthStore()), audit, transactions, clock))
+        val connections = ChatGptConnections(store, file, client, RecentMfa(users), LockedSessions(users, users), audit, transactions, clock)
+        context.beanFactory.registerSingleton("connections", connections)
         context.beanFactory.registerSingleton("login", ChatGptLogin(store, file, client, signIn, audit, transactions))
         context.refresh()
         return runChatGpt(args.toList(), emptyMap(), PrintStream(captured, true, Charsets.UTF_8), browser) { context }
