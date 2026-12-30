@@ -13,7 +13,7 @@ import { localTime } from './file-parts';
 import { RightsForm } from './rights-form';
 import { Facts, openFile, RightsBadge, RightsDisclaimer, RightsFacts, seconds, traitFacts } from './sound-parts';
 import { button, heading, sectionHeading } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 import { useNow } from './use-now';
 
 export function SoundView() {
@@ -80,7 +80,7 @@ type DetailsProps = {
 };
 
 function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
-  const slug = useSlug(track.channelId);
+  const nameOfChannel = useChannelName(track.channelId);
   const now = useNow();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -93,7 +93,7 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
         facts={[
           ...traitFacts(track),
           ['길이', seconds(track.durationMs)],
-          ['채널', slug],
+          ['채널', nameOfChannel],
           ['등록', localTime(track.createdAt)],
           [
             '파일',

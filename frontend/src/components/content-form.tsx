@@ -14,7 +14,7 @@ import { ErrorNotice } from './error-notice';
 import { StepHeading } from './focus';
 import { button, heading, input, primaryButton } from './styles';
 import { TextField } from './text-field';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 
 const NO_ERRORS: Attempt['errors'] = { title: [], brief: [] };
 
@@ -43,7 +43,7 @@ function Form({ channelId }: { channelId: string }) {
   const client = useQueryClient();
   const router = useRouter();
   const { userId } = useSession().user;
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   const attempt = useAttempt(userId, channelId);
   const missed = useMissed(userId, channelId);
   const [created, setCreated] = useState<Content | null>(null);
@@ -104,7 +104,7 @@ function Form({ channelId }: { channelId: string }) {
   return (
     <>
       <h1 className={heading}>
-        콘텐츠 만들기 <span className="font-normal break-all text-muted">{slug}</span>
+        콘텐츠 만들기 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
       <p className="text-sm text-muted">
         제목만 입력하면 주제를 저장하고 대본 작업으로 넘어갈 수 있습니다. ChatGPT 연결과 제작 설정은 나중에 해도 됩니다.

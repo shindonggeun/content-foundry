@@ -18,7 +18,7 @@ import { VideoGuide } from './video-guide';
 import { Meta } from './meta';
 import { Facts, seconds, type Fact } from './sound-parts';
 import { button, heading, rows, sectionHeading } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 
 export function ContentView() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -106,10 +106,10 @@ function Loaded({ contentId }: { contentId: string }) {
 
 function Details({ content, review }: { content: Content; review: ReviewProps }) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   const { name, group } = STATES[state];
   const facts: Fact[] = [
-    ['채널', slug],
+    ['채널', nameOfChannel],
     ['상태', name],
     ...(group ? [['구분', GROUPS[group]] as Fact] : []),
     ['만듦', localTime(createdAt)],

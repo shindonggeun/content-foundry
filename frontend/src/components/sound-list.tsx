@@ -12,7 +12,7 @@ import { ErrorNotice } from './error-notice';
 import { Meta } from './meta';
 import { RightsBadge, seconds } from './sound-parts';
 import { button, choiceButton, heading, row, rowLink, rows } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 import { useNow } from './use-now';
 
 const FILTERS: [AudioTrackKind | null, string][] = [
@@ -42,7 +42,7 @@ export function SoundList() {
 
 function Sounds({ channelId }: { channelId: string }) {
   const { user } = useSession();
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   const now = useNow();
   const [kind, setKind] = useState<AudioTrackKind | null>(null);
   const sounds = useInfiniteQuery({
@@ -57,7 +57,7 @@ function Sounds({ channelId }: { channelId: string }) {
   return (
     <>
       <h1 className={heading}>
-        음악과 효과음 <span className="font-normal break-all text-muted">{slug}</span>
+        음악과 효과음 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
       <p className="text-sm text-muted">
         <Link href="/files" className="underline decoration-line underline-offset-4 hover:decoration-ink">

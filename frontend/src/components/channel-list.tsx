@@ -1,12 +1,13 @@
 'use client';
 
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { listContents } from '@/api/conversations';
 import { STATES } from '@/contents/states';
 import Link from 'next/link';
-import type { Channel } from '@/api/client';
+import { channelLabels } from '@/api/channel-names';
 import { useSession } from '@/session/auth-gate';
+import { RenameChannelForm } from './channel-rename-form';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { Meta } from './meta';
@@ -46,8 +47,8 @@ export function ChannelList() {
       )}
       {items && items.length > 0 && (
         <ul className={rows}>
-          {items.map((channel) => (
-            <ChannelItem key={channel.channelId} channel={channel} />
+          {channelLabels(items).map((item) => (
+            <ChannelItem key={item.channel.channelId} {...item} />
           ))}
         </ul>
       )}
@@ -74,11 +75,25 @@ export function ChannelList() {
   );
 }
 
-function ChannelItem({ channel }: { channel: Channel }) {
+function ChannelItem({ channel, name, sharesName, label }: ReturnType<typeof channelLabels>[number]) {
+  const nameId = useId();
+  const addressId = useId();
+  const renameButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const showAddress = name !== channel.slug;
+
+  function closeEditor(saved: boolean) {
+    setEditing(false);
+    setSaved(saved);
+    renameButton.current?.focus();
+  }
+
   return (
     <li className={row}>
-      <p className="text-lg font-semibold break-all">{channel.slug}</p>
+      <h2 id={nameId} className="text-lg font-semibold wrap-anywhere">{name}</h2>
+      {showAddress && <p id={addressId} className="text-sm wrap-anywhere text-muted">{channel.slug}</p>}
       <Meta
         items={[
           channel.locale,
@@ -89,31 +104,48 @@ function ChannelItem({ channel }: { channel: Channel }) {
         ]}
       />
       <div className="mt-3 flex flex-wrap gap-2">
-        <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${channel.slug} 콘텐츠`} className={button}>
+        <Link href={`/channels/contents?id=${channel.channelId}`} aria-label={`${label} 콘텐츠`} className={button}>
           콘텐츠
         </Link>
-        <Link href={`/contents/new?channel=${channel.channelId}`} aria-label={`${channel.slug} 주제 입력`} className={primaryButton}>
+        <Link href={`/contents/new?channel=${channel.channelId}`} aria-label={`${label} 주제 입력`} className={primaryButton}>
           주제 입력
         </Link>
-        <button className={button} aria-label={`${channel.slug} 이어하기`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button className={button} aria-label={`${label} 이어하기`} aria-expanded={open} onClick={() => setOpen(!open)}>
           이어하기
         </button>
       </div>
       {open && <Resume channelId={channel.channelId} />}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${channel.slug} 제작 설정`} className={button}>
+        <Link href={`/channels/settings?id=${channel.channelId}`} aria-label={`${label} 제작 설정`} className={button}>
           제작 설정
         </Link>
-        <Link href={`/channels/files?id=${channel.channelId}`} aria-label={`${channel.slug} 파일 보관함`} className={button}>
+        <Link href={`/channels/files?id=${channel.channelId}`} aria-label={`${label} 파일 보관함`} className={button}>
           파일 보관함
         </Link>
-        <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${channel.slug} 음악과 효과음`} className={button}>
+        <Link href={`/channels/sounds?id=${channel.channelId}`} aria-label={`${label} 음악과 효과음`} className={button}>
           음악과 효과음
         </Link>
-        <Link href={`/channels/conversations?id=${channel.channelId}`} aria-label={`${channel.slug} GPT 작업실`} className={button}>
+        <Link href={`/channels/conversations?id=${channel.channelId}`} aria-label={`${label} GPT 작업실`} className={button}>
           GPT 작업실
         </Link>
+        <button
+          type="button"
+          ref={renameButton}
+          className={button}
+          aria-describedby={sharesName && showAddress ? `${nameId} ${addressId}` : nameId}
+          aria-expanded={editing}
+          aria-disabled={editing}
+          onClick={() => {
+            if (editing) return;
+            setSaved(false);
+            setEditing(true);
+          }}
+        >
+          채널 이름 바꾸기
+        </button>
       </div>
+      {editing && <RenameChannelForm channel={channel} onClose={closeEditor} />}
+      {saved && <p role="status" className="text-sm text-muted">채널 이름을 저장했습니다.</p>}
     </li>
   );
 }

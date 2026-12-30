@@ -16,7 +16,7 @@ import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { button, heading, input, primaryButton } from './styles';
 import { TextField } from './text-field';
-import { useChannels } from './use-channels';
+import { useChannelName } from './use-channels';
 
 type Field = keyof ProductionSettingsValues;
 /** 입력칸에 적힌 글자. null 은 빈칸이고 제작 방식은 쉼표로 잇는다. */
@@ -118,13 +118,12 @@ function useSettings(channelId: string, refetchOnMount: boolean) {
 
 function Settings({ channelId }: { channelId: string }) {
   const { data, error, refetch } = useSettings(channelId, true);
-  const channels = useChannels();
-  const slug = channels.data?.pages.flatMap(({ items }) => items).find((channel) => channel.channelId === channelId)?.slug;
+  const nameOfChannel = useChannelName(channelId);
 
   return (
     <>
       <h1 className={heading}>
-        제작 설정 <span className="font-normal break-all text-muted">{slug ?? (channels.isPending ? '' : channelId)}</span>
+        제작 설정 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
       {data && <SettingsForm channelId={channelId} loaded={data} />}
       {!data && !error && <p role="status">제작 설정을 불러오는 중입니다</p>}
