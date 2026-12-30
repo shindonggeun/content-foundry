@@ -16,9 +16,9 @@ const session = {
 test('로컬 API에 새 채널의 발굴을 접수하고 취소한 뒤 목록에서 확인한다', async ({ page }) => {
   const slug = newSlug();
   await logIn(page);
-  await createChannel(page, slug);
+  const channelName = await createChannel(page, slug);
   await page.goto('/jobs');
-  await page.getByRole('link', { name: slug, exact: true }).click();
+  await page.getByRole('link', { name: channelName, exact: true }).click();
   await confirm(page, '소재 발굴 시작');
   await confirm(page, '작업 취소');
   await expect(page.getByText('취소됨', { exact: true })).toBeVisible();

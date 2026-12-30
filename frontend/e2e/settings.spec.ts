@@ -5,9 +5,9 @@ const save = (page: Page) => page.getByRole('button', { name: '저장', exact: t
 const conflict = (page: Page) => page.getByRole('region', { name: '저장 충돌' });
 
 async function openSettings(page: Page, slug: string) {
-  await createChannel(page, slug);
-  await page.getByRole('link', { name: `${slug} 제작 설정` }).click();
-  await expect(page.getByRole('heading', { name: `제작 설정 ${slug}` })).toBeVisible();
+  const channelName = await createChannel(page, slug);
+  await page.getByRole('link', { name: `${channelName} 제작 설정` }).click();
+  await expect(page.getByRole('heading', { name: `제작 설정 ${channelName}` })).toBeVisible();
   await expect(page.getByText('저장한 적이 없어 기본값입니다')).toBeVisible();
 }
 
