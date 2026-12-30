@@ -18,6 +18,9 @@ let enrolled: boolean;
 let opened: Opened | null;
 let usedCodes: Set<string>;
 let connected: boolean;
+let passwordAttempts: number;
+let limited: boolean;
+const replacement = '가'.repeat(24); // UTF-8 72바이트
 /** 시작한 로그인의 state. 주소를 받아 마치면 지운다. */
 let signingIn: string | null;
 /** 해제 요청이 가져온 CSRF 토큰. */
@@ -30,6 +33,8 @@ let loginPage: Server;
 test.beforeEach(async () => {
   enrolled = false;
   usedCodes = new Set();
+  passwordAttempts = 0;
+  limited = false;
   connected = true;
   signingIn = null;
   disconnects = [];
@@ -88,6 +93,18 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   const accepts = (code: string) => (/^00000\d$/.test(code) || RECOVERY_CODES.includes(code)) && !usedCodes.has(code) && Boolean(usedCodes.add(code));
   const wrongCode = () => fail(422, 'UNPROCESSABLE_REQUEST', [{ path: '/code', reason: '틀렸거나 이미 쓴 코드입니다' }]);
   switch (route) {
+    case 'PUT auth/password':
+      passwordAttempts++;
+      if (limited) {
+        res.setHeader('Retry-After', '60');
+        return fail(429, 'TOO_MANY_ATTEMPTS');
+      }
+      if (body.currentPassword !== 'fake-password') {
+        return fail(422, 'UNPROCESSABLE_REQUEST', [{ path: '/currentPassword', reason: '비밀번호가 올바르지 않습니다' }]);
+      }
+      if (body.newPassword !== replacement || Object.keys(body).length !== 2) return fail(400, 'VALIDATION_FAILED');
+      if (enrolled && !opened.recent) return fail(403, 'RECENT_MFA_REQUIRED');
+      return json(200, open(false, opened.recent));
     case 'POST auth/logout':
       opened = null;
       return res.writeHead(204).end();
@@ -136,9 +153,99 @@ async function logIn(page: Page) {
   await page.getByRole('button', { name: '로그인' }).click();
 }
 
+function passwordForm(page: Page) {
+  const current = page.getByLabel('지금 비밀번호', { exact: true });
+  const next = page.getByLabel('새 비밀번호', { exact: true });
+  const confirm = page.getByLabel('새 비밀번호 확인', { exact: true });
+  const save = page.getByRole('button', { name: '비밀번호 변경 저장' });
+  const fill = async (old: string, value: string, repeated = value) => {
+    await current.fill(old);
+    await next.fill(value);
+    await confirm.fill(repeated);
+  };
+  return { current, next, confirm, save, fill };
+}
+
 for (const width of [360, 1280]) {
   test.describe(`${width}px`, () => {
     test.use({ viewport: { width, height: 740 } });
+
+    test('비밀번호 규칙과 확인 입력을 검사하고 변경 뒤 새 세션으로 로그아웃한다', async ({ page }) => {
+      const printed: string[] = [];
+      page.on('console', (message) => printed.push(message.text()));
+      page.on('request', (request) => printed.push(decodeURIComponent(request.url())));
+      await page.goto('/security');
+      await logIn(page);
+      await page.getByRole('button', { name: '비밀번호 변경', exact: true }).click();
+      await expect(page.getByText('비밀번호를 바꾸면 다른 기기는 모두 로그아웃됩니다.')).toBeVisible();
+      const { current, next, confirm, save, fill } = passwordForm(page);
+      for (const field of [current, next, confirm]) {
+        await expect(field).toHaveAttribute('type', 'password');
+        await expect(field).toHaveAttribute('autocomplete', field === current ? 'current-password' : 'new-password');
+      }
+
+      for (const invalid of ['a'.repeat(11), '가'.repeat(25)]) {
+        await fill('fake-password', invalid);
+        await confirm.press('Enter');
+        await expect(next).toHaveAttribute('aria-invalid', 'true');
+      }
+      await fill('fake-password', replacement, '다른 값');
+      await confirm.press('Enter');
+      await expect(confirm).toHaveAttribute('aria-invalid', 'true');
+      await expectNoOverflow(page);
+      expect(passwordAttempts).toBe(0);
+
+      await fill('wrong-password', replacement);
+      await save.click();
+      await expect(current).toHaveAccessibleDescription(/올바르지|틀렸|맞지/);
+      await expect(current).toHaveValue('');
+      await expect(next).toHaveValue('');
+      await expect(confirm).toHaveValue('');
+      limited = true;
+      await fill('fake-password', replacement);
+      await save.click();
+      await expect(current).toHaveAccessibleDescription(/시도.*60초/);
+      await expectNoOverflow(page);
+      limited = false;
+
+      await fill('fake-password', replacement);
+      await save.click();
+      await expect(page.getByText(/비밀번호를 변경했습니다/)).toBeVisible();
+      expect(passwordAttempts).toBe(3);
+      await expectNoOverflow(page);
+      const stored = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+      for (const secret of ['fake-password', 'wrong-password', replacement]) {
+        expect([stored, page.url(), await page.content(), ...printed].some((text) => text.includes(secret))).toBe(false);
+      }
+      // 교체된 쿠키와 CSRF 토큰이 모두 맞아야 로그아웃할 수 있다.
+      await page.getByRole('button', { name: '로그아웃', exact: true }).click();
+      await expect(page.getByLabel('로그인 ID')).toBeVisible();
+      expect(opened === null).toBe(true);
+    });
+
+    test('최근 인증이 필요하면 비밀번호를 지우고 인증 뒤에 직접 다시 제출한다', async ({ page }) => {
+      enrolled = true;
+      await page.goto('/security');
+      await logIn(page);
+      await page.getByLabel('인증 코드').fill('000001');
+      await page.getByRole('button', { name: '확인', exact: true }).click();
+      await page.getByRole('button', { name: '비밀번호 변경', exact: true }).click();
+      opened!.recent = false;
+      const { current, next, confirm, save, fill } = passwordForm(page);
+      const submit = async () => {
+        await fill('fake-password', replacement);
+        await save.click();
+      };
+      await submit();
+      await page.getByLabel('인증 코드').fill('000002');
+      await expectNoOverflow(page);
+      await page.getByRole('button', { name: '2단계 인증 확인' }).click();
+      for (const field of [current, next, confirm]) await expect(field).toHaveValue('');
+      expect(passwordAttempts).toBe(1);
+      await submit();
+      await expect(page.getByText(/비밀번호를 변경했습니다/)).toBeVisible();
+      expect(passwordAttempts).toBe(2);
+    });
 
     test('2단계 인증을 켜고 복구 코드를 보관한 뒤, 코드로 다시 로그인해 ChatGPT 를 해제한다', async ({ page }) => {
       const printed: string[] = [];

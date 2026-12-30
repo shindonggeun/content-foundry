@@ -34,7 +34,19 @@ export const sessionQuery = queryOptions({
 });
 
 /** 쿠키를 바꾸는 요청의 결과를 기다리는 중. 그동안의 401 은 옛 쿠키로 보낸 조회일 수 있어 세션을 끝내지 않는다. */
-const rotating = new WeakSet<QueryClient>();
+const rotating = new WeakMap<QueryClient, number>();
+
+// 보안 화면에서 비밀번호 변경과 2단계 인증 요청이 겹치면 마지막 응답까지 보호한다.
+async function sendRotation<T>(client: QueryClient, send: () => Promise<T>): Promise<T> {
+  rotating.set(client, (rotating.get(client) ?? 0) + 1);
+  try {
+    return await send();
+  } finally {
+    const remaining = rotating.get(client)! - 1;
+    if (remaining) rotating.set(client, remaining);
+    else rotating.delete(client);
+  }
+}
 
 async function loadSession({ client, signal }: QueryFunctionContext): Promise<SessionState> {
   return getSession(signal).catch((error: ApiError) => {
@@ -72,7 +84,7 @@ const reloadViews = (client: QueryClient) =>
   client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionQuery.queryKey[0] });
 
 /**
- * 2단계 인증을 확인하거나 켜거나 끄는 요청을 보내고 받은 세션으로 바꾼다. 옛 쿠키로 보낸 조회는 끊고, 끊긴 화면이
+ * 비밀번호를 변경하거나 2단계 인증을 확인·설정하는 요청을 보내고 받은 세션으로 바꾼다. 옛 쿠키로 보낸 조회는 끊고, 끊긴 화면이
  * "불러오는 중" 에 멈추지 않게 다시 읽는다
  */
 export async function rotateSession<T>(
@@ -81,17 +93,14 @@ export async function rotateSession<T>(
   sessionOf: (result: T) => Session,
 ): Promise<T> {
   const tokenBefore = currentCsrfToken(client);
-  rotating.add(client);
   try {
-    const result = await send();
-    rotating.delete(client);
+    const result = await sendRotation(client, send);
     // 기다리는 사이 다른 탭에서 다시 로그인했으면 이 응답의 세션은 지금 쿠키의 세션이 아닐 수 있다
     if (currentCsrfToken(client) === tokenBefore) replaceSession(client, sessionOf(result));
     else void reloadSession(client);
     void reloadViews(client);
     return result;
   } catch (failure) {
-    rotating.delete(client);
     // 응답만 잃고 쿠키는 이미 바뀌었을 수 있다. 다시 보내지 않고 실제 세션을 읽는다
     if ((failure as ApiError).outcomeUnknown) {
       void client.cancelQueries();
