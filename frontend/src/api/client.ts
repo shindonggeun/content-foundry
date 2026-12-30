@@ -47,16 +47,21 @@ export const errorFrom = (status: number, body: unknown, retryAfterSeconds: numb
 
 export async function request<T>(path: string, init: RequestInit): Promise<T> {
   let status: number | null = null;
+  let retryAfterSeconds: number | null = null;
   try {
     const response = await fetch(path, init);
     status = response.status;
     if (status === 204) return undefined as T;
+    if (status === 429) {
+      const seconds = Number(response.headers.get('Retry-After'));
+      if (Number.isSafeInteger(seconds) && seconds > 0) retryAfterSeconds = seconds;
+    }
     const body: unknown = await response.json();
     if (response.ok) return body as T;
-    throw errorFrom(status, body);
+    throw errorFrom(status, body, retryAfterSeconds);
   } catch (error) {
     // 연결 실패, 중간에 끊긴 본문, JSON 이 아닌 본문(API 가 꺼졌을 때 프록시가 주는 텍스트 500)
-    throw error instanceof ApiError ? error : new ApiError(status, null);
+    throw error instanceof ApiError ? error : new ApiError(status, null, retryAfterSeconds);
   }
 }
 
@@ -71,6 +76,13 @@ export function postJson(body: unknown, headers: Record<string, string> = {}): R
 export const getSession = (signal: AbortSignal) => request<Session>('/api/v1/auth/session', { signal });
 
 export const login = (body: LoginRequest) => request<Session>('/api/v1/auth/login', postJson(body));
+
+/** 성공하면 쿠키와 CSRF 토큰이 바뀐다. rotateSession 으로 보낸다. */
+export const changePassword = (body: Schemas['ChangePasswordRequest'], csrfToken: string) =>
+  request<Session>('/api/v1/auth/password', {
+    ...postJson(body, { 'X-CSRF-Token': csrfToken }),
+    method: 'PUT',
+  });
 
 export const logout = (csrfToken: string) =>
   request<void>('/api/v1/auth/logout', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken } });
