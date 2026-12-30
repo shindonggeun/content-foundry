@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { ApiError } from '@/api/client';
 import { createConversation, getContent, listContents, type Content } from '@/api/conversations';
 import { UUID } from '@/components/asset-view';
@@ -21,16 +21,18 @@ import { PasteScript } from '@/prompts/paste-script';
 import { ExistingScriptSources, ScriptSourceReview, eligibleAnswer } from '@/prompts/script-source-chooser';
 import { useRequestKey } from '@/prompts/request-key';
 import { readScript, ScenePreview } from '@/prompts/scene-preview';
-import { empty, useScriptProgress, type Method } from '@/prompts/script-progress';
+import { empty, useRememberTarget, useScriptProgress, type Method } from '@/prompts/script-progress';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
 
 const queryString = () => window.location.search;
 const serverSearch = () => '';
 function watchAddress(listener: () => void) {
+  window.addEventListener('script-target', listener);
   window.addEventListener('popstate', listener);
   window.addEventListener('pageshow', listener);
   return () => {
+    window.removeEventListener('script-target', listener);
     window.removeEventListener('popstate', listener);
     window.removeEventListener('pageshow', listener);
   };
@@ -43,11 +45,12 @@ export default function ScriptsPage() {
 
 function ScriptsWorkspace({ address }: { address: string }) {
   const params = new URLSearchParams(address);
-  const [ignoreAddress, setIgnoreAddress] = useState(false);
   const addressId = params.get('id') ?? '';
   const addressChannel = params.get('channel') ?? '';
-  const hasAddress = !ignoreAddress && (params.has('id') || params.has('channel'));
-  const validAddress = UUID.test(addressId) && UUID.test(addressChannel);
+  const hasAddress = params.has('id') || params.has('channel');
+  const validAddress = params.has('id')
+    ? UUID.test(addressId) && UUID.test(addressChannel)
+    : !addressChannel || UUID.test(addressChannel);
   const scoped = hasAddress ? validAddress ? { contentId: addressId, channelId: addressChannel } : empty : undefined;
   const { user } = useSession();
   const workflow = useScriptProgress(user.userId, scoped);
@@ -71,14 +74,18 @@ function ScriptsWorkspace({ address }: { address: string }) {
   const error = channels.error ?? contents.error ?? target.error;
   const wrongAddress = hasAddress && (!validAddress || (target.isSuccess && !selected));
   function pick(channel: string, content = '') {
-    if (hasAddress) {
-      setIgnoreAddress(true);
-      const path = new URL(window.location.href);
-      path.searchParams.delete('id');
-      path.searchParams.delete('channel');
-      window.history.replaceState(window.history.state, '', path.pathname + path.search + path.hash);
+    // 소재 전환마다 위치를 남겨 뒤로 가기와 다른 탭의 작업을 분리한다. 본문은 주소에 넣지 않는다.
+    const path = new URL(window.location.href);
+    if (!hasAddress) {
+      path.searchParams.set('channel', channelId);
+      if (contentId) path.searchParams.set('id', contentId);
+      window.history.replaceState(null, '', path.pathname + path.search + path.hash);
     }
-    workflow.update({ ...empty, channelId: channel, contentId: content });
+    path.searchParams.set('channel', channel);
+    if (content) path.searchParams.set('id', content);
+    else path.searchParams.delete('id');
+    window.history.pushState(null, '', path.pathname + path.search + path.hash);
+    window.dispatchEvent(new Event('script-target'));
   }
 
   return <>
@@ -132,6 +139,7 @@ function Methods({ target, workflow }: { target: Content; workflow: Workflow }) 
   const client = useQueryClient();
   const { progress, update } = workflow;
   const { channelId, contentId, conversationId, method } = progress;
+  useRememberTarget(user.userId, channelId, contentId);
   const chatMethod = method === 'direct' || method === 'external';
   const connection = useQuery({ ...chatGptQuery(user.userId), enabled: user.admin && chatMethod });
   const connected = !connection.error && connection.data?.status === 'CONNECTED';
@@ -170,7 +178,7 @@ function Methods({ target, workflow }: { target: Content; workflow: Workflow }) 
       </p>}
       <div className="flex flex-wrap gap-2">
         <button className={choiceButton} aria-pressed={method === 'paste'} disabled={start.isPending}
-          onClick={() => update({ ...progress, method: 'paste' })}>대본 붙여넣기</button>
+          onClick={() => { start.reset(); update({ ...progress, method: 'paste' }); }}>대본 붙여넣기</button>
         <button className={choiceButton} aria-pressed={method === 'existing'} disabled={start.isPending}
           onClick={() => update({ ...progress, method: 'existing' })}>기존 대화에서 고르기</button>
         <button className={choiceButton} aria-pressed={method === 'direct'} disabled={start.isPending}
@@ -180,6 +188,10 @@ function Methods({ target, workflow }: { target: Content; workflow: Workflow }) 
         onClick={() => select('external')}>ChatGPT에서</button>
       {start.error && <ErrorNotice error={start.error} />}
     </section>
+    {method === 'paste' && conversationId && <p>
+      직접 쓴 요청과 대본 원문은 따로 보관합니다. <button className={button}
+        onClick={() => select('direct')}>요청으로 돌아가기</button>
+    </p>}
     {method === 'paste' && <PasteScript target={target} />}
     {method === 'existing' && <ExistingScriptSources target={target} />}
     {conversationId && chatMethod
@@ -219,13 +231,18 @@ function Writing({ method, target, workflow }: { method: Method; target: Content
   const imported = answer?.answer?.importedFrom === 'CHATGPT';
   const samePaste = imported && answer.text === pasted.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const review = answer && method === 'external' && imported;
+  const reason = last?.answer?.reason;
+  const limited = reason === 'LIMIT_REACHED' || activity?.error?.code === 'PROVIDER_LIMIT_REACHED';
   const saved = answer && progress.savedMessage === answer.messageId;
   return <>
     <section className={section}>
       <h2 className={sectionHeading}>3. 대본 받기</h2>
       <p>{method === 'external' ? '요청을 복사해 ChatGPT에 보내세요. 돌아와 답변을 붙여넣고 장면을 확인한 뒤 대화에 가져오세요.'
         : '요청을 보내고 아래에서 답변을 확인하세요. 수정 요청도 이 대화에서 이어갈 수 있습니다.'}</p>
-      <PromptExchange key={method} method={method} conversation={conversation} busy={busy} alreadyImported={samePaste} />
+      <PromptExchange key={method} method={method} conversation={conversation} busy={busy} alreadyImported={samePaste}
+        pasteHint={limited ? '사용 한도에 닿았습니다.' :
+          reason === 'NOT_CONNECTED' || reason === 'TOKEN_UNAVAILABLE' ? '연결을 확인할 수 없습니다.' : undefined}
+        onPaste={() => update({ ...progress, method: 'paste' })} />
       <Link className="underline" href={`/conversations/view?id=${id}`}>전체 대화 보기</Link>
       {busy && <p role="status">답변 받는 중입니다.</p>}
       {!busy && last?.answer && !answer && <p role="alert">답변이 완료되지 않았습니다. 전체 대화를 확인하거나 ChatGPT에서 직접 받아 오세요.</p>}

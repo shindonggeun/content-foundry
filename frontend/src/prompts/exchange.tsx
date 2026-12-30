@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newKey } from '@/api/client';
 import { exportPrompt, importAnswer, type AnswerFormat, type Conversation, type ImportedFrom } from '@/api/conversations';
 import { previewTemplate, type Preview } from '@/api/prompts';
@@ -10,7 +10,7 @@ import { threadQuery, useAnswers } from '@/conversations/answers';
 import { addMessages } from '@/conversations/thread';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
-import { draftKey, useDraft, writeDraft } from '@/conversations/drafts';
+import { draftKey, dropSent, useDraft, writeDraft } from '@/conversations/drafts';
 import { readScript, ScenePreview } from './scene-preview';
 import type { Method } from './script-progress';
 import { useRequestKey } from './request-key';
@@ -23,9 +23,11 @@ type Props = {
   rewrite?: string;
   onAnswer?: (id: string) => void;
   onClear?: () => void;
+  pasteHint?: string;
+  onPaste?: () => void;
 };
 
-export function PromptExchange({ conversation, busy, method, alreadyImported, rewrite, onAnswer, onClear }: Props) {
+export function PromptExchange({ conversation, busy, method, alreadyImported, rewrite, onAnswer, onClear, pasteHint, onPaste }: Props) {
   const { channelId, conversationId: id } = conversation;
   const { user } = useSession();
   const client = useQueryClient();
@@ -47,6 +49,17 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
   const [copy, setCopy] = useState<{ text: string; status: string }>();
   const importKey = useRequestKey();
   const activity = activityOf(id);
+  // 접수 여부를 모른 채 화면을 떠나도 같은 요청을 다시 확인할 수 있게 한다.
+  const sendKey = 'script-send-' + id;
+  const sending = useRef<string | null>(null);
+  useEffect(() => {
+    if (method !== 'direct') return;
+    if (activity?.step === 'sending') return;
+    if (activity?.step === 'failed' && activity.error?.outcomeUnknown) return;
+    const confirmed = activity?.key ?? sending.current;
+    if (confirmed) dropSent(user.userId, sendKey, confirmed);
+    sending.current = null;
+  }, [activity, method, sendKey, user.userId]);
   const exported = useQuery({
     queryKey: ['prompt-export', user.userId, id, format, conversation.messageCount],
     queryFn: ({ signal }) => exportPrompt(id, format, signal),
@@ -118,8 +131,14 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
               // 서버 접수 후 연결이 끊기면 대화의 메시지 수는 이미 늘었을 수 있다.
               const retry = failed?.error?.outcomeUnknown && failed.text === direct &&
                 JSON.stringify(failed.template) === JSON.stringify(template);
-              send(id, direct, retry ? failed.key : newKey(), template);
+              const key = method === 'direct' ? draftKey(user.userId, sendKey, direct) : retry ? failed.key : newKey();
+              if (method === 'direct') sending.current = key;
+              send(id, direct, key, template);
             }}>GPT로 보내기</button>
+          {method === 'direct' && onPaste && !busy && <div className="grid gap-2">
+            <p>{pasteHint ?? '연결이나 한도 문제로 보내기 어려운가요?'} 요청을 남겨 두고 외부에서 받은 대본을 붙여넣을 수 있습니다. 편집 중인 원문은 바뀌지 않습니다.</p>
+            <button type="button" className={button} onClick={onPaste}>요청 유지하고 붙여넣기로 계속</button>
+          </div>}
           {failed?.error && <ErrorNotice error={failed.error}>
             {failed.error.status === 409 && <p className="whitespace-pre-wrap">보내려던 내용 · {failed.text}</p>}
             {latest.data && <p className="whitespace-pre-wrap">현재 내용 · {latest.data.text}</p>}
