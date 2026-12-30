@@ -887,6 +887,16 @@ ADR-062를 추가하고 문서와 실행 구성의 안내를 운영 배포 기�
 | 수정 후 재검증 | Playwright가 지원하지 않는 필수 입력 검증식을 교체했다. 단위 테스트에서 채널 첫 링크가 바뀐 것을 확인해 기존 순서를 복원했다. 첫 전체 브라우저 실행은 복귀 이벤트를 잘못된 곳에 보내 2건 실패했다. window로 보내 다시 확인했다. 임시 PostgreSQL 17.9와 로컬 API에서 `npm --prefix frontend run test:e2e` 66건 통과. |
 | 미실행 | 실제 계정 연결·공급사 호출·예약 실행·업로드·공개. 영상 제작과 검수의 실제 전환은 후속 화면에서 확인한다. |
 
+## 2026-12-30 · 장면별 영상 도구와 복사용 프롬프트 (#150)
+
+| 항목 | 결과 |
+| --- | --- |
+| 범위 | P3-17, P3-18. ADR-069와 V23. 채널 기본 도구와 현재 revision의 장면별 선택, 수동 제작용 문구 |
+| 실행 | JDK 21, 로컬 PostgreSQL·Kafka 컨테이너. 처음 `cd backend && ./gradlew test`는 배포본 DNS 오류, 캐시를 쓴 두 빌드가 겹쳐 Kotlin 캐시 충돌과 메모리 부족이 발생했다. 종료 후 저장소 루트에서 `bash ../.content-foundry/test-backend.sh --offline -Dorg.gradle.jvmargs=-Xmx4g -Pkotlin.compiler.execution.strategy=in-process test`로 단일 실행해 10분 33초에 통과. `python3 .github/scripts/backend-test-count.py` 보고서 합계 3,289건, 건너뜀 0건. spike 테스트는 기존 결과 재사용 |
+| P3-17 | SceneVideoPostgresTest에서 EDITOR 변경 후 다른 장면과 기존 승인·해시 유지, 계획 입력 버전 변경, 오래된 요청 409, VIEWER 403, 비멤버 404 확인 |
+| P3-18 | SceneToolTest와 ProductionSettings 테스트에서 길이 경계와 위험한 문구 차단, 초기 MUSE, 이전 형식 요청의 기본값 보존과 비활성 도구 거부 확인. 공급사 호출 코드 없음 |
+| 미실행 | 실제 서비스와 기기별 열기·출력 확인(#153), 제작 계획 승인 실행(#46). 원격 backend-ci는 PR에서 확인 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

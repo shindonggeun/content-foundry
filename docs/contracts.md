@@ -306,6 +306,14 @@
 - 변경은 `name` 하나만 받는다. 지금 이름과 같으면 아무것도 쓰지 않는다. `If-Match`와 `Idempotency-Key`는 받지 않으므로 동시에 바꾸면 나중에 저장한 이름이 남는다. 바꾸기 전과 후의 이름은 감사 기록 `CHANNEL_RENAMED`에 남는다.
 - V21은 이미 있는 채널의 이름을 `slug`로 채운다. 이름을 모르는 이전 버전의 API가 채널을 만들어도 트리거가 `slug`를 넣는다. 이전 버전이 저장한 멱등 응답에는 `name`이 없으므로, 응답에 없으면 `slug`를 이름으로 본다.
 
+### 장면 영상 도구
+
+- 로그인한 사용자는 `GET /api/v1/video-tools`로 도구 목록을 읽는다. 앱에서 지원하는 세로 9:16 수동 클립은 Muse 4~30초, Google Flow 4~8초다. 이 범위는 앱의 초기 정책이다. 실제 주소와 출력은 #153에서 확인한다. 공식 API와 자체 서버는 연결 전이라 비활성이며 주소와 길이는 null이다. 잔여 크레딧이나 생성 가능 편수를 추정하지 않는다.
+- 채널 멤버는 `GET /api/v1/revisions/{revisionId}/scenes/{sceneId}/video-prompt`로 현재 장면의 선택, 복사할 글, 길이(ms), 비율, 무음 설정과 ETag를 받는다. 비멤버, 지난 revision, 다른 revision의 장면은 404다. `selection.version` 0은 채널 기본값을 따른다. 길이가 맞지 않거나 설명이 없거나 안전하게 옮길 수 없으면 `text`는 null이며 `problem`에 이유가 있다.
+- EDITOR 이상은 같은 장면의 `PUT /api/v1/revisions/{revisionId}/scenes/{sceneId}/video-tool`에 `{"tool":"GOOGLE_FLOW"}`와 조회한 `If-Match`를 보낸다. 응답은 조회와 같다. ETag는 `"설정버전-선택버전"`이다. 누락·형식 오류는 400, 비편집자는 403, 버전 충돌은 409, 꺼진 도구나 지원 범위 밖의 길이는 422다. 콘텐츠 행 잠금 안에서 선택을 저장한다. 처음 명시하면 기본값과 같아도 선택을 고정하고 이후 같은 값으로 다시 저장하면 버전을 유지한다.
+- 영상 설명이 없으면 이미지 설명을 쓴다. 대사, 자막, 연결 정보와 다른 장면은 포함하지 않는다. 주소 구분자와 인증 표식 등을 거르며, 복사 전 운영자가 민감한 내용이 없는지 확인한다. 직접 만들기와 다운로드는 사용자가 한다. 로그인·생성 요청이나 권리 확인 처리는 하지 않는다.
+- 대본 승인과 다른 장면은 유지된다. #46에서 제작 계획을 승인할 때 revision과 각 장면의 `selection`을 고정한다. 실행 전에 달라졌으면 재승인을 받는다([ADR-069](decisions.md)). 현재 API는 계획을 만들거나 승인하지 않는다.
+
 ### 채널 제작 설정
 
 채널마다 다른 제작 값을 버전으로 저장한다([ADR-039](decisions.md)). 저장할 때마다 `version`이 1 오르고 이전 버전은 바뀌지 않는다. 모든 채널은 `version` 1을 기본값으로 가지며, 운영자가 저장한 적이 없으면 응답의 `usingDefaults`가 `true`다.
@@ -316,13 +324,14 @@
 | `captionPresetId` | `workers/render/src/caption-presets.json`의 `id` | `default` | 렌더 타임라인 |
 | `targetDurationSeconds` | 30~60. 대본의 목표 길이(초) | 45 | 대본과 장면 |
 | `targetSceneCount` | 2~20. 장면 하나의 평균이 3~15초여야 한다 | 8 | 대본과 장면 |
+| `defaultVideoTool` | `MUSE` 또는 `GOOGLE_FLOW`. 꺼진 도구는 422 | `MUSE` | 장면 영상 |
 | `productionModePriority` | `IMAGE_CENTRIC`(이미지 중심), `AI_VIDEO_INCLUDED`(AI 영상 포함)를 1~2개, 중복 없이 | `["IMAGE_CENTRIC"]` | 제작 계획(#46) |
 | `discoveryTime` | 소재를 찾는 시각 `HH:mm` 또는 `null` | `null` | 소재 수집(#47) |
 | `dailyTopicCount` | 1~3. 하루에 고르는 소재 수 | 1 | 소재 수집(#47) |
 | `defaultPublishTime` | 공개 시각의 기본값 `HH:mm` 또는 `null` | `null` | 예약 공개(#54) |
 
 - 조회는 멤버면 할 수 있고 `ETag`로 `"<version>"`을 준다. 변경은 `OWNER`만 하며 `If-Match`에 그 값을 그대로 보낸다. 없거나 약한 ETag(`W/`), `*`, 여러 값이면 400이고, 현재 버전과 다르면 아무것도 쓰지 않고 409 `VERSION_CONFLICT`다.
-- 변경은 모든 필드를 보낸다. 현재 값과 같으면 새 버전을 만들지 않는다. `Idempotency-Key`는 받지 않는다. 응답을 받지 못했으면 다시 조회해 보낸 값과 비교한다.
+- 변경은 모든 필드를 보낸다. 이전 클라이언트가 `defaultVideoTool`을 생략하면 기존 값을 유지한다. 현재 값과 같으면 새 버전을 만들지 않는다. `Idempotency-Key`는 받지 않는다. 응답을 받지 못했으면 다시 조회해 보낸 값과 비교한다.
 - 형식과 범위가 틀리면 400이다. 형식은 맞지만 등록되지 않은 `captionPresetId`와 `voiceId`, 평균 장면 길이를 벗어난 `targetSceneCount`는 422이고 `details`의 `path`로 구분한다.
 - 목표 길이와 장면 수는 대본을 만들 때 쓰는 목표다. 실제 길이와 장면은 승인한 대본·장면과 음성 길이가 정한다.
 - `productionModePriority`는 제작 계획이 앞에서부터 시도하는 순서다. 한도에 맞는 첫 방식을 고르고, 목록에 없는 방식이나 다른 공급사로 넘어가지 않는다. 맞는 방식이 없으면 멈춘다.

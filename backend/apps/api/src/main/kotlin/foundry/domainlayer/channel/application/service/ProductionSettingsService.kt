@@ -36,15 +36,18 @@ class ProductionSettingsService(
         expectedVersion: Int,
         values: ProductionSettingsValues,
         traceId: String,
+        preserveVideoTool: Boolean = false,
     ): ProductionSettings {
         access.require(actor, channelId, ChannelAction.MANAGE_SETTINGS)
         values.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
         val current = checkNotNull(settings.findCurrent(channelId))
         if (current.version != expectedVersion) throw VersionConflictException()
-        if (current.values == values) return current
+        // 이전 클라이언트는 영상 도구를 보내지 않는다. 같은 버전에서 읽은 선택을 유지한다.
+        val next = if (preserveVideoTool) values.copy(defaultVideoTool = current.values.defaultVideoTool) else values
+        if (current.values == next) return current
         val version = expectedVersion + 1
         // 위에서 읽은 뒤 다른 요청이 먼저 저장했으면 여기서 진다
-        if (!settings.insert(channelId, version, values, actor.userId)) throw VersionConflictException()
+        if (!settings.insert(channelId, version, next, actor.userId)) throw VersionConflictException()
         audit.record(
             AuditEvent(actor.userId, channelId, "PRODUCTION_SETTINGS_CHANGED", "PRODUCTION_SETTINGS", channelId, traceId),
         )

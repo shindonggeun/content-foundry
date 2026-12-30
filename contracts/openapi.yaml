@@ -2189,6 +2189,93 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/video-tools:
+    get:
+      operationId: listVideoTools
+      tags: [contents]
+      summary: 장면 영상 도구와 앱에서 지원하는 클립 범위 조회
+      x-phase: P3
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: 연결 전인 자동 도구도 포함한다
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/VideoToolInfo' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/revisions/{revisionId}/scenes/{sceneId}/video-prompt:
+    get:
+      operationId: getSceneVideoPrompt
+      summary: 현재 revision 장면의 영상 도구와 프롬프트 조회
+      security: [{ sessionCookie: [] }]
+      x-phase: P3
+      tags: [contents]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - name: sceneId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 선택과 복사용 문구. 만들 수 없으면 text 대신 problem을 확인한다
+          headers:
+            ETag:
+              description: 채널 설정 버전과 장면 선택 버전
+              schema: { type: string, example: '"1-0"' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SceneVideoPrompt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/revisions/{revisionId}/scenes/{sceneId}/video-tool:
+    put:
+      operationId: selectSceneVideoTool
+      summary: EDITOR 이상이 현재 장면의 영상 도구 선택
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      x-phase: P3
+      tags: [contents]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - name: sceneId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: If-Match
+          in: header
+          required: true
+          description: 같은 장면의 video-prompt 조회가 준 ETag
+          schema: { type: string, pattern: '^"[1-9][0-9]{0,9}-(0|[1-9][0-9]{0,9})"$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool]
+              additionalProperties: false
+              properties:
+                tool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
+      responses:
+        '200':
+          description: 선택과 복사용 문구. 만들 수 없으면 text 대신 problem을 확인한다
+          headers:
+            ETag:
+              description: 채널 설정 버전과 장면 선택 버전
+              schema: { type: string, example: '"1-0"' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SceneVideoPrompt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /api/v1/revisions/{revisionId}/script-approvals:
     post:
       operationId: approveScript
@@ -3243,8 +3330,40 @@ components:
       enum:
         - IMAGE_CENTRIC
         - AI_VIDEO_INCLUDED
+    VideoToolInfo:
+      type: object
+      additionalProperties: false
+      required: [tool, name, manual, enabled, openUrl, minDurationMs, maxDurationMs, aspectRatios]
+      properties:
+        tool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
+        name: { type: string }
+        manual: { type: boolean }
+        enabled: { type: boolean }
+        openUrl: { type: [string, 'null'], format: uri }
+        minDurationMs: { type: [integer, 'null'] }
+        maxDurationMs: { type: [integer, 'null'] }
+        aspectRatios: { type: array, items: { type: string } }
+    SceneVideoPrompt:
+      type: object
+      additionalProperties: false
+      required: [selection, durationMs, aspectRatio, audio, text, problem]
+      properties:
+        selection:
+          type: object
+          additionalProperties: false
+          required: [sceneId, tool, version, settingsVersion]
+          properties:
+            sceneId: { type: string, format: uuid }
+            tool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
+            version: { type: integer, minimum: 0 }
+            settingsVersion: { type: integer, minimum: 1 }
+        durationMs: { type: integer, minimum: 1 }
+        aspectRatio: { type: string, const: '9:16' }
+        audio: { type: boolean, const: false }
+        text: { type: [string, 'null'] }
+        problem: { type: [string, 'null'] }
     ProductionSettingsValues:
-      description: 운영자가 정하는 값. 변경 요청은 모든 필드를 보낸다
+      description: 운영자가 정하는 값. defaultVideoTool 생략 시 기존 값을 유지한다
       type: object
       additionalProperties: false
       required:
@@ -3257,6 +3376,7 @@ components:
         - dailyTopicCount
         - defaultPublishTime
       properties:
+        defaultVideoTool: { type: string, enum: [MUSE, GOOGLE_FLOW, OFFICIAL_API, SELF_HOSTED] }
         voiceId:
           description: 등록된 음색의 ID. 고르지 않았으면 null 이고, 음성을 만드는 쪽은 다른 음색으로 대신하지 않는다
           type: [string, 'null']

@@ -67,11 +67,24 @@ class ProductionSettingsPostgresTest @Autowired constructor(
         val settings = get().settings(version = 1)
         assertTrue(settings["usingDefaults"].asBoolean())
         assertEquals(listOf("$channel", "Asia/Seoul"), listOf("channelId", "zoneId").map { settings[it].asString() })
-        assertEquals(settingsBody(), settings["settings"])
+        assertEquals(settingsBody().put("defaultVideoTool", "MUSE"), settings["settings"])
         assertCommitted(versions = 1)
 
         val unchanged = request(port, "GET", path(channel), *session.headers, "If-None-Match", "\"1\"")
         assertEquals(304 to "", unchanged.statusCode() to unchanged.body())
+    }
+
+    @Test
+    fun `legacy saves keep the channel video tool and disabled tools are refused`() {
+        val saved = put(1, """{"defaultVideoTool":"GOOGLE_FLOW"}""").settings(version = 2)
+        assertEquals("GOOGLE_FLOW", saved["settings"]["defaultVideoTool"].asString())
+        put(2, changes).settings(version = 3)
+        assertEquals("GOOGLE_FLOW", get().settings(version = 3)["settings"]["defaultVideoTool"].asString())
+        for (tool in listOf("SELF_HOSTED", "OFFICIAL_API")) {
+            val response = put(3, """{"defaultVideoTool":"$tool"}""")
+            assertError(422, "UNPROCESSABLE_REQUEST", response, "/defaultVideoTool")
+        }
+        assertCommitted(versions = 3)
     }
 
     /** 제작이 적어 둔 이전 버전은 설정을 바꿔도 그대로 읽힌다. */
@@ -79,7 +92,7 @@ class ProductionSettingsPostgresTest @Autowired constructor(
     fun `saving adds a version and keeps the earlier one`() {
         val saved = put(1, changes).settings(version = 2)
         assertFalse(saved["usingDefaults"].asBoolean())
-        assertEquals(settingsBody(changes), saved["settings"])
+        assertEquals(settingsBody(changes).put("defaultVideoTool", "MUSE"), saved["settings"])
         assertEquals(saved, get().settings(version = 2))
         assertCommitted(versions = 2)
 

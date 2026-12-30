@@ -5,6 +5,7 @@ import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
 import foundry.global.web.expectedVersion
@@ -30,6 +31,7 @@ private val ID = Regex("[a-z0-9]+(-[a-z0-9]+)*")
 private val TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
 private val FIELDS = listOf(
+    TextField("defaultVideoTool", 1..32, Regex(VideoTool.entries.joinToString("|")), required = false, nullable = false),
     TextField("voiceId", 1..64, ID, nullable = true),
     TextField("captionPresetId", 1..64, ID),
     IntegerField("targetDurationSeconds", 30L..60),
@@ -60,6 +62,7 @@ class ProductionSettingsBody(
     val discoveryTime: String?,
     val dailyTopicCount: Int,
     val defaultPublishTime: String?,
+    val defaultVideoTool: VideoTool,
 )
 
 @RestController
@@ -77,16 +80,23 @@ class ProductionSettingsController(private val settings: ProductionSettingsServi
         @AuthenticationPrincipal session: Session,
         @PathVariable channelId: String,
         request: HttpServletRequest,
-    ): ResponseEntity<ProductionSettingsResponse> = settings.save(
-        session.actor,
-        parseUuid("channelId", channelId),
-        request.expectedVersion(),
-        request.readJsonObject(CHECKS).toValues(),
-        request.traceId,
-    ).toResponse()
+    ): ResponseEntity<ProductionSettingsResponse> {
+        val id = parseUuid("channelId", channelId)
+        val version = request.expectedVersion()
+        val body = request.readJsonObject(CHECKS)
+        return settings.save(
+            session.actor,
+            id,
+            version,
+            body.toValues(),
+            request.traceId,
+            preserveVideoTool = !body.has("defaultVideoTool"),
+        ).toResponse()
+    }
 
     private fun ProductionSettings.toResponse(): ResponseEntity<ProductionSettingsResponse> {
         val body = ProductionSettingsBody(
+            defaultVideoTool = values.defaultVideoTool,
             voiceId = values.voiceId,
             captionPresetId = values.captionPresetId,
             targetDurationSeconds = values.targetDurationSeconds,
@@ -114,6 +124,7 @@ private fun JsonNode.modes(): List<ProductionMode?> =
 
 /** [CHECKS] 를 통과한 본문만 넘긴다. */
 private fun JsonNode.toValues() = ProductionSettingsValues(
+    defaultVideoTool = this["defaultVideoTool"]?.stringValue()?.let(VideoTool::valueOf) ?: VideoTool.MUSE,
     voiceId = this["voiceId"].stringValue(null),
     captionPresetId = this["captionPresetId"].stringValue(),
     targetDurationSeconds = this["targetDurationSeconds"].intValue(),

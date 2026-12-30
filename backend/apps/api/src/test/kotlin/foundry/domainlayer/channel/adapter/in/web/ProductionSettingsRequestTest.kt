@@ -46,6 +46,8 @@ class ProductionSettingsRequestTest @Autowired constructor(
             """{"targetDurationSeconds":61,"targetSceneCount":21,"dailyTopicCount":4} | /targetDurationSeconds,/targetSceneCount,/dailyTopicCount""",
             """{"voiceId":"Fake","captionPresetId":"a--b","discoveryTime":"7:00","defaultPublishTime":"24:00"} | /voiceId,/captionPresetId,/discoveryTime,/defaultPublishTime""",
             """{"discoveryTime":"07:00:00","defaultPublishTime":"07:60"} | /discoveryTime,/defaultPublishTime""",
+            """{"defaultVideoTool":null} | /defaultVideoTool""",
+            """{"defaultVideoTool":"INVALID"} | /defaultVideoTool""",
             """{"productionModePriority":null} | /productionModePriority""",
             """{"productionModePriority":"IMAGE_CENTRIC"} | /productionModePriority""",
             """{"productionModePriority":{"a":"IMAGE_CENTRIC"}} | /productionModePriority""",
@@ -70,6 +72,7 @@ class ProductionSettingsRequestTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(
         strings = [
+            """{"defaultVideoTool":"GOOGLE_FLOW"}""",
             """{"voiceId":"a","targetDurationSeconds":30,"targetSceneCount":2,"discoveryTime":"00:00","defaultPublishTime":"23:59"}""",
             """{"targetDurationSeconds":60,"targetSceneCount":20,"dailyTopicCount":3,"productionModePriority":["AI_VIDEO_INCLUDED","IMAGE_CENTRIC"]}""",
         ],
