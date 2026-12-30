@@ -39,7 +39,7 @@ enum class Resolution {
     ABANDON,
 }
 
-enum class JobActionReason { CHANNEL_ACCESS_DENIED, NEEDS_RECONCILIATION, JOB_STATE_CONFLICT }
+enum class JobActionReason { CHANNEL_ACCESS_DENIED, NEEDS_RECONCILIATION, JOB_STATE_CONFLICT, TARGET_ARCHIVED }
 
 class JobActionAvailability(val reasonCode: JobActionReason?) {
     val allowed: Boolean get() = reasonCode == null
@@ -208,7 +208,9 @@ class JobService(
             job.status == JobStatus.NEEDS_RECONCILIATION -> JobActionReason.NEEDS_RECONCILIATION
             else -> JobActionReason.JOB_STATE_CONFLICT
         }
-        return JobActions(JobActionAvailability(retryReason(job.status, external)), JobActionAvailability(cancelReason))
+        val retryBlock = retryReason(job.status, external)
+            ?: JobActionReason.TARGET_ARCHIVED.takeIf { job.targetArchived }
+        return JobActions(JobActionAvailability(retryBlock), JobActionAvailability(cancelReason))
     }
 
     private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }

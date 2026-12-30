@@ -26,13 +26,24 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** 다른 테이블의 `content_id` 만 하위 질의로 읽는다. UPDATE 의 RETURNING 에서는 조인할 수 없다. */
-private const val JOB_COLUMNS =
+private const val JOB_FIELDS =
     "j.id, j.channel_id, j.subject_version, j.type, j.status, j.dispatch_generation, j.next_run_at, " +
-        "j.last_error_code, j.trace_id, j.created_at, j.updated_at, j.revision_id, j.script_approval_id, " +
-        "(SELECT r.content_id FROM content_revisions r WHERE r.id = j.revision_id) AS content_id"
+        "j.last_error_code, j.trace_id, j.created_at, j.updated_at, j.revision_id, j.script_approval_id"
 
-private const val ATTEMPT_COLUMNS = "a.attempt_no, a.started_at, a.ended_at, a.outcome, a.error_code"
+/** UPDATE 의 RETURNING 에서는 조인할 수 없어 `content_id` 를 하위 질의로 읽는다. */
+private const val JOB_COLUMNS =
+    "$JOB_FIELDS, (SELECT r.content_id FROM content_revisions r WHERE r.id = j.revision_id) AS content_id"
+
+private const val JOB_READ_COLUMNS =
+    "$JOB_FIELDS, r.content_id, (ch.archived_at IS NOT NULL OR c.archived_at IS NOT NULL) AS target_archived, " +
+        "a.attempt_no, a.started_at, a.ended_at, a.outcome, a.error_code"
+
+private const val JOB_READ_JOINS = """
+    JOIN channels ch ON ch.id = j.channel_id
+    LEFT JOIN content_revisions r ON r.id = j.revision_id AND r.channel_id = j.channel_id
+    LEFT JOIN contents c ON c.id = r.content_id AND c.channel_id = j.channel_id
+    LEFT JOIN job_attempts a ON a.job_id = j.id
+"""
 
 /** 모든 작업보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = JobPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
@@ -64,8 +75,8 @@ internal fun listSql(byContent: Boolean) = """
         ORDER BY j.created_at DESC, j.id DESC
         LIMIT :limit
     )
-    SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
-    FROM page j LEFT JOIN job_attempts a ON a.job_id = j.id
+    SELECT $JOB_READ_COLUMNS
+    FROM page j $JOB_READ_JOINS
     ORDER BY j.created_at DESC, j.id DESC, a.attempt_no
     """
 
@@ -155,14 +166,14 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .query { rs, _ -> rs.toJob() }
         .single()
 
-    /** 상태와 시도를 한 문장으로 읽는다. 나눠 읽으면 그 사이 바뀐 값이 섞인다. */
+    /** 작업 상태, 시도, 대상의 보관 상태를 한 스냅샷으로 읽는다. */
     override fun findByMember(jobId: UUID, userId: UUID): Job? = jdbc
         .sql(
             """
-            SELECT $JOB_COLUMNS, $ATTEMPT_COLUMNS
+            SELECT $JOB_READ_COLUMNS
             FROM jobs j
             JOIN channel_members m ON m.channel_id = j.channel_id AND m.user_id = :userId
-            LEFT JOIN job_attempts a ON a.job_id = j.id
+            $JOB_READ_JOINS
             WHERE j.id = :jobId
             ORDER BY a.attempt_no
             """,
@@ -442,11 +453,12 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
 
     /** 시도마다 한 행인 결과를 작업마다 묶는다. 읽은 순서를 지킨다. */
     private fun JdbcClient.StatementSpec.withAttempts(): List<Job> =
-        query { rs, _ -> rs.toJob() to rs.toAttempt() }.list()
+        query { rs, _ -> rs.toJob(targetArchived = rs.getBoolean("target_archived")) to rs.toAttempt() }.list()
             .groupBy { (job, _) -> job.id }.values
             .map { rows -> rows.first().first.copy(attempts = rows.mapNotNull { it.second }) }
 
-    private fun ResultSet.toJob() = Job(
+    private fun ResultSet.toJob(targetArchived: Boolean = false) = Job(
+        targetArchived = targetArchived,
         id = uuid("id"),
         channelId = uuid("channel_id"),
         subjectVersion = getInt("subject_version"),
