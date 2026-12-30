@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { getRevision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
+import { editPolicy } from '@/contents/revisions';
 import { GROUPS, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
@@ -120,7 +121,15 @@ function Details({ content, review }: { content: Content; review: ReviewProps })
       <VideoGuide content={content} />
       <Facts facts={facts} />
       <section id="script" tabIndex={-1} className="flex flex-col gap-4">
-        <h2 className={sectionHeading}>대본</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className={sectionHeading}>대본</h2>
+          {(currentRevision || editPolicy(state) !== 'readonly') && (
+            /* 별도 문서로 열어 뒤로 가기에서도 저장 전 beforeunload 확인을 받는다. */
+            <a href={`/contents/edit?id=${contentId}`} className={button}>
+              {editPolicy(state) === 'readonly' ? '버전 이력' : currentRevision ? '직접 편집 · 버전 이력' : '대본 직접 쓰기'}
+            </a>
+          )}
+        </div>
         {currentRevision ? (
           <Script
             key={currentRevision.revisionNo}
