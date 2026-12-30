@@ -1,0 +1,180 @@
+package foundry.domainlayer.asset.application.service
+
+import foundry.domainlayer.asset.application.port.out.AssetReference
+import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.global.error.ActionNotAllowedException
+import foundry.global.error.ResourceNotFoundException
+import foundry.support.PostgresApiTest
+import foundry.support.ReviewedScript
+import foundry.support.TestSession
+import foundry.support.TestUser
+import foundry.support.addAsset
+import foundry.support.addMember
+import foundry.support.addUser
+import foundry.support.audioTrack
+import foundry.support.cleared
+import foundry.support.confirmRights
+import foundry.support.createAudioTrack
+import foundry.support.effect
+import foundry.support.newChannel
+import foundry.support.trackId
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
+import java.util.UUID
+
+/** 파일 저장소가 꺼진 API에서 DB 기록만 확인한다. */
+@PostgresApiTest
+class AssetRetentionPostgresTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
+    private val jdbc: JdbcClient,
+    private val passwords: PasswordHasher,
+    private val beans: BeanFactory,
+    private val transactions: TransactionTemplate,
+    private val check: AssetRetentionCheck,
+) {
+    private lateinit var owner: Actor
+    private lateinit var session: TestSession
+    private lateinit var channel: UUID
+
+    private fun TestUser.actor() = Actor(id, loginId, admin = false)
+
+    @BeforeEach
+    fun createChannel() {
+        val user = jdbc.addUser(passwords, admin = true)
+        owner = user.actor()
+        session = user.openSession(port)
+        channel = newChannel(port, session)
+    }
+
+    @Test
+    fun `only members with import permission see a ready asset in this channel`() {
+        val asset = jdbc.addAsset(channel)
+        val other = newChannel(port, session)
+        val hidden = listOf(UUID.randomUUID(), jdbc.addAsset(other), jdbc.addAsset(channel, status = "PENDING"),
+            jdbc.addAsset(channel, status = "EXPIRED"))
+        hidden.forEach { id ->
+            assertThrows(ResourceNotFoundException::class.java) { check.inspect(owner, channel, id) }
+        }
+        val viewer = jdbc.addUser(passwords)
+        assertThrows(ResourceNotFoundException::class.java) { check.inspect(viewer.actor(), channel, asset) }
+        jdbc.addMember(channel, viewer, "VIEWER")
+        assertThrows(ActionNotAllowedException::class.java) { check.inspect(viewer.actor(), channel, asset) }
+        val editor = jdbc.addUser(passwords)
+        jdbc.addMember(channel, editor, "EDITOR")
+        val report = check.inspect(editor.actor(), channel, asset)
+        assertEquals(RetentionStatus.UNVERIFIED, report.status)
+        assertEquals(emptySet<AssetReference>(), report.references)
+    }
+
+    @Test
+    fun `two linked scenes retain approval context and published content without changing either`() {
+        val script = ReviewedScript(beans, owner, channel)
+        val revision = script.edit()
+        val asset = linkVideo(revision.id)
+        val approval = script.decide(revision)
+        val scenes = jdbc.sql("SELECT id FROM scenes WHERE revision_id = ?").param(revision.id)
+            .query(UUID::class.java).list()
+        assertEquals(2, scenes.size)
+        val uses = scenes.map { AssetReference(AssetReferenceKind.SCENE_VIDEO, requireNotNull(it)) }.toSet() +
+            AssetReference(AssetReferenceKind.SCRIPT_APPROVAL_CONTEXT, approval)
+        // 최종 승인/공개 API 대신 테스트 데이터의 상태만 바꾼다.
+        for ((state, kind) in listOf(
+            "APPROVED" to AssetReferenceKind.APPROVED_CONTENT_CONTEXT,
+            "PUBLISHED" to AssetReferenceKind.PUBLISHED_CONTENT_CONTEXT,
+        )) {
+            jdbc.sql("UPDATE contents SET state = ? WHERE id = ?").params(state, script.content).update()
+            val before = snapshot(asset)
+            val report = check.inspect(owner, channel, asset)
+            assertEquals(uses + AssetReference(kind, script.content), report.references)
+            assertEquals(RetentionStatus.REFERENCED, report.status)
+            assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
+            assertEquals(before, snapshot(asset))
+        }
+    }
+
+    @Test
+    fun `earlier revisions and archived contents still count`() {
+        val script = ReviewedScript(beans, owner, channel)
+        val first = script.edit()
+        val asset = linkVideo(first.id)
+        val approval = script.decide(first)
+        script.edit()
+        jdbc.sql("UPDATE contents SET archived_at = now() WHERE id = ?").param(script.content).update()
+        val refs = check.inspect(owner, channel, asset).references
+        assertEquals(2, refs.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
+        assertEquals(approval, refs.single { it.kind == AssetReferenceKind.SCRIPT_APPROVAL_CONTEXT }.id)
+    }
+
+    @Test
+    fun `music previous rights evidence and repeated effects in a plan remain visible`() {
+        val music = jdbc.addAsset(channel)
+        val track = createAudioTrack(port, session, channel, music).audioTrack(201).trackId
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        confirmRights(port, session, track, cleared(evidence)).audioTrack(201)
+        confirmRights(port, session, track).audioTrack(201)
+        assertEquals(setOf(AssetReference(AssetReferenceKind.MUSIC, track)), check.inspect(owner, channel, music).references)
+        val rights = check.inspect(owner, channel, evidence).references.single()
+        assertEquals(AssetReferenceKind.RIGHTS_EVIDENCE, rights.kind)
+        val sound = jdbc.addAsset(channel, durationMs = 1000)
+        val effect = createAudioTrack(port, session, channel, sound, effect("TRANSITION")).audioTrack(201).trackId
+        val script = ReviewedScript(beans, owner, channel)
+        val revision = script.edit()
+        val plan = UUID.randomUUID()
+        transactions.executeWithoutResult {
+            jdbc.sql(
+                """
+                INSERT INTO sound_plans (id, channel_id, content_id, revision_id, plan_no, input_hash, item_count)
+                VALUES (?, ?, ?, ?, 1, repeat('a', 64), 2)
+                """,
+            ).params(plan, channel, script.content, revision.id).update()
+            jdbc.sql(
+                """
+                INSERT INTO sound_plan_items (plan_id, channel_id, seq, role, track_id, start_ms, gain_db)
+                SELECT ?, ?, n, 'EFFECT', ?, n * 2000, -12 FROM generate_series(1, 2) n
+                """,
+            ).params(plan, channel, effect).update()
+        }
+        assertEquals(
+            setOf(AssetReference(AssetReferenceKind.EFFECT, effect), AssetReference(AssetReferenceKind.SOUND_PLAN, plan)),
+            check.inspect(owner, channel, sound).references,
+        )
+    }
+
+    private fun linkVideo(revision: UUID): UUID {
+        val asset = UUID.randomUUID()
+        jdbc.sql(
+            """
+            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms,
+                                source_mode, rights_status, status, expires_at, ready_at)
+            VALUES (?, ?, 'VIDEO', 'video/mp4', ?, repeat('b', 64), 10, 10000,
+                    'MOCK', 'NOT_PUBLISHABLE', 'READY', now() + interval '1 day', now())
+            """,
+        ).params(asset, channel, "channels/$channel/assets/$asset/original.mp4").update()
+        jdbc.sql(
+            """
+            INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms)
+            SELECT id, channel_id, ?, 'MUSE', false, 720, 1280, 10000 FROM scenes WHERE revision_id = ?
+            """,
+        ).params(asset, revision).update()
+        return asset
+    }
+
+    private fun snapshot(asset: UUID) = jdbc.sql(
+        """
+        SELECT to_jsonb(a), to_jsonb(v), to_jsonb(p), to_jsonb(c)
+        FROM assets a JOIN scene_videos v ON v.asset_id = a.id
+        JOIN scenes s ON s.id = v.scene_id JOIN approvals p ON p.revision_id = s.revision_id
+        JOIN contents c ON c.current_revision_id = p.revision_id
+        WHERE a.id = ? ORDER BY s.id
+        """,
+    ).param(asset).query { rs, _ -> (1..4).map { rs.getString(it) } }.list()
+}

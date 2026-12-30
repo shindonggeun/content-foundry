@@ -1,0 +1,18 @@
+package foundry.domainlayer.asset.application.port.out
+
+import java.util.UUID
+
+/** 각 ID는 장면, 트랙, 권리 판정, 소리 계획, 대본 승인 또는 콘텐츠의 ID다. */
+enum class AssetReferenceKind {
+    SCENE_VIDEO, MUSIC, EFFECT, RIGHTS_EVIDENCE, SOUND_PLAN,
+
+    /** 연결된 revision의 정황이다. 특정 파일이 승인된 렌더에 포함됐다는 증명은 아니다. */
+    SCRIPT_APPROVAL_CONTEXT, APPROVED_CONTENT_CONTEXT, PUBLISHED_CONTENT_CONTEXT,
+}
+
+data class AssetReference(val kind: AssetReferenceKind, val id: UUID)
+
+fun interface AssetReferenceReader {
+    /** 같은 채널의 READY 파일이 아니면 null. 빈 목록은 조회 가능한 참조가 없다는 뜻뿐이다. */
+    fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>?
+}
