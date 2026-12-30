@@ -28,6 +28,82 @@ for (const width of [360, 1280]) {
   test.describe(`너비 ${width}px`, () => {
     test.use({ viewport: { width, height: 740 } });
 
+    test('자동 제작 정지 취소와 거절 후 다시 확인하고 재개한다', async ({ page }) => {
+      const channelId = '3f0c2a10-1111-4222-8333-444455556666';
+      const target = { scope: 'CHANNEL', channelId };
+      const channel = { channelId, slug: 'history', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: new Date().toISOString() };
+      const changes: unknown[] = [];
+      let paused = false;
+      let reads = 0;
+      await page.route('**/api/v1/**', route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() === 'GET') {
+          if (path === '/api/v1/auth/session') return route.fulfill({ json: {
+            user: { userId: 'admin', loginId: 'admin', admin: true }, csrfToken: 'test-only',
+            expiresAt: new Date(Date.now() + 3600000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null },
+          } });
+          if (path === '/api/v1/channels') return route.fulfill({ json: { items: [channel], nextCursor: null } });
+          if (path === `/api/v1/channels/${channelId}/production-settings`) return route.fulfill({ json: {
+            channelId, version: 1, usingDefaults: true, zoneId: channel.zoneId, updatedAt: channel.createdAt,
+            settings: {
+              voiceId: null, captionPresetId: 'default', targetDurationSeconds: 45, targetSceneCount: 8,
+              productionModePriority: ['IMAGE_CENTRIC'], discoveryTime: null, dailyTopicCount: 1, defaultPublishTime: null,
+            },
+          } });
+          if (path === '/api/v1/admin/production-pauses') {
+            reads++;
+            return route.fulfill({ json: { active: paused ? [target] : [] } });
+          }
+        }
+        if (path === '/api/v1/admin/production-pauses' && request.method() === 'POST') {
+          const body = request.postDataJSON();
+          changes.push(body);
+          if (changes.length === 1) return route.fulfill({ status: 409, json: {
+            code: 'IDEMPOTENCY_CONFLICT', message: '다른 요청에 사용한 키입니다.', details: [], traceId: 'test-conflict',
+          } });
+          paused = body.paused;
+          return route.fulfill({ json: { changed: true } });
+        }
+        return route.fulfill({ status: 404 });
+      });
+      await page.goto(`/channels/settings?id=${channelId}`);
+      const panel = page.getByRole('region', { name: '자동 제작 일시 정지' });
+      const click = (name: string) => panel.getByRole('button', { name, exact: true }).click();
+      const reason = panel.getByLabel('변경 사유');
+      const prepare = async () => {
+        await click('이 채널 일시 정지');
+        await reason.selectOption('MAINTENANCE');
+        await expect(panel).toContainText('이미 등록된 예약');
+      };
+      await expect(panel).toContainText('이 채널 · 정지 없음');
+      await prepare();
+      await expectNoOverflow(page);
+      await click('취소');
+      expect(changes).toEqual([]);
+
+      await prepare();
+      await click('정지 확인');
+      await expect(panel).toContainText('IDEMPOTENCY_CONFLICT');
+      await expect(panel).toContainText('이 채널 · 정지 없음');
+      await expectNoOverflow(page);
+
+      await prepare();
+      const beforePause = reads;
+      await click('정지 확인');
+      await expect(panel).toContainText('이 채널 · 정지 중');
+      await expect.poll(() => reads).toBeGreaterThan(beforePause);
+      await click('이 채널 재개');
+      await reason.selectOption('RESOLVED');
+      await expectNoOverflow(page);
+      const beforeResume = reads;
+      await click('재개 확인');
+      await expect(panel).toContainText('이 채널 · 정지 없음');
+      await expect.poll(() => reads).toBeGreaterThan(beforeResume);
+      const stop = { ...target, paused: true, reason: 'MAINTENANCE' };
+      expect(changes).toEqual([stop, stop, { ...target, paused: false, reason: 'RESOLVED' }]);
+    });
+
     test('목록에서 열어 바꾼 설정이 새로 고친 뒤에도 남는다', async ({ page }) => {
       await logIn(page);
       await openSettings(page, newSlug().padEnd(80, 'x'));

@@ -14,6 +14,8 @@ const LIST = 'GET /api/v1/channels';
 const PATH = `/api/v1/channels/${CHANNEL_ID}/production-settings`;
 const READ = `GET ${PATH}`;
 const SAVE = `PUT ${PATH}`;
+const PAUSES = 'GET /api/v1/admin/production-pauses';
+const CHANGE = 'POST /api/v1/admin/production-pauses';
 // 조회는 응답이 없으면 한 번 자동으로 다시 묻는다
 const RETRIED = { timeout: 3000 };
 
@@ -52,6 +54,7 @@ async function open(first = settings(2), save: () => Response | Promise<Response
     [LIST]: () => reply(200, { items: [{ ...channel('history'), channelId: CHANNEL_ID }], nextCursor: null }),
     [READ]: () => reply(200, first),
     [SAVE]: save,
+    [PAUSES]: () => reply(200, { active: [] }),
   });
   const app = renderApp(<ProductionSettingsView />);
   await screen.findByLabelText('목표 길이(초)');
@@ -83,7 +86,7 @@ describe('보기', () => {
   });
 
   it('목록에 없는 채널은 ID 를 보인다', async () => {
-    const api = stubApi({ [SESSION]: () => reply(200, session()), [LIST]: () => page([]), [READ]: () => reply(200, settings(2)) });
+    const api = stubApi({ [SESSION]: () => reply(200, session()), [LIST]: () => page([]), [PAUSES]: () => reply(200, { active: [] }), [READ]: () => reply(200, settings(2)) });
     renderApp(<ProductionSettingsView />);
     await screen.findByRole('heading', { name: `제작 설정 ${CHANNEL_ID}` });
     await waitFor(() => expect(api.callsTo(READ)).toHaveLength(1));
@@ -382,5 +385,136 @@ describe('저장 응답을 잃음', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(input('하루 소재 수').value).toBe('2');
     expect(input('목표 길이(초)').matches(':disabled')).toBe(false);
+  });
+});
+
+describe('자동 제작 일시 정지', () => {
+  const target = { scope: 'CHANNEL', channelId: CHANNEL_ID };
+  const button = (name: string) => screen.findByRole<HTMLButtonElement>('button', { name });
+  const choose = (value: string) => fireEvent.change(screen.getByLabelText('변경 범위'), { target: { value } });
+  const reason = (value: string) => fireEvent.change(screen.getByLabelText('변경 사유'), { target: { value } });
+
+  it('관리자가 아니면 정지 범위를 요청하거나 변경 화면을 표시하지 않는다', async () => {
+    const api = stubApi({
+      [SESSION]: () => reply(200, session({ admin: false })),
+      [LIST]: () => page([]),
+      [READ]: () => reply(200, settings(2)),
+    });
+    renderApp(<ProductionSettingsView />);
+    await screen.findByLabelText('목표 길이(초)');
+    expect(api.callsTo(PAUSES)).toHaveLength(0);
+    expect(screen.queryByText('자동 제작 일시 정지')).toBeNull();
+  });
+
+  it('영향을 확인하고 사유를 고른 뒤에만 전송하며 취소해도 작성 중인 설정은 유지한다', async () => {
+    const { user, api } = await open();
+    type('하루 소재 수', '3');
+    await user.click(await button('이 채널 일시 정지'));
+    screen.getByText(/이미 등록된 예약/);
+    expect((await button('정지 확인')).disabled).toBe(true);
+    reason('INCIDENT');
+    await user.click(await button('취소'));
+    expect(api.callsTo(CHANGE)).toHaveLength(0);
+    expect(input('하루 소재 수').value).toBe('3');
+    await user.click(await button('이 채널 일시 정지'));
+    expect((await button('정지 확인')).disabled).toBe(true);
+  });
+
+  it('중복 클릭을 한 건으로 보내고 changed가 아닌 재조회 결과로 재개 버튼을 표시한다', async () => {
+    const { api, user } = await open();
+    let finish!: (response: Response) => void;
+    api.routes[CHANGE] = () => new Promise(resolve => { finish = resolve; });
+    await user.click(await button('이 채널 일시 정지'));
+    reason('COST_REVIEW');
+    const submit = await button('정지 확인');
+    act(() => { submit.click(); submit.click(); });
+    await screen.findByText('변경 결과를 확인하고 있습니다.');
+    expect(api.callsTo(CHANGE)).toHaveLength(1);
+    const { init } = api.callsTo(CHANGE)[0];
+    expect(JSON.parse(String(init.body))).toEqual({ ...target, paused: true, reason: 'COST_REVIEW' });
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1', 'Idempotency-Key': expect.stringMatching(/^[0-9a-f]{32}$/) });
+    api.routes[PAUSES] = () => reply(200, { active: [target, { scope: 'GLOBAL' }] });
+    finish(reply(200, { changed: false }));
+    await user.click(await button('이 채널 재개'));
+    screen.getByText(/다른 정지는 유지/);
+    reason('RESOLVED');
+    api.routes[CHANGE] = () => reply(200, { changed: true });
+    api.routes[PAUSES] = () => reply(200, { active: [{ scope: 'GLOBAL' }] });
+    await user.click(await button('재개 확인'));
+    await screen.findByText('이 채널 · 정지 없음');
+    screen.getByText('이 채널에 관련된 정지 범위 · 전체 채널');
+    const resume = api.callsTo(CHANGE)[1].init;
+    expect(JSON.parse(String(resume.body))).toEqual({ ...target, paused: false, reason: 'RESOLVED' });
+    expect(new Headers(resume.headers).get('Idempotency-Key')).not.toBe(new Headers(init.headers).get('Idempotency-Key'));
+  });
+
+  it('다른 채널의 정지는 분리하고 거절되면 확인 전 상태를 유지한다', async () => {
+    const { api, user } = await open();
+    api.routes[PAUSES] = () => reply(200, { active: [{ scope: 'CHANNEL', channelId: 'other' }] });
+    await user.click(await button('정지 상태 다시 확인'));
+    await user.click(await button('이 채널 일시 정지'));
+    reason('MAINTENANCE');
+    api.routes[CHANGE] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+    await user.click(await button('정지 확인'));
+    await screen.findByText('서버가 변경을 거절했습니다.');
+    screen.getByText('이 채널 · 정지 없음');
+    expect(api.callsTo(CHANGE)).toHaveLength(1);
+    expect(screen.queryByText('정지 확인')).toBeNull();
+  });
+
+  it('변경 권한이 사라지면 이전 정지 목록을 숨기고 관리자 세션을 다시 확인한다', async () => {
+    const { api, user } = await open();
+    api.routes[PAUSES] = () => reply(200, { active: [{ scope: 'PROVIDER', provider: 'EXAMPLE' }] });
+    await user.click(await button('정지 상태 다시 확인'));
+    await screen.findByText(/공급사 EXAMPLE/);
+    await user.click(await button('이 채널 일시 정지'));
+    reason('MAINTENANCE');
+    api.routes[CHANGE] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+    api.routes[PAUSES] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+    api.routes[SESSION] = () => reply(200, session({ admin: false }));
+    await user.click(await button('정지 확인'));
+    await waitFor(() => expect(screen.queryByText('자동 제작 일시 정지')).toBeNull());
+    expect(screen.queryByText(/공급사 EXAMPLE/)).toBeNull();
+    expect(api.callsTo(CHANGE)).toHaveLength(1);
+  });
+
+  it.each([
+    ['GLOBAL', '전체 채널', { scope: 'GLOBAL' }],
+    ['PUBLICATION', '전체 공개 작업', { scope: 'PUBLICATION' }],
+    ['PROVIDER', '공급사 DEMO_1', { scope: 'PROVIDER', provider: 'DEMO_1' }],
+  ] as const)('%s 범위로 바꾸면 이전 확인은 취소되고 필요한 식별자만 보낸다', async (scope, label, body) => {
+    const { api, user } = await open();
+    await user.click(await button('이 채널 일시 정지'));
+    reason('INCIDENT');
+    choose(scope);
+    expect(screen.queryByText('정지 확인')).toBeNull();
+    if (scope === 'PROVIDER') {
+      const code = screen.getByLabelText(/공급사 코드/);
+      fireEvent.change(code, { target: { value: 'a-b' } });
+      expect(screen.queryByRole('button', { name: /일시 정지$/ })).toBeNull();
+      fireEvent.change(code, { target: { value: 'DEMO_1' } });
+    }
+    await user.click(await button(label + ' 일시 정지'));
+    reason('RIGHTS_REVIEW');
+    api.routes[CHANGE] = () => reply(200, { changed: true });
+    api.routes[PAUSES] = () => reply(200, { active: [body] });
+    await user.click(await button('정지 확인'));
+    await button(label + ' 재개');
+    expect(JSON.parse(String(api.callsTo(CHANGE)[0].init.body))).toEqual({ ...body, paused: true, reason: 'RIGHTS_REVIEW' });
+  });
+
+  it('응답을 잃으면 재전송하지 않고 재조회하며 조회 실패 시 변경을 막는다', async () => {
+    const { api, user } = await open();
+    await user.click(await button('이 채널 일시 정지'));
+    reason('INCIDENT');
+    api.routes[CHANGE] = networkError;
+    api.routes[PAUSES] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+    await user.click(await button('정지 확인'));
+    await screen.findByText('현재 정지 상태를 확인할 수 없습니다.');
+    expect(screen.queryByRole('button', { name: '이 채널 일시 정지' })).toBeNull();
+    api.routes[PAUSES] = () => reply(200, { active: [target] });
+    await user.click(await button('정지 상태 다시 확인'));
+    await button('이 채널 재개');
+    expect(api.callsTo(CHANGE)).toHaveLength(1);
   });
 });
