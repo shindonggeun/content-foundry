@@ -4355,8 +4355,8 @@ components:
       required: [searchId, provider, query, reason, httpStatus, unresponsive, results, createdAt]
       properties:
         searchId: { $ref: '#/components/schemas/Uuid' }
-        provider: { description: FAKE 는 외부를 부르지 않은 가짜 결과다, type: string, enum: [FAKE, SEARXNG] }
-        query: { description: 검색 서버에 보낸 그대로, type: string, minLength: 1, maxLength: 200 }
+        provider: { description: FAKE 는 외부를 부르지 않은 가짜 결과다, type: string, enum: [FAKE, SEARXNG, CHATGPT] }
+        query: { description: CHATGPT 는 응답별 호출 수 또는 거절 안내이고 그 외에는 전송한 검색어, type: string, minLength: 1, maxLength: 200 }
         reason:
           description: 성공이면 null
           oneOf:

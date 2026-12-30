@@ -7,13 +7,20 @@ import foundry.domainlayer.search.domain.model.SearchProvider
 import foundry.domainlayer.search.domain.model.SearchQuery
 import foundry.domainlayer.search.domain.model.WebUrl
 
+sealed interface SearchSource {
+    val provider: SearchProvider
+}
+
+/** 공급사가 직접 실행하므로 앱이 호출할 검색 함수가 없다. */
+object HostedSearch : SearchSource {
+    override val provider = SearchProvider.CHATGPT
+}
+
 /**
  * 검색 서버. 실패도 [SearchOutcome] 으로 돌려준다. 예외는 DB 트랜잭션 안에서 부를 때만 던진다.
  * 부르는 스레드가 interrupt 되면 그 표시를 남긴 채 바로 실패로 돌아온다.
  */
-interface SearchPort {
-    val provider: SearchProvider
-
+interface SearchPort : SearchSource {
     fun search(query: SearchQuery): SearchOutcome
 }
 

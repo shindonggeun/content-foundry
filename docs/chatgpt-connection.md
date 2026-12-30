@@ -92,7 +92,18 @@ DB만 복원했다면 파일의 연결과 어긋나 토큰을 쓰지 않는다. 
 
 한도에 닿으면 새 메시지를 429로 막고 `text_provider_pauses`의 `paused_until`까지 기다린다. 다른 계정으로 다시 연결해 바로 써야 하면 `DELETE FROM text_provider_pauses WHERE provider = 'CHATGPT'`로 푼다.
 
-검색과 원문 읽기는 `SEARCH_PROVIDER=searxng`까지 적어야 켜진다. 구독 연결이 함수 도구를 어떤 형식으로 받는지는 확인하지 않았고 [시험 도구](chatgpt-plan-spike.md)와 같은 모양으로 보낸다(#33). 켠 뒤 모든 답변이 `REJECTED`로 끝나면 `SEARCH_PROVIDER=off`로 끄고 `ChatGptText`의 형식을 고친다.
+### 웹 검색 선택
+
+`TEXT_PROVIDER=chatgpt`에서 `SEARCH_PROVIDER`를 생략하면 기존처럼 검색 도구가 없다. `off`도 도구를 끈다. 운영자가 승인한 경우에만 다음 중 하나를 선택한다.
+
+- `searxng`는 `SEARXNG_URL`의 검색 서버를 앱의 `search_web` 함수로 부른다.
+- `chatgpt`는 구독의 [웹 검색](https://developers.openai.com/api/docs/guides/tools-web-search) 도구 `web_search`와 앱의 `research.read_page` 함수를 함께 보낸다. `TEXT_PROVIDER`가 다르면 기동하지 않는다. 모델과 [계정 정책](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)에 따라 도구 결합이나 `max_tool_calls`가 거절될 수 있다. 실제 구독 연결의 지원 여부는 가짜 서버 시험만으로 확인할 수 없다.
+
+한 답변에서 내장 도구에 남은 횟수를 처음 3으로 보내고 응답의 `web_search_call` 수만큼 뺀다. 호출 없이 인용만 받으면 한 번으로 센다. 모두 쓰면 다음 왕복에서 검색 도구를 뺀다. 이 수치는 공급사가 내부에서 보낸 개별 검색어 수와 다를 수 있다. 원문 읽기는 답변당 최대 4번이다.
+
+완료된 응답 하나의 `url_citation` 주소와 제목을 한 묶음으로 저장한다. 화면의 기존 검색 기록에 호출 수와 정규화한 주소 최대 8개가 표시된다. 일부 호출이라도 완료되지 않으면 그 묶음으로 읽기를 허용하지 않는다. 답변에 적힌 링크나 검색 인용 자체는 근거가 아니다. 사용자가 입력한 주소 또는 같은 대화에 저장한 검색 결과만 읽을 수 있고, DNS와 리디렉션마다 내부 주소를 차단한다. 읽고 본문 버전을 저장한 뒤에야 근거 후보가 된다.
+
+검색 요청 거절은 검색 기록의 `SEARCH_REJECTED`와 답변의 `REJECTED` 등으로 확인한다. 다른 검색으로 자동 전환하지 않는다. 구독 설정과 모델을 확인하거나 `SEARCH_PROVIDER=off`로 재기동한다. 기존 인용을 읽으려면 `CHATGPT` 기록을 지원하는 API 버전을 유지한다.
 
 ## 예약 작업에 구독 사용 동의
 

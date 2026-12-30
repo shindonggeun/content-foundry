@@ -14,6 +14,7 @@ import foundry.domainlayer.connection.application.service.AccessRefusedException
 import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.application.port.out.TextStream
+import foundry.domainlayer.text.domain.model.Citation
 import foundry.domainlayer.text.domain.model.LimitKind
 import foundry.domainlayer.text.domain.model.TextCarry
 import foundry.domainlayer.text.domain.model.TextEvent
@@ -68,7 +69,7 @@ internal class ChatGptText(
     override fun start(request: TextRequest): TextStream {
         // 토큰은 다른 스레드가 얻으므로 ChatGptAccess 의 검사가 부른 쪽의 트랜잭션을 보지 못한다
         requireNoTransaction()
-        val stream = ResponseStream()
+        val stream = ResponseStream(request.webSearchLimit > 0)
         val thread = Thread.ofVirtual().name("chatgpt-text").unstarted {
             try {
                 stream.send(request)
@@ -105,7 +106,13 @@ internal class ChatGptText(
             put("input", messages + request.turns.flatMap(::turnItems))
             // 마지막 왕복은 앞의 도구 호출과 결과만 있고 도구가 없다. 이어질 요청이 없으니 추론도 받지 않는다
             if (request.tools.isNotEmpty()) {
-                put("tools", toolsJson(request.tools))
+                val functions = toolsJson(request.tools)
+                if (request.webSearchLimit > 0) {
+                    put("tools", functions + mapOf("type" to "web_search"))
+                    put("max_tool_calls", request.webSearchLimit)
+                } else {
+                    put("tools", functions)
+                }
                 put("parallel_tool_calls", false)
                 // 서버에 대화가 남지 않으므로 추론을 암호문으로 받아 다음 요청에 돌려준다
                 put("include", listOf("reasoning.encrypted_content"))
@@ -140,7 +147,7 @@ internal class ChatGptText(
     private class Output(val items: List<JsonNode>) : TextCarry
 
     /** HTTP 스레드는 [signals] 에 넣기만 하고, [next] 를 부르는 스레드가 해석한다. */
-    private inner class ResponseStream : TextStream {
+    private inner class ResponseStream(private val hosted: Boolean) : TextStream {
         private val signals = LinkedBlockingQueue<StreamSignal>()
         private val lock = Any()
         private var closed = false
@@ -156,6 +163,7 @@ internal class ChatGptText(
         private val items = mutableListOf<JsonNode>()
         private var head: StreamSignal.Head? = null
         private var ended = false
+        private val citations = linkedMapOf<String, Citation>()
 
         /** 어떤 예외에도 끝을 넣는다. 빠지면 보내지 않은 것이 확실한데도 결과를 모르는 답변이 된다. */
         fun send(request: TextRequest) {
@@ -176,7 +184,7 @@ internal class ChatGptText(
             while (!ended) {
                 val event = ready.removeFirstOrNull()
                 if (event != null) {
-                    ended = event !is TextEvent.Delta && event !is TextEvent.Progress
+                    ended = event !is TextEvent.Delta && event !is TextEvent.Progress && event !is TextEvent.WebSearch
                     return event
                 }
                 accept(signals.poll(deadline - System.nanoTime(), NANOSECONDS) ?: return null)
@@ -221,6 +229,10 @@ internal class ChatGptText(
             when (event.text("type")) {
                 "response.output_text.delta" -> event.text("delta")?.let { ready += TextEvent.Delta(it) }
                 "response.refusal.delta", "response.refusal.done" -> ready += TextEvent.Failed(TextFailure.REFUSED)
+                "response.output_text.annotation.added" -> {
+                    if (hosted) event.get("annotation")?.let(::cite)
+                    ready += TextEvent.Progress
+                }
                 "response.output_item.done" -> {
                     event.get("item")?.let(items::add)
                     ready += TextEvent.Progress
@@ -235,9 +247,36 @@ internal class ChatGptText(
 
         /** 완료 사건에 전체 출력이 있으면 그것을 쓴다. */
         private fun completed(full: JsonNode?): TextEvent {
-            val output = full?.takeIf { it.isArray && !it.isEmpty }?.values()?.toList() ?: items
+            val output = full?.takeIf { it.isArray && (hosted || !it.isEmpty) }?.values()?.toList() ?: items
+            if (hosted) {
+                val searches = output.filter { it.text("type") == "web_search_call" }
+                val rejected = searches.any { it.text("status") == "failed" }
+                // 인용과 호출을 개별 연결할 수 없어 일부라도 미완료라면 새 읽기 권한을 주지 않는다.
+                if (!rejected && searches.any { it.text("status") != "completed" }) {
+                    return TextEvent.Failed(TextFailure.INCOMPLETE)
+                }
+                val messages = output.filter { it.text("type") == "message" }
+                // 스트리밍 중 보였지만 확정 출력에서 빠진 출처는 버린다.
+                if (full != null || messages.isNotEmpty()) citations.clear()
+                messages.filter { it.text("status") in setOf(null, "completed") }.forEach { message ->
+                    message.get("content")?.values()?.filter { it.text("type") == "output_text" }?.forEach { part ->
+                        part.get("annotations")?.values()?.forEach(::cite)
+                    }
+                }
+                // 한 답의 인용은 개별 호출과 일대일로 연결되지 않는다. 호출 정보 없이 인용만 와도 한 번을 쓴다.
+                if (searches.isNotEmpty() || citations.isNotEmpty()) {
+                    ready += TextEvent.WebSearch(searches.size.coerceAtLeast(1), citations.values.toList(), rejected)
+                }
+                if (rejected) return TextEvent.Failed(TextFailure.REJECTED)
+            }
             val calls = output.filter { it.text("type") == "function_call" }
             return if (calls.isEmpty()) TextEvent.Completed else TextEvent.ToolCalls(calls.map(::toolCall), Output(output))
+        }
+
+        private fun cite(annotation: JsonNode) {
+            if (annotation.text("type") != "url_citation") return
+            val url = annotation.text("url") ?: return
+            citations[url] = Citation(url, annotation.text("title").orEmpty())
         }
 
         /** 읽지 못한 인자는 비워 둔다. 도구가 틀린 인자로 거절한다. */
@@ -257,6 +296,9 @@ internal class ChatGptText(
             // 일부 스트림 오류는 필드 이름 없이 요청을 거절한 코드만 돌려준다
             val rejectedRequest = reasoning.isNotEmpty() && status == null && param == null &&
                 (code in REQUEST_REJECTION_CODES || error?.text("type") == "invalid_request_error")
+            val rejectedSearch = hosted && !rejectedReasoning && (status == null || status in 400..499) &&
+                (param == "tools" || param?.startsWith("tools[1]") == true || param == "tools.1" || param?.startsWith("tools.1.") == true ||
+                    param == "max_tool_calls" || code?.contains("web_search") == true || (status == 403 && param == null))
             val failure = when {
                 status == 429 || code in LIMIT_CODES -> {
                     val kind = if (code == RATE_LIMIT_CODE) LimitKind.RATE_LIMIT else LimitKind.USAGE_LIMIT
@@ -267,8 +309,11 @@ internal class ChatGptText(
                 code?.endsWith("user_not_eligible") == true -> TextEvent.Failed(TextFailure.NOT_ELIGIBLE)
                 // 연결 상태는 바꾸지 않는다. 토큰이 정말 끊겼는지는 다음 갱신이 확인한다
                 status == 401 -> TextEvent.Failed(TextFailure.RELOGIN_REQUIRED)
-                rejectedReasoning || rejectedRequest || status in 400..499 -> TextEvent.Failed(TextFailure.REJECTED)
+                rejectedSearch || rejectedReasoning || rejectedRequest || status in 400..499 -> TextEvent.Failed(TextFailure.REJECTED)
                 else -> TextEvent.Failed(TextFailure.PROVIDER_ERROR)
+            }
+            if (rejectedSearch && failure.reason in setOf(TextFailure.REJECTED, TextFailure.NOT_ELIGIBLE)) {
+                ready += TextEvent.WebSearch(1, emptyList(), rejected = true)
             }
             val message = when {
                 failure.reason != TextFailure.REJECTED -> "ChatGPT 가 오류로 답했습니다."

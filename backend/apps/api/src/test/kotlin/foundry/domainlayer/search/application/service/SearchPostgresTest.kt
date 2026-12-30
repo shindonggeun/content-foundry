@@ -74,6 +74,19 @@ class SearchPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `hosted citations appear in web activity without creating evidence`() {
+        log.addSearch(answer, SearchProvider.CHATGPT, query, SearchOutcome.Found(listOf(SearchResult(url, "인용", "", null))))
+        val body = Contracts.json.readTree(activityOf(answer).body())
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.openApiSchema("WebActivity"), body))
+        assertEquals("CHATGPT", body.at("/searches/0/provider").asString())
+        assertEquals("인용", body.at("/searches/0/results/0/title").asString())
+        assertEquals(url.value, body.at("/searches/0/results/0/url").asString())
+        assertTrue(log.wasFound(newAnswer(), url))
+        assertFalse(log.wasFound(newAnswer(newConversation(port, session, channel)), url))
+        assertEquals(0, count("web_page_versions"))
+    }
+
+    @Test
     fun `searching alone stores no source`() {
         val other = WebUrl.parse("https://b.example.test/")!!
         log.addSearch(

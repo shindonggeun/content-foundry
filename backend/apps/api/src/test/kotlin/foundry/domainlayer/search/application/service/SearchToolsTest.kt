@@ -6,6 +6,7 @@ import foundry.domainlayer.search.adapter.out.fake.FakeSearch
 import foundry.domainlayer.search.application.port.out.PagePort
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.application.port.out.SearchPort
+import foundry.domainlayer.search.application.port.out.SearchSource
 import foundry.domainlayer.search.domain.model.PageOutcome
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.SearchOutcome
@@ -235,7 +236,7 @@ class SearchToolsTest {
     @Test
     fun `tools depend only on search, reading and their log`() {
         val dependencies = SearchTools::class.java.constructors.single().parameterTypes.toList()
-        assertEquals(listOf(SearchPort::class.java, PagePort::class.java, SearchLog::class.java), dependencies)
+        assertEquals(listOf(SearchSource::class.java, PagePort::class.java, SearchLog::class.java), dependencies)
         assertEquals(
             setOf("addSearch", "addRead", "wasFound", "findByAnswer"), SearchLog::class.java.declaredMethods.map { it.name }.toSet(),
         )

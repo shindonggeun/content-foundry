@@ -116,7 +116,7 @@ foundry:
     state-interval: 15s
   # GPT 대화가 쓰는 검색과 원문 읽기. API 만 읽는다
   search:
-    # off, fake, searxng. 모르는 값이면 기동하지 않는다. fake 는 가짜 글 공급사에만 붙는다
+    # off, fake, searxng, chatgpt. 모르는 값이면 기동하지 않는다. fake 는 가짜 글 공급사에만 붙는다
     provider: ${SEARCH_PROVIDER:fake}
     # searxng 일 때 부를 주소. 내부 주소여도 된다. 없으면 기동하지 않는다
     searxng-url: ${SEARXNG_URL:}

@@ -36,7 +36,7 @@ enum class ToolFailure {
     NO_TEXT,
 }
 
-enum class SearchProvider { FAKE, SEARXNG }
+enum class SearchProvider { FAKE, SEARXNG, CHATGPT }
 
 enum class PageProvider { FAKE, HTTP }
 
