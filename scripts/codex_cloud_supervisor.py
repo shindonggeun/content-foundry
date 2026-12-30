@@ -29,6 +29,23 @@ def worker_title(slot, now=None):
     return f"Content Foundry {slot} - {date:%Y%m%d}"
 
 
+def pending_worker_probe(db, slot, thread=None):
+    return db.execute(
+        "SELECT 1 FROM effect WHERE kind='worker_probe' AND state IN ('IN_FLIGHT','UNKNOWN','CONFIRMED') "
+        "AND json_extract(detail,'$.result') IS NULL AND (target=? OR json_extract(detail,'$.thread')=?)",
+        (slot, thread),
+    ).fetchone()
+
+
+def worker_matches_profile(db, worker, profile):
+    probe = setting(db, f"worker-probed:{worker['thread']}")
+    if probe:
+        return probe["profile"] == profile.get("id")
+    return (profile.get("plugins") or {}).get("result") == "passed" and (
+        worker["environment"], worker["revision"]
+    ) == (profile.get("id"), profile.get("revision"))
+
+
 def store_title(db, thread, title):
     if title:
         save(db, f"title:{thread}", {"expected": title, "verified": False})
@@ -131,7 +148,8 @@ class Supervisor:
                 save(db, "pause", sorted(set(setting(db, "pause", [])) | set(args.roles)))
             elif action == "environment":
                 before = setting(db, "environment", {})
-                change = {"id": args.id, "name": args.name, "revision": args.revision,
+                revision = args.revision if args.revision is not None or before.get("id") != args.id else before["revision"]
+                change = {"id": args.id, "name": args.name, "revision": revision,
                           "model": args.model, "effort": args.effort, "evidence": args.evidence}
                 if all(before.get(key) == change[key] for key in ("id", "revision", "model", "effort")):
                     change["plugins"] = before.get("plugins")
@@ -146,6 +164,8 @@ class Supervisor:
                         "TITLE_MISMATCH", "장부의 Cloud UUID와 지정된 작업자 제목을 대조하세요.")
                 save(db, f"title:{registered_worker}", {**title, "verified": True, "evidence": args.evidence})
             elif action in ("attach", "replace-idle"):
+                require(not pending_worker_probe(db, args.slot, args.thread), "WORKER_PROBE_PENDING",
+                        "작업자의 환경 확인을 먼저 수집하세요.")
                 profile = self.environment(db)
                 require(args.id == profile["id"] and args.revision == profile["revision"],
                         "ENVIRONMENT_MISMATCH", "슬롯의 확인된 환경과 승인 환경이 다릅니다.")
@@ -167,10 +187,15 @@ class Supervisor:
                            "SET thread=excluded.thread,role=excluded.role,environment=excluded.environment,"
                            "revision=excluded.revision,status='IDLE',evidence=excluded.evidence",
                            (args.slot, args.thread, args.role, args.id, args.revision, args.evidence))
+                db.execute("DELETE FROM settings WHERE key=?", (f"worker-probed:{args.thread}",))
             elif action == "enqueue":
                 verify_branch(args.issue, args.branch)
                 db.execute("INSERT INTO job(issue,branch,paths,state,added) VALUES (?,?,?,'QUEUED',?)",
                            (args.issue, args.branch, json.dumps(args.paths), time.time()))
+            elif action == "scope":
+                changed = db.execute("UPDATE job SET paths=? WHERE issue=? AND state='QUEUED' AND slot IS NULL",
+                                     (json.dumps(args.paths), args.issue)).rowcount
+                require(changed, "JOB_SCOPE_LOCKED", "아직 배정되지 않은 대기 작업만 범위를 조정할 수 있습니다.")
             elif action == "retry":
                 verify_branch(args.issue, args.branch)
                 old = db.execute("SELECT * FROM job WHERE issue=? AND state='BLOCKED'", (args.issue,)).fetchone()
@@ -228,6 +253,8 @@ class Supervisor:
     def reconcile(db, args):
         effect = db.execute("SELECT * FROM effect WHERE id=? AND state='UNKNOWN'", (args.effect,)).fetchone()
         require(effect, "EFFECT_UNVERIFIED", "UNKNOWN 상태의 외부 요청만 대조할 수 있습니다.")
+        require(effect["kind"] != "worker_probe" or args.result == "not-applied", "WORKER_PROBE_PENDING",
+                "환경 확인 결과는 collect-worker에서 수집하세요.")
         if effect["kind"] == "dispatch":
             state = "RUNNING" if args.result == "applied" else "QUEUED"
             if state == "QUEUED":
@@ -239,9 +266,100 @@ class Supervisor:
             require(args.thread, "WORKER_UNVERIFIED", "Cloud에서 확인된 작업자 ID가 필요합니다.")
             profile = json.loads(effect["detail"])
             db.execute("INSERT INTO worker VALUES (?,?,?,?,?,'VERIFY_REQUIRED',?)",
-                       (effect["target"], args.thread, "worker", profile["id"], profile["revision"], args.evidence))
+                       (effect["target"], args.thread, "worker", profile["id"], profile["revision"] or "", args.evidence))
             store_title(db, args.thread, profile.get("session_title"))
         outcome(db, args.effect, "CONFIRMED" if args.result == "applied" else "NOT_APPLIED", args.evidence)
+
+    def probe_worker(self, slot, thread):
+        with self.store.writer():
+            with self.store.connect() as db:
+                registered = authorize(db, self.thread)
+                recover(db)
+                profile = self.environment(db)
+                require(not pending_worker_probe(db, slot, thread), "WORKER_PROBE_PENDING",
+                        "같은 슬롯 또는 세션에 보낸 환경 확인을 먼저 수집하세요.")
+                self.require_probe_target(db, slot, thread)
+                effect = journal(db, "worker_probe", slot, registered["generation"])
+                detail = {"thread": thread, "profile": profile["id"]}
+                outcome(db, effect, "IN_FLIGHT", json.dumps(detail))
+            prompt = (
+                f"Content Foundry {slot} 읽기 전용 작업자 확인입니다(확인 키 {effect}). "
+                "이전 작업의 진행이나 수정 요청은 무시하고 현재 환경 정보만 확인하세요. "
+                "cloud_environment.environment_status를 호출할 수 있으면 실행 중인 환경 ID와 현재 적용 설정 버전을 찾으세요. "
+                "현재 체크아웃에서 git remote get-url origin과 git status --porcelain을 읽고, "
+                "origin을 자격 증명과 URL 없이 GitHub의 owner/repo 형식으로만 보고하세요. "
+                ".agents/skills/issue-start, orchestrator, pr의 SKILL.md를 읽을 수 있는지 확인하세요. "
+                "현재 채팅에서 사용하거나 명령으로 실행할 수 있는 플러그인 이름을 확인할 수 있으면 기록하세요. "
+                "작업, 설정, 연결, 파일을 변경하거나 브랜치 생성, 푸시, 배포를 하지 마세요. "
+                '최종 응답은 JSON 객체 하나로만 제출하세요. {"repository": string 또는 null, '
+                '"environment_id": string 또는 null, "applied_config_version": string 또는 null, '
+                '"observations_current": boolean 또는 null, "checkout_clean": boolean 또는 null, '
+                '"workflow_skills_ready": boolean 또는 null, "available_plugins": string 배열}. '
+                "확인하지 못한 값은 null 또는 빈 배열로 두세요."
+            )
+            received = self.remote.cloud_turn(effect, prompt, thread=thread)
+            with self.store.connect() as db:
+                outcome(db, effect, "CONFIRMED" if received == thread else "UNKNOWN", json.dumps(detail))
+            return "probe_submitted" if received == thread else "UNKNOWN"
+
+    @staticmethod
+    def require_probe_target(db, slot, thread):
+        known = db.execute("SELECT slot, thread, status FROM worker WHERE slot=? OR thread=?", (slot, thread)).fetchall()
+        require(not known or (len(known) == 1 and tuple(known[0]) == (slot, thread, "VERIFY_REQUIRED")),
+                "SLOT_OCCUPIED", "작업 중이거나 이미 확인한 슬롯은 유지됩니다.")
+        require(not any(job["state"] in OCCUPIED for job in db.execute("SELECT state FROM job WHERE slot=?", (slot,))),
+                "SLOT_OCCUPIED", "배정이 남은 슬롯의 확인은 완료 또는 복구 뒤에만 실행할 수 있습니다.")
+        require(not db.execute("SELECT 1 FROM effect WHERE kind='provision' AND target=? AND state='UNKNOWN'",
+                               (slot,)).fetchone(), "RECONCILE_REQUIRED", "신규 작업자 요청을 먼저 대조하세요.")
+        title = setting(db, f"title:{thread}")
+        require(not title or title["verified"], "TITLE_UNVERIFIED", "신규 작업자의 Cloud 제목을 먼저 확인하세요.")
+
+    def collect_worker(self, slot):
+        with self.store.writer(), self.store.connect() as db:
+            authorize(db, self.thread)
+            recover(db)
+            effect = db.execute("SELECT id,state,detail FROM effect WHERE kind='worker_probe' AND target=? "
+                                "ORDER BY id DESC LIMIT 1", (slot,)).fetchone()
+            require(effect and effect["state"] != "NOT_APPLIED", "WORKER_PROBE_MISSING", "먼저 작업자 확인을 보내세요.")
+            detail = json.loads(effect["detail"])
+            if "result" in detail:
+                return detail["result"]
+            report = self.remote.worker_probe_report(effect["id"], detail["thread"])
+            if report is None:
+                return "probe_pending"
+            profile = self.environment(db)
+            if detail["profile"] != profile["id"]:
+                result = "profile_changed"
+            elif not report or report.get("repository") != self.remote.repo:
+                result = "repository_unverified"
+            elif report.get("checkout_clean") is not True:
+                result = "checkout_unverified"
+            elif report.get("workflow_skills_ready") is not True:
+                result = "workflow_skills_unverified"
+            else:
+                self.require_probe_target(db, slot, detail["thread"])
+                runtime = report.get("environment_id")
+                revision = report.get("applied_config_version")
+                if isinstance(runtime, str) and re.fullmatch(r"[a-f0-9]{32}", runtime):
+                    detail["observed_environment"] = runtime
+                if report.get("observations_current") is not False and isinstance(revision, str) and (
+                    re.fullmatch(r"cecfgver_[a-f0-9]{32}", revision)
+                ):
+                    detail["observed_version"] = revision
+                plugins = report.get("available_plugins")
+                if isinstance(plugins, list):
+                    detail["available_plugins"] = [name for name in plugins if name in (
+                        "Context7", "Context Mode", "TokenEconomizer"
+                    )]
+                db.execute("INSERT INTO worker VALUES (?,?,?,?,?,'IDLE',?) ON CONFLICT(slot) DO UPDATE "
+                           "SET environment=excluded.environment,revision=excluded.revision,status='IDLE',evidence=excluded.evidence",
+                           (slot, detail["thread"], "worker", detail.get("observed_environment", ""),
+                            detail.get("observed_version", ""), f"Cloud 저장소·작업 스킬 확인 {effect['id']}"))
+                save(db, f"worker-probed:{detail['thread']}", {"profile": profile["id"], "effect": effect["id"]})
+                result = "attached"
+            detail["result"] = result
+            outcome(db, effect["id"], "CONFIRMED", json.dumps(detail, ensure_ascii=False))
+            return result
 
     def provision(self, slot):
         with self.store.writer():
@@ -251,6 +369,7 @@ class Supervisor:
                 profile = self.environment(db)
                 require(not db.execute("SELECT 1 FROM worker WHERE slot=?", (slot,)).fetchone(),
                         "SLOT_OCCUPIED", "연결된 작업자가 있는 슬롯은 유지됩니다.")
+                require(not pending_worker_probe(db, slot), "WORKER_PROBE_PENDING", "기존 작업자 확인을 먼저 수집하세요.")
                 effect = journal(db, "provision", slot, registered["generation"])
                 title = worker_title(slot)
                 detail = json.dumps({**profile, "session_title": title}, ensure_ascii=False)
@@ -264,7 +383,7 @@ class Supervisor:
                     outcome(db, effect, "UNKNOWN", detail)
                     return "UNKNOWN"
                 db.execute("INSERT INTO worker VALUES (?,?,?,?,?,'VERIFY_REQUIRED',?)",
-                           (slot, thread, "worker", profile["id"], profile["revision"], f"Cloud turn {effect}"))
+                           (slot, thread, "worker", profile["id"], profile["revision"] or "", f"Cloud turn {effect}"))
                 store_title(db, thread, title)
                 outcome(db, effect, "CONFIRMED", thread)
                 return "title_verification_required"
@@ -272,13 +391,15 @@ class Supervisor:
     def dispatch(self, generation):
         with self.store.connect() as db:
             profile = setting(db, "environment", {})
-            if (profile.get("plugins") or {}).get("result") != "passed":
+            if not profile:
                 return "environment_verification_required"
-            candidates = rows(db, "SELECT * FROM worker WHERE status='IDLE' ORDER BY slot")
+            candidates = rows(db, "SELECT * FROM worker WHERE status='IDLE' ORDER BY length(slot),slot")
             jobs = rows(db, "SELECT * FROM job ORDER BY added,issue")
             active = [job for job in jobs if job["state"] in OCCUPIED]
-            worker = next((item for item in candidates if (item["environment"], item["revision"]) ==
-                           (profile["id"], profile["revision"]) and all(job["slot"] != item["slot"] for job in active)), None)
+            worker = next((item for item in candidates if worker_matches_profile(db, item, profile)
+                           and all(job["slot"] != item["slot"] for job in active)), None)
+            if candidates and not worker and (profile.get("plugins") or {}).get("result") != "passed":
+                return "environment_verification_required"
             job = next((item for item in jobs if item["state"] == "QUEUED" and not any(
                 overlap(json.loads(item["paths"]), json.loads(other["paths"])) for other in active)), None)
         if not worker or not job:
@@ -295,6 +416,8 @@ class Supervisor:
                   "지정 범위의 수정·테스트·작업 브랜치 push·main 대상 PR 생성을 승인합니다. "
                   "머지, 공유 인프라·배포, 계정 연결, 유료 호출, 실제 업로드·공개는 별도 승인 대상입니다. "
                   "PR은 이슈를 연결하고 실제 검증 결과를 한국어로 기록하세요. 배정 키와 세션 ID는 공개하지 마세요.")
+        if not overlap(json.loads(job["paths"]), ["docs/project-log.md"]):
+            prompt += " 공통 작업 기록은 감독이 합칩니다. 실행한 검증과 결과를 PR 본문에 남겨 주세요."
         received = self.remote.cloud_turn(effect, prompt, thread=worker["thread"])
         with self.store.connect() as db:
             state = "SUBMITTED" if received == worker["thread"] else "UNKNOWN"
@@ -413,9 +536,10 @@ def label(value):
 
 
 def worker_thread(value):
-    if not uuid_text(value):
-        raise argparse.ArgumentTypeError("확인한 Codex Cloud 작업자 UUID를 지정하세요.")
-    return uuid_text(value)
+    thread = uuid_text(value.removeprefix("https://chatgpt.com/local/").removesuffix("/"))
+    if not thread:
+        raise argparse.ArgumentTypeError("확인한 Codex Cloud 작업자 UUID 또는 채팅 링크를 지정하세요.")
+    return thread
 
 
 def evidence(value):
@@ -444,7 +568,7 @@ def options(argv=None):
     tick.add_argument("role", choices=CADENCE)
     env = commands.add_parser("environment")
     env.add_argument("id", type=label)
-    env.add_argument("revision", type=label)
+    env.add_argument("revision", type=label, nargs="?")
     env.add_argument("--name", required=True)
     env.add_argument("--model", choices=sorted(WORKER_MODELS), default="gpt-6.2-sol")
     env.add_argument("--effort", choices=("low", "medium", "high", "xhigh"), default="high")
@@ -454,6 +578,10 @@ def options(argv=None):
     plugins.add_argument("--evidence", type=evidence, required=True)
     commands.add_parser("reuse").add_argument("slots", nargs="*", type=slot_id)
     commands.add_parser("rename-session").add_argument("slot", choices=SLOTS)
+    probe = commands.add_parser("probe-worker")
+    probe.add_argument("slot", choices=SLOTS)
+    probe.add_argument("thread", type=worker_thread)
+    commands.add_parser("collect-worker").add_argument("slot", choices=SLOTS)
     verify_title = commands.add_parser("verify-title")
     verify_title.add_argument("slot", choices=SLOTS)
     verify_title.add_argument("thread", type=worker_thread)
@@ -473,6 +601,9 @@ def options(argv=None):
     queue.add_argument("issue", type=int)
     queue.add_argument("branch")
     queue.add_argument("paths", type=safe_path, nargs="+")
+    scope = commands.add_parser("scope")
+    scope.add_argument("issue", type=int)
+    scope.add_argument("paths", type=safe_path, nargs="+")
     retry = commands.add_parser("retry")
     retry.add_argument("issue", type=int)
     retry.add_argument("branch")
@@ -534,6 +665,10 @@ def main(argv=None):
             result["result"] = supervisor.provision(args.slot)
         elif args.action == "rename-session":
             supervisor.rename_session(args.slot)
+        elif args.action == "probe-worker":
+            result["result"] = supervisor.probe_worker(args.slot, args.thread)
+        elif args.action == "collect-worker":
+            result["result"] = supervisor.collect_worker(args.slot)
         elif args.action not in ("status", "whoami", "environments", "reuse"):
             result["result"] = supervisor.update(args)
             if args.action == "resume":

@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import subprocess
 import sys
@@ -295,6 +296,74 @@ with s.writer():
         self.assertEqual(result.returncode, 7)
         self.assertEqual(result.stdout.strip(), "조회 결과")
         self.assertEqual(result.stderr.strip(), "실패 이유")
+
+    def test_worker_probe_attaches_only_after_the_matching_report(self):
+        self.prepare()
+        self.remote.cloud_turn.return_value = B
+        self.remote.worker_probe_report.return_value = None
+        self.assert_error("STALE_OWNER", self.new.probe_worker, "S2", B)
+        self.assertEqual(self.old.probe_worker("S2", B), "probe_submitted")
+        self.assertEqual(self.old.collect_worker("S2"), "probe_pending")
+        self.assert_error("WORKER_PROBE_PENDING", self.old.probe_worker, "S3", B)
+        self.assert_error("WORKER_PROBE_PENDING", self.update, "attach", "S2", B, "env-1", "rev-1",
+                          "--evidence", "유휴 확인")
+        self.remote.worker_probe_report.return_value = {
+            "applied_config_version": "rev-1", "repository": self.remote.repo, "checkout_clean": True,
+            "workflow_skills_ready": True,
+        }
+        self.assertEqual(self.old.collect_worker("S2"), "attached")
+        self.assertEqual(self.old.collect_worker("S2"), "attached")
+        self.assertEqual(self.old.snapshot()["workers"][1]["status"], "IDLE")
+        self.remote.cloud_turn.assert_called_once()
+
+    def test_worker_probe_does_not_attach_a_different_repository(self):
+        self.prepare()
+        self.remote.cloud_turn.return_value = B
+        self.old.probe_worker("S2", B)
+        self.remote.worker_probe_report.return_value = {
+            "repository": "example/other", "checkout_clean": True, "workflow_skills_ready": True,
+        }
+        self.assertEqual(self.old.collect_worker("S2"), "repository_unverified")
+        self.assertEqual(self.old.snapshot()["counts"]["workers"], 1)
+
+    def test_worker_can_be_dispatched_with_environment_id_and_probe_only(self):
+        self.store.enter(A)
+        self.update("environment", "env-1", "--name", "콘텐츠", "--evidence", "사용자 환경 ID")
+        self.remote.cloud_turn.return_value = B
+        self.remote.worker_probe_report.return_value = {
+            "repository": self.remote.repo, "checkout_clean": True, "workflow_skills_ready": True,
+            "environment_id": "a" * 32, "applied_config_version": "cecfgver_" + "b" * 32,
+        }
+        args = options(["probe-worker", "S2", f"https://chatgpt.com/local/{B}"])[1]
+        self.assertEqual(self.old.probe_worker(args.slot, args.thread), "probe_submitted")
+        self.assertEqual(self.old.collect_worker("S2"), "attached")
+        self.update("enqueue", "1", "feat/be/1-job", "backend/api", "docs/project-log.md")
+        self.update("scope", "1", "backend/api")
+        self.update("resume", "--evidence", "배정 승인")
+        self.assertEqual(self.old.tick("assign"), "SUBMITTED")
+        self.assert_error("JOB_SCOPE_LOCKED", self.update, "scope", "1", "backend/other")
+        snapshot = self.old.snapshot()
+        self.assertIsNone(snapshot["environment"]["revision"])
+        self.assertEqual(snapshot["workers"][0]["revision"], "cecfgver_" + "b" * 32)
+        self.assertEqual(snapshot["jobs"][0]["slot"], "S2")
+        self.assertIn("공통 작업 기록은 감독이 합칩니다", self.remote.cloud_turn.call_args.args[1])
+
+    def test_worker_probe_needs_a_completed_turn_for_the_requested_thread(self):
+        root = Path(self.temp.name)
+        remote = Remote(self.remote.repo, root, root)
+        report = {"repository": self.remote.repo, "applied_config_version": "rev-1", "checkout_clean": True}
+        log_file = root / "123.jsonl"
+        events = [
+            {"type": "thread.started", "thread_id": W},
+            {"type": "turn.started"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
+        ]
+        log_file.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+        self.assertIsNone(remote.worker_probe_report(123, W))
+        with log_file.open("a", encoding="utf-8") as log:
+            log.write('{"type":"turn.completed"}\n')
+        self.assertEqual(remote.worker_probe_report(123, W), report)
+        self.assertEqual(remote.worker_probe_report(123, B), {})
 
     def test_cloud_resume_uses_resolved_cli_and_utf8_prompt(self):
         self.prepare()

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -95,6 +96,42 @@ class Remote:
                     event = json.loads(line).get("type")
                     if event in ("turn.completed", "turn.failed"):
                         return event
+        return None
+
+    def worker_probe_report(self, effect_id, thread):
+        log = self.artifacts / f"{effect_id}.jsonl"
+        if not log.is_file():
+            return None
+        observed = None
+        started = False
+        message = ""
+        with log.open("rb") as events:
+            for line in events:
+                if not line.endswith(b"\n"):
+                    break
+                event = json.loads(line)
+                kind = event.get("type")
+                if kind == "thread.started":
+                    observed = uuid_text(event.get("thread_id"))
+                    if observed != thread:
+                        return {}
+                elif kind == "turn.started":
+                    started = observed == thread
+                    message = ""
+                elif kind == "item.completed" and started and event.get("item", {}).get("type") == "agent_message":
+                    message = event["item"].get("text", "")
+                elif kind == "turn.failed":
+                    return {}
+                elif kind == "turn.completed":
+                    if not started or not isinstance(message, str) or len(message) > 4096:
+                        return {}
+                    message = message.strip()
+                    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", message, re.DOTALL)
+                    try:
+                        report = json.loads(fenced[1] if fenced else message)
+                    except ValueError:
+                        return {}
+                    return report if isinstance(report, dict) else {}
         return None
 
     def cloud_turn(self, effect, prompt, *, thread=None, profile=None):

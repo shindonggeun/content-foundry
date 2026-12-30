@@ -20,13 +20,16 @@ Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 호출�
 | 인자 | 확인과 동작 |
 | --- | --- |
 | `environments` | 저장된 기본 환경을 읽는다. 연결된 계정의 전체 목록은 [Codex Cloud 환경](https://chatgpt.com/codex/settings/environments)에서 확인한다. |
-| `environment ENV_ID REV --name 이름 --model gpt-6.2-sol --effort high --evidence 근거` | 연결된 Cloud 저장소와 공식 화면의 ID·리비전, 원하는 모델을 확인한 뒤 저장한다. 기존 슬롯을 유지한다. |
+| `environment ENV_ID [REV] --name 이름 --model gpt-6.2-sol --effort high --evidence 근거` | 사용자가 지정한 저장 환경 ID를 기록한다. 확인된 리비전을 함께 저장할 수 있다. 기존 슬롯을 유지한다. |
 | `reuse [S1 S2 …]` | 기존에 연결된 지정 슬롯을 읽는다. 슬롯을 생략하면 모든 기존 작업자를 조회한다. 세션과 제목, 스케줄러 설정을 유지한다. |
+| `probe-worker S1 작업링크` | 제목과 유휴 상태를 확인한 기존 Cloud 세션에 읽기 전용 진단을 보낸다. Cloud가 턴 시작을 수락했는지 장부에 기록한다. 링크 대신 UUID를 쓸 수 있다. |
+| `collect-worker S1` | 완료된 같은 세션의 응답에서 저장소, 깨끗한 작업 트리, 저장소 작업 스킬을 확인하고 슬롯을 연결한다. 적용 환경 ID·설정 버전·보조 플러그인은 관측한 값만 기록한다. 결과 미도착은 `probe_pending`이며 진단을 재전송하지 않는다. |
 | `provision S1` | 사용자 선택에 따라 새 슬롯에 검증 턴을 열고 서울 날짜로 작성한 제목과 Cloud UUID를 기록한다. 제목과 환경 검증을 마칠 때까지 `VERIFY_REQUIRED`다. |
 | `attach S1 WORKER_UUID ENV_ID REV --evidence 근거` | Cloud 화면에서 확인한 UUID·환경·리비전·실제 유휴 상태를 연결한다. `--role`로 슬롯 역할을 기록할 수 있다. |
 | `replace-idle S1 WORKER_UUID ENV_ID REV --evidence 근거` | 환경 변경·장애·명시적 교체 요청에서 유휴 확인 후 슬롯 연결을 바꾼다. 기존 연결은 이력에 남긴다. |
-| `plugins-verify passed\|failed --evidence 근거` | Cloud 작업자에서 사용자가 승인한 검증을 실행한 뒤 증거를 기록한다. 환경 리비전이나 모델 설정을 바꾸면 검증을 새로 확인한다. |
+| `plugins-verify passed\|failed --evidence 근거` | 수동으로 연결한 프로필의 도구 검증을 기록한다. 읽기 전용 진단으로 연결한 작업자는 각자의 저장소·작업 스킬 검증을 사용한다. |
 | `enqueue 123 feat/be/123-scope backend/api` | 이슈·작업 브랜치와 소유 경로를 등록한다. 먼저 진행 중 작업, PR, 선행 이슈를 대조한다. |
+| `scope 123 backend/api` | 아직 배정하지 않은 작업의 소유 경로를 다시 지정한다. 공통 작업 기록을 감독이 맡으면 작업자는 PR에 실제 검증 결과를 남긴다. |
 | `retry 123 feat/be/123-retry --evidence 근거` | `BLOCKED` 작업의 종료와 UNKNOWN 해소를 확인한 뒤 새 시도를 대기열에 등록한다. 이전 배정·브랜치·PR은 이력에 남기고 작업자 상태와 머지 승인을 다시 확인한다. |
 | `resume --evidence 근거` | Cloud 배정 승인과 기존 감독·예약 확인을 기록한다. 이미 실행 중인 스케줄러가 있으면 사용한다. 가동 확인은 `status`의 heartbeat에서 한다. |
 | `pause assign` / `pause pr` / `stop` | 지정 역할 또는 전체 예약 효과를 멈춘다. 배정과 작업자 연결은 저장된다. |
