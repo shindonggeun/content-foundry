@@ -16,7 +16,7 @@ async function savedScenes(page: Page) {
     imagePrompt: index ? '다른 장면의 달' : '푸른 지구 위의 GPS 위성',
     videoPrompt: index ? '달 표면으로 이동' : '카메라가 궤도를 따라 이동한다',
     caption: index ? '달' : 'GPS는 어떻게 작동할까',
-    narration: index ? '이어서 살펴봅니다.' : '위성의 신호로 위치를 계산합니다.'.repeat(4),
+    narration: index ? '이어서 살펴봅니다.' : '위성 신호로 위치를 계산한다. '.repeat(5).trim(),
   }));
   const revision = { contentId: id, revisionId, title: 'GPS의 원리', revisionNo: 1, scenes };
   const writes: string[] = [];
@@ -52,6 +52,39 @@ async function savedScenes(page: Page) {
 }
 
 for (const width of [360, 1280]) {
+  test(`도구별 클립 길이를 저장 없이 비교하고 영상 프롬프트를 유지한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { writes } = await savedScenes(page);
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    const length = page.getByLabel('모델에서 확인한 클립 길이(초)');
+    const video = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    const edited = '지구에서 위성을 향해 천천히 이동한다';
+    const readingPlan = page.getByRole('group', { name: '예상 낭독 기준' });
+
+    await expect(page.getByText('8초 클립으로 장면 8초 맞추기')).toBeVisible();
+    await expect(readingPlan).toContainText('예상 낭독 13초');
+    await expect(readingPlan).toContainText(/한 클립으로는 5초 부족.*클립 2개.*5초만 남기고 3초/);
+    await video.fill(edited);
+    await length.fill('6');
+    await expect(readingPlan).toContainText(/클립 3개.*1초만 남기고 5초/);
+    await click('Muse 길이 비교');
+    await expect(length).toHaveValue('');
+    await length.fill('10');
+    await expect(readingPlan).toContainText(/클립 2개.*3초만 남기고 7초/);
+    await expect(video).toHaveValue(edited);
+    await expectNoOverflow(page);
+
+    await click('Google Flow 길이 비교');
+    await expect(length).toHaveValue('6');
+    await expect(video).toHaveValue(edited);
+    await click('장면 2');
+    await expect(page.getByText('Muse · 앱 허용 범위 4초~30초')).toBeVisible();
+    await length.fill('8');
+    await expect(page.getByText(/클립 1개로.*5초만 남기고 3초/)).toBeVisible();
+    await expectNoOverflow(page);
+    expect(writes).toEqual([]);
+  });
+
   test(`저장한 장면의 두 제작 경로와 클립 계획 · ${width}px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 800 });
     const opened: string[] = [];
