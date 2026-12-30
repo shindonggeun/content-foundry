@@ -101,6 +101,7 @@ foundry/
 | provider | 생성 공급사 포트와 능력 | 없음 | 없음 |
 | budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider |
 | discovery | 소재 출처, 후보, 예약 수집 | `discovery_*`, `topic_sources`, `topic_candidates` | auth, channel, connection, content, job, search, topic |
+| publishing | 게시 후보의 문구·출처와 검증된 주장 대조 | 없음 | discovery |
 
 **다른 도메인을 부르는 방법**
 
