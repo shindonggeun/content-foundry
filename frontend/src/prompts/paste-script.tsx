@@ -34,6 +34,8 @@ export function PasteScript({ target }: { target: Content }) {
   const receiptKey = 'script-paste-receipt-' + contentId;
   const source = useDraft(user.userId, sourceKey).text;
   const outline = useMemo(() => parseProductionOutline(source), [source]);
+  const prepared = useMemo(() => preparePaste(source, target.topic.title), [source, target.topic.title]);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const work = readPasteWork(useDraft(user.userId, workKey).text);
   const storedReceipt = readPasteReceipt(useDraft(user.userId, receiptKey).text);
@@ -91,15 +93,17 @@ export function PasteScript({ target }: { target: Content }) {
     if (!source.trim() || needsReview || save.isPending || submitting.current) return;
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
     // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
-    const prepared = outline ? { edit: {
+    const initial = outline ? { edit: {
       title: target.topic.title,
       scenes: outline.scenes.map(({ narration, durationMs }) => {
         const text = sourceForDisplay(narration);
         return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
       }),
-    } } : preparePaste(source, target.topic.title);
-    writeWork({ version: target.version, ...prepared });
-    if (outline) requestAnimationFrame(() => titleField.current?.focus());
+    } } : { edit: prepared.edit, markers: prepared.markers, structured: prepared.structured };
+    writeWork({ version: target.version, ...initial });
+    if (outline || prepared.structured || prepared.problem) {
+      requestAnimationFrame(() => (reviewHeading.current ?? titleField.current)?.focus());
+    }
     writeReceipt(null);
     save.reset();
     setErrors([]);
@@ -137,7 +141,7 @@ export function PasteScript({ target }: { target: Content }) {
 
   return <section className={section}>
     <h2 className={sectionHeading}>3. 대본 붙여넣고 편집</h2>
-    <p>일반 텍스트나 Markdown을 붙여넣으세요. 원문과 편집 중인 대본은 이 기기의 초안에 보관됩니다.</p>
+    <p>일반 글, Markdown 또는 제목과 장면이 담긴 대본 JSON을 붙여넣으세요. 원문과 편집 중인 대본은 이 기기의 초안에 보관됩니다.</p>
     <label className="flex flex-col gap-2">대본 원문
       <textarea className={`${input} py-2`} rows={7} value={sourceForDisplay(source)}
         onChange={event => writeSource(keepSourceNewlines(source, event.target.value))}
@@ -151,58 +155,71 @@ export function PasteScript({ target }: { target: Content }) {
     </label>
     {outline
       ? <ProductionOutlinePreview outline={outline} disabled={!!needsReview || save.isPending} onReview={seed} />
-      : <button type="button" className={button} disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>편집 초안 만들기</button>}
-    {work && <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
-      <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
-      <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
-        <label>대본 제목
-          <input ref={titleField} className={input} value={work.edit.title} onChange={event => {
-            writeWork({ ...work, edit: { ...work.edit, title: event.target.value } });
+      : <>
+        {prepared.problem && <p role="status">{prepared.problem} 원문을 고치거나 그대로 편집을 시작하세요.</p>}
+        {prepared.structured && <p>대본에서 장면 {prepared.edit.scenes.length}개를 찾았습니다. 검토한 뒤 초안으로 저장하세요.</p>}
+        <button type="button" className={prepared.structured ? primaryButton : button}
+          disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>
+          {prepared.structured ? '다음 · 장면 검토하기' : prepared.problem ? '붙여넣은 글을 편집해서 저장' : '편집 초안 만들기'}
+        </button>
+      </>}
+    {work && <section aria-label={work.structured ? '답변 검토' : undefined} className="flex min-w-0 flex-col gap-4">
+      {work.structured && <>
+        <h2 ref={reviewHeading} tabIndex={-1} className={sectionHeading}>답변 검토</h2>
+        <ScenePreview result={work.edit} />
+      </>}
+      <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
+        <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
+        <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
+          <label>대본 제목
+            <input ref={titleField} className={input} value={work.edit.title} onChange={event => {
+              writeWork({ ...work, edit: { ...work.edit, title: event.target.value } });
+              setErrors([]);
+            }} />
+          </label>
+          <PasteScenes work={work} onEdit={next => {
+            writeWork(next);
             setErrors([]);
           }} />
-        </label>
-        <PasteScenes work={work} onEdit={next => {
-          writeWork(next);
-          setErrors([]);
-        }} />
-      </fieldset>
-      <details className="rounded-lg bg-surface p-4">
-        <summary className="cursor-pointer font-medium">대본 미리보기</summary>
-        <div className="mt-3"><ScenePreview result={work.edit} labels={work.markers?.map(marker => marker.label)} /></div>
-      </details>
-      {policy === 'review' && <p>변경한 대본과 장면을 다시 승인해야 합니다.</p>}
-      {policy === 'readonly' && <p role="status">현재 상태에서는 대본을 저장할 수 없습니다. 이 기기의 초안은 유지됩니다.</p>}
-      {errors.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
-      {save.error && <ErrorNotice error={save.error} />}
-      {needsReview && !save.isPending && <div className={section}>
-        <p role="status">{receipt?.kind === 'unknown' ? '저장 결과를 확인하지 못했습니다.' : '편집 기준이 최신 콘텐츠와 다릅니다.'}
-          {' '}원문과 편집 내용은 유지했습니다.</p>
-        <button type="button" className={button} disabled={latest.isFetching}
-          onClick={() => void latest.refetch()}>최신 대본 확인</button>
-        {latest.isFetching && <p role="status">서버에서 최신 대본을 불러오는 중입니다.</p>}
-        {latest.error && <ErrorNotice error={latest.error} />}
-        {reviewed && <>
-          <p>편집 기준 {work.version} · 서버 {reviewed.content.version}</p>
-          {serverScript ? <Changes before={normalized(work.edit)} after={normalized(serverScript)} left="내 편집" right="서버 최신 대본" />
-            : <p>서버에 저장된 대본이 아직 없습니다.</p>}
-          {foundSaved && <p role="status">서버에서 마지막으로 보낸 대본과 같은 내용을 확인했습니다.</p>}
-          {editPolicy(reviewed.content.state) === 'readonly' ? <p>서버의 현재 상태에서는 대본을 저장할 수 없습니다.</p>
-            : <button type="button" className={button} onClick={acceptLatest}>최신 버전을 기준으로 편집 계속</button>}
-          {foundSaved && <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>}
-        </>}
-      </div>}
-      {saved ? <>
-        <p role="status">{saved.revisionNo !== undefined && `대본 버전 ${saved.revisionNo} · `}저장했습니다.</p>
-        <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>
-        <button type="button" className={button} onClick={() => {
-          writeWork({ ...work, version: saved.savedVersion });
-          writeReceipt(null);
-          save.reset();
-        }}>계속 편집</button>
-      </> : <button className={primaryButton} disabled={policy === 'readonly' || !!needsReview || save.isPending || denied(latest.error)}>
-        {save.isPending ? '저장 중' : '새 버전으로 저장'}
-      </button>}
-    </form>}
+        </fieldset>
+        {!work.structured && <details className="rounded-lg bg-surface p-4">
+          <summary className="cursor-pointer font-medium">대본 미리보기</summary>
+          <div className="mt-3"><ScenePreview result={work.edit} labels={work.markers?.map(marker => marker.label)} /></div>
+        </details>}
+        {policy === 'review' && <p>변경한 대본과 장면을 다시 승인해야 합니다.</p>}
+        {policy === 'readonly' && <p role="status">현재 상태에서는 대본을 저장할 수 없습니다. 이 기기의 초안은 유지됩니다.</p>}
+        {errors.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
+        {save.error && <ErrorNotice error={save.error} />}
+        {needsReview && !save.isPending && <div className={section}>
+          <p role="status">{receipt?.kind === 'unknown' ? '저장 결과를 확인하지 못했습니다.' : '편집 기준이 최신 콘텐츠와 다릅니다.'}
+            {' '}원문과 편집 내용은 유지했습니다.</p>
+          <button type="button" className={button} disabled={latest.isFetching}
+            onClick={() => void latest.refetch()}>최신 대본 확인</button>
+          {latest.isFetching && <p role="status">서버에서 최신 대본을 불러오는 중입니다.</p>}
+          {latest.error && <ErrorNotice error={latest.error} />}
+          {reviewed && <>
+            <p>편집 기준 {work.version} · 서버 {reviewed.content.version}</p>
+            {serverScript ? <Changes before={normalized(work.edit)} after={normalized(serverScript)} left="내 편집" right="서버 최신 대본" />
+              : <p>서버에 저장된 대본이 아직 없습니다.</p>}
+            {foundSaved && <p role="status">서버에서 마지막으로 보낸 대본과 같은 내용을 확인했습니다.</p>}
+            {editPolicy(reviewed.content.state) === 'readonly' ? <p>서버의 현재 상태에서는 대본을 저장할 수 없습니다.</p>
+              : <button type="button" className={button} onClick={acceptLatest}>최신 버전을 기준으로 편집 계속</button>}
+            {foundSaved && <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>}
+          </>}
+        </div>}
+        {saved ? <>
+          <p role="status">{saved.revisionNo !== undefined && `대본 버전 ${saved.revisionNo} · `}저장했습니다.</p>
+          <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>
+          <button type="button" className={button} onClick={() => {
+            writeWork({ ...work, version: saved.savedVersion });
+            writeReceipt(null);
+            save.reset();
+          }}>계속 편집</button>
+        </> : <button className={primaryButton} disabled={policy === 'readonly' || !!needsReview || save.isPending || denied(latest.error)}>
+          {save.isPending ? '저장 중' : work.structured ? '답변을 초안으로 저장' : '새 버전으로 저장'}
+        </button>}
+      </form>
+    </section>}
   </section>;
 }
 

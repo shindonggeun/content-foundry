@@ -312,3 +312,55 @@ it('나눈 뒤 내레이션만 고쳐도 연속 병합에서 자막 원문과 �
   expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('수정다라\n마바사');
   expect(screen.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('가나다라\n마바사');
 });
+
+it('구조화 답변을 검토하며 편집한 필드만 바꾸고 붙여넣은 원문은 보존한다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  const first = {
+    durationMs: 4250, narration: '첫 줄\n  둘째 줄', caption: '별자리',
+    imagePrompt: '밤하늘 구도', videoPrompt: '왼쪽으로 이동',
+  };
+  const second = { durationMs: 3100, narration: '달빛이 보입니다.', caption: '달빛' };
+  const script = { title: '하늘 관측', scenes: [{ ...first, extra: '보내지 않는 필드' }, second] };
+  const original = ['```json', JSON.stringify(script, null, 2), '```'].join('\r\n');
+  fireEvent.paste(source(), { clipboardData: { getData: () => original } });
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
+  const review = within(screen.getByRole('region', { name: '답변 검토' }));
+  expect(review.getAllByRole('article')).toHaveLength(2);
+  const scene = within(review.getByRole('group', { name: '장면 1' }));
+  expect(scene.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe(first.narration);
+  expect(scene.getByLabelText<HTMLTextAreaElement>('이미지 프롬프트').value).toBe(first.imagePrompt);
+  expect(scene.getByLabelText<HTMLTextAreaElement>('영상 프롬프트').value).toBe(first.videoPrompt);
+  expect(scene.getByLabelText<HTMLInputElement>('길이(ms)').value).toBe('4250');
+  change(scene.getByLabelText('자막'), '수정한 자막');
+  expect(review.getAllByRole('article')[0].textContent).toContain('수정한 자막');
+  expect(api.callsTo(patch)).toHaveLength(0);
+  fireEvent.click(review.getByRole('button', { name: '답변을 초안으로 저장' }));
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(api.callsTo(patch)).toHaveLength(1);
+  expect(JSON.parse(String(api.callsTo(patch)[0].init.body))).toEqual({
+    title: script.title,
+    scenes: [{ ...first, caption: '수정한 자막' }, { ...second, imagePrompt: null, videoPrompt: null }],
+  });
+  const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
+  expect(JSON.parse(stored!).text).toBe(original);
+});
+
+it.each(['  {"title":"덜 쓴 답변",\r\n  ', '{"title":"제목","scenes":[{"durationMs":0}]}'])(
+  '형식을 읽지 못하면 원문을 유지한 채 직접 편집한다 · %s', async original => {
+    const api = fakeApi();
+    renderApp(<ScriptsPage />);
+    await openContent();
+    fireEvent.paste(source(), { clipboardData: { getData: () => original } });
+    fireEvent.click(screen.getByRole('button', { name: '붙여넣은 글을 편집해서 저장' }));
+    expect(screen.queryByRole('region', { name: '답변 검토' })).toBeNull();
+    const narration = screen.getByLabelText<HTMLTextAreaElement>('내레이션');
+    expect(narration.value).toBe(original.replaceAll('\r\n', '\n'));
+    change(narration, '고친 대본');
+    expect(source().value).toBe(original.replaceAll('\r\n', '\n'));
+    const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
+    expect(JSON.parse(stored!).text).toBe(original);
+    expect(api.callsTo(patch)).toHaveLength(0);
+  },
+);

@@ -10,6 +10,7 @@ type Scene = Edit['scenes'][number];
 export type PasteWork = {
   version: number;
   edit: Edit;
+  structured?: true;
   markers?: Marker[];
   undo?: Frame[];
   redo?: Frame[];
@@ -83,21 +84,32 @@ function structuredPaste(text: string) {
   const whole = text.trim();
   const fenced = whole.match(/^(`{3,}|~{3,})[ \t]*(?:json)?[ \t]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/i);
   const candidate = fenced ? fenced[2].trim() : whole;
-  if (!candidate.startsWith('{')) return null;
+  if (!candidate.startsWith('{') && !/^(`{3,}|~{3,})[ \t]*json\b/i.test(whole) &&
+      !/^\[\s*\{/.test(candidate)) return null;
   try {
+    // 앞뒤 설명이 있는 글에서 JSON 일부만 떼어 내지 않는다.
+    if (!candidate.startsWith('{')) throw new SyntaxError();
     JSON.parse(candidate);
-    const result = readScript(candidate);
-    return typeof result === 'string' ? null : result;
+    return readScript(candidate);
   } catch {
-    return null;
+    return '대본 JSON 형식을 읽지 못했습니다.';
   }
 }
 
-export function preparePaste(source: string, fallbackTitle: string): Pick<PasteWork, 'edit' | 'markers'> {
+export function preparePaste(source: string, fallbackTitle: string) {
   const text = sourceForDisplay(source);
   const structured = structuredPaste(text);
+  if (typeof structured === 'string') {
+    return {
+      problem: structured,
+      edit: { title: fallbackTitle, scenes: [{ ...blankScene(), narration: text, caption: text }] },
+    };
+  }
   if (structured) {
-    return { edit: { title: structured.title, scenes: structured.scenes.map(scene => ({ ...blankScene(), ...scene })) } };
+    const scenes = structured.scenes.map(({ durationMs, narration, caption, imagePrompt, videoPrompt }) => ({
+      durationMs, narration, caption, imagePrompt: imagePrompt ?? null, videoPrompt: videoPrompt ?? null,
+    }));
+    return { structured: true as const, edit: { title: structured.title, scenes } };
   }
   const { title, parts } = plainSections(text, fallbackTitle);
   const scenes = parts.map(({ narration }) => ({ ...blankScene(), narration, caption: narration }));
@@ -162,6 +174,7 @@ export function readPasteWork(text: string): PasteWork | null {
   try {
     const value = JSON.parse(text) as PasteWork;
     if (!Number.isSafeInteger(value.version) || value.version < 1 || !storedEdit(value.edit)) return null;
+    if (value.structured !== true) delete value.structured;
     if (!validMarkers(value.markers, value.edit.scenes.length)) delete value.markers;
     if (!validHistory(value.undo)) delete value.undo;
     if (!validHistory(value.redo)) delete value.redo;
