@@ -102,6 +102,101 @@ class DraftPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `edited Markdown keeps the selected source and replays only the same draft`() {
+        val original = "# 바닷속 케이블\n\n**첫 장면** 수리선이 케이블을 잇습니다."
+        val (template, id) = answerWithTemplate(TextEvent.Delta(original), TextEvent.Completed)
+        val editor = member("EDITOR").openSession(port)
+        val key = randomKey()
+        val draft = sampleDraft.toBody()
+        assertRefused(save(id), "/answer")
+        val saved = save(id, session = editor, key = key, draft = draft)
+        saved.json("DraftSaved", 201)
+        val other = """{"scenes":[$sceneJson],"title":"다른 제목"}"""
+        val scenes = Contracts.json.writeValueAsString(sampleDraft.scenes)
+        val reordered = """{"scenes":$scenes,"title":"${sampleDraft.title}"}"""
+        assertEquals(saved.body(), save(id, session = editor, key = key, draft = reordered).body())
+        assertEquals(saved.body(), save(id, session = editor, key = key, draft = draft).body())
+        assertError(409, "IDEMPOTENCY_CONFLICT", save(id, session = editor, key = key, draft = other))
+        assertError(409, "IDEMPOTENCY_CONFLICT", save(id, session = editor, key = key))
+        assertError(409, "VERSION_CONFLICT", save(id, draft = other))
+        assertFalse(save(id, version = 2, draft = draft).json("DraftSaved")["created"].asBoolean())
+        assertRevisions(1)
+        val stored = revision(1)
+        assertEquals(sampleDraft, stored.toDraft())
+        assertEquals(id, stored.at("/source/messageId").asString())
+        assertEquals("$template", stored.at("/source/template/templateId").asString())
+        val sourceText = jdbc.sql("SELECT body FROM conversation_messages WHERE id = ?")
+            .param(UUID.fromString(id)).query(String::class.java).single()
+        assertEquals(original, sourceText)
+        assertEquals(1, text.requests.size)
+    }
+
+    @Test
+    fun `edited imported text invalidates the prior approval without creating work`() {
+        editContent(port, session, content, sampleDraft.toBody()).json("Content")
+        val first = revision(1)
+        assertTrue(first["source"].isNull)
+        approve(first)
+        val id = importDraft("수리선이 케이블을 잇습니다.", "TEXT").at("/answer/messageId").asString()
+        val saved = save(id, version = 3, draft = changed.toBody()).json("DraftSaved", 201)
+        assertEquals("SCRIPT_READY", saved["state"].asString())
+        val next = revision(2)
+        assertEquals(changed, next.toDraft())
+        assertEquals(id, next.at("/source/messageId").asString())
+        assertEquals("GEMINI", next.at("/source/importedFrom").asString())
+        assertEquals(null, effective(first))
+        assertEquals(null, effective(next))
+        assertError(409, "APPROVAL_STALE", decide(first))
+        assertRevisions(2, sources = 1)
+        assertEquals(1, jdbc.count("approvals WHERE channel_id = ?", channel))
+        listOf("jobs", "outbox_events").forEach { assertEquals(0, jdbc.count("$it WHERE channel_id = ?", channel), it) }
+        assertTrue(text.requests.isEmpty())
+    }
+
+    @Test
+    fun `submitted errors point into the draft and never fall back to the answer`() {
+        val id = answer(sampleDraft.toBody())
+        fun invalid(value: String, vararg paths: String) =
+            assertError(400, "VALIDATION_FAILED", save(id, draft = value), *paths)
+        invalid("null", "/draft")
+        invalid("""{"scenes":[$sceneJson]}""", "/draft/title")
+        invalid("""{"title":"제목","scenes":[{"durationMs":1,"caption":"글"}]}""", "/draft/scenes/0/narration")
+        val long = scene.copy(caption = "가".repeat(501), durationMs = 60001)
+        val bad = sampleDraft.copy(scenes = listOf(long)).toBody()
+        invalid(bad, "/draft/scenes/0/caption", "/draft/scenes/0/durationMs")
+        assertError(400, "VALIDATION_FAILED", editContent(port, session, content, bad), "/scenes/0/caption", "/scenes/0/durationMs")
+        assertError(400, "VALIDATION_FAILED", save(id, scene = UUID.randomUUID(), draft = bad), "/draft")
+        assertUnsaved()
+    }
+
+    @Test
+    fun `edited drafts require access and a source answer in this conversation`() {
+        val failed = answer(TextEvent.Failed(TextFailure.NOT_CONNECTED))
+        val draft = sampleDraft.toBody()
+        assertRefused(save(failed, draft = draft), "/answer")
+        val id = answer("케이블을 잇습니다.")
+        assertRefused(save(id, conversation = newConversation(port, session, channel), draft = draft), "/messageId")
+        val viewer = member("VIEWER").openSession(port)
+        assertError(403, "CHANNEL_ACCESS_DENIED", save(id, session = viewer, draft = draft))
+        assertError(403, "CHANNEL_ACCESS_DENIED", save(id, session = viewer, draft = "null"))
+        val body = """{"messageId":"$id","contentId":"$content","draft":$draft}"""
+        val noCsrf = request(
+            port, "POST", "/api/v1/conversations/$conversation/drafts", "Cookie", session.cookie,
+            "Idempotency-Key", randomKey(), "If-Match", "\"1\"", body = body,
+        )
+        assertEquals(403, noCsrf.statusCode())
+        assertUnsaved()
+    }
+
+    @Test
+    fun `confirmed drafts larger than 64 KiB use the same scene limits as direct edits`() {
+        val id = answer("일반 글")
+        val draft = sampleDraft.copy(scenes = List(30) { scene.copy(narration = "가".repeat(1000)) })
+        save(id, draft = draft.toBody()).json("DraftSaved", 201)
+        assertEquals(draft, revision(1).toDraft())
+    }
+
+    @Test
     fun `picked answer becomes the next revision`() {
         val (template, answer) = answerWithTemplate(
             TextEvent.Delta("결과입니다.\n```json\n${sampleDraft.toBody()}\n```"), TextEvent.Completed,
@@ -265,6 +360,7 @@ class DraftPostgresTest @Autowired constructor(
         val linkedAnswer = answer(sampleDraft.toBody(), conversation = about)
         listOf(sibling, foreign).forEach {
             assertRefused(save(linkedAnswer, conversation = about, content = it, version = 9), "/contentId")
+            assertRefused(save(linkedAnswer, conversation = about, content = it, draft = changed.toBody()), "/contentId")
         }
         assertUnsaved()
         save(linkedAnswer, conversation = about).json("DraftSaved", 201)
@@ -467,8 +563,8 @@ class DraftPostgresTest @Autowired constructor(
         return template to answerId(response)
     }
 
-    private fun importDraft(answer: String): JsonNode {
-        val body = mapOf("importedFrom" to "GEMINI", "question" to "질문", "answer" to answer, "format" to "SCRIPT_DRAFT")
+    private fun importDraft(answer: String, format: String = "SCRIPT_DRAFT"): JsonNode {
+        val body = mapOf("importedFrom" to "GEMINI", "question" to "질문", "answer" to answer, "format" to format)
         return request(
             port, "POST", "/api/v1/conversations/$conversation/imports", *session.headers, "Idempotency-Key", randomKey(),
             body = Contracts.json.writeValueAsString(body),
@@ -495,11 +591,17 @@ class DraftPostgresTest @Autowired constructor(
         conversation: UUID = this.conversation,
         session: TestSession = this.session,
         key: String = randomKey(),
+        draft: String? = null,
     ): HttpResponse<String> = request(
         port, "POST", "/api/v1/conversations/$conversation/${if (scene == null) "drafts" else "scene-drafts"}",
         *session.headers, "Idempotency-Key", key, "If-Match", "\"$version\"",
         body = Contracts.json.writeValueAsString(
-            mapOf("messageId" to "$message", "contentId" to "$content") + listOfNotNull(scene?.let { "sceneId" to "$it" }),
+            buildMap<String, Any> {
+                put("messageId", "$message")
+                put("contentId", "$content")
+                scene?.let { put("sceneId", "$it") }
+                draft?.let { put("draft", Contracts.json.readTree(it)) }
+            },
         ),
     )
 
