@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from cloud_supervisor_remote import Remote
+from cloud_supervisor_remote import Remote, command
 from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, workspace
 from codex_cloud_supervisor import Supervisor, options, worker_title
 
@@ -273,15 +273,28 @@ with s.writer():
         for command in commands:
             subprocess.run(command, check=True, capture_output=True)
         original = Path.cwd()
-        try:
-            os.chdir(checkout)
-            first = workspace()
-            os.chdir(linked)
-            second = workspace()
-        finally:
-            os.chdir(original)
+        with patch("cloud_supervisor_state.subprocess.check_output", wraps=subprocess.check_output) as git:
+            try:
+                os.chdir(checkout)
+                first = workspace()
+                os.chdir(linked)
+                second = workspace()
+            finally:
+                os.chdir(original)
         self.assertEqual(first[:3], second[:3])
         self.assertNotEqual(first[3], second[3])
+        expected = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.assertEqual({call.kwargs.get("creationflags", 0) for call in git.call_args_list}, {expected})
+
+    def test_background_command_preserves_output_and_exit_status(self):
+        code = 'import sys; print("조회 결과"); print("실패 이유", file=sys.stderr); sys.exit(7)'
+        with patch("cloud_supervisor_remote.subprocess.run", wraps=subprocess.run) as run:
+            result = command([sys.executable, "-B", "-X", "utf8", "-c", code], self.temp.name)
+        self.assertEqual(run.call_args.kwargs.get("creationflags", 0), getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.assertEqual(run.call_args.kwargs["timeout"], 45)
+        self.assertEqual(result.returncode, 7)
+        self.assertEqual(result.stdout.strip(), "조회 결과")
+        self.assertEqual(result.stderr.strip(), "실패 이유")
 
     def test_cloud_resume_uses_resolved_cli_and_utf8_prompt(self):
         self.prepare()
@@ -289,6 +302,7 @@ with s.writer():
 
         def fake_process(arguments, **kwargs):
             self.assertEqual(arguments, ["codex.CMD", "exec", "resume", "--cloud", "--json", W, "-"])
+            self.assertEqual(kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.assertEqual(kwargs["stdin"].read(), "작업 배정".encode("utf-8"))
             kwargs["stdout"].write((f'{{"type":"thread.started","thread_id":"{W}"}}\n'
                                      '{"type":"turn.started"}\n').encode("utf-8"))
