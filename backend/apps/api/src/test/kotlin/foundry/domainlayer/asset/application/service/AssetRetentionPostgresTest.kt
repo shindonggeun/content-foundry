@@ -16,11 +16,14 @@ import foundry.support.addUser
 import foundry.support.audioTrack
 import foundry.support.cleared
 import foundry.support.confirmRights
+import foundry.support.count
 import foundry.support.createAudioTrack
 import foundry.support.effect
 import foundry.support.newChannel
 import foundry.support.trackId
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -28,8 +31,13 @@ import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.IllegalTransactionStateException
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.support.TransactionTemplate
+import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 /** 파일 저장소가 꺼진 API에서 DB 기록만 확인한다. */
 @PostgresApiTest
@@ -56,6 +64,18 @@ class AssetRetentionPostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `recheck requires a caller transaction with fresh statement snapshots`() {
+        val asset = jdbc.addAsset(channel)
+        assertThrows(IllegalTransactionStateException::class.java) { check.recheck(owner, channel, asset) }
+        val fixed = TransactionTemplate(requireNotNull(transactions.transactionManager)).apply {
+            isolationLevel = TransactionDefinition.ISOLATION_REPEATABLE_READ
+        }
+        assertThrows(IllegalStateException::class.java) {
+            fixed.executeWithoutResult { check.recheck(owner, channel, asset) }
+        }
+    }
+
+    @Test
     fun `only members with import permission see a ready asset in this channel`() {
         val asset = jdbc.addAsset(channel)
         val other = newChannel(port, session)
@@ -63,6 +83,9 @@ class AssetRetentionPostgresTest @Autowired constructor(
             jdbc.addAsset(channel, status = "EXPIRED"))
         hidden.forEach { id ->
             assertThrows(ResourceNotFoundException::class.java) { check.inspect(owner, channel, id) }
+            assertThrows(ResourceNotFoundException::class.java) {
+                transactions.executeWithoutResult { check.recheck(owner, channel, id) }
+            }
         }
         val viewer = jdbc.addUser(passwords)
         assertThrows(ResourceNotFoundException::class.java) { check.inspect(viewer.actor(), channel, asset) }
@@ -149,7 +172,61 @@ class AssetRetentionPostgresTest @Autowired constructor(
         )
     }
 
-    private fun linkVideo(revision: UUID): UUID {
+    @Test
+    fun `recheck waits for an uncommitted scene link and reads it after the lock is granted`() {
+        val revision = ReviewedScript(beans, owner, channel).edit()
+        val asset = readyVideo()
+        val report = afterCommit(
+            first = { insertVideos(asset, revision.id) },
+            second = { check.recheck(owner, channel, asset) },
+        )
+        assertEquals(RetentionStatus.REFERENCED, report.status)
+        assertEquals(2, report.references.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
+        assertFalse(report.eligibleForDeletion)
+    }
+
+    @Test
+    fun `recheck holds the ready asset until the caller commits even when references are unverified`() {
+        val revision = ReviewedScript(beans, owner, channel).edit()
+        val asset = readyVideo()
+        afterCommit(
+            first = {
+                val report = check.recheck(owner, channel, asset)
+                assertEquals(RetentionStatus.UNVERIFIED, report.status)
+                assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
+                assertEquals(emptySet<AssetReference>(), report.references)
+                assertFalse(report.eligibleForDeletion)
+            },
+            second = { insertVideos(asset, revision.id) },
+        )
+        val report = check.inspect(owner, channel, asset)
+        assertEquals(2, report.references.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
+    }
+
+    /** 앞 트랜잭션이 뒤 연결의 실제 차단자임을 확인한 뒤에만 커밋한다. */
+    private fun <T : Any> afterCommit(first: () -> Unit, second: () -> T): T {
+        val pid = CompletableFuture<Int>()
+        lateinit var pending: CompletableFuture<T>
+        transactions.executeWithoutResult {
+            first()
+            pending = CompletableFuture.supplyAsync {
+                checkNotNull(transactions.execute {
+                    pid.complete(jdbc.sql("SELECT pg_backend_pid()").query { rs, _ -> rs.getInt(1) }.single())
+                    second()
+                })
+            }
+            val waiter = pid.get(10, TimeUnit.SECONDS)
+            // 트랜잭션에 묶인 같은 연결에서 확인해야 pg_backend_pid()가 앞 연결을 가리킨다.
+            await().pollInSameThread().atMost(Duration.ofSeconds(10)).until {
+                jdbc.count("pg_locks WHERE pid = ? AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))", waiter) > 0
+            }
+        }
+        return pending.get(20, TimeUnit.SECONDS)
+    }
+
+    private fun linkVideo(revision: UUID): UUID = readyVideo().also { insertVideos(it, revision) }
+
+    private fun readyVideo(): UUID {
         val asset = UUID.randomUUID()
         jdbc.sql(
             """
@@ -159,13 +236,17 @@ class AssetRetentionPostgresTest @Autowired constructor(
                     'MOCK', 'NOT_PUBLISHABLE', 'READY', now() + interval '1 day', now())
             """,
         ).params(asset, channel, "channels/$channel/assets/$asset/original.mp4").update()
-        jdbc.sql(
+        return asset
+    }
+
+    private fun insertVideos(asset: UUID, revision: UUID) {
+        val inserted = jdbc.sql(
             """
             INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms)
             SELECT id, channel_id, ?, 'MUSE', false, 720, 1280, 10000 FROM scenes WHERE revision_id = ?
             """,
         ).params(asset, revision).update()
-        return asset
+        assertEquals(2, inserted)
     }
 
     private fun snapshot(asset: UUID) = jdbc.sql(

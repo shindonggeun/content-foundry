@@ -10,6 +10,15 @@ import java.util.UUID
 
 @Repository
 class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceReader {
+    override fun lockReady(channelId: UUID, assetId: UUID): Boolean {
+        // 상위 트랜잭션이 스냅샷을 고정하면 잠금 대기 중 커밋된 참조가 보이지 않는다.
+        check(jdbc.sql("SHOW transaction_isolation").query(String::class.java).single() == "read committed")
+        // FK 검사의 KEY SHARE와 충돌해야 하므로 NO KEY UPDATE로 약화하지 않는다.
+        return jdbc.sql(
+            "SELECT id FROM assets WHERE channel_id = ? AND id = ? AND status = 'READY' FOR UPDATE",
+        ).params(channelId, assetId).query(UUID::class.java).optional().isPresent
+    }
+
     override fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>? {
         // 이전 revision과 보관한 콘텐츠도 포함한다. 같은 계획에 같은 효과음이 반복되면 계획 하나로 센다.
         val rows = jdbc.sql(
