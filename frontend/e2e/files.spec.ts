@@ -7,7 +7,7 @@ import { expectNoOverflow } from './support';
 // 저장소가 켜진 API 를 흉내 낸다. 프록시와 브라우저는 실제다
 test.use({ baseURL: 'http://127.0.0.1:3001' });
 
-const channel = { channelId: randomUUID(), slug: 'history', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: '2026-10-01T03:04:05Z' };
+const channel = { channelId: randomUUID(), slug: 'history', name: '역사 이야기', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: '2026-10-01T03:04:05Z' };
 const session = {
   user: { userId: randomUUID(), loginId: 'fake', admin: false },
   csrfToken: 'fake-csrf',
@@ -117,7 +117,7 @@ test('10MB 를 넘는 파일이 그대로 도착하고, 올리다 끊기면 완�
   const buffer = randomBytes(15 * 1024 * 1024);
   cutAfter = 12 * 1024 * 1024;
   await page.goto('/files');
-  await page.getByLabel('채널', { exact: true }).selectOption('history');
+  await page.getByLabel('채널', { exact: true }).selectOption('역사 이야기');
   await page.getByLabel('파일', { exact: true }).setInputFiles({ name: 'scene.png', mimeType: 'image/png', buffer });
   await page.getByLabel('출처 메모').fill('시험 파일');
   await page.getByRole('button', { name: '가져오기' }).click();

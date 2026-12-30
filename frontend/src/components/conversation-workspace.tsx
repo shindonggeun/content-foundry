@@ -17,6 +17,7 @@ import { UUID } from './asset-view';
 import { ConversationList } from './conversation-list';
 import { ErrorNotice } from './error-notice';
 import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
+import { useChannelName } from './use-channels';
 
 export function ConversationWorkspace() {
   const params = useSearchParams();
@@ -29,11 +30,17 @@ export function ConversationWorkspace() {
       <ConversationList />
     </>
   );
-  const contentId = params.get('content');
+  return <DraftWorkspace channelId={channelId} contentId={params.get('content')} list={list} />;
+}
+
+function DraftWorkspace({ channelId, contentId, list }: { channelId: string; contentId: string | null; list: string }) {
+  const nameOfChannel = useChannelName(channelId);
   return (
     <>
       <Link href={list} className="underline">대화 목록</Link>
-      <h1 className={heading}>프롬프트와 초안 작업실</h1>
+      <h1 className={heading}>
+        프롬프트와 초안 작업실 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
+      </h1>
       {contentId === null ? <Picker key={channelId} channelId={channelId} /> :
         <ScriptStart key={channelId + contentId} channelId={channelId} contentId={contentId} />}
     </>

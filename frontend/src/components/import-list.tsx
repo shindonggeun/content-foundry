@@ -2,11 +2,13 @@
 
 import Link from 'next/link';
 import { useId, useRef } from 'react';
+import { channelName } from '@/api/channel-names';
 import type { ImportItem, Step } from '@/files/import-file';
 import { useImports } from '@/files/imports';
 import { ErrorNotice } from './error-notice';
 import { fileSize, Rights, StorageHint } from './file-parts';
 import { button, rows, row, sectionHeading } from './styles';
+import { useChannelName } from './use-channels';
 
 const STEPS: Record<Step, string> = {
   waiting: '차례를 기다리는 중',
@@ -50,6 +52,7 @@ export function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => v
   const name = useRef<HTMLParagraphElement>(null);
   const { blocked, retry, remove } = useImports();
   const { id, file, channel, step, failed, error, doneBytes, asset } = item;
+  const channelLabel = useChannelName(channel.channelId, channelName(channel));
   const measured = !failed && (step === 'hashing' || (step === 'uploading' && doneBytes < file.size));
   const percent = Math.floor((doneBytes / file.size) * 100);
   // 형식이나 내용이 접수한 값과 달라 거절됐다. 같은 파일을 다시 보내도 결과가 같다
@@ -66,7 +69,7 @@ export function Item({ item, onRemoved }: { item: ImportItem; onRemoved: () => v
         {file.name}
       </p>
       <p className="text-sm break-all text-muted">
-        {channel.slug}, {fileSize(file.size)}
+        {channelLabel && `${channelLabel}, `}{fileSize(file.size)}
       </p>
       <div className="flex items-center justify-between gap-2">
         <p role="status">{failed ? `가져오지 못했습니다 (${STEPS[step]} 멈춤)` : status}</p>

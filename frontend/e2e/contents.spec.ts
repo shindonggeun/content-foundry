@@ -106,9 +106,11 @@ for (const width of [360, 1280]) {
       await page.unroute('**/api/v1/channels');
       await page.getByRole('link', { name: '채널 등록' }).click();
       const slug = newSlug();
-      await page.getByLabel('slug').fill(slug);
+      const name = `첫 영상 ${slug}`;
+      await page.getByLabel('채널 이름').fill(name);
+      await page.getByLabel('영문 주소 이름').fill(slug);
       await page.getByRole('button', { name: '등록' }).click();
-      await page.getByRole('link', { name: `${slug} 주제 입력` }).click();
+      await page.getByRole('link', { name: `${name} 주제 입력` }).click();
       await expect(page.getByText(/필수 · 예시/)).toBeVisible();
       await expect(page.getByLabel('제목')).toHaveJSProperty('required', true);
       await page.getByLabel('제목').fill(TITLE);
@@ -146,7 +148,7 @@ for (const width of [360, 1280]) {
       await page.getByRole('button', { name: '로그아웃' }).click();
       await expect(page.getByLabel('로그인 ID')).toBeVisible();
       await logIn(page);
-      await page.getByRole('button', { name: `${slug} 이어하기` }).click();
+      await page.getByRole('button', { name: `${name} 이어하기` }).click();
       await page.getByRole('link', { name: new RegExp(TITLE) }).click();
       await expect(page).toHaveURL(detail);
       await page.reload();

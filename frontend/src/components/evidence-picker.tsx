@@ -8,7 +8,7 @@ import { Item } from './import-list';
 import { Choices } from './sound-parts';
 import { button, input } from './styles';
 import { TextField } from './text-field';
-import { useSlug } from './use-channels';
+import { useChannel } from './use-channels';
 
 export type Evidence = { assetId: string; label: string };
 
@@ -43,7 +43,7 @@ type Props = {
 export function EvidencePicker({ channelId, defaultNote, options, value, onChange, errors }: Props) {
   const id = useId();
   const { items, blocked, add } = useImports();
-  const slug = useSlug(channelId);
+  const { channel } = useChannel(channelId);
   const [picked, setPicked] = useState<File | null>(null);
   const [note, setNote] = useState(defaultNote);
   const [problem, setProblem] = useState<{ file?: string; note?: string[] }>({});
@@ -76,7 +76,7 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
     setProblem({ file: rejection ?? undefined, note: noteErrors });
     if (!picked || !format || rejection) return fileInput.current?.focus();
     if (noteErrors.length > 0) return;
-    add([{ file: picked, channel: { channelId, slug: slug || channelId }, upload: { ...format, sourceNote } }]);
+    add([{ file: picked, channel: channel ?? { channelId, slug: channelId }, upload: { ...format, sourceNote } }]);
     setPicked(null);
     if (fileInput.current) fileInput.current.value = '';
   }

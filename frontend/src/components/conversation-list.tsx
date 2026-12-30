@@ -12,7 +12,7 @@ import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { button, heading, input, rows, primaryButton } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 
 export function ConversationList() {
   const channelId = useSearchParams()?.get('id') ?? '';
@@ -38,7 +38,7 @@ function Conversations({ channelId }: { channelId: string }) {
   const client = useQueryClient();
   const router = useRouter();
   const { user } = useSession();
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   // 응답을 잃은 뒤 다시 눌러도 대화는 하나다. 고른 콘텐츠가 바뀌면 다른 요청이다
   const [target, setTarget] = useState(() => ({ contentId: null as string | null, key: newKey() }));
   const { contentId } = target;
@@ -73,7 +73,7 @@ function Conversations({ channelId }: { channelId: string }) {
   return (
     <>
       <h1 className={heading}>
-        GPT 작업실 <span className="font-normal break-all text-muted">{slug}</span>
+        GPT 작업실 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
       <div className="flex flex-col gap-1">
         <label htmlFor={id} className="font-medium">

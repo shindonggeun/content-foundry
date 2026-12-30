@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { channelLabels } from '@/api/channel-names';
 import { findFormat, isTimed, readDurationMs, rejectionOf, type Format } from '@/files/formats';
 import { useImports } from '@/files/imports';
 import { ErrorNotice } from './error-notice';
@@ -74,9 +75,9 @@ export function ImportForm() {
           <option value="" disabled>
             {channels.isPending ? '불러오는 중' : '채널을 고르세요'}
           </option>
-          {options.map(({ channelId, slug }) => (
-            <option key={channelId} value={channelId}>
-              {slug}
+          {channelLabels(options).map(({ channel, label }) => (
+            <option key={channel.channelId} value={channel.channelId}>
+              {label}
             </option>
           ))}
         </select>

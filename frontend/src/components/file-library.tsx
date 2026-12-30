@@ -13,7 +13,7 @@ import { fileSize, localTime, Rights, RIGHTS } from './file-parts';
 import { Meta } from './meta';
 import { seconds } from './sound-parts';
 import { button, choiceButton, heading, row, rowLink, rows, section, sectionHeading } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 
 /** 주소는 사람이 고칠 수 있다. 모르는 값은 전체로 본다. */
 export function known<T extends string>(names: Record<T, string>, value: string | null | undefined): T | null {
@@ -60,7 +60,7 @@ type Props = { channelId: string; kind: Asset['kind'] | null; rightsStatus: Asse
 
 function Library({ channelId, kind, rightsStatus }: Props) {
   const { user } = useSession();
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   const assets = useInfiniteQuery({
     queryKey: ['assets', user.userId, channelId, kind, rightsStatus],
     queryFn: ({ pageParam, signal }) => listChannelAssets(channelId, { kind, rightsStatus, cursor: pageParam }, signal),
@@ -82,7 +82,7 @@ function Library({ channelId, kind, rightsStatus }: Props) {
   return (
     <>
       <h1 className={heading}>
-        파일 보관함 <span className="font-normal break-all text-muted">{slug}</span>
+        파일 보관함 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
       </h1>
       {usage.isPending && <p role="status">저장 용량을 불러오는 중입니다</p>}
       {usage.data && <Usage usage={usage.data} />}

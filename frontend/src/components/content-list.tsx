@@ -14,7 +14,7 @@ import { Filter, filterBy, known } from './file-library';
 import { localTime } from './file-parts';
 import { Meta } from './meta';
 import { badge, button, heading, primaryButton, row, rowLink, rows, sectionHeading } from './styles';
-import { useSlug } from './use-channels';
+import { useChannelName } from './use-channels';
 
 const NOTES: Partial<Record<Group, string>> = {
   review: '정정이 필요한 콘텐츠는 여기 없고 전체에서만 보입니다.',
@@ -45,7 +45,7 @@ export function ContentList() {
 
 function Contents({ channelId, group }: { channelId: string; group: Group | null }) {
   const { user } = useSession();
-  const slug = useSlug(channelId);
+  const nameOfChannel = useChannelName(channelId);
   // 서버는 상태를 하나씩만 거른다. 구분을 고르면 그 상태마다 한 쪽씩 받는다
   const states: (ContentState | null)[] = group ? statesIn(group) : [null];
   const contents = useInfiniteQuery({
@@ -73,7 +73,7 @@ function Contents({ channelId, group }: { channelId: string; group: Group | null
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className={heading}>
-          콘텐츠 <span className="font-normal break-all text-muted">{slug}</span>
+          콘텐츠 <span className="font-normal wrap-anywhere text-muted">{nameOfChannel}</span>
         </h1>
         <Link href={`/contents/new?channel=${channelId}`} className={primaryButton}>
           콘텐츠 만들기

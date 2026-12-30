@@ -4,6 +4,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { channelLabels } from '@/api/channel-names';
 import { newKey } from '@/api/client';
 import { denied, listJobs, submitJob } from '@/api/jobs';
 import { jobName, statuses } from '@/jobs/progress';
@@ -13,7 +14,7 @@ import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { button, heading, row, rowLink, rows } from './styles';
-import { useChannels, useSlug } from './use-channels';
+import { useChannels, useChannelName } from './use-channels';
 
 export function JobList() {
   const id = useSearchParams()?.get('id');
@@ -23,13 +24,14 @@ export function JobList() {
 
 function PickChannel() {
   const channels = useChannels();
+  const items = channels.data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <>
       <h1 className={heading}>채널별 작업</h1>
       {channels.error && <ErrorNotice error={channels.error} />}
-      {!channels.error && channels.data?.pages.flatMap(({ items }) => items).map((channel) => (
-        <Link className={button} key={channel.channelId} href={`/channels/jobs?id=${channel.channelId}`}>
-          {channel.name ?? channel.slug}
+      {!channels.error && channelLabels(items).map(({ channel, label }) => (
+        <Link className={`${button} max-w-full wrap-anywhere`} key={channel.channelId} href={`/channels/jobs?id=${channel.channelId}`}>
+          {label}
         </Link>
       ))}
       {channels.hasNextPage && <button className={button} onClick={() => void channels.fetchNextPage()}>채널 더 보기</button>}
@@ -40,7 +42,7 @@ function PickChannel() {
 
 function ChannelJobs({ id }: { id: string }) {
   const { user } = useSession();
-  const slug = useSlug(id);
+  const nameOfChannel = useChannelName(id);
   const router = useRouter();
   const key = useRef<string | null>(null);
   const [readOnly, setReadOnly] = useState(false);
@@ -58,7 +60,7 @@ function ChannelJobs({ id }: { id: string }) {
   if (blocked || denied(jobs.error)) return <p role="alert">채널 작업을 볼 수 없습니다</p>;
   return (
     <>
-      <h1 className={heading + ' break-words'}>{slug} 작업</h1>
+      <h1 className={heading + ' wrap-anywhere'}>{nameOfChannel} 작업</h1>
       <ConfirmedAction
         label="소재 발굴 시작"
         available={!readOnly && !!items}

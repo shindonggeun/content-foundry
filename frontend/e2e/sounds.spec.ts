@@ -15,7 +15,7 @@ test('새 채널의 소리 목록은 비어 있다', async ({ page }) => {
   await expectNoOverflow(page);
 });
 
-const channel = { channelId: randomUUID(), slug: 'history', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: '2026-10-01T03:04:05Z' };
+const channel = { channelId: randomUUID(), slug: 'history', name: '역사 이야기', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: '2026-10-01T03:04:05Z' };
 const session = {
   user: { userId: randomUUID(), loginId: 'fake', admin: false },
   csrfToken: 'fake-csrf',
@@ -171,7 +171,7 @@ test.describe('저장소가 켜진 가짜 API', () => {
 
       test('가져온 음성을 등록하고, 증빙을 올려 권리를 기록하면 목록에 보인다', async ({ page }) => {
         await page.goto('/files');
-        await page.getByLabel('채널', { exact: true }).selectOption('history');
+        await page.getByLabel('채널', { exact: true }).selectOption('역사 이야기');
         await page.getByLabel('파일', { exact: true }).setInputFiles({ name: 'piano.wav', mimeType: 'audio/wav', buffer: wav() });
         await page.getByLabel('출처 메모').fill('직접 녹음');
         await press(page, '가져오기');

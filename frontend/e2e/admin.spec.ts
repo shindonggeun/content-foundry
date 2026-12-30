@@ -29,7 +29,8 @@ test('로그인하고 채널을 하나 등록한 뒤 로그아웃한다', async 
   await expect(page).toHaveURL('/channels');
   await page.getByRole('link', { name: '채널 등록' }).click();
   const slug = newSlug();
-  await page.getByLabel('slug').fill(slug);
+  await page.getByLabel('채널 이름').fill('오늘의 과학');
+  await page.getByLabel('영문 주소 이름').fill(slug);
   await page.getByRole('button', { name: '등록' }).dblclick();
   await expect(page).toHaveURL('/channels');
   await expect(channelNamed(page, slug)).toHaveCount(1);
@@ -96,7 +97,7 @@ test.describe('등록 응답을 잃음', () => {
   });
 });
 
-test('이미 쓰는 slug 의 이유와 traceId 를 보이고, 모든 화면이 360px 안에 들어간다', async ({ page }) => {
+test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모든 화면이 360px 안에 들어간다', async ({ page }) => {
   const expectFits = () => expectNoOverflow(page);
   await page.goto('/channels');
   await expect(loginHeading(page)).toBeVisible();
@@ -111,7 +112,9 @@ test('이미 쓰는 slug 의 이유와 traceId 를 보이고, 모든 화면이 3
   await submitChannel(page, slug);
   await expect(notice(page)).toContainText('HTTP 422 · UNPROCESSABLE_REQUEST');
   await expect(notice(page)).toContainText(/traceId [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/);
-  await expect(page.getByLabel('slug')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('영문 주소 이름')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByLabel('영문 주소 이름')).toHaveAccessibleDescription(/이미 사용/);
+  await expect(page.locator('main')).not.toContainText(/slug/i);
   await expectFits();
 
   await page.goto('/files');
@@ -252,4 +255,116 @@ test('채널이 없는 일반 사용자는 등록 대신 접근 요청 방법을
   await expect(page.getByText(/관리자에게 작업할 채널에 초대/)).toBeVisible();
   await expect(page.getByRole('link', { name: '채널 등록' })).toHaveCount(0);
   await expectNoOverflow(page);
+});
+
+for (const width of [360, 1280]) {
+  test(`동명 채널을 구분해 한 곳만 이름을 바꾸고 긴 이름을 표시한다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const csrfToken = await mockOwner(page);
+    const items = ['it-shorts', 'science'].map((slug) => ({
+      channelId: randomUUID(), name: '오늘의 과학', slug, locale: 'ko-KR', zoneId: 'Asia/Seoul',
+      createdAt: '2026-10-01T03:04:05Z',
+    }));
+    await page.route(CHANNELS, route => route.fulfill({ json: { items, nextCursor: null } }));
+    await page.route(`${CHANNELS}/*/contents*`, route => route.fulfill({ json: { items: [], nextCursor: null } }));
+    const name = '가'.repeat(100);
+    await page.route(`${CHANNELS}/${items[0].channelId}`, route => {
+      expect(route.request().method()).toBe('PATCH');
+      expect(route.request().headers()['x-csrf-token']).toBe(csrfToken);
+      expect(route.request().postDataJSON()).toEqual({ name });
+      items[0].name = name;
+      return route.fulfill({ json: items[0] });
+    });
+    await page.goto('/files');
+    const picker = page.getByLabel('채널', { exact: true });
+    for (const item of items) {
+      await expect(picker.getByRole('option', { name: new RegExp(item.slug) })).toHaveAttribute('value', item.channelId);
+    }
+    await expectNoOverflow(page);
+    await page.goto('/channels');
+    const card = page.getByRole('listitem').filter({ hasText: 'it-shorts' });
+    await expect(card.getByRole('link', { name: /it-shorts.*콘텐츠/ })).toBeVisible();
+    await card.getByRole('button', { name: /이름 바꾸기/ }).click();
+    await card.getByLabel('채널 이름', { exact: true }).fill(name.normalize('NFD'));
+    await card.getByRole('button', { name: '이름 저장' }).click();
+    await expect(card.getByText(name, { exact: true })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'science' })).toContainText('오늘의 과학');
+    await expectNoOverflow(page);
+    await card.getByRole('link', { name: `${name} 콘텐츠` }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
+    await expectNoOverflow(page);
+  });
+}
+
+async function mockOwner(page: Page) {
+  const csrfToken = 'a'.repeat(64);
+  const user = { userId: randomUUID(), loginId: 'owner', admin: true };
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    user, csrfToken, mfa: { enrolled: false, pending: false },
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+  } }));
+  return csrfToken;
+}
+
+test('채널 등록에서 영문 주소 이름의 형식과 중복 이유를 해당 입력에 연결한다', async ({ page }) => {
+  await mockOwner(page);
+  await page.route(CHANNELS, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ name: '오늘의 과학', slug: 'it-shorts' });
+    return route.fulfill({ status: 422, json: {
+      code: 'UNPROCESSABLE_REQUEST', message: '입력값을 확인하세요', traceId: randomUUID(),
+      details: [{ path: '/slug', reason: '이미 쓰는 slug 입니다' }],
+    } });
+  });
+  await page.goto('/channels/new');
+  await page.getByLabel('채널 이름').fill('오늘의 과학'.normalize('NFD'));
+  const address = page.getByLabel('영문 주소 이름');
+  const submit = page.getByRole('button', { name: '등록', exact: true });
+  await address.fill('IT--shorts');
+  await submit.click();
+  await expect(address).toHaveAttribute('aria-invalid', 'true');
+  await expect(address).toHaveAccessibleDescription(/영문 소문자/);
+  await address.fill('it-shorts');
+  await submit.click();
+  await expect(address).toHaveAccessibleDescription(/이미 사용/);
+  await expect(page.locator('main')).not.toContainText(/slug/i);
+  expect(await page.locator('main').ariaSnapshot()).not.toMatch(/slug/i);
+  await expectNoOverflow(page);
+});
+
+test('채널 이름 변경 권한이 없으면 원래 이름과 수정 중인 값을 유지한다', async ({ page }) => {
+  await mockOwner(page);
+  const channel = {
+    channelId: randomUUID(), name: '오늘의 과학', slug: 'it-shorts', locale: 'ko-KR', zoneId: 'Asia/Seoul',
+    createdAt: '2026-10-01T03:04:05Z',
+  };
+  await page.route(CHANNELS, route => route.fulfill({ json: { items: [channel], nextCursor: null } }));
+  await page.route(`${CHANNELS}/${channel.channelId}`, route => route.fulfill({ status: 403, json: {
+    code: 'CHANNEL_ACCESS_DENIED', message: '권한이 없습니다', traceId: randomUUID(), details: [],
+  } }));
+  await page.goto('/channels');
+  await page.getByRole('button', { name: /이름 바꾸기/ }).click();
+  const input = page.getByLabel('채널 이름', { exact: true });
+  await input.fill('새 이름');
+  await page.getByRole('button', { name: '이름 저장' }).click();
+  await expect(notice(page)).toContainText('CHANNEL_ACCESS_DENIED');
+  await expect(input).toHaveValue('새 이름');
+  await page.getByRole('button', { name: '취소' }).click();
+  await expect(page.getByRole('heading', { name: channel.name })).toBeVisible();
+  await expect(page.getByRole('button', { name: /이름 바꾸기/ })).toBeFocused();
+});
+
+test('두 번째 목록에 있는 채널의 콘텐츠 주소를 바로 열어도 이름을 표시한다', async ({ page }) => {
+  await mockOwner(page);
+  const channel = {
+    channelId: randomUUID(), name: '오늘의 과학', slug: 'it-shorts', locale: 'ko-KR', zoneId: 'Asia/Seoul',
+    createdAt: '2026-10-01T03:04:05Z',
+  };
+  await page.route(CHANNELS, route => route.fulfill({ json: {
+    items: [{ ...channel, channelId: randomUUID(), name: '첫 채널', slug: 'first' }], nextCursor: 'second',
+  } }));
+  await page.route(`${CHANNELS}?cursor=second`, route => route.fulfill({ json: { items: [channel], nextCursor: null } }));
+  await page.route(`${CHANNELS}/*/contents*`, route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.goto(`/channels/contents?id=${channel.channelId}`);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveAccessibleName('콘텐츠 오늘의 과학');
+  await expect(page.locator('main')).not.toContainText(channel.slug);
 });
