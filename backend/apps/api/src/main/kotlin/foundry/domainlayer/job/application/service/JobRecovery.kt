@@ -43,7 +43,7 @@ class JobRecovery(
             if (job.status == JobStatus.READY) outbox.appendCommand(job)
             if (job.status == JobStatus.FAILED) outbox.appendResult(job)
         } catch (failure: Throwable) {
-            withLogContext(job.traceId, job.id) {
+            withLogContext(job.traceId, job.id, job.revision?.contentId) {
                 log.error("이벤트를 넣지 못해 묶음을 되돌립니다 jobId={} cause={}", job.id, failure.kinds())
             }
             throw failure

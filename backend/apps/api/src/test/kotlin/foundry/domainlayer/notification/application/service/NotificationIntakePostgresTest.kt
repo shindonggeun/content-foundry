@@ -21,6 +21,7 @@ import foundry.support.notificationId
 import foundry.support.subscribe
 import foundry.support.whileDeleting
 import foundry.support.whileFailing
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.apache.kafka.clients.consumer.ConsumerRecord
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -55,7 +56,8 @@ class NotificationIntakePostgresTest @Autowired constructor(
     private val json: JsonMapper,
     transactions: PlatformTransactionManager,
 ) {
-    private val listener = NotificationListener(intake, json)
+    private val registry = SimpleMeterRegistry()
+    private val listener = NotificationListener(intake, json, registry)
     private val transaction = TransactionTemplate(transactions)
     private lateinit var channel: UUID
     private lateinit var member: TestUser
@@ -65,6 +67,20 @@ class NotificationIntakePostgresTest @Autowired constructor(
         jdbc.clearNotifications()
         channel = jdbc.addChannel()
         member = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "VIEWER") }
+    }
+
+    @Test
+    fun `consumption counts attempts and only logs a well formed trace id`(output: CapturedOutput) {
+        val request = contentReady(channel)
+        val trace = UUID.randomUUID().toString()
+        val value = json.writeValueAsString(notificationEnvelope(channel, request, trace))
+        assertTrue(receive(value))
+        assertTrue(receive(value.replace(trace, "secret-trace")))
+        assertTrue(receive("{}"))
+        assertEquals(2.0, registry.get("foundry.notification.records").tag("result", "processed").counter().count())
+        assertEquals(1.0, registry.get("foundry.notification.records").tag("result", "skipped").counter().count())
+        assertTrue(output.all.lines().any { "traceId=$trace jobId= contentId=${request.subjectId}" in it && "eventId=${request.eventId}" in it })
+        assertFalse("secret-trace" in output.all)
     }
 
     @Test
@@ -205,6 +221,7 @@ class NotificationIntakePostgresTest @Autowired constructor(
             assertThrows(DataAccessException::class.java) { receive(envelope(request)) }
         }
         assertEquals(null, inbox(request.eventId))
+        assertEquals(1.0, registry.get("foundry.notification.records").tag("result", "error").counter().count())
         assertTrue(receive(envelope(request)))
         assertEquals("ACCEPTED", inbox(request.eventId))
     }
@@ -219,6 +236,7 @@ class NotificationIntakePostgresTest @Autowired constructor(
         } finally {
             jdbc.sql("ALTER TABLE notifications DROP CONSTRAINT unknown_rule").update()
         }
+        assertEquals(1.0, registry.get("foundry.notification.records").tag("result", "ignored").counter().count())
         assertEquals("STORE_REJECTED", inbox(request.eventId))
         assertEquals(0, jdbc.count("notifications"))
         val error = output.all.lines().single { " ERROR " in it && "${request.eventId}" in it }

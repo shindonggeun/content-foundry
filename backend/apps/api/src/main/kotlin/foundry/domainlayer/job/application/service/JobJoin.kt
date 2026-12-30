@@ -14,6 +14,7 @@ data class WorkflowEvent(
     val traceId: String,
     val channelId: UUID,
     val jobId: UUID?,
+    val contentId: UUID? = null,
 )
 
 sealed interface JoinResult {

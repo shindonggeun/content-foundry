@@ -1,0 +1,36 @@
+# 동일 DB를 보는 orchestrator의 표본은 합산하지 않는다.
+groups:
+  - name: content-foundry-budget
+    rules:
+      - alert: FoundryQuotaHalf
+        expr: max without (instance) (foundry_quota_max_ratio) >= 0.5 and max without (instance) (foundry_quota_max_ratio) < 0.8
+        for: 2m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: 한도 사용률이 50%에 도달했습니다
+      - alert: FoundryQuotaHigh
+        expr: max without (instance) (foundry_quota_max_ratio) >= 0.8 and max without (instance) (foundry_quota_max_ratio) < 0.95
+        for: 2m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: 한도 사용률이 80%에 도달했습니다
+      - alert: FoundryQuotaCritical
+        expr: max without (instance) (foundry_quota_max_ratio) >= 0.95
+        for: 2m
+        labels:
+          severity: critical
+          service: content-foundry
+        annotations:
+          summary: 한도 사용률이 95%에 도달했습니다
+      - alert: FoundryQuotaObservationStale
+        expr: max without (instance) (foundry_quota_observation_stale) > 0
+        for: 2m
+        labels:
+          severity: warning
+          service: content-foundry
+        annotations:
+          summary: 필요한 한도 관측이 없거나 24시간이 지났습니다

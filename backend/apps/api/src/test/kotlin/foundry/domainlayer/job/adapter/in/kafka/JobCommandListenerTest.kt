@@ -85,7 +85,7 @@ class JobCommandListenerTest {
     fun `an envelope of a content names it as the aggregate`() {
         val content = "00000000-0000-4000-8000-000000000009"
         val named = envelope.replace(""""CHANNEL","aggregateId":"$channel"""", """"CONTENT","aggregateId":"$content","contentId":"$content"""")
-        assertEquals(command, read(named))
+        assertEquals(command.copy(contentId = UUID.fromString(content)), read(named))
         assertRejected("aggregateId", named.replace(""""aggregateId":"$content"""", """"aggregateId":"$channel""""))
         assertRejected("contentId", named.replace(""""contentId":"$content"""", """"contentId":null"""))
     }

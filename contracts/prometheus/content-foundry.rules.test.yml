@@ -2,6 +2,7 @@
 #   promtool test rules content-foundry.rules.test.yml
 rule_files:
   - content-foundry.rules.yml
+  - content-foundry-budget.rules.yml
 evaluation_interval: 15s
 
 tests:
@@ -170,3 +171,50 @@ tests:
             value: 1
           - labels: '{alertname="FoundryExternalCallErrors", target="provider_fake", operation="submit"}'
             value: 1
+
+  - name: 한도 사용률은 가장 높은 경고 한 단계만 알린다
+    interval: 15s
+    input_series:
+      - series: foundry_quota_max_ratio{instance="a",provider="fake",pool="per_day",unit="images"}
+        values: '0.49x12 0.50x12 0.80x12 0.95x12 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: foundry_quota_max_ratio{instance="b",provider="fake",pool="per_day",unit="images"}
+        values: '0.49x64'
+      - series: foundry_quota_observation_stale{instance="a",provider="fake",pool="per_day",unit="images"}
+        values: '0x12 1x12 0x38'
+    alert_rule_test:
+      - alertname: FoundryQuotaHalf
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: {service: content-foundry, severity: warning, provider: fake, pool: per_day, unit: images}
+            exp_annotations:
+              summary: 한도 사용률이 50%에 도달했습니다
+      - alertname: FoundryQuotaHalf
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: FoundryQuotaHigh
+        eval_time: 9m
+        exp_alerts:
+          - exp_labels: {service: content-foundry, severity: warning, provider: fake, pool: per_day, unit: images}
+            exp_annotations:
+              summary: 한도 사용률이 80%에 도달했습니다
+      - alertname: FoundryQuotaHigh
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: FoundryQuotaCritical
+        eval_time: 12m
+        exp_alerts:
+          - exp_labels: {service: content-foundry, severity: critical, provider: fake, pool: per_day, unit: images}
+            exp_annotations:
+              summary: 한도 사용률이 95%에 도달했습니다
+      - alertname: FoundryQuotaCritical
+        eval_time: 15m
+        exp_alerts: []
+      - alertname: FoundryQuotaObservationStale
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: {service: content-foundry, severity: warning, provider: fake, pool: per_day, unit: images}
+            exp_annotations:
+              summary: 필요한 한도 관측이 없거나 24시간이 지났습니다
+      - alertname: FoundryQuotaObservationStale
+        eval_time: 15m
+        exp_alerts: []

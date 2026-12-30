@@ -35,13 +35,13 @@ internal class EnvelopeReader(json: JsonMapper, value: String?) {
     val traceId = text("traceId", TRACE_ID_FORMAT)
     val channelId = uuid("channelId")
 
+    val contentId: UUID?
+
     init {
         val aggregateId = uuid("aggregateId")
-        val expected = when (text("aggregateType")) {
-            "CHANNEL" -> channelId
-            "CONTENT" -> uuid("contentId")
-            else -> aggregateId
-        }
+        val type = text("aggregateType")
+        contentId = if (type == "CONTENT") uuid("contentId") else null
+        val expected = if (type == "CHANNEL") channelId else contentId ?: aggregateId
         if (aggregateId != expected) throw RejectedEnvelopeException("aggregateId")
     }
 

@@ -37,7 +37,7 @@ class JobCommandListener(
         val command = record.readOrDeadLetter(acknowledgment, type.consumerRole, deadLetter, log) {
             json.readJobCommand(it, type)
         } ?: return
-        withLogContext(command.traceId, command.jobId) {
+        withLogContext(command.traceId, command.jobId, command.contentId) {
             // ACK 한 명령에는 반드시 자리가 있어야 하므로 수락보다 먼저 잡는다
             val slot = slots.tryReserve() ?: throw NoExecutionSlotException()
             var started = false
@@ -78,6 +78,7 @@ internal fun JsonMapper.readJobCommand(value: String?, type: JobType): JobComman
         jobId = envelope.uuid("jobId"),
         generation = envelope.int("dispatchGeneration", 1),
         type = type,
+        contentId = envelope.contentId,
         occurredAt = envelope.instantOrNull("occurredAt"),
     )
 }

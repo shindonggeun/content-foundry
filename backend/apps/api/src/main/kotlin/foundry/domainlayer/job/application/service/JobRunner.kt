@@ -175,7 +175,7 @@ class JobRunner(
             }
         }
 
-        private inline fun traced(work: () -> Unit) = withLogContext(job.traceId, job.id, work = work)
+        private inline fun traced(work: () -> Unit) = withLogContext(job.traceId, job.id, job.contentId, work = work)
     }
 
     private companion object {

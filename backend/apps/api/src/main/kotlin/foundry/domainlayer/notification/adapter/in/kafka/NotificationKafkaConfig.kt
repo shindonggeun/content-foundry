@@ -5,6 +5,7 @@ import foundry.domainlayer.notification.domain.model.NOTIFICATION_ROLE
 import foundry.domainlayer.notification.domain.model.NOTIFICATION_TOPIC
 import foundry.global.error.kinds
 import foundry.global.kafka.KafkaSettings
+import io.micrometer.core.instrument.MeterRegistry
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.common.serialization.StringDeserializer
 import org.slf4j.LoggerFactory
@@ -27,8 +28,8 @@ import java.time.Duration
 @EnableConfigurationProperties(KafkaSettings::class)
 class NotificationKafkaConfig {
     @Bean
-    fun notificationContainer(kafka: KafkaSettings, intake: NotificationIntake, json: JsonMapper) =
-        notificationContainer(kafka, NotificationListener(intake, json))
+    fun notificationContainer(kafka: KafkaSettings, intake: NotificationIntake, json: JsonMapper, registry: MeterRegistry) =
+        notificationContainer(kafka, NotificationListener(intake, json, registry))
 }
 
 /** 설정의 이유는 `listenerContainer` 와 같다. */

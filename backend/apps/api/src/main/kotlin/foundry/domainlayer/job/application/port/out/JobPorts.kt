@@ -83,6 +83,7 @@ class ClaimedEvent(
     /** 로그에만 쓴다. */
     val traceId: String? = null,
     val jobId: UUID? = null,
+    val contentId: UUID? = null,
 )
 
 interface OutboxStore {

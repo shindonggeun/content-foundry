@@ -6,6 +6,7 @@ import foundry.domainlayer.job.adapter.out.persistence.WorkflowStats
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.global.metrics.MetricsSettings
+import foundry.global.metrics.StateProbe
 import foundry.support.MovableClock
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 
 /** P5-05. DB 에서 읽은 작업과 outbox 의 상태. 읽지 못한 것이 밀린 작업이 없는 것으로 보이면 안 된다. */
 @WorkflowTest
@@ -156,12 +158,16 @@ class WorkflowStatsPostgresTest @Autowired constructor(private val workflow: Wor
 
     @Test
     fun `a failure does not end the sampling`() {
-        var reads = 0
+        val reads = AtomicInteger()
+        val extra = AtomicInteger()
         val fast = MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(1))
-        val gauges = WorkflowStateGauges(fast, SimpleMeterRegistry(), { if (reads++ == 0) error("down") else stats.read() })
+        val gauges = WorkflowStateGauges(
+            fast, SimpleMeterRegistry(), { if (reads.getAndIncrement() == 0) error("down") else stats.read() },
+            probes = listOf(StateProbe { if (extra.getAndIncrement() == 0) error("probe down") }),
+        )
         gauges.start()
         try {
-            eventually { reads >= 2 }
+            eventually { reads.get() >= 2 && extra.get() >= 2 }
             assertTrue(gauges.isRunning)
         } finally {
             gauges.stop()

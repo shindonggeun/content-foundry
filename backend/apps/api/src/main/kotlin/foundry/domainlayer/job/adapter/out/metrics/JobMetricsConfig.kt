@@ -2,6 +2,7 @@ package foundry.domainlayer.job.adapter.out.metrics
 
 import foundry.domainlayer.job.adapter.out.persistence.JdbcWorkflowStats
 import foundry.global.metrics.MetricsSettings
+import foundry.global.metrics.StateProbe
 import io.micrometer.core.instrument.MeterRegistry
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -16,6 +17,10 @@ class JobMetricsConfig {
 
     @Bean
     @Profile("orchestrator")
-    fun workflowStateGauges(settings: MetricsSettings, registry: MeterRegistry, stats: JdbcWorkflowStats) =
-        WorkflowStateGauges(settings, registry, stats::read)
+    fun workflowStateGauges(
+        settings: MetricsSettings,
+        registry: MeterRegistry,
+        stats: JdbcWorkflowStats,
+        probes: List<StateProbe>,
+    ) = WorkflowStateGauges(settings, registry, stats::read, probes = probes)
 }

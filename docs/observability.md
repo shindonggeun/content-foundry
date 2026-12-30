@@ -18,7 +18,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 ## 라벨 규칙
 
-- 키는 `job_type`, `consumer_role`, `status`, `result`, `reason`, `outcome`, `target`, `operation`만 쓴다.
+- 키는 `job_type`, `consumer_role`, `status`, `result`, `reason`, `outcome`, `target`, `operation`, `provider`, `pool`, `unit`만 쓴다.
 - 값은 코드의 enum이나 상수를 소문자로 바꾼 것만 쓴다. DB에서 읽은 모르는 값은 `other`로 묶는다.
 - 콘텐츠·작업·채널·사용자 ID, 로그인 ID, slug, 제목, `traceId`, 요청 키, 예외 메시지는 쓰지 않는다. 하나를 찾을 때는 로그를 쓴다.
 - 라벨의 키나 값을 더하면 이 문서와 `MetricLabelsTest`의 허용 목록을 함께 고친다.
@@ -44,7 +44,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 | `foundry_state_sample_timestamp_seconds` | gauge | 없음 | 위 gauge를 마지막으로 읽은 시각. 첫 성공 전은 0 | orchestrator |
 | `foundry_state_sample_failures_total` | counter | 없음 | 읽지 못한 횟수 | orchestrator |
 | `foundry_state_sample_seconds` | timer | 없음 | 읽는 데 걸린 시간 | orchestrator |
-| `foundry_external_call_seconds` | timer | `target`, `operation`, `outcome` | 외부 호출. `target`은 provider_fake·storage, `outcome`은 ok·rejected·lost·unavailable·not_found·error | worker, API |
+| `foundry_external_call_seconds` | timer | `target`, `operation`, `outcome` | 외부 호출. `target`은 provider_fake·storage·web_push, `outcome`은 ok·rejected·lost·unavailable·not_found·error | worker, API, orchestrator |
 
 - orchestrator는 15초마다 DB를 읽는다. 읽지 못하면 gauge는 0이 아니라 `NaN`이 된다. orchestrator가 여럿이면 모두 같은 DB를 읽으므로 `sum`이 아니라 `max`로 묶는다.
 - 열린 상태를 세는 쿼리에는 맞는 인덱스가 없다. 작업 100만 건에서 약 0.1초였다. `foundry_state_sample_seconds`가 1초를 넘기 시작하면 다음 migration에 부분 인덱스를 더한다. 이를 알리는 규칙은 P5에서 기준값과 함께 정한다.
@@ -56,8 +56,24 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 - 클라이언트가 올리다 끊어도 storage의 `unavailable`로 센다. 외부 호출 오류 경고가 울리면 저장소 로그를 함께 본다.
 - worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행, DLT 지표를 만든다. 지금은 handler가 없어 실행되는 작업이 없다. 그래서 `FoundryJobReadyTooLong`과 모르는 종류의 작업을 뺀 `FoundryJob…` 경고는 울릴 수 없고, DLT 경고는 orchestrator의 결과 이벤트에서만 울린다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
 - 종료할 때 지표 포트는 구독을 멈춘 뒤 닫힌다. 그 뒤 종료 유예 동안 끝난 작업은 DB에는 있지만 지표에서 빠질 수 있다.
-- 알림(#65)의 소비와 웹 푸시 전송은 아직 재지 않는다.
+- 푸시를 켜면 `web_push`의 `send`에 전송 결과를 기록한다. 성공은 ok, 만료된 구독은 not_found, 영구 거부는 rejected, 재시도는 unavailable, 예외는 error다. 구독 주소와 응답 본문은 기록하지 않는다.
 - JVM, DB 연결 풀, HTTP 요청 지표는 Spring Boot가 내는 이름을 그대로 쓴다. 디스크 지표는 라벨에 실행 폴더의 절대 경로가 들어가 끈다.
+
+## 한도와 알림
+
+orchestrator가 작업 표본을 읽은 뒤 같은 스레드에서 한도를 읽는다. DB 연결을 동시에 더 쓰지 않는다. 한도 조회가 실패하거나 표본이 세 주기보다 오래되면 한도와 미해결 요청 gauge는 `NaN`이다. 지난 기간의 한도는 집계하지 않는다. 여러 인스턴스는 `max without (instance)`로 묶는다.
+
+| 이름 | 종류 | 라벨 | 뜻 |
+| --- | --- | --- | --- |
+| `foundry_quota_used`, `foundry_quota_limit` | gauge | `provider`, `pool`, `unit` | 같은 라벨의 현재 기간별 원장 예약 잔액과 정산량을 더한 값, 앱 상한의 합 |
+| `foundry_quota_max_ratio` | gauge | 위와 같음 | 개별 한도 중 사용률이 가장 높은 값. 상한이 0이면 제외하며 분모가 모두 0이면 NaN |
+| `foundry_quota_observation_age_seconds` | gauge | 위와 같음 | 관측이 필요한 한도마다 마지막 관측 이후 지난 시간 중 최댓값. 대상이 없거나 한 곳이라도 관측이 없으면 NaN |
+| `foundry_quota_observation_stale` | gauge | 위와 같음 | 필요한 관측이 없거나 24시간을 넘은 한도 수. 활성 계정의 차단되지 않은 OFFICIAL_API와 MANUAL_IMPORT에만 적용 |
+| `foundry_provider_requests_unresolved` | gauge | `provider` | 기간과 관계없이 RESERVED·SUBMITTED·UNKNOWN인 요청 수. 여러 한도에 예약한 요청도 한 번만 센다 |
+| `foundry_budget_sample_failures_total` | counter | 없음 | 한도 표본을 읽지 못한 횟수 |
+| `foundry_notification_records_total` | counter | `result` | 알림 소비 시도. processed는 처리 및 중복, ignored는 기록하고 무시, skipped는 기록 없이 넘김, error는 처리 실패로 offset 미확정 |
+
+공급사는 fake·openai·google·elevenlabs·youtube, 한도 종류는 per_day·per_month·per_none만 구분한다. 나머지는 각각 other로 묶는다. 단위는 UsageUnit의 소문자 값이다. 계정별 잔액과 예약 가능 여부는 관리자 예산 조회로 확인한다. 관측한 공급사 잔액은 앱 사용률에 포함하지 않는다.
 
 ## 이름만 정한 지표
 
@@ -65,12 +81,10 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 | 이름 | 라벨 | 이슈 |
 | --- | --- | --- |
-| `foundry_quota_used`, `foundry_quota_limit`, `foundry_quota_observation_age_seconds` | `provider`, `pool`, `unit` | #23 |
-| `foundry_provider_requests_unresolved` | `provider` | #23 |
 | `foundry_render_seconds`, `foundry_render_realtime_factor` | `profile`, `outcome` | #53 |
 | `foundry_external_call_seconds`의 `target` 값 chatgpt_oauth, provider_<실제 공급사> | 위와 같음 | 그 연결을 처음 쓰는 이슈 |
 
-`pool`은 운영자가 정한 짧은 코드이고 계정 이름이나 ID가 아니다. `provider`, `pool`, `unit`, `profile`은 지표를 더할 때 라벨 키 목록에 함께 넣는다. `foundry_render_realtime_factor`는 처리 시간을 결과 영상 길이로 나눈 값이다. 사용량을 모르면 0으로 내지 않고 `NaN`으로 둔다.
+렌더 실행기와 출력 길이를 제공하는 #53에서 `profile`을 라벨 허용 목록에 더한다. `foundry_render_realtime_factor`는 처리 시간을 결과 영상 길이로 나눈 값이다. 사용량을 모르면 0으로 내지 않고 `NaN`으로 둔다.
 
 ## 로그
 
@@ -80,9 +94,9 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 | --- | --- |
 | `traceId` | API 요청 전체, outbox 발행, 명령 수락, 실행, 결과 결합, 재시도와 회수. 작업은 접수한 요청의 값을 끝까지 쓴다. 뒤에 재시도·취소·대조한 요청의 값은 `audit_log`에 있다 |
 | `jobId` | 작업 경로의 API 요청, 접수, 발행, 수락, 실행, 재시도, 회수, 사람이 바꾼 것. 실패와 heartbeat 포함 |
-| `contentId` | 콘텐츠 경로의 API 요청. worker와 orchestrator의 줄에는 넣지 않아 비어 있다. 작업의 콘텐츠는 `jobId`로 `GET /jobs/{jobId}`의 `contentId`를 본다 |
+| `contentId` | 콘텐츠 경로의 API 요청과 revision 작업의 접수·발행·수락·실행·복구·결과 처리. 실행 시 DB의 revision에서 읽고 채널 작업은 비워 둔다 |
 
-봉투에 결함이 있는 레코드는 `traceId`를 믿을 수 없어 붙이지 않는다. 토픽, 파티션, offset으로 찾는다. 알림 요청의 소비와 푸시 로그에는 아직 `traceId`가 없고 `eventId`로 찾는다.
+봉투에 결함이 있는 레코드는 `traceId`를 믿을 수 없어 붙이지 않는다. 토픽, 파티션, offset으로 찾는다. 알림 요청을 읽을 때는 UUID 형식의 `traceId`만 사용한다. 처리 완료 로그에는 대상에 따라 `jobId` 또는 `contentId`를 붙인다. 거절한 본문의 대상 ID는 남기지 않는다. 푸시는 저장된 알림 ID로 찾는다.
 
 실패한 작업을 찾는 순서는 다음과 같다.
 
@@ -94,10 +108,12 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 ## 경고 기준
 
-규칙 초안은 [content-foundry.rules.yml](../contracts/prometheus/content-foundry.rules.yml)에 있다. 기준값은 모두 **잠정**이고, 실제 작업 시간을 잰 뒤 P5에서 다시 정한다. 알림을 보낼 곳은 아직 연결하지 않았다.
+규칙 초안은 [작업과 외부 호출](../contracts/prometheus/content-foundry.rules.yml) 및 [한도](../contracts/prometheus/content-foundry-budget.rules.yml) 두 파일이다. 연결할 때 둘 다 등록한다. 기준값은 모두 **잠정**이고, 실제 작업 시간을 잰 뒤 P5에서 다시 정한다. 알림을 보낼 곳은 아직 연결하지 않았다.
 
 | 규칙 | 조건 | 심각도 | 먼저 볼 것 |
 | --- | --- | --- | --- |
+| `FoundryQuotaHalf`·`FoundryQuotaHigh`·`FoundryQuotaCritical` | 개별 최대 사용률이 각각 50% 이상 80% 미만, 80% 이상 95% 미만, 95% 이상으로 2분 지속 | warning·warning·critical | 예산 조회에서 계정별 상한, 예약, 정산, 미해결 요청 확인 |
+| `FoundryQuotaObservationStale` | 필수 관측 누락이나 24시간 초과가 2분 지속 | warning | 관측 시각과 공급사 잔액 대조 |
 | `FoundryStateSampleStale` | 상태를 120초 넘게 읽지 못함 | warning | orchestrator 로그, DB 연결. 이때 아래 상태 경고는 울리지 않는다 |
 | `FoundryStateSampleMissing` | 상태 지표가 5분 동안 없음 | warning | orchestrator 실행 여부, scrape 설정 |
 | `FoundryOutboxDelayed` | 가장 오래된 이벤트가 60초를 넘음 | warning | 발행 실패 로그, broker 상태 |
@@ -119,6 +135,6 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 한 Prometheus가 여러 환경을 읽으면 Infra가 규칙에 환경 selector를 더한다. 그러지 않으면 `FoundryStateSampleMissing`은 다른 환경의 지표가 있을 때 울리지 않고, 나머지 규칙은 어느 환경인지 알려 주지 않는다.
 
-한도 50·80·95%, 오래된 한도 관측값, 렌더 시간의 규칙은 지표를 내는 이슈가 더한다. 프로세스가 죽은 것을 알리는 `up == 0`은 job 이름을 정하는 Infra 레포에 둔다.
+렌더 시간 규칙은 #53에서 실제 실행 시간을 잰 뒤 더한다. 프로세스가 죽은 것을 알리는 `up == 0`은 job 이름을 정하는 Infra 레포에 둔다.
 
-규칙이 실제로 내는 지표 이름과 라벨만 쓰는지는 `AlertRulesTest`가 확인한다. PromQL 문법과 울리는 조건은 `AlertRulesPromtoolTest`가 Docker에서 `promtool`로 확인한다. 입력은 [content-foundry.rules.test.yml](../contracts/prometheus/content-foundry.rules.test.yml)에 있다.
+작업과 외부 호출 규칙의 지표와 라벨은 `AlertRulesTest`가, 한도 지표의 출력은 `BudgetLedgerPostgresTest`가 확인한다. PromQL 문법과 울리는 조건은 `AlertRulesPromtoolTest`가 Docker에서 `promtool`로 확인한다. 입력은 [content-foundry.rules.test.yml](../contracts/prometheus/content-foundry.rules.test.yml)에 있다.

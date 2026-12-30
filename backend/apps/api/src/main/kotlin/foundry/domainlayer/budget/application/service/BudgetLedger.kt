@@ -60,10 +60,10 @@ class ReceiptMismatchException(requestId: UUID, val fields: Set<String>) :
     RuntimeException("영수증이 요청과 맞지 않습니다: $requestId $fields")
 
 /** 이보다 오래된 관측으로는 예약하지 않는다. 가장 짧은 초기화 주기가 하루다. */
-private val OBSERVATION_TTL = Duration.ofHours(24)
+internal val OBSERVATION_TTL = Duration.ofHours(24)
 
 /** 공급사 쪽에 남은 양이 따로 있어, 사람이 본 값이 있어야 예약하는 방식. */
-private val OBSERVED_MODES = setOf(SourceMode.OFFICIAL_API, SourceMode.MANUAL_IMPORT)
+internal val OBSERVED_MODES = setOf(SourceMode.OFFICIAL_API, SourceMode.MANUAL_IMPORT)
 
 /** 기록을 남기는 사용률. 남은 것이 없어 거절하면 [EXHAUSTED_PERCENT] 다. */
 private val ALERT_PERCENTS = listOf(95, 80, 50)

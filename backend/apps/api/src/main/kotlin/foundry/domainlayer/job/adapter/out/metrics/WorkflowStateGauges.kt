@@ -7,6 +7,7 @@ import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.global.error.kinds
 import foundry.global.metrics.MetricsSettings
+import foundry.global.metrics.StateProbe
 import foundry.global.metrics.label
 import io.micrometer.core.instrument.Gauge
 import io.micrometer.core.instrument.MeterRegistry
@@ -29,6 +30,7 @@ class WorkflowStateGauges(
     private val registry: MeterRegistry,
     private val read: () -> WorkflowStats,
     private val clock: Clock = Clock.systemUTC(),
+    private val probes: List<StateProbe> = emptyList(),
 ) : SmartLifecycle {
     private class Sample(val stats: WorkflowStats, val readAt: Instant)
 
@@ -67,7 +69,7 @@ class WorkflowStateGauges(
         if (settings.port == null) return
         val interval = settings.stateInterval.toMillis()
         executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "workflow-state") }
-            .apply { scheduleWithFixedDelay(::sample, interval, interval, TimeUnit.MILLISECONDS) }
+            .apply { scheduleWithFixedDelay(::sampleAll, interval, interval, TimeUnit.MILLISECONDS) }
     }
 
     /** 읽기만 하므로 끝나기를 기다리지 않는다. */
@@ -77,6 +79,17 @@ class WorkflowStateGauges(
     }
 
     override fun isRunning() = executor != null
+
+    private fun sampleAll() {
+        sample()
+        for (probe in probes) {
+            try {
+                probe.sample()
+            } catch (failure: Throwable) {
+                log.warn("추가 상태를 읽지 못했습니다 cause={}", failure.kinds())
+            }
+        }
+    }
 
     fun sample() {
         try {

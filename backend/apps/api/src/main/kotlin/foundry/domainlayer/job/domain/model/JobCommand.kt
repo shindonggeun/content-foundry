@@ -14,6 +14,7 @@ data class JobCommand(
     val type: JobType,
     /** 대기 시간을 잴 때만 쓰고 판정에는 쓰지 않는다. 없거나 틀리면 null 이다. */
     val occurredAt: Instant? = null,
+    val contentId: UUID? = null,
 )
 
 /** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. 채널이 대상이면 [revisionId] 와 [scriptApprovalId] 가 null 이다. */
@@ -44,6 +45,7 @@ class AcceptedJob(
     val input: Map<String, String>,
     /** 결과 이벤트의 `causationId` 가 된다. DB 에는 저장하지 않는다. */
     val commandEventId: UUID,
+    val contentId: UUID? = null,
 )
 
 sealed interface AcceptResult {
