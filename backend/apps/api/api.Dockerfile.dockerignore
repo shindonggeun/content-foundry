@@ -8,3 +8,10 @@
 !backend/**/build.gradle.kts
 !backend/**/gradle.lockfile
 !backend/**/src/main
+# 허용한 하위 디렉터리에 있어도 로컬 인증 파일은 보내지 않는다.
+**/.env*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jks

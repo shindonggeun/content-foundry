@@ -465,7 +465,23 @@ Jenkins 작업 `content-foundry-backup`(`Jenkinsfile-backup`)이 매일 새벽 4
 - 역할마다 Compose 프로젝트와 기본 네트워크가 따로다. API는 `content-foundry` 네트워크에서 온 `X-Forwarded-For`를 믿으므로(`AUTH_TRUSTED_PROXIES`) 두 역할을 그 네트워크에 넣지 않는다.
 - 두 역할에는 웹 서버가 없어 healthcheck도 없다. `up --wait`는 컨테이너가 시작하기만 하면 성공으로 끝나고, 설정이 틀려 재시작을 되풀이해도 0을 돌려준다. [기동은 로그로 확인한다](#올리는-순서).
 - 하나씩만 띄운다.
-- worker는 실패해도 세 번까지만 다시 뜬다. 메모리를 넘기는 작업이 있으면 죽을 때마다 작업이 하나씩 `RUNNING`으로 남기 때문이다. 자동 회수(#21)가 들어오면 다른 역할과 같은 `unless-stopped`로 바꾼다. 그 전에는 서버를 재부팅한 뒤 worker를 손으로 올린다.
+- worker의 재시작 정책은 `on-failure:3`이다. 한도를 넘겨 멈추거나 서버를 재부팅하면 기동 상태를 확인하고 필요하면 손으로 올린다. 프로세스 재시작과 작업 회수는 별개다. orchestrator가 만료된 lease를 회수한다.
+
+### 작업 이미지 CI
+
+[`worker-image-ci`](../.github/workflows/worker-image-ci.yml)는 저장소 루트에서 다음 명령을 실행한다. Docker Compose 2.24.4 이상과 메모리 제한을 적용하는 cgroup v2가 필요하다. 이미지는 로컬에서만 쓰고 레지스트리에 올리지 않는다.
+
+```bash
+docker build -f backend/apps/api/api.Dockerfile -t cf-api:smoke .
+bash .github/scripts/worker-image-smoke.sh cf-api:smoke
+docker build -f workers/render/render.Dockerfile -t cf-render:smoke .
+bash .github/scripts/render-image-smoke.sh cf-render:smoke
+```
+
+- 공통으로 UID 10001, 이미지 환경 변수의 인증 관련 이름과 `/app` 아래 인증 파일명을 검사한다. 임의의 소스에 들어 있는 비밀값까지 찾는 검사는 아니다.
+- API가 임시 PostgreSQL을 초기화한다. orchestrator와 worker는 격리된 Kafka와 출처 없는 수집 작업으로 시험한다. 호스트 포트를 열지 않고 임시 네트워크와 볼륨은 종료할 때 지운다. 공유 Kafka의 TLS·인증이나 운영 ACL은 검증하지 않는다.
+- P1-06·07 회귀 시험은 작업의 첫 조회를 잠근 뒤 worker의 512MiB 한도를 확인하고 시험용 공유 메모리를 채운다. Docker OOM 이벤트, 자동 재시작, 같은 작업의 `LEASE_EXPIRED`와 `SUCCEEDED`를 차례로 확인한다. 메모리 제어가 없는 로컬에서는 마지막 인자로 `kill`을 붙여 SIGKILL과 수동 재기동으로 회수만 확인할 수 있다.
+- 두 번째 작업은 SIGTERM으로 Kafka 구독이 끝나는 것을 확인한 뒤 잠금을 풀어 첫 시도에 완료되는지 본다. 렌더는 Chromium 실행 중 종료를 확인하고, 새 볼륨에서 네트워크 없이 5초 한글 영상과 캡처를 만든다.
 
 ### 역할별 환경 변수
 
@@ -509,13 +525,13 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 
 토픽, 계정, 권한은 Infra 레포에서 만든다. 아래에 없는 권한은 주지 않는다.
 
-**Kafka** — 이름은 `content-foundry.<env>.` 뒤에 아래 값을 붙인다. 토픽 목록과 보존 기간의 정본은 [`contracts/kafka/topics.txt`](../contracts/kafka/topics.txt)다. 토픽마다 `.dlt`를 함께 만든다. 계정은 환경과 역할마다 따로 둔다.
+**Kafka** — 이름은 `content-foundry.<env>.` 뒤에 아래 값을 붙인다. 토픽 목록과 보존 기간의 정본은 [`contracts/kafka/topics.txt`](../contracts/kafka/topics.txt)다. 작업 토픽과 `workflow.events.v1`에만 `.dlt`를 함께 만들고 14일 보관한다. 알림에는 만들지 않는다. 계정은 환경과 역할마다 따로 둔다.
 
 | 계정 | 권한 | 대상 |
 | --- | --- | --- |
 | orchestrator | 토픽 `Write` | `topics.txt`의 13개 토픽. 다른 역할이 남긴 이벤트도 orchestrator만 발행한다. 아직 쓰지 않는 토픽까지 미리 주는 것은, 하나라도 빠지면 다른 명령의 발행까지 늦어지기 때문이다 |
 | orchestrator | 토픽 `Read`, 그룹 `Read` | `workflow.events.v1`은 그룹 `orchestrator-v1`, `workflow.notifications.v1`은 그룹 `notification-v1` |
-| worker | 토픽 `Read`, 그룹 `Read` | 아래 표의 토픽과 그룹. 코드에 작업이 들어온 것부터 준다 |
+| worker | 토픽 `Read`, 그룹 `Read` | 현재는 `job.discovery.v1`과 `discovery-v1`만 사용한다. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
 | API, 화면 서버, 렌더 | 없음 | Kafka에 접속하지 않는다 |
 
 | 작업 토픽 | 그룹 | 작업 토픽 | 그룹 |
@@ -528,7 +544,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `job.speech.v1` | `speech-v1` | | |
 
 - Kafka는 `Read`나 `Write`가 있으면 `Describe`도 허용한다. 토픽 생성, 설정 변경, `IdempotentWrite` 같은 클러스터 권한은 필요 없다.
-- `.dlt`에 쓰는 계정은 #21에서 정한다. 그 전에는 아무에게도 주지 않는다.
+- orchestrator는 `workflow.events.v1.dlt`에, worker는 구독하는 작업 토픽의 `.dlt`에만 `Write`를 받는다. DLT의 `Read`는 운영자에게만 준다.
 - 토픽과 권한을 먼저 만들고 앱을 올린다. 토픽 하나만 빠져도 그 토픽의 행이 쌓이면서 다른 작업 명령의 발행까지 늦어진다([Relay](workflow-design.md#relay)). 권한이 없으면 앱은 끝나지 않고 30초마다 다시 구독하므로, 권한을 준 뒤 재시작하지 않아도 된다.
 
 **그 밖의 자원**
@@ -547,7 +563,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 새 버전으로 바꿀 때는 작업을 비워 멈춘 뒤 API, orchestrator, worker 순서로 올린다. API가 migration을 맡고, 새 종류의 이벤트를 이전 orchestrator가 받으면 처리하지 않고 넘겨 버리기 때문이다. 처음 올릴 때는 3번부터 한다.
 
 1. orchestrator를 멈춘다. 새 명령이 나가지 않고 DB의 outbox에 쌓인다.
-2. worker가 받은 작업을 모두 끝낼 때까지 기다렸다가 멈춘다. 작업 그룹의 lag가 0이고 `SELECT count(*) FROM jobs WHERE status = 'RUNNING'`도 0이어야 한다. 그 전에 멈추면 20초 안에 끝나지 않은 작업이 중단되고 `RUNNING`으로 남는데, 되살리는 기능은 #21에서 들어온다.
+2. worker가 받은 작업을 모두 끝낼 때까지 기다렸다가 멈춘다. 작업 그룹의 lag가 0이고 `SELECT count(*) FROM jobs WHERE status = 'RUNNING'`도 0이어야 한다. 그 전에 멈추면 20초 안에 끝나지 않은 작업이 중단될 수 있다. lease가 만료되면 orchestrator가 남은 시도와 외부 효과 여부에 따라 재실행, 실패 또는 대조 대기로 처리한다.
 3. API를 올린다. healthy가 되지 않으면 migration이 끝나지 않은 것이므로 다음으로 가지 않는다.
 4. orchestrator를 올리고 아래 표로 확인한다.
 5. worker를 올리고 다시 확인한다.
@@ -592,7 +608,7 @@ orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤
 | 조건 | 맡을 곳 |
 | --- | --- |
 | 공유 Kafka의 SASL_SSL, SCRAM 설정을 앱이 읽게 하기 | 이슈 #77에 선택지를 남김 |
-| 메모리 한도를 넘어 죽은 worker의 작업 복구 | #21. 그 전에는 작업이 `RUNNING`으로 남고, worker는 세 번까지만 다시 뜬다 |
+| worker 자동 재시작 정책 | [작업 이미지 CI](#작업-이미지-ci)의 OOM 복구와 종료를 확인한 뒤 `unless-stopped`로 전환한다 |
 | orchestrator와 worker의 DB 계정을 나누고 쓰는 테이블만 허용 | 이 버전의 worker를 배포하기 전. 등록한 피드에 접속하므로 외부에서 온 글을 읽는 프로세스가 앱 계정을 쓴다. 맡을 이슈가 아직 없다 |
 | 두 역할의 나가는 접속을 위 표의 대상으로 제한 | Infra 레포. 이 버전의 worker를 배포하기 전. 피드의 호스트는 정해져 있지 않으므로 worker는 내부 대역만 막는다. 앱도 내부 주소를 막지만 지금 Compose는 막지 않는다 |
 | Kotlin worker에서 렌더 부르기, 렌더 서버와 worker 사이의 파일 전달 | 렌더 작업을 붙이는 이슈 |
