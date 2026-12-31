@@ -259,7 +259,7 @@ function summary({ selectedMode, plans }: GenerationPlanPreview, now: number) {
   if (live.length > 0) {
     return `한도에 맞는 안(${live.map(({ mode }) => modes[mode]).join(', ')})이 대본을 승인할 때의 채널 제작 우선순위에 없습니다. ` +
       '그 안으로 만들려면 채널 제작 설정에 넣고 대본을 고쳐 새 버전으로 승인받아야 합니다. 제작 우선순위만 바꾼 것은 고치지 않고 다시 승인할 수 없습니다. ' +
-      '새 버전의 검수를 요청하는 기능은 아직 없습니다.';
+      '새 버전을 저장하면 이 화면의 대본 아래에서 검수를 요청할 수 있습니다.';
   }
   return '한도에 맞는다고 확인된 안이 없습니다. 안마다 이유를 확인하세요.';
 }

@@ -13,6 +13,7 @@ import { recoverFocus } from '@/components/focus';
 import { voiceName } from '@/components/setup-readiness';
 import { alertBox, button, input, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
+import { UNLINKED_NOTICE } from './approval-context';
 import { readNow, SettingsLink } from './script-review';
 
 type Decision = components['schemas']['ScriptApprovalRequest']['decision'];
@@ -44,7 +45,7 @@ const RESULTS: Record<Decision, { done: string; same: string; next: string }> = 
   APPROVE: { done: '대본을 다시 승인했습니다.', same: '승인', next: '콘텐츠는 ‘파일 준비 중’ 단계부터 다시 진행합니다.' },
   REJECT: {
     done: '대본을 반려했습니다.', same: '반려',
-    next: '콘텐츠는 검수 전인 ‘대본 준비됨’으로 돌아갔습니다. 검수를 다시 요청하는 기능은 아직 없습니다.',
+    next: '콘텐츠는 검수 전인 ‘대본 준비됨’으로 돌아갔습니다. 대본 아래에서 검수를 다시 요청할 수 있습니다.',
   },
 };
 
@@ -73,7 +74,10 @@ function findLost({ decision, subjectHash, notes, before }: Lost, items: Read['i
 }
 
 /** 앞에서 한 결정이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
-function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined) {
+function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, state: ContentState) {
+  // 반려한 뒤 검수를 다시 요청했으면 반려의 결과는 지난 일이다
+  const asked = state === 'AWAITING_SCRIPT_REVIEW';
+  if (asked && sent?.state === 'done') return null;
   if (sent?.state === 'done') {
     const { done, next } = RESULTS[sent.decision];
     // 아직 앞의 조회이면 목록에 없다. 그 뒤에 다른 결정이 있으면 지난 결과다
@@ -85,7 +89,7 @@ function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined) {
     if (at !== null && at >= 0) {
       return (
         `응답을 받지 못했지만 다시 읽어 보니 같은 결정(${same})이 저장돼 있습니다. 다른 사람이 한 결정인지는 알 수 없습니다. ` +
-        (at > 0 ? '그 뒤에 다른 결정이 더 있습니다.' : next)
+        (at > 0 ? '그 뒤에 다른 결정이 더 있습니다.' : asked ? '' : next)
       );
     }
     // 아직 결정할 것이 남아 있으면 버튼 옆의 안내가 알린다
@@ -137,7 +141,7 @@ export function ScriptReapproval(props: Props) {
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent?.state === 'done' && !data?.items.some(({ approvalId }) => approvalId === sent.approvalId);
   const again = eligible && !behind ? data?.again : null;
-  const result = resultOf(memory, data);
+  const result = resultOf(memory, data, state);
   const failed = (eligible || sent?.state === 'lost') && !data && error && !denied ? error : null;
 
   // 버전이 바뀌면 구역이 새로 생겨 열어 둔 확인이 닫힌다. 말없이 닫히지 않게 앞에서 보인 것과 견준다
@@ -350,6 +354,7 @@ function Decisions({
           대본의 승인과 반려는 이 채널의 REVIEWER 이상만 할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을 새로 여세요.
         </p>
       )}
+      <p className="text-sm">{UNLINKED_NOTICE}</p>
       <ConfirmedAction label="대본 다시 승인" available={!problem && !forbidden && busy !== 'REJECT'} {...action('APPROVE')}>
         <p>
           버전 {revision.revisionNo}의 대본과 장면 {revision.sceneCount}개를 고치지 않고 다시 승인합니다. 함께 고정할 음성:{' '}
@@ -366,8 +371,8 @@ function Decisions({
       </ConfirmedAction>
       <ConfirmedAction label="대본 반려" available={invalid && !forbidden && busy !== 'APPROVE'} {...action('REJECT')}>
         <p>
-          버전 {revision.revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 검수를 다시 요청하는 기능은 아직 없어, 반려한
-          뒤에는 지금 이 화면에서 다시 승인할 수 없습니다.
+          버전 {revision.revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 다시 승인하려면
+          대본 아래에서 검수를 먼저 요청해야 합니다.
         </p>
         <div className="flex flex-col gap-1">
           <label htmlFor={notesId} className="font-medium">반려 메모 (선택)</label>

@@ -146,7 +146,7 @@ for (const width of [360, 1280]) {
 
     const reject = region.getByRole('button', { name: '대본 반려' });
     await reject.click();
-    await expect(region.getByRole('group', { name: '대본 반려 확인' })).toContainText('검수를 다시 요청하는 기능은 아직 없어');
+    await expect(region.getByRole('group', { name: '대본 반려 확인' })).toContainText('다시 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다');
     await region.getByLabel('반려 메모 (선택)').fill('근거를 다시 확인한 뒤 고칩니다');
     await tall(page);
     await expectNoOverflow(page);

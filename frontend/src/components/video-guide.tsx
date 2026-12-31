@@ -17,7 +17,7 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
       return {
         step: '대본·장면',
         note: currentRevision
-          ? '저장한 대본을 아래에서 읽어 보세요. 고칠 부분이 있으면 작업실에서 대본 전체나 한 장면을 수정하세요.'
+          ? '저장한 대본을 아래에서 읽어 보세요. 고칠 부분이 있으면 작업실에서 대본 전체나 한 장면을 수정하고, 다 읽었으면 대본 아래에서 검수를 요청하세요.'
           : '주제를 바탕으로 대본을 작성하세요. ChatGPT를 연결하지 않아도 요청을 복사하고 외부 답변을 가져올 수 있습니다.',
         label: currentRevision ? '대본·장면 수정하기' : '대본 작성하기',
         href: draft,
