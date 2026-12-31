@@ -142,6 +142,7 @@ class ApiErrorContractTest @Autowired constructor(
         }
         assertError(400, "VALIDATION_FAILED", createTopic(port, admin, id), "channelId")
         assertError(400, "VALIDATION_FAILED", createContent(port, admin, id), "topicId")
+        assertError(400, "VALIDATION_FAILED", startResearch("""{"subjectVersion":0}""", id), "topicId")
         assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/$id/contents"), "channelId")
         assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id"), "contentId")
         assertError(400, "VALIDATION_FAILED", get("/api/v1/contents/$id/revisions/1"), "contentId")
@@ -275,7 +276,10 @@ class ApiErrorContractTest @Autowired constructor(
         listOf(conversations to "{}", messages to """{"text":"a"}""").forEach { (path, body) ->
             assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers, body = body), "Idempotency-Key")
         }
-        listOf("jobs/${UUID.randomUUID()}/reconcile", "revisions/${UUID.randomUUID()}/script-approvals").forEach {
+        listOf(
+            "jobs/${UUID.randomUUID()}/reconcile", "revisions/${UUID.randomUUID()}/script-approvals",
+            "topics/${UUID.randomUUID()}/research-jobs",
+        ).forEach {
             val decision = request(port, "POST", "/api/v1/$it", *admin.headers, body = "{}")
             assertError(400, "VALIDATION_FAILED", decision, "Idempotency-Key")
         }
@@ -337,6 +341,28 @@ class ApiErrorContractTest @Autowired constructor(
         val contract = Contracts.violations(Contracts.openApiSchema("EvidenceApprovalRequest"), Contracts.json.readTree(sent))
         assertTrue(contract.isNotEmpty(), sent)
         assertError(400, "VALIDATION_FAILED", decideEvidence(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
+    }
+
+    /** 계약도 같은 본문을 거절한다. 조사한 적이 없는 주제의 0 은 받는다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/subjectVersion'""",
+            """'{"subjectVersion":null}' | '/subjectVersion'""",
+            """'{"subjectVersion":-1}' | '/subjectVersion'""",
+            """'{"subjectVersion":"0"}' | '/subjectVersion'""",
+            """'{"subjectVersion":0.5}' | '/subjectVersion'""",
+            """'{"subjectVersion":2147483648}' | '/subjectVersion'""",
+            """'{"subjectVersion":0,"topicId":"a"}' | '/topicId'""",
+        ],
+    )
+    fun `a research request is checked before the topic is looked up`(body: String, paths: String) {
+        val contract = Contracts.violations(Contracts.openApiSchema("ResearchJobCreate"), Contracts.json.readTree(body))
+        assertTrue(contract.isNotEmpty(), body)
+        assertError(400, "VALIDATION_FAILED", startResearch(body), *paths.split(",").toTypedArray())
+        // H2 에는 테이블이 없어 형식을 지나면 500 이다
+        assertError(500, "INTERNAL_ERROR", startResearch("""{"subjectVersion":0}"""))
     }
 
     /** 계약의 schema 로 적지 않은 글자다. 여기서 걸리지 않으면 DB 가 거절해 500 이 된다. */
@@ -408,6 +434,8 @@ class ApiErrorContractTest @Autowired constructor(
         "status=READY&status=READY, status",
         "contentId=1, contentId",
         "contentId=, contentId",
+        "topicId=1, topicId",
+        "topicId=, topicId",
         "limit=0, limit",
         "cursor=1, cursor",
     )
@@ -481,6 +509,10 @@ class ApiErrorContractTest @Autowired constructor(
 
     private fun postJob(path: String, body: String) =
         request(port, "POST", "/api/v1/jobs/$path", *admin.headers, "Idempotency-Key", randomKey(), body = body)
+
+    private fun startResearch(body: String, topic: Any = UUID.randomUUID()) = request(
+        port, "POST", "/api/v1/topics/$topic/research-jobs", *admin.headers, "Idempotency-Key", randomKey(), body = body,
+    )
 
     private fun postTopic(body: String) = request(
         port, "POST", "/api/v1/channels/${UUID.randomUUID()}/topics", *admin.headers,

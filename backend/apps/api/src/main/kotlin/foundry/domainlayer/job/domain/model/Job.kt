@@ -28,6 +28,9 @@ enum class JobType(
     /** 읽기만 하는 수집이다. */
     DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED", "discovery-v1", externalEffect = false),
 
+    /** 주제를 검색해 읽고 근거를 정리한다. 구독에 보낸 요청의 답을 잃으면 조회할 방법이 없어 자동으로 다시 실행하지 않는다. */
+    TOPIC_RESEARCH("job.research.v1", "TOPIC_RESEARCH_REQUESTED", "research-v1", externalEffect = true),
+
     /** 승인된 대본의 음성 한 줄을 사서 저장한다. */
     NARRATION_LINE("job.speech.v1", "NARRATION_LINE_REQUESTED", "speech-v1", externalEffect = true),
 
@@ -44,7 +47,10 @@ enum class JobType(
  */
 data class JobRevision(val contentId: UUID, val id: UUID, val no: Int, val approvalId: UUID)
 
-/** [revision] 이 null 이면 채널이 대상이다. */
+/** 주제가 대상인 작업. [researchRevision] 은 접수할 때 가장 최근 조사 회차이고 조사한 적이 없으면 0 이다. 작업의 `subject_version` 이다. */
+data class JobTopic(val id: UUID, val researchRevision: Int)
+
+/** [revision] 과 [topic] 이 모두 null 이면 채널이 대상이다. 둘이 함께 있지는 않다. */
 data class Job(
     val id: UUID,
     val channelId: UUID,
@@ -58,6 +64,7 @@ data class Job(
     val createdAt: Instant,
     val updatedAt: Instant,
     val revision: JobRevision? = null,
+    val topic: JobTopic? = null,
     val attempts: List<JobAttempt> = emptyList(),
     /** 조회 시 채널이나 이 작업의 revision이 속한 콘텐츠가 보관되어 있다. */
     val targetArchived: Boolean = false,

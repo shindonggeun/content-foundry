@@ -44,6 +44,9 @@ class JobIntake(
     /** 작업의 지금 상태. 이 채널의 작업이 아니면 null. 잠그지 않으며 트랜잭션 밖에서도 부를 수 있다. */
     fun find(channelId: UUID, jobId: UUID): Job? = jobs.find(channelId, jobId)
 
+    /** 주제에 아직 끝나지 않은 [type] 작업이 있다. 부르는 쪽이 주제를 잠그면 그 사이 새로 접수되지 않는다. */
+    fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean = jobs.hasUnfinished(channelId, topicId, type)
+
     /**
      * 새 작업으로 갈아 끼울 앞 작업을 취소하고, 취소한 것을 돌려준다. 끝났거나 이 채널의 것이 아닌 작업은 그대로 둔다.
      *

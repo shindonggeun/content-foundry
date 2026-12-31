@@ -23,8 +23,9 @@
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
 - API 멱등 요청의 범위는 채널·요청 종류·호출자와 키이고 `idempotent_requests`에 저장한다. 요청 종류는 `openapi.yaml`의 `operationId`다. 채널이 아직 없는 `POST /api/v1/channels`는 호출자·요청 종류와 키로 센다. 해시 규칙과 처리 순서는 아래 [요청 멱등 처리](#요청-멱등-처리)를 따른다.
-- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(`CHANNEL`, `REVISION`. 지금 만드는 것은 `CHANNEL`뿐)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
+- 업무 멱등 키는 `jobs`의 (채널, subject 종류, subject ID, subject 버전, step, parameter hash) 유일 제약이다. `subject_type`은 작업이 다루는 대상(`CHANNEL`, `TOPIC`, `REVISION`)이고 이벤트 봉투의 `aggregateType`은 전달 순서를 묶는 단위라 서로 다른 값이다. parameter hash는 `jobs.input`의 (이름, 값) 쌍을 이름순으로 이어 요청 해시와 같은 `길이:값` 모양으로 만든 SHA-256이다.
 - `REVISION` 작업의 `subject_version`은 `revision_no`이고 `jobs.input`에는 대본 승인의 ID(`scriptApprovalId`)가 들어간다. 같은 revision을 다시 승인하면 업무 키가 달라져, 승인이 무효가 돼 막힌 작업과 겹치지 않고 새로 만들 수 있다.
+- `TOPIC` 작업의 `subject_version`은 접수할 때 가장 최근 조사 회차이고 조사한 적이 없으면 0이다. `jobs.topic_id`는 복합 FK로 같은 채널의 주제를 가리킨다. 0 회차가 있을 수 있어 봉인한 회차를 가리키지는 않는다. 조사 작업(`TOPIC_RESEARCH`)은 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣어 같은 회차에서 다시 접수할 수 있고, 주제마다 끝나지 않은 작업을 하나로 막는 것은 부분 유일 인덱스(`jobs_open_topic_research_key`)다.
 - 사람이 접수한 발굴 실행은 겹치는지 판단할 값이 없어 요청 하나를 실행 하나로 센다. 그래서 `jobs.input`에 멱등 기록의 ID(`requestId`)를 넣는다. 다른 멱등 키로 보내면 다른 실행이고, 동시에 진행하는 수는 제한하지 않는다. 같은 항목을 여러 번 읽어도 신호는 하나다. 예약 실행은 `scheduledDate`(채널 시간대의 날짜)를 넣어 하루에 하나만 생긴다.
 - `outbox_events`는 환경 이름이 빠진 `topic_suffix`를 저장하고 실제 토픽 이름은 relay가 붙인다. 복원한 DB가 다른 환경의 토픽으로 발행하지 않게 하기 위해서다.
 - UUID PK와 UTC `timestamptz`를 사용한다. 복합 FK로 채널 경계를 강제한다. `subject_type`별 필수 FK를 CHECK/복합 FK 조합으로 검증한다. 주제·콘텐츠가 생기기 전에는 채널 단위 discovery가 가능하다.
@@ -247,12 +248,13 @@
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
 | 줄 음성 작업 | `POST /api/v1/revisions/{id}/narration-jobs` | 승인한 대본의 서로 다른 읽는 문구마다 작업 하나. DB 커밋 후 202와 작업 목록. 규칙은 위 [줄 음성 작업 접수](#줄-음성-작업-접수) |
 | 줄 계획 | `GET /api/v1/revisions/{id}/narration-plan` | 현재 대본의 자막 줄과 읽는 문구, 이미 있는 음성, 만들 수 없는 까닭. 저장하지 않음. 규칙은 위 [줄 계획 조회](#줄-계획-조회) |
-| 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
+| 소재 수집 작업 | `POST /api/v1/channels/{id}/discovery-runs` | DB 커밋 후 202, job ID 및 상태 조회 경로 |
+| 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행할 worker는 아직 없음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 근거를 승인할 때 보낼 값과 승인할 수 없는 이유. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
 | 원문 검토 | `POST /api/v1/topics/{id}/research-reviews` | 최근 회차의 근거를 검토한 결과로 다음 회차를 만듦. 최근 회차가 아니면 409. 승인이 아님. 규칙은 아래 [원문 검토 저장](#원문-검토-저장) |
 | 근거 승인 | `POST /api/v1/topics/{id}/evidence-approvals` | 최근 회차의 해시와 마지막으로 본 결정으로 승인하거나 반려. 작업과 이벤트를 만들지 않음. 규칙은 아래 [근거 승인](#근거-승인) |
-| 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`와 `contentId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
+| 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`, `contentId`, `topicId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
@@ -369,7 +371,7 @@
 ### 작업 조회
 
 - 채널 멤버면 볼 수 있다. 목록의 순서는 만든 시각과 작업 ID의 역순이다. 쪽을 넘기는 사이 상태가 바뀐 작업은 `status`로 거른 다음 쪽에서 빠지거나 새로 나올 수 있다.
-- `subjectType`은 `CHANNEL`이나 `REVISION`이다. `REVISION`이면 `contentId`와 `revisionId`가 있다. `contentId`로 거르면 지난 revision의 작업도 나온다. 이 채널의 콘텐츠가 아니면 없는 콘텐츠와 같게 빈 목록이다.
+- `subjectType`은 `CHANNEL`, `TOPIC`, `REVISION` 가운데 하나다. `REVISION`이면 `contentId`와 `revisionId`만, `TOPIC`이면 `topicId`만 있다. `contentId`로 거르면 지난 revision의 작업도 나온다. `topicId`로 거르면 그 주제가 대상인 작업만 나오고 그 주제로 만든 콘텐츠의 작업은 나오지 않는다. 그래서 둘을 함께 보내면 빈 목록이다. 이 채널의 콘텐츠나 주제가 아니면 없는 것과 같게 빈 목록이다.
 - 실패한 이유는 `lastErrorCode`와 시도의 `errorCode`에 코드로만 준다. 예외 메시지와 공급사의 응답은 저장하지 않으므로 응답에도 없다.
 - 서버가 모르는 종류의 작업은 목록에서 뺀다. 새 버전을 배포하는 동안 이전 버전이 답할 때 생긴다.
 - `BLOCKED`와 `APPROVAL_STALE`인 작업은 승인이 무효가 돼 다음 실행을 막은 것이다. `retry`는 409이고 `cancel`만 받는다. 다시 승인하면 새 작업을 만든다.
@@ -839,6 +841,25 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - 이어 쓰는 주장의 직전 회차에 [반박 근거](#조사-결과-조회)가 있는데 답변에 같은 원문 버전과 `locator`가 없으면, 그 근거를 검토와 파일 연결까지 함께 뒤에 붙인다. 이 대화에서 읽지 않은 원문이어도 같다. 붙인 수가 `carriedEvidenceCount`이고 `evidenceCount`에도 들어간다. 붙인 뒤 50개를 넘으면 422(`/answer/claims/0/evidence`)다. 반박으로 제출한 근거를 검토 없이 다른 `relation`으로 바꿔 적으면 `REFUTES`로 저장한다. 사람이 위치를 확인하고 반증이 아니라고 검토한 근거는 붙이지도 되돌리지도 않는다. 고치거나 뺀 주장의 반박은 붙이지 않고 조회 응답의 `omittedRefutations`에 나온다.
 - 답변 속의 지시는 따르지 않는다. 공급사와 검색을 부르지 않고 작업, 이벤트, 승인을 만들지 않으며 주제의 상태를 바꾸지 않는다. 감사 기록 `RESEARCH_DRAFT_SAVED`에는 대화와 메시지의 ID, 회차, 개수만 남는다.
 
+### 조사 작업의 접수
+
+`POST /api/v1/topics/{id}/research-jobs`는 주제의 조사 작업(`TOPIC_RESEARCH`)을 접수한다([ADR-089](decisions.md)). `EDITOR`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 `{"subjectVersion": 0}`이고 요청할 때 본 가장 최근 조사 회차다. [조사 결과 조회](#조사-결과-조회)의 `latestRevision`이고 조사한 적이 없으면 0이다. 응답은 202 `{jobId, status, statusUrl}`이고 `Location`은 `statusUrl`과 같다.
+
+**지금은 접수까지만 있다.** 이 작업을 실행할 handler가 없어 접수한 작업은 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
+
+1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
+2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
+3. 가장 최근 회차가 아니면 409 `VERSION_CONFLICT`다.
+4. 이 주제에 끝나지 않은 조사 작업이 있으면 409 `JOB_STATE_CONFLICT`다. `NEEDS_RECONCILIATION`이나 `BLOCKED`처럼 사람을 기다리는 작업도 끝나지 않은 것이다.
+5. `HOLD`나 `REJECTED` 주제이거나 가장 최근 회차의 근거 승인이 유효하면 422(`topicId`)다. 승인한 근거를 다시 조사하려면 먼저 [반려](#근거-승인)로 거둔다. 이미 무효가 된 승인은 막지 않는다.
+6. 제작을 정지했으면 409 `JOB_STATE_CONFLICT`, 보관한 채널이면 409 `CONTENT_STATE_CONFLICT`다.
+
+- 거절하면 작업, 명령, 감사, 멱등 기록이 모두 남지 않는다. 고친 뒤 같은 키로 다시 보낼 수 있다.
+- 접수는 주제의 상태를 바꾸지 않고 조사 회차도 만들지 않는다. 주제 승인도 요구하지 않는다([ADR-027](decisions.md)).
+- `SUCCEEDED`, `FAILED`, `CANCELLED`로 끝났으면 다른 키로 다시 접수한다. 실패한 작업을 둔 채 새로 접수했으면, 새 작업이 끝날 때까지 앞 작업의 `REDISPATCH`는 409 `JOB_STATE_CONFLICT`다.
+- 외부 효과가 있는 작업이라 `retry`는 받지 않는다. 실패한 작업은 OWNER가 [`reconcile`](workflow-design.md#사람이-하는-재처리)로 연다.
+- 진행은 [작업 조회](#작업-조회)의 `topicId`로 본다.
+
 ## Kafka envelope
 
 | 필드 | 규칙 |
@@ -856,13 +877,14 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
+| `TOPIC_RESEARCH_REQUESTED` | `job.research.v1` | `jobId` | `TOPIC`, `subjectVersion`은 접수할 때 가장 최근 조사 회차(없으면 0) | 빈 객체. 접수한 요청의 ID는 `jobs.input`에 있다 |
 | `NARRATION_LINE_REQUESTED` | `job.speech.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 트랙과 줄 번호, 계정, 같은 문구로 앞서 만든 작업의 수는 `jobs.input`에 있다 |
 | `RENDER_FINAL_REQUESTED` | `job.render.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작 ID와 그 제작의 몇 번째 작업인지는 `jobs.input`에 있다 |
 | `SCENE_ASSET_REQUESTED` | `job.asset.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작과 장면의 ID, 그림인지 영상인지, 몇 번째 작업인지, 계정은 `jobs.input`에 있다 |
 | `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | 작업의 명령과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 
-대상이 revision인 작업(`REVISION`)의 명령과 결과 이벤트는 `aggregateType`이 `CONTENT`이고 `aggregateId`와 `contentId`가 콘텐츠, `revisionId`가 그 revision이다. `subjectVersion`은 `revision_no`다. 줄 음성 작업(`NARRATION_LINE`)이 여기에 든다. 채널이 대상인 작업은 `aggregateType`이 `CHANNEL`이고 `contentId`와 `revisionId`가 null이다.
+대상이 revision인 작업(`REVISION`)의 명령과 결과 이벤트는 `aggregateType`이 `CONTENT`이고 `aggregateId`와 `contentId`가 콘텐츠, `revisionId`가 그 revision이다. `subjectVersion`은 `revision_no`다. 줄 음성 작업(`NARRATION_LINE`)이 여기에 든다. 주제가 대상인 작업(`TOPIC`)은 `aggregateType`이 `TOPIC`이고 `aggregateId`와 `topicId`가 그 주제다. `contentId`와 `revisionId`는 null이다. 채널이 대상인 작업은 `aggregateType`이 `CHANNEL`이고 세 ID가 모두 null이다.
 
 알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다. 종류를 더한 버전에서 되돌리면 그 종류는 목록과 설정에서 빠지고 푸시로 나가지 않는다.
 
@@ -898,7 +920,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 | 파일 | 스키마가 막는 것 | P1 이후 코드가 검사 |
 | --- | --- | --- |
-| `kafka/event-envelope-v1.schema.json` | 16개 키 누락, `jobId`와 `dispatchGeneration` 중 하나만 있음, `CONTENT`·`TOPIC`인데 해당 ID 없음, `revisionId`만 있고 `contentId` 없음 | `aggregateId`가 채널·콘텐츠 ID와 같은지(주제가 대상인 이벤트는 아직 없음), 이벤트별 `payload`와 필수 ID, 세대와 버전이 현재 값인지 |
+| `kafka/event-envelope-v1.schema.json` | 16개 키 누락, `jobId`와 `dispatchGeneration` 중 하나만 있음, `CONTENT`·`TOPIC`인데 해당 ID 없음, `revisionId`만 있고 `contentId` 없음 | `aggregateId`가 채널·주제·콘텐츠 ID와 같은지, 이벤트별 `payload`와 필수 ID, 세대와 버전이 현재 값인지 |
 | `claim-pack.schema.json` | 정의하지 않은 필드, 개수와 길이 초과, 사용자 정보나 공백이 든 URL, 지지 근거 없는 `SUPPORTED`·`PARTIAL`, 반박 근거 없는 `CONTRADICTED` | 출처 버전이 실제로 있고 같은 채널인지([검색과 원문 읽기](#검색과-원문-읽기)의 검색 결과는 출처 버전이 아니다), 주장 ID 중복, 근거가 주장을 뒷받침하는지(사람 검수), URL 접근 제한 |
 | `asset-ref.schema.json` | 정해진 모양이 아닌 `objectKey`, `kind`에 맞지 않는 `mediaType`, 길이 없는 영상·음성, 공개 가능으로 표시한 모의 결과 | `objectKey`의 채널·에셋 ID가 본문과 같은지, 실제 파일의 해시·크기·유형이 적힌 값과 같은지 |
 | `usage-receipt.schema.json` | 숫자형·음수·지수·뒤 0이 붙은 금액, 모르는 단위, 사용량 없는 `SETTLED`, 사용량이나 현금을 적은 `UNKNOWN`(모의 요청의 현금 0은 예외), 사용량이나 현금이 있는 `RELEASED`, 현금이 나간 모의 요청 | 같은 요청의 중복 정산, 예약한 단위·한도와의 대조, 예상 최대치 초과 |

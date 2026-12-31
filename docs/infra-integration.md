@@ -159,6 +159,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
 | `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
+| `RESEARCH_JOB_ACCEPT` | | 주제의 조사 작업 접수(#48). `true`일 때만 받는다. 조사할 worker가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
@@ -486,6 +487,17 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 끌 때는 `FIRST_REVIEW_ACCEPT`를 먼저 비운다. 켠 채 worker만 내리면 접수한 작업은 `READY`로 남고 콘텐츠는 `RENDER_READY`다. 명령은 7일 뒤 토픽에서 사라지며, 그때는 OWNER가 `REDISPATCH`한다. 기다리는 동안 그 제작의 영상은 지울 수 없고 콘텐츠도 보관할 수 없다. 작업을 취소하면 풀린다.
 
 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `RENDER_FINAL` 작업을 취소한다. 이전 API는 이 종류의 작업 조회와 취소를 500으로 끝내고, 이전 orchestrator는 만료된 작업을 그대로 둔다. 완성본과 제작은 지우지 않는다.
+
+### 조사 작업을 켜기 전에
+
+아직 켜지 않는다. `TOPIC_RESEARCH`를 실행할 handler가 없어, API에 `RESEARCH_JOB_ACCEPT=true`를 적으면 접수한 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. handler가 생기면 아래 순서로 켠다.
+
+1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
+2. orchestrator를 이 종류를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않는다.
+3. handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
+4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
+
+끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있고 취소할 수 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 취소한다. 이전 API는 이 종류의 작업 조회와 취소를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
 
 ### 작업 역할 되돌리기
 

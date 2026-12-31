@@ -71,11 +71,16 @@ class EventEnvelope(
             occurredAt = occurredAt,
             traceId = job.traceId,
             channelId = job.channelId,
-            aggregateType = if (job.revision == null) "CHANNEL" else "CONTENT",
-            aggregateId = job.revision?.contentId ?: job.channelId,
+            aggregateType = when {
+                job.revision != null -> "CONTENT"
+                job.topic != null -> "TOPIC"
+                else -> "CHANNEL"
+            },
+            aggregateId = job.revision?.contentId ?: job.topic?.id ?: job.channelId,
             subjectVersion = job.subjectVersion,
             jobId = job.id,
             dispatchGeneration = job.dispatchGeneration,
+            topicId = job.topic?.id,
             contentId = job.revision?.contentId,
             revisionId = job.revision?.id,
             causationId = causationId,

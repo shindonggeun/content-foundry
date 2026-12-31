@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.notification.domain.model.DeliveryStatus
 import foundry.domainlayer.notification.domain.model.NotificationKind
 import foundry.domainlayer.notification.domain.model.SubjectType
@@ -36,7 +37,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -551,12 +552,91 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel)
         rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel, "revision_id" to null)
         rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel, "script_approval_id" to null)
+        rejected("subject", "topic_id" to topic(channel))
         rejected("revision_fk", "subject_version" to 2)
         rejected("revision_fk", "subject_id" to foreign, "revision_id" to foreign)
         rejected("script_approval_fk", "script_approval_id" to UUID.randomUUID())
         rejected("script_approval_fk", "script_approval_id" to approval(channel, sibling))
         rejected("script_approval_fk", "script_approval_id" to approval(other, foreign))
         insert("jobs", job)
+    }
+
+    @Test
+    fun `topic jobs name their topic and nothing else`() {
+        val (channel, other) = List(2) { channel() }
+        val (topic, sibling) = List(2) { topic(channel) }
+        val foreign = topic(other)
+        val revision = revision(channel, content(channel))
+        val approval = approvalRow(channel, revision, user()).also { insert("approvals", it) }["id"]
+        val job = topicJob(channel, topic)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("jobs_$constraint") { insert("jobs", job + changes) }
+        rejected("subject", "topic_id" to null)
+        rejected("subject", "subject_id" to sibling)
+        rejected("subject", "subject_id" to channel)
+        rejected("subject", "subject_type" to "CHANNEL")
+        rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel)
+        rejected("subject", "revision_id" to revision)
+        rejected("subject", "script_approval_id" to approval)
+        rejected("subject", "revision_id" to revision, "script_approval_id" to approval)
+        rejected("topic_fk", "subject_id" to foreign, "topic_id" to foreign)
+        rejected("topic_fk", "subject_id" to channel, "topic_id" to channel)
+        rejected("subject_version", "subject_version" to -1)
+        // 봉인한 회차가 없어도 되고, 접수할 때의 회차를 적는다
+        insert("jobs", job)
+        insert("jobs", topicJob(channel, sibling) + ("subject_version" to 3))
+    }
+
+    /** 사람을 기다리는 작업도 끝나지 않은 것이다. 다시 열 때도 같은 제약이 막는다. */
+    @Test
+    fun `a topic has one unfinished research job`() {
+        val channel = channel()
+        val topic = topic(channel)
+        fun add(status: String, vararg changes: Pair<String, Any?>): UUID =
+            (topicJob(channel, topic) + ("status" to status) + changes).let { insert("jobs", it); it["id"] as UUID }
+        val ended = listOf("SUCCEEDED", "FAILED", "CANCELLED").map { add(it) }
+        val open = add("READY")
+        val lease = mapOf("lease_token" to UUID.randomUUID(), "worker_id" to "worker-1", "lease_until" to EPOCH)
+        val unfinished = JobStatus.entries.map { it.name } - listOf("SUCCEEDED", "FAILED", "CANCELLED")
+        unfinished.forEach { status ->
+            val leased = if (status == "RUNNING") lease.toList().toTypedArray() else emptyArray()
+            jdbc.sql("UPDATE jobs SET status = 'FAILED' WHERE id = ?").param(open).update()
+            val waiting = add(status, *leased)
+            assertRejected("jobs_open_topic_research_key") { add("READY") }
+            assertRejected("jobs_open_topic_research_key") {
+                jdbc.sql("UPDATE jobs SET status = 'READY' WHERE id = ?").param(ended[1]).update()
+            }
+            jdbc.sql("DELETE FROM jobs WHERE id = ?").param(waiting).update()
+        }
+        add("READY")
+        // 다른 주제와 다른 종류는 막지 않는다
+        insert("jobs", topicJob(channel, topic(channel)))
+        add("READY", "type" to "OTHER_TOPIC_JOB")
+    }
+
+    /** V41 은 jobs 의 CHECK 를 바꾼다. 있던 작업이 맞아야 하고, topic_id 를 모르는 이전 앱도 새 schema 에서 작업을 만든다. */
+    @Test
+    fun `jobs written by the previous version still fit after V41`() = inSchema { schema, migrate ->
+        migrate("40")
+        fun writePrevious() = using(schema) {
+            val channel = channel()
+            insertJob(channel)
+            val revision = revision(channel, content(channel))
+            val approval = approvalRow(channel, revision, user()).also { insert("approvals", it) }
+            insert(
+                "jobs",
+                job(channel) + mapOf(
+                    "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+                    "script_approval_id" to approval["id"],
+                ),
+            )
+        }
+        writePrevious()
+        migrate("41")
+        writePrevious()
+        assertEquals(
+            listOf(2, 2), listOf("CHANNEL", "REVISION").map { jdbc.count("$schema.jobs WHERE topic_id IS NULL AND subject_type = ?", it) },
+        )
     }
 
     /** 롤백한 이전 앱과 새 schema 가 함께 도는 동안에도 발굴 작업이 만들어져야 한다. */
@@ -1550,6 +1630,9 @@ class PostgresMigrationTest @Autowired constructor(
         "subject_version" to 0, "type" to "DISCOVERY_RUN", "parameter_hash" to stableHash(id.toString()),
         "status" to "READY", "trace_id" to "trace",
     )
+
+    private fun topicJob(channel: UUID, topic: UUID) =
+        job(channel) + mapOf("subject_type" to "TOPIC", "subject_id" to topic, "topic_id" to topic, "type" to "TOPIC_RESEARCH")
 
     private fun insertJob(channel: UUID): UUID = UUID.randomUUID().also { insert("jobs", job(channel, it)) }
 

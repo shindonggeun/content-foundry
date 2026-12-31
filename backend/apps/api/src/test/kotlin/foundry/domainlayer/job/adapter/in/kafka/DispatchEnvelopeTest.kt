@@ -5,6 +5,7 @@ import foundry.domainlayer.job.domain.model.EventEnvelope
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobTopic
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.job.domain.model.WorkflowEvents
@@ -116,6 +117,48 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         val hashes = listOf(null, revision, revision.copy(approvalId = UUID.randomUUID())).map { new(it).parameterHash }
         assertEquals(hashes.size, hashes.toSet().size)
         assertEquals(new(revision).parameterHash, new(revision.copy()).parameterHash)
+    }
+
+    /** 결과 이벤트의 key 도 주제다. */
+    @Test
+    fun `a job on a topic names its topic and keeps the input as it is`() {
+        val topic = JobTopic(UUID.randomUUID(), researchRevision = 4)
+        val job = job(JobType.TOPIC_RESEARCH, JobStatus.SUCCEEDED).copy(topic = topic)
+        listOf(EventEnvelope.requested(job, job.createdAt), EventEnvelope.result(job, causationId = null)).forEach {
+            val envelope = Contracts.json.readTree(json.writeValueAsString(it))
+            assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), envelope))
+            val expected = mapOf(
+                "aggregateType" to "TOPIC", "aggregateId" to "${topic.id}", "topicId" to "${topic.id}",
+                "channelId" to "${job.channelId}", "subjectVersion" to "4",
+            )
+            assertEquals(expected, expected.mapValues { (name, _) -> envelope[name].asString() })
+            assertTrue(envelope["contentId"].isNull && envelope["revisionId"].isNull)
+        }
+
+        val input = mapOf("requestId" to "1")
+        assertEquals(input, NewJob(job.id, job.channelId, job.type, input, "trace", topic = topic).input)
+        val revision = JobRevision(UUID.randomUUID(), UUID.randomUUID(), no = 1, approvalId = UUID.randomUUID())
+        assertThrows(IllegalArgumentException::class.java) {
+            NewJob(job.id, job.channelId, job.type, input, "trace", revision, topic)
+        }
+    }
+
+    /** worker 는 명령을, orchestrator 는 결과를 같은 규칙으로 읽는다. */
+    @Test
+    fun `an event about a topic must name that topic`() {
+        val topic = JobTopic(UUID.randomUUID(), researchRevision = 0)
+        val job = job(JobType.TOPIC_RESEARCH).copy(topic = topic)
+        val body = json.writeValueAsString(EventEnvelope.requested(job, job.createdAt))
+        assertEquals(job.id, json.readJobCommand(body, JobType.TOPIC_RESEARCH).jobId)
+        val broken = mapOf(
+            body.replace("\"topicId\":\"${topic.id}\"", "\"topicId\":null") to "topicId",
+            body.replace("\"topicId\":\"${topic.id}\"", "\"topicId\":\"${job.channelId}\"") to "aggregateId",
+            body.replace("\"aggregateId\":\"${topic.id}\"", "\"aggregateId\":\"${job.channelId}\"") to "aggregateId",
+        )
+        broken.forEach { (value, field) ->
+            val failure = assertThrows(RejectedEnvelopeException::class.java) { json.readJobCommand(value, JobType.TOPIC_RESEARCH) }
+            assertEquals(field, failure.field)
+        }
     }
 
     /** lease 회수가 끝낸 작업은 원인이 된 이벤트가 없다. */

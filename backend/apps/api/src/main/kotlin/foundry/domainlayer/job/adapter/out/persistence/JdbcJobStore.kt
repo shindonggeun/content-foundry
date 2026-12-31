@@ -10,6 +10,7 @@ import foundry.domainlayer.job.domain.model.JobAttempt
 import foundry.domainlayer.job.domain.model.JobPosition
 import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobTopic
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.LockedJob
 import foundry.domainlayer.job.domain.model.NewJob
@@ -17,6 +18,7 @@ import foundry.global.persistence.instant
 import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
 import org.slf4j.LoggerFactory
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import tools.jackson.core.type.TypeReference
@@ -29,7 +31,7 @@ import java.util.UUID
 
 private const val JOB_FIELDS =
     "j.id, j.channel_id, j.subject_version, j.type, j.status, j.dispatch_generation, j.next_run_at, " +
-        "j.last_error_code, j.trace_id, j.created_at, j.updated_at, j.revision_id, j.script_approval_id"
+        "j.last_error_code, j.trace_id, j.created_at, j.updated_at, j.revision_id, j.script_approval_id, j.topic_id"
 
 /** UPDATE 의 RETURNING 에서는 조인할 수 없어 `content_id` 를 하위 질의로 읽는다. */
 private const val JOB_COLUMNS =
@@ -63,15 +65,19 @@ private const val WAITS_FOR =
 
 internal fun typeNames(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
+/** 주제마다 끝나지 않은 조사 작업은 하나(V41). */
+private const val OPEN_RESEARCH_KEY = "jobs_open_topic_research_key"
+
 private const val OF_CONTENT = "AND j.revision_id IN (SELECT r.id FROM content_revisions r WHERE r.content_id = :contentId)"
 
-/** 콘텐츠의 조건은 거를 때만 붙인다. `:contentId IS NULL OR` 로 쓰면 인덱스를 타지 못하고 채널의 작업을 모두 훑는다. */
-internal fun listSql(byContent: Boolean) = """
+/** 콘텐츠와 주제의 조건은 거를 때만 붙인다. `:contentId IS NULL OR` 로 쓰면 인덱스를 타지 못하고 채널의 작업을 모두 훑는다. */
+internal fun listSql(byContent: Boolean = false, byTopic: Boolean = false) = """
     WITH page AS (
         SELECT * FROM jobs j
         WHERE j.channel_id = :channelId AND $KNOWN_TYPE
           AND (CAST(:status AS varchar) IS NULL OR j.status = :status)
           ${if (byContent) OF_CONTENT else ""}
+          ${if (byTopic) "AND j.topic_id = :topicId" else ""}
           AND (j.created_at, j.id) < (:afterCreatedAt, :afterId)
         ORDER BY j.created_at DESC, j.id DESC
         LIMIT :limit
@@ -166,31 +172,44 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .param("jobId", job.id).query { rs, _ -> rs.toJob() }.single()
     }
 
-    private fun insert(job: NewJob, status: JobStatus): Job = jdbc
-        .sql(
+    private fun insert(job: NewJob, status: JobStatus): Job = refusingSecondResearch {
+        jdbc.sql(
             """
             INSERT INTO jobs AS j
-                (id, channel_id, subject_type, subject_id, subject_version, revision_id, script_approval_id,
+                (id, channel_id, subject_type, subject_id, subject_version, revision_id, script_approval_id, topic_id,
                  type, parameter_hash, input, status, trace_id)
-            VALUES (:id, :channelId, :subjectType, :subjectId, :subjectVersion, :revisionId, :approvalId,
+            VALUES (:id, :channelId, :subjectType, :subjectId, :subjectVersion, :revisionId, :approvalId, :topicId,
                     :type, :hash, CAST(:input AS jsonb), :status, :traceId)
             RETURNING $JOB_COLUMNS
             """,
         )
-        .param("id", job.id)
-        .param("channelId", job.channelId)
-        .param("subjectType", if (job.revision == null) "CHANNEL" else "REVISION")
-        .param("subjectId", job.revision?.id ?: job.channelId)
-        .param("subjectVersion", job.revision?.no ?: 0)
-        .param("revisionId", job.revision?.id)
-        .param("approvalId", job.revision?.approvalId)
-        .param("type", job.type.name)
-        .param("hash", job.parameterHash)
-        .param("input", json.writeValueAsString(job.input))
-        .param("status", status.name)
-        .param("traceId", job.traceId)
-        .query { rs, _ -> rs.toJob() }
-        .single()
+            .param("id", job.id)
+            .param("channelId", job.channelId)
+            .param("subjectType", if (job.revision != null) "REVISION" else if (job.topic != null) "TOPIC" else "CHANNEL")
+            .param("subjectId", job.revision?.id ?: job.topic?.id ?: job.channelId)
+            .param("subjectVersion", job.revision?.no ?: job.topic?.researchRevision ?: 0)
+            .param("revisionId", job.revision?.id)
+            .param("approvalId", job.revision?.approvalId)
+            .param("topicId", job.topic?.id)
+            .param("type", job.type.name)
+            .param("hash", job.parameterHash)
+            .param("input", json.writeValueAsString(job.input))
+            .param("status", status.name)
+            .param("traceId", job.traceId)
+            .query { rs, _ -> rs.toJob() }
+            .single()
+    }
+
+    /**
+     * 주제마다 끝나지 않은 조사 작업은 하나라는 제약의 위반만 상태 충돌로 바꾼다. 끝난 작업을 다시 여는 쪽은 주제를 잠그지 않아
+     * 새 접수와 겹칠 수 있고, 그때는 인덱스가 먼저 쓴 쪽의 커밋을 기다렸다가 거절한다.
+     */
+    private fun refusingSecondResearch(write: () -> Job): Job = try {
+        write()
+    } catch (failure: DuplicateKeyException) {
+        if (OPEN_RESEARCH_KEY !in failure.mostSpecificCause.message.orEmpty()) throw failure
+        throw JobStateConflictException()
+    }
 
     /** 작업 상태, 시도, 대상의 보관 상태를 한 스냅샷으로 읽는다. */
     override fun findByMember(jobId: UUID, userId: UUID): Job? = jdbc
@@ -220,18 +239,34 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         channelId: UUID,
         status: JobStatus?,
         contentId: UUID?,
+        topicId: UUID?,
         after: JobPosition?,
         limit: Int,
     ): List<Job> = jdbc
-        .sql(listSql(byContent = contentId != null))
+        .sql(listSql(byContent = contentId != null, byTopic = topicId != null))
         .param("channelId", channelId)
         .param("types", typeNames(JobType.entries))
         .param("status", status?.name)
         .let { if (contentId == null) it else it.param("contentId", contentId) }
+        .let { if (topicId == null) it else it.param("topicId", topicId) }
         .param("afterCreatedAt", (after ?: START).createdAt.atOffset(ZoneOffset.UTC))
         .param("afterId", (after ?: START).id)
         .param("limit", limit)
         .withAttempts()
+
+    override fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean = jdbc
+        .sql(
+            """
+            SELECT EXISTS (SELECT 1 FROM jobs
+                WHERE channel_id = :channelId AND topic_id = :topicId AND type = :type
+                  AND status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED'))
+            """,
+        )
+        .param("channelId", channelId)
+        .param("topicId", topicId)
+        .param("type", type.name)
+        .query(Boolean::class.java)
+        .single()
 
     override fun lock(jobId: UUID): LockedJob? = lockWhere("id = :jobId") { it.param("jobId", jobId) }
 
@@ -376,8 +411,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         return ended
     }
 
-    override fun redispatch(jobId: UUID): Job = jdbc
-        .sql(
+    override fun redispatch(jobId: UUID): Job = refusingSecondResearch {
+        jdbc.sql(
             """
             UPDATE jobs AS j
             SET status = 'READY', dispatch_generation = j.dispatch_generation + 1,
@@ -387,9 +422,10 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             RETURNING $JOB_COLUMNS
             """,
         )
-        .param("jobId", jobId)
-        .query { rs, _ -> rs.toJob() }
-        .single()
+            .param("jobId", jobId)
+            .query { rs, _ -> rs.toJob() }
+            .single()
+    }
 
     override fun stop(jobId: UUID, from: JobStatus, to: JobStatus, errorCode: String?): Job {
         val stopped = jdbc
@@ -520,6 +556,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         revision = getObject("revision_id", UUID::class.java)?.let {
             JobRevision(uuid("content_id"), it, getInt("subject_version"), uuid("script_approval_id"))
         },
+        topic = getObject("topic_id", UUID::class.java)?.let { JobTopic(it, getInt("subject_version")) },
     )
 
     /** 시도가 없으면 LEFT JOIN 이 모든 컬럼을 NULL 로 채운다. */

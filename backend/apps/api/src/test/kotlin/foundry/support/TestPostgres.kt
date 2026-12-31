@@ -50,6 +50,7 @@ import java.util.UUID
         "SEARCH_PROVIDER=fake",
         "SEARXNG_URL=",
         "FIRST_REVIEW_ACCEPT=true",
+        "RESEARCH_JOB_ACCEPT=true",
     ],
 )
 annotation class PostgresApiTest
