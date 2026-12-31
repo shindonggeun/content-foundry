@@ -654,15 +654,15 @@ test('응답을 잃은 뒤 콘텐츠가 바뀌어 있으면 앞의 승인이 저
   expect(sent()).toHaveLength(1);
 });
 
-test('앞의 승인을 다시 보내 거절됐으면 저장됐을 수 있다고 하지 않는다', async () => {
+test.each([[409, 'APPROVAL_STALE'], [422, 'UNPROCESSABLE_REQUEST']] as const)('앞의 승인을 다시 보내 %s 로 거절됐으면 저장됐을 수 있다고 하지 않는다', async (status, code) => {
   const { user, api, sent } = open();
   api.routes[APPROVE] = networkError;
   await user.click(await opener());
   await user.click(submit());
   await screen.findByText(/처리됐는지 알 수 없습니다/);
-  api.routes[APPROVE] = () => failure(409, 'APPROVAL_STALE');
+  api.routes[APPROVE] = () => failure(status, code);
   await user.click(submit());
-  await screen.findByText(/^APPROVAL_STALE · 검수한 버전 3/);
+  await screen.findAllByText(new RegExp(code));
   await waitFor(() => expect(confirmation()).not.toBeNull());
   api.routes[VIEW] = APPROVED;
   await user.click(submit());
@@ -687,4 +687,23 @@ test('다른 대상의 승인이 거절돼도 응답을 잃은 앞의 승인은 
   api.routes[VIEW] = APPROVED;
   await user.click(submit());
   await screen.findByText(/^보내지 않음.*응답을 받지 못한 앞의 승인이 저장됐거나/);
+});
+
+test('409 와 함께 해시가 바뀌어도 이력을 다시 읽기 전에는 승인을 열지 않는다', async () => {
+  const { user, api, server } = open();
+  let finish: () => void = () => {};
+  api.routes[APPROVE] = () => {
+    server.hash = NEW;
+    api.routes[DECISIONS] = () => new Promise((done) => (finish = () => done(history(decision('a-9', '연도를 확인하세요'))() as Response)));
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(await opener());
+  await user.click(submit());
+  // 승인할 대상은 이미 새 해시로 바뀌었다
+  await screen.findByText(NEW);
+  await screen.findByText(/승인할 대상이 바뀌었습니다/);
+  expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
+  await act(async () => finish());
+  await screen.findByText('반려 메모: 연도를 확인하세요');
+  await opener();
 });

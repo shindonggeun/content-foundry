@@ -829,7 +829,7 @@ test('유효한 근거 승인이 없으면 근거 화면으로 안내한다', as
 
 test.each<[ContentState, boolean, RegExp]>([
   ['DRAFT', true, /^아직 대본이 없습니다/],
-  ['SCRIPT_READY', false, /‘대본 준비됨’ 상태라 대본이 검수를 기다리지 않습니다/],
+  ['SCRIPT_READY', false, /‘대본 준비됨’ 상태라 대본이 검수를 기다리지 않습니다\. 대본을 다 썼으면 콘텐츠 화면의 대본 아래에서 검수를 요청하세요/],
   ['APPROVED', false, /최종 승인을 지나 1차 확인을 다시 할 수 없습니다/],
   ['BLOCKED', false, /^콘텐츠가 ‘멈춤’ 상태입니다\.$/],
   ['ASSETS_PENDING', false, /읽는 사이 콘텐츠의 상태가 바뀌었습니다/],
@@ -837,6 +837,8 @@ test.each<[ContentState, boolean, RegExp]>([
   open({ refusal: 'CONTENT_STATE_CONFLICT', state, noScript });
   await screen.findByText(reason);
   expect(canApprove()).toBe(false);
+  expect(screen.queryByRole('link', { name: '콘텐츠 화면에서 대본 검수 요청하기' })?.getAttribute('href'))
+    .toBe(state === 'SCRIPT_READY' ? `/contents/view?id=${CONTENT_ID}` : undefined);
 });
 
 test.each(['problems', 'scenes', 'production', 'captionPresetId'])('응답에 %s 가 없으면 승인할 수 있는지 모른다고 하고 다시 읽게 한다', async (name) => {
@@ -890,6 +892,7 @@ test('문제가 하나라도 있으면 승인할 수 없고, 그 장면과 할 �
     '#scene-2', `/scene-videos?id=${CONTENT_ID}`, `/channels/settings?id=${CHANNEL_ID}`, `/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`,
   ]);
   here.getByText(/바꾼 뒤 콘텐츠 화면에서 대본을 다시 승인해야 합니다/);
+  here.getByText(/고치면 새 버전이 되어 검수 전으로 돌아가므로, 콘텐츠 화면에서 검수를 다시 요청해야 합니다/);
   const scene = within(document.getElementById('scene-2')!);
   scene.getByText('연결한 영상이 없습니다.');
   scene.getByText('장면에 연결한 영상이 없습니다');
