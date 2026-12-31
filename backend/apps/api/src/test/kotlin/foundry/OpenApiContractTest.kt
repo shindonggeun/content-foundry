@@ -12,13 +12,16 @@ import foundry.domainlayer.budget.domain.model.BlockReason
 import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimTarget
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.NoClaimReason
 import foundry.domainlayer.content.domain.model.ReapprovalReason
 import foundry.domainlayer.content.domain.model.SceneChange
 import foundry.domainlayer.conversation.application.service.AnswerFormat
 import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.ImportedFrom
+import foundry.domainlayer.discovery.adapter.`in`.web.PhraseStatus
 import foundry.domainlayer.discovery.domain.model.CandidateStatus
 import foundry.domainlayer.discovery.domain.model.ClaimType
 import foundry.domainlayer.discovery.domain.model.EvidenceFinding
@@ -94,6 +97,9 @@ class OpenApiContractTest @Autowired constructor(
             "EvidenceFinding" to EvidenceFinding.entries,
             "VerificationStatus" to VerificationStatus.entries,
             "ResearchEvidence/properties/provider" to PageProvider.entries,
+            "ClaimTarget" to ClaimTarget.entries,
+            "NoClaimReason" to NoClaimReason.entries,
+            "ClaimLinkPhrase/properties/status" to PhraseStatus.entries,
             "ApprovalRequest/properties/decision" to ApprovalDecision.entries,
             "ScriptDecision/properties/decision" to ApprovalDecision.entries,
             "ScriptReapproval/properties/reason" to ReapprovalReason.entries,

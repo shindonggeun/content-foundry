@@ -144,7 +144,7 @@ class SceneVideoPostgresTest @Autowired constructor(
         // 제작 설정을 적지 않던 때의 승인이다. 유효하지만 고정한 방식이 없다. 연결을 이어받은 대본이라 근거 승인도 있어야 한다
         script.decideEvidence()
         val old = jdbc.insertDecision(
-            channel, edited.id, edited.revisionNo, approvals.subjectHash(channel, edited), no = 1, "APPROVE", owner.id,
+            channel, edited.id, edited.revisionNo, approvals.subject(channel, edited).hash, no = 1, "APPROVE", owner.id,
         )
         assertEquals(old, approvals.findEffective(channel, edited.id)?.id)
         assertVoice(VoiceSource.APP_SPEECH, edited, "스냅샷이 없는 승인")

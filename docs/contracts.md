@@ -88,11 +88,40 @@
 - 답변을 아직 받는 중이면 409 `ANSWER_IN_PROGRESS`다. 120초 넘게 저장이 없는 답변은 멈춘 것으로 보고 먼저 `INTERRUPTED`로 끝낸 뒤 판단한다. 끊긴 답변도 온전한 객체가 있거나 남은 글을 바탕으로 편집한 대본을 보내면 저장한다. 사용자 메시지나 다른 대화의 메시지를 고르면 422(`/messageId`)다.
 - `sceneId`는 revision마다 새로 만든다. 그래서 지난 revision을 보고 고른 장면은 자리가 같아도 저장하지 않는다. `If-Match`도 지났으면 409 `VERSION_CONFLICT`이고, `If-Match`만 새로 받고 지난 장면을 고르면 422(`/sceneId`)다. 장면의 필드는 합치지 않는다. 답변에 프롬프트가 없으면 새 장면에도 없다.
 - 권한은 저장하기 직전에도 확인한다. 같은 키의 앞 요청이나 콘텐츠의 잠금을 기다리는 사이 역할이 내려갔거나 채널에서 빠졌으면 저장하지 않는다. 응답은 403이나 404이고, 그 사이 콘텐츠도 바뀌어 먼저 거절됐으면 그 409나 422다. 앞 요청이 이미 저장했으면 같은 키의 요청은 그 응답을 받는다.
-- 공급사를 부르지 않고 작업과 승인을 만들지 않는다. 콘텐츠의 상태는 [콘텐츠 상태](#콘텐츠-상태)의 "새 revision을 저장하면"을 따르므로 앞으로 가지 않는다.
+- 공급사를 부르지 않고 작업과 승인을 만들지 않는다. 콘텐츠의 상태는 [콘텐츠 상태](#콘텐츠-상태)의 "새 revision이나 바뀐 주장 연결을 저장하면"을 따르므로 앞으로 가지 않는다.
 
 **출처**: revision 조회의 `source`가 그 revision을 만든 답변이다. 대화, 메시지, 질문의 템플릿 버전, 공급사와 모델(가져온 답변이면 `importedFrom`), 장면 하나만 바꿨으면 그 `sceneSeq`가 있다. 저장할 때 `content_revision_sources`에 한 번 옮겨 적고 고치지 않는다. 메시지가 그 대화와 채널의 것인지는 복합 FK가 확인한다. 직접 편집한 revision은 `null`이다. 내용 해시와 승인 해시에는 넣지 않는다.
 
 **차이**: `GET /api/v1/contents/{id}/revisions/{no}/diff?from={no}`는 같은 콘텐츠의 두 revision을 자리(`seq`)로 견준다. 자리마다 `UNCHANGED`, `CHANGED`, `ADDED`, `REMOVED`와 바뀐 필드, 양쪽의 `sceneId`를 준다. 글은 담지 않으므로 revision 조회로 읽는다. 장면을 끼워 넣으면 자리가 밀려 그 뒤의 장면도 바뀐 것으로 나온다. 한 콘텐츠의 revision은 갈라지지 않고 한 줄로 이어지므로, `sceneSeq`가 있는 revision은 그 자리만 앞 revision과 다르다. 장면에 붙는 정보는 `scenes`의 컬럼이 아니라 장면을 가리키는 테이블에 둔다.
+
+### 주장 연결
+
+`GET`·`PUT /api/v1/revisions/{id}/claim-links`는 대본의 문구를 [조사 회차](#조사-결과-조회)의 주장에 잇는다([ADR-077](decisions.md)). 조회는 채널의 모든 멤버, 저장은 `EDITOR`부터다. 문구는 제목과 장면마다의 내레이션, 자막이다.
+
+```json
+{"researchRevision": 3, "entries": [
+  {"target": "TITLE", "noClaimReason": "QUESTION"},
+  {"target": "NARRATION", "sceneSeq": 1, "claimId": "…", "claimVersion": 1}
+]}
+```
+
+- 항목 하나는 문구에 주장 하나를 잇거나(`claimId`, `claimVersion`), 사실 주장이 아니라고 적는다(`noClaimReason`. `OPINION`, `QUESTION`, `ASSUMPTION`, `ANALOGY`, `DIRECTION`). 한 문구에 주장은 10개까지다.
+- `PUT`은 전체를 바꾼다. 보내지 않은 문구는 미연결이 되고 빈 목록은 모두 지운다. 본문은 64KiB까지라 주장 600개쯤이 한도다.
+- **한 번 연결한 대본은 연결을 모두 지워도 근거 승인이 계속 필요하고, 연결하기 전으로 되돌릴 수 없다.** 묶음은 지워지지 않고 0건으로 남으며 편집한 새 revision에도 이어진다. 연결한 적이 없는 revision에 빈 목록을 보내면 아무것도 쓰지 않고 `setNo`가 null인 200이다.
+- `If-Match`에는 화면이 보여 준 연결과 함께 받은 `contentVersion`을 `"5"`처럼 보낸다. 묶음보다 먼저 읽은 콘텐츠의 버전이다. **콘텐츠만 다시 읽어 얻은 버전을 보내지 않는다.** 그 사이 다른 사람이 저장한 연결을 모르고 덮어쓴다. 409 `VERSION_CONFLICT`를 받으면 연결을 다시 읽는다.
+- 나머지 규칙은 [콘텐츠 편집](#콘텐츠-편집)과 같고 `Idempotency-Key`는 받지 않는다. 현재 revision이 아니면 버전이 맞아도 409 `VERSION_CONFLICT`다. 응답은 저장한 뒤의 조회와 같은 본문이고 `ETag`는 그 `contentVersion`이다.
+- 조사한 적 없는 주제의 대본에는 저장할 수 없다. 저장할 수 없는 연결은 422이고 버전보다 먼저 본다. 이 주제에 없는 회차는 `/researchRevision`, 그 회차에 없는 주장이나 다른 `version`, 없는 장면, 겹친 표시는 `/entries/{index}`다. 앞의 100개까지 답한다.
+- 바뀐 연결을 저장하면 revision은 그대로지만 승인 해시가 바뀌어 [대본 승인](#대본-승인)이 무효가 된다. 상태는 새 revision을 저장할 때와 같은 [표](#콘텐츠-상태)를 따르고 `contents.version`이 1 오른다. 지금 연결과 같으면 순서가 달라도 아무것도 쓰지 않아 버전과 승인이 그대로다.
+- 권한은 콘텐츠를 잠근 뒤 다시 확인한다. 보관한 콘텐츠나 채널에서 연결을 바꾸면 409 `CONTENT_STATE_CONFLICT`이고, 지금 연결과 같으면 쓰는 것이 없어 200이다. 작업, 이벤트, 승인을 만들지 않는다. 감사와 제작 기록은 `REVISION_CLAIMS_SAVED`다.
+- **저장은 운영자가 `CLAIM_LINKS_SAVE_ENABLED`를 켠 환경에서만 받는다.** 기본값은 꺼짐이고, 꺼져 있으면 404와 403 다음에 409 `CONTENT_STATE_CONFLICT`를 답한다. 상태 때문에 난 409와는 `message`로 구분한다. 조회와, 편집할 때 앞 revision의 연결을 잇는 것은 그대로 된다. 켜는 조건은 [연결 저장 켜기와 끄기](claim-evidence-store.md#연결-저장-켜기와-끄기)에 있다.
+
+조회는 문구마다 `UNLINKED`(미연결), `NO_CLAIM`(사유), `LINKED`(주장들)를 답한다. 지난 revision도 읽고, 저장한 적이 없는 revision은 200이고 모두 `UNLINKED`다.
+
+- 문구에는 `claimIds`만 있다. `claims`에 이은 주장이 한 번씩, 고정한 회차에 저장된 순서로 있고 문장, 범위, 유형과 `checkedAt`에 계산한 `verificationStatus`를 담는다. 근거를 승인할 때와 같은 판정이라, 회차를 저장한 뒤 원문이 교체되면 조사 결과 조회에서 `SUPPORTED`인 주장도 `STALE`이다. 같은 묶음도 만료나 교체로 다음 조회부터 달라진다.
+- 그래서 조회에는 `ETag`가 없고 버전은 본문의 `contentVersion`으로 받는다.
+- 묶음은 회차 하나를 고정하고 최근 회차인지는 보지 않는다. `researchRevision`보다 `latestResearchRevision`이 크면 이 연결로는 근거를 승인할 수 없다. 서버는 연결을 새 회차로 옮기지 않는다. 화면이 같은 `entries`를 새 `researchRevision`으로 다시 보낸다. 새 회차에 없거나 `version`이 바뀐 주장은 422로 알 수 있다.
+- revision 조회의 `claimLinks`는 묶음이 없으면 null, 있으면 `{setNo, researchRevision, evidenceApprovalId}`다. `evidenceApprovalId`는 `scriptSubjectHash`에 넣은 값이고, null이면 [근거 승인](#근거-승인)이 먼저 필요하므로 화면은 대본을 승인하게 하지 않는다. 고정한 회차가 최근이 아니면 새 회차로 다시 이은 뒤에 승인한다.
+- 화면은 `claimLinks`가 null이 아니면 연결과 미연결 문구를 읽어 보여 주기 전에는 승인 버튼을 열지 않는다. 보여 준 연결의 `setNo`가 `claimLinks.setNo`와 다르면 둘 다 다시 읽는다. 제목과 장면은 바뀌지 않지만 `scriptSubjectHash`와 `claimLinks`는 바뀌므로 revision을 번호로 캐시하지 말고 승인하기 직전에 다시 읽는다. 응답에 `claimLinks` 필드가 없으면 이전 API의 응답이므로 연결이 없다고 보지 않는다.
 
 ### 대본 검수 요청
 
@@ -116,7 +145,7 @@
 
 대본 승인은 revision 하나에 내린 결정이다([ADR-058](decisions.md)). 결정은 고치지 않고 쌓이며, revision마다 순번(`decision_no`)이 1부터 오른다.
 
-승인 해시는 revision에 [주장 연결 묶음](claim-evidence-store.md#대본-문구와의-연결)이 있는지에 따라 다르다. revision 조회의 `scriptSubjectHash`가 지금의 값이다. 아래 이름과 값을 이 순서로 넣은 SHA-256이고 값마다 `길이:값` 모양으로 잇는다. 연결을 저장하는 API는 아직 없어 지금 운영에서는 v1만 나온다. 해시가 바뀌면 저장된 승인은 무효가 되고, 이미 검수를 지난 콘텐츠는 상태를 되돌리지 않고 [고치지 않은 대본의 재승인](#고치지-않은-대본의-재승인)으로 결정한다.
+승인 해시는 revision에 [주장 연결 묶음](claim-evidence-store.md#대본-문구와의-연결)이 있는지에 따라 다르다. revision 조회의 `scriptSubjectHash`가 지금의 값이다. 아래 이름과 값을 이 순서로 넣은 SHA-256이고 값마다 `길이:값` 모양으로 잇는다. 연결은 [주장 연결](#주장-연결)로 저장한다. 해시가 바뀌면 저장된 승인은 무효가 되고, 이미 검수를 지난 콘텐츠는 상태를 되돌리지 않고 [고치지 않은 대본의 재승인](#고치지-않은-대본의-재승인)으로 결정한다.
 
 | 연결 묶음 | 해시에 넣는 값 |
 | --- | --- |
@@ -215,7 +244,7 @@
 
 ### 콘텐츠 상태
 
-| 현재 | 다음 | 새 revision을 저장하면 | 대본을 고치지 않고 다시 결정하면 |
+| 현재 | 다음 | 새 revision이나 바뀐 주장 연결을 저장하면 | 대본을 고치지 않고 다시 결정하면 |
 | --- | --- | --- | --- |
 | `DRAFT` | `RESEARCH_READY`, `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
 | `RESEARCH_READY` | `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
@@ -233,7 +262,7 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [주장 연결](#주장-연결) 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -250,9 +279,9 @@
 | 비밀번호 변경 | `PUT /api/v1/auth/password` | 현재 비밀번호를 확인해 본인의 비밀번호를 바꾸고 현재 기기의 세션을 교체. 다른 기기는 모두 로그아웃 |
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
-| 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
+| 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. revision의 제목과 장면은 저장한 뒤 바뀌지 않음 |
 | 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
-| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 검수 요청, 승인, 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
+| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
@@ -278,6 +307,7 @@
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
 | 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
+| 주장 연결 | `GET/PUT /api/v1/revisions/{id}/claim-links` | 문구마다 이은 주장과 지금의 검증 상태. 저장은 전체 교체이고 `If-Match` 필수. 바뀌면 대본 승인이 무효가 됨. 운영자가 켜기 전에는 저장이 409. 규칙은 위 [주장 연결](#주장-연결) |
 | 대본 검수 요청 | `POST /api/v1/revisions/{id}/script-review-requests` | 현재 revision의 검수를 요청해 콘텐츠를 `AWAITING_SCRIPT_REVIEW`로 옮김. 200. 이미 기다리면 바꾸지 않음. 승인이 아님. 규칙은 위 [대본 검수 요청](#대본-검수-요청) |
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
 | 그 밖의 승인 | render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
@@ -303,12 +333,12 @@
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
-| `VERSION_CONFLICT` | 409 | `If-Match`나 조사 작업의 본문(`subjectVersion`)으로 보낸 버전이 지금과 다름 |
+| `VERSION_CONFLICT` | 409 | `If-Match`나 조사 작업의 본문(`subjectVersion`)으로 보낸 버전이 지금과 다름. 주장을 이으려는 revision이 현재 revision이 아님 |
 | `APPROVAL_STALE` | 409 | 승인하거나 검수를 요청하려는 대상이 현재 revision이나 최근 조사 회차가 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 이 환경이 받지 않는 작업의 접수. 끝나지 않은 조사 작업이 있는 주제의 접수와 `REDISPATCH`. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 검수 요청, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 주장 연결, 초안 저장, 대본 검수 요청, 대본 승인. 주장 연결의 저장을 켜지 않음. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
@@ -443,7 +473,7 @@
 - 채널 목록과 채널별 콘텐츠 목록에서 `archived`는 기본 false이고 true이면 보관한 항목만 반환한다. 각 목록은 해당 자원의 `archivedAt`을 기준으로 한다. 미보관은 null이며 이전에 저장한 응답에는 필드가 없을 수 있다. 보관한 채널에서도 목록과 상세, 이력을 읽을 수 있다.
 - 콘텐츠 목록의 `q`는 양끝 공백을 뺀 한 줄 1~200자다. 주제 제목과 현재 대본 제목 중 하나에 포함되면 대소문자 구분 없이 찾는다. %와 _도 문자 그대로 찾는다. 상태와 보관 필터를 함께 적용하고 기존 커서 순서를 유지한다.
 - 대상의 작업이 종료되지 않았거나 작업에 연결된 외부 요청이 RESERVED, SUBMITTED, UNKNOWN이면 보관할 수 없다. 이전 대본에 연결된 작업도 확인한다. 답변 수신 중이거나 채널에 유효한 업로드 접수가 남아 있어도 보관을 거절한다. 409 `CONTENT_STATE_CONFLICT` 메시지에 이유를 담는다.
-- 채널 또는 해당 콘텐츠가 보관 상태면 새 작업과 재시도, 대화와 메시지, 콘텐츠와 대본 추가, 대본 검수 요청, 승인, 채널 파일 접수를 409로 거절한다. 이미 저장한 멱등 응답은 다시 받을 수 있다. 이미 유효한 근거 승인을 다시 승인하는 요청은 쓰는 것이 없어 409가 아니라 그 승인을 답한다. 보관한 채널은 예약 소재 수집에서도 빠진다.
+- 채널 또는 해당 콘텐츠가 보관 상태면 새 작업과 재시도, 대화와 메시지, 콘텐츠와 대본 추가, 대본 검수 요청, 승인, 채널 파일 접수를 409로 거절한다. 이미 저장한 멱등 응답은 다시 받을 수 있다. 이미 유효한 근거 승인을 다시 승인하거나 지금과 같은 주장 연결을 다시 저장하는 요청은 쓰는 것이 없어 409가 아니라 그 승인이나 연결을 답한다. 주장 연결을 바꾸면 409다. 보관한 채널은 예약 소재 수집에서도 빠진다.
 
 ### 장면 영상 도구
 
@@ -532,7 +562,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
-| 콘텐츠, revision과 그 차이, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 콘텐츠, revision과 그 차이, 주장 연결, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 접수 | 404 | 403 | 403 | 가능 | 가능 |
 | 대본 검수 요청 | 404 | 403 | 가능 | 가능 | 가능 |
@@ -552,7 +582,7 @@
 | 본인이 만든 대화에 답변 가져오기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 대화 만들기, 답변 중지, 본인이 만든 대화에 메시지 보내기 | 404 | 403 | 가능 | 가능 | 가능 |
 | 답변을 초안이나 조사 회차로 저장(대화를 만든 사람이 아니어도) | 404 | 403 | 가능 | 가능 | 가능 |
-| 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집 | 404 | 403 | 가능 | 가능 | 가능 |
+| 외부 효과가 없는 작업의 재시도, 작업 취소, 콘텐츠 편집과 주장 연결 | 404 | 403 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
 | 채널 말투 변경 | 404 | 403 | 403 | 403 | 가능 |

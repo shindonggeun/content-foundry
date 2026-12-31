@@ -148,7 +148,13 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
         other.research(1)
         other.link(title)
         assertEquals(approved, effective(revision))
-        link(emptyList())
+        // 이은 적이 없으면 비우는 것도 바뀐 것이 없다
+        assertNull(link(emptyList()).claims)
+        assertEquals(approved, effective(revision))
+        assertEquals(0, sets())
+        // 한 번 이으면 비워도 앞의 승인이 돌아오지 않는다
+        link(listOf(title))
+        assertEquals(2, link(emptyList()).claims?.setNo)
         assertNull(effective(revision))
     }
 
@@ -189,7 +195,7 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
         assertThrows(VersionConflictException::class.java) { save(links, revision = old.id) }
         assertThrows(ResourceNotFoundException::class.java) {
             transactions.execute {
-                service.replace(UUID.randomUUID(), script.content, revision.id, script.version, 1, links, owner.id, "trace")
+                service.replace(actor, UUID.randomUUID(), script.content, revision.id, script.version, 1, links, "trace")
             }
         }
         // 부르는 쪽의 트랜잭션 없이는 실행되지 않는다

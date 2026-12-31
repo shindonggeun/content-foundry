@@ -82,7 +82,11 @@ class RevisionResponse(
     val createdAt: Instant,
     val scenes: List<SceneResponse>,
     val source: RevisionSourceResponse?,
+    val claimLinks: RevisionClaimLinksResponse?,
 )
+
+/** 지금 연결 묶음. [evidenceApprovalId] 는 `scriptSubjectHash` 에 넣은 값이고, null 이면 근거 승인이 먼저 필요하다. */
+class RevisionClaimLinksResponse(val setNo: Int, val researchRevision: Int, val evidenceApprovalId: UUID?)
 
 class RevisionSourceResponse(
     val conversationId: UUID,
@@ -240,18 +244,22 @@ class ContentController(
     private fun RevisionSummary.toResponse() =
         RevisionSummaryResponse(id, revisionNo, title, sceneCount, contentHash, createdAt)
 
-    private fun Revision.toResponse() = RevisionResponse(
-        revisionId = summary.id,
-        contentId = contentId,
-        revisionNo = summary.revisionNo,
-        title = summary.title,
-        sceneCount = summary.sceneCount,
-        contentHash = summary.contentHash,
-        scriptSubjectHash = approvals.subjectHash(channelId, summary),
-        createdAt = summary.createdAt,
-        scenes = scenes.map { it.toResponse() },
-        source = source?.toResponse(replacedSeq),
-    )
+    private fun Revision.toResponse(): RevisionResponse {
+        val subject = approvals.subject(channelId, summary)
+        return RevisionResponse(
+            revisionId = summary.id,
+            contentId = contentId,
+            revisionNo = summary.revisionNo,
+            title = summary.title,
+            sceneCount = summary.sceneCount,
+            contentHash = summary.contentHash,
+            scriptSubjectHash = subject.hash,
+            createdAt = summary.createdAt,
+            scenes = scenes.map { it.toResponse() },
+            source = source?.toResponse(replacedSeq),
+            claimLinks = summary.claims?.let { RevisionClaimLinksResponse(it.setNo, it.researchRevision, subject.evidenceApprovalId) },
+        )
+    }
 
     private fun RevisionSource.toResponse(replacedSeq: Int?) = RevisionSourceResponse(
         conversationId = conversationId,

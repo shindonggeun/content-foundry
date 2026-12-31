@@ -11,7 +11,6 @@ import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.discovery.domain.model.evidenceProblems
 import foundry.domainlayer.search.application.port.out.ReadPages
-import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.domainlayer.topic.domain.model.Topic
 import foundry.global.audit.AuditEvent
@@ -193,6 +192,4 @@ class EvidenceApprovals(
         decision == ApprovalDecision.APPROVE && researchRevision == latest.pack.revision.researchRevision &&
             subjectHash == latest.subjectHash &&
             pages.findSeenSince(latest.pack.revision.channelId, latest.addresses(), decidedAt).none { it.value.size > 1 }
-
-    private fun SealedResearch.addresses(): Set<WebUrl> = reviews.mapTo(mutableSetOf()) { it.source.url }
 }

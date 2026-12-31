@@ -83,5 +83,8 @@ fun scriptSubjectHash(revision: RevisionSummary, evidenceApprovalId: UUID?): Str
     )
 }
 
+/** 검수할 대상. [evidenceApprovalId] 는 [hash] 에 넣은 값이라 둘이 어긋나지 않는다. */
+class ScriptSubject(val hash: String, val evidenceApprovalId: UUID?)
+
 /** 연결 묶음이 있는 대본은 유효한 근거 승인이 있어야 승인할 수 있고, 있던 승인도 그동안만 유효하다. */
 fun RevisionSummary.approvableWith(evidenceApprovalId: UUID?): Boolean = claims == null || evidenceApprovalId != null
