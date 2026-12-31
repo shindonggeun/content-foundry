@@ -1,0 +1,139 @@
+package foundry.domainlayer.render.adapter.`in`.kafka
+
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.support.Contracts
+import foundry.support.FakeRenderer
+import foundry.support.KafkaEnv
+import foundry.support.ReviewedProduction
+import foundry.support.TestMinio
+import foundry.support.TestSession
+import foundry.support.TestUser
+import foundry.support.Workflow
+import foundry.support.WorkflowTest
+import foundry.support.addMember
+import foundry.support.addUser
+import foundry.support.apiPort
+import foundry.support.count
+import foundry.support.eventually
+import foundry.support.randomKey
+import foundry.support.request
+import foundry.support.startRole
+import foundry.support.startWorkflowApi
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.context.ConfigurableApplicationContext
+import tools.jackson.databind.JsonNode
+import java.nio.file.Path
+import java.time.Duration
+import java.util.UUID
+import kotlin.io.path.createDirectories
+import kotlin.io.path.writeText
+
+/**
+ * P3-46. API, orchestrator, worker 를 따로 띄워 1차 확인의 접수부터 완성본까지 잇는다. 실행기는 `scripts/render-job.mjs` 를 부르는 자리에
+ * [FakeRenderer] 를 둔다. 멈춘 지점마다의 동작은 FinalRenderHandlerTest 가 본다.
+ */
+@WorkflowTest
+class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workflow, private val beans: BeanFactory) {
+    @TempDir
+    lateinit var root: Path
+
+    private val env = KafkaEnv("job.discovery.v1", "job.render.v1", "workflow.events.v1")
+    private val storage = TestMinio.storage()
+    private lateinit var reviewed: ReviewedProduction
+    private lateinit var user: TestUser
+
+    @BeforeEach
+    fun review() {
+        workflow.reset()
+        user = workflow.jdbc.addUser(BcryptPasswordHasher()).also { workflow.jdbc.addMember(workflow.channel, it, "OWNER") }
+        reviewed = ReviewedProduction(beans, Actor(user.id, user.loginId, admin = false), workflow.channel)
+        reviewed.clips.forEach { clip ->
+            val bytes = ReviewedProduction.CLIP
+            storage.putIfAbsent(
+                FinalKey(workflow.channel, clip, "mp4"), bytes.inputStream(), bytes.size.toLong(), "video/mp4", Duration.ofSeconds(10),
+            )
+        }
+    }
+
+    /** worker 하나가 렌더하다 죽는다. 회수된 작업을 다음 worker 가 이어 완성본은 하나다. */
+    @Test
+    fun `one confirmation becomes a playable video even if a worker dies while rendering`() = startWorkflowApi("FIRST_REVIEW_ACCEPT=true", *TestMinio.settings.toTypedArray()) { api ->
+        val session = user.openSession(api.apiPort)
+        val job = accept(api, session)
+        startRole(env, "orchestrator", *FAST).use {
+            startWorker("await new Promise(() => setInterval(() => {}, 1000))").use {
+                eventually { workflow.jdbc.count("contents WHERE id = ? AND state = 'RENDERING'", reviewed.content) == 1 }
+            }
+            val expired = "UPDATE jobs SET lease_until = now() - interval '1 second' WHERE id = ? AND status = 'RUNNING'"
+            assertEquals(1, workflow.jdbc.sql(expired).param(job).update())
+            startWorker(fakeRender()).use { eventually { status(api, session, job) == "SUCCEEDED" } }
+        }
+        val content = get(api, session, "/api/v1/contents/${reviewed.content}")
+        assertEquals("REVIEW_REQUIRED", content["state"].asString())
+        val video = workflow.jdbc.sql(
+            "SELECT r.asset_id FROM renders r JOIN productions p ON p.id = r.production_id WHERE p.content_id = ? AND r.job_id = ?",
+        ).params(reviewed.content, job).query(UUID::class.java).single()
+        assertEquals("READY", get(api, session, "/api/v1/assets/$video")["status"].asString())
+        val stored = storage.open(FinalKey(workflow.channel, video, "mp4")).use { it.readAllBytes() }
+        assertEquals("ftyp", stored.decodeToString(4, 8))
+        assertEquals(2, workflow.jdbc.count("job_attempts WHERE job_id = ?", job))
+    }
+
+    /** 화면이 보여 준 값을 그대로 보낸다. */
+    private fun accept(api: ConfigurableApplicationContext, session: TestSession): UUID {
+        val path = "/api/v1/contents/${reviewed.content}"
+        val review = get(api, session, "$path/first-review")
+        val body = mapOf(
+            "topicHash" to review["topic"]["subjectHash"], "researchRevision" to review["evidence"]["subjectVersion"],
+            "evidenceHash" to review["evidence"]["subjectHash"], "revisionNo" to review["script"]["subjectVersion"],
+            "scriptHash" to review["script"]["subjectHash"], "productionHash" to review["production"]["subjectHash"],
+            "productionSettingsVersion" to review["productionSettingsVersion"],
+        )
+        val response = request(
+            api.apiPort, "POST", "$path/first-approvals", *session.headers, "Idempotency-Key", randomKey(),
+            body = Contracts.json.writeValueAsString(body),
+        )
+        assertEquals(202, response.statusCode(), response.body())
+        return UUID.fromString(Contracts.json.readTree(response.body())["jobId"].asString())
+    }
+
+    private fun status(api: ConfigurableApplicationContext, session: TestSession, job: UUID) =
+        get(api, session, "/api/v1/jobs/$job")["status"].asString()
+
+    private fun get(api: ConfigurableApplicationContext, session: TestSession, path: String): JsonNode =
+        request(api.apiPort, "GET", path, *session.headers).let {
+            assertEquals(200, it.statusCode(), it.body())
+            Contracts.json.readTree(it.body())
+        }
+
+    /** [script] 를 실행기로 쓰는 worker. */
+    private fun startWorker(script: String): ConfigurableApplicationContext {
+        val workerDir = root.resolve("worker-${UUID.randomUUID()}").toAbsolutePath()
+        workerDir.resolve("scripts").createDirectories().resolve("render-job.mjs").writeText(script)
+        return startRole(
+            env, "worker", *STORAGE, "--RENDER_WORKER_DIR=$workerDir", "--RENDER_WORK_ROOT=${root.resolve("jobs").toAbsolutePath()}",
+            "--foundry.worker.heartbeat-interval=200ms",
+        )
+    }
+
+    private fun fakeRender(): String {
+        val command = Contracts.json.writeValueAsString(FakeRenderer.settings(root).command)
+        return """
+            import { spawnSync } from 'node:child_process';
+            const [java, ...options] = $command;
+            process.exit(spawnSync(java, [...options, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);
+        """.trimIndent()
+    }
+
+    private companion object {
+        val FAST = arrayOf("--foundry.relay.poll-interval=100ms", "--foundry.recovery.poll-interval=100ms")
+        val STORAGE by lazy { TestMinio.settings.map { "--$it" }.toTypedArray() }
+    }
+}
