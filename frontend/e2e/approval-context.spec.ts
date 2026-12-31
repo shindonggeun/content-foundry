@@ -42,8 +42,9 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
       return route.fulfill({ json: versions[Number(path.split('/').pop()) - 1] });
     }
     if (path.endsWith('/script-approvals')) {
-      expect(path).toBe(`/revisions/${current.revisionId}/script-approvals`);
+      // 지난 버전의 이력도 서버는 200 으로 답한다. 결정은 지금 버전에만 보낸다
       if (request.method() === 'GET') return route.fulfill({ json: { items: [], effectiveApprovalId: null, reapproval: null } });
+      expect(path).toBe(`/revisions/${current.revisionId}/script-approvals`);
       expect(request.method()).toBe('POST');
       expect(request.headers()['x-csrf-token']).toBe(csrfToken);
       const key = request.headers()['idempotency-key'];
@@ -52,7 +53,7 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
       keys.push(key);
       expect(request.postDataJSON()).toEqual({
         decision: 'APPROVE', subjectVersion: current.revisionNo, subjectHash: current.scriptSubjectHash,
-        productionSettingsVersion: 4,
+        productionSettingsVersion: 4, lastDecisionId: null,
       });
       if (keys.length === 1) {
         current = versions[1];

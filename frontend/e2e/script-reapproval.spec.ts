@@ -14,7 +14,7 @@ type Voice = { voiceSource: 'SCENE_VIDEO' | 'APP_SPEECH'; voiceId: string | null
 /** 재승인의 판정만 서버처럼 한다. approved 는 앞 승인의 음성이고, 유효한 승인이 없으면 null 이다. */
 async function fakeApi(page: Page, approved: Voice | null, now: Voice) {
   const server = { settings: { version: 7, ...now }, version: 4, state: 'RENDER_READY', approved, lost: false };
-  const items = [{ approvalId: 'approval-1', decision: 'APPROVE', subjectHash: hash, notes: null as string | null }];
+  const items = [{ approvalId: 'approval-1', decision: 'APPROVE', subjectHash: hash, notes: null as string | null, decidedAt: at }];
   const sent: { key: string; body: Record<string, unknown> }[] = [];
   const reapproval = () => {
     if (!['ASSETS_PENDING', 'RENDER_READY'].includes(server.state)) return null;
@@ -57,14 +57,14 @@ async function fakeApi(page: Page, approved: Voice | null, now: Voice) {
       });
       const body = request.postDataJSON();
       sent.push({ key: request.headers()['idempotency-key'], body });
-      if (body.productionSettingsVersion !== server.settings.version) return fail(409, 'APPROVAL_STALE');
+      if (body.productionSettingsVersion !== server.settings.version || body.lastDecisionId !== items[0].approvalId) return fail(409, 'APPROVAL_STALE');
       if (!again || (body.decision === 'REJECT' && again.reason === 'VOICE_CHANGED')) return fail(409, 'CONTENT_STATE_CONFLICT');
       if (body.decision === 'APPROVE' && again.problem) return fail(422, 'UNPROCESSABLE_REQUEST');
       server.state = body.decision === 'APPROVE' ? 'ASSETS_PENDING' : 'SCRIPT_READY';
       server.approved = body.decision === 'APPROVE' ? { ...server.settings } : null;
       server.version++;
       const approvalId = `approval-${items.length + 1}`;
-      items.unshift({ approvalId, decision: body.decision, subjectHash: body.subjectHash, notes: body.notes ?? null });
+      items.unshift({ approvalId, decision: body.decision, subjectHash: body.subjectHash, notes: body.notes ?? null, decidedAt: at });
       return server.lost ? route.abort() : send({ approvalId }, 201);
     }
     return fail(404, 'RESOURCE_NOT_FOUND');
@@ -89,6 +89,7 @@ for (const width of [360, 1280]) {
     const region = again(page);
     await expect(region).toContainText('승인한 뒤 음성 방식이나 음색이 바뀌었거나');
     await expect(region).toContainText('다시 승인하면 고정될 음성: 앱이 만드는 음성 · 음색 fake-ko');
+    await expect(region.getByText(/^이 버전은 .*에 승인됐습니다/)).toBeVisible();
     await expect(region.getByRole('button', { name: '대본 반려' })).toHaveCount(0);
     await expectNoOverflow(page);
     const approve = region.getByRole('button', { name: '대본 다시 승인' });
@@ -117,7 +118,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('region', { name: '제작 계획 미리보기' })).toBeVisible();
     await expectNoOverflow(page);
     expect(sent.map(({ body }) => body)).toEqual([
-      { decision: 'APPROVE', subjectVersion: 1, subjectHash: hash, productionSettingsVersion: 8 },
+      { decision: 'APPROVE', subjectVersion: 1, subjectHash: hash, productionSettingsVersion: 8, lastDecisionId: 'approval-1' },
     ]);
     expect(sent[0].key).toBeTruthy();
   });
@@ -159,7 +160,7 @@ for (const width of [360, 1280]) {
     await expect(region).toBeFocused();
     await expectNoOverflow(page);
     expect(sent.map(({ body }) => body)).toEqual([{
-      decision: 'REJECT', subjectVersion: 1, subjectHash: hash, productionSettingsVersion: 9, notes: '근거를 다시 확인한 뒤 고칩니다',
+      decision: 'REJECT', subjectVersion: 1, subjectHash: hash, productionSettingsVersion: 9, lastDecisionId: 'approval-1', notes: '근거를 다시 확인한 뒤 고칩니다',
     }]);
   });
 }

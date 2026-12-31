@@ -13,7 +13,7 @@ import { section, sectionHeading } from '@/components/styles';
 import { STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { UNLINKED_NOTICE } from './approval-context';
-import { LastRejection, readNow, scriptDecisions } from './script-review';
+import { LastDecision, readNow, scriptDecisions } from './script-review';
 
 /** 콘텐츠를 다시 읽는 사이 구역이 새로 생겨도 이을 것. 위 화면이 갖는다. */
 export type RequestMemory = {
@@ -228,5 +228,6 @@ function RejectedBefore({ revisionId }: { revisionId: string }) {
   const { user } = useSession();
   const { data, error } = useQuery(scriptDecisions(user.userId, revisionId));
   if (error) return <p className="text-sm text-muted">이 버전이 반려된 적이 있는지 확인하지 못했습니다.</p>;
-  return <LastRejection last={data?.items[0]}>고치지 않고 다시 요청할 수도 있습니다.</LastRejection>;
+  const last = data?.items[0];
+  return last?.decision === 'REJECT' && <LastDecision last={last}>고치지 않고 다시 요청할 수도 있습니다.</LastDecision>;
 }
