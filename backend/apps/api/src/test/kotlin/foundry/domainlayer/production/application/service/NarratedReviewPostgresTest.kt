@@ -36,6 +36,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 /** P3-57: 앱이 만든 음성으로 하는 제작의 1차 확인. 확인한 줄 계획이 승인의 해시에 묶이고 제작은 그것만 쓴다. */
@@ -223,10 +224,12 @@ class NarratedReviewPostgresTest @Autowired constructor(
     fun `a video made by the app does not stand in for a linked one in the review`() {
         narration.speak(narration.plan(mine.revision.id))
         val production = production(accept())
-        val before = review()
+        // 만드는 작업의 진행만 늘어난다
+        fun seen() = review().also { (it["currentProduction"] as ObjectNode).remove("scenes") }
+        val before = seen()
         mine.generate(production, mine.scenes[0])
         assertNull(mine.findStop(production))
-        assertEquals(before, review())
+        assertEquals(before, seen())
         mine.unlink(mine.scenes[0])
         assertEquals(listOf(1 to "장면에 연결한 영상이 없습니다"), problems())
         assertError(422, "UNPROCESSABLE_REQUEST", approve(review().toFirstApproval()), "/scenes/1")

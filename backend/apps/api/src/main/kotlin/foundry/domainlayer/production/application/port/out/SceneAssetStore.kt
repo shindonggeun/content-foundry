@@ -24,6 +24,9 @@ interface SceneAssetStore {
     /** 이 제작에서 장면을 자동으로 다시 만들기로 한 적이 있는지. 그림과 영상을 함께 센다. */
     fun isRegenerated(production: Production, sceneId: UUID): Boolean
 
+    /** [isRegenerated] 인 장면의 ID 모두. */
+    fun findRegenerated(production: Production): Set<UUID>
+
     /** [job] 을 자동으로 다시 만든다고 적는다. 장면마다 한 번이고 두 번째는 제약 위반이다. */
     fun insertRegeneration(production: Production, job: SceneAssetJob)
 }

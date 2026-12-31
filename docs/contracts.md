@@ -219,6 +219,7 @@
 
 - 조회는 채널의 멤버면 할 수 있다. 접수는 근거와 대본을 모두 승인할 수 있는 역할만 할 수 있다.
 - `currentProduction`은 가장 새 제작이다. `valid`는 접수한 네 승인이 지금도 유효한지이고 합성이 보는 판정과 같다. 접수한 뒤 근거의 승인이 새 것으로 바뀌면 `false`다. 주장을 연결하지 않은 대본이면 이때 네 대상의 `approvalId`가 모두 있을 수 있다. 근거의 유효한 승인이 없으면 조회가 409라 지금 제작도 주지 않는다. `valid`여도 콘텐츠가 `ASSETS_PENDING`으로 돌아갔으면 다시 접수할 때 앞의 완성본을 쓰지 않고 새로 만든다. `APP_SPEECH`에서 새 음성을 확인하면 앞 제작이 `valid`여도 새로 만들고, 이때 `production.approvalId`는 null이다.
+- `currentProduction.scenes`는 그 제작에서 앱이 만드는 장면의 진행이다. 영상을 연결해 만들지 않는 장면은 없다. 단계(`IMAGE`, `VIDEO`)마다 마지막 작업의 `jobId`, `status`, `lastErrorCode`가 있고, 다시 접수해 새 작업이 생기면 `jobId`가 바뀐다. `regenerated`는 공급사가 실패로 끝내 그 장면을 스스로 한 번 다시 만들었다는 뜻이다. 이 진행은 `FIRST_REVIEW_GENERATE`를 끈 환경에서도, `valid`가 `false`여도 보인다. 이유 코드는 [장면 작업](first-approval-production-plan.md#장면-작업)에 있다.
 - `acceptanceEnabled`가 `false`면 접수를 켜지 않은 환경이고, 새 합성 작업이 필요한 접수는 받지 않는다. `true`인데 접수가 409 `JOB_STATE_CONFLICT`면 제작을 정지한 것이다.
 - `productionHash`는 음성 방식, 자막 모양, 장면마다 연결한 영상과 목소리 확인을 묶는다. 음성 방식이 `APP_SPEECH`면 줄 계획(트랙)도 묶는다. 음성이 빠진 줄이 있는 동안에는 묶지 않아, 그때 본 해시로 나중에 생긴 음성을 승인할 수 없다. 하나라도 바뀌면 409 `APPROVAL_STALE`이고 다시 조회한다.
 - 유효한 승인은 새로 적지 않는다. 대본이 검수를 기다리거나 승인이 무효가 됐으면 `productionSettingsVersion`의 설정으로 함께 승인한다. 근거는 `approveEvidence`로 먼저 승인한다.

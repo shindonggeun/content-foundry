@@ -76,8 +76,13 @@ class FirstReviewView(
     val review: ProductionReview, val lastScriptDecisionId: UUID?, val current: CurrentProduction?, val acceptanceOn: Boolean,
 )
 
-/** 콘텐츠의 지금 제작. [valid] 가 아니면 확인한 뒤 내용이나 승인이 바뀌어 더 진행하지 않는다. [job] 은 마지막 합성 작업이다. */
-class CurrentProduction(val production: Production, val valid: Boolean, val finished: Boolean, val job: Job)
+/**
+ * 콘텐츠의 지금 제작. [valid] 가 아니면 확인한 뒤 내용이나 승인이 바뀌어 더 진행하지 않는다. [job] 은 마지막 합성 작업이고 [scenes] 는
+ * 앱이 만드는 장면이다.
+ */
+class CurrentProduction(
+    val production: Production, val valid: Boolean, val finished: Boolean, val job: Job, val scenes: List<SceneProgress>,
+)
 
 /** 1차 확인을 보여 주고 접수한다(ADR-087). */
 @Service
@@ -111,7 +116,9 @@ class FirstReviews(
         val review = review(actor, content)
         val current = productions.findCurrent(content.channelId, contentId)?.let {
             // 제작과 첫 작업은 한 트랜잭션에 적는다
-            CurrentProduction(it, productions.peekStop(it) == null, rendering.isFinished(it), jobsOf(it).last())
+            CurrentProduction(
+                it, productions.peekStop(it) == null, rendering.isFinished(it), jobsOf(it).last(), sceneJobs.progress(it),
+            )
         }
         val lastScriptDecision = scripts.list(actor, review.targets.script.id).items.firstOrNull()
         return FirstReviewView(review, lastScriptDecision?.id, current, acceptance.isOn())

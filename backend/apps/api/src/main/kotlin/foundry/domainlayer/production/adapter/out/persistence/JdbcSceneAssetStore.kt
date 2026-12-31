@@ -82,6 +82,13 @@ class JdbcSceneAssetStore(private val jdbc: JdbcClient) : SceneAssetStore {
         .query(Boolean::class.java)
         .single()
 
+    override fun findRegenerated(production: Production): Set<UUID> = jdbc
+        .sql("SELECT scene_id FROM scene_regenerations WHERE channel_id = :channelId AND production_id = :productionId")
+        .param("channelId", production.channelId)
+        .param("productionId", production.id)
+        .query { rs, _ -> rs.uuid("scene_id") }
+        .set()
+
     override fun insertRegeneration(production: Production, job: SceneAssetJob) {
         jdbc.sql(
             """

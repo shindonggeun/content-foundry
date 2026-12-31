@@ -6,10 +6,13 @@ import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.SeenDecision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.production.application.service.AcceptedProduction
+import foundry.domainlayer.production.application.service.CurrentProduction
 import foundry.domainlayer.production.application.service.FirstReviewView
 import foundry.domainlayer.production.application.service.FirstReviews
 import foundry.domainlayer.production.application.service.ReviewedTargets
+import foundry.domainlayer.production.application.service.SceneProgress
 import foundry.domainlayer.production.domain.model.ApprovalTarget
+import foundry.domainlayer.production.domain.model.SceneStep
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
@@ -64,8 +67,13 @@ class ReviewSceneResponse(
 /** [sceneNo] 가 없으면 제작 전체의 문제다. */
 class ReviewProblemResponse(val sceneNo: Int?, val reason: String)
 
+class SceneStepResponse(val step: SceneStep, val jobId: UUID, val status: JobStatus, val lastErrorCode: String?)
+
+class SceneProgressResponse(val sceneId: UUID, val sceneNo: Int, val regenerated: Boolean, val steps: List<SceneStepResponse>)
+
 class CurrentProductionResponse(
     val productionId: UUID, val productionNo: Int, val valid: Boolean, val finished: Boolean, val jobId: UUID, val jobStatus: JobStatus,
+    val scenes: List<SceneProgressResponse>,
 )
 
 class FirstReviewResponse(
@@ -127,6 +135,15 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         }.toResponseEntity()
     }
 
+    private fun CurrentProduction.toResponse() = CurrentProductionResponse(
+        production.id, production.productionNo, valid, finished, job.id, job.status, scenes.map { it.toResponse() },
+    )
+
+    private fun SceneProgress.toResponse() = SceneProgressResponse(
+        scene.id, scene.seq, regenerated,
+        jobs.map { (step, job) -> SceneStepResponse(step, job.id, job.status, job.lastErrorCode) },
+    )
+
     private fun FirstReviewView.toResponse() = FirstReviewResponse(
         topic = review.targets.topic.run {
             ReviewTopicResponse(id, version, hash, review.topicApprovalId, review.topic.title, review.topic.brief)
@@ -146,9 +163,7 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         },
         problems = review.problems.map { ReviewProblemResponse(it.sceneNo, it.reason) },
         lastScriptDecisionId = lastScriptDecisionId,
-        currentProduction = current?.run {
-            CurrentProductionResponse(production.id, production.productionNo, valid, finished, job.id, job.status)
-        },
+        currentProduction = current?.toResponse(),
         acceptanceEnabled = acceptanceOn,
     )
 

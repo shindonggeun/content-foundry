@@ -60,7 +60,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 
-/** P3-54. 영상을 연결하지 않은 장면을 앱이 만드는 접수. 접수한 작업의 실행과 완성본은 FirstReviewToVideoTest 가 본다. */
+/** P3-54, P3-55. 영상을 연결하지 않은 장면을 앱이 만드는 접수와 그 진행의 조회. 접수한 작업의 실행과 완성본은 FirstReviewToVideoTest 가 본다. */
 @PostgresApiTest
 @TestPropertySource(properties = ["foundry.first-review.generate=true"])
 class SceneIntakePostgresTest @Autowired constructor(
@@ -399,6 +399,55 @@ class SceneIntakePostgresTest @Autowired constructor(
         assertEquals(setOf("RENDER1"), graph(production(second)).keys)
     }
 
+    /** P3-55. 연결한 장면은 없고, 차례가 여럿이면 마지막 작업이다. 조회는 아무것도 적지 않는다. */
+    @Test
+    fun `the review shows how each scene is going`() {
+        useScript(draft, without = setOf(0, 2))
+        val production = production(accept())
+        assertEquals(
+            listOf("1 false IMAGE1 READY null VIDEO1 $WAITING null", "3 false IMAGE1 READY null VIDEO1 $WAITING null"), progress(production),
+        )
+
+        // 첫 장면의 그림은 스스로 한 번 다시 만들었다가 실패했고, 셋째 장면의 그림은 다시 만들기를 기다린다
+        val failed = id(production, 0, IMAGE)
+        put(failed, "FAILED/SCENE_GENERATION_FAILED")
+        jdbc.sql("INSERT INTO scene_regenerations (production_id, scene_id, channel_id, job_id) VALUES (?, ?, ?, ?)")
+            .params(production.id, mine.scenes[0], channel, failed).update()
+        put(id(production, 2, IMAGE), "RETRY_WAIT/PROVIDER_UNAVAILABLE")
+        val before = everything()
+        assertEquals(
+            listOf(
+                "1 true IMAGE1 FAILED SCENE_GENERATION_FAILED VIDEO1 $WAITING null",
+                "3 false IMAGE1 RETRY_WAIT PROVIDER_UNAVAILABLE VIDEO1 $WAITING null",
+            ),
+            progress(production),
+        )
+        assertEquals(before, everything())
+
+        accept()
+        put(id(production, 2, IMAGE), "SUCCEEDED")
+        assertEquals(
+            listOf("1 true IMAGE2 READY null VIDEO2 $WAITING null", "3 false IMAGE1 SUCCEEDED null VIDEO2 $WAITING null"), progress(production),
+        )
+    }
+
+    /** 스위치를 끄거나 제작이 낡아도 이미 접수한 것은 보인다. 새 제작은 자기 장면만 보인다. */
+    @Test
+    fun `the progress belongs to the current production`() {
+        useScript(draft, without = setOf(0, 1))
+        val old = production(accept())
+        put(id(old, 0, IMAGE), "NEEDS_RECONCILIATION/OUTCOME_UNKNOWN")
+        startApi("FIRST_REVIEW_ACCEPT=") { assertEquals(progress(old), progress(old, it.apiPort)) }
+
+        mine.link(mine.scenes[0], voiceChecked = false)
+        assertEquals(false, review()["currentProduction"]["valid"].asBoolean())
+        assertEquals("1 false IMAGE1 NEEDS_RECONCILIATION OUTCOME_UNKNOWN VIDEO1 $WAITING null", progress(old).first())
+
+        assertEquals(listOf("2 false IMAGE1 READY null VIDEO1 $WAITING null"), progress(production(accept())))
+        mine.link(mine.scenes[1], voiceChecked = false)
+        assertEquals(emptyList<String>(), progress(production(accept())))
+    }
+
     /** 앞에서 만들지 못한 까닭이 요청이 아니라 접수를 끈 것이면, 켜기 전에는 새 작업이 생기지 않는다. */
     @Test
     fun `a stopped production is not continued while the acceptance is off`() {
@@ -413,6 +462,19 @@ class SceneIntakePostgresTest @Autowired constructor(
             assertEquals(before, graph(production))
         }
     }
+
+    /** 지금 제작의 장면마다 `번호 다시만들었나 단계차례 상태 오류 …` 한 줄. 차례는 [production] 의 작업 ID 로 찾는다. */
+    private fun progress(production: Production, port: Int = this.port): List<String> =
+        review(port)["currentProduction"].also { assertEquals("${production.id}", it["productionId"].asString()) }["scenes"].values().map { scene ->
+            val sceneIndex = scene["sceneNo"].asInt() - 1
+            assertEquals("${mine.scenes[sceneIndex]}", scene["sceneId"].asString())
+            val steps = scene["steps"].values().map { shown ->
+                val step = SceneStep.valueOf(shown["step"].asString())
+                val round = (1..3).single { "${id(production, sceneIndex, step, it)}" == shown["jobId"].asString() }
+                "$step$round ${shown["status"].asString()} ${shown["lastErrorCode"].stringValue(null)}"
+            }
+            "${scene["sceneNo"].asInt()} ${scene["regenerated"].asBoolean()} ${steps.joinToString(" ")}"
+        }
 
     /** 이 채널의 접수가 남기는 모든 행의 수. 요청 키가 마지막이다. */
     private fun everything(): List<Int> =
