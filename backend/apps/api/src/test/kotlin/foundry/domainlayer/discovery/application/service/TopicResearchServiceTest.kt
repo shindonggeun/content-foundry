@@ -21,6 +21,7 @@ import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.domainlayer.topic.domain.model.NewTopic
 import foundry.domainlayer.topic.domain.model.Topic
 import foundry.domainlayer.topic.domain.model.TopicStatus
@@ -69,7 +70,7 @@ class TopicResearchServiceTest {
     }
 
     private fun service(at: Instant = now) = TopicResearchService(
-        topics, research, packs::get,
+        TopicReader(topics), research, packs::get,
         { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } },
         Clock.fixed(at, ZoneOffset.UTC),
     )
