@@ -1,0 +1,140 @@
+package foundry.support
+
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.application.service.EvidenceDecisions
+import foundry.domainlayer.content.application.service.FirstReviewDecisions
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.FirstReviewSubject
+import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
+import foundry.domainlayer.discovery.application.service.EvidenceApprovals
+import foundry.domainlayer.discovery.application.service.NewEvidenceDecision
+import foundry.domainlayer.discovery.application.service.SealedResearchReader
+import foundry.domainlayer.discovery.domain.model.Claim
+import foundry.domainlayer.discovery.domain.model.ClaimPack
+import foundry.domainlayer.discovery.domain.model.ClaimSubject
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
+import foundry.domainlayer.production.application.port.out.ProductionStore
+import foundry.domainlayer.production.application.service.Productions
+import foundry.domainlayer.production.domain.model.Production
+import foundry.domainlayer.production.domain.model.ProductionApprovals
+import foundry.domainlayer.production.domain.model.ProductionReview
+import foundry.domainlayer.production.domain.model.ProductionStop
+import foundry.global.hash.stableHash
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.StoredResponse
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.getBean
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
+import java.util.UUID
+
+/**
+ * 1차 확인을 받을 수 있는 콘텐츠 하나. 근거와 대본을 승인했고 장면마다 목소리를 확인한 영상을 연결했다.
+ * API 가 없는 역할에서도 쓰게 유스케이스를 직접 부르고, 영상의 연결과 목소리 확인은 SQL 로 적는다. [actor] 는 채널의 OWNER 다.
+ */
+class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val channel: UUID) {
+    private val jdbc = beans.getBean<JdbcClient>()
+    private val productions = beans.getBean<Productions>()
+    private val store = beans.getBean<ProductionStore>()
+    private val decisions = beans.getBean<FirstReviewDecisions>()
+    private val evidence = beans.getBean<EvidenceApprovals>()
+    private val evidenceDecisions = beans.getBean<EvidenceDecisions>()
+    private val packs = beans.getBean<ClaimPackWriter>()
+    private val sealed = beans.getBean<SealedResearchReader>()
+    private val transactions = beans.getBean<TransactionTemplate>()
+
+    val script = ReviewedScript(beans, actor, channel)
+    val topic = script.topic
+    val content = script.content
+    val revision = script.edit()
+    val scriptApproval = script.decide(revision)
+
+    /** 장면 순서다. */
+    val scenes: List<UUID> = jdbc.sql("SELECT id FROM scenes WHERE revision_id = ? ORDER BY seq").param(revision.id)
+        .query(UUID::class.java).list().filterNotNull()
+    val clips: List<UUID> = scenes.map { link(it) }
+
+    init {
+        research(1)
+        decideEvidence()
+    }
+
+    /** 의견 하나를 담아 봉인한 조사 회차. 사실이 아닌 주장만 있어 근거 없이도 승인할 수 있다. */
+    fun research(researchRevision: Int): Unit = packs.save(
+        ClaimPack(
+            ResearchRevision(channel, topic, researchRevision),
+            listOf(Claim(ClaimSubject(UUID.randomUUID(), 1, "수리선은 멋지다.", "범위", ClaimType.OPINION), emptyList())),
+        ),
+        emptyList(),
+    )
+
+    /** 회차를 본 대로 결정하고 ID 를 돌려준다. */
+    fun decideEvidence(decision: ApprovalDecision = ApprovalDecision.APPROVE, researchRevision: Int = 1): UUID {
+        val hash = checkNotNull(sealed.find(ResearchRevision(channel, topic, researchRevision))).subjectHash
+        val last = evidenceDecisions.findLatest(channel, topic)?.id
+        val request = IdempotentRequest("approveEvidence", randomKey(), stableHash("test"))
+        val response = evidence.decide(actor, topic, NewEvidenceDecision(decision, researchRevision, hash, last), request, "trace") {
+            StoredResponse(201, "${it.id}")
+        }
+        return UUID.fromString(response.body)
+    }
+
+    /** 장면의 영상을 새 파일로 바꾸고 그 파일의 ID 를 돌려준다. */
+    fun link(scene: UUID, voiceChecked: Boolean = true): UUID {
+        val asset = UUID.randomUUID()
+        jdbc.sql(
+            """
+            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
+                                rights_status, status, ready_at, expires_at)
+            VALUES (:id, :channel, 'VIDEO', 'video/mp4', 'channels/' || :channel || '/assets/' || :id || '/original.mp4',
+                    repeat('a', 64), 1, 8000, 'LOCAL', 'REVIEW_REQUIRED', 'READY', now(), now() + interval '1 day')
+            """,
+        ).param("id", asset).param("channel", channel).update()
+        jdbc.sql(
+            """
+            INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms,
+                                      audio_asset_id, voice_checked_asset_id)
+            VALUES (:scene, :channel, :asset, 'MUSE', false, 720, 1280, 8000, :asset, :voiceChecked)
+            ON CONFLICT (scene_id) DO UPDATE SET asset_id = EXCLUDED.asset_id, audio_asset_id = EXCLUDED.audio_asset_id,
+                                                 voice_checked_asset_id = EXCLUDED.voice_checked_asset_id
+            """,
+        ).param("scene", scene).param("channel", channel).param("asset", asset)
+            .param("voiceChecked", asset.takeIf { voiceChecked }).update()
+        return asset
+    }
+
+    fun review(): ProductionReview = productions.review(channel, content)
+
+    /** 주제나 제작을 지금 본 대로 결정하고 ID 를 돌려준다. */
+    fun decide(subject: FirstReviewSubject, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID =
+        checkNotNull(transactions.execute { append(subject, decision, productions.lockReview(channel, content)) })
+
+    /** 제작을 새로 승인하고 넣는다. 주제는 유효한 승인이 없을 때만 새로 승인한다. */
+    fun start(): Production = checkNotNull(
+        transactions.execute {
+            val review = productions.lockReview(channel, content)
+            store.append(
+                channel, content, review.targets.script.id,
+                ProductionApprovals(
+                    topic = review.topicApprovalId ?: append(FirstReviewSubject.TOPIC, ApprovalDecision.APPROVE, review),
+                    evidence = review.evidenceApprovalId,
+                    script = review.scriptApprovalId,
+                    production = append(FirstReviewSubject.PRODUCTION, ApprovalDecision.APPROVE, review),
+                ),
+            )
+        },
+    )
+
+    fun findStop(production: Production): ProductionStop? = transactions.execute { productions.findStop(production) }
+
+    private fun append(subject: FirstReviewSubject, decision: ApprovalDecision, review: ProductionReview): UUID {
+        val target = when (subject) {
+            FirstReviewSubject.TOPIC -> review.targets.topic
+            FirstReviewSubject.PRODUCTION -> review.targets.production
+        }
+        return decisions.append(
+            channel, subject, target.id, target.version, target.hash, decision, notes = null, actor.userId, "trace",
+        ).id
+    }
+}
