@@ -18,7 +18,7 @@ const LABEL = '1차 확인 승인하고 제작 시작';
 async function open(page: Page) {
   const server = {
     state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as object[], off: false, lost: false,
-    broken: '', problems: [] as { sceneNo: number | null; reason: string }[],
+    broken: '', evidenceAt: '2026-10-31T00:00:00Z', problems: [] as { sceneNo: number | null; reason: string }[],
   };
   const sent: { key: string | undefined; body: Record<string, unknown> }[] = [];
   const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved = server.approved) => (
@@ -43,6 +43,8 @@ async function open(page: Page) {
       topic: { topicId, title: `한글은 누가 만들었나 ${long}`, status: 'TRIAGED' },
       currentRevision: { revisionId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at },
     } });
+    if (path === `/topics/${topicId}/research`) return route.fulfill({ json: { topicId, latestRevision: 4, research: null,
+      lastDecision: { approvalId: evidenceId, researchRevision: 4, decision: 'APPROVE', decidedAt: server.evidenceAt } } });
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
       revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
     if (path === `/contents/${contentId}/first-review`) return route.fulfill({ json: {
@@ -87,7 +89,7 @@ const fits = async (page: Page) => {
 for (const width of [360, 1280]) {
   test(`모든 장면을 재생해 보고 승인하면 접수한 제작을 보인다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
-    const { sent } = await open(page);
+    const { server, sent } = await open(page);
     await page.goto(`/contents/first-review?id=${contentId}`);
     await expect(approve(page)).toBeVisible();
     for (const sceneNo of [1, 2, 3]) {
@@ -104,9 +106,10 @@ for (const width of [360, 1280]) {
     const confirmation = page.getByRole('group', { name: `${LABEL} 확인` });
     await expect(confirmation).toBeFocused();
     await expect(confirmation).toContainText('대본에 제작 설정 버전 7번');
+    await expect(confirmation).toContainText('설명은 이 화면에서 보지 못한 채 승인됩니다');
     await fits(page);
     await approve(page).dblclick();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
     await expect(area(page)).toBeFocused();
     await expect(area(page).getByRole('link', { name: '합성 작업 보기' })).toBeVisible();
     await expect(approve(page)).toHaveCount(0);
@@ -116,6 +119,13 @@ for (const width of [360, 1280]) {
     await page.reload();
     await expect(area(page)).toContainText('접수된 제작의 완성본을 만들고 있습니다');
     await expect(approve(page)).toHaveCount(0);
+
+    server.evidenceAt = '2026-11-02T00:00:00Z';
+    await page.reload();
+    await expect(area(page)).toContainText('접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다');
+    await approve(page).click();
+    await expect(page.getByRole('group', { name: `${LABEL} 확인` })).toContainText('끝나지 않은 앞의 작업이 있으면 취소되고');
+    await fits(page);
   });
 
   test(`확인하는 사이 장면 영상이 바뀌면 보내지 않고 바뀐 영상을 다시 확인받는다 (${width}px)`, async ({ page }) => {
@@ -141,7 +151,7 @@ for (const width of [360, 1280]) {
     await expect(seen).toHaveCount(0);
     await approve(page).click();
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
     expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e') }]);
   });
 
@@ -160,7 +170,7 @@ for (const width of [360, 1280]) {
     server.off = false;
     await approve(page).click();
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
     await expect(area(page)).not.toContainText('저장된 것은 없습니다');
     expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
     expect(sent).toHaveLength(2);
