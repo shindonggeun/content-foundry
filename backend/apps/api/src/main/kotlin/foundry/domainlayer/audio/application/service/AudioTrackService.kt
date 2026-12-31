@@ -53,8 +53,12 @@ class AudioTrackService(
             track.problems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
             val created = tracks.insert(UUID.randomUUID(), channelId, track) ?: unprocessable(
                 "assetId",
-                // 다른 채널의 파일은 없는 파일과 같은 이유로 답한다(ADR-020)
-                if (tracks.isRegistered(channelId, track.assetId)) "이미 등록한 파일입니다" else "이 채널의 확정한 음성 파일이 아닙니다",
+                when {
+                    tracks.isRegistered(channelId, track.assetId) -> "이미 등록한 파일입니다"
+                    tracks.isNarration(channelId, track.assetId) -> "앱이 만든 줄 음성은 음악이나 효과음으로 등록할 수 없습니다"
+                    // 다른 채널의 파일은 없는 파일과 같은 이유로 답한다(ADR-020)
+                    else -> "이 채널의 확정한 음성 파일이 아닙니다"
+                },
             )
             if (created.kind == AudioTrackKind.EFFECT && created.durationMs > EFFECT_MAX_MS) {
                 unprocessable("assetId", "효과음은 ${EFFECT_MAX_MS}ms 까지입니다")

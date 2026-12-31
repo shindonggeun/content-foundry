@@ -9,10 +9,13 @@ import java.util.UUID
 
 /** 시각은 모두 DB 서버 기준이다. */
 interface AudioTrackStore {
-    /** 이 채널의 확정한 음성 파일이 아니거나 이미 등록한 파일이면 null. */
+    /** 이 채널의 확정한 음성 파일이 아니거나, 이미 등록했거나, 줄 음성의 파일이면 null. */
     fun insert(id: UUID, channelId: UUID, track: NewAudioTrack): AudioTrack?
 
     fun isRegistered(channelId: UUID, assetId: UUID): Boolean
+
+    /** 앱이 만든 줄 음성의 파일인가. */
+    fun isNarration(channelId: UUID, assetId: UUID): Boolean
 
     /** 트랙이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(trackId: UUID, userId: UUID): AudioTrack?

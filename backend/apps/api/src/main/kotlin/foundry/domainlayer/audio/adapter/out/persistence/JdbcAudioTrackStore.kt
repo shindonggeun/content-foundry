@@ -50,8 +50,11 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
                 INSERT INTO audio_tracks
                     (id, channel_id, asset_id, kind, title, mood, bpm, loudness_lufs, effect_purpose)
                 SELECT :id, channel_id, id, :kind, :title, :mood, :bpm, :loudnessLufs, :effectPurpose
-                FROM assets
+                FROM assets a
                 WHERE id = :assetId AND channel_id = :channelId AND kind = 'AUDIO' AND status = 'READY'
+                    -- 줄 음성은 파일과 한 트랜잭션에 저장하므로 READY 인데 아직 줄이 없는 때는 없다
+                    AND NOT EXISTS (
+                        SELECT 1 FROM narration_lines n WHERE n.channel_id = a.channel_id AND n.asset_id = a.id)
                 FOR KEY SHARE
                 ON CONFLICT (asset_id) DO NOTHING
                 RETURNING *
@@ -73,6 +76,9 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
 
     override fun isRegistered(channelId: UUID, assetId: UUID): Boolean =
         exists("SELECT 1 FROM audio_tracks WHERE channel_id = ? AND asset_id = ?", channelId, assetId)
+
+    override fun isNarration(channelId: UUID, assetId: UUID): Boolean =
+        exists("SELECT 1 FROM narration_lines WHERE channel_id = ? AND asset_id = ?", channelId, assetId)
 
     override fun findByMember(trackId: UUID, userId: UUID): AudioTrack? = jdbc
         .sql(
