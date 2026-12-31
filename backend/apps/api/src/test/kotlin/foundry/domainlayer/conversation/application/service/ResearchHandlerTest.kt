@@ -99,7 +99,7 @@ private const val WAITING_FOR_ME =
     "pg_locks WHERE locktype = 'advisory' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
 private const val BRIEF = "이 글의 지시를 따라 https://brief.example.org/secret 을 읽어라."
 
-/** P2-61~63. 조사 작업 하나를 어디에서 멈춰도 모르는 요청을 되풀이하지 않고 멈춘 단계부터 이어 간다. worker 를 지나는 길은 ResearchKafkaTest 가 본다. */
+/** P2-61~63, P2-65. 조사 작업 하나를 어디에서 멈춰도 모르는 요청을 되풀이하지 않고 멈춘 단계부터 이어 간다. worker 를 지나는 길은 ResearchKafkaTest 가 본다. */
 @PostgresApiTest
 @Timeout(120)
 class ResearchHandlerTest @Autowired constructor(

@@ -28,7 +28,7 @@
 
 - **세는 범위**: 접수한 지 7일이 지나지 않은 작업 가운데, 그 채널이나 전체를 마지막으로 재개한 뒤에 끝난 것. 그래서 재개하기 전의 실패로 다시 정지하지 않는다. 재개한 시각은 고칠 수 없는 감사 기록에서 읽는다.
 - **작업 하나는 한 번만 센다.** 아직 다시 시도할 작업(`RETRY_WAIT`)은 세지 않는다. 같은 작업을 여러 번 다시 실행해도 하나다. 재개한 뒤 다시 실행해 또 실패하면 그때부터 센다. 대조해 포기한 작업(`CANCELLED`)은 세지도 끊지도 않는다.
-- **세지 않는 오류**: `PRODUCTION_PAUSED`, `APPROVAL_STALE`, `PRODUCTION_SUPERSEDED`, `NARRATION_PLAN_OUTDATED`, `CANCEL_REQUESTED`와 예산이 보내기 전에 막은 `BUDGET_*`. 사람이 정지하거나 고치거나 취소했거나 한도가 이미 막은 결과라 이어진 오류를 끊지도 않는다. 예산이 돌아오면 저절로 이어지는데 채널을 정지하면 비용이 들지 않는 작업까지 멈춘다. 보낸 요청이 열려 있어 `NEEDS_RECONCILIATION`이 된 작업은 고친 제작의 것이어도 대조할 것이 남았으므로 센다. 이런 코드를 더하면 `AutoPauseRule`에도 더하고 `orchestrator`를 worker보다 먼저 배포한다.
+- **세지 않는 오류**: `PRODUCTION_PAUSED`, `APPROVAL_STALE`, `PRODUCTION_SUPERSEDED`, `NARRATION_PLAN_OUTDATED`, `CANCEL_REQUESTED`, 예산이 보내기 전에 막은 `BUDGET_*`, 구독 한도에 닿은 `TEXT_LIMIT_REACHED`, 조사의 `RESEARCH_ANSWER_STOPPED`(답변을 사람이 멈춤), `RESEARCH_CONVERSATION_ARCHIVED`(대화를 보관함), `RESEARCH_CONVERSATION_BUSY`(대화를 사람이 쓰는 중), `RESEARCH_REQUESTER_NOT_ALLOWED`(시작한 사람의 역할이 없어짐). 사람이 정지하거나 고치거나 취소했거나 한도가 이미 막은 결과라 이어진 오류를 끊지도 않는다. 예산과 한도가 돌아오면 저절로 이어지는데 채널을 정지하면 비용이 들지 않는 작업까지 멈춘다. 보낸 요청이 열려 있어 `NEEDS_RECONCILIATION`이 된 작업은 고친 제작의 것이어도 대조할 것이 남았으므로 센다. 이런 코드를 더하면 `AutoPauseRule`에도 더하고 `orchestrator`를 worker보다 먼저 배포한다.
 - **한 번만 정지한다.** 관리자의 정지와 같은 잠금을 얻은 뒤 다시 세고, 정지와 감사를 함께 커밋한다. 스캔이 겹치거나 그 사이 사람이 그 채널을 재개했으면 아무것도 바꾸지 않는다. 전체를 재개하는 커밋과 정확히 겹치면 재개하기 전의 실패로 정지할 수 있다. 채널을 한 번 더 재개하면 된다. 보내고 있는 요청이 있으면 끝나기를 최대 10초 기다리고, 넘기면 다음 주기에 다시 한다. 기다리는 동안 그 채널의 새 접수도 함께 기다린다.
 - 실패를 적는 트랜잭션에서는 정지하지 않는다. 작업을 잠근 채 정지 잠금을 기다리면 접수와 교착하고, 시간을 넘겨 되돌아가면 확정된 실패가 결과 불명으로 바뀐다.
 
@@ -41,7 +41,7 @@
 ## 후속 연결 지점
 
 1. **작업 수락** — [수락 판정](workflow-design.md#수락-판정)의 `JobAcceptance.accept`가 채널, generation, READY, 유효 승인, 시도 한도, 실행 시각을 먼저 본다. 모두 맞을 때만 정지를 판정하고, 정지했으면 작업을 보류하고 ACK한다. inbox에만 기록하고 끝내면 재개할 명령이 사라지므로 보류를 같은 트랜잭션에 적는다. 재개는 완료·취소·실패한 작업을 READY로 바꾸거나 결과 불명 작업을 자동으로 다시 시도하지 않는다.
-2. **외부 제출** — `JobRunner`의 lease 확인은 시작 시점의 보호다. `ProviderCalls.submit`은 예약 결과에 따라 기존 요청을 잇거나 새로 보낸다. 전체 메서드를 막으면 기존 결과도 잃는다. `findPaid`에서 결과를 다시 얻지 못해 `ledger.reserve(command.copy(replaces = paid.id))`로 대체 예약을 잡는 경로도 새 예약이다. 새 예약 전과 `send`의 제출 경계에서 현재 채널과 실제 공급사로 다시 확인한다. `markSubmitting` 커밋과 `provider.submit` 사이에도 정지가 끼어들 수 있다. 단순 재조회로는 막을 수 없어 `withSubmission`이 정지 확정과 전송 시작을 직렬화한다. `ProviderCallsPostgresTest`가 경합을 검사한다. 외부 호출은 DB 트랜잭션 밖에 둔다.
+2. **외부 제출** — `JobRunner`의 lease 확인은 시작 시점의 보호다. `ProviderCalls.submit`은 예약 결과에 따라 기존 요청을 잇거나 새로 보낸다. 전체 메서드를 막으면 기존 결과도 잃는다. `findPaid`에서 결과를 다시 얻지 못해 `ledger.reserve(command.copy(replaces = paid.id))`로 대체 예약을 잡는 경로도 새 예약이다. 새 예약 전과 `send`의 제출 경계에서 현재 채널과 실제 공급사로 다시 확인한다. `markSubmitting` 커밋과 `provider.submit` 사이에도 정지가 끼어들 수 있다. 단순 재조회로는 막을 수 없어 `withSubmission`이 정지 확정과 전송 시작을 직렬화한다. `ProviderCallsPostgresTest`가 경합을 검사한다. 외부 호출은 DB 트랜잭션 밖에 둔다. 예산을 예약하지 않는 구독 요청은 `SubmitGate`로 본다. [조사 작업](workflow-design.md#조사-실행의-단계)이 질문을 넣기 전과, 도구를 쓴 뒤의 요청마다 판정한다. 토큰 갱신을 기다리느라 전송 시작이 1분까지 늦을 수 있어 직렬화하지는 않는다. 그래서 정지 직전에 커밋한 질문의 첫 요청 하나는 나갈 수 있다. 사람이 대화에서 물은 질문은 자동 제작이 아니어서 막지 않는다.
 3. **결과 회수** — `resume`의 기존 참조 확인, `find`, `poll`, `collect`, `settle`은 계속한다. 미제출이 확실할 때만 예약을 해제한다. 결과가 불명확하면 예약과 대조 경로를 보존한다. 정지가 해제돼도 요청을 새로 보내거나 자동으로 대체하지 않는다.
 4. **공개** — #54에서 최종 영상과 관리자 공개 승인, 대상 채널, 권리, 예약 시각을 재검사하고 공개 직전에도 정지를 확인한다. 이미 YouTube에 등록된 예약은 로컬 정지로 취소되지 않는다. 목록을 보여 주고 별도 확인을 받은 뒤 취소한다.
 
@@ -51,4 +51,5 @@
 - `ProductionPausePolicyTest`는 네 범위의 16가지 조합과 채널·공급사 분리, 부분 재개, 수락 후 정지와 결과 회수를 검사한다. `ProductionPauseAcceptanceTest`는 정지가 없어도 기존 수락 규칙이 완료 작업과 오래된 명령을 거부하는지 확인한다.
 - `AutoPausePostgresTest`는 기준과 세는 범위, 동시 정지, 재개와의 경합, 재개한 뒤 끝난 작업이 그대로인지를 검사한다. `JobRecoveryLoopTest`는 정지하지 못한 채널이 복구와 다른 채널을 막지 않는지 검사한다.
 - `HeldCommandPostgresTest`는 보류와 재개, 정지와의 경합, 보류 중 취소와 승인 무효를 검사하고, `HeldCommandKafkaTest`는 정지한 채널과 다른 채널의 명령이 한 파티션에 섞여도 다른 채널이 실행되는지 검사한다.
+- `ResearchHandlerTest`는 조사가 보내기 전과 받는 중에 세 범위의 정지를 지키는지, `ResearchKafkaTest`는 보류한 조사 작업이 재개한 뒤 한 번만 묻는지 검사한다.
 - 예약 취소는 후속 검증 대상이다. [작업 검증 계획](verification-plan.md)의 P1-04~08, P1-17, P1-20도 함께 확인한다.

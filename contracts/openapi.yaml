@@ -5632,11 +5632,11 @@ components:
         holdReason:
           description: |
             보류한 이유. HELD 가 아니면 null. 닫힌 목록이 아니다. 모르는 값도 받는다.
-            UNSUPPORTED_CLAIMS 는 다시 써도 근거 없는 주장이 남음(heldClaims), RESEARCH_CHANGED 는 그 사이 다른 조사 회차가 생김, EVIDENCE_APPROVED 는 그 사이 근거를 승인함, TOPIC_CLOSED 는 주제를 보류하거나 반려함, DRAFT_INVALID 는 초안의 형식이 틀림
+            UNSUPPORTED_CLAIMS 는 다시 써도 근거 없는 주장이 남음(heldClaims), RESEARCH_CHANGED 는 그 사이 다른 조사 회차가 생김, EVIDENCE_APPROVED 는 그 사이 근거를 승인함, TOPIC_CLOSED 는 주제를 보류하거나 반려함, DRAFT_INVALID 는 초안의 형식이 틀림, RESEARCH_INVALID 는 조사 답변의 형식이 틀리거나 잘렸거나 모델이 거절함
           type: [string, 'null']
           maxLength: 32
           pattern: '^[A-Z][A-Z0-9_]+$'
-          examples: [UNSUPPORTED_CLAIMS, RESEARCH_CHANGED, EVIDENCE_APPROVED, TOPIC_CLOSED, DRAFT_INVALID]
+          examples: [UNSUPPORTED_CLAIMS, RESEARCH_CHANGED, EVIDENCE_APPROVED, TOPIC_CLOSED, DRAFT_INVALID, RESEARCH_INVALID]
         heldClaims:
           description: 보류한 실행에 남은 주장. 없으면 비어 있다. 앞에서부터 100개, 모두 합해 약 2만 자까지 담는다
           type: array
