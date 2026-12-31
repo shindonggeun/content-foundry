@@ -54,6 +54,13 @@ class Productions(
         sources.findScenes(production.channelId, production.revisionId)
 
     /**
+     * 제작이 묶은 대본 승인에 고정한 자막 모양. 그 승인이 지금 유효하지 않으면 null 이다. 근거의 만료는 잠금이 막지 못해
+     * [findStop] 이 null 을 준 트랜잭션에서도 그럴 수 있다.
+     */
+    fun findCaptionPreset(production: Production): String? = scripts.findEffective(production.channelId, production.revisionId)
+        ?.takeIf { it.id == production.approvals.script }?.productionSettings?.values?.captionPresetId
+
+    /**
      * 콘텐츠를 지금 1차 확인하면 승인할 대상 넷. 아무것도 잠그지 않아 읽은 뒤에 바뀔 수 있다. 보여 줄 때 쓴다.
      * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니다
      * @throws ApprovalStaleException 유효한 대본 승인이나 근거 승인이 없다. 대본에 연결한 조사 회차를 승인하지 않은 것도 같다

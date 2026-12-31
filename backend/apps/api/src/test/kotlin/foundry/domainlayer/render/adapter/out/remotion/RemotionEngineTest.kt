@@ -141,10 +141,10 @@ class RemotionEngineTest {
     }
 
     @Test
-    fun `이유를 모르는 실패는 실행기의 출력을 하나만 남긴다`() {
+    fun `실패의 원인은 마지막 하나만 파일에 남긴다`() {
         val kept = jobs.resolve("last-failure.log")
         assertThrows(RenderRejectedException::class.java) { engine().render(Scenario.REJECT_INPUT) }
-        assertFalse(kept.exists())
+        assertEquals("자막이 화면을 벗어납니다\n", kept.readText())
         repeat(2) { assertThrows(RenderFailedException::class.java) { engine().render(Scenario.CRASH) } }
         assertTrue(kept.readText().endsWith("실행기가 죽었습니다\n"))
         assertEquals(1024L * 1024, Files.size(kept))

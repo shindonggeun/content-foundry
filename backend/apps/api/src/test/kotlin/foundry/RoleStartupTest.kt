@@ -33,6 +33,7 @@ import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.render.application.service.FinalRenderHandler
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
@@ -137,8 +138,8 @@ class RoleStartupTest {
         assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
         assertEquals(0, context.count<JobIntake>(), "다른 도메인의 접수는 API 만 한다")
         assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
-        // 작업 종류 2 × (수락 1 + 자리 1 × 2)
-        assertEquals(6, context.getBean(HikariDataSource::class.java).maximumPoolSize)
+        // 작업 종류 3 × (수락 1 + 자리 1 × 2)
+        assertEquals(9, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         assertEquals(
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
@@ -162,6 +163,18 @@ class RoleStartupTest {
                 NarrationLineHandler::class to "content-foundry.test.job.speech.v1",
             )
         }
+
+    /** 저장소가 없으면 실행기가 있어도 받지 않는다. 명령을 받아 모두 실패로 끝내게 된다. */
+    @Test
+    fun `worker with a renderer and a storage also renders`(@TempDir renderer: Path) {
+        val settings = arrayOf("--PROVIDER_MODE=fake", "--RENDER_WORKER_DIR=$renderer", "--RENDER_WORK_ROOT=${renderer.resolve("jobs")}")
+        start("worker", *settings).use { assertHandles(it, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1") }
+        start("worker", *settings, *STORAGE.toTypedArray(), "--WORKER_TYPES=RENDER_FINAL").use { context ->
+            val container = context.getBean(JobCommandContainers::class.java).containers.single()
+            assertEquals(listOf("content-foundry.test.job.render.v1"), container.containerProperties.topics?.toList())
+            assertEquals(FinalRenderHandler::class, context.getBean(JobHandlers::class.java).all.single()::class)
+        }
+    }
 
     /** 같은 연결로 Flyway 를 돌리는 api 에는 소켓 제한을 두지 않는다. */
     @ParameterizedTest

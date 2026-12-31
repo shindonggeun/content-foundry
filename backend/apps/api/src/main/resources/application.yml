@@ -203,12 +203,19 @@ spring:
     hikari:
       # 기본값 30초를 기다리면 heartbeat 를 다시 보내기 전에 lease 가 만료될 수 있다
       connection-timeout: 5000
-      # 작업 종류 2 × (수락 1 + 자리 1 × 2). 근거는 아래 slots 에 있다
-      maximum-pool-size: 6
+      # 작업 종류 3 × (수락 1 + 자리 1 × 2). 근거는 아래 slots 에 있다
+      maximum-pool-size: 9
 foundry:
   provider:
     # 기본값을 두지 않는다. 없거나 모르는 값이면 기동하지 않는다
     mode: ${PROVIDER_MODE}
+  render:
+    # workers/render 의 절대 경로. 비어 있으면 이 프로세스는 완성본 합성을 받지 않는다. API 이미지에는 실행기가 없다
+    worker-dir: ${RENDER_WORKER_DIR:}
+    # 작업마다 폴더를 만드는 절대 경로. tmpfs 에 두지 않고, Linux 에서는 42바이트까지다
+    work-root: ${RENDER_WORK_ROOT:/var/tmp/content-foundry-render}
+    # 비어 있으면 Remotion 이 고정한 Chromium 을 쓴다
+    browser-executable: ${REMOTION_BROWSER_EXECUTABLE:}
   worker:
     # heartbeat 한 번은 최대 약 25초다(연결 대기 5초, 소켓 제한 15초와 취소 약 5초). 한 번이 끝까지 막혀도
     # 마지막 성공에서 15 + 25 + 15 = 55초 뒤에 다시 보내므로 만료 전이다. 어느 하나를 늘리면 다시 계산한다
