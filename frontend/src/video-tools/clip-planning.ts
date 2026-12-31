@@ -29,6 +29,13 @@ export function clipPlan(target: number, clip: number) {
   return { count, last: target - (count - 1) * clip, trim: count * clip - target };
 }
 
+// 두 장면 모두 한 클립에 들어가도록 하고, 가능하면 초 단위로 나눈다.
+export function sceneSplit(target: number, clip: number, minimum: number) {
+  if (target <= clip || target > 2 * clip || target < 2 * minimum) return null;
+  const first = Math.max(minimum, target - clip, Math.floor(target / 2000) * 1000);
+  return [first, target - first];
+}
+
 // #150의 시각 설명 검사에 맞춘다. 초안에 넣은 화면비와 해상도, 줄바꿈만 추가로 허용한다.
 export function safePrompt(value: string) {
   const text = value.replaceAll('9:16', '세로').replaceAll('720×1280', '세로').replaceAll('\n', ' ');
