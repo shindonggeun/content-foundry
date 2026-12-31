@@ -29,6 +29,7 @@ import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.RenderJob
+import foundry.domainlayer.production.domain.model.SceneStep
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.render.adapter.out.remotion.RemotionEngine
 import foundry.domainlayer.render.application.port.out.RenderEngine
@@ -583,6 +584,9 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
         reviewed.generate(production, reviewed.scenes[1])
         production = reviewed.start()
+        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+        // 영상은 그림에서 시작하므로, 영상이 실패한 장면에는 그림만 남는다
+        reviewed.generate(production, reviewed.scenes[1], step = SceneStep.IMAGE)
         assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
     }
 
