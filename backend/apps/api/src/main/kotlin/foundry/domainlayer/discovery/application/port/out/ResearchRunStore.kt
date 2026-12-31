@@ -26,7 +26,7 @@ interface ResearchRunStore {
     /** 조사하거나 다시 쓴 답변을 확인할 주장으로 옮기고 `VERIFY` 로 간다. */
     fun saveCollected(id: UUID)
 
-    /** 저장한 회차를 적고 `DRAFT` 로 간다. */
+    /** 저장한 회차를 적고 `DRAFT` 로 간다. `REWRITE` 여도 다시 쓸 것이 없고 기다리는 답변이 없으면 바로 간다. 횟수는 그대로다. */
     fun saveRecorded(id: UUID, researchRevision: Int)
 
     /** 다시 쓴 횟수를 올리고 `REWRITE` 로 간다. */

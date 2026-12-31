@@ -23,8 +23,13 @@ private const val KEYS = """{"claim": , "reason": "", "evidence": , "statement":
  */
 fun ResearchDraft.heldClaims(problems: List<DraftProblem>): List<HeldClaim> {
     var chars = BRACKETS - SEPARATOR
+    // 한 주장에 문제가 여럿일 수 있고 문장은 답변 전체만큼 길 수 있다
+    val statements = mutableMapOf<Int, String>()
     return problems.asSequence().take(MAX_CLAIMS)
-        .map { HeldClaim(it.claim, it.evidence, it.code.name, oneLine(claims[it.claim].content.statement, MAX_STATEMENT)) }
+        .map {
+            val statement = statements.getOrPut(it.claim) { oneLine(claims[it.claim].content.statement, MAX_STATEMENT) }
+            HeldClaim(it.claim, it.evidence, it.code.name, statement)
+        }
         .takeWhile {
             chars += SEPARATOR + it.savedChars()
             chars <= MAX_CHARS

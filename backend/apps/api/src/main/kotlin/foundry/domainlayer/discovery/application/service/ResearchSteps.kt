@@ -80,10 +80,11 @@ class ResearchSteps(
         /** 기다리던 답변이 쓸 수 없이 끝났다. 다음에 새로 보낸다. */
         fun forgetAnswer() = runs.clearOpen(run.id)
 
-        /** 저장하지 않고 [draft] 의 문제를 모두 찾는다. */
-        fun inspect(draft: ResearchDraft, scope: ReadScope): InspectedResearch = recorder.inspect(topic, draft, scope)
+        /** 저장하지 않고 [draft] 의 문제를 모두 찾는다. 다시 쓴 답변이면 [first] 는 처음 조사한 답변이다. */
+        fun inspect(draft: ResearchDraft, scope: ReadScope, first: ResearchDraft?): InspectedResearch =
+            recorder.inspect(topic, draft, scope, first)
 
-        /** [inspected] 는 이 단계에서 확인했고 문제가 없다. */
+        /** [inspected] 는 이 단계에서 확인했고 문제가 없다. 기다리는 답변이 없을 때만 부른다. */
         fun record(inspected: InspectedResearch) =
             runs.saveRecorded(run.id, recorder.save(inspected).pack.revision.researchRevision)
 

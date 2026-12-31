@@ -68,6 +68,9 @@ class ResearchProgress(
     val ended: Boolean,
 ) {
     val canRewrite: Boolean get() = rewriteCount < MAX_REWRITES
+
+    /** [claimsMessageId] 가 다시 쓴 답변이다. 횟수는 `REWRITE` 로 옮길 때 오르므로 그 단계에서는 아직 앞의 답변을 가리킨다. */
+    val claimsRewritten: Boolean get() = rewriteCount > (if (stage == ResearchStage.REWRITE) 1 else 0)
 }
 
 /** 최근에 만든 것부터 보여 주는 목록의 자리. 같은 시각은 ID 로 가른다. */

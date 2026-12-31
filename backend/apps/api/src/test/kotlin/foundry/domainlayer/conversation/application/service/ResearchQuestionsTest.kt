@@ -19,6 +19,8 @@ class ResearchQuestionsTest {
         assertEquals(100, question.lines().count { it.startsWith("- claims/") })
         assertTrue(question.endsWith("이 밖에 9900개가 더 있어 앞의 100개만 적었습니다."))
         assertTrue("이 밖에" !in rewriteQuestion(2, problems.take(100)))
+        // 공용 형식의 설명은 처음 조사에 맞춘 것이라, 그 뒤에 이번 규칙이 앞선다고 적는다
+        assertTrue(question.indexOf("claims 는 1~200개") in 0..question.indexOf("위의 규칙을 따릅니다"))
     }
 
     /** 확인할 때 이 줄로 원문을 읽은 답변을 찾는다. 주제나 문제에 적힌 글은 읽지 않는다. */

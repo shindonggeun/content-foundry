@@ -26,7 +26,6 @@ import kotlin.jvm.optionals.getOrNull
 private val START = ResearchRunPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
 private const val NOTHING_OPEN = "open_message_id = NULL, open_generation = NULL"
-private const val VERIFYING = "stage = 'VERIFY'"
 
 /** `research_runs` */
 @Repository
@@ -67,11 +66,12 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
     )
 
     override fun saveRecorded(id: UUID, researchRevision: Int) = change(
-        id, "stage = 'DRAFT', research_revision = :researchRevision", "researchRevision" to researchRevision, from = VERIFYING,
+        id, "stage = 'DRAFT', research_revision = :researchRevision", "researchRevision" to researchRevision,
+        from = "stage IN ('VERIFY', 'REWRITE') AND open_message_id IS NULL",
     )
 
     override fun startRewrite(id: UUID) =
-        change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1", from = VERIFYING)
+        change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1", from = "stage = 'VERIFY'")
 
     override fun hold(id: UUID, reason: ResearchHold, claims: List<HeldClaim>) = change(
         id,

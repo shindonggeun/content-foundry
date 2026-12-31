@@ -5,14 +5,18 @@ import foundry.domainlayer.discovery.domain.model.ClaimContent
 import foundry.domainlayer.discovery.domain.model.ClaimEvidence
 import foundry.domainlayer.discovery.domain.model.ClaimPack
 import foundry.domainlayer.discovery.domain.model.ClaimSubject
+import foundry.domainlayer.discovery.domain.model.DraftClaim
 import foundry.domainlayer.discovery.domain.model.DraftEvidence
 import foundry.domainlayer.discovery.domain.model.DraftProblem
 import foundry.domainlayer.discovery.domain.model.DraftProblemCode
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
 import foundry.domainlayer.discovery.domain.model.ResearchDraft
+import foundry.domainlayer.discovery.domain.model.claimsNotIn
 import foundry.domainlayer.discovery.domain.model.evidenceCountProblem
 import foundry.domainlayer.discovery.domain.model.hasPart
 import foundry.domainlayer.discovery.domain.model.problems
 import foundry.domainlayer.discovery.domain.model.quotable
+import foundry.domainlayer.discovery.domain.model.restoredFrom
 import foundry.domainlayer.discovery.domain.model.unsupportedFacts
 import foundry.domainlayer.discovery.domain.model.withRefutations
 import foundry.domainlayer.search.application.port.out.ReadPages
@@ -51,8 +55,8 @@ class ResearchRecorder(private val revisions: ResearchRevisions, private val pag
     fun record(channelId: UUID, topicId: UUID, draft: ResearchDraft, scope: ReadScope): RecordedResearch {
         draft.problems().reject()
         // 원문 버전은 바뀌지 않으므로 잠그지 않고 견준다
-        val sources = findSources(channelId, draft, scope)
-        sources.problems.reject()
+        val sources = findSources(channelId, draft.evidence(), scope)
+        sources.problemsIn(draft).reject()
         // 다른 채널의 주제인지 없는 주제인지 구분하지 않는다(ADR-020)
         val topic = revisions.lock(channelId, topicId)
             ?: throw UnprocessableRequestException(mapOf("topicId" to "이 채널의 주제가 아닙니다"))
@@ -65,15 +69,20 @@ class ResearchRecorder(private val revisions: ResearchRevisions, private val pag
      * 조사 작업이 저장하기 전에 [draft] 의 문제를 모두 찾는다. 지지하는 근거가 없는 사실도 문제다. 저장하거나 고치지 않는다.
      * [topic] 은 이 트랜잭션에서 잠갔고 내용을 바꿀 수 있는 주제다.
      *
-     * 답변과 원문 버전은 바뀌지 않고, 이어 붙일 반박 근거가 바뀌면 회차도 바뀐다. 그래서 주제의 최근 회차가 같으면 언제 다시
-     * 찾아도 같다.
+     * [draft] 가 다시 쓴 답변이면 [first] 는 처음 조사한 답변이다. 그 답변에 없는 주장도 문제이고, 빠진 반박은 되돌려 놓고 본다.
+     *
+     * 직전 회차의 반박 근거를 이어 붙여 넘치는 것은 다른 문제가 없을 때만 찾는다. 답변과 원문 버전은 바뀌지 않고, 이어 붙일 반박
+     * 근거가 바뀌면 회차도 바뀐다. 그래서 주제의 최근 회차가 같으면 언제 다시 찾아도 같다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun inspect(topic: Topic, draft: ResearchDraft, scope: ReadScope): InspectedResearch {
-        val sources = findSources(topic.channelId, draft, scope)
-        val problems = draft.problems() + draft.unsupportedFacts() + sources.problems
-        if (problems.isEmpty()) return draft.continuing(revisions.latest(topic), sources.versions)
-        return InspectedResearch(draft, problems.sortedWith(compareBy({ it.claim }, { it.evidence ?: -1 }, { it.code })))
+    fun inspect(topic: Topic, draft: ResearchDraft, scope: ReadScope, first: ResearchDraft? = null): InspectedResearch {
+        val refuting = first?.evidence().orEmpty().filter { it.relation == EvidenceRelation.REFUTES }
+        val sources = findSources(topic.channelId, draft.evidence() + refuting, scope)
+        val checked = if (first == null) draft else draft.restoredFrom(first, sources::confirms)
+        val problems = checked.problems() + checked.unsupportedFacts() + sources.problemsIn(checked) +
+            first?.let(checked::claimsNotIn).orEmpty()
+        if (problems.isEmpty()) return checked.continuing(revisions.latest(topic), sources.versions)
+        return InspectedResearch(checked, problems.sortedWith(compareBy({ it.claim }, { it.evidence ?: -1 }, { it.code })))
     }
 
     /** [inspected] 는 이 트랜잭션에서 확인했고 문제가 없다. */
@@ -109,35 +118,35 @@ class ResearchRecorder(private val revisions: ResearchRevisions, private val pag
         return InspectedResearch(this, emptyList(), latest, continued.map { (subject, evidence) -> Claim(subject, evidence) })
     }
 
-    /** 인용한 주소마다 읽어 둔 원문 버전과, 읽지 않은 주소나 본문에 없는 인용. */
-    private class Sources(val versions: Map<WebUrl, UUID>, val problems: List<DraftProblem>)
+    private fun ResearchDraft.evidence(): List<DraftEvidence> = claims.flatMap(DraftClaim::evidence)
 
-    private fun findSources(channelId: UUID, draft: ResearchDraft, scope: ReadScope): Sources {
-        val cited = draft.claims.flatMapIndexed { claimNo, claim ->
-            claim.evidence.mapIndexed { evidenceNo, item -> Citation(claimNo, evidenceNo, item) }
-        }
-        val versions = pages.findLatest(scope.conversationId, scope.seqs, cited.mapNotNull { it.item.address }.toSet())
-        val missing = mutableSetOf<Citation>()
-        cited.filter { it.item.address in versions }.groupBy { it.item.address }.forEach { (address, quotes) ->
-            // 본문은 하나씩만 들고 견준다
-            val body = quotable(pages.body(channelId, versions.getValue(checkNotNull(address))))
-            missing += quotes.filter { it.item.comparable?.let(body::hasPart) == false }
-        }
-        return Sources(
-            versions,
-            cited.mapNotNull {
+    /** 읽어 둔 원문의 주소마다 그 버전과, 그 본문에 없는 인용. */
+    private class Sources(val versions: Map<WebUrl, UUID>, private val missing: Set<DraftEvidence>) {
+        /** 읽은 원문에 있는 인용이다. */
+        fun confirms(item: DraftEvidence): Boolean = item.quoteProblem == null && item.address in versions && item !in missing
+
+        fun problemsIn(draft: ResearchDraft): List<DraftProblem> = draft.claims.flatMapIndexed { claimNo, claim ->
+            claim.evidence.mapIndexedNotNull { evidenceNo, item ->
+                fun problem(code: DraftProblemCode, reason: String) = DraftProblem(code, claimNo, evidenceNo, reason)
                 when {
-                    it.item.address != null && it.item.address !in versions ->
-                        it.problem(DraftProblemCode.SOURCE_NOT_READ, "이 대화에서 읽은 원문이 아닙니다")
-                    it in missing -> it.problem(DraftProblemCode.QUOTE_NOT_FOUND, "저장된 원문에서 찾지 못했습니다")
+                    item.address != null && item.address !in versions ->
+                        problem(DraftProblemCode.SOURCE_NOT_READ, "이 대화에서 읽은 원문이 아닙니다")
+                    item in missing -> problem(DraftProblemCode.QUOTE_NOT_FOUND, "저장된 원문에서 찾지 못했습니다")
                     else -> null
                 }
-            },
-        )
+            }
+        }
     }
 
-    private class Citation(val claimNo: Int, val evidenceNo: Int, val item: DraftEvidence) {
-        fun problem(code: DraftProblemCode, reason: String) = DraftProblem(code, claimNo, evidenceNo, reason)
+    private fun findSources(channelId: UUID, cited: List<DraftEvidence>, scope: ReadScope): Sources {
+        val versions = pages.findLatest(scope.conversationId, scope.seqs, cited.mapNotNull { it.address }.toSet())
+        val missing = mutableSetOf<DraftEvidence>()
+        cited.filter { it.address in versions }.groupBy { it.address }.forEach { (address, quotes) ->
+            // 본문은 하나씩만 들고 견준다
+            val body = quotable(pages.body(channelId, versions.getValue(checkNotNull(address))))
+            missing += quotes.filter { it.comparable?.let(body::hasPart) == false }
+        }
+        return Sources(versions, missing)
     }
 
     private fun DraftEvidence.toEvidence(versions: Map<WebUrl, UUID>): ClaimEvidence {

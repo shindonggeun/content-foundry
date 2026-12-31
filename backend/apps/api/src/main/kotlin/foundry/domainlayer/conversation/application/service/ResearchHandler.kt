@@ -82,25 +82,33 @@ class ResearchHandler(
     }
 
     private fun ResearchSteps.Step.next(): Next = when (run.stage) {
-        ResearchStage.COLLECT -> converse { Prompt(researchQuestion(title, brief), AnswerTools.FOUND_PAGES) }
+        ResearchStage.COLLECT -> converse(Prompt(researchQuestion(title, brief), AnswerTools.FOUND_PAGES))
         ResearchStage.VERIFY -> verify()
-        ResearchStage.REWRITE -> converse { rewritePrompt() }
+        // 이미 온전히 받았으면 고치기 전의 답변을 다시 볼 일이 없다
+        ResearchStage.REWRITE -> if (isReceived()) received() else verify()
         ResearchStage.DRAFT, null -> throw PermanentJobException("RESEARCH_STAGE_UNSUPPORTED")
     }
 
+    /** 기다리던 답변을 온전히 받았다. 끝난 답변은 바뀌지 않으므로 잠그지 않고 봐도 된다. */
+    private fun ResearchSteps.Step.isReceived(): Boolean {
+        val open = run.openMessageId ?: return false
+        return conversations.findMessage(checkNotNull(run.conversationId), open)?.answer?.state == AnswerState.COMPLETED
+    }
+
+    private fun ResearchSteps.Step.received(): Next {
+        collected()
+        return Next.Again
+    }
+
     /** 기다리던 답변을 온전히 받았으면 확인으로 넘기고, 아니면 [prompt] 를 새로 묻는다. */
-    private fun ResearchSteps.Step.converse(prompt: () -> Prompt): Next {
+    private fun ResearchSteps.Step.converse(prompt: Prompt): Next {
         // 접수와 같은 순서로 채널보다 정지를 먼저 잠근다
         val paused = gate.lockAndCheck(channelId, provider.provider.name)
         val existing = run.conversationId?.let(conversations::lock)
         if (existing != null) {
             // 끝난 답변은 바뀌지 않으므로 닫은 뒤에 읽는다. 앞의 worker 가 그 사이 온전히 받았으면 그것을 쓴다
             conversations.interrupt(existing.id, run.openMessageId)
-            val open = run.openMessageId?.let { conversations.findMessage(existing.id, it) }
-            if (open?.answer?.state == AnswerState.COMPLETED) {
-                collected()
-                return Next.Again
-            }
+            if (isReceived()) return received()
             if (existing.archivedAt != null) throw PermanentJobException("RESEARCH_CONVERSATION_ARCHIVED")
             // 시작한 사람이 같은 대화에서 답변을 받고 있다
             if (conversations.hasStreamingAnswer(existing.id)) {
@@ -110,8 +118,7 @@ class ResearchHandler(
         refusal(run.requestedBy, channelId, paused)?.let { throw it }
         if (streamer.stopping) throw RetryableJobException("SERVER_STOPPING")
         limits.remainingPause(provider.provider)?.let { throw limitReached(it) }
-        val question = prompt()
-        return send(question, existing ?: checkNotNull(conversations.insert(UUID.randomUUID(), channelId, null, null, run.requestedBy)))
+        return send(prompt, existing ?: checkNotNull(conversations.insert(UUID.randomUUID(), channelId, null, null, run.requestedBy)))
     }
 
     /** 지금 보내면 안 되는 이유. 접수한 뒤 채널에서 빠졌거나 역할이 내려간 사람의 구독으로도 보내지 않는다. */
@@ -193,7 +200,11 @@ class ResearchHandler(
         if (open) throw failure
     }
 
-    /** 공급사를 부르지 않고 저장, 다시 쓰기, 보류 가운데 하나를 커밋한다. */
+    /**
+     * 저장된 답변과 원문만 보고 저장, 다시 쓰기, 보류 가운데 하나를 커밋한다. `REWRITE` 에서도 같은 확인으로 고칠 문제를 다시 찾아
+     * 묻는다. 다른 버전이 옮겨 놓아 고칠 것이 없거나 보낼 수 없는 답변이면 여기서 저장하거나 보류한다. 정지와 채널을 잠그기 전에
+     * 끝내, 원문을 견주는 동안 정지가 기다리지 않는다.
+     */
     private fun ResearchSteps.Step.verify(): Next {
         val claims = claims()
         val draft = try {
@@ -202,36 +213,45 @@ class ResearchHandler(
             hold(ResearchHold.RESEARCH_INVALID)
             return Next.Again
         }
-        val inspected = inspect(draft, claims.scope)
+        val inspected = inspect(draft, claims.scope, claims.first?.let { researchClaimsIn(it.text) })
+        val rewriting = run.stage == ResearchStage.REWRITE
         when {
-            inspected.problems.isEmpty() -> record(inspected)
-            run.canRewrite && claims.answer.text.run { codePointCount(0, length) } <= MAX_REWRITTEN_CHARS -> rewrite()
-            else -> hold(ResearchHold.UNSUPPORTED_CLAIMS, draft.heldClaims(inspected.problems))
+            inspected.problems.isEmpty() -> {
+                // 받지 못한 답변이 남았을 수 있다. 이제 필요 없다
+                if (run.openMessageId != null) forgetAnswer()
+                record(inspected)
+            }
+            claims.answer.text.run { codePointCount(0, length) } > MAX_REWRITTEN_CHARS || !(rewriting || run.canRewrite) ->
+                hold(ResearchHold.UNSUPPORTED_CLAIMS, draft.heldClaims(inspected.problems))
+            // 확인되지 않은 것을 빼는 일이라 도구를 주지 않는다
+            rewriting -> {
+                val question = rewriteQuestion(claims.scope.seqs.first, inspected.problems)
+                return converse(Prompt(question, AnswerTools.NONE, earlier = claims.answer))
+            }
+            else -> rewrite()
         }
         return Next.Again
     }
 
     /**
-     * 고칠 답변을 모델의 앞 답변으로 보내고 문제 목록을 묻는다. 확인되지 않은 것을 빼는 일이라 도구를 주지 않는다. 문제는 저장해
-     * 두지 않고 다시 찾는다. 주제의 회차가 같으면 [verify] 가 찾은 것과 같다.
+     * 확인할 답변과, 그 근거가 될 수 있는 원문을 읽은 답변. [first] 는 다시 쓴 답변일 때만 있고, 원문을 읽은 처음 답변이다.
+     * 글은 데이터로만 읽고 그 안의 지시를 따르지 않는다.
      */
-    private fun ResearchSteps.Step.rewritePrompt(): Prompt {
-        val claims = claims()
-        val problems = inspect(researchClaimsIn(claims.answer.text), claims.scope).problems
-        check(problems.isNotEmpty()) { "다시 쓸 문제가 없습니다: ${run.id}" }
-        return Prompt(rewriteQuestion(claims.scope.seqs.first, problems), AnswerTools.NONE, earlier = claims.answer)
-    }
-
-    /** 확인할 답변과, 그 근거가 될 수 있는 원문을 읽은 답변. 글은 데이터로만 읽고 그 안의 지시를 따르지 않는다. */
-    private class Claims(val answer: Message, val scope: ReadScope)
+    private class Claims(val answer: Message, val first: Message?, val scope: ReadScope)
 
     /** 다시 쓴 답변은 도구가 없어 읽은 원문이 없다. 처음 조사한 답변이 읽은 것만 쓰고, 그 자리는 우리가 보낸 질문에 적혀 있다. */
     private fun ResearchSteps.Step.claims(): Claims {
         val conversationId = checkNotNull(run.conversationId)
         val turn = conversations.findTurn(conversationId, checkNotNull(run.claimsMessageId))
-        val readBy = researchedBy(turn.question.text) ?: turn.answer.seq
-        return Claims(turn.answer, ReadScope(conversationId, readBy..readBy))
+        val first = if (run.claimsRewritten) firstAnswer(conversationId, turn.question) else null
+        val readBy = (first ?: turn.answer).seq
+        return Claims(turn.answer, first, ReadScope(conversationId, readBy..readBy))
     }
+
+    /** 찾지 못하면 무엇과 견줄지 몰라 보내지도 저장하지도 않는다. 다시 열어도 같으므로 사람이 새로 접수한다. */
+    private fun firstAnswer(conversationId: UUID, question: Message): Message = researchedBy(question.text)
+        ?.let { conversations.findMessages(conversationId, before = it + 1, limit = 1).singleOrNull() }
+        ?: throw PermanentJobException("RESEARCH_FIRST_ANSWER_UNKNOWN")
 
     private fun limitReached(pause: Duration?) = RetryableJobException("TEXT_LIMIT_REACHED", retryAfter = pause)
 
