@@ -6,6 +6,7 @@ import foundry.domainlayer.render.application.port.out.RenderEngine
 import foundry.domainlayer.render.application.port.out.RenderWorkspace
 import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderDiskFullException
+import foundry.domainlayer.render.domain.model.RenderException
 import foundry.domainlayer.render.domain.model.RenderFailedException
 import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
 import foundry.domainlayer.render.domain.model.RenderRejectedException
@@ -23,13 +24,16 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.HexFormat
+import java.util.UUID
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
@@ -38,6 +42,9 @@ import kotlin.io.path.listDirectoryEntries
 import kotlin.math.roundToLong
 
 private const val PREFIX = "render-"
+
+/** 대본 문구가 섞일 수 있어 애플리케이션 로그에 옮기지 않는다. 마지막 것만 남긴다. */
+private const val FAILURE_LOG = "last-failure.log"
 private const val REJECTED = 3
 private const val DISK_PER_INPUT = 5
 private const val MAX_JSON_BYTES = 1024L * 1024
@@ -78,7 +85,7 @@ class RemotionEngine(
                 val free = Files.getFileStore(settings.workRoot).usableSpace
                 val needed = maxOf(settings.minFreeBytes, inputBytes * DISK_PER_INPUT)
                 if (free < needed) throw RenderDiskFullException("렌더에 ${needed}바이트가 필요하지만 ${free}바이트만 비어 있습니다")
-                Files.createTempDirectory(settings.workRoot, PREFIX)
+                createDirectory()
             }
             try {
                 return work(Workspace(directory))
@@ -88,6 +95,14 @@ class RemotionEngine(
         } finally {
             slots.release()
         }
+    }
+
+    /** [Files.createTempDirectory] 의 이름은 길어 Chromium 의 소켓 경로 한도([RemotionSettings])를 넘기 쉽다. */
+    private fun createDirectory(): Path {
+        val directory = settings.workRoot.resolve(PREFIX + UUID.randomUUID().toString().take(8))
+        val ownerOnly = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        val posix = "posix" in directory.fileSystem.supportedFileAttributeViews()
+        return if (posix) Files.createDirectory(directory, ownerOnly) else Files.createDirectory(directory)
     }
 
     private fun isAbandoned(path: Path): Boolean = try {
@@ -117,6 +132,7 @@ class RemotionEngine(
         private val out = directory.resolve("out")
         private val temp = directory.resolve("tmp")
         private val video = out.resolve("video.mp4")
+        private val output = directory.resolve("render.log")
         private var existingSha256: String? = null
 
         init {
@@ -138,15 +154,31 @@ class RemotionEngine(
                 Files.writeString(directory.resolve("timeline.json"), timelineJson)
                 soundPlanJson?.let { Files.writeString(directory.resolve("sound-plan.json"), it) }
             }
-            val exitCode = run()
+            val exitCode = try {
+                run()
+            } catch (failure: RenderException) {
+                keepOutput()
+                throw failure
+            }
+            if (exitCode == REJECTED) throw rejection()
             if (exitCode != 0) {
-                log.warn("렌더가 실패했습니다 exitCode={}", exitCode)
-                throw if (exitCode == REJECTED) rejection() else RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
+                keepOutput()
+                log.warn("렌더가 실패했습니다 exitCode={} 실행기의 출력은 {} 에 있습니다", exitCode, FAILURE_LOG)
+                throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
             }
             return inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId)
         }
 
         override fun open(): InputStream = Files.newInputStream(video, NOFOLLOW_LINKS)
+
+        /** 폴더와 함께 지우면 원인을 찾을 수 없다. 남기지 못해도 원래의 실패를 알린다. */
+        private fun keepOutput() {
+            try {
+                Files.move(output, settings.workRoot.resolve(FAILURE_LOG), REPLACE_EXISTING)
+            } catch (failure: IOException) {
+                log.warn("실행기의 출력을 남기지 못했습니다 cause={}", failure.kinds())
+            }
+        }
 
         /** 512MiB 까지 오므로 메모리에 올리지 않고, 소켓 읽기가 interrupt 를 보지 않아 조각마다 확인한다. */
         private fun copy(source: InputStream, target: Path): String {
@@ -196,7 +228,7 @@ class RemotionEngine(
         private fun start(): Process {
             val command = settings.command + listOf(directory.toString(), "--tabs", settings.tabs.toString())
             val builder = ProcessBuilder(command).directory(settings.workerDir.toFile())
-                .redirectErrorStream(true).redirectOutput(directory.resolve("render.log").toFile())
+                .redirectErrorStream(true).redirectOutput(output.toFile())
             builder.environment().apply {
                 clear()
                 put("PATH", System.getenv("PATH").orEmpty())
