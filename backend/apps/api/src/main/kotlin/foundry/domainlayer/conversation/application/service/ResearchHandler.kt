@@ -83,21 +83,8 @@ class ResearchHandler(
 
     private fun ResearchSteps.Step.next(): Next = when (run.stage) {
         ResearchStage.COLLECT -> converse(Prompt(researchQuestion(title, brief), AnswerTools.FOUND_PAGES))
-        ResearchStage.VERIFY -> verify()
-        // 이미 온전히 받았으면 고치기 전의 답변을 다시 볼 일이 없다
-        ResearchStage.REWRITE -> if (isReceived()) received() else verify()
+        ResearchStage.VERIFY, ResearchStage.REWRITE -> verify()
         ResearchStage.DRAFT, null -> throw PermanentJobException("RESEARCH_STAGE_UNSUPPORTED")
-    }
-
-    /** 기다리던 답변을 온전히 받았다. 끝난 답변은 바뀌지 않으므로 잠그지 않고 봐도 된다. */
-    private fun ResearchSteps.Step.isReceived(): Boolean {
-        val open = run.openMessageId ?: return false
-        return conversations.findMessage(checkNotNull(run.conversationId), open)?.answer?.state == AnswerState.COMPLETED
-    }
-
-    private fun ResearchSteps.Step.received(): Next {
-        collected()
-        return Next.Again
     }
 
     /** 기다리던 답변을 온전히 받았으면 확인으로 넘기고, 아니면 [prompt] 를 새로 묻는다. */
@@ -108,7 +95,11 @@ class ResearchHandler(
         if (existing != null) {
             // 끝난 답변은 바뀌지 않으므로 닫은 뒤에 읽는다. 앞의 worker 가 그 사이 온전히 받았으면 그것을 쓴다
             conversations.interrupt(existing.id, run.openMessageId)
-            if (isReceived()) return received()
+            val open = run.openMessageId?.let { conversations.findMessage(existing.id, it) }
+            if (open?.answer?.state == AnswerState.COMPLETED) {
+                collected()
+                return Next.Again
+            }
             if (existing.archivedAt != null) throw PermanentJobException("RESEARCH_CONVERSATION_ARCHIVED")
             // 시작한 사람이 같은 대화에서 답변을 받고 있다
             if (conversations.hasStreamingAnswer(existing.id)) {
@@ -202,8 +193,8 @@ class ResearchHandler(
 
     /**
      * 저장된 답변과 원문만 보고 저장, 다시 쓰기, 보류 가운데 하나를 커밋한다. `REWRITE` 에서도 같은 확인으로 고칠 문제를 다시 찾아
-     * 묻는다. 다른 버전이 옮겨 놓아 고칠 것이 없거나 보낼 수 없는 답변이면 여기서 저장하거나 보류한다. 정지와 채널을 잠그기 전에
-     * 끝내, 원문을 견주는 동안 정지가 기다리지 않는다.
+     * 묻는다. 다른 버전이 옮겨 놓아 고칠 것이 없거나 보낼 수 없는 답변이면 묻지 않고 저장하거나 보류한다. 정지와 채널을 잠그기
+     * 전에 찾아, 원문을 견주는 동안 정지가 기다리지 않는다.
      */
     private fun ResearchSteps.Step.verify(): Next {
         val claims = claims()
@@ -217,7 +208,7 @@ class ResearchHandler(
         val rewriting = run.stage == ResearchStage.REWRITE
         when {
             inspected.problems.isEmpty() -> {
-                // 받지 못한 답변이 남았을 수 있다. 이제 필요 없다
+                // 다시 쓰게 한 답변이 남았을 수 있다. 이제 필요 없다
                 if (run.openMessageId != null) forgetAnswer()
                 record(inspected)
             }

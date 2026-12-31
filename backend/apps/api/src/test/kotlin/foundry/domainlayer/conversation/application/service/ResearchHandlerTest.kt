@@ -900,7 +900,7 @@ class ResearchHandlerTest @Autowired constructor(
     }
 
     /**
-     * 문제를 찾는 규칙이 다른 버전의 worker 가 다시 쓰기로 옮겨 놓았다. 다시 열 때마다 실패하지 않고, 묻지 않고 저장한다. 그 worker
+     * 문제를 다르게 찾는 버전의 worker 가 다시 쓰기로 옮겨 놓았다. 다시 열 때마다 실패하지 않고, 묻지 않고 저장한다. 그 worker
      * 가 이미 물어 [asked] 답을 잃었어도 그렇다.
      */
     @ParameterizedTest
@@ -920,6 +920,19 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(
             listOf("DRAFT", 1, 1, null), listOf("stage", "research_revision", "rewrite_count", "open_message_id").map(work.row()::get),
         )
+    }
+
+    /** 다시 쓴 답변의 근거를 찾지 못하는 앞 버전의 worker 가 끼면, 맞게 고친 답변도 한 번 더 다시 쓰기로 옮겨 놓는다. */
+    @Test
+    fun `a rewrite that was already right is saved without another one`() {
+        text.answer = { done(MIXED) }
+        val work = Work()
+        work.die(handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY && it.rewriteCount == 1 }) { throw WorkerDied() }))
+        runs.startRewrite(work.id)
+        work.redispatch()
+        assertEquals(UNSUPPORTED, work.run())
+        assertEquals(listOf("DRAFT", 1, 2), listOf("stage", "research_revision", "rewrite_count").map(work.row()::get))
+        assertEquals(1, text.rewrites.size)
     }
 
     /** 확인한 결과는 다음 단계와 함께 한 번에 커밋한다. 적지 못하면 다시 확인해 같은 결론을 낸다. */
