@@ -24,3 +24,22 @@ export function denied(error: ApiError | null) {
   return error?.status === 401 || error?.status === 404 ||
     (error?.status === 403 && error.code !== 'CSRF_TOKEN_INVALID' && error.code !== 'RECENT_MFA_REQUIRED');
 }
+
+const blockReasons: Record<Schemas['JobActionBlockReason'], string> = {
+  CHANNEL_ACCESS_DENIED: '작업을 제어할 권한이 없습니다.',
+  NEEDS_RECONCILIATION: '먼저 외부 요청의 결과를 대조해야 합니다.',
+  JOB_STATE_CONFLICT: '현재 작업 상태에서는 실행할 수 없습니다.',
+  TARGET_ARCHIVED: '채널 또는 콘텐츠가 보관되었습니다.',
+};
+
+export const jobActions = ['retry', 'cancel'] as const;
+export type JobAction = typeof jobActions[number];
+export const actionLabels = { retry: '재시도', cancel: '취소' };
+
+// 누락되거나 모순된 응답은 상태나 작업 종류로 추정하지 않는다.
+export function blockReason(job: Job, action: JobAction): string | null {
+  const decision = job.actions?.[action];
+  if (decision?.allowed === true && decision.reasonCode === null) return null;
+  return decision?.reasonCode && Object.hasOwn(blockReasons, decision.reasonCode)
+    ? blockReasons[decision.reasonCode] : '실행 가능 여부를 확인할 수 없습니다.';
+}
