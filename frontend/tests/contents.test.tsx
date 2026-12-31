@@ -273,6 +273,17 @@ describe('보기', () => {
     else expect(screen.queryByRole('link', { name: '1차 확인 열기' })).toBeNull();
   });
 
+  it.each<[ContentState, string | null, boolean]>([
+    ['RENDERING', null, false], ['REVIEW_REQUIRED', null, true], ['APPROVED', null, true], ['PUBLISHED', null, true], ['BLOCKED', null, false],
+    // 보관해도 완성본은 볼 수 있다
+    ['REVIEW_REQUIRED', '2026-10-05T00:00:00Z', true],
+  ])('%s 상태(보관 %s)에서 2차 확인으로 가는 링크를 두는지: %s', async (state, archivedAt, linked) => {
+    openView({ [VIEW]: () => reply(200, withScript('한글', { state, archivedAt })), [REVISION]: () => reply(200, revision()) });
+    await screen.findByText('백성을 위해');
+    await waitFor(() => expect(screen.queryByText(/채널 상태를 확인하고 있습니다/)).toBeNull());
+    expect(screen.queryByRole('link', { name: '2차 확인 열기' })?.getAttribute('href') ?? null).toBe(linked ? `/contents/final-review?id=${CONTENT_ID}` : null);
+  });
+
   it('대본만 읽지 못하면 콘텐츠는 보이고 대본만 다시 읽는다', async () => {
     const { api, user } = openView({ [VIEW]: () => reply(200, withScript('한글')), [REVISION]: networkError });
     const again = await screen.findByRole('button', { name: '대본 다시 시도' }, RETRIED);

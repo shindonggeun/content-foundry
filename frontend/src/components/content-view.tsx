@@ -16,7 +16,7 @@ import { getContent, type Content } from '@/api/conversations';
 import { NarrationLines, type LinesView } from '@/contents/narration-lines';
 import { SentenceReview } from '@/contents/sentence-review';
 import { editPolicy } from '@/contents/revisions';
-import { FIRST_REVIEW, GROUPS, STATES } from '@/contents/states';
+import { FINAL_APPROVED, FIRST_REVIEW, GROUPS, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
@@ -193,6 +193,12 @@ function Details({ content, review, plan, again, ask, lines, jobs }: {
       {!readOnly && currentRevision && FIRST_REVIEW.includes(state) && (
         <Link href={`/contents/first-review?id=${contentId}`} className={button}>
           1차 확인 열기
+        </Link>
+      )}
+      {/* 보관해도 완성본과 결정은 볼 수 있다. 그 화면이 승인과 반려만 감춘다 */}
+      {(state === 'REVIEW_REQUIRED' || FINAL_APPROVED.includes(state)) && (
+        <Link href={`/contents/final-review?id=${contentId}`} className={button}>
+          2차 확인 열기
         </Link>
       )}
       {currentRevision && (

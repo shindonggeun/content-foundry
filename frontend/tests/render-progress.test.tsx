@@ -116,7 +116,7 @@ test('작업이 실패로 남아도 제작에 완성본이 있으면 그렇게 �
     const job = jobOf(status, 'LEASE_EXPIRED');
     const { text, spoken } = show(job, readOf(job, 'REVIEW_REQUIRED'));
     expect(spoken).toBe('완성본이 있습니다');
-    expect(text).toMatch(/완성본을 보는 화면은 아직 없습니다.*재시도할 필요가 없습니다/);
+    expect(text).toMatch(/2차 확인을 기다립니다.*재시도할 필요가 없습니다/);
     expect(text).not.toMatch(/재시도하세요|접수하세요|LEASE_EXPIRED|관리자/);
   }
   // 콘텐츠의 상태로 짐작하지 않는다
@@ -250,6 +250,28 @@ test('앞의 제작이 유효해도 확인한 앱 음성이 바뀌었으면 앞�
 
 test('접수할 때의 승인이 무효가 된 까닭에 근거의 기한과 새 회차, 원문을 넣는다', () => {
   expect(show(jobOf('BLOCKED', 'APPROVAL_STALE')).text).toMatch(/새 조사 회차나 원문 변경, 지난 검토 기한으로 근거의 승인이 무효가/);
+});
+
+test('지금 제작의 완성본만 2차 확인으로 잇는다', () => {
+  const done = jobOf('SUCCEEDED');
+  const linked = (job: Job, read: Read | null) => {
+    show(job, read);
+    return screen.queryByRole('link', { name: '2차 확인 열기' })?.getAttribute('href') ?? null;
+  };
+  const href = `/contents/final-review?id=${CONTENT_ID}`;
+  const returned = { currentProduction: currentOf(done, 'REVIEW_REQUIRED') };
+  expect(linked(done, readOf(done, 'REVIEW_REQUIRED'))).toBe(href);
+  // 최종 승인을 지나면 1차 확인은 읽을 수 없다. 반려해 돌아온 완성본도 까닭과 함께 볼 수 있다
+  expect(linked(done, readOf(done, 'APPROVED', refused('CONTENT_STATE_CONFLICT')))).toBe(href);
+  expect(linked(done, readOf(done, 'ASSETS_PENDING', {}, returned))).toBe(href);
+  // 새 제작이 있거나, 대본을 고쳤거나, 지금 제작을 모르거나, 아직 완성하지 않았다
+  const next = jobOf('RUNNING', null, { jobId: uuid(702) });
+  const revised = withScript('주제', { state: 'SCRIPT_READY' });
+  expect(linked(done, readOf(next))).toBeNull();
+  expect(linked(done, readOf(done, 'SCRIPT_READY', { ...refused('CONTENT_STATE_CONFLICT'), content: { ...revised, currentRevision: { ...revised.currentRevision!, revisionId: uuid(9) } } }))).toBeNull();
+  expect(linked(done, readOf(done, 'APPROVED', { ...refused('CONTENT_STATE_CONFLICT'), render: undefined }))).toBeNull();
+  expect(linked(done, null)).toBeNull();
+  expect(linked(jobOf('RUNNING'), readOf(jobOf('RUNNING')))).toBeNull();
 });
 
 test('지난 제작의 완성본은 지금 제작의 것이 아니라고 한다', () => {
@@ -492,5 +514,15 @@ test('콘텐츠의 제작 안내는 합성하는 동안 1차 확인의 진행 �
     cleanup();
     draw(<VideoGuide content={withScript('주제', { state })} />);
     expect(screen.getByRole('link').getAttribute('href')).toBe(`/contents/first-review?id=${CONTENT_ID}#approval`);
+  }
+});
+
+test('콘텐츠의 제작 안내는 완성본을 2차 확인으로 잇고, 승인한 뒤에도 끝났다고 단정하지 않는다', () => {
+  for (const [state, label, note] of [['REVIEW_REQUIRED', '완성본 확인하기', /끝까지 보고 승인하거나 반려/], ['APPROVED', '승인 상태 확인하기', /아직 유효한지 확인하세요. 업로드와 공개는 아직/]] as const) {
+    cleanup();
+    const { container } = draw(<VideoGuide content={withScript('주제', { state })} />);
+    expect(screen.getByRole('link', { name: label }).getAttribute('href')).toBe(`/contents/final-review?id=${CONTENT_ID}`);
+    expect(container.textContent).toMatch(note);
+    expect(container.textContent).toContain('영상 검수현재');
   }
 });

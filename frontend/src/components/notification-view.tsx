@@ -21,6 +21,12 @@ export const NOTIFICATION_KINDS: Record<NotificationKind, string> = {
   PUBLISHED: '공개 완료',
 };
 
+/** 콘텐츠의 확인을 기다리는 알림이 여는 화면. */
+const REVIEWS: Partial<Record<NotificationKind, { path: string; name: string }>> = {
+  FIRST_REVIEW_READY: { path: 'first-review', name: '1차 확인 열기' },
+  SECOND_REVIEW_READY: { path: 'final-review', name: '2차 확인 열기' },
+};
+
 const SUBJECTS: Record<Exclude<Notification['subjectType'], 'NONE'>, string> = { CONTENT: '콘텐츠', JOB: '작업' };
 
 export function NotificationView() {
@@ -69,6 +75,7 @@ function Details({ notificationId }: { notificationId: string }) {
   if (!data) return <p role="status">알림을 불러오는 중입니다</p>;
 
   const { kind, text, occurredAt, readAt, subjectType, subjectId } = data;
+  const review = subjectType === 'CONTENT' ? REVIEWS[kind] : undefined;
   return (
     <section aria-label={NOTIFICATION_KINDS[kind]} className={`${section} items-start`}>
       <p className="text-sm text-muted">{NOTIFICATION_KINDS[kind]}</p>
@@ -81,9 +88,9 @@ function Details({ notificationId }: { notificationId: string }) {
           읽음, 처음 읽은 시각 <time dateTime={readAt}>{localTime(readAt)}</time>
         </p>
       )}
-      {kind === 'FIRST_REVIEW_READY' && subjectType === 'CONTENT' ? (
-        <Link href={`/contents/first-review?id=${subjectId}`} className={button}>
-          1차 확인 열기
+      {review ? (
+        <Link href={`/contents/${review.path}?id=${subjectId}`} className={button}>
+          {review.name}
         </Link>
       ) : subjectType !== 'NONE' && (
         <p>

@@ -203,9 +203,9 @@ describe('알림 하나', () => {
   };
 
   it('읽음을 한 번 보내고 내용과 대상 ID 를 보인다', async () => {
-    const { api } = openView({ [READ]: () => reply(200, notification({ kind: 'SECOND_REVIEW_READY', text: '2차 확인을 기다리는 콘텐츠가 있습니다' })) });
-    await screen.findByText('2차 확인을 기다리는 콘텐츠가 있습니다');
-    screen.getByText('2차 확인 대기');
+    const { api } = openView({ [READ]: () => reply(200, notification({ kind: 'PRODUCTION_STOPPED', text: '제작이 멈춘 콘텐츠가 있습니다' })) });
+    await screen.findByText('제작이 멈춘 콘텐츠가 있습니다');
+    screen.getByText('제작 중단');
     screen.getByText(/처음 읽은 시각/);
     screen.getByText(/확인 화면은 아직 없습니다/);
     screen.getByText(SUBJECT);
@@ -215,10 +215,10 @@ describe('알림 하나', () => {
     expect(api.callsTo(READ).map(({ init }) => init.headers)).toEqual([{ 'X-CSRF-Token': 'csrf-1' }]);
   });
 
-  it('1차 확인 알림은 그 콘텐츠의 확인 화면으로 잇는다', async () => {
-    openView({ [READ]: () => reply(200, notification()) });
-    expect((await screen.findByRole('link', { name: '1차 확인 열기' })).getAttribute('href')).toBe(`/contents/first-review?id=${SUBJECT}`);
-    screen.getByText('1차 확인 대기');
+  it.each([['FIRST', '1차', 'first-review'], ['SECOND', '2차', 'final-review']] as const)('%s 확인 알림은 그 콘텐츠의 확인 화면으로 잇는다', async (kind, name, path) => {
+    openView({ [READ]: () => reply(200, notification({ kind: `${kind}_REVIEW_READY` })) });
+    expect((await screen.findByRole('link', { name: `${name} 확인 열기` })).getAttribute('href')).toBe(`/contents/${path}?id=${SUBJECT}`);
+    screen.getByText(`${name} 확인 대기`);
     expect(screen.queryByText(/확인 화면은 아직 없습니다/)).toBeNull();
   });
 

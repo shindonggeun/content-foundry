@@ -107,12 +107,16 @@ it('공개된 콘텐츠는 이력만 읽는다', async () => {
     [get]: () => reply(200, { ...saved, state: 'PUBLISHED' }),
     [`${get}/revisions/3`]: () => reply(200, revision()),
     [`${get}/history`]: () => reply(200, {
-      items: [{ type: 'SCRIPT_REAPPROVED', eventId: 'a', revisionNo: 3, occurredAt: saved.createdAt }], nextCursor: null,
+      items: [['SCRIPT_REAPPROVED', 3], ['FINAL_VIDEO_APPROVED', null], ['FINAL_VIDEO_REJECTED', null]]
+        .map(([type, revisionNo]) => ({ type, eventId: type, revisionNo, occurredAt: saved.createdAt })),
+      nextCursor: null,
     }),
   });
   renderApp(<RevisionEditor />);
   await screen.findByText(/현재 상태에서는/);
   await screen.findByText('버전 3 · 대본 재승인');
+  screen.getByText('완성본 승인');
+  screen.getByText('완성본 반려');
   expect(screen.queryByText('새 버전으로 저장')).toBeNull();
 });
 

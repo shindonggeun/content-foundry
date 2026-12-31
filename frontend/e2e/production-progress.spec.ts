@@ -142,7 +142,7 @@ for (const width of [360, 1280]) {
     Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [jobOf(second, 'FAILED', { lastErrorCode: 'LEASE_EXPIRED', createdAt: server.jobs[0]!.createdAt }), server.jobs[1]!] });
     await tick();
     await expect(state(page)).toHaveText('완성본이 있습니다');
-    await expect(area(page)).toContainText('완성본을 보는 화면은 아직 없습니다');
+    await expect(area(page).getByRole('link', { name: '2차 확인 열기' })).toHaveAttribute('href', `/contents/final-review?id=${contentId}`);
     await expect(area(page)).not.toContainText('재시도하세요');
     await expect(area(page).getByRole('button', { name: LABEL })).toHaveCount(0);
     await fits(page);

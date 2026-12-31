@@ -83,6 +83,8 @@ export function RenderProgress(props: Props) {
   // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
   const code = !made && lastErrorCode !== HELD && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
   const { title, lines, scenes } = explain(props, fit, made, loading);
+  // 2차 확인 화면은 지금 제작의 완성본만 보인다
+  const watchable = made && !!read && lastJobOf(read) === job.jobId && read.content.currentRevision?.revisionId === job.revisionId;
   // 1차 확인 화면은 같은 안내를 승인 자리에 보인다
   const closed = onJobPage && isOff(read) && fit !== 'NEWER' && !acceptedOf(read!);
   const name = statuses[status] ?? status;
@@ -105,6 +107,7 @@ export function RenderProgress(props: Props) {
       ]} />
       {lines.map((line) => line && <p key={line}>{line}</p>)}
       {closed && <p>이 환경은 지금 접수를 받지 않아 다시 접수할 수 없습니다. 서버 관리자가 켠 뒤에 할 수 있습니다.</p>}
+      {watchable && <Link href={`/contents/final-review?id=${contentId}`} className={button}>2차 확인 열기</Link>}
       {scenes && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
       {fit === 'NEWER' && <Link href={`/jobs/view?id=${lastJobOf(read!)}`} className={button}>새 합성 작업 보기</Link>}
       {onJobPage && contentId && <Link href={`/contents/first-review?id=${contentId}#approval`} className={button}>1차 확인 열기</Link>}
@@ -112,7 +115,6 @@ export function RenderProgress(props: Props) {
   );
 }
 
-const NO_SCREEN = '완성본을 보는 화면은 아직 없습니다.';
 const REVOICED = '접수한 뒤 앱 음성이나 발음 사전이 바뀌어, 지금 확인할 음성은 앞의 제작과 다릅니다.';
 
 /** 이 환경이 접수를 받지 않는다. 읽지 못했으면 모르므로 false 다. */
@@ -152,7 +154,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   if (replaced && (made || moving)) {
     return { title: '앞의 제작을 쓸 수 없습니다', lines: [
       fit === 'STALE' ? '접수한 뒤 내용이나 승인이 바뀌어 앞의 제작은 쓸 수 없습니다.'
-        : `접수한 뒤 콘텐츠가 ‘${STATES.ASSETS_PENDING.name}’으로 돌아와 앞의 제작을 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸을 때 그렇습니다.`,
+        : `접수한 뒤 콘텐츠가 ‘${STATES.ASSETS_PENDING.name}’으로 돌아와 앞의 제작을 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸거나 완성본을 반려했을 때 그렇습니다.`,
       made ? '이미 만든 완성본은 지금 승인에 쓰지 않습니다.' : '지금 작업은 완성본을 저장하지 않습니다. 합성이 끝날 때까지 진행 중으로 보일 수 있습니다.',
       again(),
     ] };
@@ -160,7 +162,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   if (made) {
     return { lines: [
       `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : fit === 'REVOICED' ? `${REVOICED} 이 완성본은 앞에서 확인한 음성으로 만들었습니다.`
-        : '완성본이 있고 2차 확인을 기다립니다.'} ${NO_SCREEN}`,
+        : '완성본이 있고 2차 확인을 기다립니다.'}`,
       !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.',
       fit === 'REVOICED' && again('지금 음성으로 만들려면 '),
     ] };
