@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** P3-36: V37 의 주제 승인, 제작 승인, 제작과 완성본. 앱이 만들지 않는 행도 DB 가 거절하는지 SQL 로 확인한다. */
+/** P3-41: V37 의 주제 승인, 제작 승인, 제작과 완성본. 앱이 만들지 않는 행도 DB 가 거절하는지 SQL 로 확인한다. */
 @PostgresApiTest
 class ProductionTablesPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
