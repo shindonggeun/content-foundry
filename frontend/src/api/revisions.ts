@@ -5,6 +5,10 @@ import type { components } from './schema.gen';
 
 type Schemas = components['schemas'];
 export type Edit = Schemas['ContentEdit'];
+export type NarrationPlan = Schemas['NarrationPlan'];
+
+export const getNarrationPlan = (revisionId: string, signal: AbortSignal) =>
+  request<NarrationPlan>(`/api/v1/revisions/${revisionId}/narration-plan`, { signal });
 
 export async function readScript(id: string, signal: AbortSignal) {
   const content = await getContent(id, signal);
