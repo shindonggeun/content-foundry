@@ -1344,6 +1344,7 @@ test.each<[string, () => Response, RegExp, number]>([
   ['이력이 비었다', () => reply(200, { items: [] }), /마지막 결정이 승인 이력과 맞지 않아 승인할 수 없습니다/, 2],
   ['이력을 읽지 못했다', () => failure(500, 'INTERNAL_ERROR'), /마지막 결정을 읽지 못해 승인할 수 없습니다/, 1],
   ['이력의 모양이 다르다', () => reply(200, {}), /마지막 결정을 읽지 못해 승인할 수 없습니다/, 1],
+  ['모르는 결정이다', () => reply(200, { items: [{ ...REJECTED, decision: 'HOLD' }] }), /마지막 결정을 읽지 못해 승인할 수 없습니다/, 1],
 ])('마지막 결정을 보일 수 없으면 이유를 알리고 승인을 열지 않으며, 저절로 더 읽지 않는다: %s', async (_, broken, reason, reads) => {
   const { user, api } = open({ decisions: [REJECTED] });
   const answer = api.routes[DECISIONS]!;
@@ -1367,6 +1368,8 @@ test('새 결정을 읽지 못한 동안에는 확인했다고 표시하지 못�
   api.routes[DECISIONS] = () => failure(500, 'INTERNAL_ERROR');
   await comeBack();
   await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정.*마지막 결정을 읽지 못해/));
+  // 보이지 못한 것을 확인하라고 하지 않는다
+  expect(await status()).not.toMatch(/위의 새 내용을/);
   expect([canApprove(), screen.queryByRole('checkbox')]).toEqual([false, null]);
   api.routes[DECISIONS] = answer;
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));

@@ -369,7 +369,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             {result && <p>{result}</p>}
             {(unsent || moved) && (
               <p className="rounded-lg bg-surface p-4">
-                {[unsent && UNSENT[unsent.why], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 위의 새 내용을 확인하세요.`].filter(Boolean).join(' ')}
+                {[unsent && UNSENT[unsent.why], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}.${doubt ? '' : ' 위의 새 내용을 확인하세요.'}`].filter(Boolean).join(' ')}
               </p>
             )}
             {asked ? <p>지금 상태를 다시 읽고 있습니다.</p>

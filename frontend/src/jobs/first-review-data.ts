@@ -61,8 +61,10 @@ const covers = ({ script, lastScriptDecisionId }: FirstReview) => script.approva
 
 async function readDecision(review: FirstReview, signal: AbortSignal) {
   if (!covers(review)) return null;
-  const { items } = await getScriptDecisions(review.script.subjectId, signal);
-  return items[0] ?? null;
+  const { items: [last = null] } = await getScriptDecisions(review.script.subjectId, signal);
+  // 반려를 승인으로 보이지 않게, 모르는 답은 읽지 못한 것으로 본다
+  if (last && !(['APPROVE', 'REJECT'].includes(last.decision) && nullOr('string', last.notes))) throw new Error('모르는 대본 결정');
+  return last;
 }
 
 /** 덮을 결정을 사람에게 보이지 못한 까닭. 못 본 반려를 덮지 않게 그동안 승인을 막는다. */
