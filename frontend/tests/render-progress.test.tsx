@@ -29,6 +29,8 @@ const jobOf = (status: Job['status'], lastErrorCode: string | null = null, value
   actions: { retry: status === 'FAILED' ? { allowed: true, reasonCode: null } : blocked, cancel: blocked }, attempts: [], dispatchGeneration: 1,
   lastErrorCode, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:10:00Z', ...values,
 });
+const currentOf = ({ jobId, status }: Job, state: ContentState = 'RENDERING', values: Partial<FirstReview['currentProduction']> = {}) => (
+  { productionId: uuid(600), productionNo: 1, valid: true, finished: state === 'REVIEW_REQUIRED', jobId, jobStatus: status, ...values });
 const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
   const target = (subjectId: string, subjectVersion: number, letter: string, n: number) => ({ subjectId, subjectVersion, subjectHash: hash(letter), approvalId: uuid(n) });
   return {
@@ -37,10 +39,12 @@ const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
     scenes: revision().scenes.map(({ sceneId, seq }) => ({ sceneId, sceneNo: seq, assetId: uuid(seq), voiceChecked: true, tool: null, visibleWatermark: null })), ...values,
   };
 };
-const readOf = (job: Job, state: ContentState = 'RENDERING', values: Partial<Read> = {}): Read => ({
-  content: withScript('주제', { state }), refusal: null, target: { review: reviewOf(), revision: revision() }, render: job,
-  decision: { approvalId: uuid(302), researchRevision: 4, decision: 'APPROVE', decidedAt: '2026-11-30T00:00:00Z' }, ...values,
+const readOf = (job: Job, state: ContentState = 'RENDERING', values: Partial<Read> = {}, review: Partial<FirstReview> = {}): Read => ({
+  content: withScript('주제', { state }), refusal: null, render: job,
+  target: { review: reviewOf({ currentProduction: currentOf(job, state), ...review }), revision: revision() }, ...values,
 });
+/** 1차 확인을 읽을 수 없으면 지금 제작을 모른다. */
+const refused = (code: ErrorCode) => ({ target: null, refusal: new ApiError(409, { code, message: '거절', traceId: 'b'.repeat(32), details: [] }) });
 function show(job: Job, read: Read | null | undefined = readOf(job), values: Partial<Parameters<typeof RenderProgress>[0]> = {}) {
   cleanup();
   const { container } = draw(<RenderProgress job={job} read={read} stale={false} {...values} />);
@@ -107,7 +111,7 @@ test.each<[string, Job, RegExp[], RegExp | null]>([
   if (hidden) expect(text).not.toMatch(hidden);
 });
 
-test('작업이 실패로 남아도 2차 확인을 기다리면 완성본이 있다고 하고 할 일을 재촉하지 않는다', () => {
+test('작업이 실패로 남아도 제작에 완성본이 있으면 그렇게 말하고 할 일을 재촉하지 않는다', () => {
   for (const status of ['FAILED', 'BLOCKED', 'CANCELLED'] as const) {
     const job = jobOf(status, 'LEASE_EXPIRED');
     const { text, spoken } = show(job, readOf(job, 'REVIEW_REQUIRED'));
@@ -115,37 +119,84 @@ test('작업이 실패로 남아도 2차 확인을 기다리면 완성본이 있
     expect(text).toMatch(/완성본을 보는 화면은 아직 없습니다.*재시도할 필요가 없습니다/);
     expect(text).not.toMatch(/재시도하세요|접수하세요|LEASE_EXPIRED|관리자/);
   }
+  // 콘텐츠의 상태로 짐작하지 않는다
   const job = jobOf('FAILED', 'LEASE_EXPIRED');
-  expect(show(job, readOf(job, 'REVIEW_REQUIRED', { decision: undefined })).text).toMatch(/지금 내용으로 만든 것인지는 확인하지 못했습니다/);
-  const later = { approvalId: uuid(302), researchRevision: 4, decision: 'APPROVE' as const, decidedAt: '2026-12-02T00:00:00Z' };
-  expect(show(job, readOf(job, 'REVIEW_REQUIRED', { decision: later })).spoken).toBe('앞의 제작을 쓸 수 없습니다');
+  const { spoken } = show(job, readOf(job, 'REVIEW_REQUIRED', {}, { currentProduction: currentOf(job) }));
+  expect(spoken).toBe('합성 작업 · 실패');
 });
 
-const refused = (code: ErrorCode) => new ApiError(409, { code, message: '거절', traceId: 'b'.repeat(32), details: [] });
-test.each<[string, (job: Job) => Partial<Read>, ContentState?]>([
-  ['영상이 바뀌어 파일 준비로 돌아갔다', () => ({}), 'ASSETS_PENDING'],
-  ['승인할 수 없는 이유가 생겼다', () => ({ target: { review: reviewOf({ problems: [{ sceneNo: 1, reason: '짧습니다' }] }), revision: revision() } })],
-  ['주제의 승인이 없어졌다', () => ({ target: { review: reviewOf({ topic: { ...reviewOf().topic, approvalId: null } }), revision: revision() } })],
-  ['대본이 새 버전이다', () => ({ content: withScript('주제', { state: 'RENDERING', currentRevision: { ...withScript('').currentRevision!, revisionId: uuid(9) } }) })],
-  ['유효한 근거 승인이 없다', () => ({ target: null, refusal: refused('APPROVAL_STALE') })],
-])('지금 내용의 작업이 아니면 재시도 대신 다시 접수하게 하고, 접수할 수 없으면 막힌 이유부터 말한다: %s', (name, values, state) => {
-  const todo = name.startsWith('승인할') ? /지금은 접수할 수 없습니다. 이 화면에서 막힌 이유를 보고 먼저 해결하세요/
-    : name.startsWith('유효한') ? /지금은 접수할 수 없습니다. 근거부터 다시 승인하세요/ : /이 화면에서 지금 내용을 확인하고 다시 접수하세요/;
-  const failed = jobOf('FAILED', 'RENDER_TIMEOUT');
-  const { text } = show(failed, readOf(failed, state, values(failed)));
-  expect(text).toMatch(/이 작업을 이어서 할 수 없습니다. 재시도하지 마세요/);
-  expect(text).toMatch(todo);
-  expect(text).not.toMatch(/재시도하세요/);
+const dropped: [string, ContentState, Partial<FirstReview['currentProduction']>, RegExp][] = [
+  ['내용이나 승인이 바뀌었다', 'RENDERING', { valid: false }, /접수한 뒤 내용이나 승인이 바뀌어/],
+  ['영상이 바뀌어 파일 준비로 돌아갔다', 'ASSETS_PENDING', { valid: false }, /접수한 뒤 내용이나 승인이 바뀌어/],
+  ['유효하지만 파일 준비로 돌아갔다', 'ASSETS_PENDING', {}, /콘텐츠가 ‘파일 준비 중’으로 돌아와 앞의 제작을 잇지 않습니다/],
+];
+test.each(dropped)('지금 제작을 쓸 수 없으면 완성본이 있든 진행 중이든 다시 접수하게 한다: %s', (_, state, current, why) => {
+  const read = (job: Job, finished = false) => readOf(job, state, {}, { currentProduction: currentOf(job, state, { ...current, finished }) });
+  for (const job of [jobOf('SUCCEEDED'), jobOf('FAILED', 'LEASE_EXPIRED')]) {
+    const { text, spoken } = show(job, read(job, true));
+    expect(spoken).toBe('앞의 제작을 쓸 수 없습니다');
+    expect(text).toMatch(why);
+    expect(text).toMatch(/이미 만든 완성본은 지금 승인에 쓰지 않습니다.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/);
+    expect(text).not.toMatch(/2차 확인을 기다립니다|재시도/);
+  }
   const waiting = jobOf('RETRY_WAIT', 'RENDER_TIMEOUT', { attempts });
-  const moving = show(waiting, readOf(waiting, state, values(waiting))).text;
-  expect(moving).toMatch(/완성본을 저장하지 않고 멈출 수 있습니다/);
-  expect(moving).toMatch(todo);
-  // 접수하라면서 할 일이 없다고 하지 않는다
-  expect(moving).not.toMatch(/지금 할 일은 없습니다/);
-  if (!name.startsWith('승인할') && !name.startsWith('유효한')) return;
-  expect(text + moving).not.toMatch(/다시 접수하세요/);
-  const cancelled = jobOf('CANCELLED');
-  expect(show(cancelled, readOf(cancelled, state, values(cancelled))).text).not.toMatch(/다시 접수하세요/);
+  const moving = show(waiting, read(waiting));
+  expect(moving.spoken).toBe('앞의 제작을 쓸 수 없습니다');
+  expect(moving.text).toMatch(why);
+  expect(moving.text).toMatch(/작업 상태 자동 재시도 대기.*지금 작업은 완성본을 저장하지 않습니다.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/);
+  expect(moving.text).not.toMatch(/지금 할 일은 없습니다/);
+  // 멈춘 까닭은 그대로 보인다
+  const failed = jobOf('FAILED', 'RENDER_TIMEOUT');
+  const stopped = show(failed, read(failed));
+  expect(stopped.spoken).toBe('합성 작업 · 실패');
+  expect(stopped.text).toMatch(/제한 시간 안에 끝나지 않았습니다.*이어서 할 수 없습니다. 재시도하지 마세요.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/);
+  expect(stopped.text).not.toMatch(/재시도하세요/);
+});
+
+test('대본이 새 버전이면 1차 확인을 읽을 수 없어도 앞의 제작을 쓸 수 없다고 한다', () => {
+  const content = withScript('주제', { state: 'SCRIPT_READY', currentRevision: { ...withScript('').currentRevision!, revisionId: uuid(9) } });
+  const job = jobOf('SUCCEEDED');
+  const { text, spoken } = show(job, readOf(job, 'SCRIPT_READY', { content, ...refused('CONTENT_STATE_CONFLICT') }));
+  expect(spoken).toBe('앞의 제작을 쓸 수 없습니다');
+  expect(text).toMatch(/지금은 접수할 수 없습니다. 이 화면에서 막힌 이유를 보고 먼저 해결하세요/);
+});
+
+test('유효한 제작이라도 승인할 수 없는 이유가 생겼으면 재시도 대신 그 이유부터 보게 한다', () => {
+  const problems = { problems: [{ sceneNo: 1, reason: '짧습니다' }] };
+  const todo = /지금은 접수할 수 없습니다. 이 화면에서 막힌 이유를 보고 먼저 해결하세요/;
+  const texts = [jobOf('FAILED', 'RENDER_TIMEOUT'), jobOf('RETRY_WAIT', 'RENDER_TIMEOUT', { attempts }), jobOf('CANCELLED')]
+    .map((job) => show(job, readOf(job, 'RENDERING', {}, { ...problems, currentProduction: currentOf(job) })).text);
+  expect(texts[0]).toMatch(/이어서 할 수 없습니다. 재시도하지 마세요/);
+  expect(texts[1]).toMatch(/완성본을 저장하지 않고 멈출 수 있습니다/);
+  for (const text of texts) {
+    expect(text).toMatch(todo);
+    expect(text).not.toMatch(/다시 접수하세요|재시도하세요|지금 할 일은 없습니다/);
+  }
+  // 이미 만든 완성본은 그대로 유효하다
+  const done = jobOf('SUCCEEDED');
+  expect(show(done, readOf(done, 'REVIEW_REQUIRED', {}, { ...problems, currentProduction: currentOf(done, 'REVIEW_REQUIRED') })).text).toMatch(/2차 확인을 기다립니다/);
+});
+
+test.each<[ErrorCode, RegExp]>([
+  ['APPROVAL_STALE', /유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요/],
+  ['CONTENT_STATE_CONFLICT', /지금은 접수할 수 없습니다. 이 화면에서 막힌 이유를 보고 먼저 해결하세요/],
+])('1차 확인이 %s 로 거절되면 제작이 유효한지 단정하지 않고, 접수할 수 없는 까닭을 말한다', (code, todo) => {
+  const jobs = [jobOf('SUCCEEDED'), jobOf('FAILED', 'RENDER_TIMEOUT'), jobOf('CANCELLED'), jobOf('RETRY_WAIT', 'RENDER_TIMEOUT', { attempts })];
+  const [done, ...rest] = jobs.map((job) => show(job, readOf(job, 'RENDERING', refused(code))));
+  for (const { text } of [done!, ...rest]) {
+    expect(text).toMatch(/확인하지 못했습니다/);
+    expect(text).not.toMatch(/쓸 수 없습니다|이어서 할 수 없습니다|2차 확인을 기다립니다|만들지 않습니다|재시도하세요|다시 접수하세요|지금 할 일은 없습니다/);
+  }
+  expect(done!.spoken).toBe('완성본이 있습니다');
+  for (const { text } of rest) expect(text).toMatch(todo);
+});
+
+test('접수가 꺼진 환경에서는 다시 접수하라고 하지 않는다', () => {
+  for (const [job, current] of [[jobOf('CANCELLED'), {}], [jobOf('BLOCKED', 'PRODUCTION_SUPERSEDED'), { valid: false }], [jobOf('RUNNING'), { valid: false }]] as const) {
+    const { text } = show(job, readOf(job, 'RENDERING', {}, { acceptanceEnabled: false, currentProduction: currentOf(job, 'RENDERING', current) }));
+    expect(text).toMatch(/이 환경은 아직 접수를 켜지 않아 지금은 다시 접수할 수 없습니다/);
+    expect(text).not.toMatch(/접수하세요/);
+  }
 });
 
 test('접수할 때의 승인이 무효가 된 까닭에 근거의 기한과 새 회차, 원문을 넣는다', () => {
@@ -163,17 +214,20 @@ test('지난 제작의 완성본은 지금 제작의 것이 아니라고 한다'
   const { text, spoken } = show(failed, readOf({ ...next, status: 'SUCCEEDED' }, 'REVIEW_REQUIRED'));
   expect(spoken).toBe('합성 작업 · 실패');
   expect(text).not.toMatch(/완성본은 앞 제작의 것/);
+  // 지금 제작이 무효여도 그것은 앞 작업의 일이 아니다
+  const invalid = readOf(next, 'RENDERING', {}, { currentProduction: currentOf(next, 'RENDERING', { valid: false }) });
+  expect(show(failed, invalid).text).not.toMatch(/내용이나 승인이 바뀌/);
+  // 1차 확인을 읽을 수 없어도 작업 목록에서 본 새 작업은 안다
+  expect(show(done, readOf(next, 'RENDERING', refused('APPROVAL_STALE'))).spoken).toBe('앞 제작의 완성본이 있습니다');
 });
 
-test('최근 작업이나 콘텐츠를 읽지 못했으면 완성됐는지 단정하지 않고 재촉하지 않는다', () => {
+test('1차 확인을 읽지 못했으면 완성됐는지 단정하지 않고 재촉하지 않는다', () => {
   for (const status of ['FAILED', 'BLOCKED', 'CANCELLED'] as const) {
     const job = jobOf(status, 'RENDER_TIMEOUT');
-    for (const read of [null, readOf(job, 'REVIEW_REQUIRED', { render: undefined })]) {
-      const { text, spoken } = show(job, read);
-      expect(spoken).toMatch(/^합성 작업 · (실패|차단됨|취소됨)$/);
-      expect(text).toMatch(/완성본이 이미 있는지 확인하지 못했습니다/);
-      expect(text).not.toMatch(/재시도하세요|접수하세요|만들지 않습니다/);
-    }
+    const { text, spoken } = show(job, null);
+    expect(spoken).toMatch(/^합성 작업 · (실패|차단됨|취소됨)$/);
+    expect(text).toMatch(/완성본이 이미 있는지 확인하지 못했습니다. 1차 확인에서 지금 상태를 먼저 확인하세요/);
+    expect(text).not.toMatch(/재시도하세요|접수하세요|만들지 않습니다/);
   }
   // 끝난 작업을 읽는 동안에도 지난 제작인지, 완성본이 있는지 모른다
   for (const status of ['SUCCEEDED', 'FAILED', 'CANCELLED'] as const) {
@@ -187,7 +241,6 @@ test('최근 작업이나 콘텐츠를 읽지 못했으면 완성됐는지 단�
 test.each<[string, (job: Job) => Read | null]>([
   ['아무것도 읽지 못했다', () => null],
   ['승인할 대상을 읽지 못했다', (job) => readOf(job, 'RENDERING', { target: null })],
-  ['최근 작업을 읽지 못했다', (job) => readOf(job, 'RENDERING', { render: undefined })],
 ])('진행 중인데 지금 내용의 것인지 모르면 그렇게 말한다: %s', (_, read) => {
   const job = jobOf('RUNNING');
   const { text, spoken } = show(job, read(job));
@@ -222,16 +275,15 @@ test('합성 작업에만 이름을 주고 다른 종류는 그대로 둔다', (
 
 const JOB = `GET /api/v1/jobs/${uuid(701)}`;
 const REVIEW = `GET /api/v1/contents/${CONTENT_ID}/first-review`;
-function openJob(job: Job, { state = 'RENDERING' as ContentState, latest = job } = {}) {
-  const server = { job, state, latest };
+function openJob(job: Job, { state = 'RENDERING' as ContentState, latest = job, valid = true } = {}) {
+  const server = { job, state, latest, valid };
   const api = stubApi({
     'GET /api/v1/auth/session': () => reply(200, session()),
     [JOB]: () => reply(200, server.job),
     [`GET /api/v1/contents/${CONTENT_ID}`]: () => reply(200, withScript('주제', { state: server.state })),
-    [REVIEW]: () => reply(200, reviewOf()),
+    [REVIEW]: () => reply(200, reviewOf({ currentProduction: currentOf(server.latest, server.state, { valid: server.valid }) })),
+    [`GET /api/v1/jobs/${uuid(702)}`]: () => reply(200, server.latest),
     [`GET /api/v1/contents/${CONTENT_ID}/revisions/3`]: () => reply(200, revision()),
-    [`GET /api/v1/channels/${CHANNEL_ID}/jobs?contentId=${CONTENT_ID}`]: () => reply(200, { items: [server.latest], nextCursor: null }),
-    [`GET /api/v1/topics/${TOPIC_ID}/research`]: () => reply(200, { topicId: TOPIC_ID, latestRevision: 4, research: null, lastDecision: readOf(job).decision }),
   });
   return { server, api, ...renderApp(<JobDetail />) };
 }
@@ -289,25 +341,26 @@ test('작업 화면은 상태가 바뀔 때만 1차 확인을 다시 읽는다',
 
 test('작업이 멈추면 콘텐츠를 읽을 때까지 실패라고 하지 않고, 진행 중에는 앞에서 읽은 것을 둔다', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-  // 접수한 뒤 장면 영상을 바꿔 콘텐츠가 나중에 바뀐 것이다
-  const early = { createdAt: '2026-10-01T00:00:00Z' };
-  const { api, server } = openJob(jobOf('READY', null, early), { state: 'ASSETS_PENDING' });
-  await screen.findByText(/멈출 수 있습니다/);
+  const { api, server } = openJob(jobOf('READY'), { state: 'ASSETS_PENDING', valid: false });
+  const why = /지금 작업은 완성본을 저장하지 않습니다/;
+  await screen.findByText(why);
   let answer = () => {};
   const review = api.routes[REVIEW]!;
   const wait = () => (api.routes[REVIEW] = (init) => new Promise((done) => (answer = () => done(review(init) as Response))));
   wait();
-  server.job = server.latest = jobOf('RUNNING', null, early);
+  server.job = server.latest = jobOf('RUNNING');
   await vi.advanceTimersByTimeAsync(3000);
-  await screen.findByText('합성 작업 · 실행 중');
-  screen.getByText(/멈출 수 있습니다/);
+  await screen.findByText('실행 중');
+  screen.getByText(why);
   answer();
-  const spoken = screen.getByText('합성 작업 · 실행 중');
+  // 두 번째 읽기가 끝난 뒤에 작업이 멈춘다
+  await act(() => new Promise((done) => setTimeout(done, 20)));
+  const spoken = screen.getByText('앞의 제작을 쓸 수 없습니다');
   const heard: string[] = [];
   const watch = new MutationObserver(() => heard.push(spoken.textContent!));
   watch.observe(spoken, { childList: true, characterData: true, subtree: true });
   wait();
-  Object.assign(server, { state: 'REVIEW_REQUIRED', job: jobOf('FAILED', 'LEASE_EXPIRED'), latest: jobOf('FAILED', 'LEASE_EXPIRED') });
+  Object.assign(server, { state: 'REVIEW_REQUIRED', valid: true, job: jobOf('FAILED', 'LEASE_EXPIRED'), latest: jobOf('FAILED', 'LEASE_EXPIRED') });
   await vi.advanceTimersByTimeAsync(3000);
   await waitFor(() => expect(spoken.textContent).toBe('합성 작업 · 결과 확인 중'));
   await waitFor(() => expect(api.callsTo(REVIEW)).toHaveLength(3));
@@ -335,9 +388,9 @@ test('작업은 그대로인데 콘텐츠의 버전이 오르면 다시 읽고, 
   await signal(1);
   expect(api.callsTo(REVIEW)).toHaveLength(1);
   // 가짜 콘텐츠의 버전은 1 그대로라 계속 뒤처져 있어도 버전마다 한 번만 읽는다
-  server.state = 'ASSETS_PENDING';
+  Object.assign(server, { state: 'ASSETS_PENDING', valid: false });
   await signal(2);
-  await screen.findByText(/완성본을 만든 뒤 내용이나 승인이 바뀌었습니다/);
+  await screen.findByText(/접수한 뒤 내용이나 승인이 바뀌어 앞의 제작은 쓸 수 없습니다/);
   await signal(2);
   expect(api.callsTo(REVIEW)).toHaveLength(2);
 });
