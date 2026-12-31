@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
 import { chooseVoiceSource, expectNoOverflow, logIn, newSlug } from './support';
 
-async function openPaste(page: Page) {
+async function openPaste(page: Page, voiceSource: 'APP_SPEECH' | 'SCENE_VIDEO' = 'APP_SPEECH') {
   await logIn(page, '/scripts');
   const session = await page.request.get('/api/v1/auth/session');
   const { csrfToken } = await session.json();
@@ -16,7 +16,7 @@ async function openPaste(page: Page) {
   }
   const { channelId } = await create('channels', { slug: newSlug(), locale: 'ko-KR', zoneId: 'Asia/Seoul' });
   // 제작안의 지시로 초안을 채우는 것은 앱 음성을 쓰는 채널이다. 영상의 목소리를 쓰면 저장한 설명으로만 만든다.
-  await chooseVoiceSource(page, channelId, 'APP_SPEECH');
+  await chooseVoiceSource(page, channelId, voiceSource);
   const { topicId } = await create(`channels/${channelId}/topics`, { title: '지구 관측' });
   const { contentId } = await create(`topics/${topicId}/contents`);
   await page.reload();
@@ -146,6 +146,60 @@ for (const width of [360, 1280]) {
     await expectScene(1);
     await page.getByRole('button', { name: '장면 7', exact: true }).click();
     await expectScene(7);
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`영상의 목소리 ${width}px · 제작안 지시를 검토해 설명으로 저장하고 내레이션을 읽는 프롬프트를 복사한다`, async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width, height: 800 });
+    const contentId = await openPaste(page, 'SCENE_VIDEO');
+    await page.getByRole('textbox', { name: '대본 원문', exact: true }).fill([
+      '## 공통 제작 지침', '1080×1920 · 30fps', '남색과 금빛을 사용한다.',
+      '### SCENE 01 | 00:00~00:08', '**나레이션:** 지구를 봅니다.', '**영상:** 푸른 바다 위를 난다.',
+      '### SCENE 02 | 00:08~00:14', '**나레이션:** 별을 봅니다.', '**영상:** 별자리를 3× 확대한다.',
+    ].join('\n'));
+    await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
+    await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
+    await page.getByRole('link', { name: '장면 영상 만들기', exact: true }).click();
+
+    const panel = page.getByRole('region', { name: '제작안 지시를 장면 설명으로 저장', exact: true });
+    const field = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    await expect(field).toHaveCount(0);
+    await panel.getByRole('button', { name: '장면 설명 2개 검토하기', exact: true }).click();
+    await expect(panel.getByRole('listitem').filter({ hasText: '1080×1920 · 30fps' })).toContainText('쓸 수 없는 글자가 있습니다: × ·');
+    const second = panel.getByRole('textbox', { name: '장면 2 설명', exact: true });
+    await expect(second).toHaveValue('남색과 금빛을 사용한다. 별자리를 3× 확대한다.');
+    await expect(second).toHaveAccessibleDescription(/쓸 수 없는 글자가 있습니다: ×/);
+    const save = panel.getByRole('button', { name: '장면 설명 2개 저장', exact: true });
+    await expect(save).toBeDisabled();
+    await expectNoOverflow(page);
+    await second.fill('남색과 금빛을 사용한다. 별자리를 세 배로 확대한다.');
+    await save.click();
+    await expect(page.getByText('장면 2개의 설명을 새 대본 버전으로 저장했습니다.')).toBeFocused();
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByText(/· 대본 버전 2$/)).toBeVisible();
+
+    const copy = page.getByRole('button', { name: '영상 프롬프트 복사', exact: true });
+    for (const [n, visual, spoken] of [
+      [1, '푸른 바다 위를 난다.', '지구를 봅니다.'], [2, '별자리를 세 배로 확대한다.', '별을 봅니다.'],
+    ] as const) {
+      await page.getByRole('button', { name: `장면 ${n}`, exact: true }).click();
+      await expect(field).toHaveValue(new RegExp(visual));
+      const text = await field.inputValue();
+      expect(text).toContain('with Korean voice-over');
+      expect(text).toContain('남색과 금빛을 사용한다.');
+      expect(text).toContain(spoken);
+      await copy.click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+      await expect(page.getByRole('region', { name: '가져온 제작안', exact: true })).not.toContainText('대본이 바뀌었습니다');
+      await expectNoOverflow(page);
+    }
+    const saved = await (await page.request.get(`/api/v1/contents/${contentId}/revisions/2`)).json();
+    expect(saved.scenes).toMatchObject([
+      { narration: '지구를 봅니다.', durationMs: 8000, videoPrompt: '남색과 금빛을 사용한다. 푸른 바다 위를 난다.' },
+      { narration: '별을 봅니다.', durationMs: 6000, videoPrompt: '남색과 금빛을 사용한다. 별자리를 세 배로 확대한다.' },
+    ]);
   });
 }
 

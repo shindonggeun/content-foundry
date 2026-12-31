@@ -133,7 +133,7 @@ export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, h
     {hasUnappliedChoice && <p>고른 도구를 적용하면 해당 도구의 프롬프트를 복사할 수 있습니다.</p>}
     {problem && <p>{problem}</p>}
     {undescribed && audio && <>
-      <p>목소리를 넣어 만들 장면입니다. 내레이션을 읽는 프롬프트는 대본에 저장한 설명으로 만듭니다. 이 장면의 영상 설명을 먼저 저장하세요.</p>
+      <p>목소리를 넣어 만들 장면입니다. 내레이션을 읽는 프롬프트는 대본에 저장한 설명으로 만듭니다. 이 장면의 영상 설명을 먼저 저장하세요.{imported && ' 위에서 제작안 지시를 검토해 저장할 수 있습니다.'}</p>
       {/* 별도 문서로 열어 뒤로 가기에서도 저장 전 beforeunload 확인을 받는다. */}
       <a href={`/contents/edit?id=${contentId}`} className={button}>대본에서 영상 설명 저장하기</a>
     </>}

@@ -35,7 +35,7 @@ export async function loadGuide(contentId: string, signal: AbortSignal) {
       return { scene, video: null, error };
     }
   }));
-  return { revision, tools, scenes };
+  return { revision, tools, scenes, state: content.state };
 }
 
 export type GuideData = NonNullable<Awaited<ReturnType<typeof loadGuide>>>;

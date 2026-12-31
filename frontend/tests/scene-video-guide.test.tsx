@@ -4,7 +4,7 @@ import SceneVideoPage from '@/app/scene-videos/page';
 import { getSceneVideoPrompt, type SceneVideoPrompt } from '@/api/video-tools';
 import type { components } from '@/api/schema.gen';
 import { scriptOf } from '@/contents/revisions';
-import { forgetDrafts, writeDraft } from '@/conversations/drafts';
+import { forgetDrafts, readDraft, writeDraft } from '@/conversations/drafts';
 import { addHandoff, handoffKey } from '@/prompts/outline-handoff';
 import { voiceKey } from '@/video-tools/voice-length';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
@@ -621,4 +621,224 @@ it('빈 장면이거나 연결 조회가 실패하면 다시 만들기를 보이
   window.dispatchEvent(new Event('focus'));
   await waitFor(() => expect(sceneButton(1).textContent).toContain('확인 불가'));
   expect(screen.queryByRole('button', { name: '이 장면 다시 만들기' })).toBeNull();
+});
+
+const edit = `PATCH /api/v1/contents/${CONTENT_ID}`;
+const spokenPlan = [
+  '공통 지침:', '1080×1920 · 30fps', '남색과 금빛을 쓴다', 'SCENE 01 | 00:00~00:08', '내레이션: 하나', '영상: 파도를 따라간다',
+  'SCENE 02 | 00:08~00:10', '내레이션: 둘', '영상: 산을 2× 확대한다',
+].join('\n');
+const NEXT_ID = 'c14b3f76-1f46-4caf-8f9c-39e0f34bd4f2';
+type EditBody = ReturnType<typeof scriptOf>;
+/** 목소리를 넣을 장면에 설명이 없고 제작안이 이어진 대본. save 가 받은 장면이 새 대본이 된다. */
+function openSpoken(save: (saved: () => Response) => Response | Promise<Response>, routes: Parameters<typeof stubApi>[0] = {}) {
+  handoff(plain, [[0], [1]], CONTENT_ID, 'user-1', spokenPlan);
+  const unspoken = { text: null, problem: missing, audio: true };
+  const app: ReturnType<typeof openGuide> = openPlain({
+    [get(0)]: () => prompt(0, 0, unspoken), [get(1)]: () => prompt(1, 0, unspoken),
+    [links]: () => progress([null, null], 2, `"${withScript('한글').version}"`),
+    [edit]: init => save(() => {
+      const body = JSON.parse(String(init.body)) as EditBody;
+      const next = { ...script, revisionId: NEXT_ID, revisionNo: 4, ...body,
+        scenes: body.scenes.map((scene, i) => ({ ...plain[i], ...scene, imagePrompt: null, videoPrompt: scene.videoPrompt ?? null })) };
+      const now = { ...withScript('한글'), version: 9 };
+      now.currentRevision = { ...now.currentRevision!, revisionId: NEXT_ID, revisionNo: 4 };
+      Object.assign(app.routes, {
+        [view]: () => reply(200, now),
+        [`${view}/revisions/4`]: () => reply(200, next),
+        [links.replace(script.revisionId, NEXT_ID)]: () => failure(404, 'RESOURCE_NOT_FOUND'),
+        ...Object.fromEntries([0, 1].map(i => [get(i).replace(script.revisionId, NEXT_ID), () => next.scenes[i].videoPrompt
+          ? prompt(i, 0, { audio: true, text: `Voice-over ${next.scenes[i].videoPrompt}` }) : prompt(i, 0, unspoken)])),
+      });
+      return reply(200, now);
+    }),
+    ...routes,
+  });
+  return app;
+}
+const describePanel = async () => within(await screen.findByRole('region', { name: '제작안 지시를 장면 설명으로 저장' }));
+const description = (seq: number) => screen.getByRole<HTMLTextAreaElement>('textbox', { name: `장면 ${seq} 설명` });
+const saveDescriptions = () => screen.getByRole<HTMLButtonElement>('button', { name: /^장면 설명 \d개 저장$/ });
+async function reviewDescriptions(user: ReturnType<typeof openGuide>['user']) {
+  await user.click((await describePanel()).getByRole('button', { name: '장면 설명 2개 검토하기' }));
+}
+const storedAs = /장면 \d개의 설명을 새 대본 버전으로 저장했습니다/;
+
+it('목소리를 넣을 장면은 제작안 지시를 검토해 설명으로 저장하고 목소리가 든 프롬프트로 이어진다', async () => {
+  const { callsTo, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  const panel = await describePanel();
+  expect(description(1).value).toBe('남색과 금빛을 쓴다. 파도를 따라간다.');
+  panel.getByText('1080×1920 · 30fps');
+  expect(document.getElementById(description(2).getAttribute('aria-describedby')!)!.textContent).toMatch(/쓸 수 없는 글자가 있습니다: ×/);
+  expect(saveDescriptions().disabled).toBe(true);
+  panel.getByText(/이미 승인했다면 다시 승인해야/);
+  fireEvent.change(description(2), { target: { value: '산을 두 배로\n확대한다' } });
+  expect(saveDescriptions().disabled).toBe(false);
+  await user.click(saveDescriptions());
+  const notice = await screen.findByText(storedAs);
+  expect(document.activeElement).toBe(notice);
+  const [{ init }] = callsTo(edit);
+  expect(new Headers(init.headers).get('If-Match')).toBe(`"${withScript('한글').version}"`);
+  const sent = JSON.parse(String(init.body)) as EditBody;
+  expect(sent.scenes.map(scene => scene.videoPrompt)).toEqual(['남색과 금빛을 쓴다. 파도를 따라간다.', '산을 두 배로 확대한다']);
+  expect(sent.scenes.map(({ narration, caption, durationMs }) => [narration, caption, durationMs]))
+    .toEqual(plain.map(({ narration, caption, durationMs }) => [narration, caption, durationMs]));
+  expect((await video()).value).toContain('Voice-over 남색과 금빛을 쓴다. 파도를 따라간다.');
+  expect(screen.queryByRole('region', { name: '제작안 지시를 장면 설명으로 저장' })).toBeNull();
+  imported().getByText('파도를 따라간다');
+  expect(imported().queryByText(/대본이 바뀌었습니다/)).toBeNull();
+  expect(callsTo(edit)).toHaveLength(1);
+});
+
+it('비운 장면은 빼고 저장하고 남은 장면은 다시 검토하게 한다', async () => {
+  const { callsTo, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: ' ' } });
+  await user.click(saveDescriptions());
+  await screen.findByText(storedAs);
+  const sent = JSON.parse(String(callsTo(edit)[0].init.body)) as EditBody;
+  expect(sent.scenes[1].videoPrompt).toBeNull();
+  (await describePanel()).getByRole('button', { name: '장면 설명 1개 검토하기' });
+});
+
+it.each([
+  ['저장됐으면 완료로 본다', true, storedAs], ['저장되지 않았으면 확인하게 하고 입력을 지킨다', false, /저장 결과를 확인하지 못했습니다/],
+] as const)('설명 저장의 응답을 잃은 뒤 읽은 대본에 %s', async (_, stored, text) => {
+  const { callsTo, user } = openSpoken(saved => { if (stored) saved(); return networkError(); });
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  await user.click(saveDescriptions());
+  await screen.findByText(text);
+  if (!stored) expect(description(2).value).toBe('산을 비춘다');
+  expect(callsTo(edit)).toHaveLength(1);
+});
+
+it('그 사이 대본이 바뀌었으면 보내지 않고 고친 설명을 남긴다', async () => {
+  const { callsTo, routes, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  const other = { ...withScript('한글'), version: 9 };
+  other.currentRevision = { ...other.currentRevision!, revisionId: NEXT_ID, revisionNo: 4 };
+  routes[view] = () => reply(200, other);
+  await user.click(saveDescriptions());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/먼저 바꿔 저장하지 않았습니다/);
+  expect(description(2).value).toBe('산을 비춘다');
+  expect(callsTo(edit)).toHaveLength(0);
+});
+
+it('저장하기 전 콘텐츠를 읽지 못하면 보내지 않았다고 알리고 다시 누를 수 있다', async () => {
+  const { callsTo, routes, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  routes[view] = () => networkError();
+  await user.click(saveDescriptions());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/저장하지 않았습니다. 다시 누르세요/);
+  expect(callsTo(edit)).toHaveLength(0);
+  routes[view] = () => reply(200, withScript('한글'));
+  await user.click(saveDescriptions());
+  await screen.findByText(storedAs);
+});
+
+it('연결한 영상이 있으면 풀린다고 확인받고 취소하면 저장하지 않는다', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const { callsTo, user } = openSpoken(saved => saved(), { [links]: () => progress([ASSET_ID, null], 1, `"${withScript('한글').version}"`) });
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  await screen.findByText(/연결한 영상 1개의 연결이 풀립니다\. 파일은/);
+  await user.click(saveDescriptions());
+  expect(confirm.mock.calls[0][0]).toMatch(/영상 1개의 연결이 풀립니다/);
+  expect(callsTo(edit)).toHaveLength(0);
+  confirm.mockReturnValue(true);
+  await user.click(saveDescriptions());
+  await screen.findByText(storedAs);
+  confirm.mockRestore();
+});
+
+it('연결 상태를 모르면 연결이 풀릴 수 있다고 확인받는다', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  const { callsTo, user } = openSpoken(saved => saved(), { [links]: () => failure(500, 'INTERNAL_ERROR') });
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  await waitFor(() => expect(saveDescriptions().disabled).toBe(false));
+  await user.click(saveDescriptions());
+  expect(confirm.mock.calls[0][0]).toMatch(/연결을 확인하지 못했습니다.*모두 풀립니다/);
+  expect(callsTo(edit)).toHaveLength(0);
+  confirm.mockRestore();
+});
+
+it('화면을 본 뒤 같은 대본에 연결이나 승인이 생겼으면 저장하지 않고, 다시 불러와도 고친 설명을 남긴다', async () => {
+  const { callsTo, routes, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  routes[view] = () => reply(200, { ...withScript('한글'), version: 9 });
+  routes[links] = () => progress([ASSET_ID, null], 1, '"9"');
+  await user.click(saveDescriptions());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/먼저 바꿔 저장하지 않았습니다/);
+  expect(callsTo(edit)).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await screen.findByText(/연결한 영상 1개의 연결이 풀립니다/);
+  expect(description(2).value).toBe('산을 비춘다');
+});
+
+it('다른 앱에 다녀오는 사이 조회가 실패하거나 새 대본이 생겨도 고친 설명을 남긴다', async () => {
+  const { routes, user } = openSpoken(saved => saved());
+  await reviewDescriptions(user);
+  fireEvent.change(description(1), { target: { value: '고친 바다' } });
+  routes[view] = () => failure(503, 'INTERNAL_ERROR');
+  window.dispatchEvent(new Event('focus'));
+  const retry = await screen.findByRole('button', { name: '다시 불러오기' }, { timeout: 4000 });
+  const now = { ...withScript('한글'), version: 9 };
+  now.currentRevision = { ...now.currentRevision!, revisionId: NEXT_ID, revisionNo: 4 };
+  const moved = [{ ...plain[1], seq: 1 }, { ...plain[0], seq: 2 }];
+  Object.assign(routes, {
+    [view]: () => reply(200, now),
+    [`${view}/revisions/4`]: () => reply(200, { ...script, revisionId: NEXT_ID, revisionNo: 4, scenes: moved }),
+    [links.replace(script.revisionId, NEXT_ID)]: () => failure(404, 'RESOURCE_NOT_FOUND'),
+    ...Object.fromEntries([0, 1].map(i => [get(i).replace(script.revisionId, NEXT_ID),
+      () => prompt(i, 0, { text: null, problem: missing, audio: true })])),
+  });
+  await user.click(retry);
+  await screen.findByText(/· 대본 버전 4/);
+  expect(description(2).value).toBe('고친 바다');
+});
+
+it('거절된 저장은 제작안 연결 기록을 되돌린다', async () => {
+  const { callsTo, user } = openSpoken(() => failure(403, 'CHANNEL_ACCESS_DENIED'));
+  await reviewDescriptions(user);
+  const before = readDraft('user-1', handoffKey(CONTENT_ID)).text;
+  fireEvent.change(description(2), { target: { value: '산을 비춘다' } });
+  await user.click(saveDescriptions());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/편집 권한/);
+  expect(callsTo(edit)).toHaveLength(1);
+  expect(before).not.toBe('');
+  expect(readDraft('user-1', handoffKey(CONTENT_ID)).text).toBe(before);
+});
+
+it('장면에서 고른 도구가 풀리는 것과 저장해도 프롬프트가 나오지 않을 장면을 미리 알린다', async () => {
+  const picked = { sceneId: scenes[0].sceneId, tool: 'MUSE' as const, version: 1, settingsVersion: 3 };
+  const { user } = openSpoken(saved => saved(), {
+    [get(0)]: () => prompt(0, 1, { text: null, problem: missing, audio: true, selection: picked }),
+    [`${view}/revisions/3`]: () => reply(200, { ...script, scenes: [{ ...plain[0], durationMs: 3000 }, plain[1]] }),
+    [links]: () => failure(500, 'INTERNAL_ERROR'),
+  });
+  handoff([{ ...plain[0], durationMs: 3000 }, plain[1]], [[0], [0]], CONTENT_ID, 'user-1', spokenPlan);
+  await reviewDescriptions(user);
+  const panel = await describePanel();
+  panel.getByText(/채널 기본값으로 돌아갑니다.*Muse를 다시 적용/);
+  panel.getByText(/설명을 저장해도 이 장면의 프롬프트는 나오지 않습니다\. Muse 지원 길이/);
+  expect(panel.getAllByText(/나눈 장면이 같은 지시를 함께 씁니다/)).toHaveLength(2);
+});
+
+it('대본을 저장할 수 없는 상태에서는 설명을 고치게 하지 않는다', async () => {
+  openSpoken(saved => saved(), { [view]: () => reply(200, { ...withScript('한글'), state: 'PUBLISHED' }) });
+  (await describePanel()).getByText(/현재 콘텐츠 상태에서는 대본을 저장할 수 없습니다/);
+  expect(screen.queryByRole('textbox', { name: /장면 \d 설명/ })).toBeNull();
+});
+
+it('앱 음성을 쓰면 초안을 바로 채우므로 설명 저장을 권하지 않는다', async () => {
+  handoff();
+  openPlain();
+  await screen.findByText(filled);
+  expect(screen.queryByRole('region', { name: '제작안 지시를 장면 설명으로 저장' })).toBeNull();
 });

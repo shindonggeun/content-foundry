@@ -12,8 +12,9 @@ type Handoff = {
   scenes: { narration: string; outline: number[] }[];
 };
 
-export type LinkedScene = { outline: ProductionOutline['scenes']; split: boolean };
-export type LinkedOutline = { exact: boolean; titles: string[]; guidance: string; scenes: LinkedScene[] };
+/** from 은 outline 의 장면이 제작안에서 몇 번째인지다. */
+export type LinkedScene = { outline: ProductionOutline['scenes']; from: number[]; split: boolean };
+export type LinkedOutline = { exact: boolean; source: string; titles: string[]; guidance: string; scenes: LinkedScene[] };
 
 export const handoffKey = (contentId: string) => 'script-outline-handoff-' + contentId;
 
@@ -35,7 +36,7 @@ export function readHandoffs(text: string): Handoff[] {
 }
 
 /** 저장에 실패해도 앞 기록이 남아 서버의 이전 대본과 계속 맞는다. */
-export function addHandoff(text: string, source: string, sent: Edit, markers: Marker[]) {
+export function addHandoff(text: string, source: string, sent: Edit, markers: Pick<Marker, 'outline'>[]) {
   const fingerprint = scriptFingerprint(sent);
   const scenes = sent.scenes.map(({ narration }, index) => ({ narration, outline: markers[index]?.outline ?? [] }));
   const previous = readHandoffs(text).filter(item => item.fingerprint !== fingerprint);
@@ -56,11 +57,12 @@ function link(handoff: Handoff, matches: number[], exact: boolean): LinkedOutlin
     const used = (handoff.scenes[match]?.outline ?? []).filter(index => index < outline.scenes.length);
     return {
       outline: used.map(index => outline.scenes[index]),
+      from: used,
       split: handoff.scenes.some((other, at) => at !== match && other.outline.some(index => used.includes(index))),
     };
   });
   const titles = [...new Set(outline.titles.map(title => title.normalize()))];
-  return scenes.some(scene => scene.outline.length) ? { exact, titles, guidance: outline.guidance, scenes } : null;
+  return scenes.some(scene => scene.outline.length) ? { exact, source: handoff.source, titles, guidance: outline.guidance, scenes } : null;
 }
 
 /** 저장한 대본의 장면마다 제작안 장면을 찾는다. 대본이 바뀌었으면 내레이션이 하나뿐이고 같은 장면만 잇는다. */
