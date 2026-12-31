@@ -5,14 +5,17 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { getSceneVideos } from '@/api/scene-video-links';
 import type { VideoToolInfo } from '@/api/video-tools';
 import { UUID } from '@/components/asset-view';
 import { button, heading, section, sectionHeading } from '@/components/styles';
+import { useDraft } from '@/conversations/drafts';
+import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
 import { useSession } from '@/session/auth-gate';
 import { ClipPlanPanel } from './clip-plan-panel';
 import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
+import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
 import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker } from './scene-panel';
 
@@ -91,6 +94,8 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const search = useSearchParams();
   const scope = bytesToHex(sha256(new TextEncoder().encode(`${userId}:${revision.contentId}:${revision.revisionId}`))).slice(0, 24);
   const current = scenes.find(({ scene }) => search?.get('scene') === `${scope}.${scene.seq}`) ?? scenes[0];
+  const handoff = useDraft(userId, handoffKey(revision.contentId)).text;
+  const outline = useMemo(() => outlineForRevision(readHandoffs(handoff), revision), [handoff, revision]);
   const queryKey = guideKey(userId, revision.contentId);
   const apply = useMutation({
     mutationFn: ({ tool, targets }: { tool: VideoToolInfo; targets: GuideScene[] }) =>
@@ -118,6 +123,7 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const issues = apply.data?.filter(result => 'message' in result) ?? [];
   const applied = (apply.data?.length ?? 0) - issues.length;
   const { scene, video } = current;
+  const from = outline?.scenes[scenes.indexOf(current)];
   const linked = progress?.byId.get(scene.sceneId)?.video;
 
   function selectScene(seq: number) {
@@ -184,10 +190,12 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
       <CopyButton key={scene.sceneId} label="저장한 내레이션 복사" value={scene.narration} disabled={busy} />
       <ClipPlanPanel key={`plan:${scene.sceneId}:${video?.etag}`} scene={scene} tools={tools}
         selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)} />
+      {outline && from && <ImportedOutline key={`outline:${scene.sceneId}`} linked={outline} from={from} scene={scene} />}
       {current.error && <p role="alert">{videoError(current.error)}</p>}
       {video && <ToolPicker key={`picker:${scene.sceneId}:${video.etag}`} tools={tools} targets={[current]} busy={busy}
         onApply={tool => apply.mutate({ tool, targets: [current] })}>
         {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}`} scene={scene} prompt={video.prompt}
+          imported={outline && from && linkedGuidance(outline.guidance, from, scene.durationMs).prompts}
           tools={tools} busy={busy} hasUnappliedChoice={hasUnappliedChoice} />}
       </ToolPicker>}
     </section>

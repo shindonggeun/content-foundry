@@ -11,10 +11,11 @@ import { ErrorNotice } from '@/components/error-notice';
 import { button, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { Changes } from '@/contents/revision-history';
 import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from '@/contents/revisions';
-import { useDraft, writeDraft } from '@/conversations/drafts';
+import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
-import { missingOutlineFields, parseProductionOutline } from './production-outline';
+import { addHandoff, handoffKey } from './outline-handoff';
+import { parseProductionOutline } from './production-outline';
 import { ProductionOutlinePreview } from './production-outline-preview';
 import { readingTenths, spliceFrame, suggestedDurationMs, suggestedOffset, type Marker } from './scene-splitting';
 import { ScenePreview } from './scene-preview';
@@ -24,7 +25,7 @@ import {
   scriptFingerprint, sourceForDisplay, splitFrame, splitSuggested, type PasteReceipt, type PasteWork,
 } from './paste-script-draft';
 
-type SaveAttempt = Pick<PasteReceipt, 'version' | 'fingerprint'> & { sent: Edit };
+type SaveAttempt = Pick<PasteReceipt, 'version' | 'fingerprint'> & { sent: Edit; previousHandoffs?: string };
 
 export function PasteScript({ target }: { target: Content }) {
   const client = useQueryClient();
@@ -82,8 +83,10 @@ export function PasteScript({ target }: { target: Content }) {
       if (currentUserId(client) !== user.userId) throw new ApiError(401, null);
       return editContent({ contentId, version }, sent, currentCsrfToken(client));
     },
-    onError: (error, { version, fingerprint }) => {
+    onError: (error, { version, fingerprint, previousHandoffs }) => {
       if (currentUserId(client) !== user.userId) return;
+      // 저장되지 않은 것이 확실하면 서버의 대본과 맞는 이전 기록을 되돌린다.
+      if (!error.outcomeUnknown && previousHandoffs !== undefined) writeDraft(user.userId, handoffKey(contentId), previousHandoffs);
       if (error.code === 'VERSION_CONFLICT') writeReceipt({ version, fingerprint, kind: 'conflict' });
       else if (!error.outcomeUnknown) writeReceipt(null);
     },
@@ -99,7 +102,8 @@ export function PasteScript({ target }: { target: Content }) {
   });
 
   const original = work?.outlineSource;
-  const resume = original === source;
+  // 장면 연결이 없던 예전 초안은 같은 원문으로도 다시 만들 수 있어야 장면 영상 화면으로 이어진다.
+  const resume = original === source && !!work?.markers?.some(marker => marker.outline?.length);
   function focusEditor() {
     const missing = editor.current?.querySelector<HTMLElement>('[data-repair]');
     (missing ?? reviewHeading.current ?? titleField.current)?.focus();
@@ -121,13 +125,11 @@ export function PasteScript({ target }: { target: Content }) {
       return;
     }
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
-    // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
-    const incomplete = outline?.scenes.some(scene => missingOutlineFields(scene).length > 0);
     // 이 제작안에서 고른 제목 후보는 다시 만들어도 소재 제목으로 되돌리지 않는다.
     const seedTitle = work && !outline?.titles.includes(title) ? foundTitle : title;
     const initial = outline ? {
-      outlineSource: incomplete ? source : undefined,
-      markers: outline.scenes.map(scene => ({ label: incomplete ? 'SCENE ' + scene.number : '', autoCaption: true })),
+      outlineSource: source,
+      markers: outline.scenes.map((scene, index) => ({ label: 'SCENE ' + scene.number, autoCaption: true, outline: [index] })),
       edit: {
         title: seedTitle,
         scenes: outline.scenes.map(({ narration, durationMs }) => {
@@ -157,8 +159,15 @@ export function PasteScript({ target }: { target: Content }) {
     const fingerprint = scriptFingerprint(sent);
     // 응답을 받기 전에 창을 닫아도 먼저 서버에서 결과를 확인한다.
     writeReceipt({ version, fingerprint, kind: 'unknown' });
+    // 서버에는 제작 정보를 보내지 않는다. 응답을 잃어도 장면 영상 화면에서 저장된 대본과 맞춰 볼 수 있다.
+    let previousHandoffs: string | undefined;
+    if (work.outlineSource && work.markers?.some(marker => marker.outline?.length)) {
+      const key = handoffKey(contentId);
+      previousHandoffs = readDraft(user.userId, key).text;
+      writeDraft(user.userId, key, addHandoff(previousHandoffs, work.outlineSource, sent, work.markers));
+    }
     void client.resetQueries({ queryKey: ['paste-script-review', user.userId, contentId], exact: true });
-    save.mutate({ version, fingerprint, sent });
+    save.mutate({ version, fingerprint, sent, previousHandoffs });
   }
 
   function acceptLatest() {
@@ -374,7 +383,10 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
     const captionJoin = left.captionJoin === 'generated' && !samePiece ? undefined : left.captionJoin;
     // 한쪽이라도 따로 쓴 자막이면 합친 자막은 내레이션을 따라가지 않는다.
     const autoCaption = left.autoCaption && right.autoCaption && combined.caption === combined.narration;
-    replace(index, 2, [combined], [{ ...left, label, captionJoin, autoCaption }]);
+    const outline = [...new Set([...left.outline ?? [], ...right.outline ?? []])];
+    replace(index, 2, [combined], [{
+      ...left, label, captionJoin, autoCaption, outline: outline.length ? outline : undefined,
+    }]);
   }
 
   return <>
@@ -407,8 +419,8 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
         }
         const labels = markers.slice();
         if (values.caption !== undefined) {
-          const { label, continuation } = labels[index];
-          labels[index] = { label, continuation };
+          const { label, continuation, outline } = labels[index];
+          labels[index] = { label, continuation, outline };
           if (labels[index + 1]?.captionJoin === 'direct') labels[index + 1] = { ...labels[index + 1], captionJoin: undefined };
         }
         onEdit(changeFrame(work, { scenes: next, markers: labels }, { field: index + ':' + Object.keys(values)[0] }));

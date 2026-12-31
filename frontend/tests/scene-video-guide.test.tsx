@@ -1,8 +1,11 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SceneVideoPage from '@/app/scene-videos/page';
 import { getSceneVideoPrompt } from '@/api/video-tools';
 import type { components } from '@/api/schema.gen';
+import { scriptOf } from '@/contents/revisions';
+import { forgetDrafts, writeDraft } from '@/conversations/drafts';
+import { addHandoff, handoffKey } from '@/prompts/outline-handoff';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
@@ -10,6 +13,7 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/scene-videos',
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
+afterEach(() => forgetDrafts());
 beforeEach(() => window.history.replaceState(null, '', `/scene-videos?id=${CONTENT_ID}`));
 
 type Prompt = components['schemas']['SceneVideoPrompt'];
@@ -254,4 +258,112 @@ it('대본 조회 오류에서 다시 불러올 때 같은 버전의 연결도 �
   await user.click(retry);
   await waitFor(() => expect(nav().getByRole('status').textContent).toBe('남은 장면 2개'));
   expect(screen.queryByLabelText(preview)).toBeNull();
+});
+
+const missing = '장면에 영상 또는 이미지 설명을 적어 주세요';
+const plain = scenes.map(scene => ({ ...scene, imagePrompt: null, videoPrompt: null }));
+const plan = [
+  '공통 지침: 1080×1920 남색', 'SCENE 01 | 00:00~00:08 | 바다', '내레이션: 하나', '영상: 파도를 따라간다', '강조 자막: 파도',
+  'SCENE 01 | 00:08~00:10', '내레이션: 둘', '영상: 산을 비춘다', '효과음: 바람',
+].join('\n');
+function handoff(saved: typeof script.scenes = plain, links = [[0], [1]], owner = CONTENT_ID, userId = 'user-1') {
+  writeDraft(userId, handoffKey(owner), addHandoff('', plan, scriptOf({ ...script, scenes: saved }),
+    links.map(outline => ({ label: '', outline }))));
+}
+const openPlain = (routes: Parameters<typeof stubApi>[0] = {}, saved: typeof script.scenes = plain) => openGuide({
+  [`${view}/revisions/3`]: () => reply(200, { ...script, scenes: saved }),
+  [get(0)]: () => prompt(0, 0, { text: null, problem: missing }),
+  [get(1)]: () => prompt(1, 0, { text: null, problem: missing }),
+  ...routes,
+});
+// 흉내 낸 useSearchParams 는 주소가 바뀐 것을 모르므로 화면으로 돌아온 것처럼 다시 그린다.
+async function openSecond(user: ReturnType<typeof openGuide>['user']) {
+  await user.click(sceneButton(2));
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByRole('heading', { name: /^장면 2/ });
+}
+const video = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: '영상 프롬프트' });
+const imported = () => within(screen.getByRole('region', { name: '가져온 제작안' }));
+const filled = '가져온 제작안의 공통 지침과 이 장면의 영상 지시로 채웠습니다.';
+
+it('제작안의 공통 지침과 고른 장면의 지시만 채우고 저장한 길이를 쓴다', async () => {
+  handoff();
+  const { user } = openPlain();
+  let text = (await video()).value;
+  expect(text).toContain('1080×1920 남색');
+  expect(text).toContain('파도를 따라간다');
+  expect(text).toContain('계획 시간은 4.5초다');
+  expect(text).not.toContain('산을 비춘다');
+  screen.getByText(filled);
+  expect(screen.queryByText(missing)).toBeNull();
+  expect(screen.getByRole('link', { name: /Muse 직접 열기/ }).getAttribute('href')).toBe('https://www.meta.ai/');
+  imported().getByText('장면 01 · 바다');
+  imported().getByText('제작안 계획 8초 · 저장한 장면 4.5초');
+  imported().getByText(/길이가 다릅니다/);
+  imported().getByText('파도');
+  await user.click(screen.getByRole('button', { name: '영상 프롬프트 복사' }));
+  expect(await navigator.clipboard.readText()).toBe(text);
+  await user.click(screen.getByRole('button', { name: '이미지 먼저 만들기' }));
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: '시작 이미지 프롬프트' }).value).toContain('파도를 따라간다');
+  expect(screen.getByRole('button', { name: '이미지 프롬프트 복사' }).hasAttribute('disabled')).toBe(false);
+  expect((await video()).value).toContain('시작 프레임');
+
+  await openSecond(user);
+  text = (await video()).value;
+  expect(text).toContain('산을 비춘다');
+  expect(text).not.toContain('파도');
+  imported().getByText('바람');
+  expect(imported().queryByText('파도')).toBeNull();
+});
+
+it('나눈 장면은 같은 지시를, 합친 장면은 두 지시를 순서대로 쓰고 추가한 장면은 직접 입력한다', async () => {
+  handoff(plain, [[0], [0, 1]]);
+  const { user } = openPlain();
+  await video();
+  imported().getByText('나눈 장면이 같은 지시를 함께 씁니다. 필요한 부분만 남기세요.');
+  await openSecond(user);
+  expect((await video()).value).toContain('파도를 따라간다\n산을 비춘다');
+  imported().getByText('제작안 계획 10초 · 저장한 장면 6초');
+  cleanup();
+  window.history.replaceState(null, '', `/scene-videos?id=${CONTENT_ID}`);
+  handoff(plain, [[], [0]]);
+  openPlain();
+  await waitFor(() => imported().getByText('이 장면은 연결된 제작안이 없습니다.'));
+});
+
+it('저장한 설명은 제작안으로 덮지 않고 제작안은 참고로만 보인다', async () => {
+  const saved = [{ ...plain[0], videoPrompt: '저장한 장면' }, plain[1]];
+  handoff(saved);
+  openPlain({ [get(0)]: () => prompt(0, 0, { text: '서버가 만든 저장한 장면' }) }, saved);
+  expect((await video()).value).toBe('서버가 만든 저장한 장면');
+  expect(screen.queryByText(filled)).toBeNull();
+  imported().getByText('파도를 따라간다');
+});
+
+it('도구나 길이 문제는 제작안으로 채워도 숨기지 않고 도구를 열지 않는다', async () => {
+  handoff();
+  openPlain({ [get(0)]: () => prompt(0, 0, { text: null, problem: '사용할 수 없는 도구입니다' }) });
+  await screen.findByText('사용할 수 없는 도구입니다');
+  expect(screen.queryByRole('link', { name: /직접 열기/ })).toBeNull();
+});
+
+it('대본이 바뀌었으면 내레이션이 같은 장면만 연결했다고 알린다', async () => {
+  handoff();
+  const { user } = openPlain({}, [plain[0], { ...plain[1], narration: '새로 쓴 문장' }]);
+  expect((await video()).value).toContain('파도를 따라간다');
+  const notice = '제작안을 가져온 뒤 대본이 바뀌었습니다. 내레이션이 같은 장면만 연결했습니다.';
+  imported().getByText(notice);
+  await openSecond(user);
+  imported().getByText(notice);
+  imported().getByText('이 장면은 연결된 제작안이 없습니다.');
+  expect((await video()).value).toBe('');
+});
+
+it('다른 콘텐츠나 다른 사용자의 제작안은 보이지 않는다', async () => {
+  handoff(plain, [[0], [1]], 'fd1f5283-3011-4587-9603-0ee5715d20a8');
+  handoff(plain, [[0], [1]], CONTENT_ID, 'user-2');
+  openPlain();
+  expect((await video()).value).toBe('');
+  screen.getByText(missing);
+  expect(screen.queryByRole('region', { name: '가져온 제작안' })).toBeNull();
 });

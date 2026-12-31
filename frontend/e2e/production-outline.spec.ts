@@ -108,6 +108,37 @@ for (const width of [360, 1280]) {
     })));
     await expect(raw).toHaveValue(outline);
     await expectNoOverflow(page);
+
+    await page.getByRole('link', { name: '장면 영상 만들기', exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname.startsWith('/scene-videos') && url.searchParams.get('id') === contentId);
+    const imported = page.getByRole('region', { name: '가져온 제작안', exact: true });
+    const field = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    async function expectScene(n: number) {
+      await expect(imported.getByText(`장면 ${String(n).padStart(2, '0')}`, { exact: true })).toBeVisible();
+      await expect(imported.getByText(visual(n), { exact: true })).toBeVisible();
+      await expect(imported.getByText(`관측점 ${n}번`, { exact: true })).toBeVisible();
+      await expect(imported.getByText(`바람 소리 ${n}번 · 전환 ${n}번`, { exact: true })).toBeVisible();
+      await expect(page.getByText('가져온 제작안의 공통 지침과 이 장면의 영상 지시로 채웠습니다.')).toBeVisible();
+      await expect(page.getByText('장면에 영상 또는 이미지 설명을 적어 주세요')).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'Muse 직접 열기 (새 탭)', exact: true })).toBeVisible();
+      const text = await field.inputValue();
+      expect(text).toContain(common);
+      expect(text).toContain(`이 장면의 계획 시간은 ${durations[n - 1]}초다.`);
+      for (let i = 1; i <= 11; i++) {
+        if (i === n) expect(text).toContain(visual(i));
+        else expect(text).not.toContain(visual(i));
+      }
+      await expect(page.getByRole('button', { name: '영상 프롬프트 복사', exact: true })).toBeEnabled();
+      await expectNoOverflow(page);
+    }
+    await expectScene(1);
+    await imported.getByText('공통 제작 지침', { exact: true }).click();
+    await expect(imported.getByText('9:16 · 1080×1920 · 30fps')).toBeVisible();
+    await expectNoOverflow(page);
+    await page.reload();
+    await expectScene(1);
+    await page.getByRole('button', { name: '장면 7', exact: true }).click();
+    await expectScene(7);
   });
 }
 
@@ -208,6 +239,12 @@ async function mockOutlineContents(page: Page) {
     contentId, channelId, topic: { topicId: randomUUID(), title }, createdAt: at, updatedAt: at,
     state: 'DRAFT', version: 1, currentRevision: null,
   }));
+  const tools = [{
+    tool: 'MUSE', name: 'Muse', enabled: true, manual: true, openUrl: 'https://www.meta.ai/',
+    minDurationMs: 4000, maxDurationMs: 30000, aspectRatios: ['9:16'],
+  }];
+  type SavedScene = { sceneId: string; seq: number; durationMs: number };
+  const revisions: { contentId: string; revisionId: string; scenes: SavedScene[] }[] = [];
   const unexpected: string[] = [];
   await page.route('**/api/v1/**', route => {
     const req = route.request();
@@ -219,6 +256,20 @@ async function mockOutlineContents(page: Page) {
       if (path === '/api/v1/channels') return json({ items: [channel], nextCursor: null });
       if (path === `/api/v1/channels/${channelId}/contents`) return json({ items: contents, nextCursor: null });
       if (target) return json(target);
+      if (path === '/api/v1/video-tools') return json(tools);
+      const revision = revisions.find(item => path === `/api/v1/contents/${item.contentId}/revisions/1` ||
+        path.startsWith(`/api/v1/revisions/${item.revisionId}/`));
+      if (revision && path.endsWith('/revisions/1')) return json(revision);
+      if (revision && path.endsWith('/scene-videos')) return route.fulfill({ headers: { ETag: '"1"' }, json: {
+        revisionId: revision.revisionId, remainingScenes: revision.scenes.length,
+        scenes: revision.scenes.map(({ sceneId, seq, durationMs }) => ({ sceneId, seq, durationMs, ready: false, video: null })),
+      } });
+      const scene = revision?.scenes.find(item => path.endsWith(`/scenes/${item.sceneId}/video-prompt`));
+      if (scene) return route.fulfill({ headers: { ETag: '"1-0"' }, json: {
+        selection: { sceneId: scene.sceneId, tool: 'MUSE', version: 0, settingsVersion: 1 },
+        text: null, problem: '장면에 영상 또는 이미지 설명을 적어 주세요',
+        durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
+      } });
     }
     if (req.method() === 'PATCH' && target && !target.currentRevision) {
       expect(req.headers()['if-match']).toBe('"1"');
@@ -235,6 +286,10 @@ async function mockOutlineContents(page: Page) {
         revisionId: randomUUID(), revisionNo: 1, title, sceneCount: scenes.length,
         contentHash: 'a'.repeat(64), createdAt: at,
       };
+      revisions.push({
+        ...target.currentRevision, contentId: target.contentId,
+        scenes: scenes.map((scene: object, index: number) => ({ ...scene, sceneId: randomUUID(), seq: index + 1 })),
+      });
       return json(target);
     }
     unexpected.push(req.method() + ' ' + path);
@@ -286,6 +341,26 @@ for (const width of [360, 1280]) {
             expect(text).not.toContain(other.first);
           }
         }
+      }
+      await expectNoOverflow(page);
+    }
+
+    for (const item of examples) {
+      await page.goto(`/scene-videos?id=${item.contentId}`);
+      const imported = page.getByRole('region', { name: '가져온 제작안', exact: true });
+      const field = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+      for (const [seq, own, sibling] of [[1, item.first, item.next], [2, item.next, item.first]] as const) {
+        await page.getByRole('button', { name: `장면 ${seq}`, exact: true }).click();
+        await expect(imported.getByText(own, { exact: true })).toBeVisible();
+        const text = await field.inputValue();
+        expect(text).toContain(item.style);
+        expect(text).toContain(own);
+        expect(text).not.toContain(sibling);
+        for (const other of examples) if (other !== item) {
+          for (const value of [other.style, other.first, other.next]) expect(text).not.toContain(value);
+          await expect(page.getByText(other.first)).toHaveCount(0);
+        }
+        await expect(page.getByRole('link', { name: 'Muse 직접 열기 (새 탭)', exact: true })).toBeVisible();
       }
       await expectNoOverflow(page);
     }

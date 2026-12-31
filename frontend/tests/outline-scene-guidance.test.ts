@@ -50,6 +50,10 @@ it('영상 설명이 비어 있으면 공통 지침만으로 프롬프트를 만
 
 it('해상도와 줄바꿈은 허용하되 주소와 인증 정보의 복사는 차단한다', () => {
   expect(canCopyOutlinePrompt(common.replace('\n', '\r\n'))).toBe(true);
+  const { prompts } = outlineSceneGuidance(common, { video: '위성', durationMs: 4125, emphasis: '', effects: '' });
+  expect(prompts?.direct).toContain('4.125초다');
+  expect(canCopyOutlinePrompt(prompts!.direct)).toBe(true);
+  expect(canCopyOutlinePrompt(common + '\n192.168.0.1')).toBe(false);
   expect(canCopyOutlinePrompt(common + '\nhttps://example.invalid')).toBe(false);
   expect(canCopyOutlinePrompt(common + '\nBearer token')).toBe(false);
 });
