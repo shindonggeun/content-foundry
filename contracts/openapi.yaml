@@ -6195,7 +6195,7 @@ components:
           description: 이 version 의 음성 방식
           $ref: '#/components/schemas/VoiceSource'
         captionPresetId: { description: 이 version 의 자막 모양. 완성본이 이 모양으로 나온다, type: string }
-        narrationTrackId: { description: production 의 해시에 든 줄 계획. 사람에게 들려준 줄 계획의 trackId 와 다르면 다시 들려준다. 장면 영상의 목소리를 쓰거나 지금 대본 승인과 발음 사전으로 저장한 계획이 없으면 null, type: [string, 'null'], format: uuid }
+        narrationTrackId: { description: 지금 확인할 줄 계획. 모든 줄에 음성이 있을 때만 production 의 해시에 들어, 빠진 음성이 생기면 앞의 해시로는 접수할 수 없다. 사람에게 들려준 줄 계획의 trackId 와 다르면 다시 들려준다. 장면 영상의 목소리를 쓰거나 지금 대본 승인과 발음 사전으로 저장한 계획이 없으면 null, type: [string, 'null'], format: uuid }
         scenes:
           description: production 의 해시에 든 장면. 대본의 순서다
           type: array
@@ -6251,7 +6251,7 @@ components:
       properties:
         productionId: { $ref: '#/components/schemas/Uuid' }
         productionNo: { description: 콘텐츠마다 1 부터 오르는 제작 번호, type: integer, minimum: 1 }
-        valid: { description: 접수한 네 승인이 지금도 유효한지. false 면 합성이 더 진행하지 않고, 완성본이 있어도 지금 승인의 것이 아니다. true 여도 콘텐츠가 ASSETS_PENDING 이거나 production.approvalId 가 null 이면(새 음성을 확인하는 때) 다시 접수할 때 새 제작을 만든다, type: boolean }
+        valid: { description: 접수한 네 승인이 지금도 유효한지. false 면 합성이 더 진행하지 않고, 완성본이 있어도 지금 승인의 것이 아니다. true 여도 콘텐츠가 ASSETS_PENDING 이거나 production.approvalId 가 null 이면(확인한 뒤 음성이 바뀐 때) 이 제작은 지금 확인할 내용의 것이 아니다. problems 를 고치고 다시 접수하면 새 제작을 만든다, type: boolean }
         finished: { description: 이 제작의 완성본이 있는지. true 면 jobStatus 로 진행을 판단하지 않는다, type: boolean }
         jobId: { description: 완성본을 합성하는 마지막 작업, $ref: '#/components/schemas/Uuid' }
         jobStatus:

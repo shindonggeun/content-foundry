@@ -87,7 +87,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals(1, workflow.jdbc.count("renders WHERE asset_id = ? AND check_record ->> 'music' = 'NO_USABLE_TRACK'", video))
     }
 
-    /** 앱이 만든 음성. 접수한 뒤에 발음 사전을 고치고 음성을 새로 만들어도 확인한 음성이 들어간다(P3-50). */
+    /** 앱이 만든 음성. 접수한 뒤에 발음 사전을 고치고 음성을 새로 만들어도 확인한 음성이 들어간다(P3-52). */
     @Test
     fun `the voices the person confirmed end up in the video`() = startWorkflowApi("FIRST_REVIEW_ACCEPT=true", *TestMinio.settings.toTypedArray()) { api ->
         val narration = AppNarration(beans, actor, workflow.channel)

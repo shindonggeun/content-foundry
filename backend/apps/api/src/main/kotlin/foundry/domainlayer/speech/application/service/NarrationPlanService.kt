@@ -4,6 +4,7 @@ import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ScriptApproval
+import foundry.domainlayer.speech.application.port.out.NarrationAudioReader
 import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.application.port.out.PronunciationDictionaryStore
 import foundry.domainlayer.speech.domain.model.NarrationLine
@@ -14,10 +15,14 @@ import foundry.domainlayer.speech.domain.model.PronunciationDictionary
 import foundry.domainlayer.speech.domain.model.PronunciationDictionaryVersion
 import foundry.domainlayer.speech.domain.model.SpeechVoice
 import foundry.domainlayer.speech.domain.model.planNarration
+import foundry.domainlayer.speech.domain.model.voiceOf
 import foundry.global.error.ApprovalStaleException
+import java.util.UUID
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.util.UUID
+
+/** 저장한 트랙. [voiced] 면 모든 줄에 음성이 있다. */
+class PlannedNarration(val trackId: UUID, val voiced: Boolean)
 
 /** 승인한 대본을 줄로 나눠 트랙으로 저장한다. 서버 안에서만 부르며 채널 권한을 확인하지 않는다(#51). */
 @Service
@@ -25,6 +30,7 @@ class NarrationPlanService(
     private val approvals: ScriptApprovals,
     private val dictionaries: PronunciationDictionaryStore,
     private val tracks: NarrationTrackStore,
+    private val audios: NarrationAudioReader,
 ) {
     /**
      * 지금 유효한 승인과 그 승인에 적힌 음색, 가장 새 사전으로 계획한다. 계획이 같으면 먼저 저장한 트랙을 돌려준다.
@@ -44,13 +50,17 @@ class NarrationPlanService(
     }
 
     /**
-     * 유효한 승인 [approval] 을 지금 [plan] 하면 돌려줄 트랙의 ID. 저장하지 않으므로, 그런 트랙을 저장한 적이 없으면 null 이다.
+     * 유효한 승인 [approval] 을 지금 [plan] 하면 돌려줄 트랙. 저장하지 않으므로, 그런 트랙을 저장한 적이 없으면 null 이다.
      *
      * @throws ApprovalStaleException 승인에 제작 설정이 없다
      * @throws NarrationPlanRejectedException [plan] 과 같다
      */
-    fun findTrackId(channelId: UUID, approval: ScriptApproval): UUID? =
-        tracks.findId(channelId, draft(channelId, approval, dictionaries.findLatest(channelId)).inputHash)
+    fun findPlanned(channelId: UUID, approval: ScriptApproval): PlannedNarration? {
+        val track = draft(channelId, approval, dictionaries.findLatest(channelId))
+        val trackId = tracks.findId(channelId, track.inputHash) ?: return null
+        val saved = audios.findAudios(channelId, track.lines.mapTo(mutableSetOf()) { it.lineKey })
+        return PlannedNarration(trackId, voiced = track.lines.all { track.voiceOf(it, saved) != null })
+    }
 
     /** [approval] 로 저장한 트랙의 ID 모두. 사전을 고치고 다시 계획할 때마다 늘 수 있다. 지금 사전의 계획인지는 보지 않는다. */
     fun findTrackIds(channelId: UUID, approval: ScriptApproval): List<UUID> =

@@ -38,13 +38,13 @@ data class ProductionReview(
      * 새로 적으면 같은 주제의 다른 제작이 멈춘다.
      */
     val topicApprovalId: UUID?,
-    /** 마지막 결정이 지금 연결한 영상을 승인했으면 그 ID. */
+    /** 마지막 결정이 지금 연결한 영상과 줄 계획을 승인했으면 그 ID. */
     val productionApprovalId: UUID?,
     /** 대본 승인에 고정한 제작 설정. 대본도 함께 승인할 것이면 그때 고정할 지금 설정이다. */
     val settingsVersion: Int,
     val voiceSource: VoiceSource,
     val captionPresetId: String,
-    /** 해시를 계산한 줄 계획. 장면 영상의 목소리를 쓰거나, 지금 승인과 발음 사전으로 저장한 계획이 없으면 null. */
+    /** 지금 확인할 줄 계획. 모든 줄에 음성이 있을 때만 해시에 든다. 장면 영상의 목소리를 쓰거나, 지금 승인과 발음 사전으로 저장한 계획이 없으면 null. */
     val narrationTrackId: UUID?,
     /** 해시를 계산한 장면. 장면 순서다. */
     val scenes: List<ProductionScene>,

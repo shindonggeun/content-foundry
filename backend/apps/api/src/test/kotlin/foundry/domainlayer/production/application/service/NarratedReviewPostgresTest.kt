@@ -38,7 +38,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import java.util.UUID
 
-/** P3-50: 앱이 만든 음성으로 하는 제작의 1차 확인. 확인한 줄 계획이 승인의 해시에 묶이고 제작은 그것만 쓴다. */
+/** P3-52: 앱이 만든 음성으로 하는 제작의 1차 확인. 확인한 줄 계획이 승인의 해시에 묶이고 제작은 그것만 쓴다. */
 @PostgresApiTest
 class NarratedReviewPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
@@ -97,7 +97,7 @@ class NarratedReviewPostgresTest @Autowired constructor(
 
     @Test
     fun `missing voices are named by scene and reading saves nothing`() {
-        val unplanned = listOf(null to "승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다. 음성을 만들어야 합니다")
+        val unplanned = listOf(null to "승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다")
         assertEquals(unplanned, problems())
         assertEquals(true, review()["narrationTrackId"].isNull)
         assertRefused("contentId")
@@ -122,12 +122,34 @@ class NarratedReviewPostgresTest @Autowired constructor(
         assertRefused("/scenes/1")
     }
 
+    /** 음성이 빠져 있을 때 본 것으로는, 그 뒤에 생긴 듣지 않은 음성을 승인할 수 없다. */
+    @Test
+    fun `voices made after the review must be heard first`() {
+        val track = narration.plan(mine.revision.id).also { narration.speak(it, listOf(1)) }
+        val body = review().toFirstApproval()
+        narration.speak(track)
+        val approvals = approvals()
+        assertError(409, "APPROVAL_STALE", approve(body))
+        assertEquals(approvals, approvals())
+        accept()
+        assertStarted(productions = 1, jobs = 1)
+    }
+
+    @Test
+    fun `voices longer than the video limit are refused as a whole`() {
+        narration.speak(narration.plan(mine.revision.id), durationMs = 25_000)
+        assertEquals(listOf(null, 2), problems().map { it.first }.distinct())
+        assertRefused("contentId", "/scenes/2")
+    }
+
     @Test
     fun `a dictionary changed after the review needs another voice`() {
         val track = narration.plan(mine.revision.id).also { narration.speak(it) }
         val body = review().toFirstApproval()
         narration.pronounce("API" to "에이피아이")
+        val approvals = approvals()
         assertError(409, "APPROVAL_STALE", approve(body))
+        assertEquals(approvals, approvals())
         assertEquals(listOf(null), problems().map { it.first })
         assertEquals(1, jdbc.count("narration_tracks WHERE channel_id = ?", channel))
         assertStarted(productions = 0, jobs = 0)
@@ -221,9 +243,13 @@ class NarratedReviewPostgresTest @Autowired constructor(
     private fun accept(): JsonNode = approve(review().toFirstApproval()).json("AcceptedProduction", 202)
 
     private fun assertRefused(vararg paths: String) {
+        val approvals = approvals()
         assertError(422, "UNPROCESSABLE_REQUEST", approve(review().toFirstApproval()), *paths)
+        assertEquals(approvals, approvals())
         assertStarted(productions = 0, jobs = 0)
     }
+
+    private fun approvals() = jdbc.count("approvals WHERE channel_id = ?", channel)
 
     private fun production(accepted: JsonNode): Production =
         checkNotNull(productions.find(channel, UUID.fromString(accepted["productionId"].asString())))

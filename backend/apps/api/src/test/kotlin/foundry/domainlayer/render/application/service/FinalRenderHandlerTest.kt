@@ -501,7 +501,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
     }
 
-    /** P3-50. 렌더하는 동안 발음 사전을 고치고 새로 계획해도 확인한 음성으로 만든 완성본이 남는다. */
+    /** P3-52. 렌더하는 동안 발음 사전을 고치고 새로 계획해도 확인한 음성으로 만든 완성본이 남는다. */
     @Test
     fun `the confirmed voices are used even if the dictionary changes while rendering`() {
         val narration = narrated()
@@ -538,7 +538,8 @@ class FinalRenderHandlerTest @Autowired constructor(
         val narration = narrated()
         narration.plan(reviewed.revision.id)
         production = reviewed.start()
-        assertStops("TIMELINE_REJECTED", accepted())
+        // 음성이 빠진 줄 계획은 확인한 것이 될 수 없다
+        assertStops("PRODUCTION_SUPERSEDED", accepted())
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
     }
 

@@ -140,7 +140,7 @@ class ScriptEvidencePostgresTest @Autowired constructor(
                 "worker", Duration.ofMinutes(1),
             )
         private val plans =
-            NarrationPlanService(approvals, beans.getBean<PronunciationDictionaryStore>(), beans.getBean<NarrationTrackStore>())
+            NarrationPlanService(approvals, beans.getBean<PronunciationDictionaryStore>(), beans.getBean<NarrationTrackStore>(), beans.getBean())
 
         fun accept(job: Job): AcceptResult? = transactions.execute {
             acceptance.accept(JobCommand(UUID.randomUUID(), job.traceId, channel, job.subjectVersion, job.id, 1, job.type))
