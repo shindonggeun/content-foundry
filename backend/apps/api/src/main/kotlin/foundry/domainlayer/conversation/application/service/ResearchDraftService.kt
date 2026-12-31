@@ -83,7 +83,7 @@ class ResearchDraftService(
         }
         val draft = researchDraftIn(answer.text)
         val recorded = try {
-            research.record(channelId, pick.topicId, draft, ReadScope(conversation.id, answer.seq))
+            research.record(channelId, pick.topicId, draft, ReadScope(conversation.id, 1..answer.seq))
         } catch (rejected: UnprocessableRequestException) {
             // 주제의 잠금을 기다리는 사이 권한이 회수됐으면 주제의 상태도 알리지 않는다
             access.require(actor, channelId, ChannelAction.EDIT_CONTENT)

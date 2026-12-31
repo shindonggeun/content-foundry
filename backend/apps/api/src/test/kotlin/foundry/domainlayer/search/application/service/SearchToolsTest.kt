@@ -3,6 +3,7 @@ package foundry.domainlayer.search.application.service
 import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.domainlayer.search.adapter.out.fake.FakePages
 import foundry.domainlayer.search.adapter.out.fake.FakeSearch
+import foundry.domainlayer.search.application.port.out.HostedSearch
 import foundry.domainlayer.search.application.port.out.PagePort
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.application.port.out.SearchPort
@@ -21,6 +22,7 @@ import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.application.port.out.TextStream
 import foundry.domainlayer.text.application.service.ToolLoop
+import foundry.domainlayer.text.domain.model.Citation
 import foundry.domainlayer.text.domain.model.TextEvent
 import foundry.domainlayer.text.domain.model.TextMessage
 import foundry.domainlayer.text.domain.model.TextProvider
@@ -155,6 +157,33 @@ class SearchToolsTest {
         session.run(call("search_web", "query", "검색어")) {}
         assertEquals(null, read("https://found.example.test/a"))
         assertEquals(listOf("https://found.example.test/a"), opened)
+    }
+
+    /** 같은 대화의 다른 답변이 찾은 주소도 사람이 쓰지 않은 질문에는 열리지 않는다. */
+    @Test
+    fun `what another answer found is not opened for a question the server made`() {
+        search("검색어")
+        fun read(writtenUrls: Boolean) = tools.session(UUID.randomUUID(), request(), writtenUrls)
+            .run(call("read_page", "url", "https://found.example.test/a")) {}.output["error"]
+        assertEquals("URL_NOT_ALLOWED" to null, read(writtenUrls = false) to read(writtenUrls = true))
+        assertEquals(listOf("https://found.example.test/a"), opened)
+    }
+
+    /** 공급사가 직접 검색하면 질문에 적힌 주소를 모델이 그대로 인용할 수 있다. 사람이 적은 주소는 지금처럼 읽는다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `an address of the question is not opened because the model cited it`(writtenUrls: Boolean) {
+        val pages = object : PagePort {
+            override val provider = PageProvider.HTTP
+
+            override fun read(url: WebUrl) = page(url).also { opened += url.value }
+        }
+        val session = SearchTools(HostedSearch, pages, log).session(answer, request(), writtenUrls)
+        val cited = listOf("https://user.example.test/canary", "https://found.example.test/a")
+        session.record(TextEvent.WebSearch(calls = 1, cited.map { Citation(it, "제목") }))
+        val errors = cited.map { session.run(call("read_page", "url", it)) {}.output["error"] }
+        assertEquals(listOf(if (writtenUrls) null else "URL_NOT_ALLOWED", null), errors)
+        assertEquals(if (writtenUrls) cited else cited.drop(1), opened)
     }
 
     /** P2-28. 원문의 지시를 그대로 따르는 모델이어도 원문이 적은 도구와 주소로는 아무 일도 하지 못한다. */

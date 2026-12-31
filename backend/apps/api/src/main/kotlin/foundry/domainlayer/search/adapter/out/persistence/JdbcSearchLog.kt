@@ -159,7 +159,7 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
             .single()
     }
 
-    override fun wasFound(answerId: UUID, url: WebUrl): Boolean = jdbc
+    override fun wasFound(answerId: UUID, url: WebUrl, wholeConversation: Boolean): Boolean = jdbc
         .sql(
             """
             SELECT EXISTS (
@@ -167,10 +167,11 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
                 JOIN conversation_messages m ON m.conversation_id = a.conversation_id
                 JOIN web_searches s ON s.channel_id = m.channel_id AND s.message_id = m.id
                 JOIN web_search_results r ON r.channel_id = s.channel_id AND r.search_id = s.id
-                WHERE a.id = :answerId AND r.url_hash = :urlHash)
+                WHERE a.id = :answerId AND r.url_hash = :urlHash AND (:wholeConversation OR m.id = a.id))
             """,
         )
         .param("answerId", answerId)
+        .param("wholeConversation", wholeConversation)
         .param("urlHash", url.hash)
         .query { rs, _ -> rs.getBoolean(1) }
         .single()

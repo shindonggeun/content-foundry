@@ -87,14 +87,20 @@ class CableWeb {
     @Volatile
     var asked = CABLE_URL
 
+    /** 검색하는 동안 부른다. 첫 요청의 답을 받은 뒤이고 다음 요청을 보내기 전이다. */
+    @Volatile
+    var searching: () -> Unit = {}
+
     /** 실제로 읽은 주소. */
     val read = CopyOnWriteArrayList<String>()
 
     val search = object : SearchPort {
         override val provider = SearchProvider.FAKE
 
-        override fun search(query: SearchQuery) =
-            SearchOutcome.Found(listOf(SearchResult(checkNotNull(WebUrl.parse(CABLE_URL)), "케이블 안내", "요약", null)))
+        override fun search(query: SearchQuery): SearchOutcome {
+            searching()
+            return SearchOutcome.Found(listOf(SearchResult(checkNotNull(WebUrl.parse(CABLE_URL)), "케이블 안내", "요약", null)))
+        }
     }
 
     val pages = object : PagePort {

@@ -3,6 +3,7 @@ package foundry.domainlayer.conversation.adapter.`in`.kafka
 import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobService
 import foundry.domainlayer.job.application.service.Resolution
 import foundry.domainlayer.job.domain.model.EventEnvelope
@@ -11,6 +12,7 @@ import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobTopic
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.domainlayer.topic.domain.model.NewTopic
 import foundry.domainlayer.topic.domain.model.TopicStatus
@@ -49,6 +51,7 @@ class ResearchKafkaTest @Autowired constructor(
     private val outbox: OutboxStore,
     private val runs: ResearchRunStore,
     private val service: JobService,
+    private val pauses: ProductionPauseStore,
 ) {
     private val env = KafkaEnv("job.discovery.v1", "job.research.v1", "workflow.events.v1")
     private val text = ResearchingText()
@@ -73,6 +76,38 @@ class ResearchKafkaTest @Autowired constructor(
         assertEquals("RESEARCH_STAGE_UNSUPPORTED", workflow.jobRow(job)["last_error_code"].asString())
         assertEquals("DRAFT" to 1, row(job).let { it["stage"] to it["research_revision"] })
         assertEquals(1 to 1, text.questions to workflow.attempts(job))
+    }
+
+    /** P3-52. 정지한 채널의 명령은 묻지 않고 보류하고, 재개하면 한 번만 실행한다. 첫 실행이어도 generation 은 1이 아니다. */
+    @Test
+    fun `a job held by a pause asks once after resume`() {
+        val channel = ProductionPause.Channel(workflow.channel)
+        val job = start()
+        val before = row(job)
+        var open: Any? = null
+        text.answer = {
+            open = row(job)["open_generation"]
+            done(researchAnswer())
+        }
+        startRole(env, "orchestrator", *FAST).use {
+            pauses.change(channel, true)
+            startRole(env, "worker", *RESEARCH, text = text).use {
+                eventually { workflow.status(job) == "RETRY_WAIT" }
+                val held = workflow.jobRow(job)
+                assertEquals("PRODUCTION_HELD" to 0, held["last_error_code"].asString() to held["attempt"].asInt())
+                assertEquals(0 to before, text.requests.size to row(job))
+
+                pauses.change(channel, false)
+                // 재개 직전에 보류한 작업은 최대 60초를 기다린다
+                workflow.makeDue(job)
+                eventually { workflow.status(job) == "FAILED" }
+            }
+        }
+        val ended = workflow.jobRow(job)
+        assertEquals("RESEARCH_STAGE_UNSUPPORTED", ended["last_error_code"].asString())
+        assertEquals(listOf(1, 2), listOf("attempt", "dispatch_generation").map { ended[it].asInt() })
+        assertEquals(Triple(1, 2, 1), Triple(text.questions, open, row(job)["research_revision"]))
+        assertEquals(2, workflow.commands(job).size)
     }
 
     /** 배포의 종료 유예 90초 안에 답변을 닫고 끝난다. 답을 모르므로 다음 worker 가 다시 묻지 않는다. */

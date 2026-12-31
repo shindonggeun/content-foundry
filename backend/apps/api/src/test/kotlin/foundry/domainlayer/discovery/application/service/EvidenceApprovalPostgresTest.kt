@@ -327,7 +327,7 @@ class EvidenceApprovalPostgresTest @Autowired constructor(
             Change.ANSWERED -> {
                 val evidence = listOf(REPORT, OTHER).map { DraftEvidence(it, QUOTE, EvidenceRelation.SUPPORTS) }
                 val claim = DraftClaim(fact.subject.run { ClaimContent(statement, scope, type) }, evidence)
-                val scope = ReadScope(answer.conversationId, upToSeq = 2)
+                val scope = ReadScope(answer.conversationId, seqs = 1..2)
                 transactions.executeWithoutResult { recorder.record(channel, topic, ResearchDraft(listOf(claim)), scope) }
             }
             // 지지하는 원문 둘 중 하나만 바뀌었다

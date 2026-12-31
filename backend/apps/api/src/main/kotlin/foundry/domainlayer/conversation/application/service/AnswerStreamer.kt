@@ -51,7 +51,7 @@ interface AnswerClient {
  * 커밋된 답변 하나를 공급사에서 받아 클라이언트에 보내고 저장한다. 요청 스레드에서 끝까지 돌고 DB 연결은 저장할 때만 잡는다.
  *
  * 공급사는 한 번만 부르고, 어떻게 끝나도 다시 부르지 않는다. 도구를 쓰면 그 결과를 붙인 새 요청만 더 나가고([ToolLoop]),
- * 그때마다 직전에 중지, 종료, 공급사의 멈춤을 다시 확인한다.
+ * 그때마다 직전에 중지, 종료, 공급사의 멈춤과 부르는 쪽의 `isHeld` 를 다시 확인한다.
  * 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
  */
 class AnswerStreamer(
@@ -67,13 +67,20 @@ class AnswerStreamer(
     @Volatile
     override var stopping = false
 
-    /** 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. [writtenUrls] 는 [SearchTools.session] 과 같다. */
-    fun stream(turn: Turn, request: TextRequest, client: AnswerClient, writtenUrls: Boolean = true) {
+    /**
+     * 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. [writtenUrls] 는 [SearchTools.session] 과 같다.
+     *
+     * 도구를 쓴 뒤의 요청마다 직전에 [isHeld] 를 묻는다. true 면 그 요청을 보내지 않고 서버 중단으로 끝낸다. 앞 요청의 답은
+     * 모두 받았다. 끝난 이유로는 가를 수 없으므로 부르는 쪽이 자기가 답한 값을 기억한다.
+     */
+    fun stream(
+        turn: Turn, request: TextRequest, client: AnswerClient, writtenUrls: Boolean = true, isHeld: () -> Boolean = { false },
+    ) {
         val answerId = turn.answer.id
         val connection = StreamConnection(client, time)
         val received = Received()
         val ending = try {
-            receive(turn, request, received, connection, writtenUrls)
+            receive(turn, request, received, connection, writtenUrls, isHeld)
         } catch (e: Exception) {
             log.error("답변을 받다가 실패했습니다. 답변 {} cause={}", answerId, e.kinds())
             Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
@@ -87,11 +94,14 @@ class AnswerStreamer(
 
     private fun receive(
         turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>, writtenUrls: Boolean,
+        isHeld: () -> Boolean,
     ): Ending? {
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return SERVER_STOPPED
-        return open(turn.answer.id, request, writtenUrls).use { relay(turn.answer.id, it, received, connection, committedAt) }
+        return open(turn.answer.id, request, writtenUrls).use {
+            relay(turn.answer.id, it, received, connection, committedAt, isHeld)
+        }
     }
 
     private fun open(answerId: UUID, request: TextRequest, writtenUrls: Boolean): TextStream =
@@ -105,6 +115,7 @@ class AnswerStreamer(
         received: Received,
         connection: StreamConnection<AnswerClient>,
         committedAt: TimeMark,
+        isHeld: () -> Boolean,
     ): Ending? {
         val text = received.text
         val startedAt = time.markNow()
@@ -127,12 +138,14 @@ class AnswerStreamer(
                     null -> Unit
                 }
                 if (next != null && alive != null) {
-                    val paused = isPaused()
-                    if (paused == true) return failed(text, TextFailure.LIMIT_REACHED)
+                    // 다른 답변이 한도에 닿아 공급사를 멈췄을 수 있다
+                    val limited = checked(answerId) { limits.remainingPause(provider.provider) != null }
+                    if (limited == true) return failed(text, TextFailure.LIMIT_REACHED)
+                    val held = checked(answerId, isHeld)
                     // DB 를 기다리는 동안 종료가 시작됐을 수 있다
-                    if (stopping) return SERVER_STOPPED
-                    // 둘 중 하나라도 확인하지 못했으면 보내지 않고 다음 주기에 다시 본다
-                    if (paused == false) {
+                    if (stopping || held == true) return SERVER_STOPPED
+                    // 하나라도 확인하지 못했으면 보내지 않고 다음 주기에 다시 본다
+                    if (limited == false && held == false) {
                         if (remaining() <= Duration.ZERO) return LOST
                         text.nextRound()
                         received.requests++
@@ -190,11 +203,11 @@ class AnswerStreamer(
         null
     }
 
-    /** 다른 답변이 한도에 닿아 공급사를 멈췄는지. DB 가 답하지 않으면 null. */
-    private fun isPaused(): Boolean? = try {
-        limits.remainingPause(provider.provider) != null
+    /** 다음 요청을 막는 [condition]. DB 가 답하지 않으면 null. */
+    private fun checked(answerId: UUID, condition: () -> Boolean): Boolean? = try {
+        condition()
     } catch (e: RuntimeException) {
-        log.warn("공급사 {} 의 멈춤을 읽지 못했습니다 cause={}", provider.provider, e.kinds())
+        log.warn("다음 요청을 보내도 되는지 읽지 못했습니다. 답변 {} 공급사 {} cause={}", answerId, provider.provider, e.kinds())
         null
     }
 

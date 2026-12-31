@@ -146,7 +146,8 @@ class ChatGptAccess(
         data object Broken : Outcome
     }
 
-    private companion object {
+    companion object {
+        /** 갱신하지 못한 뒤 다시 해 보기까지의 시간. */
         val RETRY_DELAY: Duration = Duration.ofMinutes(1)
     }
 }

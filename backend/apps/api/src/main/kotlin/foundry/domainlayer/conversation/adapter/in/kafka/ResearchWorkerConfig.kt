@@ -1,9 +1,11 @@
 package foundry.domainlayer.conversation.adapter.`in`.kafka
 
+import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.application.service.AnswerStreamer
 import foundry.domainlayer.conversation.application.service.ResearchHandler
 import foundry.domainlayer.discovery.application.service.ResearchSteps
+import foundry.domainlayer.job.application.service.SubmitGate
 import foundry.domainlayer.search.application.service.SearchTools
 import foundry.domainlayer.text.application.port.out.TextLimitStore
 import foundry.domainlayer.text.application.port.out.TextPort
@@ -25,9 +27,9 @@ class ResearchWorkerConfig {
     @Bean
     fun researchHandler(
         steps: ResearchSteps, conversations: ConversationStore, limits: TextLimitStore, provider: TextPort,
-        streamer: AnswerStreamer, tools: SearchTools?,
+        streamer: AnswerStreamer, access: ChannelAccess, gate: SubmitGate, tools: SearchTools?,
     ): ResearchHandler? {
-        if (tools != null) return ResearchHandler(steps, conversations, limits, provider, streamer)
+        if (tools != null) return ResearchHandler(steps, conversations, limits, provider, streamer, access, gate)
         LoggerFactory.getLogger(javaClass).info("검색이 꺼져 있어 조사 작업을 받지 않습니다")
         return null
     }

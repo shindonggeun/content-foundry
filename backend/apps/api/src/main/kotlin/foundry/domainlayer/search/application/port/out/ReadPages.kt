@@ -10,10 +10,10 @@ import java.util.UUID
  */
 interface ReadPages {
     /**
-     * [conversationId] 의 `seq` 가 [upToSeq] 이하인 답변이 [urls] 를 가장 최근에 성공해 읽은 원문 버전.
+     * [conversationId] 의 `seq` 가 [seqs] 안인 답변이 [urls] 를 가장 최근에 성공해 읽은 원문 버전.
      * 읽지 못했거나 검색 결과에만 나온 주소는 빠진다. 가장 최근 버전이 가짜 공급사의 것이면 그 앞의 버전을 찾지 않고 뺀다.
      */
-    fun findLatest(conversationId: UUID, upToSeq: Int, urls: Set<WebUrl>): Map<WebUrl, UUID>
+    fun findLatest(conversationId: UUID, seqs: IntRange, urls: Set<WebUrl>): Map<WebUrl, UUID>
 
     /**
      * 어느 대화에서든 이 채널이 [urls] 를 가장 최근에 성공해 읽은 원문 버전. 가짜 공급사의 버전도 그대로 답한다.

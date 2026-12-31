@@ -39,6 +39,10 @@ private const val MESSAGE_COLUMNS =
 /** 한 바퀴가 느린 클라이언트에 쓰는 60초와 DB 대기 40초까지 막힐 수 있어 그보다 길다(ADR-045). */
 private const val NEXT_ALIVE_UNTIL = "clock_timestamp() + INTERVAL '120 seconds'"
 
+/** 받던 서버가 없어진 답변을 끝낸다. */
+private const val ABANDONED =
+    "state = 'INTERRUPTED', reason = 'SERVER_STOPPED', alive_until = NULL, finished_at = clock_timestamp()"
+
 /** 모든 대화보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = ConversationPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
@@ -330,10 +334,21 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
 
     @Transactional(propagation = Propagation.MANDATORY)
     override fun interrupt(conversationId: UUID, answerId: UUID?) {
+        // 뒤이어 질문을 넣으면 트리거가 채널을 FOR SHARE 로 잠근다(V24). 채널 보관은 채널을 잠근 뒤 답변을 고치므로,
+        // 답변부터 잠그면 서로 기다린다
+        jdbc.sql(
+            """
+            SELECT 1 FROM channels
+            WHERE id = (SELECT channel_id FROM conversations WHERE id = :conversationId)
+            FOR SHARE
+            """,
+        )
+            .param("conversationId", conversationId)
+            .query { _, _ -> }.single()
         jdbc.sql(
             """
             UPDATE conversation_messages
-            SET state = 'INTERRUPTED', reason = 'SERVER_STOPPED', alive_until = NULL, finished_at = clock_timestamp()
+            SET $ABANDONED
             WHERE conversation_id = :conversationId AND state = 'STREAMING'
               AND (id = CAST(:answerId AS uuid) OR alive_until < clock_timestamp())
             """,
@@ -348,7 +363,7 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         jdbc.sql(
             """
             UPDATE conversation_messages
-            SET state = 'INTERRUPTED', reason = 'SERVER_STOPPED', alive_until = NULL, finished_at = clock_timestamp()
+            SET $ABANDONED
             WHERE conversation_id = :conversationId AND state = 'STREAMING' AND alive_until < clock_timestamp()
             """,
         )

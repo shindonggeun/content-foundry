@@ -109,7 +109,7 @@ class TopicResearchServiceTest {
         override fun findSeenSince(channelId: UUID, urls: Set<WebUrl>, since: Instant) =
             urls.associateWith { setOf(current) }.also { looked += "since" }
 
-        override fun findLatest(conversationId: UUID, upToSeq: Int, urls: Set<WebUrl>) = error("쓰지 않는다")
+        override fun findLatest(conversationId: UUID, seqs: IntRange, urls: Set<WebUrl>) = error("쓰지 않는다")
         override fun body(channelId: UUID, versionId: UUID) = error("쓰지 않는다")
     }
 

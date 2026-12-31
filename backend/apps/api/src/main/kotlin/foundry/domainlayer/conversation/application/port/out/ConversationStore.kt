@@ -79,6 +79,7 @@ interface ConversationStore {
     /**
      * 받는 중인 [answerId] 와 생존 표시가 만료된 답변을 서버 중단으로 끝낸다. 이미 끝난 답변은 그대로다. 만료를 기다리지 않으므로
      * [answerId] 를 받던 쪽이 멈췄거나 더 저장할 수 없을 때만 넣는다. 새 질문을 넣는 트랜잭션에서 [lock] 다음에 부른다.
+     * 답변보다 채널을 먼저 잠근다.
      */
     fun interrupt(conversationId: UUID, answerId: UUID?)
 

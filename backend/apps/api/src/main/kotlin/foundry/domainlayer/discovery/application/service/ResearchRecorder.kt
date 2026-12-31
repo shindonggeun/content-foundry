@@ -20,8 +20,8 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-/** 근거를 찾을 범위. [conversationId] 에서 `seq` 가 [upToSeq] 인 답변까지 읽은 원문만 쓴다. */
-class ReadScope(val conversationId: UUID, val upToSeq: Int)
+/** 근거를 찾을 범위. [conversationId] 에서 `seq` 가 [seqs] 안인 답변이 읽은 원문만 쓴다. */
+class ReadScope(val conversationId: UUID, val seqs: IntRange)
 
 /** 저장한 회차. [carriedEvidenceCount] 는 답변에 없어 직전 회차에서 이어 붙인 반박 근거의 수다. */
 class RecordedResearch(val pack: ClaimPack, val carriedEvidenceCount: Int)
@@ -40,7 +40,7 @@ class ResearchRecorder(private val revisions: ResearchRevisions, private val pag
         draft.problems().let { found ->
             if (found.isNotEmpty()) throw UnprocessableRequestException(found.mapKeys { (path, _) -> "answer/$path" })
         }
-        // 원문 버전은 바뀌지 않으므로 주제를 잠그기 전에 견준다
+        // 원문 버전은 바뀌지 않으므로 잠그지 않고 견준다. 조사 작업은 주제를 이미 잠그고 온다
         val versions = findSources(channelId, draft, scope)
         // 다른 채널의 주제인지 없는 주제인지 구분하지 않는다(ADR-020)
         val topic = revisions.lock(channelId, topicId)
@@ -74,7 +74,7 @@ class ResearchRecorder(private val revisions: ResearchRevisions, private val pag
         val cited = draft.claims.flatMapIndexed { claimNo, claim ->
             claim.evidence.mapIndexed { evidenceNo, item -> "answer/claims/$claimNo/evidence/$evidenceNo" to item }
         }
-        val versions = pages.findLatest(scope.conversationId, scope.upToSeq, cited.mapNotNull { it.second.address }.toSet())
+        val versions = pages.findLatest(scope.conversationId, scope.seqs, cited.mapNotNull { it.second.address }.toSet())
         val missing = mutableMapOf<String, String>()
         cited.groupBy { it.second.address }.forEach { (address, quotes) ->
             val version = versions[address]
