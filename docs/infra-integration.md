@@ -216,6 +216,8 @@ Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main
 1. 빌드가 시작되면 원격 `main`을 가져온다. 대기 중 Jenkinsfile이나 배포 스크립트가 바뀌었다면 최신 작업에 맡긴다. API는 `backend-ci`와 `web-ci`, 웹은 `web-ci`가 필요하다.
 2. [CI 검사](../scripts/jenkins/wait-ci.sh)는 해당 SHA의 원본 저장소 `main` push 실행을 우선한다. 실행이 없고 후보의 `push.paths` 입력이 바뀌지 않았을 때만 첫 부모 이력에서 해당 입력을 마지막으로 바꾼 커밋을 찾는다. 워크플로 파일까지 diff가 비었는지 확인하고 선행 SHA와 비교 경로를 기록한다. PR 성공, 더 오래된 동일 트리 성공, 실패·취소·건너뜀·불명·상충 결과는 대체 근거가 아니다. 조회 장애와 시간 초과도 중단한다. 대기 상한은 45분이며 90초마다 확인한다.
 3. 공통 잠금 `content-foundry-prod-deploy` 안에서 [서비스별 판정](../scripts/jenkins/plan.sh)을 한다. 실행 컨테이너의 이미지 ID에서 `org.opencontainers.image.revision` 전체 SHA를 읽는다. 이력이 없거나 모호하면 중단한다. 자동 배포는 그 SHA부터 후보까지 API의 `backend/`, 웹의 `frontend/`와 `contracts/openapi.yaml`, 공통 `.dockerignore`를 비교한다. 동일 SHA나 누적 변경이 없으면 백업과 교체를 생략한다. 끝 커밋이 문서여도 앞의 미배포 변경은 포함된다.
+   - 테스트 파일만 바뀌었으면 `NOT_BUILT`로 끝내고 바뀐 파일을 로그에 남긴다. API는 `backend/*/*/src/test/`, 웹은 `frontend/tests/`, `frontend/e2e/`, `playwright.config.ts`, `vitest.config.ts`를 비교에서 뺀다. 커밋 제목은 보지 않는다. 기능 머지 뒤에 테스트 머지가 이어져도 미배포 기능은 그대로 배포한다.
+   - 빼는 경로는 각 `Dockerfile.dockerignore`가 이미지에 넣지 않는 파일로 한정한다. `plan.sh`나 `Dockerfile.dockerignore`를 바꾸면 `test-deploy.sh`를 직접 실행해 둘을 대조한다. CI에서는 돌지 않는다. ESLint 설정처럼 목록에 없는 파일은 이미지에 들어가지 않아도 배포 대상으로 본다.
 4. 교체 대상이면 잠금 안에서 백엔드 노드가 기존 암호화 백업과 저장 크기 확인을 수행한다. 예약 잡을 중첩 호출하지 않는다. 백업 실패 시 교체하지 않는다. 백업 뒤 재판정하며 배포 계정은 역할별 Vault 값만 임시 파일로 받아 작업 뒤 지운다. API는 orchestrator 또는 worker가 실행 중이면 중단한다.
 5. CI 대기 중과 잠금 획득 뒤, 빌드 후 교체 직전에 원격 SHA를 확인한다. 마지막 CI 재조회는 기다리지 않는다. 뒤처지면 `NOT_BUILT`로 끝내며 실행 로그에 대상과 SHA, CI 근거, 생략 사유를 남긴다. 교체가 시작되면 새 push와 관계없이 기동·이미지 라벨·401 응답을 확인한다. 실패하면 빌드 전 이미지 ID에 붙인 복귀 태그로 되돌리고 원래 ID와 접근을 확인한다. 직전 이미지가 없으면 중지한다.
 

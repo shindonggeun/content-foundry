@@ -193,6 +193,132 @@ expect 0 deploy
 expect 3 plan
 TARGET=web expect 3 plan
 echo "최종 라벨 api=$(label api) web=$(label web)"
+
+# 테스트 전용 파일 판정. 운영 이미지의 SHA를 정해 두고 그 뒤의 머지만 본다.
+running_at() { echo "$1" > "$FIX/$(cat "$FIX/$TARGET")"; }
+# 제목, 바꿀 파일들
+merge() {
+  local title=$1 file
+  shift
+  for file in "$@"; do
+    mkdir -p "$tmp/main/$(dirname "$file")"
+    echo "$title" >> "$tmp/main/$file"
+  done
+  (cd "$tmp/main" && commit "$title" >/dev/null)
+  REVISION=$(resolve)
+}
+says() { grep -q -- "$1" "$tmp/log" || { cat "$tmp/log"; echo "사유 없음: $1"; exit 1; }; }
+# 실행 파일, 비슷한 이름의 실행 파일들, --, 테스트 파일들
+test_only() {
+  local code=$1 before starts file
+  local -a lookalikes=()
+  shift
+  while [[ "$1" != -- ]]; do lookalikes+=("$1"); shift; done
+  shift
+  running_at "$(git rev-parse FETCH_HEAD)"
+  before=$(label "$TARGET")
+  starts=$(wc -l < "$tmp/starts")
+  # 제목은 보지 않는다. 테스트 파일은 하나씩, 이어서 문서와 함께 바뀌어도 생략한다.
+  for file in "$@"; do
+    merge "feat: $file" "$file"
+    expect 3 plan
+    says "$TARGET 테스트 파일만 변경, 생략"
+    says "^$file$"
+  done
+  merge docs README.md
+  expect 3 plan
+  says "$TARGET 테스트 파일만 변경, 생략"
+  expect 3 deploy
+  [[ "$(label "$TARGET")" == "$before" && $(wc -l < "$tmp/starts") == "$starts" ]]
+
+  # 기능 머지 뒤에 테스트 머지가 이어져도 아직 배포하지 않은 기능이 들어간다.
+  merge feature "$code"
+  merge test "$1"
+  expect 0 plan
+  expect 0 deploy
+  [[ "$(label "$TARGET")" == "$REVISION" ]]
+  grep -qx feature "$SOURCE/$code"
+  merge test "$1"
+  expect 3 plan
+
+  # 제목이 test여도 실행 파일이면 배포한다.
+  for file in "$code" "${lookalikes[@]}"; do
+    running_at "$REVISION"
+    merge "test: $file" "$file"
+    expect 0 plan
+  done
+  # 실행 파일과 테스트 파일 사이의 이동은 실행 파일의 삭제나 추가다.
+  running_at "$REVISION"
+  git -C "$tmp/main" mv "$code" "$(dirname "$1")/moved"
+  merge 'test: move out' "$1"
+  expect 0 plan
+  running_at "$REVISION"
+  git -C "$tmp/main" mv "$(dirname "$1")/moved" "$code"
+  merge 'test: move in' "$1"
+  expect 0 plan
+  # 테스트만 바뀌어도 사람이 시작한 배포는 진행한다.
+  running_at "$REVISION"
+  merge test "$1"
+  AUTO_DEPLOY=0 expect 0 plan
+  expect 3 plan
+  # 비교하다 난 오류를 생략으로 바꾸지 않는다.
+  for file in --quiet --name-only; do
+    rc=0
+    PATH="$tmp/badgit:$PATH" BAD="$file" bash scripts/jenkins/plan.sh > "$tmp/log" 2>&1 || rc=$?
+    [[ "$rc" != 0 && "$rc" != 3 ]] || { cat "$tmp/log"; echo "$file 조회 오류를 $rc 로 처리"; exit 1; }
+  done
+  echo "통과: $TARGET 테스트 전용 머지 생략, 미배포 기능 유지, 실행 파일 변경 배포"
+}
+mkdir "$tmp/badgit"
+cat > "$tmp/badgit/git" <<MOCK
+#!/usr/bin/env bash
+for arg in "\$@"; do if [[ "\$arg" == "\$BAD" ]]; then exit 128; fi; done
+exec "$(command -v git)" "\$@"
+MOCK
+chmod +x "$tmp/badgit/git"
+git fetch -q origin
+export TARGET=api CI_WORKFLOWS='backend-ci web-ci'
+test_only backend/apps/api/src/main/App.kt \
+  backend/apps/api/src/main/resources/src/test/data backend/apps/api/src/testFixtures/Fake.kt \
+  backend/apps/api/build.gradle.kts backend/apps/api/gradle.lockfile backend/apps/api/api.Dockerfile \
+  backend/apps/api/docker-compose-api.yml .dockerignore -- \
+  backend/apps/api/src/test/kotlin/AppTest.kt backend/apps/api/src/test/resources/data.json \
+  backend/spikes/probe/src/test/kotlin/ProbeTest.kt
+export TARGET=web CI_WORKFLOWS=web-ci
+test_only frontend/src/app/page.tsx \
+  frontend/src/tests/page.tsx frontend/src/e2e/page.tsx frontend/public/tests/icon.svg frontend/package-lock.json \
+  frontend/next.config.ts frontend/web.Dockerfile frontend/docker-compose-web.yml contracts/openapi.yaml .dockerignore -- \
+  frontend/tests/page.test.tsx frontend/e2e/page.spec.ts frontend/e2e/fixtures/data.json \
+  frontend/playwright.config.ts frontend/vitest.config.ts
+
+# 실제 저장소에서 plan.sh가 빼는 파일이 이미지 빌드에 들어가지 않는지 본다.
+# 모두 막고(*) 필요한 것만 여는 형식만 읽는다. Docker가 다르게 읽을 수 있는 표기는 해석하지 않고 실패시킨다.
+allowed() {
+  local lines
+  lines=$(tr -d '\r' < "$root/$1" | grep -vE '^(#|$)')
+  [[ "${lines%%$'\n'*}" == '*' ]] || { echo "$1: 첫 규칙이 * 가 아니다" >&2; return 1; }
+  if grep '!' <<< "$lines" | grep -vE '^!([A-Za-z0-9_*-][A-Za-z0-9_.*-]*/)*[A-Za-z0-9_*-][A-Za-z0-9_.*-]*$' >&2; then
+    echo "$1: 읽을 수 없는 허용 규칙" >&2
+    return 1
+  fi
+  sed -n 's/^!//p' <<< "$lines" |
+    sed -E 's/\./\\./g; s#\*\*/#\x01#g; s#\*#[^/]*#g; s#\x01#(.*/)?#g; s#^(.*)$#^\1(/|$)#'
+}
+mapfile -t lists < <(grep -o 'tests=([^)]*)' "$root/scripts/jenkins/plan.sh")
+[[ ${#lists[@]} == 2 ]]
+ignores=(backend/apps/api/api.Dockerfile.dockerignore frontend/web.Dockerfile.dockerignore)
+for i in 0 1; do
+  eval "${lists[i]}"
+  rules=$(allowed "${ignores[i]}")
+  # 규칙을 읽지 못해 통과하는 일이 없게, 실제로 들어가는 파일이 잡히는지 먼저 본다.
+  git -C "$root" ls-files | grep -E "$rules" > "$tmp/log"
+  for pattern in "${tests[@]}"; do
+    files=$(git -C "$root" ls-files -- ":(glob)$pattern")
+    [[ -n "$files" ]] || { echo "없는 테스트 경로: $pattern"; exit 1; }
+    if grep -E "$rules" <<< "$files"; then echo "이미지에 들어가는 파일을 뺐다: $pattern"; exit 1; fi
+  done
+done
+echo '통과: 배포 판단에서 뺀 파일은 이미지 빌드에 들어가지 않음'
 echo guard >> "$tmp/main/Jenkinsfile-api"
 (cd "$tmp/main" && commit guard >/dev/null)
 expect 1 resolve
