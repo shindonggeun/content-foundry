@@ -343,7 +343,7 @@ Claim pack 예시 (schema 예시이며 실제 마이그레이션·검수 전에�
 ### 상태 모델 (원칙)
 
 - Topic: DISCOVERED → TRIAGED → APPROVED_FOR_RESEARCH → RESEARCHING → RESEARCH_READY → VERIFIED_FOR_SCRIPT (또는 HOLD/REJECTED). Topic approval은 대본/발행 승인 아님.
-- Content: DRAFT → RESEARCH_READY → CLAIMS_VERIFIED → SCRIPT_READY → AWAITING_SCRIPT_REVIEW → ASSETS_PENDING → RENDER_READY → RENDERING → REVIEW_REQUIRED → APPROVED → UPLOAD_PRIVATE_PENDING → PRIVATE_UPLOADED → PUBLISH_APPROVAL_REQUIRED → SCHEDULED/PUBLISHED. BLOCKED/CANCELLED/CORRECTION_REQUIRED 별도; revision mismatch 및 승인 누락은 전이 차단. 검증 이전 draft는 제작 job을 발행하지 않는다.
+- Content: DRAFT → RESEARCH_READY → CLAIMS_VERIFIED → SCRIPT_READY → AWAITING_SCRIPT_REVIEW → ASSETS_PENDING → RENDER_READY → RENDERING → REVIEW_REQUIRED → APPROVED → UPLOAD_PRIVATE_PENDING → PRIVATE_UPLOADED → PUBLISH_APPROVAL_REQUIRED → SCHEDULED/PUBLISHED. BLOCKED/CANCELLED/CORRECTION_REQUIRED 별도; revision mismatch 및 승인 누락은 전이 차단. 대본 검수는 AWAITING_SCRIPT_REVIEW 이전의 어느 상태에서나 요청할 수 있고, 거치지 않은 중간 상태는 적지 않는다([전이 표](contracts.md#콘텐츠-상태)). 검증 이전 draft는 제작 job을 발행하지 않는다.
 - Job: WAITING_DEPENDENCY → READY → RUNNING → SUCCEEDED | RETRY_WAIT | AWAITING_INPUT | BLOCKED | FAILED | CANCELLED | NEEDS_RECONCILIATION. 승인/수동 import 대기 때 lease, executor slot 해제. 결과와 권한에 따라 재개; 오래된 generation 및 revision 거부.
 
 ## 6. 데이터 모델 (PostgreSQL)
@@ -751,6 +751,7 @@ Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보�
 | POST /api/v1/topics/{id}/claims | 주장 및 근거 연결 |
 | POST /api/v1/topics/{id}/contents | 초안 생성 |
 | PATCH /api/v1/contents/{id} | If-Match version 기반 편집(새 revision) |
+| POST /api/v1/revisions/{id}/script-review-requests | 대본 검수 요청 |
 | POST /api/v1/revisions/{id}/script-approvals | 스크립트 승인/반려 |
 | GET /api/v1/revisions/{id}/asset-manifest | 생성 manifest export |
 | POST /api/v1/assets/uploads | 업로드 세션 생성 |

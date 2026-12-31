@@ -13,6 +13,7 @@ import foundry.support.decideEvidence
 import foundry.support.decideScript
 import foundry.support.randomKey
 import foundry.support.request
+import foundry.support.requestScriptReview
 import foundry.support.sendHead
 import foundry.support.sendMessage
 import foundry.support.startDiscovery
@@ -276,8 +277,9 @@ class ApiErrorContractTest @Autowired constructor(
         listOf(conversations to "{}", messages to """{"text":"a"}""").forEach { (path, body) ->
             assertError(400, "VALIDATION_FAILED", request(port, "POST", path, *admin.headers, body = body), "Idempotency-Key")
         }
+        val revision = "revisions/${UUID.randomUUID()}"
         listOf(
-            "jobs/${UUID.randomUUID()}/reconcile", "revisions/${UUID.randomUUID()}/script-approvals",
+            "jobs/${UUID.randomUUID()}/reconcile", "$revision/script-approvals", "$revision/script-review-requests",
             "topics/${UUID.randomUUID()}/research-jobs",
         ).forEach {
             val decision = request(port, "POST", "/api/v1/$it", *admin.headers, body = "{}")
@@ -323,6 +325,26 @@ class ApiErrorContractTest @Autowired constructor(
         val contract = Contracts.violations(Contracts.openApiSchema("ScriptApprovalRequest"), Contracts.json.readTree(sent))
         assertTrue(contract.isNotEmpty(), sent)
         assertError(400, "VALIDATION_FAILED", decideScript(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
+    }
+
+    /** `{H}` 는 올바른 해시다. 검수 요청은 대본의 결정에서 본 값 둘만 받는다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/subjectVersion,/subjectHash'""",
+            """'{"subjectVersion":-1,"subjectHash":"A"}' | '/subjectVersion,/subjectHash'""",
+            """'{"subjectVersion":"1","subjectHash":null}' | '/subjectVersion,/subjectHash'""",
+            """'{"subjectVersion":1,"subjectHash":"{H}","decision":"APPROVE"}' | '/decision'""",
+        ],
+    )
+    fun `script review request is checked before it is looked up`(body: String, paths: String) {
+        val sent = body.replace("{H}", "0a".repeat(32))
+        val contract = Contracts.violations(Contracts.openApiSchema("ScriptReviewRequest"), Contracts.json.readTree(sent))
+        assertTrue(contract.isNotEmpty(), sent)
+        fun send(revision: Any) = requestScriptReview(port, admin, revision, sent)
+        assertError(400, "VALIDATION_FAILED", send(UUID.randomUUID()), *paths.split(",").toTypedArray())
+        assertError(400, "VALIDATION_FAILED", send("1-1-1-1-1"), "revisionId")
     }
 
     /** `{H}` 는 올바른 해시다. 대본과 달리 회차는 1부터이고, 보지 않은 마지막 결정은 null 이나 생략으로 적는다. */

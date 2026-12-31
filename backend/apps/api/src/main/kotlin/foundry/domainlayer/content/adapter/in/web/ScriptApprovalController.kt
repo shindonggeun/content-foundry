@@ -35,8 +35,11 @@ import java.util.UUID
 
 private const val SCRIPT_APPROVALS = "/api/v1/revisions/{revisionId}/script-approvals"
 private val DECISION = TextField("decision", 1..16, Regex(ApprovalDecision.entries.joinToString("|")))
-private val SUBJECT_VERSION = IntegerField("subjectVersion", 0L..Int.MAX_VALUE)
-private val SUBJECT_HASH = TextField("subjectHash", 64..64, Regex("[0-9a-f]{64}"))
+
+/** 사람이 본 revision 의 번호와 `scriptSubjectHash`. 검수 요청도 같은 값을 받는다. */
+internal val SUBJECT_VERSION = IntegerField("subjectVersion", 0L..Int.MAX_VALUE)
+internal val SUBJECT_HASH = TextField("subjectHash", 64..64, Regex("[0-9a-f]{64}"))
+
 private val SETTINGS_VERSION = IntegerField("productionSettingsVersion", 1L..Int.MAX_VALUE, required = false)
 private val NOTES = TextField("notes", 1..2000, MULTI_LINE_TEXT.withoutHiddenText(), required = false)
 

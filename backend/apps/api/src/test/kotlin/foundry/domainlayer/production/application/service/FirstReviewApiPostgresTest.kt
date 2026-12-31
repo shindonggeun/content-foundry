@@ -21,10 +21,17 @@ import foundry.support.apiPort
 import foundry.support.assertError
 import foundry.support.concurrently
 import foundry.support.count
+import foundry.support.decideEvidence
+import foundry.support.editContent
+import foundry.support.newContent
+import foundry.support.newTopic
 import foundry.support.randomKey
 import foundry.support.request
+import foundry.support.requestScriptReview
+import foundry.support.sampleDraft
 import foundry.support.setContentState
 import foundry.support.startApi
+import foundry.support.toBody
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -162,6 +169,34 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         assertEquals(ContentState.RENDER_READY, state())
         assertEquals(1, jdbc.count("approvals WHERE kind = 'SCRIPT' AND subject_id = ? AND decision = 'APPROVE'", revision.id))
         assertEquals(false, review()["script"]["approvalId"].isNull)
+    }
+
+    /** P3-50. 상태를 SQL 로 바꾸지 않고, 손으로 쓴 대본이 검수 요청을 거쳐 합성까지 접수된다. */
+    @Test
+    fun `a written script reaches the render through the review request`() {
+        val editor = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "EDITOR") }.openSession(port)
+        val topic = newTopic(port, editor, channel)
+        val content = newContent(port, editor, topic)
+        val path = "/api/v1/contents/$content"
+        editContent(port, editor, content, sampleDraft.toBody()).json(200, "Content")
+        val script = request(port, "GET", "$path/revisions/1", *editor.headers).json(200, "Revision")
+        script["scenes"].values().forEach { mine.link(UUID.fromString(it["sceneId"].asString())) }
+        mine.research(1, topic)
+        val research = request(port, "GET", "/api/v1/topics/$topic/research", *session.headers).json(200, "TopicResearch")
+        val evidence = mapOf(
+            "decision" to "APPROVE", "subjectVersion" to 1, "subjectHash" to research["research"]["evidenceSubjectHash"].asString(),
+        )
+        decideEvidence(port, session, topic, Contracts.json.writeValueAsString(evidence)).json(201, "Approval")
+        assertError(409, "CONTENT_STATE_CONFLICT", request(port, "GET", "$path/first-review", *session.headers))
+
+        val seen = mapOf("subjectVersion" to script["revisionNo"].asInt(), "subjectHash" to script["scriptSubjectHash"].asString())
+        requestScriptReview(port, editor, script["revisionId"].asString(), Contracts.json.writeValueAsString(seen))
+            .json(200, "RequestedScriptReview")
+        assertEquals(0, review(path)["problems"].size())
+        val accepted = approve(seen(path), path = path).accepted()
+        assertEquals("READY", accepted["jobStatus"].asString())
+        assertEquals("RENDER_READY", request(port, "GET", path, *session.headers).json(200, "Content")["state"].asString())
+        assertStarted(productions = 1, jobs = 1)
     }
 
     /** 끝나지 못한 작업은 같은 제작의 다음 작업으로 잇는다. */
@@ -351,10 +386,10 @@ class FirstReviewApiPostgresTest @Autowired constructor(
 
     private val path = "/api/v1/contents/${mine.content}"
 
-    private fun review(): JsonNode = request(port, "GET", "$path/first-review", *session.headers).json(200, "FirstReview")
+    private fun review(path: String = this.path): JsonNode = request(port, "GET", "$path/first-review", *session.headers).json(200, "FirstReview")
 
     /** 지금 화면에 보이는 값. */
-    private fun seen(): Map<String, Any> = review().let {
+    private fun seen(path: String = this.path): Map<String, Any> = review(path).let {
         assertEquals(VoiceSource.SCENE_VIDEO.name, it["voiceSource"].asString())
         mapOf(
             "topicHash" to it["topic"]["subjectHash"].asString(),
@@ -367,7 +402,9 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         )
     }
 
-    private fun approve(body: Map<String, Any>, key: String = randomKey(), session: TestSession = this.session) = request(
+    private fun approve(
+        body: Map<String, Any>, key: String = randomKey(), session: TestSession = this.session, path: String = this.path,
+    ) = request(
         port, "POST", "$path/first-approvals", *session.headers, "Idempotency-Key", key, body = Contracts.json.writeValueAsString(body),
     )
 

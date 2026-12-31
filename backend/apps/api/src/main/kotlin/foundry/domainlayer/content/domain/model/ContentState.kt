@@ -14,9 +14,9 @@ enum class ContentState {
 
     /** 다음 단계로 갈 수 있는가. 대본 반려도 여기에 있다. 나머지 되돌아가는 전이는 아래의 `after` 함수들이 정한다. */
     fun canMoveTo(next: ContentState): Boolean = next in when (this) {
-        DRAFT -> setOf(RESEARCH_READY)
-        RESEARCH_READY -> setOf(CLAIMS_VERIFIED)
-        CLAIMS_VERIFIED -> setOf(SCRIPT_READY)
+        DRAFT -> setOf(RESEARCH_READY, AWAITING_SCRIPT_REVIEW)
+        RESEARCH_READY -> setOf(CLAIMS_VERIFIED, AWAITING_SCRIPT_REVIEW)
+        CLAIMS_VERIFIED -> setOf(SCRIPT_READY, AWAITING_SCRIPT_REVIEW)
         SCRIPT_READY -> setOf(AWAITING_SCRIPT_REVIEW)
         AWAITING_SCRIPT_REVIEW -> setOf(ASSETS_PENDING, SCRIPT_READY)
         ASSETS_PENDING -> setOf(RENDER_READY)
@@ -39,6 +39,20 @@ enum class ContentState {
     fun afterNewRevision(): ContentState? = when (this) {
         DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY -> this
         AWAITING_SCRIPT_REVIEW, ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED -> SCRIPT_READY
+        UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> null
+    }
+
+    /**
+     * 대본 검수를 요청한 뒤의 상태. 요청할 수 없는 상태면 null. 검수를 지난 대본은 요청하지 않고 다시 결정한다([canReviewScriptAgain]).
+     *
+     * 근거를 조사하지 않은 대본도 바로 온다. 중간 상태를 거치면 하지 않은 조사를 했다고 적게 된다. 근거가 필요한 대본인지는 승인할
+     * 때 근거 승인으로 판정한다.
+     */
+    fun afterReviewRequest(): ContentState? = when (this) {
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW -> AWAITING_SCRIPT_REVIEW
+        ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED,
         UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
         BLOCKED, CANCELLED, CORRECTION_REQUIRED,
         -> null

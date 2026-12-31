@@ -70,7 +70,7 @@ class ReviewedProduction(
     }
 
     /** 의견 하나를 담아 봉인한 조사 회차. 사실이 아닌 주장만 있어 근거 없이도 승인할 수 있다. */
-    fun research(researchRevision: Int): Unit = packs.save(
+    fun research(researchRevision: Int, topic: UUID = this.topic): Unit = packs.save(
         ClaimPack(
             ResearchRevision(channel, topic, researchRevision),
             listOf(Claim(ClaimSubject(UUID.randomUUID(), 1, "수리선은 멋지다.", "범위", ClaimType.OPINION), emptyList())),

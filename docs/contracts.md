@@ -94,6 +94,23 @@
 
 **차이**: `GET /api/v1/contents/{id}/revisions/{no}/diff?from={no}`는 같은 콘텐츠의 두 revision을 자리(`seq`)로 견준다. 자리마다 `UNCHANGED`, `CHANGED`, `ADDED`, `REMOVED`와 바뀐 필드, 양쪽의 `sceneId`를 준다. 글은 담지 않으므로 revision 조회로 읽는다. 장면을 끼워 넣으면 자리가 밀려 그 뒤의 장면도 바뀐 것으로 나온다. 한 콘텐츠의 revision은 갈라지지 않고 한 줄로 이어지므로, `sceneSeq`가 있는 revision은 그 자리만 앞 revision과 다르다. 장면에 붙는 정보는 `scenes`의 컬럼이 아니라 장면을 가리키는 테이블에 둔다.
 
+### 대본 검수 요청
+
+대본을 다 쓴 사람이 현재 revision의 검수를 요청하면 콘텐츠가 `AWAITING_SCRIPT_REVIEW`로 간다. 이 상태가 되어야 [대본을 승인](#대본-승인)하거나 반려하고 [1차 확인](#1차-확인의-접수)을 할 수 있다. 승인이 아니므로 `approvals`에 아무것도 넣지 않는다.
+
+`POST /api/v1/revisions/{revisionId}/script-review-requests`는 `Idempotency-Key`와 본문 `{subjectVersion, subjectHash}`를 받는다. 대본 결정과 같이 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`다. 답은 200 `{contentId, revisionId, state, version}`이다. 거절은 아래 순서로 본다.
+
+1. 형식이 틀리면 400, 없는 revision과 비회원은 404, `EDITOR` 미만은 403이다.
+2. 같은 `Idempotency-Key`를 다른 요청에 썼으면 409 `IDEMPOTENCY_CONFLICT`다. 같은 요청이면 처음의 200을 그대로 답한다. 그 뒤 상태가 바뀌었을 수 있어 화면은 콘텐츠를 다시 읽는다.
+3. 콘텐츠를 잠그고 권한을 다시 확인한 뒤 현재 revision, 버전, 해시를 비교한다. 하나라도 다르면 409 `APPROVAL_STALE`이다. 주장 연결이 있는 대본은 읽은 뒤 근거 승인이 바뀌어도 해시가 달라진다.
+4. 검수를 지났거나 끝난 콘텐츠면 409 `CONTENT_STATE_CONFLICT`다. 검수를 지난 대본은 요청하지 않고 [다시 결정](#고치지-않은-대본의-재승인)한다.
+5. 콘텐츠나 채널을 보관했으면 409 `CONTENT_STATE_CONFLICT`다. 이미 검수를 기다리는 콘텐츠도 같다.
+
+- `DRAFT`, `RESEARCH_READY`, `CLAIMS_VERIFIED`, `SCRIPT_READY` 어디서든 한 번에 옮긴다. `contents.version`이 1 오르고 감사와 제작 기록에 `SCRIPT_REVIEW_REQUESTED`가 남는다. 손으로 쓴 대본은 `DRAFT`에, 고치거나 반려한 대본은 `SCRIPT_READY`에 있다. 중간 상태를 거쳐 적지 않는 것은 하지 않은 근거 조사를 했다고 남기지 않기 위해서다.
+- 이미 `AWAITING_SCRIPT_REVIEW`면 새 키로 보내도 아무것도 쓰지 않고 지금 값을 답한다. 동시에 온 두 요청도 상태와 기록을 한 번만 바꾼다.
+- 근거 승인이나 음성 설정이 갖춰졌는지는 보지 않는다. 근거가 필요한 대본인지는 상태가 아니라 승인할 때 근거 승인으로 판정한다.
+- 거절하거나 실패한 요청은 상태, 감사, 멱등 기록을 남기지 않으므로 같은 키로 다시 보낼 수 있다.
+
 ### 대본 승인
 
 대본 승인은 revision 하나에 내린 결정이다([ADR-058](decisions.md)). 결정은 고치지 않고 쌓이며, revision마다 순번(`decision_no`)이 1부터 오른다.
@@ -199,10 +216,10 @@
 
 | 현재 | 다음 | 새 revision을 저장하면 | 대본을 고치지 않고 다시 결정하면 |
 | --- | --- | --- | --- |
-| `DRAFT` | `RESEARCH_READY` | 그대로 | 할 수 없음 |
-| `RESEARCH_READY` | `CLAIMS_VERIFIED` | 그대로 | 할 수 없음 |
-| `CLAIMS_VERIFIED` | `SCRIPT_READY` | 그대로 | 할 수 없음 |
-| `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW` | 그대로 | 할 수 없음 |
+| `DRAFT` | `RESEARCH_READY`, `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
+| `RESEARCH_READY` | `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
+| `CLAIMS_VERIFIED` | `SCRIPT_READY`, `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
+| `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW`(검수 요청) | 그대로 | 할 수 없음 |
 | `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) | `SCRIPT_READY` | 첫 검수 |
 | `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `RENDER_READY` | `RENDERING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
@@ -215,7 +232,7 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`, `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -234,7 +251,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
 | 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
-| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
+| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 검수 요청, 승인, 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
@@ -259,6 +276,7 @@
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
 | 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
+| 대본 검수 요청 | `POST /api/v1/revisions/{id}/script-review-requests` | 현재 revision의 검수를 요청해 콘텐츠를 `AWAITING_SCRIPT_REVIEW`로 옮김. 200. 이미 기다리면 바꾸지 않음. 승인이 아님. 규칙은 위 [대본 검수 요청](#대본-검수-요청) |
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
 | 그 밖의 승인 | render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
@@ -288,7 +306,7 @@
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 이 환경이 받지 않는 작업의 접수. 끝나지 않은 조사 작업이 있는 주제의 접수와 `REDISPATCH`. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 검수 요청, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
@@ -515,6 +533,7 @@
 | 콘텐츠, revision과 그 차이, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 접수 | 404 | 403 | 403 | 가능 | 가능 |
+| 대본 검수 요청 | 404 | 403 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 소재 후보, 출처, 수집 결과 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
