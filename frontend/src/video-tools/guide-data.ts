@@ -92,6 +92,12 @@ export async function applyTool(
 export const linksKey = (userId: string, contentId: string, revisionId: string) =>
   ['scene-video-links', userId, contentId, revisionId] as const;
 
+/** 장면 목록에 보일 상태. remake 를 모르는 이전 API 의 빈 장면은 만들 차례로 본다. */
+export function sceneState(row: VideoStatus['scenes'][number] | undefined) {
+  if (row?.ready) return '가져옴';
+  return row?.remake === true ? '다시 만들기' : '만들 차례';
+}
+
 export function sceneProgress(revision: GuideData['revision'], status: VideoStatus) {
   if (status.revisionId !== revision.revisionId || status.scenes.length !== revision.scenes.length) return null;
   const byId = new Map(status.scenes.map(row => [row.sceneId, row]));

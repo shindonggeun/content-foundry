@@ -44,11 +44,12 @@ function prompt(i: number, version = 0, values: Partial<Prompt> = {}) {
 }
 
 const links = `GET /api/v1/revisions/${script.revisionId}/scene-videos`;
-function progress(ids: (string | null)[], remaining = ids.filter(id => !id).length, etag = '"3"') {
+/** remakes 를 주지 않으면 그 값을 모르는 이전 API 의 응답이다. */
+function progress(ids: (string | null)[], remaining = ids.filter(id => !id).length, etag = '"3"', remakes?: boolean[]) {
   const response = reply(200, {
     revisionId: script.revisionId, remainingScenes: remaining,
     scenes: scenes.map(({ sceneId, seq, durationMs }, i) => ({
-      sceneId, seq, durationMs, ready: !!ids[i],
+      sceneId, seq, durationMs, ready: !!ids[i], ...(remakes && { remake: remakes[i] }),
       video: ids[i] ? {
         assetId: ids[i], width: 1080, height: 1920, durationMs, tool: 'GOOGLE_FLOW',
         visibleWatermark: true, includeSourceAudio: false,
@@ -219,6 +220,19 @@ it('장면 ID로 연결 상태를 맞추고 선택한 장면의 자막과 내레
   expect(details.textContent).toContain(scenes[0].narration);
   expect(details.textContent).toContain('워터마크 있음');
   expect(callsTo(links)).toHaveLength(1);
+});
+
+it.each([
+  ['값이 없는 이전 API', undefined, ['만들 차례', '만들 차례'], null],
+  ['푼 장면이 없는 응답', [false, false], ['만들 차례', '만들 차례'], null],
+  ['첫 장면을 푼 응답', [true, false], ['다시 만들기', '만들 차례'], '1개(장면 1)'],
+  ['두 장면을 푼 응답', [true, true], ['다시 만들기', '다시 만들기'], '2개(장면 1, 2)'],
+] as const)('%s의 빈 장면 상태와 이유를 서버 값으로 보인다', async (_, remakes, states, listed) => {
+  openGuide({ [links]: () => progress([null, null], 2, '"3"', remakes && [...remakes]) });
+  await waitFor(() => expect(nav().getByRole('status').textContent).toBe('남은 장면 2개'));
+  states.forEach((state, i) => expect(document.getElementById(`progress-${i + 1}`)?.textContent).toBe(state));
+  expect(nav().queryByText(/다시 만들 장면/)?.textContent ?? null)
+    .toBe(listed && `이 가운데 다시 만들 장면 ${listed} · 영상 연결을 푼 뒤 새 영상을 연결하지 않았습니다.`);
 });
 
 it('최신 상태와 앱 복귀에서 서버의 연결 변경을 반영한다', async () => {
@@ -481,23 +495,26 @@ it('다시 만들기를 확인하면 본 버전으로 한 번만 풀고 남은 �
   expect(confirm.mock.calls[0][0]).toMatch(/연결이 풀리고.*채널에 남습니다.*기존 렌더와 최종 영상 승인은 무효/);
   expect((await screen.findByRole('button', { name: '연결 푸는 중…' })).hasAttribute('disabled')).toBe(true);
   expect(screen.getByRole('button', { name: '최신 상태 불러오기' }).hasAttribute('disabled')).toBe(true);
-  answer(progress([null, null], 2, '"4"'));
+  answer(progress([null, null], 2, '"4"', [true, false]));
   expect((await screen.findByText(returned)).getAttribute('role')).toBe('status');
   const headers = new Headers(callsTo(unlink)[0].init.headers);
   expect([headers.get('If-Match'), headers.get('X-CSRF-Token')]).toEqual(['"3"', 'csrf-1']);
   expect(callsTo(unlink)).toHaveLength(1);
   expect(callsTo(links)).toHaveLength(1);
   expect(nav().getByRole('status').textContent).toBe('남은 장면 2개');
-  expect(sceneButton(1).textContent).toContain('만들 차례');
+  expect(sceneButton(1).textContent).toContain('다시 만들기');
+  expect(sceneButton(2).textContent).toContain('만들 차례');
   expect(within(screen.getByRole('region', { name: '영상 파일 고르기' })).getByText('남은 장면 2개')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '이 장면 다시 만들기' })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: /^장면 1/ }));
   await openSecond(user);
   expect(screen.queryByText(returned)).toBeNull();
   await user.click(sceneButton(1));
-  routes[links] = () => progress([OTHER_ID, null], 1, '"5"');
+  routes[links] = () => progress([OTHER_ID, null], 1, '"5"', [false, false]);
   window.dispatchEvent(new Event('focus'));
   await screen.findByLabelText(preview);
+  expect(nav().queryByText(/다시 만들 장면/)).toBeNull();
+  expect(sceneButton(1).textContent).toContain('가져옴');
   expect(screen.queryByText(returned)).toBeNull();
 });
 
