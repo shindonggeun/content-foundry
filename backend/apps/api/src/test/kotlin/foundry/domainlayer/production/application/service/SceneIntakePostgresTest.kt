@@ -613,7 +613,8 @@ class SceneIntakePostgresTest @Autowired constructor(
     private fun start(job: UUID) {
         val approvals = beans.getBean(ScriptApprovals::class.java)
         val acceptance = JobAcceptance(
-            beans.getBean(JobStore::class.java), beans.getBean(InboxStore::class.java), approvals, "test-worker", Duration.ofMinutes(1),
+            beans.getBean(JobStore::class.java), beans.getBean(InboxStore::class.java), approvals,
+            beans.getBean(ProductionPauseStore::class.java), "test-worker", Duration.ofMinutes(1),
         )
         val command = JobCommand(UUID.randomUUID(), "trace", channel, mine.revision.revisionNo, job, 1, JobType.SCENE_ASSET)
         assertInstanceOf(AcceptResult.Accepted::class.java, transactions.execute { acceptance.accept(command) })
