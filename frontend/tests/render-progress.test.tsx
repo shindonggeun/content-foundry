@@ -32,8 +32,8 @@ const jobOf = (status: Job['status'], lastErrorCode: string | null = null, value
 const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
   const target = (subjectId: string, subjectVersion: number, letter: string, n: number) => ({ subjectId, subjectVersion, subjectHash: hash(letter), approvalId: uuid(n) });
   return {
-    topic: target(TOPIC_ID, 1, 'a', 301), evidence: target(TOPIC_ID, 4, 'b', 302), script: target(revisionId, 3, 'c', 303), production: target(revisionId, 3, 'd', 304),
-    productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [],
+    topic: { ...target(TOPIC_ID, 1, 'a', 301), title: '주제', brief: null }, evidence: target(TOPIC_ID, 4, 'b', 302), script: target(revisionId, 3, 'c', 303), production: target(revisionId, 3, 'd', 304),
+    productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], currentProduction: null, acceptanceEnabled: true,
     scenes: revision().scenes.map(({ sceneId, seq }) => ({ sceneId, sceneNo: seq, assetId: uuid(seq), voiceChecked: true, tool: null, visibleWatermark: null })), ...values,
   };
 };
