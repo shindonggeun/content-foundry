@@ -276,3 +276,100 @@ it('전송 결과가 불명확하면 다시 열어 같은 요청을 보낼 때�
   expect(keys[1]).toBe(keys[0]);
   expect(keys[2]).not.toBe(keys[0]);
 });
+
+const form = {
+  templateId: 'b43ac489-22cc-4c2b-921e-3e955ddf7901', channelId: CHANNEL_ID,
+  name: '인터뷰 양식', archivedAt: null, version: 2, body: '{{주제}}에 대한 질문을 적어 주세요.',
+};
+const forms = 'GET ' + channelPath + '/prompt-templates';
+const formDetail = 'GET /api/v1/prompt-templates/' + form.templateId;
+
+it('참고 요청과 양식을 바꿔도 검토 중인 제목과 장면, 저장 출처를 유지한다', async () => {
+  const api = fakeApi({
+    [forms]: () => reply(200, { items: [{ ...form, name: '보관 양식', archivedAt: '2026-01-01' }], nextCursor: 'next' }),
+    [forms + '?cursor=next']: () => reply(200, { items: [form], nextCursor: null }),
+    [formDetail]: () => reply(200, form),
+  });
+  renderApp(<ScriptsPage />);
+  await chooseOlder();
+  change(title(), '수정한 대본');
+  change(screen.getByLabelText('내레이션'), '고친 문장');
+  expect(api.callsTo(forms)).toHaveLength(0);
+  fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
+  await screen.findByRole('option', { name: /요청 5/ });
+  const request = screen.getByLabelText('이전 요청');
+  change(request, question(5).messageId);
+  expect(screen.getByText('질문 5')).toBeTruthy();
+  fireEvent.click(screen.getByText('이전 요청 더 보기'));
+  await screen.findByRole('option', { name: /요청 1/ });
+  change(request, question(1).messageId);
+  expect(screen.queryByText('질문 5')).toBeNull();
+  expect(screen.getByText('질문 1')).toBeTruthy();
+  expect(screen.queryByRole('option', { name: /다른 소재|보관 양식|예전 원고/ })).toBeNull();
+  fireEvent.click(await screen.findByText('양식 더 보기'));
+  await screen.findByRole('option', { name: /인터뷰 양식/ });
+  change(screen.getByLabelText('참고할 양식'), form.templateId);
+  await screen.findByText(form.body);
+  expect(screen.queryByText('템플릿 선택')).toBeNull();
+  expect(title().value).toBe('수정한 대본');
+  fireEvent.click(saveButton());
+  await screen.findByText(/초안 저장 완료/);
+  expect(JSON.parse(String(api.callsTo(savePath)[0].init.body))).toMatchObject({
+    messageId: older.messageId, draft: { title: '수정한 대본', scenes: [{ narration: '고친 문장' }] },
+  });
+});
+
+it('다른 콘텐츠의 요청이나 다른 채널의 양식 본문은 참고 영역에 표시하지 않는다', async () => {
+  const extra = { ...wrong, title: '참고 대화', contentId: CONTENT_ID };
+  fakeApi({
+    ['GET ' + listPath]: () => reply(200, { items: [extra], nextCursor: 'list-page-2' }),
+    ['GET /api/v1/conversations/' + extra.conversationId]: () => detailReply([question(1, '잘못된 요청')], wrong),
+    [forms]: () => reply(200, { items: [form], nextCursor: null }),
+    [formDetail]: () => reply(200, { ...form, channelId: otherChannel }),
+  });
+  renderApp(<ScriptsPage />);
+  await chooseOlder();
+  fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
+  await screen.findByLabelText('이전 요청');
+  await screen.findByText(/인터뷰 양식/);
+  change(screen.getByLabelText('참고할 양식'), form.templateId);
+  await screen.findByText('선택한 양식을 확인할 수 없습니다.');
+  change(screen.getByLabelText('참고할 대화'), extra.conversationId);
+  await screen.findByText('이 콘텐츠의 요청을 확인할 수 없습니다.');
+  expect(screen.queryByText(/잘못된 요청/)).toBeNull();
+  expect(screen.queryByText(form.body)).toBeNull();
+  expect(title().value).toBe('예전 원고');
+});
+
+it('다른 소재로 전환하면 참고 선택을 비우고 돌아오면 기존 대본 편집값을 복원한다', async () => {
+  const other = { ...base, contentId: wrongContent, topic: { ...base.topic, title: '다른 소재' } };
+  fakeApi({
+    ['GET ' + channelPath + '/contents']: () => reply(200, { items: [base, other], nextCursor: null }),
+    ['GET /api/v1/contents/' + wrongContent]: () => reply(200, other),
+    ['GET ' + channelPath + '/conversations?contentId=' + wrongContent]: () => reply(200, { items: [wrong], nextCursor: null }),
+    ['GET /api/v1/conversations/' + wrong.conversationId]: () => detailReply([question(1, '다른 소재의 요청'), recent], wrong),
+    [forms]: () => reply(200, { items: [form], nextCursor: null }),
+    [formDetail]: () => reply(200, form),
+  });
+  renderApp(<ScriptsPage />);
+  await chooseOlder();
+  change(title(), '보존할 제목');
+  fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
+  change(await screen.findByLabelText('이전 요청'), question(5).messageId);
+  await screen.findByText(/인터뷰 양식/);
+  change(screen.getByLabelText('참고할 양식'), form.templateId);
+  await screen.findByText(form.body);
+  change(screen.getByLabelText('소재'), wrongContent);
+  fireEvent.click(await method());
+  await screen.findByRole('option', { name: /다른 소재의 대화/ });
+  change(screen.getByLabelText('콘텐츠 대화'), wrong.conversationId);
+  fireEvent.click(await screen.findByText('답변 6 검토하기'));
+  fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
+  await screen.findByText(/다른 소재의 요청/);
+  expect(screen.getByLabelText('이전 요청')).toHaveProperty('value', '');
+  expect(screen.getByLabelText('참고할 양식')).toHaveProperty('value', '');
+  expect(screen.queryByText(form.body)).toBeNull();
+  expect(title().value).toBe('구조화한 제목');
+  change(screen.getByLabelText('소재'), CONTENT_ID);
+  await screen.findByDisplayValue('보존할 제목');
+});

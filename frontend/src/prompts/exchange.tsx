@@ -32,6 +32,7 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
   const { user } = useSession();
   const client = useQueryClient();
   const { send, activityOf } = useAnswers();
+  const [showWorkspace, setShowWorkspace] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [manualInput, setManual] = useState('');
   const requestKey = 'script-request-' + id;
@@ -46,6 +47,7 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
   const result = externalOnly && answer.trim() ? readScript(answer) : null;
   const [kind, setKind] = useState<AnswerFormat>('SCRIPT_DRAFT');
   const format = rewrite ? 'SCENE_DRAFT' : kind;
+  const requestPreview = useRef<HTMLDetailsElement>(null);
   const [copy, setCopy] = useState<{ text: string; status: string }>();
   const importKey = useRequestKey();
   const activity = activityOf(id);
@@ -98,17 +100,19 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
     retry: false,
   });
 
+  const copyField = <label>복사할 프롬프트<textarea readOnly className={input} rows={5} value={external} /></label>;
   return (
     <>
-      {method ? <details>
-        <summary className="min-h-11 cursor-pointer underline">템플릿으로 요청 작성</summary>
-        <PromptWorkspace channelId={channelId} onPreview={value => {
-          if (value) writeDraft(user.userId, requestKey, value.text);
-        }} />
-        <p>미리 본 글을 직접 쓴 요청에 복사합니다. 전송 전에 수정할 수 있습니다.</p>
-      </details> : <PromptWorkspace channelId={channelId} onPreview={setPreview} />}
+      {!method && <PromptWorkspace channelId={channelId} onPreview={setPreview} />}
       <section id="exchange" className={section}>
-        <h2 className={sectionHeading}>요청 미리보기</h2>
+        <h2 className={sectionHeading}>{method ? '새 요청 작성' : '요청 미리보기'}</h2>
+        {method && <details onToggle={event => { if (event.currentTarget.open) setShowWorkspace(true); }}>
+          <summary className="min-h-11 cursor-pointer underline">템플릿으로 요청 작성</summary>
+          {showWorkspace && <PromptWorkspace channelId={channelId} onPreview={value => {
+            if (value) writeDraft(user.userId, requestKey, value.text);
+          }} />}
+          <p>미리 본 글을 직접 쓴 요청에 복사합니다. 전송 전에 수정할 수 있습니다.</p>
+        </details>}
         {method ? null : rewrite ? <button className={button} onClick={onClear}>장면 요청 닫기</button> :
           <label>답변 형식
             <select className={input} value={kind} onChange={e => setKind(e.target.value as AnswerFormat)}>
@@ -122,8 +126,14 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
           <textarea className={input} rows={3} value={manual} onChange={e => method ? writeDraft(user.userId, requestKey, e.target.value) : setManual(e.target.value)} />
         </label>}
         {method === 'direct' && exported.error && <ErrorNotice error={exported.error} />}
+        {method && <details ref={requestPreview}>
+          <summary className="min-h-11 cursor-pointer underline">요청 미리보기</summary>
+          {externalOnly ? copyField : <p className="whitespace-pre-wrap wrap-anywhere">
+            {text.trim() ? direct : '요청을 입력해 주세요.'}
+          </p>}
+        </details>}
         {!externalOnly && <>
-          {text && <p className="whitespace-pre-wrap break-words">{direct}</p>}
+          {!method && text && <p className="whitespace-pre-wrap break-words">{direct}</p>}
           {template && <p className="text-sm text-muted">템플릿은 미리 본 그대로 보냅니다. 필요한 출력 형식도 본문에 적어 주세요.</p>}
           <button className={primaryButton} disabled={disabled || (!!conflict && conflict.textHash === template?.textHash) || !text.trim() || (!template && !prompt?.outputRule)}
             onClick={() => {
@@ -153,13 +163,14 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
         {prompt && <>
           <p>앞 대화가 포함됩니다. 제외한 메시지 {prompt.omittedMessages}개</p>
           {prompt.question !== null && <p className="break-words">마지막에 답을 받지 못한 요청을 사용합니다. {prompt.question}</p>}
-          <label>복사할 프롬프트<textarea readOnly className={input} rows={5} value={external} /></label>
+          {!externalOnly && copyField}
           <button className={button} disabled={disabled || exported.isFetching || !question.trim()} onClick={async () => {
             try {
               await navigator.clipboard.writeText(external);
               if (externalOnly) window.open('https://chatgpt.com/', '_blank', 'noopener,noreferrer');
               setCopy({ text: external, status: '복사했습니다' });
             } catch {
+              if (requestPreview.current) requestPreview.current.open = true;
               setCopy({ text: external, status: '위 글을 선택해 직접 복사하세요' });
             }
           }}>{externalOnly ? '프롬프트 복사하고 ChatGPT 열기' : '프롬프트 복사'}</button>

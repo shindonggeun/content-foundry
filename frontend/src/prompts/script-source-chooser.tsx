@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import { getConversation, listConversations, saveDraft, type Content, type Conversation, type DraftSave, type Message } from '@/api/conversations';
+import { getTemplate, listTemplates } from '@/api/prompts';
 import { readScript as readRevision, type Edit } from '@/api/revisions';
 import { UUID } from '@/components/asset-view';
 import { ErrorNotice } from '@/components/error-notice';
@@ -214,6 +215,109 @@ export function ScriptSourceReview(props: ReviewProps) {
   return <Review key={`${props.target.contentId}:${props.conversation.conversationId}:${props.answer.messageId}`} {...props} />;
 }
 
+function ScriptReferences({ target, conversation }: Pick<ReviewProps, 'target' | 'conversation'>) {
+  const { user } = useSession();
+  const { channelId, contentId } = target;
+  const [conversationId, setConversationId] = useState(conversation.conversationId);
+  const [templateId, setTemplateId] = useState('');
+  const list = useInfiniteQuery({
+    queryKey: ['script-reference-conversations', user.userId, channelId, contentId],
+    queryFn: ({ pageParam, signal }) => listConversations(channelId, contentId, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: page => page.nextCursor,
+  });
+  const choices = new Map([[conversation.conversationId, conversation]]);
+  if (list.isFetchedAfterMount && !list.error) {
+    for (const item of list.data?.pages.flatMap(page => page.items) ?? []) {
+      if (belongsToTarget(item, target)) choices.set(item.conversationId, item);
+    }
+  }
+  const templates = useInfiniteQuery({
+    queryKey: ['templates', user.userId, channelId],
+    queryFn: ({ pageParam, signal }) => listTemplates(channelId, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: page => page.nextCursor,
+  });
+  const available = new Map(templates.isFetchedAfterMount && !templates.error
+    ? templates.data?.pages.flatMap(page => page.items.filter(item => item.archivedAt === null && UUID.test(item.templateId))
+      .map(item => [item.templateId, item] as const)) : []);
+  const selected = available.get(templateId);
+  const detail = useQuery({
+    queryKey: ['script-reference-template', user.userId, channelId, contentId, templateId, selected?.version],
+    queryFn: ({ signal }) => getTemplate(templateId, signal),
+    enabled: !!selected,
+  });
+  const template = detail.data;
+
+  return <div className="flex min-w-0 flex-col gap-3 rounded-lg bg-surface p-3">
+    <p className="text-sm text-muted">참고 자료를 바꿔도 편집한 대본과 저장할 답변 출처는 그대로 유지됩니다.</p>
+    <label>참고할 대화
+      <select className={input} value={choices.has(conversationId) ? conversationId : ''}
+        onChange={event => setConversationId(event.target.value)}>
+        {!choices.has(conversationId) && <option value="">대화 선택</option>}
+        {[...choices.values()].map(item => <option key={item.conversationId} value={item.conversationId}>
+          {item.title ?? '제목 없는 대화'} · {localTime(item.createdAt)}
+        </option>)}
+      </select>
+    </label>
+    {list.error && <ErrorNotice error={list.error} />}
+    {list.hasNextPage && <button className={button} disabled={list.isFetching}
+      onClick={() => void list.fetchNextPage()}>참고 대화 더 보기</button>}
+    {choices.has(conversationId) && <PreviousRequests key={conversationId} target={target} conversationId={conversationId} />}
+    <label>참고할 양식
+      <select className={input} value={selected?.templateId ?? ''} onChange={event => setTemplateId(event.target.value)}>
+        <option value="">양식 선택</option>
+        {[...available.values()].map(item => <option key={item.templateId} value={item.templateId}>
+          {item.name} · 버전 {item.version}
+        </option>)}
+      </select>
+    </label>
+    {templates.error && <ErrorNotice error={templates.error} />}
+    {templates.hasNextPage && <button className={button} disabled={templates.isFetching}
+      onClick={() => void templates.fetchNextPage()}>양식 더 보기</button>}
+    {templates.isSuccess && !available.size && !templates.hasNextPage && <p>사용 가능한 양식이 없습니다.</p>}
+    {selected && (detail.error ? <ErrorNotice error={detail.error} /> : !detail.isFetchedAfterMount
+      ? <p role="status">양식을 확인하는 중입니다.</p>
+      : template?.channelId === channelId && template.templateId === templateId &&
+        template.archivedAt === null && template.version === selected.version
+        ? <p className="whitespace-pre-wrap wrap-anywhere">{template.body}</p>
+        : <p role="alert">선택한 양식을 확인할 수 없습니다.</p>)}
+  </div>;
+}
+
+function PreviousRequests({ target, conversationId }: { target: Content; conversationId: string }) {
+  const { user } = useSession();
+  const [requestId, setRequestId] = useState('');
+  const history = useInfiniteQuery({
+    queryKey: ['script-reference-requests', user.userId, target.channelId, target.contentId, conversationId],
+    queryFn: ({ pageParam, signal }) => getConversation(conversationId, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: page => page.nextCursor,
+  });
+  if (history.error) return <ErrorNotice error={history.error} />;
+  if (!history.isFetchedAfterMount || !history.data) return <p role="status">이전 요청을 확인하는 중입니다.</p>;
+  if (!history.data.pages.every(page => page.conversation.conversationId === conversationId &&
+    belongsToTarget(page.conversation, target))) return <p role="alert">이 콘텐츠의 요청을 확인할 수 없습니다.</p>;
+  const requests = new Map(history.data.pages.flatMap(page => page.messages)
+    .filter(message => message.role === 'USER' && message.text.trim())
+    .sort((a, b) => b.seq - a.seq).map(message => [message.messageId, message]));
+  const selected = requests.get(requestId);
+  return <>
+    <label>이전 요청
+      <select className={input} value={selected?.messageId ?? ''} onChange={event => setRequestId(event.target.value)}>
+        <option value="">요청 선택</option>
+        {[...requests.values()].map(message => <option key={message.messageId} value={message.messageId}>
+          요청 {message.seq} · {message.text.slice(0, 48)}
+        </option>)}
+      </select>
+    </label>
+    {!requests.size && !history.hasNextPage && <p>이 대화에 이전 요청이 없습니다.</p>}
+    {history.hasNextPage && <button className={button} disabled={history.isFetching}
+      onClick={() => void history.fetchNextPage()}>이전 요청 더 보기</button>}
+    {selected && <p className="whitespace-pre-wrap wrap-anywhere">{selected.text}</p>}
+  </>;
+}
+
 function Review({ target, conversation, answer, onBack }: ReviewProps) {
   const { user } = useSession();
   const client = useQueryClient();
@@ -224,6 +328,7 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
   const receiptKey = scope + '-receipt';
   const sending = useRef(false);
   const mounted = useRef(false);
+  const [references, setReferences] = useState(false);
   const [initialVersion] = useState(target.version);
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
@@ -331,6 +436,9 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
       <summary className="cursor-pointer font-medium">답변 원문 보기</summary>
       <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{answer.text}</p>
     </details>
+    <button type="button" className={button} aria-expanded={references}
+      onClick={() => setReferences(!references)}>이전 요청과 양식 참고</button>
+    {references && <ScriptReferences target={target} conversation={conversation} />}
     <ScenePreview result={edit} />
     <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
       <fieldset className="flex min-w-0 flex-col gap-4" disabled={readonly || save.isPending || unknown || !!saved}>
