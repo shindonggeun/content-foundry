@@ -8,6 +8,7 @@ import foundry.domainlayer.job.domain.model.AttemptOutcome
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobAttempt
 import foundry.domainlayer.job.domain.model.JobPosition
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobTopic
@@ -39,7 +40,7 @@ private const val JOB_COLUMNS =
 
 private const val JOB_READ_COLUMNS =
     "$JOB_FIELDS, r.content_id, (ch.archived_at IS NOT NULL OR c.archived_at IS NOT NULL) AS target_archived, " +
-        "a.attempt_no, a.started_at, a.ended_at, a.outcome, a.error_code"
+        "a.attempt_no, a.started_at, a.ended_at, a.outcome, a.error_code, a.problems"
 
 private const val JOB_READ_JOINS = """
     JOIN channels ch ON ch.id = j.channel_id
@@ -472,13 +473,16 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .holder(job)
             .query { rs, _ -> rs.toJob() }
             .optional().orElse(null) ?: return null
+        // V45 를 적용하기 전에 뜬 worker 도 이유를 나눠 적는 실패가 아니면 결과를 적을 수 있게 있을 때만 쓴다
+        val setProblems = if (end.problems.isEmpty()) "" else ", problems = CAST(:problems AS jsonb)"
         val closed = jdbc
             .sql(
                 """
-                UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = :outcome, error_code = :errorCode
+                UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = :outcome, error_code = :errorCode$setProblems
                 WHERE job_id = :jobId AND attempt_no = :attempt AND ended_at IS NULL
                 """,
             )
+            .param("problems", json.writeValueAsString(end.problems.map { mapOf("code" to it.code, "sceneNo" to it.sceneNo) }))
             .param("outcome", end.outcome.name)
             .param("errorCode", end.errorCode)
             .param("jobId", job.id)
@@ -643,6 +647,11 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         if (wasNull()) return null
         return JobAttempt(
             attemptNo, instant("started_at"), instantOrNull("ended_at"), getString("outcome"), getString("error_code"),
+            problems = getString("problems")?.let(::problems).orEmpty(),
         )
+    }
+
+    private fun problems(saved: String): List<JobProblem> = json.readTree(saved).values().map {
+        JobProblem(it.required("code").stringValue(), it.path("sceneNo").takeIf { no -> no.isInt }?.intValue())
     }
 }

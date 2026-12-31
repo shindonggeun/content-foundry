@@ -6,6 +6,7 @@ import foundry.domainlayer.asset.application.service.GeneratedFile
 import foundry.domainlayer.asset.domain.model.ImportFormat
 import foundry.domainlayer.asset.domain.model.NewAsset
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.provider.domain.model.SourceMode
@@ -337,8 +338,11 @@ class VideoRendersTest @Autowired constructor(
             override fun <T> use(inputBytes: Long, work: (RenderWorkspace) -> T): T = throw failure
         })
         listOf(RejectedStage.INPUT to "RENDER_INPUT_REJECTED", RejectedStage.CHECK to "RENDER_CHECK_FAILED").forEach { (stage, code) ->
-            val rejected = RenderRejectedException(stage, "자막이 화면을 벗어납니다", listOf(RenderProblem(RenderProblemCode.CAPTION_OVERFLOW, 1)))
-            assertSame(rejected, assertPermanent(code) { failing(rejected).render(request) }.cause)
+            val problems = listOf(RenderProblem(RenderProblemCode.CAPTION_OVERFLOW, 1), RenderProblem(RenderProblemCode.VIDEO_SILENT))
+            val rejected = RenderRejectedException(stage, "자막이 화면을 벗어납니다", problems)
+            val failure = assertPermanent(code) { failing(rejected).render(request) }
+            assertSame(rejected, failure.cause)
+            assertEquals(listOf(JobProblem("CAPTION_OVERFLOW", 1), JobProblem("VIDEO_SILENT")), failure.problems)
         }
         mapOf(
             RenderTimeoutException(Duration.ofMinutes(15)) to "RENDER_TIMEOUT",

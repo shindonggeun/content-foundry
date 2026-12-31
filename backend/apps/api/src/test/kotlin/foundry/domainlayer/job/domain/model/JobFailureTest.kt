@@ -61,6 +61,25 @@ class JobFailureTest {
         assertEquals(Duration.ofSeconds(seconds), attemptEnd(failure, externalEffect = true, attempt, maxAttempts = 10).retryDelay)
     }
 
+    /** 화면은 앞에서부터 읽는다. 렌더는 같은 장면의 같은 이유를 자막마다 준다. */
+    @Test
+    fun `problems are kept once each in scene order up to the limit`() {
+        fun kept(vararg problems: JobProblem) =
+            attemptEnd(PermanentJobException("INPUT_REJECTED", problems = problems.toList()), externalEffect = false, attempt = 1, maxAttempts = 3).problems
+        val (whole, second, later) = listOf(JobProblem("B_CODE"), JobProblem("A_CODE", 2), JobProblem("B_CODE", 2))
+        val last = JobProblem("A_CODE", 10)
+        assertEquals(listOf(whole, second, later, last), kept(last, later, second, whole, later, whole))
+        val many = List(201) { JobProblem("A_CODE", it + 1) }
+        assertEquals(many.take(200), kept(*many.reversed().toTypedArray()))
+        assertEquals(emptyList<JobProblem>(), kept())
+    }
+
+    @Test
+    fun `a problem holds a code and a scene number only`() {
+        listOf<() -> Any>({ JobProblem("장면이 무음입니다", 1) }, { JobProblem("A".repeat(65)) }, { JobProblem("SCENE_VOICE_MISSING", 0) })
+            .forEach { assertThrows(IllegalArgumentException::class.java) { it() } }
+    }
+
     /** `last_error_code` 는 64자다. 넘치면 실패를 적지 못한다. */
     @Test
     fun `an error code outside the format is rejected without repeating it`() {

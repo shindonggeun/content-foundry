@@ -11,6 +11,7 @@ import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.Lease
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.domain.model.AcceptedJob
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
@@ -86,7 +87,7 @@ class FinalRenderHandler(
         } catch (rejected: TimelineRejectedException) {
             // 이유에는 대본의 문구가 섞일 수 있다
             log.warn("완성본을 합성할 수 없는 제작입니다 productionId={} scenes={}", production.id, rejected.problems.map { it.sceneNo })
-            throw PermanentJobException("TIMELINE_REJECTED", rejected)
+            throw PermanentJobException("TIMELINE_REJECTED", rejected, rejected.problems.map { JobProblem(it.code.name, it.sceneNo) })
         } catch (stale: ApprovalStaleException) {
             throw PermanentJobException(ProductionStop.APPROVAL_STALE.name, stale)
         }

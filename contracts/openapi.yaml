@@ -5910,7 +5910,7 @@ components:
         nextCursor: { description: 다음 쪽이 없으면 null. 형식에 기대지 않고 그대로 cursor 로 보낸다, type: [string, 'null'] }
     JobAttempt:
       type: object
-      required: [attemptNo, startedAt, endedAt, outcome, errorCode]
+      required: [attemptNo, startedAt, endedAt, outcome, errorCode, problems]
       properties:
         attemptNo: { type: integer, minimum: 1 }
         startedAt: { $ref: '#/components/schemas/UtcInstant' }
@@ -5920,6 +5920,17 @@ components:
             - type: 'null'
         outcome: { description: 실행 중이면 null, type: [string, 'null'] }
         errorCode: { description: 이 시도가 실패한 이유의 코드. 성공했거나 실행 중이거나 취소했으면 null, type: [string, 'null'] }
+        problems:
+          description: errorCode 의 이유를 나눠 적은 것. 전체의 문제가 먼저이고 그다음은 장면 번호, 코드 순서다. 나눠 적지 않은 시도는 빈 배열이다
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/JobProblem' }
+    JobProblem:
+      type: object
+      required: [code, sceneNo]
+      properties:
+        code: { description: 모르는 코드가 올 수 있다. 뜻은 docs/media-and-publication.md 의 거절 이유에 있다, type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
+        sceneNo: { description: 1부터 센 장면 번호. 작업 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
 
     AssetKind:
       type: string

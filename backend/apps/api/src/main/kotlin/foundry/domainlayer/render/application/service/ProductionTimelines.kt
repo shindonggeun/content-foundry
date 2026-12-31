@@ -7,6 +7,7 @@ import foundry.domainlayer.render.domain.model.FinalScene
 import foundry.domainlayer.render.domain.model.FinalTimeline
 import foundry.domainlayer.render.domain.model.RenderInput
 import foundry.domainlayer.render.domain.model.TimelineProblem
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.NARRATION_UNUSABLE
 import foundry.domainlayer.render.domain.model.TimelineRejectedException
 import foundry.domainlayer.render.domain.model.sceneVideos
 import foundry.domainlayer.render.domain.model.timelineWithClipVoices
@@ -48,16 +49,19 @@ class ProductionTimelines(private val inputs: RenderInputReader, private val tim
         return timelineWithNarration(placed, time(channelId, narrationTrackId, scenes), captionPresetId)
     }
 
-    /** 거절하면 트랙 전체의 줄 번호를 장면 번호와 그 장면의 몇 번째 자막인지로 바꾼다. */
+    /**
+     * 거절하면 트랙 전체의 줄 번호를 장면 번호와 그 장면의 몇 번째 자막인지로 바꾼다. speech 는 이유를 문장으로만 주므로 코드는 하나다.
+     */
     private fun time(channelId: UUID, trackId: UUID, scenes: List<ProductionScene>): NarrationTiming = try {
         timings.time(channelId, trackId)
     } catch (rejected: NarrationTimingRejectedException) {
         val lines = rejected.track.lines
         throw TimelineRejectedException(
             rejected.problems.map { problem ->
-                val line = lines.find { it.lineNo == problem.captionNo } ?: return@map TimelineProblem(null, problem.reason)
+                val line = lines.find { it.lineNo == problem.captionNo }
+                    ?: return@map TimelineProblem(null, NARRATION_UNUSABLE, problem.reason)
                 val captionNo = lines.filter { it.sceneId == line.sceneId }.indexOf(line) + 1
-                TimelineProblem(scenes.find { it.id == line.sceneId }?.seq, "자막 $captionNo: ${problem.reason}")
+                TimelineProblem(scenes.find { it.id == line.sceneId }?.seq, NARRATION_UNUSABLE, "자막 $captionNo: ${problem.reason}")
             },
         )
     }

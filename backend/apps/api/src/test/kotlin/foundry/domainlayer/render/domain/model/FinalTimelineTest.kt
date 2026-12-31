@@ -1,6 +1,14 @@
 package foundry.domainlayer.render.domain.model
 
 import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.CAPTION_INVALID
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.INPUT_FILE_UNUSABLE
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_COUNT_INVALID
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VIDEO_SHORT
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VISUAL_MISSING
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VOICE_UNCHECKED
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.TOO_MANY_FILES
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.VIDEO_TOO_LONG
 import foundry.domainlayer.speech.domain.model.CaptionCue
 import foundry.domainlayer.speech.domain.model.NarrationTiming
 import foundry.domainlayer.speech.domain.model.TimedCaption
@@ -52,17 +60,18 @@ class FinalTimelineTest {
             scene(5, 1_000, "다섯", clip(15, 1_000), voiceChecked = true),
         )
         assertRejected(
-            TimelineProblem(1, unchecked), TimelineProblem(2, unchecked), TimelineProblem(3, "장면에 쓸 그림이나 영상이 없습니다"),
-            TimelineProblem(4, "영상이 900ms로 장면 1000ms보다 짧습니다"),
+            TimelineProblem(1, SCENE_VOICE_UNCHECKED, unchecked), TimelineProblem(2, SCENE_VOICE_UNCHECKED, unchecked),
+            TimelineProblem(3, SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다"),
+            TimelineProblem(4, SCENE_VIDEO_SHORT, "영상이 900ms로 장면 1000ms보다 짧습니다"),
         ) { timelineWithClipVoices(scenes, "default") }
     }
 
     @Test
     fun `장면 수와 전체 길이의 한도를 넘기지 않는다`() {
-        assertRejected(TimelineProblem(null, "장면은 1~60개여야 합니다. 지금 0개입니다")) { voiced() }
+        assertRejected(TimelineProblem(null, SCENE_COUNT_INVALID, "장면은 1~60개여야 합니다. 지금 0개입니다")) { voiced() }
         assertEquals(60, voiced(*Array(60) { 1_000 to "말" }).scenes.size)
-        assertRejected(TimelineProblem(null, "장면은 1~60개여야 합니다. 지금 61개입니다")) { voiced(*Array(61) { 500 to "말" }) }
-        assertRejected(TimelineProblem(null, "영상이 60034ms로 60000ms를 넘습니다")) { voiced(60_000 to "하나", 34 to "둘") }
+        assertRejected(TimelineProblem(null, SCENE_COUNT_INVALID, "장면은 1~60개여야 합니다. 지금 61개입니다")) { voiced(*Array(61) { 500 to "말" }) }
+        assertRejected(TimelineProblem(null, VIDEO_TOO_LONG, "영상이 60034ms로 60000ms를 넘습니다")) { voiced(60_000 to "하나", 34 to "둘") }
     }
 
     /** 장면 60개와 줄 200개의 상한을 지켜도 파일은 200개를 넘을 수 있다. */
@@ -78,33 +87,33 @@ class FinalTimelineTest {
             return timelineWithNarration(scenes, timing, "default")
         }
         assertEquals(200, build(140).files.size)
-        assertRejected(TimelineProblem(null, "파일은 200개까지입니다. 지금 201개입니다")) { build(141) }
+        assertRejected(TimelineProblem(null, TOO_MANY_FILES, "파일은 200개까지입니다. 지금 201개입니다")) { build(141) }
         // 앞으로 만들 영상도 파일이다
         assertEquals(190, build(140, pending = 10).files.size)
-        assertRejected(TimelineProblem(null, "파일은 200개까지입니다. 지금 201개입니다")) { build(141, pending = 10) }
+        assertRejected(TimelineProblem(null, TOO_MANY_FILES, "파일은 200개까지입니다. 지금 201개입니다")) { build(141, pending = 10) }
     }
 
     @Test
     fun `쓸 수 없는 자막을 장면과 자막의 번호로 모두 알린다`() {
         val invalid = "자막은 한 줄에 1~22자, 최대 두 줄입니다"
-        assertRejected(TimelineProblem(1, "자막 1: $invalid"), TimelineProblem(2, "자막 2: $invalid")) {
+        assertRejected(TimelineProblem(1, CAPTION_INVALID, "자막 1: $invalid"), TimelineProblem(2, CAPTION_INVALID, "자막 2: $invalid")) {
             voiced(1_000 to "가".repeat(23), 1_000 to "하나\n\n셋")
         }
         val short = "보이는 시간이 한 프레임보다 짧습니다"
-        assertRejected(*Array(3) { TimelineProblem(1, "자막 ${it + 1}: $short") }) { voiced(99 to "하\n나\n둘") }
+        assertRejected(*Array(3) { TimelineProblem(1, CAPTION_INVALID, "자막 ${it + 1}: $short") }) { voiced(99 to "하\n나\n둘") }
         assertEquals(3, voiced(102 to "하\n나\n둘").captions.size)
     }
 
     @Test
     fun `렌더가 받지 않는 파일과 길이를 모르는 영상을 알린다`() {
-        fun rejected(reason: String, visual: RenderInput) = assertRejected(TimelineProblem(1, reason)) {
+        fun rejected(code: TimelineProblemCode, reason: String, visual: RenderInput) = assertRejected(TimelineProblem(1, code, reason)) {
             timelineWithNarration(listOf(scene(1, 1_000, "하나", visual), scene(2, 1_000, "둘", image(12))), narration(), "default")
         }
-        rejected("렌더가 받지 않는 파일입니다: IMAGE webp", file(11, AssetKind.IMAGE, "webp", null))
-        rejected("렌더가 받지 않는 파일입니다: AUDIO wav", file(11, AssetKind.AUDIO, "wav", 5_000))
-        rejected("영상의 길이를 알 수 없습니다", file(11, AssetKind.VIDEO, "mp4", null))
+        rejected(INPUT_FILE_UNUSABLE, "렌더가 받지 않는 파일입니다: IMAGE webp", file(11, AssetKind.IMAGE, "webp", null))
+        rejected(INPUT_FILE_UNUSABLE, "렌더가 받지 않는 파일입니다: AUDIO wav", file(11, AssetKind.AUDIO, "wav", 5_000))
+        rejected(INPUT_FILE_UNUSABLE, "영상의 길이를 알 수 없습니다", file(11, AssetKind.VIDEO, "mp4", null))
         // 음성에 맞춰 1,000ms 에서 늘어난 장면이다
-        rejected("영상이 2068ms로 장면 2069ms보다 짧습니다", clip(11, 2_068))
+        rejected(SCENE_VIDEO_SHORT, "영상이 2068ms로 장면 2069ms보다 짧습니다", clip(11, 2_068))
     }
 
     /** 음성에 맞춰 늘어난 길이로 잰다. 접수의 판정에만 쓰므로 배치에는 자리가 없다. */
@@ -115,8 +124,9 @@ class FinalTimelineTest {
             narration(), "default",
         )
         assertEquals(listOf(id(12)), build(2_069).scenes.map { it.assetId })
-        assertRejected(TimelineProblem(1, "장면 2069ms가 앱이 만들 수 있는 영상 2068ms보다 깁니다. 영상을 연결해야 합니다")) { build(2_068) }
-        assertRejected(TimelineProblem(1, "장면에 쓸 그림이나 영상이 없습니다")) { build(null) }
+        val tooLong = "장면 2069ms가 앱이 만들 수 있는 영상 2068ms보다 깁니다. 영상을 연결해야 합니다"
+        assertRejected(TimelineProblem(1, SCENE_VISUAL_MISSING, tooLong)) { build(2_068) }
+        assertRejected(TimelineProblem(1, SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다")) { build(null) }
     }
 
     @Test

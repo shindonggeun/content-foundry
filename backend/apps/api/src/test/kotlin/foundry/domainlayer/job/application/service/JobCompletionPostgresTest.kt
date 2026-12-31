@@ -3,6 +3,7 @@ package foundry.domainlayer.job.application.service
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.Job
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
@@ -145,6 +146,24 @@ class JobCompletionPostgresTest @Autowired constructor(
         assertNotNull(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED")))
         assertFailed(job, generation = 1, code = "INPUT_REJECTED")
         assertEquals(listOf("PERMANENT_ERROR"), workflow.outcomes(job))
+    }
+
+    /** P3-59. 고칠 곳을 나눠 적은 실패에만 남고, 한도까지 적어도 DB 가 받는다. */
+    @Test
+    fun `a failed attempt keeps its problems`() {
+        fun failed(vararg problems: JobProblem): String? {
+            val job = workflow.startRun()
+            assertNotNull(completion.fail(accept(job), PermanentJobException("INPUT_REJECTED", problems = problems.toList())))
+            return workflow.jdbc.sql("SELECT coalesce(problems::text, 'NULL') FROM job_attempts WHERE job_id = ?")
+                .param(job.id).query(String::class.java).single()
+        }
+        assertEquals("NULL", failed())
+        val missing = JobProblem("SCENE_VOICE_MISSING", 3)
+        assertEquals(
+            """[{"code": "VIDEO_SILENT", "sceneNo": null}, {"code": "SCENE_VOICE_MISSING", "sceneNo": 3}]""",
+            failed(missing, JobProblem("VIDEO_SILENT"), missing),
+        )
+        assertEquals(200, Contracts.json.readTree(failed(*Array(201) { JobProblem("A".repeat(64), it + 1) })).size())
     }
 
     /** P1-11 */

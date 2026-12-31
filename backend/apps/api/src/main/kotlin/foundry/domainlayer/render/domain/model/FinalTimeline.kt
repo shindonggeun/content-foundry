@@ -2,6 +2,14 @@ package foundry.domainlayer.render.domain.model
 
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.CAPTION_INVALID
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.INPUT_FILE_UNUSABLE
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_COUNT_INVALID
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VIDEO_SHORT
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VISUAL_MISSING
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.SCENE_VOICE_UNCHECKED
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.TOO_MANY_FILES
+import foundry.domainlayer.render.domain.model.TimelineProblemCode.VIDEO_TOO_LONG
 import foundry.domainlayer.speech.domain.model.MAX_VIDEO_MS
 import foundry.domainlayer.speech.domain.model.NarrationTiming
 import foundry.domainlayer.speech.domain.model.displayProblem
@@ -68,8 +76,20 @@ data class FinalTimeline(
         copy(files = (files + sounds.map(::TimelineFile)).distinctBy { it.assetId })
 }
 
-/** [sceneNo] 는 1부터 센 장면 번호다. null 이면 영상 전체의 문제다. */
-data class TimelineProblem(val sceneNo: Int?, val reason: String)
+/**
+ * 배치를 만들 수 없는 이유. 작업의 시도에 적힌다. [RenderProblemCode] 와 이름이 같으면 고칠 것도 같다.
+ * 뜻은 `docs/media-and-publication.md` 에 있다.
+ */
+enum class TimelineProblemCode {
+    SCENE_VISUAL_MISSING, INPUT_FILE_UNUSABLE, SCENE_VIDEO_SHORT, SCENE_VOICE_UNCHECKED, CAPTION_INVALID, NARRATION_UNUSABLE,
+    SCENE_COUNT_INVALID, VIDEO_TOO_LONG, TOO_MANY_FILES,
+}
+
+/**
+ * @param sceneNo 1부터 센 장면 번호. null 이면 영상 전체의 문제다
+ * @param reason 1차 확인을 하는 사람에게 보인다
+ */
+data class TimelineProblem(val sceneNo: Int?, val code: TimelineProblemCode, val reason: String)
 
 /** 이 재료로는 완성본을 만들 수 없다. 재료를 바꾸기 전에는 다시 해도 같다. */
 class TimelineRejectedException(val problems: List<TimelineProblem>) :
@@ -86,13 +106,13 @@ fun timelineWithClipVoices(scenes: List<FinalScene>, captionPresetId: String): F
     val placed = scenes.mapIndexed { index, scene ->
         val voiced = scene.visual?.kind == AssetKind.VIDEO && scene.voiceChecked
         if (scene.visual != null && !voiced) {
-            problems += TimelineProblem(index + 1, "목소리를 듣고 확인한 장면 영상이 아닙니다")
+            problems += TimelineProblem(index + 1, SCENE_VOICE_UNCHECKED, "목소리를 듣고 확인한 장면 영상이 아닙니다")
         }
         val shown = placeCaptions(captionLines(scene), ends[index], scene.approvedMs)
         shown.forEachIndexed { line, caption ->
             val reason = displayProblem(caption.text)
                 ?: "보이는 시간이 한 프레임보다 짧습니다".takeIf { caption.endMs - caption.startMs < MIN_CAPTION_MS }
-            if (reason != null) problems += TimelineProblem(index + 1, "자막 ${line + 1}: $reason")
+            if (reason != null) problems += TimelineProblem(index + 1, CAPTION_INVALID, "자막 ${line + 1}: $reason")
         }
         captions += shown
         Span(ends[index], ends[index + 1])
@@ -122,16 +142,18 @@ private fun build(
     captionPresetId: String, usesClipVoice: Boolean, problems: MutableList<TimelineProblem>,
 ): FinalTimeline {
     val durationMs = spans.lastOrNull()?.endMs ?: 0
-    if (scenes.size !in 1..MAX_SCENES) problems += TimelineProblem(null, "장면은 1~${MAX_SCENES}개여야 합니다. 지금 ${scenes.size}개입니다")
-    if (durationMs > MAX_VIDEO_MS) problems += TimelineProblem(null, "영상이 ${durationMs}ms로 ${MAX_VIDEO_MS}ms를 넘습니다")
+    if (scenes.size !in 1..MAX_SCENES) {
+        problems += TimelineProblem(null, SCENE_COUNT_INVALID, "장면은 1~${MAX_SCENES}개여야 합니다. 지금 ${scenes.size}개입니다")
+    }
+    if (durationMs > MAX_VIDEO_MS) problems += TimelineProblem(null, VIDEO_TOO_LONG, "영상이 ${durationMs}ms로 ${MAX_VIDEO_MS}ms를 넘습니다")
     scenes.zip(spans).forEachIndexed { index, (scene, span) ->
-        visualProblem(scene, span.endMs - span.startMs)?.let { problems += TimelineProblem(index + 1, it) }
+        visualProblem(scene, span.endMs - span.startMs)?.let { (code, reason) -> problems += TimelineProblem(index + 1, code, reason) }
     }
     // 같은 파일을 두 장면이 쓰면 한 번만 적는다. 렌더는 겹친 ID 를 거절한다
     val visuals = scenes.mapNotNull { it.visual }
     val files = (visuals.map(::TimelineFile) + voices).distinctBy { it.assetId }
     val fileCount = files.size + scenes.count { it.pending }
-    if (fileCount > MAX_FILES) problems += TimelineProblem(null, "파일은 ${MAX_FILES}개까지입니다. 지금 ${fileCount}개입니다")
+    if (fileCount > MAX_FILES) problems += TimelineProblem(null, TOO_MANY_FILES, "파일은 ${MAX_FILES}개까지입니다. 지금 ${fileCount}개입니다")
     if (problems.isNotEmpty()) throw TimelineRejectedException(problems.sortedBy { it.sceneNo ?: 0 })
 
     return FinalTimeline(
@@ -143,16 +165,19 @@ private fun build(
     )
 }
 
-private fun visualProblem(scene: FinalScene, sceneMs: Int): String? {
+private fun visualProblem(scene: FinalScene, sceneMs: Int): Pair<TimelineProblemCode, String>? {
     val visual = scene.visual ?: return when {
-        scene.maxGeneratedMs == null -> "장면에 쓸 그림이나 영상이 없습니다"
-        sceneMs > scene.maxGeneratedMs -> "장면 ${sceneMs}ms가 앱이 만들 수 있는 영상 ${scene.maxGeneratedMs}ms보다 깁니다. 영상을 연결해야 합니다"
+        scene.maxGeneratedMs == null -> SCENE_VISUAL_MISSING to "장면에 쓸 그림이나 영상이 없습니다"
+        sceneMs > scene.maxGeneratedMs ->
+            SCENE_VISUAL_MISSING to "장면 ${sceneMs}ms가 앱이 만들 수 있는 영상 ${scene.maxGeneratedMs}ms보다 깁니다. 영상을 연결해야 합니다"
         else -> null
     }
-    if (visual.extension !in EXTENSIONS[visual.kind].orEmpty()) return "렌더가 받지 않는 파일입니다: ${visual.kind} ${visual.extension}"
+    if (visual.extension !in EXTENSIONS[visual.kind].orEmpty()) {
+        return INPUT_FILE_UNUSABLE to "렌더가 받지 않는 파일입니다: ${visual.kind} ${visual.extension}"
+    }
     if (visual.kind != AssetKind.VIDEO) return null
-    val videoMs = visual.durationMs ?: return "영상의 길이를 알 수 없습니다"
-    return if (videoMs < sceneMs) "영상이 ${videoMs}ms로 장면 ${sceneMs}ms보다 짧습니다" else null
+    val videoMs = visual.durationMs ?: return INPUT_FILE_UNUSABLE to "영상의 길이를 알 수 없습니다"
+    return if (videoMs < sceneMs) SCENE_VIDEO_SHORT to "영상이 ${videoMs}ms로 장면 ${sceneMs}ms보다 짧습니다" else null
 }
 
 /**

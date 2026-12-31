@@ -22,6 +22,7 @@ import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.EventEnvelope
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
@@ -47,6 +48,7 @@ import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderedVideo
 import foundry.domainlayer.render.domain.model.TimelineProblem
+import foundry.domainlayer.render.domain.model.TimelineProblemCode
 import foundry.domainlayer.render.domain.model.TimelineRejectedException
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
@@ -637,13 +639,13 @@ class FinalRenderHandlerTest @Autowired constructor(
         narrated().let { it.speak(it.plan(reviewed.revision.id)) }
         reviewed.unlink(reviewed.scenes[1])
         production = reviewed.start()
-        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+        assertUnusable(2, TimelineProblemCode.SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다")
         reviewed.generate(production, reviewed.scenes[1])
         production = reviewed.start()
-        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+        assertUnusable(2, TimelineProblemCode.SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다")
         // 영상은 그림에서 시작하므로, 영상이 실패한 장면에는 그림만 남는다
         reviewed.generate(production, reviewed.scenes[1], step = SceneStep.IMAGE)
-        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+        assertUnusable(2, TimelineProblemCode.SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다")
     }
 
     /** 승인한 5초는 덮지만 음성이 늘린 장면보다 짧다. 연결한 것이 짧으면 긴 영상을 만들어 두었어도 바꾸지 않는다. */
@@ -653,13 +655,13 @@ class FinalRenderHandlerTest @Autowired constructor(
         reviewed.unlink(reviewed.scenes[0])
         production = reviewed.start()
         reviewed.generate(production, reviewed.scenes[0], durationMs = 6_033)
-        assertUnusable(1, "영상이 6033ms로 장면 6034ms보다 짧습니다")
+        assertUnusable(1, TimelineProblemCode.SCENE_VIDEO_SHORT, "영상이 6033ms로 장면 6034ms보다 짧습니다")
 
         val linked = reviewed.link(reviewed.scenes[0])
         jdbc.sql("UPDATE assets SET duration_ms = 6000 WHERE id = ?").param(linked).update()
         production = reviewed.start()
         reviewed.generate(production, reviewed.scenes[0])
-        assertUnusable(1, "영상이 6000ms로 장면 6034ms보다 짧습니다")
+        assertUnusable(1, TimelineProblemCode.SCENE_VIDEO_SHORT, "영상이 6000ms로 장면 6034ms보다 짧습니다")
     }
 
     /** 만든 영상에는 사람이 확인한 목소리가 없다. */
@@ -668,7 +670,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         reviewed.unlink(reviewed.scenes[0])
         production = reviewed.start()
         reviewed.generate(production, reviewed.scenes[0])
-        assertUnusable(1, "장면에 쓸 그림이나 영상이 없습니다")
+        assertUnusable(1, TimelineProblemCode.SCENE_VISUAL_MISSING, "장면에 쓸 그림이나 영상이 없습니다")
     }
 
     /** V38 의 삭제가 쓰는 확인이다. 완성본과, 완성본에 들어간 영상은 연결을 풀어도 지울 수 없다. */
@@ -739,10 +741,11 @@ class FinalRenderHandlerTest @Autowired constructor(
     private fun assertStops(code: String, job: AcceptedJob, during: (Int?) -> Unit = {}) =
         assertEquals(code, assertThrows(PermanentJobException::class.java) { run(job, during) }.errorCode)
 
-    private fun assertUnusable(sceneNo: Int, reason: String) {
+    private fun assertUnusable(sceneNo: Int, code: TimelineProblemCode, reason: String) {
         val failure = assertThrows(PermanentJobException::class.java) { run(accepted()) }
         val problems = (failure.cause as? TimelineRejectedException)?.problems
-        assertEquals("TIMELINE_REJECTED" to listOf(TimelineProblem(sceneNo, reason)), failure.errorCode to problems)
+        assertEquals("TIMELINE_REJECTED" to listOf(TimelineProblem(sceneNo, code, reason)), failure.errorCode to problems)
+        assertEquals(listOf(JobProblem(code.name, sceneNo)), failure.problems)
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
         assertNothingSaved()
     }

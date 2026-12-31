@@ -6,6 +6,7 @@ import foundry.domainlayer.job.application.service.JobService
 import foundry.domainlayer.job.application.service.JobWithActions
 import foundry.domainlayer.job.application.service.Resolution
 import foundry.domainlayer.job.domain.model.Job
+import foundry.domainlayer.job.domain.model.JobAttempt
 import foundry.domainlayer.job.domain.model.JobPosition
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.global.idempotency.IdempotentRequest
@@ -63,7 +64,10 @@ class JobResponse(
 
 class JobAttemptResponse(
     val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?, val errorCode: String?,
+    val problems: List<JobProblemResponse>,
 )
+
+class JobProblemResponse(val code: String, val sceneNo: Int?)
 
 class JobPageResponse(val items: List<JobResponse>, val nextCursor: String?)
 
@@ -182,12 +186,16 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         type = type.name,
         status = status,
         actions = actions,
-        attempts = attempts.map { JobAttemptResponse(it.attemptNo, it.startedAt, it.endedAt, it.outcome, it.errorCode) },
+        attempts = attempts.map { it.toResponse() },
         dispatchGeneration = dispatchGeneration,
         lastErrorCode = lastErrorCode,
         // 다른 상태의 next_run_at 은 지난 예정 시각이라 보내지 않는다
         nextRunAt = nextRunAt.takeIf { status == JobStatus.RETRY_WAIT },
         createdAt = createdAt,
         updatedAt = updatedAt,
+    )
+
+    private fun JobAttempt.toResponse() = JobAttemptResponse(
+        attemptNo, startedAt, endedAt, outcome, errorCode, problems.map { JobProblemResponse(it.code, it.sceneNo) },
     )
 }

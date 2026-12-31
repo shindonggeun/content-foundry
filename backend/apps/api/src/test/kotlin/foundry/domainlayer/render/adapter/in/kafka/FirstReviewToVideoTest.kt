@@ -113,6 +113,22 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals("APPROVED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
     }
 
+    /** 소리가 있다고 적었지만 무음인 장면은 실행기가 재 보고 거절한다. 사람은 작업에서 고칠 장면을 찾는다(P3-59). */
+    @Test
+    fun `a rejected render names the scene to fix`() = startWorkflowApi("FIRST_REVIEW_ACCEPT=true", *TestMinio.settings.toTypedArray()) { api ->
+        val session = user.openSession(api.apiPort)
+        val job = accept(api, session)
+        startRole(env, "orchestrator", *FAST).use {
+            startWorker(rejectInput("""{"code":"SCENE_VOICE_MISSING","sceneNo":2,"message":"장면 원문"}""")).use {
+                eventually { status(api, session, job) == "FAILED" }
+            }
+        }
+        val attempts = get(api, session, "/api/v1/jobs/$job")["attempts"]
+        assertEquals("RENDER_INPUT_REJECTED", attempts.single()["errorCode"].asString())
+        assertEquals("""[{"code":"SCENE_VOICE_MISSING","sceneNo":2}]""", attempts.single()["problems"].toString())
+        assertEquals(false, "원문" in attempts.toString(), "$attempts")
+    }
+
     /** 앱이 만든 음성. 접수한 뒤에 발음 사전을 고치고 음성을 새로 만들어도 확인한 음성이 들어간다(P3-57). */
     @Test
     fun `the voices the person confirmed end up in the video`() = startWorkflowApi("FIRST_REVIEW_ACCEPT=true", *TestMinio.settings.toTypedArray()) { api ->
@@ -243,6 +259,13 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
             process.exit(spawnSync(java, [...options, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1);
         """.trimIndent()
     }
+
+    private fun rejectInput(problem: String) = """
+        import { writeFileSync } from 'node:fs';
+        const failure = { stage: 'INPUT', reason: '거절한 원문', problems: [$problem] };
+        writeFileSync(process.argv[2] + '/out/failure.json', JSON.stringify(failure));
+        process.exit(3);
+    """.trimIndent()
 
     private companion object {
         val FAST = arrayOf("--foundry.relay.poll-interval=100ms", "--foundry.recovery.poll-interval=100ms")

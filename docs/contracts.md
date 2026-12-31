@@ -519,6 +519,7 @@
 - 채널 멤버면 볼 수 있다. 목록의 순서는 만든 시각과 작업 ID의 역순이다. 쪽을 넘기는 사이 상태가 바뀐 작업은 `status`로 거른 다음 쪽에서 빠지거나 새로 나올 수 있다.
 - `subjectType`은 `CHANNEL`, `TOPIC`, `REVISION` 가운데 하나다. `REVISION`이면 `contentId`와 `revisionId`만, `TOPIC`이면 `topicId`만 있다. `contentId`로 거르면 지난 revision의 작업도 나온다. `topicId`로 거르면 그 주제가 대상인 작업만 나오고 그 주제로 만든 콘텐츠의 작업은 나오지 않는다. 그래서 둘을 함께 보내면 빈 목록이다. 이 채널의 콘텐츠나 주제가 아니면 없는 것과 같게 빈 목록이다.
 - 실패한 이유는 `lastErrorCode`와 시도의 `errorCode`에 코드로만 준다. 예외 메시지와 공급사의 응답은 저장하지 않으므로 응답에도 없다.
+- 시도의 `problems`는 `errorCode`만으로 고칠 곳을 알 수 없는 실패의 이유와 장면 번호다. 지금은 합성 작업이 [거절한 이유](media-and-publication.md#거절-이유)만 있고, 그 밖의 시도와 V45 전의 시도는 빈 배열이다. 장면 번호는 그 작업이 쓴 대본의 순서이므로, 작업의 `revisionId`가 지금 대본과 다르면 지금 장면을 가리키지 않는다. 모르는 코드는 `errorCode`로만 안내한다.
 - 서버가 모르는 종류의 작업은 목록에서 뺀다. 새 버전을 배포하는 동안 이전 버전이 답할 때 생긴다.
 - `BLOCKED`와 `APPROVAL_STALE`인 작업은 승인이 무효가 돼 다음 실행을 막은 것이다. `retry`는 409이고 `cancel`만 받는다. 다시 승인하면 새 작업을 만든다.
 
@@ -1091,6 +1092,8 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `JOB_RECONCILED` | `resolution`, `from`, `generation`. 앞의 오류가 있었으면 `lastErrorCode` |
 
 `job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`, `PRODUCTION_HELD`이고 뒤의 셋은 작업에만 있다. `PRODUCTION_HELD`는 실패가 아니라 전체나 채널을 정지해 [보류한 것](workflow-design.md#정지한-채널의-명령)이다. 나머지는 작업 종류가 정한다. 줄 음성 작업의 코드는 [줄 계획과 줄 음성](speech-narration.md#다시-하는-오류)에 있다.
+
+`job_attempts.problems`(V45)는 실패로 끝난 시도에만 있는 `[{"code", "sceneNo"}]`다. 코드의 형식은 `error_code`와 같고, 같은 것은 합쳐 200개까지 적는다. 넘으면 앞의 것만 남는다. 적을 것이 없으면 null이다. 항목의 모양은 DB가 검사한다.
 
 | `outcome` | 뜻 |
 | --- | --- |

@@ -42,7 +42,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43, V45: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -332,6 +332,49 @@ class PostgresMigrationTest @Autowired constructor(
         assertRejected("job_attempts_end") { insert("job_attempts", attempt(channel, sibling) + ("outcome" to "SUCCEEDED")) }
 
         assertRejected("outbox_events_job_fk") { insert("outbox_events", outbox(channel, foreign)) }
+    }
+
+    /** 읽지 못하는 항목 하나가 채널의 작업 목록을 통째로 실패하게 한다. */
+    @Test
+    fun `problems of an attempt keep a readable shape and belong to a failure`() {
+        val channel = channel()
+        fun ended(outcome: String?, problems: Json?) = insert(
+            "job_attempts",
+            attempt(channel, insertJob(channel)) + mapOf("ended_at" to outcome?.let { EPOCH }, "outcome" to outcome, "problems" to problems),
+        )
+        fun list(vararg items: String) = Json(items.joinToString(",", "[", "]"))
+        fun item(code: String = "\"CAPTION_INVALID\"", sceneNo: String = "1") = """{"code":$code,"sceneNo":$sceneNo}"""
+
+        val valid = list(item(), item(sceneNo = "null"), item(sceneNo = "2147483647"), item("\"${"A".repeat(64)}\""), """{"code":"AB","sceneNo":1,"later":{}}""")
+        listOf("RETRYABLE_ERROR", "PERMANENT_ERROR").forEach { ended(it, valid) }
+        ended("PERMANENT_ERROR", list(*Array(200) { item() }))
+        listOf(null, "SUCCEEDED", "OUTCOME_UNKNOWN", "LEASE_EXPIRED", "CANCELLED").forEach {
+            ended(it, null)
+            assertRejected("job_attempts_problems_failed") { ended(it, valid) }
+        }
+        val wrong = listOf("\"\"", "\"A\"", "\"caption\"", "\"장면 3이 무음\"", "\"${"A".repeat(65)}\"", "1", "null", "[\"AB\"]").map { list(item(code = it)) } +
+            listOf("0", "-1", "1.5", "2147483648", "\"1\"", "[1]").map { list(item(sceneNo = it)) } +
+            listOf(list("""{"code":"AB"}"""), list("""{"sceneNo":1}"""), list(item(), "{}"), list("1"), list(list(item()).text)) +
+            listOf(list(), list(*Array(201) { item() }), Json(item()), Json("null"), Json("\"AB\""))
+        wrong.forEach { problems -> assertRejected("job_attempts_problems_shape") { ended("PERMANENT_ERROR", problems) } }
+    }
+
+    /** V45 는 컬럼 하나를 더한다. 이전 worker 는 그것을 모른 채 시도를 만들고 끝낸다. */
+    @Test
+    fun `attempts written by the previous version still fit after V45`() = inSchema { schema, migrate ->
+        migrate("42")
+        fun writePrevious() = using(schema) {
+            val channel = channel()
+            val job = insertJob(channel)
+            insert("job_attempts", attempt(channel, job))
+            jdbc.sql(
+                "UPDATE job_attempts SET ended_at = clock_timestamp(), outcome = 'PERMANENT_ERROR', error_code = 'TIMELINE_REJECTED' WHERE job_id = ?",
+            ).param(job).update()
+        }
+        writePrevious()
+        migrate("45")
+        writePrevious()
+        assertEquals(2, jdbc.count("$schema.job_attempts WHERE outcome = 'PERMANENT_ERROR' AND problems IS NULL"))
     }
 
     @Test

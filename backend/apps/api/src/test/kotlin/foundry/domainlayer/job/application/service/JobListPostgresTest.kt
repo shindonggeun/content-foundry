@@ -10,7 +10,9 @@ import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
@@ -131,18 +133,21 @@ class JobListPostgresTest @Autowired constructor(
     fun `attempts carry error codes and never the message of a failure`() {
         val job = session.startRun(port, channel)
         val quiet = session.startRun(port, channel)
-        repeat(2) { attempt ->
-            fail(job, generation = attempt + 1)
-            if (attempt == 0) {
-                jdbc.sql("UPDATE jobs SET status = 'READY', dispatch_generation = 2, next_run_at = now() WHERE id = ?").param(job).update()
-            }
-        }
+        fail(job, generation = 1)
+        jdbc.sql("UPDATE jobs SET status = 'READY', dispatch_generation = 2, next_run_at = now() WHERE id = ?").param(job).update()
+        val problems = listOf(JobProblem("SCENE_VOICE_MISSING", 3), JobProblem("VIDEO_SILENT"))
+        fail(job, generation = 2, PermanentJobException("INPUT_REJECTED", IllegalStateException("비밀 응답"), problems))
         val listed = list().items().associateBy { it["jobId"].asString() }
         val attempts = listed.getValue("$job")["attempts"].values()
-        assertEquals(listOf("1 RETRYABLE_ERROR TEMPORARY_1", "2 RETRYABLE_ERROR TEMPORARY_2"), attempts.map {
+        assertEquals(listOf("1 RETRYABLE_ERROR TEMPORARY", "2 PERMANENT_ERROR INPUT_REJECTED"), attempts.map {
             listOf("attemptNo", "outcome", "errorCode").joinToString(" ") { name -> it[name].asString() }
         })
-        assertEquals("TEMPORARY_2", listed.getValue("$job")["lastErrorCode"].asString())
+        // 이유를 나눠 적지 않은 시도는 빈 배열이다(P3-59)
+        assertEquals(
+            listOf("[]", """[{"code":"VIDEO_SILENT","sceneNo":null},{"code":"SCENE_VOICE_MISSING","sceneNo":3}]"""),
+            attempts.map { it["problems"].toString() },
+        )
+        assertEquals("INPUT_REJECTED", listed.getValue("$job")["lastErrorCode"].asString())
         assertEquals(0, listed.getValue("$quiet")["attempts"].size())
         assertFalse("비밀" in listed.toString(), listed.toString())
         assertEquals(listed.getValue("$job"), request(port, "GET", "/api/v1/jobs/$job", *session.headers).json("Job"))
@@ -192,8 +197,10 @@ class JobListPostgresTest @Autowired constructor(
     private fun script(channel: UUID = this.channel) =
         ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = false), channel)
 
-    /** 수락하고 다시 시도할 오류로 끝낸다. 예외의 원인에는 숨길 글이 있다. */
-    private fun fail(job: UUID, generation: Int) {
+    /** 수락하고 [failure] 로 끝낸다. 예외의 원인에는 숨길 글이 있다. */
+    private fun fail(
+        job: UUID, generation: Int, failure: RuntimeException = RetryableJobException("TEMPORARY", cause = IllegalStateException("비밀 응답")),
+    ) {
         val (jobs, inbox) = beans.getBean(JobStore::class.java) to beans.getBean(InboxStore::class.java)
         val ttl = Duration.ofMinutes(1)
         val acceptance = JobAcceptance(
@@ -203,7 +210,7 @@ class JobListPostgresTest @Autowired constructor(
         beans.getBean(TransactionTemplate::class.java).executeWithoutResult {
             val command = JobCommand(UUID.randomUUID(), "trace", channel, 0, job, generation, JobType.DISCOVERY_RUN)
             val accepted = acceptance.accept(command) as AcceptResult.Accepted
-            completion.fail(accepted.job, RetryableJobException("TEMPORARY_$generation", cause = IllegalStateException("비밀 응답")))
+            completion.fail(accepted.job, failure)
         }
     }
 

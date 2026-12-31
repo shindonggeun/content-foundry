@@ -75,7 +75,11 @@ enum class AttemptOutcome {
     SUCCEEDED, RETRYABLE_ERROR, PERMANENT_ERROR, OUTCOME_UNKNOWN, LEASE_EXPIRED, CANCELLED,
 }
 
-/** 실행 중이면 [endedAt] 과 [outcome] 이 null 이다. 이 버전이 모르는 [outcome] 도 읽을 수 있게 적힌 그대로 둔다. */
+/**
+ * 실행 중이면 [endedAt] 과 [outcome] 이 null 이다. 이 버전이 모르는 [outcome] 도 읽을 수 있게 적힌 그대로 둔다.
+ * [problems] 는 이유를 나눠 적은 실패에만 있다.
+ */
 class JobAttempt(
     val attemptNo: Int, val startedAt: Instant, val endedAt: Instant?, val outcome: String?, val errorCode: String?,
+    val problems: List<JobProblem> = emptyList(),
 )

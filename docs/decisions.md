@@ -321,6 +321,18 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 
 증거: `SceneIntakePostgresTest`, `FirstReviewToVideoTest`, `RoleStartupTest`. [접수 규칙](first-approval-production-plan.md#장면-작업의-접수) · [켜기와 끄기](infra-integration.md#장면-작업-켜기와-끄기) · [P3-55](verification-plan.md) · [P3-58](verification-plan.md)
 
+## ADR-099 · 합성이 거절한 이유를 작업의 시도에 적기 (#53)
+
+2026-12-31 채택. 렌더가 거절한 장면 번호와 이유가 로그에만 있어 작업을 보는 사람은 어느 장면을 고칠지 알 수 없다. `job_attempts.problems`(V45)에 코드와 장면 번호만 적고 작업 조회로 답한다.
+
+- **작업이 아니라 시도에 적는다**: 고친 뒤 다시 실행하면 이유가 달라진다. 시도마다 `error_code`가 있는 자리라 같은 문장이 함께 적는다.
+- **테이블을 나누지 않는다**: 시도와 함께 한 번 쓰고 함께 읽으며, 장면이나 코드로 찾지 않는다. 대신 모양을 CHECK로 검사한다. 읽지 못하는 항목 하나가 채널의 작업 목록을 모두 실패하게 하기 때문이다.
+- **job은 렌더의 코드를 모른다**: 형식만 검사하는 `JobProblem`을 두고 뜻은 작업 종류가 정한다. `PermanentJobException`에만 싣는다. 다시 시도하는 실패는 사람이 고칠 것이 아니다.
+- **문장을 적지 않는다**: 실행기의 문장에는 파일 이름과 대본이 섞인다. 1차 확인이 보이는 문장도 그대로 두고 배치의 이유에 코드를 더한다.
+- **영향**: 있던 행은 채우지 않고 조회가 빈 배열로 답한다. 이전 worker는 이 컬럼을 적지 않아 빈 배열로 보일 뿐이다. API가 V45를 적용하기 전에 새 worker가 뜨면 거절만 적지 못해 lease가 끝난 뒤 다시 실행하고 `LEASE_EXPIRED`로 끝난다. 나머지 결과는 그대로 적는다. 이전 버전으로 되돌려도 컬럼은 그대로 둔다.
+
+증거: `JobCompletionPostgresTest`, `PostgresMigrationTest`, `FirstReviewToVideoTest`. [이유의 뜻](media-and-publication.md#거절-이유) · [P3-59](verification-plan.md)
+
 ## ADR-100 · 완성본이 생기면 2차 확인을 알린다 (#53)
 
 2026-12-31 채택. 합성 작업이 완성본을 저장할 때 그 콘텐츠를 가리키는 `SECOND_REVIEW_READY`를 채널의 멤버에게 보낸다. 알림 종류와 형식은 ADR-043의 것을 그대로 쓴다.

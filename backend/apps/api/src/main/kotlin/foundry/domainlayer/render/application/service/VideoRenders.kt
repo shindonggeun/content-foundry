@@ -8,6 +8,7 @@ import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.ImportFormat
 import foundry.domainlayer.asset.domain.model.ImportRules
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.job.domain.model.JobProblem
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.provider.domain.model.SourceMode
@@ -254,7 +255,7 @@ class VideoRenders(
                 RejectedStage.INPUT -> "RENDER_INPUT_REJECTED"
                 RejectedStage.CHECK -> "RENDER_CHECK_FAILED"
             },
-            failure,
+            failure, failure.problems.map { JobProblem(it.code.name, it.sceneNo) },
         )
         is RenderTimeoutException -> RetryableJobException("RENDER_TIMEOUT", cause = failure)
         is RenderMemoryExceededException -> RetryableJobException("RENDER_MEMORY_EXCEEDED", cause = failure)
