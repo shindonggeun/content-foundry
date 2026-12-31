@@ -143,6 +143,8 @@ async function openScript(page: Page) {
   await topicPicker(page).selectOption(content.contentId);
   await page.getByRole('button', { name: 'ChatGPT에서', exact: true }).click();
   await requestField(page).fill(question);
+  await expect(promptField(page)).toBeHidden();
+  await page.getByText('요청 미리보기', { exact: true }).click();
   await expect(promptField(page)).toHaveValue(promptText + question);
 }
 
@@ -220,6 +222,8 @@ test('클립보드 접근이 거절되어도 프롬프트를 직접 복사할 �
   await openScript(page);
 
   await expect(page.getByRole('link', { name: 'ChatGPT 연결 관리' })).toHaveAttribute('href', '/connections');
+  await page.getByText('요청 미리보기', { exact: true }).click();
+  await expect(promptField(page)).toBeHidden();
   await copyButton(page).click();
   await expect(page.getByText(/위 글을 선택해 직접 복사하세요/)).toBeVisible();
   await expect(promptField(page)).toHaveValue(promptText + question);
@@ -249,6 +253,13 @@ test('앱에서 바로 받은 모의 대본을 장면별로 확인한다', async
   await topicPicker(page).selectOption(content.contentId);
   await page.getByRole('button', { name: '앱에서 바로' }).click();
   await requestField(page).fill(question);
+  await expect(page.getByLabel('템플릿 선택')).toHaveCount(0);
+  await page.getByText('템플릿으로 요청 작성').click();
+  await expect(page.getByLabel('템플릿 선택')).toBeVisible();
+  await page.getByText('템플릿으로 요청 작성').click();
+  await expect(page.getByText(outputRule, { exact: false })).toBeHidden();
+  await page.getByText('요청 미리보기', { exact: true }).click();
+  await expect(page.getByText(outputRule, { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'GPT로 보내기' }).click();
   await expect(page.getByRole('article')).toContainText(scene.narration);
   await expect(page.getByRole('button', { name: '답변을 초안으로 저장' })).toBeEnabled();
@@ -288,6 +299,79 @@ for (const width of [360, 1280]) {
     await expectNoOverflow(page);
     expect(sends).toBe(1);
     expect(writes.map(write => write.path)).toEqual([channelApi + '/conversations']);
+    expect(unexpected).toEqual([]);
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`참고 자료 ${width}px · 대본 편집을 유지하고 소재별 요청과 양식을 분리한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { writes, unexpected } = await mockApi(page);
+    const other = { ...content, contentId: randomUUID(), topic: { topicId: randomUUID(), title: '별 이야기' } };
+    const next = { ...conversation, conversationId: randomUUID(), contentId: other.contentId };
+    const followup = { ...messages[0], messageId: randomUUID(), seq: 3, text: '두 번째 요청' };
+    const otherMessages = [
+      { ...messages[0], messageId: randomUUID(), text: '별에 대한 요청' },
+      { ...messages[1], messageId: randomUUID(), text: '# 별 이야기\n밤하늘의 별' },
+    ];
+    const forms = ['인터뷰', '해설'].map(name => ({
+      templateId: randomUUID(), channelId: channel.channelId, name, version: 1, archivedAt: null,
+      body: name + ' 양식 ' + '가'.repeat(100),
+    }));
+    await page.route('**' + channelApi + '/contents', route => route.fulfill({ json: { items: [content, other], nextCursor: null } }));
+    await page.route('**/api/v1/contents/' + other.contentId, route => route.fulfill({ json: other }));
+    await page.route('**' + channelApi + '/conversations?*', route => {
+      const id = new URL(route.request().url()).searchParams.get('contentId');
+      return route.fulfill({ json: { items: [conversation, next].filter(c => c.contentId === id), nextCursor: null } });
+    });
+    await page.route('**' + conversationApi, route => route.fulfill({ json: {
+      conversation, messages: [...messages, followup], nextCursor: null,
+    } }));
+    await page.route('**/api/v1/conversations/' + next.conversationId, route => route.fulfill({ json: {
+      conversation: next, messages: otherMessages, nextCursor: null,
+    } }));
+    await page.route('**' + channelApi + '/prompt-templates', route => route.fulfill({ json: { items: forms, nextCursor: null } }));
+    for (const form of forms) {
+      await page.route('**/api/v1/prompt-templates/' + form.templateId, route => route.fulfill({ json: form }));
+    }
+    const open = async (id: string) => {
+      await page.getByRole('button', { name: '기존 대화에서 고르기' }).click();
+      await page.getByLabel('콘텐츠 대화').selectOption(id);
+      await page.getByRole('button', { name: '답변 2 검토하기' }).click();
+      await page.getByRole('button', { name: '이전 요청과 양식 참고' }).click();
+    };
+    await page.goto(`/scripts?channel=${channel.channelId}&id=${content.contentId}`);
+    await open(conversation.conversationId);
+    const narration = page.getByRole('textbox', { name: '내레이션', exact: true });
+    const title = page.getByLabel('대본 제목');
+    const previous = page.getByRole('combobox', { name: '이전 요청', exact: true });
+    const template = page.getByLabel('참고할 양식');
+    await title.fill('수정한 제목');
+    await narration.fill('수정한 문장');
+    await previous.selectOption(messages[0].messageId);
+    await expect(page.getByText(question, { exact: true })).toBeVisible();
+    await template.selectOption(forms[0].templateId);
+    await expect(page.getByText(forms[0].body)).toBeVisible();
+    await previous.selectOption({ label: '요청 3 · 두 번째 요청' });
+    await template.selectOption(forms[1].templateId);
+    await expect(page.getByText(forms[1].body)).toBeVisible();
+    await expect(page.getByText('두 번째 요청', { exact: true })).toBeVisible();
+    await expect(title).toHaveValue('수정한 제목');
+    await expect(narration).toHaveValue('수정한 문장');
+    await expectNoOverflow(page);
+    await topicPicker(page).selectOption(other.contentId);
+    await open(next.conversationId);
+    await expect(previous).toHaveValue('');
+    await expect(previous).toContainText('별에 대한 요청');
+    await expect(previous).not.toContainText('두 번째 요청');
+    await expect(template).toHaveValue('');
+    await expect(page.getByText(forms[1].body)).toHaveCount(0);
+    await expect(narration).toHaveValue('밤하늘의 별');
+    await expectNoOverflow(page);
+    await topicPicker(page).selectOption(content.contentId);
+    await expect(title).toHaveValue('수정한 제목');
+    await expect(narration).toHaveValue('수정한 문장');
+    expect(writes).toEqual([]);
     expect(unexpected).toEqual([]);
   });
 }
