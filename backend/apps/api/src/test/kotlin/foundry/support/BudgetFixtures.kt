@@ -76,6 +76,12 @@ class TestAccount(
         return pool
     }
 
+    /** 접수는 켜진 계정이 하나일 때만 받는다. 다른 시험이 남긴 같은 공급사와 방식의 계정을 끈다. */
+    fun leaveAlone() {
+        jdbc.sql("UPDATE provider_accounts SET enabled = false WHERE provider = ? AND source_mode = ? AND id <> ?")
+            .params(provider, sourceMode.name, id).update()
+    }
+
     /** [period] 로 이어지는 한도의 기간. 이른 것부터다. */
     fun periods(period: PeriodUnit): List<UUID> =
         jdbc.sql("SELECT id FROM quota_pools WHERE account_id = ? AND period_unit = ? ORDER BY starts_at")

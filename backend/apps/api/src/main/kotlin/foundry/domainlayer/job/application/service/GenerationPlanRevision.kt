@@ -7,6 +7,7 @@ import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
+import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.VersionConflictException
@@ -17,14 +18,15 @@ import java.util.UUID
 
 internal class PlanScene(val narration: String, val videoDurationMs: Int?)
 
+/** [target] 은 이 대본으로 만드는 작업의 대상이다. */
 internal class PlanRevision(
     val channelId: UUID,
-    val approvalId: UUID,
+    val target: JobRevision,
     val priority: List<String>,
     val scenes: List<PlanScene>,
 )
 
-/** 제작 입력을 읽는 동안 새 대본이 기존 승인을 대체하지 못하게 한다. 작업은 만들지 않는다. */
+/** 제작 입력을 읽고 커밋할 때까지 새 대본이 기존 승인을 대체하지 못하게 한다. 여기서 작업을 만들지는 않는다. */
 @Service
 internal class GenerationPlanRevision(
     private val contents: ContentStore,
@@ -50,7 +52,8 @@ internal class GenerationPlanRevision(
             throw ApprovalStaleException()
         }
         return PlanRevision(
-            content.channelId, approval.id, settings.values.productionModePriority.map { it.name },
+            content.channelId, JobRevision(content.id, revisionId, revision.summary.revisionNo, approval.id),
+            settings.values.productionModePriority.map { it.name },
             revision.scenes.sortedBy { it.seq }.map {
                 val scene = it.content
                 PlanScene(scene.narration, scene.durationMs.takeUnless { scene.videoPrompt.isNullOrBlank() })

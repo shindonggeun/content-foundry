@@ -41,7 +41,7 @@ import java.util.UUID
 
 /**
  * 콘텐츠 하나와 그 대본의 주장 연결, 근거와 대본의 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
- * 대본의 작업을 만드는 API 는 아직 없다(#51). [actor] 는 채널의 OWNER 다.
+ * [actor] 는 채널의 OWNER 다.
  */
 class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val channel: UUID) {
     private val jdbc = beans.getBean<JdbcClient>()

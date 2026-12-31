@@ -40,6 +40,7 @@ import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.render.application.service.FinalRenderHandler
 import foundry.domainlayer.search.application.port.out.SearchPort
 import foundry.domainlayer.search.domain.model.SearchProvider
+import foundry.domainlayer.speech.application.service.NarrationJobSettings
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
@@ -321,6 +322,24 @@ class RoleStartupTest {
             val file = context.environment.propertySources.first { "application.yml" in it.name && it.containsProperty(setting) }
             assertEquals("false", StandardEnvironment().resolvePlaceholders("${file.getProperty(setting)}"))
         }
+
+    /** 접수를 켜는 것은 worker 를 준비한 사람뿐이다. 오타를 꺼짐이나 켜짐으로 읽지 않는다. 다른 역할은 읽지 않는다. */
+    @Test
+    fun `narration jobs are accepted only when api is told to`() {
+        fun accepts(vararg args: String) = start("api", "--spring.flyway.enabled=false", *args).use { context ->
+            // start 는 backend/.env 를 덮으려고 빈 값을 넘긴다. 이름이 아예 없을 때의 값은 application.yml 에서 본다
+            val written = context.environment.propertySources.mapNotNull { it.getProperty("foundry.narration.jobs-enabled") }
+            assertTrue("\${NARRATION_JOBS_ENABLED:false}" in written.map { "$it" }, "$written")
+            context.getBean(NarrationJobSettings::class.java).acceptsNew
+        }
+        assertEquals(false, accepts())
+        assertEquals(true, accepts("--NARRATION_JOBS_ENABLED=true"))
+        val failure = assertThrows(Exception::class.java) { accepts("--NARRATION_JOBS_ENABLED=ture") }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.narration" in it.message.orEmpty() }, "$failure")
+        start("worker", "--PROVIDER_MODE=fake", "--NARRATION_JOBS_ENABLED=ture").use {
+            assertEquals(0, it.count<NarrationJobSettings>())
+        }
+    }
 
     /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */
     @Test

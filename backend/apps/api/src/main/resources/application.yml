@@ -91,6 +91,10 @@ foundry:
   claim-links:
     # 대본의 주장 연결을 저장하는 요청을 받을지. worker 와 web 까지 연결을 아는 버전으로 바꾼 뒤에 켠다. API 만 읽는다
     save-enabled: ${CLAIM_LINKS_SAVE_ENABLED:false}
+  # 줄 음성 작업의 접수. API 만 읽는다. true 나 false 로 읽을 수 없으면 API 가 뜨지 않는다
+  narration:
+    # 저장소를 설정한 worker 가 없을 때 켜면 작업이 READY 로 쌓인다. 켜는 순서는 docs/speech-narration.md 에 있다
+    jobs-enabled: ${NARRATION_JOBS_ENABLED:false}
   chatgpt:
     # 토큰 파일을 둘 절대 경로. 비어 있으면 OS 사용자별 기본 폴더다(CredentialFile)
     token-dir: ${CHATGPT_TOKEN_DIR:}

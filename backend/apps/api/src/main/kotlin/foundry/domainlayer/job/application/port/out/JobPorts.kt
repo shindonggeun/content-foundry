@@ -6,6 +6,7 @@ import foundry.domainlayer.job.domain.model.AttemptEnd
 import foundry.domainlayer.job.domain.model.EventEnvelope
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobPosition
+import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.LockedJob
@@ -55,6 +56,9 @@ interface JobStore {
      * 끝날 때까지 끝나지 않은 것으로 본다. 그때까지 앞의 실행은 취소된 줄 모르고 요청을 보낼 수 있다.
      */
     fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean
+
+    /** 대본 승인 [target] 으로 만든 [type] 의 작업과 그 상태. 잠그지 않는다. */
+    fun findStatuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus>
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
     fun lock(jobId: UUID): LockedJob?

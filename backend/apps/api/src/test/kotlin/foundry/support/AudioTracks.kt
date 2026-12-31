@@ -23,8 +23,9 @@ fun JdbcClient.addAsset(
     durationMs: Int? = if (kind == "AUDIO") 60_000 else null,
     status: String = "READY",
     sourceMode: String = "MANUAL_IMPORT",
+    mediaType: String = if (kind == "AUDIO") "audio/mpeg" else "image/png",
 ): UUID = UUID.randomUUID().also {
-    val (mediaType, extension) = if (kind == "AUDIO") "audio/mpeg" to "mp3" else "image/png" to "png"
+    val extension = mapOf("audio/mpeg" to "mp3", "audio/wav" to "wav", "image/png" to "png").getValue(mediaType)
     sql(
         """
         INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,

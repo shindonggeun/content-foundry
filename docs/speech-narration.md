@@ -1,9 +1,10 @@
 # 줄 계획과 줄 음성, 발음 사전 저장
 
-#51의 저장, 계획, 생성, 실행 단계다([ADR-073](decisions.md), [ADR-078](decisions.md)). V32의 테이블과 제약, [발음 사전](speech-pronunciation.md)을 버전으로 읽고 쓰는 서비스, 승인한 대본을 줄로 나눠 트랙으로 저장하는 서비스, 트랙의 한 줄을 음성으로 만들어 저장하는 `NarrationLineGenerator`, 이것을 worker에서 실행하는 작업 종류 `NARRATION_LINE`이 있다.
+#51의 저장, 계획, 생성, 실행 단계다([ADR-073](decisions.md), [ADR-078](decisions.md)). V32의 테이블과 제약, [발음 사전](speech-pronunciation.md)을 버전으로 읽고 쓰는 서비스, 승인한 대본을 줄로 나눠 트랙으로 저장하는 서비스, 트랙의 한 줄을 음성으로 만들어 저장하는 `NarrationLineGenerator`, 이것을 worker에서 실행하는 작업 종류 `NARRATION_LINE`, 그 작업을 접수하는 API가 있다.
 
-- **된다**: `NARRATION_LINE` 작업이 DB에 있으면 저장소를 설정한 worker가 받아 가짜 음성을 만들고 파일과 줄을 저장한다.
-- **아직 안 된다**: 작업을 접수하는 API(`POST /api/v1/revisions/{revisionId}/narration-jobs`)가 없어 화면이나 앱에서 이 작업을 만들 수 없다. 공급사도 가짜(`PROVIDER_MODE=fake`)뿐이라 실제 음성은 만들지 않고 비용도 들지 않는다.
+- **된다**: `POST /api/v1/revisions/{revisionId}/narration-jobs`가 승인한 대본의 문구마다 작업을 접수하고, 저장소를 설정한 worker가 받아 가짜 음성을 만들어 파일과 줄을 저장한다.
+- **기본으로 꺼져 있다**: API의 `NARRATION_JOBS_ENABLED`가 `true`가 아니면 새 작업을 만들지 않고 409로 거절한다. [접수 켜기와 끄기](#접수-켜기와-끄기)의 순서대로 켠다.
+- **아직 안 된다**: 이 요청을 보내는 화면이 없다. 공급사도 가짜(`PROVIDER_MODE=fake`)뿐이라 실제 음성은 만들지 않고 비용도 들지 않는다. 공급사 계정과 가격, 글자 수 한도의 첫 행은 SQL로만 넣는다.
 
 ## 테이블
 
@@ -84,6 +85,36 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 - `commercial_use`는 음색과 요금제로 판정한 값이다. 요금제를 올려도 무료로 만든 음성은 상업 불가로 남고, 키가 달라 새로 만든다.
 - 화면 문구, 승인, 사전 버전은 키에 없다. 읽는 문구가 같으면 음성도 같다. DB는 키의 형식만 보고 계산은 `SpeechVoice.lineKey` 한 곳에서만 한다. 줄은 고칠 수 없어 키와 내용이 어긋나면 그 문장은 계속 틀린 음성을 쓴다. 그래서 새 줄은 키를 따로 받지 않는다. 음성을 만드는 쪽은 보내기 전에 같은 함수로 다시 계산하고, 계획한 뒤 음색 표가 바뀌어 트랙 줄의 키와 다르면 공급사에 보내지 않고 다시 계획하게 한다.
 
+## 작업 접수
+
+`NarrationJobs`가 승인한 대본의 음성이 없는 문구마다 작업을 하나 만든다. 거절과 응답의 규칙은 [줄 음성 작업 접수](contracts.md#줄-음성-작업-접수)에 있다.
+
+```text
+작업 ID = UUID.nameUUIDFromBytes("narration-job-v1:<채널>:<승인>:<line_key>:<round>")
+```
+
+- `round`는 같은 채널, 승인, `line_key`로 앞서 만든 작업의 수다. 마지막 작업이 취소됐거나 사지 않고 실패했을 때만 하나 올려 새로 만든다. 입력에도 넣는다. 빼면 취소한 작업과 업무 키(`jobs_business_key`)가 같아 새 작업을 넣지 못한다.
+- 콘텐츠를 잠그고 시작하므로 같은 대본의 접수는 하나씩 끝난다. 뒤의 요청은 앞의 것이 만든 작업을 돌려준다.
+- 트랙, 작업, 실행 명령, 감사, 멱등 기록이 한 트랜잭션이다. 하나라도 거절하면 모두 남지 않는다.
+- 계정, 가격, 한도는 잠그지 않고 읽는다. 예산 예약은 계정 다음에 콘텐츠를 잠그므로, 콘텐츠를 잡은 채 계정을 기다리면 서로 멈춘다. 접수한 뒤 바뀐 것은 실행할 때 예약이 거절한다.
+
+### 접수 켜기와 끄기
+
+API의 `NARRATION_JOBS_ENABLED`(`foundry.narration.jobs-enabled`)로 켠다. 없거나 비어 있으면 꺼진 것이고, `true`나 `false`로 읽을 수 없는 값이면 API가 뜨지 않는다. 줄 음성을 받는 worker가 없을 때 접수하면 작업이 `READY`로 쌓이기만 하므로, 준비를 확인한 사람이 켠다.
+
+API는 worker가 준비됐는지 스스로 알 수 없다. DB에는 실행한 시도의 `worker_id`만 남고, 쉬고 있는 worker나 그 버전, 저장소 설정은 적히지 않는다. API는 Kafka에 연결하지 않아 구독 그룹도 볼 수 없다.
+
+켜는 순서는 아래와 같다. 앞 단계를 확인한 뒤 다음으로 간다.
+
+1. Kafka에 `job.speech.v1`과 `job.speech.v1.dlt`가 있다. 없으면 orchestrator가 이 명령을 보낼 때마다 몇 초씩 막혀 다른 명령도 늦어진다.
+2. orchestrator가 이 작업 종류를 아는 버전이다. 이전 버전도 명령은 보내지만 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
+3. `STORAGE_*`를 설정한 worker가 떠 있고 그룹 `speech-v1`에 멤버가 있다. `WORKER_TYPES`를 적었으면 `NARRATION_LINE`이 들어 있어야 한다. 확인 방법은 [줄 음성 작업 켜기와 끄기](infra-integration.md#줄-음성-작업-켜기와-끄기)에 있다.
+4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다. 지금 `docker-compose-api.yml`은 이 이름을 넘기지 않으므로 함께 고친다.
+
+끌 때는 값을 지우거나 `false`로 바꾸고 API를 다시 띄운다. API를 다시 띄우지 않고 바로 막으려면 관리자가 [제작 정지](contracts.md#자동-제작-정지-관리자-api)로 공급사 `FAKE`를 멈춘다. 이때는 이미 접수한 작업도 음성을 요청하지 못해, 정지가 이어지면 시도를 다 쓰고 `FAILED`가 된다. 산 것은 없으므로 정지를 푼 뒤 다시 접수한다. 접수와 정지가 겹치면 작업이 하나 더 생길 수 있지만 요청은 나가지 않는다. worker를 이전 버전으로 되돌리거나 `STORAGE_*`를 비우기 전에 먼저 끈다.
+
+꺼져 있어도 새로 만들 작업이 없는 요청은 202다. 끄기 전에 접수한 작업은 그대로 있고, worker가 있으면 끝까지 실행된다. 원하지 않으면 작업을 취소한다. `OWNER`의 `REDISPATCH`는 이 설정을 보지 않는다.
+
 ## 줄 음성 생성
 
 ### 작업
@@ -127,7 +158,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 - `NEEDS_RECONCILIATION`은 OWNER가 `REDISPATCH`해야 다시 실행된다. 정산한 뒤의 저장소 오류도 `RETRY_WAIT`으로 두지 않는다. 자동으로 다시 실행된 쪽이 결과를 잃었으면 사람 없이 한 번 더 산다.
 - lease를 잃거나 종료 유예가 지나면 행을 쓰지 않는다. 보내기 전이면 보내지 않고, 이미 산 음성은 파일로 남겨 다음 실행이 쓴다. 종료 유예가 지난 프로세스가 저장보다 먼저 끝나면 표의 셋째 줄과 같다.
 - 같은 줄의 두 작업이 동시에 오면 뒤의 작업은 `SAME_INPUT_REQUEST_OPEN`으로 물러났다가 3분 간격으로 다시 와 저장된 줄을 읽는다. 구매는 하나다. 앞의 요청이 결과 불명으로 남으면 뒤의 작업은 시도를 다 쓰고 `FAILED`가 된다.
-- 그래도 두 번 사는 틈은 있다. 정산한 요청은 열린 것이 아니라서, 앞의 작업이 정산하고 파일을 저장하기 전에 온 작업은 다시 산다. 앞의 작업이 파일을 끝내 저장하지 못했으면 줄이 저장될 때까지 그렇다. 계정이 다른 두 작업도 서로 보지 못한다. 이때도 파일과 줄은 하나로 모인다.
+- 그래도 두 번 사는 틈은 있다. 정산한 요청은 열린 것이 아니라서, 앞의 작업이 정산하고 파일을 저장하기 전에 온 작업은 다시 산다. 앞의 작업이 파일을 끝내 저장하지 못했으면 줄이 저장될 때까지 그렇다. 계정이 다른 두 작업도 서로 보지 못한다. 새 작업으로 대신한 실패를 `OWNER`가 다시 열면 두 작업이 이렇게 함께 실행될 수 있다. 실제 음색을 열기 전에 막아야 한다. 이때도 파일과 줄은 하나로 모인다.
 - 요청에는 채널이 적히지 않아, 같은 계정을 쓰는 다른 채널의 같은 문구와 음색도 앞의 요청이 끝날 때까지 기다린다. 줄 음성은 채널마다 따로라 그 뒤에 새로 산다.
 
 ### 다시 낸 작업
@@ -224,7 +255,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 | 앞 작업을 기다리는 작업(`WAITING_DEPENDENCY`) | 명령이 나가지 않아 그대로 남는다. 취소로 닫는다 |
 | 실행 중이고 아직 보내지 않은 줄 음성 | 보내기 직전의 승인 확인에서 멈춘다. 제출과 예약 0건 |
 | 실행 중이고 이미 보낸 줄 음성 | 끝까지 받아 정산하고 저장한다. 음성은 승인이 아니라 음색과 문구에 묶여, 둘이 같으면 새 승인도 쓴다 |
-| `NEEDS_RECONCILIATION` 작업과 비용 예약 | 그대로 둔다. `OWNER`가 대조한다. `REDISPATCH`하면 수락할 때 `BLOCKED`가 되어 산 결과를 이어받지 못하고 취소만 남는다. 요청이 열려 있는 동안 같은 문구의 새 작업은 기다리고, 요청을 닫으면 다시 산다. 닫기 전에 `provider_requests`와 공급사 기록을 확인한다 |
+| `NEEDS_RECONCILIATION` 작업과 비용 예약 | 그대로 둔다. `OWNER`가 대조한다. `REDISPATCH`하면 수락할 때 `BLOCKED`가 되어 산 결과를 이어받지 못하고 취소만 남는다. 요청이 열려 있는 동안 같은 계정을 쓰는 같은 문구의 새 작업은 기다리고, 요청을 닫으면 다시 산다. 닫기 전에 `provider_requests`와 공급사 기록을 확인한다 |
 | 트랙 | 남지만 시각을 만들면 `ApprovalStaleException`이다. 새 승인 ID로 다시 계획한다 |
 
 ## 적용과 되돌리기
@@ -247,11 +278,11 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
    하루 단위 행은 기간 규칙을 고칠 수 없다. 예약과 관측이 없으면 지우고 `MONTH`로 다시 넣는다. 쓴 기록이 있으면 지우지 말고 새 migration을 정한 뒤 진행한다. 지금까지 글자 수 한도를 등록하는 절차는 없었다.
 3. 정리한 뒤 새 이미지를 다시 배포한다. 배포 도중 이전 앱에 500,000을 넘는 정책 변경을 보내면 422가 아니라 500이다. 값은 바뀌지 않는다.
 4. 되돌릴 때는 이전 이미지만 배포하고 테이블과 제약은 남긴다. 상한을 올리거나 없애려면 새 migration을 더한다.
-5. 줄 음성 작업에는 migration이 없다. 토픽과 권한을 앱보다 먼저 만든다. 순서와 되돌리기는 [줄 음성 작업 켜기와 끄기](infra-integration.md#줄-음성-작업-켜기와-끄기)에 있다.
+5. 줄 음성 작업과 접수에는 migration이 없다. 접수가 꺼진 채 API를 먼저 배포하고, 켜는 것은 [접수 켜기와 끄기](#접수-켜기와-끄기)를 따른다. 토픽과 권한, 되돌리기는 [줄 음성 작업 켜기와 끄기](infra-integration.md#줄-음성-작업-켜기와-끄기)에 있다.
 
 ## 후속
 
-- 작업을 만드는 API. 작업은 서로 다른 `line_key`마다 하나만 만든다. 정산하고 파일을 저장하지 못한 줄에 새 작업을 만들면 다시 사므로, 앞의 작업을 다시 낸다.
+- 접수를 부르는 화면. 꺼져 있을 때의 409도 이유를 그대로 보여 준다.
 - worker에 실제 공급사 등록. 먼저 [남은 조건](speech-google-chirp.md#실제-연결-전-남은-조건)을 채운다.
 - 60초를 넘은 줄은 이 작업만 멈춘다. DB에 남지 않아 같은 줄로 새 작업을 만들면 다시 산다. 가짜 음성은 599자부터 넘고 계획이 거절하지만, 실제 음성은 더 짧은 문구도 넘을 수 있다.
 - `line_key`가 문구와 맞는지는 DB가 보지 않는다. 줄 음성을 찾는 다른 코드도 `voice_id`와 `spoken_text`가 같은지 확인한다.
@@ -260,5 +291,5 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 ## 검증 (`backend`에서, Docker 필요)
 
 ```sh
-./gradlew :apps:api:test --tests 'foundry.domainlayer.speech.*' --tests '*GeneratedAssetsTest' --tests '*RoleStartupTest' --tests 'foundry.PostgresMigrationTest' --tests '*Budget*'
+./gradlew :apps:api:test --tests 'foundry.domainlayer.speech.*' --tests '*GeneratedAssetsTest' --tests '*AccountSelectionPostgresTest' --tests '*RoleStartupTest' --tests 'foundry.PostgresMigrationTest' --tests '*Budget*'
 ```
