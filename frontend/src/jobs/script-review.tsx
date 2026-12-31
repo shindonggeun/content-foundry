@@ -10,6 +10,7 @@ import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
 import { button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
+import { ApprovalContext } from './approval-context';
 
 type Props = {
   revision: Revision;
@@ -58,6 +59,7 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
       ) : (
         <p role="status">이전 버전과 비교하고 있습니다</p>
       )}
+      <ApprovalContext revision={revision} />
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
       <ConfirmedAction
         label="대본과 장면 승인"
