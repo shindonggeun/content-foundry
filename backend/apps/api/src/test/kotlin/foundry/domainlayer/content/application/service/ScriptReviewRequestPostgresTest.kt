@@ -56,7 +56,7 @@ import java.util.concurrent.TimeUnit
 private const val REQUESTED = "SCRIPT_REVIEW_REQUESTED"
 private const val CREATED = "CONTENT_REVISION_CREATED"
 
-/** P3-50: 대본 검수의 요청. 콘텐츠를 검수 대기로 한 번만 옮기고 승인은 만들지 않는다. */
+/** P3-51: 대본 검수의 요청. 콘텐츠를 검수 대기로 한 번만 옮기고 승인은 만들지 않는다. */
 @PostgresApiTest
 class ScriptReviewRequestPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
