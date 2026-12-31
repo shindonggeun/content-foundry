@@ -1776,8 +1776,11 @@ test('앱이 만들 장면이 있으면 음성을 모두 들어도 승인을 막
   expect(within(why).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['#scene-2']);
   expect(screen.getByRole('link', { name: '장면 영상 만들기' }).getAttribute('href')).toMatch(/^\/scene-videos\?id=/);
   screen.getByText(/접수하면 앱이 공급사를 불러 그림과 영상을 만듭니다/);
+  // 듣는 것만으로 풀리지 않아 듣기 안내보다 먼저 막힌 것을 알린다
+  screen.getByText(/^지금은 승인할 수 없습니다\./);
+  expect(screen.queryByText(LEFT)).toBeNull();
   await hearAll(user);
-  expect([heard(), canApprove(), screen.queryByText(LEFT), screen.queryByText(/외부 공급사를 부르지 않습니다/)]).toEqual([[1, 2, 3], false, null, null]);
+  expect([heard(), canApprove(), screen.queryByText(/외부 공급사를 부르지 않습니다/)]).toEqual([[1, 2, 3], false, null]);
   server.clips = [uuid(11), uuid(22)];
   await comeBack();
   await waitFor(() => expect(screen.queryByText(/앱이 그림과 영상을 만들 장면이 있어/)).toBeNull());
