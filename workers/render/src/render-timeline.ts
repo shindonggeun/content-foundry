@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {copyFile, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
@@ -14,6 +14,24 @@ import {prepareInputs} from './render-inputs.ts';
 import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
 import {SCENE_EFFECTS_VERSION} from './scene-motion.ts';
 import type {SceneVideoProps} from './scene-video.tsx';
+
+/** 같은 입력으로 다시 해도 같은 거절. INPUT 은 인코딩하기 전, CHECK 는 만든 영상의 자동 검사다. */
+export class RenderRejectedError extends Error {
+  readonly stage: 'INPUT' | 'CHECK';
+
+  constructor(stage: 'INPUT' | 'CHECK', message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.stage = stage;
+  }
+}
+
+async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
+  try {
+    return await check();
+  } catch (cause) {
+    throw new RenderRejectedError('INPUT', cause instanceof Error ? cause.message : String(cause), {cause});
+  }
+}
 
 /** 여러 렌더가 같이 쓰는 번들과 브라우저. */
 export type RenderSession = Awaited<ReturnType<typeof openSession>>;
@@ -53,15 +71,22 @@ export async function withRenderSession<T>(
 async function prepareTimeline(
   {publicDir, shared}: RenderSession, {timelineJson, inputDir, soundPlan}: Omit<RenderRequest, 'name'>,
 ) {
-  const {timeline, ...identity} = resolveTimeline(timelineJson, soundPlan);
-  if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
-  const style = resolveCaptionStyle(timeline);
-  const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
-  await assertSceneVoices(timeline, publicDir);
-  const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
+  const {timeline, identity, style, inputs, voiceOverMusicLu} = await rejecting(async () => {
+    const {timeline, ...identity} = resolveTimeline(timelineJson, soundPlan);
+    if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
+    const style = resolveCaptionStyle(timeline);
+    const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+    await assertSceneVoices(timeline, publicDir);
+    const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
+    return {timeline, identity, style, inputs, voiceOverMusicLu};
+  });
   await writeFile(join(publicDir, fontFile(style.font)), style.bytes);
   const inputProps: SceneVideoProps = captionProps(timeline, style);
-  const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps});
+  const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps}).catch((cause: Error) => {
+    // 자막 크기는 브라우저에서만 잴 수 있다. 그 밖의 실패는 브라우저의 문제일 수 있어 거절로 보지 않는다.
+    const [overflow] = /Caption \d+ at \d+ms does not fit preset [^\n]*/.exec(cause.message) ?? [];
+    throw overflow ? new RenderRejectedError('INPUT', overflow, {cause}) : cause;
+  });
   const {captionBoxes} = composition.props as SceneVideoProps;
   return {timeline, identity, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes: captionBoxes!};
 }
@@ -73,10 +98,14 @@ export interface RenderRequest {
   readonly inputDir: string;
   /** 결과 파일 이름. <name>.mp4 와 <name>.json 을 만든다. */
   readonly name: string;
+  /** 앞 실행이 같은 입력으로 만든 MP4. 인코딩하지 않고 검사와 기록만 다시 한다. */
+  readonly existing?: string;
+  /** 프레임을 그리는 탭 수. 없으면 보이는 코어 수만큼 연다. 메모리는 이 수를 따라 는다. */
+  readonly tabs?: number;
 }
 
 /** 자동 검사를 모두 통과한 MP4 와 기록만 결과 폴더에 옮긴다. */
-export async function renderTimeline(session: RenderSession, {name, ...request}: RenderRequest) {
+export async function renderTimeline(session: RenderSession, {name, existing, tabs, ...request}: RenderRequest) {
   assert.match(name, /^[a-z0-9]+(-[a-z0-9]+)*$/, 'Render name must be a plain file name');
   const started = performance.now();
   const {timeline, identity, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes} =
@@ -85,18 +114,24 @@ export async function renderTimeline(session: RenderSession, {name, ...request}:
 
   const draft = join(session.stage, `${name}.mp4`);
   const encodeStarted = performance.now();
-  await renderMedia({
-    ...session.shared, composition, inputProps,
-    // JPEG 프레임의 전체 범위가 출력에 남지 않도록 BT.709 제한 범위로 변환한다.
-    colorSpace: 'bt709', pixelFormat: 'yuv420p',
-    codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft, concurrency: '100%',
-  });
+  if (existing) {
+    await copyFile(existing, draft);
+  } else {
+    await renderMedia({
+      ...session.shared, composition, inputProps,
+      // JPEG 프레임의 전체 범위가 출력에 남지 않도록 BT.709 제한 범위로 변환한다.
+      colorSpace: 'bt709', pixelFormat: 'yuv420p',
+      codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft, concurrency: tabs ?? '100%',
+    });
+  }
   const encodeMilliseconds = Math.round(performance.now() - encodeStarted);
 
   const checkStarted = performance.now();
   const measured = await measureRender(draft, timeline, captionBoxes);
   const problems = findRenderProblems(timeline, style.preset, measured);
-  if (problems.length) throw new Error(`Render "${name}" failed its checks:\n- ${problems.join('\n- ')}`);
+  if (problems.length) {
+    throw new RenderRejectedError('CHECK', `Render "${name}" failed its checks:\n- ${problems.join('\n- ')}`);
+  }
   const checkMilliseconds = Math.round(performance.now() - checkStarted);
 
   const video = await readFile(draft);
