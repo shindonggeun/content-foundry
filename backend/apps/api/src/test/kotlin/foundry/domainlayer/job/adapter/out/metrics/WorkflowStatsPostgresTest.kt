@@ -3,6 +3,7 @@ package foundry.domainlayer.job.adapter.out.metrics
 import foundry.domainlayer.job.adapter.out.persistence.JdbcWorkflowStats
 import foundry.domainlayer.job.adapter.out.persistence.PENDING_EVENTS_SQL
 import foundry.domainlayer.job.adapter.out.persistence.WorkflowStats
+import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.global.metrics.MetricsSettings
@@ -22,7 +23,9 @@ import org.junit.jupiter.api.extension.ExtendWith
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Duration
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /** P5-05. DB 에서 읽은 작업과 outbox 의 상태. 읽지 못한 것이 밀린 작업이 없는 것으로 보이면 안 된다. */
@@ -89,6 +92,41 @@ class WorkflowStatsPostgresTest @Autowired constructor(private val workflow: Wor
         val sampler = Sampler().apply { gauges.sample() }
         assertEquals(2.0, sampler.values()["foundry.outbox.pending"])
         assertAge(70, sampler, "foundry.outbox.oldest.pending.age")
+    }
+
+    /** PostgreSQL의 CURRENT_TIMESTAMP는 한 트랜잭션 안에서 고정된다. */
+    @Test
+    fun `outbox delay follows the oldest pending event and clears after the last send`(
+        @Autowired transactions: TransactionTemplate,
+        @Autowired outbox: OutboxStore,
+    ) = transactions.executeWithoutResult {
+        fun pending(secondsAgo: Int): UUID {
+            val id = workflow.addEvent("workflow.events.v1")
+            workflow.jdbc.sql(
+                "UPDATE outbox_events SET available_at = CURRENT_TIMESTAMP - ? * INTERVAL '1 second' WHERE event_id = ?",
+            ).params(secondsAgo, id).update()
+            return id
+        }
+
+        val sampler = Sampler()
+        fun assertPending(count: Int, seconds: Int) {
+            sampler.gauges.sample()
+            val values = sampler.values()
+            assertEquals(count.toDouble(), values["foundry.outbox.pending"])
+            assertEquals(seconds.toDouble(), values["foundry.outbox.oldest.pending.age"])
+        }
+
+        val newer = pending(15)
+        val oldest = pending(90)
+        assertPending(2, 90)
+
+        val token = UUID.randomUUID()
+        outbox.claimDue(token, 2, Duration.ofMinutes(1))
+        assertEquals(1, outbox.markSent(token, listOf(oldest)))
+        assertPending(1, 15)
+
+        assertEquals(1, outbox.markSent(token, listOf(newer)))
+        assertPending(0, 0)
     }
 
     /** 보낸 행이 쌓여도 표본이 느려지지 않는다. */
