@@ -13,14 +13,19 @@ import foundry.domainlayer.provider.domain.model.ProviderResult
 import foundry.domainlayer.provider.domain.model.ProviderStatus
 import foundry.domainlayer.provider.domain.model.ResearchInput
 import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.SpeechInput
 import foundry.domainlayer.provider.domain.model.Submission
 import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
 import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.domainlayer.provider.domain.model.requireReadable
+import foundry.domainlayer.provider.domain.model.speechCharacters
 import foundry.global.hash.stableHash
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -64,11 +69,16 @@ class FakeProvider(
     /** 거절, 유실, 중복을 포함해 [submit] 이 불린 횟수. */
     fun submitCount(requestKey: String): Int = submits[requestKey] ?: 0
 
-    override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE)
+    override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE, Capability.SPEECH)
 
-    override fun prepare(request: ProviderRequest): PreparedRequest = when (request.input) {
+    override fun prepare(request: ProviderRequest): PreparedRequest = when (val input = request.input) {
         is ResearchInput -> prepared(request, BigDecimal(2), UsageUnit.CREDITS)
         is ImageInput -> prepared(request, BigDecimal(1), UsageUnit.IMAGES)
+        is SpeechInput -> {
+            require(input.voiceId == VOICE_ID) { "가짜 공급사에 없는 음색입니다" }
+            requireReadable(input.spokenText)
+            prepared(request, speechCharacters(input.spokenText).toBigDecimal(), UsageUnit.CHARACTERS)
+        }
     }
 
     private fun prepared(request: ProviderRequest, estimatedMax: BigDecimal, unit: UsageUnit) =
@@ -104,8 +114,10 @@ class FakeProvider(
         val artifact = when (val input = prepared.request.input) {
             is ResearchInput -> claimPack(input, seed(prepared))
             is ImageInput -> image(input, seed(prepared))
+            is SpeechInput -> silence(input)
         }
-        return ProviderResult(listOf(artifact), receipt(prepared, BigDecimal.ONE))
+        val actual = if (prepared.unit == UsageUnit.CHARACTERS) prepared.estimatedMax else BigDecimal.ONE
+        return ProviderResult(listOf(artifact), receipt(prepared, actual))
     }
 
     override fun find(requestKey: String): Submission? = accepted[requestKey]?.submission
@@ -140,6 +152,16 @@ class FakeProvider(
         return Artifact("image/svg+xml", svg.toByteArray())
     }
 
+    /** 48kHz 16비트 모노 무음. 길이는 speech 의 FakeSpeech 와 같게 200ms 에 글자마다 100ms 를 더한다. */
+    private fun silence(input: SpeechInput): Artifact {
+        val dataSize = (200 + 100 * speechCharacters(input.spokenText)) * 48 * 2
+        val wav = ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN)
+        wav.put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray()).putInt(16)
+        wav.putShort(1).putShort(1).putInt(48_000).putInt(96_000).putShort(2).putShort(16)
+        wav.put("data".toByteArray()).putInt(dataSize)
+        return Artifact("audio/wav", wav.array())
+    }
+
     private fun receipt(prepared: PreparedRequest, actual: BigDecimal) = UsageReceipt(
         requestKey = prepared.requestKey,
         provider = prepared.provider,
@@ -160,6 +182,8 @@ class FakeProvider(
         UUID(hex.substring(0, 16).toULong(16).toLong(), hex.substring(16, 32).toULong(16).toLong())
 
     private companion object {
+        /** channel 의 VOICE_IDS 와 같은 ID 다. 다른 음색을 이것으로 대신하지 않는다. */
+        const val VOICE_ID = "fake-ko"
         val RETRY_AFTER: Duration = Duration.ofSeconds(30)
         val json: JsonMapper = JsonMapper.builder().build()
     }

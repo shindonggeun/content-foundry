@@ -91,7 +91,7 @@ foundry/
 | topic | 주제 | `topics` | auth, channel |
 | content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals` | auth, channel, topic |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
-| speech | 가짜 음성 구간 길이와 승인 자막의 시간 계산 | 없음 | 없음 |
+| speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터 | 없음 | provider |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |

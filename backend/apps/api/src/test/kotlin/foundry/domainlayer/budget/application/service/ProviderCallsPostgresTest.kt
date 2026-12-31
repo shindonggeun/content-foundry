@@ -11,6 +11,7 @@ import foundry.domainlayer.job.domain.model.attemptEnd
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
 import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.ImageInput
 import foundry.domainlayer.provider.domain.model.PreparedRequest
 import foundry.domainlayer.provider.domain.model.ProviderRequest
@@ -20,8 +21,14 @@ import foundry.domainlayer.provider.domain.model.ProviderResult
 import foundry.domainlayer.provider.domain.model.ProviderStatus
 import foundry.domainlayer.provider.domain.model.ProviderUnavailableException
 import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.SpeechInput
+import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.domainlayer.speech.adapter.out.fake.FakeSpeech
+import foundry.domainlayer.speech.adapter.out.googlechirp.FakeSpeechServer
+import foundry.domainlayer.speech.adapter.out.googlechirp.GoogleChirpProvider
 import foundry.global.hash.stableHash
 import foundry.support.BUDGET_NOW
 import foundry.support.PostgresApiTest
@@ -54,6 +61,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -247,6 +255,54 @@ class ProviderCallsPostgresTest @Autowired constructor(
         val failure = assertThrows(PermanentJobException::class.java) { calls(fake).submit(call(1)) }
         assertEquals("BUDGET_EXHAUSTED" to JobStatus.FAILED, failure.errorCode to statusAfter(failure))
         assertEquals(0, fake.submitCount(call(1).requestKey))
+    }
+
+    @Test
+    fun `speech is reserved and settled by characters within its own limit`() {
+        account.price(UsageUnit.CHARACTERS, capability = Capability.SPEECH)
+        val characters = account.pool("8", unit = UsageUnit.CHARACTERS)
+        val fake = provider()
+        fun speech(text: String, job: UUID) = ProviderCall(job, 1, account.id, SpeechInput("fake-ko", text))
+
+        val open = calls(fake).submit(speech("두 초\n😀", job))
+        assertEquals("5/0", jdbc.poolUsage(characters))
+        assertEquals("audio/wav", calls(fake).collect(open)?.artifacts?.single()?.mediaType)
+        assertEquals(listOf("SETTLED") to "0/5", account.states() to jdbc.poolUsage(characters))
+
+        val over = speech("네 글자", newJob())
+        val failure = assertThrows(PermanentJobException::class.java) { calls(fake).submit(over) }
+        assertEquals("BUDGET_EXHAUSTED", failure.errorCode)
+        assertEquals(0, fake.submitCount(over.requestKey))
+        assertEquals(listOf("SETTLED") to "0/5", account.states() to jdbc.poolUsage(characters))
+        assertEquals("0/0", jdbc.poolUsage(pool), "이미지 한도는 그대로다")
+    }
+
+    /** 응답에 온 음성은 어댑터의 메모리에만 있다. 정산 전에 다시 떠서 잃으면 사람에게 넘긴다. */
+    @Test
+    fun `speech lost by a restart before settlement keeps its reservation and is not bought again`() {
+        val google = TestAccount(jdbc, SourceMode.OFFICIAL_API, provider = "GOOGLE", model = "chirp3-hd")
+        google.price(UsageUnit.CHARACTERS, capability = Capability.SPEECH)
+        val characters = google.pool("8", unit = UsageUnit.CHARACTERS)
+        ledger.observe(characters, BigDecimal("8"), BUDGET_NOW, BUDGET_NOW)
+        fun speech(generation: Int) = ProviderCall(job, generation, google.id, SpeechInput("chirp3-hd-kore", "두 초"))
+        FakeSpeechServer().use { server ->
+            val audio = Base64.getEncoder().encodeToString(FakeSpeech().generateWav("두 초"))
+            server.reply("""{"audioContent":"$audio"}""")
+            val first = calls(GoogleChirpProvider(server, clock))
+            val open = first.submit(speech(1))
+
+            val restarted = calls(GoogleChirpProvider(server, clock))
+            assertEquals(open, restarted.submit(speech(2)))
+            val lost = assertThrows(UnknownProviderRequestException::class.java) { restarted.collect(open) }
+            assertEquals(JobStatus.NEEDS_RECONCILIATION, statusAfter(lost))
+            assertEquals(listOf("SUBMITTED") to "3/0", google.states() to jdbc.poolUsage(characters))
+            assertEquals(1, server.calls.size)
+
+            // 결과가 남아 있는 어댑터에서는 현금을 모르는 영수증으로 정산한다
+            assertEquals("audio/wav", first.collect(open)?.artifacts?.single()?.mediaType)
+            assertEquals(listOf("SETTLED") to "0/3", google.states() to jdbc.poolUsage(characters))
+            assertEquals(1, server.calls.size)
+        }
     }
 
     /** 가짜 공급사로 띄운 채 실제 계정의 한도를 쓰지 않는다. */

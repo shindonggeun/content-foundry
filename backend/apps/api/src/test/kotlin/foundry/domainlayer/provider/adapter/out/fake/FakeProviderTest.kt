@@ -13,8 +13,11 @@ import foundry.domainlayer.provider.domain.model.ProviderResult
 import foundry.domainlayer.provider.domain.model.ProviderStatus
 import foundry.domainlayer.provider.domain.model.ResearchInput
 import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.provider.domain.model.SpeechInput
 import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.domainlayer.speech.adapter.out.fake.FakeSpeech
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -39,10 +42,11 @@ class FakeProviderTest {
         UUID.fromString("00000000-0000-4000-8000-000000000002"), 1, "해저 케이블은 \"어떻게\" 고치나?",
     )
     private val image = ImageInput("바다 밑 케이블", 1080, 1920)
+    private val speech = SpeechInput("fake-ko", "두 초")
 
     @Test
     fun `two instances return the same result`() {
-        listOf(research, image).forEach { input ->
+        listOf(research, image, speech).forEach { input ->
             val (first, second) = List(2) { FakeProvider().run(request(input)) }
             assertEquals(first.receipt, second.receipt)
             assertEquals(first.artifacts.map { it.sha256 }, second.artifacts.map { it.sha256 })
@@ -65,10 +69,29 @@ class FakeProviderTest {
     }
 
     @Test
+    fun `speech is silence as long as the timing preview and uses its characters`() {
+        for (text in listOf("두 초", "줄\n바꿈 😀")) {
+            val result = FakeProvider().run(request(speech.copy(spokenText = text)))
+            assertEquals("audio/wav", result.artifacts.single().mediaType)
+            assertArrayEquals(FakeSpeech().generateWav(text), result.artifacts.single().bytes)
+            val characters = BigDecimal(text.codePointCount(0, text.length))
+            assertEquals(
+                Triple(UsageUnit.CHARACTERS, characters, characters),
+                result.receipt.let { Triple(it.unit, it.estimatedMax, it.actual) },
+            )
+        }
+        val refused = listOf(
+            speech.copy(voiceId = "chirp3-hd-kore"), speech.copy(spokenText = ""), speech.copy(spokenText = "가".repeat(1001)),
+            speech.copy(spokenText = "?!… 😀"), speech.copy(spokenText = "가\u0000"),
+        )
+        refused.forEach { assertThrows(IllegalArgumentException::class.java) { FakeProvider().prepare(request(it)) } }
+    }
+
+    @Test
     fun `receipts match the contract and never cost cash`() {
         val schema = Contracts.schema("usage-receipt.schema.json")
         listOf(Scenario.SUCCEED, Scenario.FAIL).forEach { scenario ->
-            listOf(research, image).forEach { input ->
+            listOf(research, image, speech).forEach { input ->
                 val receipt = FakeProvider(scenario).run(request(input)).receipt.toWire()
                 assertEquals(emptySet<String>(), Contracts.violations(schema, receipt))
                 assertEquals("MOCK", receipt["sourceMode"].asString())
@@ -86,7 +109,7 @@ class FakeProviderTest {
         val later = request(research).copy(requestedAt = Instant.parse("2027-01-01T00:00:00Z"))
         assertEquals(prepared.inputHash, provider.prepare(later).inputHash)
         assertNotEquals(prepared.inputHash, provider.prepare(request(research.copy(researchRevision = 2))).inputHash)
-        assertEquals(setOf(Capability.RESEARCH, Capability.IMAGE), provider.capabilities())
+        assertEquals(setOf(Capability.RESEARCH, Capability.IMAGE, Capability.SPEECH), provider.capabilities())
         assertEquals(
             Triple("FAKE", SourceMode.MOCK, "other"),
             FakeProvider(model = "other").prepare(request(image)).let { Triple(it.provider, it.sourceMode, it.model) },
