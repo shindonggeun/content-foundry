@@ -103,7 +103,7 @@ for (const width of [360, 1280]) {
     const confirmation = page.getByRole('group', { name: '대본 반려 확인' });
     await reject.click();
     await expect(confirmation).toBeFocused();
-    await expect(confirmation).toContainText('다시 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다');
+    await expect(confirmation).toContainText('승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다');
     await confirmation.getByLabel('반려 메모 (선택)').fill('두 번째 장면의 자막을 줄이세요');
     expect((await reject.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await expectNoOverflow(page);
@@ -112,6 +112,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByText('대본 준비됨', { exact: true })).toBeVisible();
     const region = page.getByRole('region', { name: '대본 검수 요청' });
     await expect(region).toContainText('반려 메모: 두 번째 장면의 자막을 줄이세요');
+    await expect(region.getByRole('status')).toContainText('대본을 반려했습니다.');
     await expect(region).toBeFocused();
     await expect(reject).toHaveCount(0);
     await expect(page.getByRole('button', { name: '대본과 장면 승인' })).toHaveCount(0);

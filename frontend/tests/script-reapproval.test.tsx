@@ -1,5 +1,5 @@
 import { focusManager } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { components } from '@/api/schema.gen';
 import type { Content } from '@/api/conversations';
@@ -149,9 +149,8 @@ test('유효한 승인이 없으면 알리고, 확인할 영향과 메모를 받
   expect(again.queryByRole('link')).toBeNull();
   await press(APPROVE);
   await user.click(await press(REJECT));
-  within(group(REJECT)).getByText(/다시 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다/);
+  within(group(REJECT)).getByText(/승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다/);
   const notes = screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)');
-  expect(notes.maxLength).toBe(2000);
   // 서버는 NFC 가 아닌 글을 거절한다. macOS 에서 붙여 넣은 한글은 풀어져 있을 수 있다
   await user.type(notes, '  도입이 깁니다 '.normalize('NFD'));
   await user.click(submit(REJECT));
@@ -1042,13 +1041,13 @@ test('409 뒤 이력을 다시 읽는 동안 옛 결정과 버튼을 감추고, 
   await user.click(await press(REJECT));
   await user.type(screen.getByLabelText('반려 메모 (선택)'), '쓰던 메모');
   await user.click(submit(REJECT));
-  await screen.findByText('승인 이력을 다시 읽고 있습니다');
+  await screen.findByText('결정 이력을 다시 읽고 있습니다');
   screen.getByText(/결정을 저장하지 않았습니다/);
   noDecisions();
   restore();
   await act(async () => finish(await api.routes[READ]!({})));
   await screen.findByText('반려 메모: 연도를 확인하세요');
-  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+  expect(screen.queryByText('결정 이력을 다시 읽고 있습니다')).toBeNull();
   await user.click(await press(REJECT));
   expect(screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)').value).toBe('쓰던 메모');
   expect(sent()).toHaveLength(1);
@@ -1061,7 +1060,7 @@ test('409 뒤 이력을 읽지 못하면 알리고 다시 읽은 뒤에만 결�
   await user.click(await press(APPROVE));
   await user.click(submit(APPROVE));
   await screen.findByText(/다시 승인해야 하는지 확인하지 못했습니다/);
-  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+  expect(screen.queryByText('결정 이력을 다시 읽고 있습니다')).toBeNull();
   noDecisions();
   // 다시 읽기가 또 실패해도 막히지 않는다
   await user.click(await press('다시 확인'));
@@ -1096,7 +1095,7 @@ test.each([[false], [true]])('화면으로 돌아와 이력을 다시 읽는 동
   await waitFor(() => expect(api.callsTo(READ)).toHaveLength(reads + 1));
   group(APPROVE);
   screen.getByText(/^이 버전은 /);
-  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+  expect(screen.queryByText('결정 이력을 다시 읽고 있습니다')).toBeNull();
 });
 
 test('재인증을 거친 뒤에도 화면에 보인 마지막 결정의 ID 를 보낸다', async () => {
@@ -1115,4 +1114,22 @@ test('재인증을 거친 뒤에도 화면에 보인 마지막 결정의 ID 를 
   await user.click(await press(`확인하고 ${APPROVE}`));
   await screen.findByText(/^대본을 다시 승인했습니다/);
   expect(sent().map(({ csrf, body }) => [csrf, body.lastDecisionId])).toEqual([['csrf-1', 'approval-1'], ['csrf-2', 'approval-1']]);
+});
+
+test('메모는 다듬은 글자 수로 세고, 넘으면 알리고 보내지 않는다', async () => {
+  const { user, sent } = open(noApproval());
+  await user.click(await press(REJECT));
+  // 풀어진 한글과 이모지는 화면의 길이로 세면 서버보다 많다
+  fireEvent.change(screen.getByLabelText('반려 메모 (선택)'), { target: { value: ` ${'각'.repeat(1998).normalize('NFD')}\t😀 ` } });
+  expect(screen.queryByText(/자입니다\. 줄여야/)).toBeNull();
+  expect(submit(REJECT).getAttribute('aria-disabled')).toBe('false');
+  fireEvent.change(screen.getByLabelText('반려 메모 (선택)'), { target: { value: `${'각'.repeat(1999)}😀나` } });
+  screen.getByText('지금 2001자입니다. 줄여야 반려할 수 있습니다.');
+  await user.click(submit(REJECT));
+  expect(sent()).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText('반려 메모 (선택)'), { target: { value: ` ${'각'.repeat(1998).normalize('NFD')}\t😀 ` } });
+  await user.click(submit(REJECT));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  // 서버는 탭을 거절한다
+  expect(sent()[0]!.body.notes).toBe(`${'각'.repeat(1998)} 😀`);
 });

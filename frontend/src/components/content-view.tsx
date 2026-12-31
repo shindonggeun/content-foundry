@@ -6,7 +6,7 @@ import { denied } from '@/api/jobs';
 import { statuses, useProgress } from '@/jobs/progress';
 import { NOTHING_SENT, ScriptReapproval, type ReapprovalMemory } from '@/jobs/script-reapproval';
 import { NOT_REVIEWED, ScriptReview } from '@/jobs/script-review';
-import { NOT_REQUESTED, ScriptReviewRequest } from '@/jobs/script-review-request';
+import { NOT_REQUESTED, rejectedAt, ScriptReviewRequest } from '@/jobs/script-review-request';
 import { GenerationPlan } from '@/jobs/generation-plan';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -50,7 +50,7 @@ export function ContentView() {
 }
 
 type Conflict = { code: string; revisionNo: number; message: string };
-type ReviewProps = Omit<ComponentProps<typeof ScriptReview>, 'revision' | 'version' | 'channelId' | 'canApprove'>;
+type ReviewProps = Omit<ComponentProps<typeof ScriptReview>, 'revision' | 'version' | 'channelId' | 'canApprove' | 'onRejected'>;
 type PlanProps = {
   refused: ApiError | null;
   onRefused: (error: ApiError | null) => void;
@@ -327,7 +327,15 @@ function Script({ content, revisionNo, version, lines, review, ask, canApprove, 
       {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
       <ScriptReviewRequest content={content} revision={revision} readOnly={readOnly} {...ask} />
       {!readOnly && (canApprove || review.compareFrom !== undefined) && (
-        <ScriptReview key={revision.revisionId} revision={revision} version={content.version} channelId={channelId} canApprove={canApprove} {...review} />
+        <ScriptReview
+          key={revision.revisionId}
+          revision={revision}
+          version={content.version}
+          channelId={channelId}
+          canApprove={canApprove}
+          onRejected={() => ask.onMemory((now) => ({ ...now, last: rejectedAt(content) }))}
+          {...review}
+        />
       )}
     </>
   );

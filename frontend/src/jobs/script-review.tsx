@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient, type QueryClient, type QueryFunction, type QueryKey } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useId, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { newKey, type ApiError, type ProductionSettings } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { decideScript, getContent, getScriptDecisions, type ScriptDecisionBody } from '@/api/conversations';
@@ -11,16 +11,28 @@ import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
 import { localTime } from '@/components/file-parts';
+import { recoverFocus } from '@/components/focus';
 import { useSettings, voiceName } from '@/components/setup-readiness';
 import { button, input, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { ApprovalContext } from './approval-context';
 
-/** 응답을 잃은 결정. 저장됐는지 모른다. 결정이 저장되면 콘텐츠의 버전이 오르므로 at 이 지난 버전이면 이미 결말이 났다. */
-type Lost = { at: number; id: string; key: string; notes: string };
+/** 보낸 결정. before 는 보내기 전의 마지막 결정이다. */
+export type SentDecision = Pick<Decision, 'decision' | 'subjectHash' | 'notes'> & { before: string | null };
+/** 결말을 아직 모르는 결정. 같은 내용(id)을 다시 누르면 같은 키를 쓴다. lost 는 응답을 잃은 것이고, 아니면 아직 답을 기다린다. */
+type Unsettled = SentDecision & { revisionId: string; id: string; key: string; lost: boolean };
 /** 콘텐츠나 새 버전을 다시 읽는 사이 구역이 새로 생겨도 이을 것. 위 화면이 갖는다. */
-export type ReviewMemory = { notes: string; lost: Partial<Record<Decision['decision'], Lost>> };
-export const NOT_REVIEWED: ReviewMemory = { notes: '', lost: {} };
+export type ReviewMemory = {
+  notes: string;
+  /** 메모를 마지막으로 고칠 때 보던 대본의 버전. */
+  notesFor: number | null;
+  sent: Partial<Record<Decision['decision'], Unsettled>>;
+  /** 응답이 역할을 주지 않아 거절된 뒤에야 안다. */
+  forbidden: boolean;
+};
+export const NOT_REVIEWED: ReviewMemory = { notes: '', notesFor: null, sent: {}, forbidden: false };
+export const REVIEWER_ONLY =
+  '대본의 승인과 반려는 이 채널의 REVIEWER 이상만 할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을 새로 여세요.';
 
 type Props = {
   revision: Revision;
@@ -33,6 +45,8 @@ type Props = {
   onDenied: () => void;
   memory: ReviewMemory;
   onMemory: Dispatch<SetStateAction<ReviewMemory>>;
+  /** 반려가 저장됐다. 이 구역은 사라지므로 검수 요청 구역이 알린다. */
+  onRejected: () => void;
   /** 이 구역에서 초점을 둔 요소. 구역이 사라지면 검수 요청 구역이 초점을 받는다. */
   focusedRef: RefObject<Element | null>;
 };
@@ -55,6 +69,17 @@ export const scriptDecisions = (userId: string, revisionId: string) => ({
   queryFn: ({ signal }: { signal: AbortSignal }) => getScriptDecisions(revisionId, signal),
 });
 
+/** 결정 목록은 최근 것부터 이만큼만 온다. */
+const MAX_ITEMS = 100;
+
+/** 응답을 잃은 결정과 같은 것의 자리. 보내기 전의 결정까지만 본다. 목록이 거기까지 닿지 않으면 없다고 할 수 없어 null 이다. */
+export function findLost({ decision, subjectHash, notes, before }: SentDecision, items: Decision[]) {
+  const end = items.findIndex(({ approvalId }) => approvalId === before);
+  const newer = end < 0 ? items : items.slice(0, end);
+  const at = newer.findIndex((item) => item.decision === decision && item.subjectHash === subjectHash && item.notes === notes);
+  return at < 0 && end < 0 && items.length >= MAX_ITEMS ? null : at;
+}
+
 /** 결정을 보내는 사람에게 마지막 결정을 보인다. 보인 것의 ID 를 결정과 함께 보낸다. */
 export function LastDecision({ last, children }: { last?: Decision; children?: ReactNode }) {
   if (!last) return <p className="text-sm text-muted">이 버전에는 아직 승인이나 반려가 없습니다.</p>;
@@ -68,14 +93,15 @@ export function LastDecision({ last, children }: { last?: Decision; children?: R
 }
 
 /** 대본 반려의 확인 단계. 첫 검수와 재승인이 함께 쓴다. */
-export function RejectFields({ revisionNo, notes, onNotes, readOnly }: {
-  revisionNo: number; notes: string; onNotes: (notes: string) => void; readOnly: boolean;
+export function RejectFields({ revisionNo, notes, notesFor, onNotes, readOnly }: {
+  revisionNo: number; notes: string; notesFor?: number | null; onNotes: (notes: string) => void; readOnly: boolean;
 }) {
   const id = useId();
+  const tooLong = notesTooLong(notes);
   return (
     <>
       <p>
-        버전 {revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 다시 승인하려면
+        버전 {revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 승인하려면
         대본 아래에서 검수를 먼저 요청해야 합니다.
       </p>
       <div className="flex flex-col gap-1">
@@ -84,26 +110,36 @@ export function RejectFields({ revisionNo, notes, onNotes, readOnly }: {
           id={id}
           className={`${input} py-2`}
           rows={3}
-          maxLength={2000}
           readOnly={readOnly}
+          aria-invalid={tooLong}
           aria-describedby={`${id}-hint`}
           value={notes}
           onChange={({ target }) => onNotes(target.value)}
         />
-        <p id={`${id}-hint`} className="text-sm text-muted">2000자까지. 결정과 함께 남고 고칠 수 없습니다.</p>
+        <div id={`${id}-hint`} className="text-sm">
+          <p className="text-muted">2000자까지. 결정과 함께 남고 고칠 수 없습니다.</p>
+          {notes && notesFor && notesFor !== revisionNo && (
+            <p>버전 {notesFor}에서 쓴 메모입니다. 버전 {revisionNo}에도 맞는지 확인하세요.</p>
+          )}
+          <p aria-live="polite">{tooLong && `지금 ${lengthOf(notes)}자입니다. 줄여야 반려할 수 있습니다.`}</p>
+        </div>
       </div>
     </>
   );
 }
 
-/** 서버는 NFC 만 받는다. 붙여 넣은 한글은 풀어져 있을 수 있다. */
-export const tidyNotes = (notes: string) => notes.trim().normalize('NFC');
+/** 서버는 NFC 만 받고 탭을 거절한다. 붙여 넣은 글에는 풀어진 한글이나 탭이 있을 수 있다. */
+export const tidyNotes = (notes: string) => notes.replaceAll('\t', ' ').trim().normalize('NFC');
+/** 서버처럼 코드 포인트로 센다. */
+const lengthOf = (notes: string) => [...tidyNotes(notes)].length;
+export const notesTooLong = (notes: string) => lengthOf(notes) > 2000;
 
 export function ScriptReview({
-  revision, version, channelId, canApprove, compareFrom, onRefresh, onDenied, memory, onMemory, focusedRef,
+  revision, version, channelId, canApprove, compareFrom, onRefresh, onDenied, memory, onMemory, onRejected, focusedRef,
 }: Props) {
   const { user } = useSession();
   const client = useQueryClient();
+  const titleId = useId();
   const { contentId, revisionId, revisionNo, scriptSubjectHash } = revision;
   const base = compareFrom && compareFrom < revisionNo ? compareFrom : revisionNo - 1;
   const previous = useQuery({
@@ -139,12 +175,12 @@ export function ScriptReview({
     ]);
     // 이미 승인된 대본이면 서버가 설정의 버전을 보고 다시 승인하는 것으로 받는다. 첫 검수에서는 그렇게 보내지 않는다
     if (content.state !== 'AWAITING_SCRIPT_REVIEW' || content.currentRevision?.revisionId !== revisionId) {
-      const [approve, reject] = [memory.lost.APPROVE, memory.lost.REJECT].map((lost) => lost?.at === version);
-      const lost = reject ? (approve ? '승인이나 반려가' : '반려가') : approve && '승인이';
+      const [approve, reject] = [memory.sent.APPROVE, memory.sent.REJECT].map((sent) => sent?.revisionId === revisionId);
+      const mine = reject ? (approve ? '승인이나 반려가' : '반려가') : approve && '승인이';
       onRefresh({
         code: '보내지 않음', revisionNo,
         message: `${decision === 'APPROVE' ? '승인을' : '반려를'} 보내기 전에 콘텐츠가 바뀌었습니다. ${
-          lost ? `응답을 받지 못한 앞의 ${lost} 저장됐거나, 다른 사람이` : '다른 사람이 먼저'} 결정했거나 새 버전을 저장했을 수 있습니다.`,
+          mine ? `앞에서 보낸 ${mine} 저장됐거나, 다른 사람이` : '다른 사람이 먼저'} 결정했거나 새 버전을 저장했을 수 있습니다.`,
       });
       return '';
     }
@@ -170,20 +206,22 @@ export function ScriptReview({
   }
 
   async function send(body: ScriptDecisionBody, token: string) {
-    const { decision, notes } = body;
+    const { decision, subjectHash, notes = null, lastDecisionId: before } = body;
     const id = JSON.stringify([revisionId, body]);
-    const lost = memory.lost[decision];
-    const retried = lost?.id === id;
-    const key = retried ? lost.key : newKey();
-    const settle = (next?: Lost) => onMemory((now) => ({ ...now, lost: { ...now.lost, [decision]: next } }));
+    const last = memory.sent[decision];
+    const sent = last?.id === id ? last : { decision, subjectHash, notes, before, revisionId, id, key: newKey(), lost: false };
+    const settle = (next?: Unsettled) =>
+      onMemory((now) => (now.sent[decision]?.key === sent.key ? { ...now, sent: { ...now.sent, [decision]: next } } : now));
+    // 답을 기다리는 사이 구역이 새로 생겨도 같은 내용이면 같은 키를 쓰게 먼저 적는다
+    onMemory((now) => ({ ...now, sent: { ...now.sent, [decision]: sent } }));
     try {
-      await decideScript(revisionId, body, token, key);
+      await decideScript(revisionId, body, token, sent.key);
       onMemory(NOT_REVIEWED);
     } catch (failure) {
       const { outcomeUnknown, status } = failure as ApiError;
-      if (outcomeUnknown) settle({ at: version, id, key, notes: notes ?? '' });
-      // 같은 키를 지금 판정해 거절했으니 앞의 결정도 저장되지 않았다
-      else if (retried && (status === 409 || status === 422)) settle();
+      if (outcomeUnknown) settle({ ...sent, lost: true });
+      // 응답을 잃었던 키는 지금 판정한 거절만 결말이다. 그 밖의 거절은 앞의 요청이 어떻게 됐는지 말해 주지 않는다
+      else if (!sent.lost || status === 409 || status === 422) settle(last?.lost && last !== sent ? last : undefined);
       throw failure;
     }
   }
@@ -194,8 +232,7 @@ export function ScriptReview({
       void reread();
       onRefresh({ code: error.code ?? '409', revisionNo, message: error.message });
     } else if (error.code === 'CHANNEL_ACCESS_DENIED') {
-      setFinished(version);
-      onRefresh();
+      onMemory((now) => ({ ...now, forbidden: true }));
     } else if (denied(error)) {
       onDenied();
     } else if (error.outcomeUnknown) {
@@ -203,13 +240,14 @@ export function ScriptReview({
     }
   }
 
-  const available = canApprove && !!decisions.data && !decisions.error && finished !== version && !rejected;
+  const available = canApprove && !!decisions.data && !decisions.error && finished !== version && !rejected && !memory.forbidden;
   const action = (decision: Decision['decision']) => ({
     alwaysRead: true,
     readTarget: () => readTarget(decision),
     onBusyChange: (now: boolean) => setBusy((sending) => (now ? decision : sending === decision ? null : sending)),
     onSuccess: () => {
       setFinished(version);
+      if (decision === 'REJECT') onRejected();
       onRefresh();
     },
     onError,
@@ -217,12 +255,24 @@ export function ScriptReview({
   // 보내기 직전에 읽은 값이 아니라 사람이 확인한 화면의 값이다
   const seen = { subjectVersion: revisionNo, subjectHash: scriptSubjectHash, lastDecisionId: last?.approvalId ?? null };
 
-  // 응답을 잃은 반려가 저장된 뒤 다시 검수하면, 그때 보낸 메모를 새 메모로 남기지 않는다
-  const lostReject = memory.lost.REJECT;
-  const saved = !!lostReject && lostReject.at !== version && last?.decision === 'REJECT' && (last.notes ?? '') === lostReject.notes;
+  // 답을 받지 못한 결정이 저장된 것을 이력에서 찾으면 결말이 났다. 저장된 메모는 새 메모로 남기지 않는다. 해시는 버전마다 다르다
+  const saved = Object.values(memory.sent).find((sent) => sent && (findLost(sent, decisions.data?.items ?? []) ?? -1) >= 0);
   useEffect(() => {
-    if (saved) onMemory((now) => ({ notes: tidyNotes(now.notes) === now.lost.REJECT?.notes ? '' : now.notes, lost: {} }));
+    if (!saved) return;
+    onMemory((now) => ({
+      ...now,
+      sent: { ...now.sent, [saved.decision]: undefined },
+      notes: (tidyNotes(now.notes) || null) === saved.notes ? '' : now.notes,
+    }));
   }, [saved, onMemory]);
+
+  const root = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // 다시 읽는 버튼이 사라졌으면 여기서 되찾는다. 두면 나중에 콘텐츠를 읽을 때 뒤늦게 옮겨진다
+    if (!focusedRef.current || focusedRef.current.isConnected) return;
+    focusedRef.current = null;
+    recoverFocus(root.current, null, { preventScroll: true });
+  });
 
   useEffect(() => {
     if (denied(previous.error) || denied(decisions.error)) onDenied();
@@ -230,6 +280,9 @@ export function ScriptReview({
 
   return (
     <section
+      ref={root}
+      tabIndex={-1}
+      aria-labelledby={titleId}
       className={section}
       onFocus={({ target: element }) => void (focusedRef.current = element)}
       onBlur={({ target: element }) => {
@@ -237,7 +290,7 @@ export function ScriptReview({
         if (document.activeElement !== element) focusedRef.current = null;
       }}
     >
-      <h3 className={sectionHeading}>버전 {revisionNo} 검수</h3>
+      <h3 id={titleId} className={sectionHeading}>버전 {revisionNo} 검수</h3>
       {revisionNo === 1 ? (
         <p>첫 버전입니다. 위 대본과 모든 장면을 확인하세요.</p>
       ) : previous.error ? (
@@ -255,7 +308,7 @@ export function ScriptReview({
         <ErrorNotice error={decisions.error}>
           <p>이 버전에 앞서 내린 결정을 확인하지 못해 승인하거나 반려할 수 없습니다.</p>
           <button type="button" className={button} onClick={() => void decisions.refetch()}>
-            승인 이력 다시 읽기
+            결정 이력 다시 읽기
           </button>
         </ErrorNotice>
       ) : decisions.data ? (
@@ -271,9 +324,10 @@ export function ScriptReview({
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
       {shown.changed && canApprove && (
         <p role="status" className="rounded-lg bg-surface p-4">
-          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌거나 그사이 다른 결정이 있었을 수 있으니 다시 확인한 뒤 결정하세요.
+          대본의 글은 그대로지만 검수할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌거나 그사이 다른 결정이 있었을 수 있으니 다시 확인한 뒤 결정하세요.
         </p>
       )}
+      {canApprove && memory.forbidden && <p>{REVIEWER_ONLY}</p>}
       <ConfirmedAction
         {...action('APPROVE')}
         label="대본과 장면 승인"
@@ -304,6 +358,7 @@ export function ScriptReview({
         label="대본 반려"
         target={targetOf(scriptSubjectHash, undefined, last)}
         available={available && busy !== 'APPROVE'}
+        ready={!notesTooLong(memory.notes)}
         send={(token) => {
           const notes = tidyNotes(memory.notes);
           return send({ ...seen, decision: 'REJECT', ...(notes && { notes }) }, token);
@@ -312,7 +367,8 @@ export function ScriptReview({
         <RejectFields
           revisionNo={revisionNo}
           notes={memory.notes}
-          onNotes={(notes) => onMemory((now) => ({ ...now, notes }))}
+          notesFor={memory.notesFor}
+          onNotes={(notes) => onMemory((now) => ({ ...now, notes, notesFor: revisionNo }))}
           readOnly={busy === 'REJECT'}
         />
       </ConfirmedAction>
@@ -320,7 +376,7 @@ export function ScriptReview({
         <>
           {current.error && <ErrorNotice error={current.error} />}
           <button type="button" className={button} onClick={() => void reread()}>
-            승인 대상 다시 읽기
+            검수 대상 다시 읽기
           </button>
         </>
       )}

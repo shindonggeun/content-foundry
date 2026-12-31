@@ -41,7 +41,7 @@ test('버전 해시가 다른 소재와 설정은 표시하지 않고 승인 권
   const { client } = renderApp(
     <ScriptReview
       revision={script} version={1} channelId={CHANNEL_ID} canApprove={false} onRefresh={() => {}} onDenied={() => {}}
-      memory={NOT_REVIEWED} onMemory={() => {}} focusedRef={{ current: null }}
+      memory={NOT_REVIEWED} onMemory={() => {}} onRejected={() => {}} focusedRef={{ current: null }}
     />,
   );
   client.setQueryData(['content', session().user.userId, script.contentId], withScript('다른 소재', {
