@@ -56,7 +56,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 | `sound-plan.json` | Kotlin | [소리 계획](audio-workflow.md). 없으면 만들지 않는다 |
 | `input/` | Kotlin | 저장소에서 SHA-256을 확인하며 받은 파일 |
 | `existing.mp4` | Kotlin | 앞 실행이 저장소에 올리고 DB에 적기 전에 멈췄을 때 그 영상. 있으면 인코딩하지 않고 검사만 다시 한다 |
-| `out/video.mp4`, `out/video.json` | Node | 자동 검사를 통과한 영상과 기록 |
+| `out/video.mp4`, `out/video.json` | Node | 자동 검사를 통과한 영상과 기록. 기록의 `inputs[].id`로 [2차 확인](contracts.md#2차-확인의-조회)이 권리를 판정하므로 모양을 바꾸면 함께 고친다 |
 | `out/voices.json` | Node | `--voices`의 결과. `narrationLufs`는 400ms 이상인 목소리 중 가장 작은 통합 음량을 내림한 정수다. 잴 목소리가 없거나 들리지 않거나 풀 수 없는 목소리가 있으면 `null`이다. 장면 영상의 목소리면 렌더가 장면 번호와 함께 거절한다 |
 | `out/failure.json` | Node | 거절한 단계(`INPUT`, `CHECK`), 이유 문장, [이유 코드와 장면 번호](#거절-이유) |
 | `tmp/` | Node | 임시 파일과 Chromium 프로필 |
@@ -101,7 +101,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 
 | 현재 상태 | 다음 효과 | 가드 |
 | --- | --- | --- |
-| 최종 영상 승인 | 비공개 업로드 요청 접수 | 채널 및 exact revision·render hash, 권리·공개 정보 검토 |
+| 최종 영상 승인 | 비공개 업로드 요청 접수 | 채널, revision과 완성본의 해시([ADR-095](decisions.md)), 완성본에 든 파일의 지금 권리와 상업 이용 판정. 제목·설명과 공개 정보는 공개 승인이 본다 |
 | 비공개 업로드 중 | 재개 또는 원격 검증 | 채널별 connection 및 lease, 세션·원격 ID·진행 상태 보존 |
 | 비공개 업로드 확인 | 공개 검수 요청 가능 | 업로드 결과 채널과 파일 대조, 원격 처리 완료 |
 | 공개 승인 또는 예약 | 승인 시간에 공개 작업 진입 | 관리자 승인, 예정 시각 및 지역 시간대, 제목·설명·표시·최종 해시 재확인 |

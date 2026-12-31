@@ -94,7 +94,7 @@ foundry/
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
 | speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터, 발음 사전 버전, 승인한 대본의 줄 계획과 트랙, 줄 음성 작업의 접수와 생성, 음성의 상업 이용 판정 | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines` | asset, auth, budget, channel, content, job, provider |
 | production | 1차 확인의 승인 대상 넷과 해시, 접수와 제작의 저장, 접수한 제작이 지금도 유효한지의 판정, 장면마다 그림과 영상을 만드는 작업 | `productions`, `scene_assets`, `scene_regenerations` | asset, auth, budget, channel, content, discovery, job, provider, speech, topic |
-| render | 타임라인 구성과 입력 확인, 렌더 실행기 호출과 자원 한도, 합성 작업의 실행, 완성본 저장 | `renders` | asset, audio, content, job, production, provider, speech, storage |
+| render | 타임라인 구성과 입력 확인, 렌더 실행기 호출과 자원 한도, 합성 작업의 실행, 완성본의 저장과 조회, 완성본에 든 파일 때문에 승인할 수 없는 이유 | `renders` | asset, audio, content, job, production, provider, speech, storage |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |
@@ -104,7 +104,7 @@ foundry/
 | provider | 생성 공급사 포트와 능력 | 없음 | 없음 |
 | budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider |
 | discovery | 소재 출처, 후보, 예약 수집, 조사 회차와 주장 검증, 근거 승인과 그 해시, 유효 판정 | `discovery_*`, `topic_sources`, `topic_candidates`, `claim_*` | auth, channel, connection, content, job, search, topic |
-| publishing | 게시 후보의 문구·출처와 검증된 주장 대조 | 없음 | discovery |
+| publishing | 2차 확인의 조회와 최종 영상 승인의 해시, 승인할 수 없는 이유의 판정, 게시 후보의 문구·출처와 검증된 주장 대조 | 없음 | auth, channel, content, discovery, production, render |
 
 **다른 도메인을 부르는 방법**
 

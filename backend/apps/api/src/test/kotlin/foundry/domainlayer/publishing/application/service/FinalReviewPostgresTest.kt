@@ -1,0 +1,266 @@
+package foundry.domainlayer.publishing.application.service
+
+import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimPlace
+import foundry.domainlayer.content.domain.model.ClaimTarget
+import foundry.domainlayer.content.domain.model.ContentState
+import foundry.global.hash.stableHash
+import foundry.support.AddedRender
+import foundry.support.PostgresApiTest
+import foundry.support.ReviewedProduction
+import foundry.support.TestSession
+import foundry.support.addChannel
+import foundry.support.addMember
+import foundry.support.addRender
+import foundry.support.addUser
+import foundry.support.assertError
+import foundry.support.errorWithoutTraceId
+import foundry.support.json
+import foundry.support.renderRecord
+import foundry.support.request
+import foundry.support.setContentState
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import org.springframework.beans.factory.BeanFactory
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.jdbc.core.simple.JdbcClient
+import tools.jackson.databind.JsonNode
+import java.util.UUID
+
+/** P3-56: 2차 확인의 조회. 지금 제작의 완성본과 승인이 묶을 해시, 승인할 수 없는 이유를 보이고 아무것도 바꾸지 않는다. */
+@PostgresApiTest
+class FinalReviewPostgresTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
+    private val jdbc: JdbcClient,
+    private val passwords: PasswordHasher,
+    beans: BeanFactory,
+) {
+    private val owner = jdbc.addUser(passwords)
+    private val session = owner.openSession(port)
+    private val channel = jdbc.addChannel().also { jdbc.addMember(it, owner, "OWNER") }
+    private val mine = ReviewedProduction(beans, Actor(owner.id, owner.loginId, admin = false), channel)
+
+    @Test
+    fun `there is nothing to review until the video is finished`() {
+        assertNothing()
+        val production = mine.start()
+        assertNothing()
+        jdbc.addRender(mine, production)
+        assertEquals("${production.id}", review()["video"]["productionId"].asString())
+    }
+
+    @Test
+    fun `the finished video is shown with the hash an approval binds`() {
+        mine.start()
+        val production = mine.start()
+        val render = jdbc.addRender(mine, production)
+        clearInputs()
+        jdbc.setContentState(mine.content, ContentState.REVIEW_REQUIRED)
+        val review = review()
+        assertEquals("${mine.content}" to "REVIEW_REQUIRED", review["contentId"].asString() to review["state"].asString())
+        assertEquals(0, review["problems"].size())
+        val expected = mapOf(
+            "renderId" to render.id, "productionId" to production.id, "productionNo" to 2, "revisionId" to mine.revision.id,
+            "revisionNo" to mine.revision.revisionNo, "assetId" to render.assetId, "sha256" to render.sha256, "sizeBytes" to 12345,
+            "durationMs" to 16000, "subjectHash" to hash(production.id, render),
+        ).mapValues { "${it.value}" }
+        assertEquals(expected, expected.mapValues { (name, _) -> review["video"][name].asString() })
+    }
+
+    /** 완성본의 기록에는 합성할 때의 권리가 남지만 판정에 쓰지 않는다. 같은 파일을 다시 만들지 않아도 이유가 사라진다. */
+    @Test
+    fun `the rights of the inputs are judged as they are now`() {
+        val production = mine.start()
+        val render = jdbc.addRender(mine, production)
+        assertEquals(listOf(1, 2), problems().map { it["sceneNo"].asInt() })
+        clearInputs()
+        assertEquals(emptyList<JsonNode>(), problems())
+        setRights(mine.clips[1], "NOT_PUBLISHABLE")
+        assertEquals(listOf(2), problems().map { it["sceneNo"].asInt() })
+        assertEquals(hash(production.id, render), review()["video"]["subjectHash"].asString())
+    }
+
+    /** 완성본에 든 영상을 빼도 완성본에는 남아 있다. 새로 연결한 영상의 권리는 이 완성본과 관계없다. */
+    @Test
+    fun `the files in the video are judged and not the ones linked since`() {
+        jdbc.addRender(mine, mine.start())
+        clearInputs()
+        val used = mine.clips[1]
+        val linked = mine.link(mine.scenes[1])
+        assertWhole("장면 영상이 바뀌었습니다")
+
+        setRights(linked, "CLEARED")
+        setRights(used, "NOT_PUBLISHABLE")
+        assertWhole("장면 영상이 바뀌었습니다", "공개할 수 없는 파일")
+        // 장면에서 뺀 파일은 지울 수 있다
+        jdbc.sql("DELETE FROM assets WHERE id = ?").param(used).update()
+        assertWhole("장면 영상이 바뀌었습니다", "찾을 수 없습니다")
+    }
+
+    /** 기록은 실행기가 적은 것이라 모양을 믿지 않는다. */
+    @Test
+    fun `a video whose record does not say what is in it is blocked`() {
+        clearInputs()
+        val known = """{"id":"${mine.clips[0]}"},{"id":"${mine.clips[1]}"}"""
+        assertEquals(emptyList<String>(), reasons(record = """{"inputs":[$known]}"""))
+        val unknown = listOf(
+            "{}", """{"inputs":null}""", """{"inputs":[]}""", """{"inputs":{"0":{"id":"${mine.clips[0]}"},"1":{"id":"${mine.clips[1]}"}}}""",
+            """{"inputs":[$known,{}]}""", """{"inputs":[$known,"${mine.clips[0]}"]}""", """{"inputs":[$known,{"id":null}]}""",
+            """{"inputs":[$known,{"id":"other"}]}""", """{"inputs":[$known,{"id":"1-1-1-1-1"}]}""",
+        )
+        for (record in unknown) {
+            val reason = reasons(record).single()
+            assertTrue("어떤 파일을 썼는지" in reason, "$record $reason")
+        }
+    }
+
+    @Test
+    fun `a video made from mock files is blocked as a whole`() {
+        jdbc.addRender(mine, mine.start(), mock = true)
+        clearInputs()
+        assertWhole("시험용 파일로 만든 완성본")
+    }
+
+    /** 음원의 권리를 확인하기 전까지 소리 계획의 이름만 있어도 막는다. */
+    @ParameterizedTest
+    @ValueSource(strings = [""""0e9c8b7a-6f5d-4c3b-a291-8071605f4e3d"""", "null", "{}", """"""""])
+    fun `a video with added sound is blocked whatever its record says`(plan: String) {
+        val production = mine.start()
+        val record = renderRecord(mine.clips, soundPlanId = "plan").replace(""""plan"""", plan)
+        val render = jdbc.addRender(mine, production, record = record)
+        clearInputs()
+        assertWhole("소리 계획")
+        val bound = arrayOf("soundPlanId", plan.removeSurrounding("\""))
+        assertEquals(hash(production.id, render, *bound), review()["video"]["subjectHash"].asString())
+    }
+
+    @Test
+    fun `a video with a voice made by the app is blocked as a whole`() {
+        mine.script.reapproveWithOtherVoice(mine.revision)
+        jdbc.addRender(mine, mine.start())
+        clearInputs()
+        assertWhole("앱이 만든 음성")
+    }
+
+    /** 제작이 묶은 대본 승인이 아니면 그 승인이 장면 영상의 목소리를 쓰더라도 이 완성본의 음성은 알 수 없다. */
+    @Test
+    fun `a video whose script approval was replaced or withdrawn is blocked as a whole`() {
+        jdbc.addRender(mine, mine.start())
+        clearInputs()
+        repeat(2) {
+            mine.script.reapproveWithOtherVoice(mine.revision)
+            assertWhole("대본 승인이 지금은 유효하지 않아")
+        }
+        mine.script.decide(mine.revision, ApprovalDecision.REJECT)
+        assertWhole("대본 승인이 지금은 유효하지 않아")
+    }
+
+    /** 대본 승인의 결정은 그대로여도 연결한 근거의 승인이 끝나면 함께 끝난다. */
+    @Test
+    fun `a video whose linked evidence lost its approval is blocked as a whole`() {
+        val claim = mine.script.research(2).first()
+        mine.script.decideEvidence(researchRevision = 2)
+        val linked = mine.script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), claim), researchRevision = 2)
+        mine.script.decide(linked)
+        jdbc.addRender(mine, mine.start())
+        clearInputs()
+        assertEquals(emptyList<JsonNode>(), problems())
+        mine.script.decideEvidence(ApprovalDecision.REJECT, researchRevision = 2)
+        assertWhole("대본 승인이 지금은 유효하지 않아")
+    }
+
+    @Test
+    fun `a video of an earlier production or script is not shown`() {
+        jdbc.addRender(mine, mine.start())
+        val next = mine.start()
+        assertNothing()
+        jdbc.addRender(mine, next)
+        assertEquals("${next.id}", review()["video"]["productionId"].asString())
+        mine.script.edit()
+        assertNothing()
+    }
+
+    @Test
+    fun `only members see it, even after archiving`() {
+        jdbc.addRender(mine, mine.start())
+        val viewer = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "VIEWER") }.openSession(port)
+        val other = jdbc.addUser(passwords).also { jdbc.addMember(jdbc.addChannel(), it, "OWNER") }.openSession(port)
+        for (archived in listOf(null, "contents" to mine.content, "channels" to channel)) {
+            archived?.let { (table, id) -> jdbc.sql("UPDATE $table SET archived_at = now() WHERE id = ?").param(id).update() }
+            assertEquals(review(), review(viewer))
+            // 다른 채널의 주인도 없는 콘텐츠와 같은 답을 받는다
+            val refused = get("${mine.content}", other)
+            assertError(404, "RESOURCE_NOT_FOUND", refused)
+            assertEquals(errorWithoutTraceId(get("${UUID.randomUUID()}", other)), errorWithoutTraceId(refused))
+        }
+        assertError(400, "VALIDATION_FAILED", get("1", session), "contentId")
+    }
+
+    @Test
+    fun `reading changes no row of the channel`() {
+        jdbc.addRender(mine, mine.start())
+        val before = rows()
+        assertTrue(before.getValue("renders").isNotEmpty() && before.getValue("contents").isNotEmpty())
+        review()
+        assertEquals(before, rows())
+    }
+
+    private fun get(content: String, session: TestSession) =
+        request(port, "GET", "/api/v1/contents/$content/final-review", *session.headers)
+
+    private fun review(session: TestSession = this.session): JsonNode = get("${mine.content}", session).json("FinalReview")
+
+    /** 이유는 화면에 그대로 나오므로 코드의 이름이 섞이지 않았는지 언제나 본다. */
+    private fun problems(): List<JsonNode> = review()["problems"].values().toList().onEach {
+        assertFalse(Regex("[A-Za-z_#]").containsMatchIn(it["reason"].asString()), "$it")
+    }
+
+    /** 새 제작을 [record] 로 완성했을 때의 이유. */
+    private fun reasons(record: String): List<String> {
+        jdbc.addRender(mine, mine.start(), record = record)
+        return problems().map { it["reason"].asString() }
+    }
+
+    private fun assertNothing() = review().let { assertEquals(true to 0, it["video"].isNull to it["problems"].size()) }
+
+    /** 문제가 [reasons] 뿐이고 모두 장면이 아니라 완성본 전체의 것이다. */
+    private fun assertWhole(vararg reasons: String) = problems().let { found ->
+        assertEquals(reasons.size, found.size, "$found")
+        found.zip(reasons) { problem, reason ->
+            assertTrue(problem["sceneNo"].isNull && reason in problem["reason"].asString(), "$problem")
+        }
+    }
+
+    private fun hash(production: UUID, render: AddedRender, vararg bound: String): String = stableHash(
+        "approval-final-video-v1", "renderId", "${render.id}", "productionId", "$production", "revisionId", "${mine.revision.id}",
+        "contentHash", mine.revision.contentHash, "outputSha256", render.sha256, "timelineSha256", render.timelineSha256, *bound,
+    )
+
+    /** 장면 영상의 권리를 확인하는 API 는 아직 없다. */
+    private fun clearInputs() = mine.clips.forEach { setRights(it, "CLEARED") }
+
+    private fun setRights(asset: UUID, status: String) =
+        jdbc.sql("UPDATE assets SET rights_status = ? WHERE id = ?").params(status, asset).update()
+
+    /** 채널에 속한 모든 표의 행. 행을 바꾼 트랜잭션도 넣어, 같은 값으로 다시 쓴 것도 찾는다. */
+    private fun rows(): Map<String, List<String>> = jdbc
+        .sql(
+            """
+            SELECT c.table_name FROM information_schema.columns c
+            JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+            WHERE c.table_schema = 'public' AND c.column_name = 'channel_id' AND t.table_type = 'BASE TABLE'
+            """,
+        )
+        .query(String::class.java).list().filterNotNull().associateWith { table ->
+            jdbc.sql("SELECT r.xmin || ' ' || r::text FROM $table r WHERE channel_id = ? ORDER BY 1").param(channel)
+                .query(String::class.java).list().filterNotNull()
+        }
+}

@@ -228,6 +228,34 @@
 - 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 제작 정지 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
 - 답은 202이고 `productionId`, `productionNo`, `finished`, `jobId`, `jobStatus`다. `finished`면 완성본이 있으므로 `jobStatus`로 진행을 판단하지 않는다. 새 키로 다시 보내도 유효한 제작이 합성 중이거나 완성됐으면 그 제작을 답한다.
 
+### 2차 확인의 조회
+
+`GET /api/v1/contents/{contentId}/final-review`가 지금 제작의 완성본(`video`), 최종 영상 승인이 묶을 해시, 승인할 수 없는 이유(`problems`)를 준다. 채널의 멤버면 보관한 콘텐츠도 볼 수 있다. 아무것도 쓰지 않는다. **승인과 반려를 받는 API는 아직 없다.** 묶는 값과 막는 조건을 이렇게 정한 까닭은 [ADR-095](decisions.md)에 있다.
+
+- `video`는 가장 최근 제작의 완성본이다. 아직 완성하지 않았거나 그 뒤에 대본을 고쳤으면 null이다. 이때 `problems`도 비어 있다.
+- `state`가 `REVIEW_REQUIRED`가 아니면 `problems`가 비어 있어도 승인할 수 없다. 완성한 뒤 장면 영상을 바꾸거나 대본을 다시 결정하면 앞 상태로 돌아가 있다.
+- 화면은 `/api/v1/assets/{assetId}/content`로 재생한다. 재생해 준 파일이 `video.assetId`와 다르면 다시 보여 준다.
+- 제작이 묶은 승인 가운데 대본만 지금도 유효한지 본다. 주제, 근거, 제작의 승인이 바뀌었는지는 이 조회로 알 수 없다.
+
+`subjectHash`는 요청 해시와 같은 `길이:값` 모양의 SHA-256이고, 아래 값을 이 순서로 넣는다. 값이 있을 때만 뒤에 더하는 것 말고 규칙을 바꾸면 `approval-final-video-v2`로 올린다.
+
+1. `approval-final-video-v1`, `renderId`, 완성본 ID, `productionId`, 제작 ID, `revisionId`, revision ID, `contentHash`, 내용 해시
+2. `outputSha256`, 완성본 파일의 SHA-256, `timelineSha256`, 렌더에 넣은 타임라인의 SHA-256
+3. 합성에 소리 계획을 썼을 때만 `soundPlanId`와 그 값
+
+`problems`의 `reason`은 화면에 그대로 보이는 문장이다. 지금 장면에 연결한 영상이 아니라 렌더 기록의 `inputs`에 적힌 파일, 곧 완성본에 실제로 든 파일을 본다. 읽을 때마다 그 파일의 지금 값으로 다시 판정하므로 저장해 두고 쓰지 않는다.
+
+| 막는 것 | `sceneNo` |
+| --- | --- |
+| 완성본에 든 파일을 읽을 수 없거나, 모의 파일이거나, `rightsStatus`가 `CLEARED`가 아님 | 그 파일을 연결한 장면마다 하나. 지금 어느 장면에도 없으면 null |
+| 완성본에 든 영상과 지금 장면에 연결한 영상이 다름. 영상이 없는 장면이 있어도 같다 | null |
+| 렌더 기록의 `inputs`가 없거나 비었거나, 파일의 ID로 읽을 수 없는 것이 하나라도 있음 | null |
+| 모의 파일이 들어간 완성본 | null |
+| 렌더 기록에 `soundPlanId`가 있음. 값이 null이거나 ID의 모양이 아니어도 같다 | null |
+| 제작이 묶은 대본 승인의 음성 방식이 `SCENE_VIDEO`가 아니거나, 그 승인이 지금 유효하지 않아 확인할 수 없음 | null |
+
+가져온 장면 영상은 `REVIEW_REQUIRED`로 시작하고 `CLEARED`로 적는 기능이 아직 없다. 그래서 지금은 실제 영상으로 만든 완성본에도 언제나 `problems`가 있다.
+
 ### 줄 음성 작업 접수
 
 `POST /api/v1/revisions/{revisionId}/narration-jobs`는 승인한 대본의 음성을 줄마다 만드는 작업(`NARRATION_LINE`)을 접수한다(#51, [ADR-078](decisions.md)). 이 절은 규칙이고, 이 경로가 동작하는 빌드인지는 [줄 계획과 줄 음성](speech-narration.md)의 첫 문단에 적는다. 헤더와 권한, 버전, 승인, 상태의 판정은 [제작 계획 미리보기](#제작-계획-미리보기)의 1~2와 같다. 멱등 응답은 이 판정을 통과한 뒤에 찾고 범위는 채널·호출자·`startNarrationJobs`다. 본문은 보내지 않는다.
@@ -296,6 +324,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. revision의 제목과 장면은 저장한 뒤 바뀌지 않음 |
 | 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
+| 2차 확인 | `GET /api/v1/contents/{id}/final-review` | 완성본, 승인이 묶을 해시, 승인할 수 없는 이유. 승인과 반려는 아직 받지 않음. [2차 확인의 조회](#2차-확인의-조회) |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
@@ -364,7 +393,7 @@
 
 멤버가 아닌 채널의 자원은 있든 없든 같은 본문의 404로 답한다. 목록에서는 빼고, 객체 URL과 SSE 재접속에도 같은 규칙을 적용한다([ADR-020](decisions.md)).
 
-승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 revision과 내용 해시를 묶고, 주장 연결 묶음이 있으면 연결과 근거 승인도 묶는다. 근거는 조사 회차의 주장, 근거, 검토, 빠진 반박을 묶는다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
+승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 revision과 내용 해시를 묶고, 주장 연결 묶음이 있으면 연결과 근거 승인도 묶는다. 근거는 조사 회차의 주장, 근거, 검토, 빠진 반박을 묶는다. 최종 영상은 완성본·제작·revision과 내용 해시·출력 파일·타임라인·소리 계획을([2차 확인의 조회](#2차-확인의-조회)), 공개는 최종 영상 승인·대상 채널·제목과 설명·AI 공개 표시·공개 범위·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
 
 ### 파일 저장
 
@@ -580,6 +609,7 @@
 | 콘텐츠, revision과 그 차이, 주장 연결, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 접수 | 404 | 403 | 403 | 가능 | 가능 |
+| 2차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 대본 검수 요청 | 404 | 403 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
@@ -1061,7 +1091,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. 합성 작업은 0.4초 이상인 음성의 통합 음량 중 가장 작은 값을 내림해 계획의 `narrationLufs`로 넘긴다. 장면 영상의 목소리를 쓰면 재생하는 구간의 음량에 `sourceAudio.gainDb`를 더한 값도 함께 비교한다. 렌더가 음성마다 비교하므로 평균을 넘기면 작은 음성에서 거절될 수 있다.
 
-`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과에 입력마다 `rightsStatus`와 SHA-256이 남으므로, 최종 영상 승인에서 `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 이 검사는 승인을 만드는 백엔드 작업이 맡고, 줄 음성은 상업 이용 판정(`NarrationCommercialUse`)도 함께 통과해야 한다.
+`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과의 `inputs`에 파일마다 ID와 그때의 `rightsStatus`, SHA-256이 남는다. 최종 영상 승인은 여기 적힌 파일을 찾아 남은 값이 아니라 지금 권리로 판정하고, `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 지금은 [2차 확인의 조회](#2차-확인의-조회)가 그 이유를 보여 준다. 줄 음성은 상업 이용 판정(`NarrationCommercialUse`)도 함께 통과해야 하고, 그 판정을 연결하기 전까지는 앱이 만든 음성을 쓴 완성본을 모두 막는다.
 
 렌더가 끝나면 아래를 검사하고, 하나라도 어긋나면 이유를 모두 적고 결과를 내보내지 않는다.
 
