@@ -205,7 +205,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main/jenkins/README.md)를 따른다. 앱 저장소의 [기존 파이프라인과 Compose](infra-ownership.md#content-foundry에-남기는-파일과-사용처)는 해당 작업이 읽는 입력이다. PR 브랜치는 운영 agent에서 실행하지 않는다.
 
-**Content Foundry API·웹 운영 자동 배포는 2026-12-31 승인됐다.** [전환 작업 #350](https://github.com/shindonggeun/content-foundry/issues/350)에서 [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)의 작업 정의와 원본 저장소 push 트리거를 확인한 뒤 두 작업에 한정해 활성화한다. 최초 점검에서 두 작업은 `main`만 찾도록 되어 있었고 원본 저장소에 push webhook은 없었다. 활성화 확인과 운영 증거는 [#229](https://github.com/shindonggeun/content-foundry/issues/229)에 남긴다.
+**Content Foundry API·웹 운영 자동 배포는 2026-12-31 승인됐다.** [전환 작업 #350](https://github.com/shindonggeun/content-foundry/issues/350)에서 [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)의 작업 정의와 원본 저장소 push 트리거를 확인한 뒤 두 작업에 한정해 활성화한다. 두 작업의 소스를 GitHub Branch Source로 설정하고 원본 저장소의 `main`만 발견하게 한다. 원본 저장소의 push webhook은 HTTPS와 SHA-256 서명 검증을 사용하며, Jenkins에서는 API·웹 작업의 `BranchEventCause`를 확인한다. 활성화 확인과 운영 증거는 [#229](https://github.com/shindonggeun/content-foundry/issues/229)에 남긴다.
 
 - Infra에서 신뢰한 원본 저장소의 `main`만 발견하고, 포크·PR 코드는 운영 노드와 credential에 접근할 수 없게 한다. 저장소 안의 Jenkinsfile 검사만으로 이 경계를 대신할 수 없다. 두 작업 모두 문서 변경까지 포함해 push를 받아야 한다. 오래된 작업이 생략돼도 새 push의 후속 실행이 큐에 남는지 확인한다.
 - 승인 뒤 작업 환경에 `CF_AUTO_DEPLOY=true`를 설정한 경우 push로 시작한 빌드(`jenkins.branch.BranchEventCause`)만 자동으로 받는다. 대기 중 들어온 push 여러 개는 Jenkins가 한 빌드로 합쳐 원인을 여러 개 남기므로, push가 하나 이상이고 나머지도 push나 인덱싱이면 받는다. 인덱싱만 있는 빌드, 수동·예약이 섞인 빌드, 태그, 다른 브랜치와 자동 실행의 수동 파라미터는 거부한다. 전환 전 실제 SCM URL·시작 원인, 전체 Git 이력, 배포 노드의 공개 Git 및 GitHub Actions 읽기, curl·jq와 Vault 권한을 확인한다. 자동 실행을 끌 때는 설정을 해제하고 대기 목록을 확인한다. 교체 중인 실행을 강제 중단하지 않는다.

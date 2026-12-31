@@ -1075,3 +1075,12 @@ P2-55. 주장 연결이 있는 대본은 연결한 조사 회차의 근거 승�
 | 운영 DB | `flyway_schema_history` 읽기 전용 조회. 최근 적용 버전은 V25이며 성공으로 기록됨. 점검 시점의 `main`에는 V36까지 포함 |
 | 운영 작업 | Jenkins 구성에서 API·웹은 원본 저장소의 `main`만 찾는 Git 멀티브랜치 작업으로 확인. GitHub API의 저장소 webhook 조회는 빈 목록 |
 | 남은 운영 검증 | 지원되는 push 경로, 두 작업의 활성화 설정, 배포 전 백업과 격리 검증, 최초 자동 실행의 원인·CI·이미지 revision·Flyway 이력을 [#350](https://github.com/shindonggeun/content-foundry/issues/350)과 [#229](https://github.com/shindonggeun/content-foundry/issues/229)에서 확인 |
+
+## 2026-12-31 · Jenkins webhook 및 Flyway 리허설 (#350)
+
+| 확인 항목 | 실제 결과 |
+| --- | --- |
+| 운영 Jenkins 작업 | 원본 GitHub 저장소의 `main`만 발견하도록 API·웹 소스를 전환했다. 기존 작업 ID와 `main` 작업을 유지했고 이전 정의를 백업했다 |
+| Webhook | 원본 GitHub 저장소에서 push 이벤트를 HTTPS로 전달한다. Jenkins에 SHA-256 서명 검증을 설정한 뒤 GitHub가 보낸 ping이 HTTP 200으로 완료됐다 |
+| Flyway | PostgreSQL 17과 Flyway 11.14.1의 격리 환경에서 V25에 테스트 채널을 넣어 V36까지 11개를 적용했다. 마이그레이션 33개 검증, 기존 테스트 행 보존, 재실행 시 신규 적용 없음 확인 |
+| 최신 SHA | `scripts/jenkins/test-ci.sh`와 `scripts/jenkins/test-deploy.sh`가 4f728123에서 통과했다. CI 대기 중 main 이동, 누적 변경, 최종 이미지 라벨과 복귀를 포함한다 |
