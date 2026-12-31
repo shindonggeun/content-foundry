@@ -36,7 +36,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -149,6 +149,7 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("scene_length", "target_scene_count" to 16)
         rejected("daily_count", "daily_topic_count" to 0)
         rejected("daily_count", "daily_topic_count" to 4)
+        rejected("voice_source", "voice_source" to "NARRATION")
         listOf("discovery_time", "default_publish_time").forEach { rejected("minutes", it to LocalTime.of(7, 0, 1)) }
         val (image, video) = "IMAGE_CENTRIC" to "AI_VIDEO_INCLUDED"
         listOf(emptyArray(), arrayOf("MANUAL"), arrayOf(image, null), arrayOf(image, image), arrayOf(image, video, image))
@@ -660,6 +661,122 @@ class PostgresMigrationTest @Autowired constructor(
             val evidence = mapOf("kind" to "EVIDENCE", "subject_id" to topic, "topic_id" to topic, "revision_id" to null)
             insert("approvals", approvalRow(channel, topic, user()) + evidence)
         }
+    }
+
+    /**
+     * V36 은 있던 행을 채우지 않는다. 음성 방식을 고르지 않은 채널에서는 이전 앱이 새 schema 에서도 그대로 저장하고,
+     * 앞에서 받은 승인으로 줄 계획을 넣을 수 있어야 한다.
+     */
+    @Test
+    fun `rows written by the previous version still fit after V36`() = inSchema { schema, migrate ->
+        migrate("35")
+        fun writePrevious(voice: String?): Map<String, Any?> {
+            lateinit var approval: Map<String, Any?>
+            using(schema) {
+                val channel = channel()
+                insert(PRODUCTION_SETTINGS, mapOf("channel_id" to channel, "version" to 2, "voice_id" to voice))
+                val revision = revision(channel, content(channel))
+                approval = approvalRow(channel, revision, user()) + jdbc.approvedSettings(channel)
+                insert("approvals", approval)
+                insert("approvals", approvalRow(channel, revision, user()) + mapOf("decision_no" to 2, "decision" to "REJECT"))
+                // V30 전의 승인에는 제작 설정이 없다
+                insert("approvals", approvalRow(channel, revision, user()) + ("decision_no" to 3))
+                val topic = topic(channel)
+                insertResearch(channel, topic, 1, UUID.randomUUID())
+                val evidence = mapOf("kind" to "EVIDENCE", "subject_id" to topic, "topic_id" to topic, "revision_id" to null)
+                insert("approvals", approvalRow(channel, topic, user()) + evidence)
+                insert("scene_videos", sceneVideoRow(channel, revision))
+                replaceSceneVideo(channel, revision)
+            }
+            return approval
+        }
+        fun insertTrack(approval: Map<String, Any?>) = using(schema) {
+            val (channel, revision) = approval["channel_id"] to approval["revision_id"]
+            val track = mapOf(
+                "id" to UUID.randomUUID(), "channel_id" to channel, "revision_id" to revision,
+                "script_approval_id" to approval["id"], "voice_id" to approval["voice_id"], "line_count" to 1,
+                "input_hash" to stableHash("track"),
+            )
+            insert("narration_tracks", track)
+            insert(
+                "narration_track_lines",
+                mapOf(
+                    "track_id" to track["id"], "line_no" to 1, "channel_id" to channel, "scene_id" to sceneOf(revision),
+                    "display_text" to "자막", "narration_text" to "내레이션", "spoken_text" to "내레이션",
+                    "line_key" to stableHash("line"),
+                ),
+            )
+        }
+        val before = writePrevious("fake-ko")
+        writePrevious(voice = null)
+        migrate("36")
+        val after = writePrevious("fake-ko")
+        listOf(before, after).forEach(::insertTrack)
+
+        val unrecorded = mapOf(
+            PRODUCTION_SETTINGS to "voice_source IS NULL", "approvals" to "voice_source IS NULL",
+            "scene_videos" to "audio_asset_id IS NULL AND voice_checked_asset_id IS NULL",
+        )
+        assertEquals(listOf(6, 12, 3), unrecorded.map { (table, isEmpty) -> jdbc.count("$schema.$table WHERE $isEmpty") })
+        assertEquals(2, jdbc.count("$schema.approvals WHERE voice_id = 'fake-ko'"))
+    }
+
+    /** P3-34. 방식을 모르는 이전 앱의 저장이 고른 방식을 지우면 다음 승인이 틀린 방식으로 고정된다. */
+    @Test
+    fun `settings saved without a voice source do not erase the chosen one`() {
+        val (untouched, chosen) = List(2) { channel() }
+        fun save(channel: UUID, version: Int, source: String?) =
+            insert(PRODUCTION_SETTINGS, mapOf("channel_id" to channel, "version" to version, "voice_id" to "fake-ko", "voice_source" to source))
+        save(chosen, 2, "SCENE_VIDEO")
+        assertRejected("channel_production_settings_keep_voice_source") { save(chosen, 3, null) }
+        save(chosen, 3, "APP_SPEECH")
+        assertRejected("channel_production_settings_keep_voice_source") { save(chosen, 4, null) }
+        (2..3).forEach { save(untouched, it, null) }
+    }
+
+    /** P3-34. 승인에는 그 설정 버전의 방식만 적힌다. 방식을 고른 채널에서 이전 앱이 한 승인도 거절한다. */
+    @Test
+    fun `an approval keeps the voice source of its settings`() {
+        val (untouched, chosen) = List(2) { channel() }
+        insert(PRODUCTION_SETTINGS, mapOf("channel_id" to chosen, "version" to 2, "voice_id" to "fake-ko", "voice_source" to "SCENE_VIDEO"))
+        fun approval(channel: UUID) =
+            approvalRow(channel, revision(channel, content(channel)), user()) + jdbc.approvedSettings(channel)
+        val (default, video) = approval(untouched) to approval(chosen)
+        val mismatch = "approval does not match channel production settings"
+        assertRejected(mismatch) { insert("approvals", default + ("voice_source" to "SCENE_VIDEO")) }
+        assertRejected(mismatch) { insert("approvals", video) }
+        assertRejected(mismatch) { insert("approvals", video + ("voice_source" to "APP_SPEECH")) }
+        insert("approvals", default)
+        insert("approvals", video + ("voice_source" to "SCENE_VIDEO"))
+
+        // 반려와 설정을 적지 않은 승인에는 방식만 적을 수 없다
+        val bare = approvalRow(chosen, video["revision_id"] as UUID, user()) + mapOf("decision_no" to 2, "voice_source" to "SCENE_VIDEO")
+        listOf("APPROVE", "REJECT").forEach { decision ->
+            assertRejected("approvals_production_settings_complete") { insert("approvals", bare + ("decision" to decision)) }
+        }
+        // 설정에 없는 값은 앞의 트리거가 먼저 거절한다. 트리거를 끈 트랜잭션에서 확인하고 되돌린다
+        assertRejected("approvals_voice_source") {
+            transaction.executeWithoutResult {
+                jdbc.sql("ALTER TABLE approvals DISABLE TRIGGER approval_production_settings").update()
+                insert("approvals", video + mapOf("id" to UUID.randomUUID(), "decision_no" to 2, "voice_source" to "NARRATION"))
+            }
+        }
+    }
+
+    @Test
+    fun `a checked voice needs the recorded sound of the same file`() {
+        val channel = channel()
+        val revision = revision(channel, content(channel))
+        val video = sceneVideoRow(channel, revision)
+        val file = video["asset_id"]
+        fun rejected(vararg changes: Pair<String, Any?>) =
+            assertRejected("scene_videos_voice_needs_audio") { insert("scene_videos", video + changes) }
+        rejected("voice_checked_asset_id" to file)
+        rejected("voice_checked_asset_id" to file, "audio_asset_id" to sceneAsset(channel))
+        insert("scene_videos", video + mapOf("audio_asset_id" to file, "voice_checked_asset_id" to file))
+        // 이전 앱은 파일만 바꾼다. 앞의 기록은 남지만 가리키는 파일이 달라진다
+        replaceSceneVideo(channel, revision)
+        assertEquals(1, jdbc.count("scene_videos WHERE channel_id = ? AND audio_asset_id <> asset_id", channel))
     }
 
     @Test
@@ -1417,6 +1534,23 @@ class PostgresMigrationTest @Autowired constructor(
         insert("assets", it + (if (kind == "AUDIO") AUDIO else IMAGE) + mapOf("status" to "READY", "ready_at" to EPOCH))
         it["id"] as UUID
     }
+
+    /** 첫 장면을 채우는 영상. */
+    private fun sceneAsset(channel: UUID): UUID = UUID.randomUUID().also {
+        insert("assets", asset(channel, it) + mapOf("status" to "READY", "ready_at" to EPOCH, "duration_ms" to 5000))
+    }
+
+    private fun sceneOf(revision: Any?): UUID =
+        jdbc.sql("SELECT id FROM scenes WHERE revision_id = ? AND seq = 1").param(revision).query(UUID::class.java).single()
+
+    private fun sceneVideoRow(channel: UUID, revision: UUID): Map<String, Any?> = mapOf(
+        "scene_id" to sceneOf(revision), "channel_id" to channel, "asset_id" to sceneAsset(channel), "tool" to "MUSE",
+        "visible_watermark" to false, "width" to 720, "height" to 1280, "duration_ms" to 5000,
+    )
+
+    /** V36 의 컬럼을 모르는 앱처럼 파일만 바꾼다. */
+    private fun replaceSceneVideo(channel: UUID, revision: UUID) = jdbc
+        .sql("UPDATE scene_videos SET asset_id = ? WHERE scene_id = ?").params(sceneAsset(channel), sceneOf(revision)).update()
 
     private fun trackRow(channel: UUID, asset: UUID = readyAsset(channel, "AUDIO")): Map<String, Any?> = mapOf(
         "id" to UUID.randomUUID(), "channel_id" to channel, "asset_id" to asset, "kind" to "MUSIC", "title" to "음악",

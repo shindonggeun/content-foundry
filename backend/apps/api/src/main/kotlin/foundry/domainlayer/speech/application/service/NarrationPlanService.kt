@@ -1,5 +1,6 @@
 package foundry.domainlayer.speech.application.service
 
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.application.port.out.PronunciationDictionaryStore
@@ -28,13 +29,16 @@ class NarrationPlanService(
      * 막지 못한다. 트랙은 승인 ID 에 묶이고 돈을 쓰지 않으므로, 음성을 만들기 직전에 유효한 승인인지 다시 본다.
      * 콘텐츠의 상태와 보관 여부도 보지 않는다. 작업을 만들고 수락할 때 확인한다.
      *
-     * @throws ApprovalStaleException 유효한 승인이 없다. 없는 revision 이나 다른 채널의 것도 같다
-     * @throws NarrationPlanRejectedException 음색이 없거나 줄로 나눌 수 없다
+     * @throws ApprovalStaleException 유효한 승인이 없거나 승인에 제작 설정이 없다. 없는 revision 이나 다른 채널의 것도 같다
+     * @throws NarrationPlanRejectedException 앱이 음성을 만들지 않는 승인이거나, 음색이 없거나, 줄로 나눌 수 없다
      */
     @Transactional
     fun plan(channelId: UUID, revisionId: UUID): NarrationTrack {
         val approval = approvals.findEffective(channelId, revisionId) ?: throw ApprovalStaleException()
-        val voiceId = approval.productionSettings?.values?.voiceId ?: throw rejected("승인에 음색이 없습니다")
+        val settings = approval.productionSettings?.values ?: throw ApprovalStaleException()
+        // 장면 영상의 목소리를 쓰기로 한 승인에도 음색이 적혀 있을 수 있다
+        if (settings.voiceSource != VoiceSource.APP_SPEECH) throw rejected("승인한 음성 방식이 장면 영상의 목소리입니다")
+        val voiceId = settings.voiceId ?: throw rejected("승인에 음색이 없습니다")
         val voice = SpeechVoice.find(voiceId) ?: throw rejected("등록되지 않은 음색입니다")
         val dictionary = dictionaries.findLatest(channelId)
         val lines = planNarration(tracks.findScenes(channelId, revisionId), dictionary?.dictionary ?: PronunciationDictionary(), voice)

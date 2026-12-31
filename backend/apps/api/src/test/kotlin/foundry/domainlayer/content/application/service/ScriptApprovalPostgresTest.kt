@@ -5,6 +5,7 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.RevisionDraft
@@ -18,6 +19,7 @@ import foundry.support.TestSession
 import foundry.support.TestUser
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.approvedSettings
 import foundry.support.assertError
 import foundry.support.count
 import foundry.support.decideScript
@@ -141,6 +143,8 @@ class ScriptApprovalPostgresTest @Autowired constructor(
             dailyTopicCount = 3,
             defaultPublishTime = LocalTime.of(19, 30),
             defaultVideoTool = VideoTool.GOOGLE_FLOW,
+            // 음색과 다른 방식이라, 옮기지 않으면 APP_SPEECH 로 읽힌다
+            chosenVoiceSource = VoiceSource.SCENE_VIDEO,
         )
         val saved = settings.save(actor, channel, initial.version, values, "settings-test")
         jdbc.sql("UPDATE channels SET zone_id = 'UTC' WHERE id = ?").param(channel).update()
@@ -194,6 +198,59 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         assertEquals(id, legacy.id)
         assertNull(legacy.productionSettings)
         assertEquals(id.toString(), list().effective())
+    }
+
+    /** P3-34. V36 전의 승인에는 음성 방식이 없다. 그 승인에 적힌 음색으로 읽고 지금 설정은 보지 않는다. */
+    @ParameterizedTest
+    @CsvSource(nullValues = ["-"], value = ["-, SCENE_VIDEO", "fake-ko, APP_SPEECH"])
+    fun `an approval stored before the voice source is read by its voice`(voiceId: String?, source: VoiceSource) {
+        chooseVoice(null, voiceId)
+        jdbc.insertDecision(
+            channel, revision.id, 1, revision.subjectHash, no = 1, "APPROVE", owner.id, jdbc.approvedSettings(channel),
+        )
+        VoiceSource.entries.forEach { chooseVoice(it, "fake-ko") }
+        val values = checkNotNull(requireEffective()?.productionSettings?.values)
+        assertEquals(listOf(null, voiceId, source), listOf(values.chosenVoiceSource, values.voiceId, values.voiceSource))
+    }
+
+    /** P3-35. 설정을 고친 뒤 같은 요청을 그대로 다시 보낼 수 있어야 한다. */
+    @Test
+    fun `app speech without a voice is not approved and leaves nothing`() {
+        chooseVoice(VoiceSource.APP_SPEECH, voiceId = null)
+        val key = randomKey()
+        assertError(422, "UNPROCESSABLE_REQUEST", decide(key = key), "revisionId")
+        assertUndecided()
+        assertEquals(0, jdbc.count("idempotent_requests WHERE channel_id = ? AND operation = 'approveScript'", channel))
+
+        // 권한, 검수한 내용, 상태가 먼저다
+        assertError(403, "CHANNEL_ACCESS_DENIED", decide(session = member("EDITOR")))
+        assertError(409, "APPROVAL_STALE", decide(revision.fields("subjectHash" to "0".repeat(64))))
+        setState(ContentState.SCRIPT_READY)
+        assertError(409, "CONTENT_STATE_CONFLICT", decide())
+        setState(ContentState.AWAITING_SCRIPT_REVIEW)
+
+        chooseVoice(VoiceSource.APP_SPEECH, voiceId = "fake-ko")
+        val approved = decide(key = key)
+        assertEquals(approved.approvalId(), list().effective())
+        assertContent("ASSETS_PENDING", version = 3)
+        // 처음의 답은 그 뒤의 설정과 관계없이 그대로다
+        chooseVoice(VoiceSource.APP_SPEECH, voiceId = null)
+        assertEquals(approved.body(), decide(key = key).body())
+    }
+
+    @Test
+    fun `app speech without a voice can be rejected`() {
+        chooseVoice(VoiceSource.APP_SPEECH, voiceId = null)
+        decide(revision.fields("decision" to "REJECT")).json("Approval", 201)
+        assertContent("SCRIPT_READY", version = 3)
+    }
+
+    @Test
+    fun `scene video voice is approved without a voice id`() {
+        chooseVoice(VoiceSource.SCENE_VIDEO, voiceId = null)
+        decide().json("Approval", 201)
+        val values = checkNotNull(requireEffective()?.productionSettings?.values)
+        assertEquals(VoiceSource.SCENE_VIDEO to null, values.chosenVoiceSource to values.voiceId)
     }
 
     /** 반려한 대본을 고치지 않고 다시 검수할 수 있다. 결정은 덮어쓰지 않고 쌓인다. */
@@ -422,6 +479,14 @@ class ScriptApprovalPostgresTest @Autowired constructor(
             assertEquals(approved, "${read?.id}")
         }
         assertNull(approvals.findEffective(newChannel(port, session), revision.id))
+    }
+
+    /** 고른 적 없는 것으로 되돌리는 API 는 없어 [source] 가 null 이면 고르기 전에만 부른다. */
+    private fun chooseVoice(source: VoiceSource?, voiceId: String?) {
+        val actor = Actor(owner.id, owner.loginId, admin = true)
+        val current = settings.get(actor, channel)
+        val values = current.values.copy(chosenVoiceSource = source, voiceId = voiceId)
+        settings.save(actor, channel, current.version, values, "voice")
     }
 
     private fun effective() = approvals.findEffective(channel, revision.id)

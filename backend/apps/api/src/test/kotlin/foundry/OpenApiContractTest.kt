@@ -10,6 +10,7 @@ import foundry.domainlayer.auth.adapter.`in`.web.CSRF_HEADER
 import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.budget.domain.model.BlockReason
 import foundry.domainlayer.budget.domain.model.RequestState
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.SceneChange
@@ -82,6 +83,7 @@ class OpenApiContractTest @Autowired constructor(
             "TopicStatus" to TopicStatus.entries,
             "ContentState" to ContentState.entries,
             "SceneChange" to SceneChange.entries,
+            "VoiceSource" to VoiceSource.entries,
             "CandidateStatus" to CandidateStatus.entries,
             "SignalKind" to SignalKind.entries,
             "ScoreItem" to ScoreItem.entries,

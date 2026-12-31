@@ -128,6 +128,7 @@ class EvidenceDecisionPostgresTest @Autowired constructor(
         // 채널의 지금 제작 설정과 모두 같아도 받지 않는다
         refused("production_settings_complete", *jdbc.approvedSettings(mine.channel).toList().toTypedArray())
         refused("production_settings_complete", "voice_id" to "voice-a")
+        refused("production_settings_complete", "voice_source" to "APP_SPEECH")
         insert("approvals", mine.row())
         refused("subject_decision_no_key")
         assertEquals(1, decisions(mine).size)

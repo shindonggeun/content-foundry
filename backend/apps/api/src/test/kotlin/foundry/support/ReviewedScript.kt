@@ -128,18 +128,21 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
     }
 }
 
-/** 아직 API 로 만들 수 없는 결정을 넣고 ID 를 돌려준다. [no] 는 이 revision 에 내린 결정의 순번이다. */
+/**
+ * 아직 API 로 만들 수 없는 결정을 넣고 ID 를 돌려준다. [no] 는 이 revision 에 내린 결정의 순번이다.
+ * [settings] 는 [approvedSettings] 로 읽은 제작 설정이고, 없으면 V30 전의 승인처럼 비운다.
+ */
 fun JdbcClient.insertDecision(
     channel: UUID, revision: UUID, revisionNo: Int, subjectHash: String, no: Int, decision: String, actor: UUID,
+    settings: Map<String, Any?> = emptyMap(),
 ): UUID {
     val id = UUID.randomUUID()
-    sql(
-        """
-        INSERT INTO approvals
-            (id, channel_id, kind, subject_id, revision_id, subject_version, subject_hash, decision_no, decision,
-             actor_id, trace_id)
-        VALUES (?, ?, 'SCRIPT', ?, ?, ?, ?, ?, ?, ?, 'trace')
-        """,
-    ).params(id, channel, revision, revision, revisionNo, subjectHash, no, decision, actor).update()
+    val row = settings + mapOf(
+        "id" to id, "channel_id" to channel, "kind" to "SCRIPT", "subject_id" to revision, "revision_id" to revision,
+        "subject_version" to revisionNo, "subject_hash" to subjectHash, "decision_no" to no, "decision" to decision,
+        "actor_id" to actor, "trace_id" to "trace",
+    )
+    sql("INSERT INTO approvals (${row.keys.joinToString()}) VALUES (${row.keys.joinToString { "?" }})")
+        .params(row.values.toList()).update()
     return id
 }

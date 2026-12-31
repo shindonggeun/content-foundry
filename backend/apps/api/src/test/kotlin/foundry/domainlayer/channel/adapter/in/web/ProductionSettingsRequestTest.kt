@@ -48,6 +48,8 @@ class ProductionSettingsRequestTest @Autowired constructor(
             """{"discoveryTime":"07:00:00","defaultPublishTime":"07:60"} | /discoveryTime,/defaultPublishTime""",
             """{"defaultVideoTool":null} | /defaultVideoTool""",
             """{"defaultVideoTool":"INVALID"} | /defaultVideoTool""",
+            """{"voiceSource":null} | /voiceSource""",
+            """{"voiceSource":"NARRATION"} | /voiceSource""",
             """{"productionModePriority":null} | /productionModePriority""",
             """{"productionModePriority":"IMAGE_CENTRIC"} | /productionModePriority""",
             """{"productionModePriority":{"a":"IMAGE_CENTRIC"}} | /productionModePriority""",
@@ -73,6 +75,8 @@ class ProductionSettingsRequestTest @Autowired constructor(
     @ValueSource(
         strings = [
             """{"defaultVideoTool":"GOOGLE_FLOW"}""",
+            """{"voiceSource":"SCENE_VIDEO"}""",
+            """{"voiceSource":"APP_SPEECH"}""",
             """{"voiceId":"a","targetDurationSeconds":30,"targetSceneCount":2,"discoveryTime":"00:00","defaultPublishTime":"23:59"}""",
             """{"targetDurationSeconds":60,"targetSceneCount":20,"dailyTopicCount":3,"productionModePriority":["AI_VIDEO_INCLUDED","IMAGE_CENTRIC"]}""",
         ],

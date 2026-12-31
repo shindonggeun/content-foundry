@@ -67,7 +67,7 @@ class ProductionSettingsPostgresTest @Autowired constructor(
         val settings = get().settings(version = 1)
         assertTrue(settings["usingDefaults"].asBoolean())
         assertEquals(listOf("$channel", "Asia/Seoul"), listOf("channelId", "zoneId").map { settings[it].asString() })
-        assertEquals(settingsBody().put("defaultVideoTool", "MUSE"), settings["settings"])
+        assertEquals(settingsBody().put("defaultVideoTool", "MUSE").put("voiceSource", "SCENE_VIDEO"), settings["settings"])
         assertCommitted(versions = 1)
 
         val unchanged = request(port, "GET", path(channel), *session.headers, "If-None-Match", "\"1\"")
@@ -87,12 +87,37 @@ class ProductionSettingsPostgresTest @Autowired constructor(
         assertCommitted(versions = 3)
     }
 
+    /** P3-34. 이전 화면은 음성 방식을 보내지 않는다. 고른 적이 없으면 음색을 따르고, 고른 뒤에는 그 방식을 유지한다. */
+    @Test
+    fun `saves without a voice source keep the chosen one`() {
+        assertEquals("APP_SPEECH", put(1, changes).settings(version = 2).voiceSource())
+        assertEquals(null to null, chosen(2) to chosen(1))
+
+        assertEquals("SCENE_VIDEO", put(2, """{"voiceId":"fake-ko","voiceSource":"SCENE_VIDEO"}""").settings(version = 3).voiceSource())
+        assertEquals("SCENE_VIDEO", put(3, """{"voiceId":"fake-ko","dailyTopicCount":2}""").settings(version = 4).voiceSource())
+        assertEquals("SCENE_VIDEO" to "SCENE_VIDEO", get().settings(version = 4).voiceSource() to chosen(4))
+        // 음색은 나중에 고를 수 있다. 음색 없는 앱 음성은 승인에서 막는다
+        assertEquals("APP_SPEECH", put(4, """{"voiceSource":"APP_SPEECH"}""").settings(version = 5).voiceSource())
+        assertCommitted(versions = 5)
+    }
+
+    /** P3-34. 지금 쓰는 방식과 같아도 보내면 고른 것이라, 음색을 골라도 바뀌지 않는다. */
+    @Test
+    fun `sending the voice source in use chooses it`() {
+        assertFalse(get().settings(version = 1)["voiceSourceChosen"].asBoolean())
+        val sent = """{"voiceSource":"SCENE_VIDEO"}"""
+        assertTrue(put(1, sent).settings(version = 2)["voiceSourceChosen"].asBoolean())
+        put(2, sent).settings(version = 2)
+        assertEquals("SCENE_VIDEO", put(2, """{"voiceId":"fake-ko"}""").settings(version = 3).voiceSource())
+        assertCommitted(versions = 3)
+    }
+
     /** 제작이 적어 둔 이전 버전은 설정을 바꿔도 그대로 읽힌다. */
     @Test
     fun `saving adds a version and keeps the earlier one`() {
         val saved = put(1, changes).settings(version = 2)
         assertFalse(saved["usingDefaults"].asBoolean())
-        assertEquals(settingsBody(changes).put("defaultVideoTool", "MUSE"), saved["settings"])
+        assertEquals(settingsBody(changes).put("defaultVideoTool", "MUSE").put("voiceSource", "APP_SPEECH"), saved["settings"])
         assertEquals(saved, get().settings(version = 2))
         assertCommitted(versions = 2)
 
@@ -166,6 +191,10 @@ class ProductionSettingsPostgresTest @Autowired constructor(
         assertCommitted(versions = 1)
         put(1, changes).settings(version = 2)
     }
+
+    private fun JsonNode.voiceSource() = this["settings"]["voiceSource"].asString()
+
+    private fun chosen(version: Int) = store.find(channel, version)?.values?.chosenVoiceSource?.name
 
     private fun path(channel: UUID) = "/api/v1/channels/$channel/production-settings"
 

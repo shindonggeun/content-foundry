@@ -5,6 +5,7 @@ import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.global.persistence.instant
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -55,9 +56,10 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
             """
             INSERT INTO channel_production_settings
                 (channel_id, version, voice_id, caption_preset_id, target_duration_seconds, target_scene_count,
-                 production_mode_priority, discovery_time, daily_topic_count, default_publish_time, default_video_tool, created_by)
+                 production_mode_priority, discovery_time, daily_topic_count, default_publish_time, default_video_tool,
+                 voice_source, created_by)
             VALUES (:channelId, :version, :voiceId, :captionPresetId, :duration, :sceneCount,
-                    string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :videoTool, :actorId)
+                    string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :videoTool, :voiceSource, :actorId)
             ON CONFLICT (channel_id, version) DO NOTHING
             """,
         )
@@ -72,6 +74,7 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
         .param("dailyTopicCount", values.dailyTopicCount)
         .param("publishTime", values.defaultPublishTime)
         .param("videoTool", values.defaultVideoTool.name)
+        .param("voiceSource", values.chosenVoiceSource?.name)
         .param("actorId", actorId)
         .update() == 1
 
@@ -88,6 +91,7 @@ class JdbcProductionSettingsStore(private val jdbc: JdbcClient) : ProductionSett
             discoveryTime = getObject("discovery_time", LocalTime::class.java),
             dailyTopicCount = getInt("daily_topic_count"),
             defaultPublishTime = getObject("default_publish_time", LocalTime::class.java),
+            chosenVoiceSource = getString("voice_source")?.let(VoiceSource::valueOf),
         ),
         zoneId = getString("zone_id"),
         usingDefaults = getObject("created_by") == null,

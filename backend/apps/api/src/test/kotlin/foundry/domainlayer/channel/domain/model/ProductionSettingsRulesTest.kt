@@ -25,6 +25,31 @@ class ProductionSettingsRulesTest {
         assertEquals(setOf("voiceId", "captionPresetId"), unknown.problems().keys)
     }
 
+    /** P3-34, P3-35. 고른 적이 없으면 음색 유무로 읽고, 앱이 만들 음색이 없을 때만 승인을 막는다. */
+    @ParameterizedTest
+    @CsvSource(
+        nullValues = ["-"],
+        value = [
+            "-, -, SCENE_VIDEO, true",
+            "-, fake-ko, APP_SPEECH, true",
+            "-, gone-ko, APP_SPEECH, false",
+            "SCENE_VIDEO, -, SCENE_VIDEO, true",
+            "SCENE_VIDEO, fake-ko, SCENE_VIDEO, true",
+            "SCENE_VIDEO, gone-ko, SCENE_VIDEO, true",
+            "APP_SPEECH, -, APP_SPEECH, false",
+            "APP_SPEECH, fake-ko, APP_SPEECH, true",
+            "APP_SPEECH, gone-ko, APP_SPEECH, false",
+        ],
+    )
+    fun `voice source comes from the choice and then from the voice`(
+        chosen: VoiceSource?, voiceId: String?, source: VoiceSource, approvable: Boolean,
+    ) {
+        val values = defaultSettings.copy(chosenVoiceSource = chosen, voiceId = voiceId)
+        assertEquals(source to approvable, values.voiceSource to (values.voiceProblem() == null))
+        // 음색은 나중에 골라도 되므로 저장은 음성 방식을 보지 않는다
+        assertEquals(if (voiceId == "gone-ko") setOf("voiceId") else emptySet(), values.problems().keys)
+    }
+
     @ParameterizedTest
     @CsvSource("30, 10, true", "30, 11, false", "60, 4, true", "60, 3, false")
     fun `scenes average between 3 and 15 seconds`(duration: Int, scenes: Int, accepted: Boolean) {
