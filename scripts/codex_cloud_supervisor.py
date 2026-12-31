@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
 from cloud_supervisor_remote import Remote
+from cloud_supervisor_reporting import REPORT_SETTING, report_after_assignment
 from cloud_supervisor_state import (Store, SupervisorError, authorize, current_thread, journal, lock,
                                     outcome, owner, recover, rows, save, setting, uuid_text, workspace)
 
@@ -105,6 +106,7 @@ class Supervisor:
                     worker["title"] = title
             jobs = rows(db, "SELECT * FROM job ORDER BY added")
             enabled = setting(db, "enabled", False)
+            reporting = setting(db, REPORT_SETTING) or {}
             runner = setting(db, "runner")
             recent = bool(runner and time.time() - runner["heartbeat"] < 35)
             return {
@@ -119,6 +121,9 @@ class Supervisor:
                 "cadence_seconds": CADENCE, "pause": setting(db, "pause", []),
                 "cloud_observation": setting(db, "cloud_observation"),
                               "last_ticks": setting(db, "ticks", {}),
+                              "assignment_reports": bool(registered and reporting.get("thread") == registered["thread"]
+                                                         and reporting.get("generation") == registered["generation"]),
+                              "last_assignment_report": setting(db, "last_assignment_report"),
                               "last_observation_error": setting(db, "last_observation_error")},
                 "policy": {"continuous_delivery": setting(db, "continuous_delivery"),
                            "merge_exclusions": setting(db, "merge_exclusions", []),
@@ -162,6 +167,14 @@ class Supervisor:
                 save(db, "enabled", False)
             elif action == "pause":
                 save(db, "pause", sorted(set(setting(db, "pause", [])) | set(args.roles)))
+            elif action == "assignment-report":
+                configured = setting(db, REPORT_SETTING) or {}
+                if args.mode == "off":
+                    save(db, REPORT_SETTING, None)
+                elif (configured.get("thread"), configured.get("generation")) != (self.thread, registered["generation"]):
+                    latest = db.execute("SELECT COALESCE(MAX(id), 0) FROM effect WHERE kind='dispatch'").fetchone()[0]
+                    save(db, REPORT_SETTING, {"thread": self.thread, "generation": registered["generation"],
+                                              "after": latest})
             elif action == "environment":
                 before = setting(db, "environment", {})
                 revision = args.revision if args.revision is not None or before.get("id") != args.id else before["revision"]
@@ -535,7 +548,10 @@ class Supervisor:
             with self.store.connect() as db:
                 ticks[role]["result"] = result
                 save(db, "ticks", ticks)
-            return result
+        if scheduled and role == "assign":
+            supervisor = Supervisor(self.store, self.remote, registered["thread"])
+            report_after_assignment(supervisor, registered["generation"])
+        return result
 
     def scheduler(self):
         with lock(self.store.root / "scheduler.lock", wait=8):
@@ -602,6 +618,8 @@ def options(argv=None):
                         help="같은 저장소의 기존 감독·예약 작업 확인과 사용자 배정 승인 근거")
     pause = commands.add_parser("pause")
     pause.add_argument("roles", choices=CADENCE, nargs="+")
+    report = commands.add_parser("assignment-report")
+    report.add_argument("mode", choices=("on", "off"))
     tick = commands.add_parser("tick")
     tick.add_argument("role", choices=CADENCE)
     env = commands.add_parser("environment")

@@ -13,9 +13,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from cloud_supervisor_remote import Remote, command
-from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, workspace
+from cloud_supervisor_reporting import report_assignments
+from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, save, workspace
 from codex_cloud_supervisor import Supervisor, launch_scheduler, options, worker_title
-from cloud_supervisor_schedule import merge_open, refresh_workers
+from cloud_supervisor_schedule import assign, merge_open, refresh_workers
 
 
 A = "11111111-1111-4111-8111-111111111111"
@@ -78,6 +79,52 @@ class SupervisorTest(unittest.TestCase):
             refresh_workers(self.old, 1)
         self.remote.cloud_turn.assert_called_once()
         self.assertEqual(self.old.snapshot()["workers"][0]["status"], "IDLE")
+
+    def test_scheduled_assignment_queues_one_ordered_full_roster_report(self):
+        self.prepare()
+        self.assertEqual(self.old.tick("assign"), "SUBMITTED")
+        self.update("assignment-report", "on")
+        worker = "44444444-4444-4444-8444-444444444444"
+        self.update("attach", "S10", worker, "env-1", "rev-1", "--evidence", "유휴 작업자")
+        self.update("enqueue", "2", "feat/fe/2-editor", "frontend/app")
+        with self.store.connect() as db:
+            save(db, "summary:feat/be/1-job", "기존 작업")
+            save(db, "summary:feat/fe/2-editor", "새 편집 | 확인")
+        self.remote.cloud_turn.return_value = worker
+        with patch("cloud_supervisor_schedule.cloud_states", return_value={"S10": "Ready"}), \
+                patch("cloud_supervisor_schedule.plan_jobs"), \
+                patch("cloud_supervisor_reporting.codex_cli", return_value="codex"), \
+                patch("cloud_supervisor_reporting.subprocess.run", return_value=Mock(returncode=0, stderr=b"")) as queue, \
+                redirect_stdout(io.StringIO()):
+            assign(self.old, 1)
+            self.assertIsNone(report_assignments(self.old, 1))
+        queue.assert_called_once()
+        args = queue.call_args.args[0]
+        self.assertEqual(args[:4], ["codex", "queue", "--thread", A])
+        message = args[args.index("--message") + 1]
+        table = [line for line in message.splitlines() if line.startswith("| S")]
+        self.assertEqual([line.split()[1] for line in table], [f"S{i}" for i in range(1, 11)])
+        self.assertIn("기존 작업 #1 · 배정 수락", table[0])
+        self.assertIn("연결 안 됨", table[1])
+        self.assertIn(r"새 편집 \| 확인 #2 · **이번 배정**", table[9])
+        self.assertEqual(self.old.snapshot()["scheduler"]["last_assignment_report"]["new_assignments"], 1)
+
+    def test_uncertain_report_is_not_sent_again_and_does_not_follow_takeover(self):
+        self.prepare()
+        self.update("assignment-report", "on")
+        self.assertEqual(self.old.tick("assign"), "SUBMITTED")
+        self.update("pause", "assign")
+        with patch("cloud_supervisor_reporting.codex_cli", return_value="codex"), \
+                patch("cloud_supervisor_reporting.subprocess.run", side_effect=subprocess.TimeoutExpired("codex", 45)) as queue:
+            self.assertIsNone(report_assignments(self.old, 1))
+            queue.assert_not_called()
+            self.update("resume", "--evidence", "시험 배정 재개")
+            self.assertEqual(report_assignments(self.old, 1), "TimeoutExpired")
+            self.assertIsNone(report_assignments(self.old, 1))
+            self.store.enter(B)
+            self.assertIsNone(report_assignments(self.new, 2))
+        queue.assert_called_once()
+        self.assertFalse(self.new.snapshot()["scheduler"]["assignment_reports"])
 
     def test_scheduler_background_launch_and_explicit_continuous_mode(self):
         self.prepare()

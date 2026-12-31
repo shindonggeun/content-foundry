@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from cloud_supervisor_remote import NO_CONSOLE_WINDOW, codex_cli
+from cloud_supervisor_reporting import report_after_assignment
 from cloud_supervisor_state import Store, authorize, journal, outcome, owner, recover, save, setting
 from codex_cloud_supervisor import (CADENCE, OCCUPIED, Supervisor, overlap, pending_worker_probe,
                                     safe_path, verify_branch)
@@ -284,7 +285,8 @@ def plan_jobs(sup, generation):
                                    creationflags=NO_CONSOLE_WINDOW)
     result = review(sup.remote,
         'Return {"jobs":[{"issue":1,"slug":"ascii-kebab","type":"feat","area":"be","paths":["repo/path"],'
-        '"task":"Korean concrete implementation and test scope"}]}. Choose up to the idle count, bugs first, '
+        '"summary":"short Korean assignment title","task":"Korean concrete implementation and test scope"}]}. '
+        'Choose up to the idle count, bugs first, '
         'then ready development issues or independent unfinished slices. Fill as many slots as safely possible. '
         'Do not repeat checked items or completed PR summaries. No duplicates, no already completed '
         'scope, no unresolved prerequisites. Skip real accounts, external services, deployment, infrastructure, '
@@ -322,10 +324,13 @@ def plan_jobs(sup, generation):
                 db.execute("INSERT INTO job(issue,branch,paths,state,added) VALUES (?,?,?,'QUEUED',?)",
                            (n,branch,json.dumps(paths),time.time()))
             save(db, "scope:" + branch, item["task"][:1500])
+            summary = item.get("summary")
+            if isinstance(summary, str) and summary.strip():
+                save(db, "summary:" + branch, summary[:92])
         active_paths.extend(paths)
 
 
-def assign(sup, generation):
+def dispatch_ready_workers(sup, generation):
     states = refresh_workers(sup, generation)
     if "Ready" not in states.values():
         return
@@ -340,6 +345,13 @@ def assign(sup, generation):
                 recover(db)
             if sup.dispatch(generation) != "SUBMITTED":
                 break
+
+
+def assign(sup, generation):
+    try:
+        dispatch_ready_workers(sup, generation)
+    finally:
+        report_after_assignment(sup, generation)
 
 
 def run(base):
