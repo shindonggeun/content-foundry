@@ -13,8 +13,8 @@ import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.domain.model.NarrationPlanRejectedException
 import foundry.domainlayer.speech.domain.model.NarrationProblem
 import foundry.domainlayer.speech.domain.model.NarrationTrack
-import foundry.domainlayer.speech.domain.model.PronunciationEntry
 import foundry.global.error.ApprovalStaleException
+import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
 import foundry.support.TestUser
@@ -24,6 +24,7 @@ import foundry.support.approvedSettings
 import foundry.support.count
 import foundry.support.insertDecision
 import foundry.support.randomSlug
+import foundry.support.request
 import foundry.support.whileFailing
 import foundry.support.withScene
 import org.awaitility.Awaitility.await
@@ -37,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
@@ -48,12 +50,12 @@ import java.util.concurrent.TimeUnit
 /** 승인한 대본의 줄 계획. DB 제약은 [NarrationTablesPostgresTest] 가 본다. */
 @PostgresApiTest
 class NarrationPlanPostgresTest @Autowired constructor(
+    @param:LocalServerPort private val port: Int,
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val beans: BeanFactory,
     private val transactions: TransactionTemplate,
     private val settings: ProductionSettingsService,
-    private val dictionaries: PronunciationDictionaryService,
     private val tracks: NarrationTrackStore,
     private val plans: NarrationPlanService,
     private val timings: NarrationTimingService,
@@ -182,6 +184,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
         assertEquals("API를 부릅니다", first.lines.first().narrationText)
         assertEquals(before.lines.drop(1), first.lines.drop(1))
         assertNotEquals(before.lines.first().lineKey, first.lines.first().lineKey)
+        assertEquals(before, tracks.find(channel, before.id), "앞의 계획은 그대로다")
 
         // 이 대본에 없는 표기만 더했으면 앞의 트랙과 그 사전 버전을 그대로 쓴다
         dictionary(1, "API" to "에이피아이", "Kafka" to "카프카")
@@ -279,8 +282,15 @@ class NarrationPlanPostgresTest @Autowired constructor(
         assertEquals(count * 3, jdbc.count("narration_track_lines WHERE channel_id = ?", channel))
     }
 
-    private fun dictionary(expected: Int, vararg entries: Pair<String, String>) =
-        dictionaries.save(channel, expected, entries.map { PronunciationEntry(it.first, it.second) }, owner.id, "trace")
+    /** 편집 API 로 저장한다(P3-30). */
+    private fun dictionary(expected: Int, vararg entries: Pair<String, String>) {
+        val body = mapOf("entries" to entries.map { (written, spoken) -> mapOf("written" to written, "spoken" to spoken) })
+        val saved = request(
+            port, "PUT", "/api/v1/channels/$channel/pronunciation-dictionary", *owner.openSession(port).headers,
+            "If-Match", "\"$expected\"", body = Contracts.json.writeValueAsString(body),
+        )
+        assertEquals(200, saved.statusCode(), saved.body())
+    }
 
     /** [source] 를 주지 않으면 고른 방식을 그대로 둔다. */
     private fun changeVoice(voiceId: String?, source: VoiceSource? = null) {

@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -616,6 +616,66 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WritingStyle' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: If-Match 의 version 이 현재와 다름. VERSION_CONFLICT. 다시 조회한 뒤 보낸다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/channels/{channelId}/pronunciation-dictionary:
+    get:
+      operationId: getPronunciationDictionary
+      tags: [channels]
+      summary: 채널 발음 사전 조회. 저장한 적이 없으면 version 이 0 이고 entries 가 비어 있다
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+      responses:
+        '200':
+          description: 현재 사전
+          headers:
+            ETag: { $ref: '#/components/headers/PronunciationDictionaryETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PronunciationDictionary' }
+        '304': { description: If-None-Match 가 지금 ETag 와 같음. 본문은 없다 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    put:
+      operationId: updatePronunciationDictionary
+      tags: [channels]
+      summary: 채널 발음 사전 변경. 그 채널의 OWNER 만 할 수 있다
+      description: |-
+        본문 전체가 새 사전이 되고 version 이 1 오른다. 항목 하나만 더하거나 지우는 요청은 없고, 빈 배열이면 비운다. 현재 값과 순서까지 같으면 아무것도 쓰지 않고 현재 사전을 돌려준다. Idempotency-Key 는 받지 않는다. 응답을 받지 못했으면 다시 조회해 비교한다.
+        이미 저장한 줄 계획과 음성, 작업은 바뀌지 않고 다음 줄 계획부터 쓴다.
+        본문은 64KiB 까지라 항목마다의 한도 안이어도 400 일 수 있다. 500개면 항목 하나가 JSON 문법까지 평균 131바이트쯤이다. 틀린 항목은 details 에 앞에서부터 100개까지 답한다. 모르는 필드가 많으면 더 적을 수 있다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - name: If-Match
+          in: header
+          required: true
+          description: 조회가 준 ETag 하나를 그대로 보낸다. 처음 저장할 때는 "0" 이다. 없거나 약한 ETag, 별표, 여러 값이면 400 이다
+          schema: { type: string, pattern: '^"(0|[1-9][0-9]{0,8})"$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PronunciationDictionaryValues' }
+      responses:
+        '200':
+          description: 저장한 뒤의 현재 사전
+          headers:
+            ETag: { $ref: '#/components/headers/PronunciationDictionaryETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PronunciationDictionary' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -3454,6 +3514,9 @@ components:
     WritingStyleETag:
       description: 따옴표로 감싼 version. 저장한 적이 없으면 "0" 이다. 변경 요청의 If-Match 에 그대로 보낸다
       schema: { type: string, pattern: '^"(0|[1-9][0-9]*)"$' }
+    PronunciationDictionaryETag:
+      description: 따옴표로 감싼 version. 저장한 적이 없으면 "0" 이다. 변경 요청의 If-Match 에 그대로 보낸다
+      schema: { type: string, pattern: '^"(0|[1-9][0-9]*)"$' }
 
   parameters:
     IdempotencyKey:
@@ -4112,6 +4175,36 @@ components:
           oneOf:
             - $ref: '#/components/schemas/WritingStyleValues'
             - type: 'null'
+    PronunciationEntry:
+      description: 표기 하나와 그 읽기. 둘 다 한 줄이고 NFC 로 정규화한 글자다. 제어 문자, 보이지 않는 태그 문자, 방향 제어 문자는 받지 않는다
+      type: object
+      additionalProperties: false
+      required: [written, spoken]
+      properties:
+        written: { description: 대본에서 찾을 표기. 대소문자를 구분한다, type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
+        spoken: { description: 음성으로 읽을 글자, type: string, minLength: 1, maxLength: 1000, pattern: '\S' }
+    PronunciationDictionaryValues:
+      type: object
+      additionalProperties: false
+      required: [entries]
+      properties:
+        entries: { $ref: '#/components/schemas/PronunciationDictionary/properties/entries' }
+    PronunciationDictionary:
+      type: object
+      required: [channelId, version, updatedAt, entries]
+      properties:
+        channelId: { $ref: '#/components/schemas/Uuid' }
+        version: { description: 저장할 때마다 1씩 오른다. 저장한 적이 없으면 0 이다. ETag 와 같은 값이다, type: integer, minimum: 0 }
+        updatedAt:
+          description: 저장한 적이 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        entries:
+          description: 저장한 순서다. 같은 표기는 한 번만 적는다. 저장한 적이 없거나 비웠으면 빈 배열이다. API 를 거치지 않고 넣은 사전의 조회에는 규칙에 어긋난 항목이 올 수 있다
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/PronunciationEntry' }
     ChannelPage:
       type: object
       required: [items, nextCursor]

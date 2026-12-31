@@ -230,6 +230,7 @@
 | GPT 대화 관리 | `PATCH /api/v1/conversations/{id}`, `PUT/DELETE /api/v1/conversations/{id}/archive` | 편집 권한이 있는 생성자가 제목을 바꾸고 보관하거나 복원함. 목록은 보관 여부와 제목으로 검색. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | 프롬프트 템플릿 | `POST/GET /api/v1/channels/{id}/prompt-templates`, `GET/PUT /api/v1/prompt-templates/{id}`, `GET .../versions/{version}`, `POST .../versions/{version}/preview`, `PUT/DELETE .../archive` | 고칠 때마다 새 버전. 변경은 `If-Match` 필수, 버전이 다르면 409. 미리보기는 아무것도 저장하지 않음. 규칙은 아래 [프롬프트 템플릿과 채널 말투](#프롬프트-템플릿과-채널-말투) |
 | 채널 말투 | `GET/PUT /api/v1/channels/{id}/writing-style` | 말투, 대상 시청자, 피할 표현. 변경은 `OWNER`만, `If-Match` 필수 |
+| 채널 발음 사전 | `GET/PUT /api/v1/channels/{id}/pronunciation-dictionary` | 표기와 읽기의 목록 전체를 버전으로 저장. 변경은 `OWNER`만, `If-Match` 필수. 규칙은 아래 [채널 발음 사전](#채널-발음-사전) |
 | 소재 출처 | `POST/GET /api/v1/channels/{id}/topic-sources`, `PUT /api/v1/topic-sources/{id}/archive` | 등록한 RSS만 읽는다. 등록과 보관은 `OWNER`만 |
 | 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
@@ -477,6 +478,18 @@
 - 제작을 기록하는 테이블은 `(channel_id, version)` 복합 FK로 승인할 때의 설정을 가리키고, 그 제작의 작업은 현재 값이 아니라 그 버전을 읽는다. 이 기록은 제작을 시작하는 기능(#53)이 더한다.
 - 기본값은 V8의 컬럼 `DEFAULT`에만 있다. 바꿀 때는 migration으로 `DEFAULT`를 바꾸며, 이미 있는 채널은 그대로다.
 
+### 채널 발음 사전
+
+앱이 음성을 만들 때 대본의 표기를 어떻게 읽을지 채널마다 정한다. 바꾸는 규칙은 [발음 사전](speech-pronunciation.md)에 있다.
+
+- 응답은 `channelId`, `version`, `updatedAt`, `entries`(`[{written, spoken}]`, 저장한 순서)다. 저장한 적이 없으면 `version`이 0, `updatedAt`이 `null`, `entries`가 빈 배열이고, 처음 저장할 때 `If-Match: "0"`을 보낸다.
+- 변경은 `entries` 전체를 보내고 빈 배열이면 비운다. `If-Match`와 409, `Idempotency-Key`를 받지 않는 것은 [채널 제작 설정](#채널-제작-설정)과 같다. 순서까지 현재 값과 같으면 새 버전을 만들지 않는다.
+- `written`과 `spoken`은 한 줄 1~1,000자(코드 포인트)의 NFC 글자다. 제어 문자, 유니코드 태그 문자, 방향 제어 문자는 받지 않는다. 서버가 NFC로 고쳐 저장하지 않는다. 폭 없는 글자와 방향 표시(U+200E, U+200F)는 막지 않아, 붙여 넣은 표기에 섞이면 같아 보여도 대본에서 찾지 못한다. 항목은 500개까지이고 같은 `written`은 한 번만 적는다. 대소문자가 다르면 다른 표기다.
+- 어기면 모두 400이고 `details`의 `path`가 `/entries/3/written`처럼 항목을 가리킨다. 개수가 넘으면 `/entries`다. 앞에서부터 100개까지 답하고, 모르는 필드가 많으면 더 적을 수 있다.
+- 요청 본문은 64KiB까지라, 항목마다의 한도 안이어도 400일 수 있다. 500개를 채우면 항목 하나가 JSON 문법까지 평균 131바이트쯤이다. 나눠 보내는 길은 없다.
+- 이미 저장한 줄 계획과 음성, 작업은 바뀌지 않고 다음 줄 계획부터 쓴다. 새 버전을 만들 때마다 `PRONUNCIATION_DICTIONARY_CHANGED`를 감사에 남기고 항목은 적지 않는다.
+- API를 거치지 않고 넣은 사전이 규칙에 어긋나면 줄 계획은 실패한다. 조회는 저장된 `written`과 `spoken`을 그대로 답하고(문자열이 아니면 빈 문자열), 새 버전을 저장하면 풀린다.
+
 ### 채널 역할
 
 역할은 `VIEWER` ⊂ `EDITOR` ⊂ `REVIEWER` ⊂ `OWNER` 순서로 앞의 권한을 포함한다. 관리자(`users.is_admin`)는 채널을 만들 수 있을 뿐이고, 멤버가 아닌 채널은 볼 수 없다.
@@ -508,6 +521,8 @@
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
 | 채널 말투 변경 | 404 | 403 | 403 | 403 | 가능 |
+| 채널 발음 사전 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 채널 발음 사전 변경 | 404 | 403 | 403 | 403 | 가능 |
 | 조사 결과와 근거 결정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 조사 회차의 원문 검토 | 404 | 403 | 403 | 가능 | 가능 |
 | 조사 회차의 근거 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |

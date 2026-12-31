@@ -11,6 +11,9 @@ private const val MAX_LINES = 200
 /** 줄 음성은 60초까지다(V32). 가짜 음성의 200ms 와 글자마다 100ms 로 60초인 글자 수이고, 이보다 길면 만들어도 저장하지 못한다. */
 private const val MAX_SPOKEN_CHARACTERS = 598
 
+/** 글자 하나는 UTF-16 으로 둘까지라, 문구가 이보다 길면 반드시 [MAX_SPOKEN_CHARACTERS] 를 넘는다. */
+private const val MAX_SPOKEN_LENGTH = MAX_SPOKEN_CHARACTERS * 2
+
 /** 장면 하나의 승인한 문구. */
 class NarrationScene(val id: UUID, val seq: Int, val caption: String, val narration: String)
 
@@ -72,6 +75,7 @@ class NarrationPlanRejectedException(val problems: List<NarrationProblem>) :
 fun planNarration(scenes: List<NarrationScene>, dictionary: PronunciationDictionary, voice: SpeechVoice): List<NarrationLine> {
     val problems = mutableListOf<NarrationProblem>()
     val lines = mutableListOf<NarrationLine>()
+    var lineCount = 0
     for (scene in scenes) {
         fun report(lineNo: Int?, reason: String?) {
             if (reason != null) problems += NarrationProblem(scene.seq, lineNo, reason)
@@ -91,14 +95,18 @@ fun planNarration(scenes: List<NarrationScene>, dictionary: PronunciationDiction
             }
         }
         pairs.forEachIndexed { index, (display, narration) ->
-            val spoken = dictionary.applyTo(narration)
+            lineCount++
+            val spoken = dictionary.applyTo(narration, enough = MAX_SPOKEN_LENGTH)
             if (narration.isNotBlank()) {
                 report(if (paired) index + 1 else null, readingProblem(narration) ?: spokenProblem(spoken))
             }
-            lines += NarrationLine.of(lines.size + 1, scene.id, display, narration, spoken, voice)
+            // 거절할 대본의 줄은 쓰지 않으므로 쌓지 않는다
+            if (problems.isEmpty() && lineCount <= MAX_LINES) {
+                lines += NarrationLine.of(lineCount, scene.id, display, narration, spoken, voice)
+            }
         }
     }
-    if (lines.size > MAX_LINES) problems += NarrationProblem(null, null, "대본 전체는 ${MAX_LINES}줄까지입니다. 지금 ${lines.size}줄입니다")
+    if (lineCount > MAX_LINES) problems += NarrationProblem(null, null, "대본 전체는 ${MAX_LINES}줄까지입니다. 지금 ${lineCount}줄입니다")
     if (problems.isNotEmpty()) throw NarrationPlanRejectedException(problems)
     return lines
 }
