@@ -1033,6 +1033,17 @@ P2-51~52. V35로 근거 승인을 남길 자리를 만들고 해시 `approval-ev
 | 보안·diff 최종 검토 (`research` 리뷰어) | 읽기 전용 검토 | CRITICAL 0건. 발견된 HIGH 1건(Codex `job` 테이블 교차 상태 어긋남)과 MEDIUM 6건(`complete_slot` 보호, `previous_observation` 중첩, 배정 시점 노후 사용량/`UNKNOWN` 슬롯 동시성, 명령 셸 이스케이프, `report --only-if-changed` 권한 검증, 누락 CLI 옵션)을 모두 수정 후 재검증 완료 |
 | 미실행 | 실제 Remote Agents 계정·원격 대화 | 실제 Google 관리 Remote Agents 컨테이너에서의 `.agents/environment.json`·`/env-setup` 실행, GitHub OAuth·Context7 원격 `/plugin list` 실호출, 신규 원격 세션 간 지속성은 사용자 승인 후 실제 원격 세션에서 실측 필요 |
 
+## 2026-12-31 · 조사 회차의 승인과 유효 판정 (#48)
+
+P2-53~54. 조사 회차를 승인하거나 반려하고, 그 승인이 지금도 유효한지 판정한다. 부르는 REST는 아직 없다. 기준 main `43e56ad`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 3,999건 통과(API 모듈 3,921건), 실패와 건너뜀 0건 |
+| EvidenceApprovalPostgresTest | 지난 회차, 다른 해시, 못 본 반려를 거절한다. 새 회차, 만료, 원문 교체, 반려로 무효가 된 승인은 본문이 돌아와도 되살아나지 않는다. 원문 읽기, 새 회차 저장, 승인이 겹치는 순서도 확인했다 |
+| SearchPostgresTest | 정한 시각부터 본 원문 버전을 모두 찾고, 두 조회 모두 `web_page_reads_latest_idx`를 쓴다 |
+| 미실행 | HTTP 상태와 오류 본문(REST를 여는 PR) |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

@@ -1,7 +1,9 @@
 package foundry.domainlayer.search.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.search.adapter.out.persistence.FIND_SEEN_SINCE_SQL
 import foundry.domainlayer.search.adapter.out.persistence.JdbcSearchLog
+import foundry.domainlayer.search.application.port.out.ReadPages
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.domain.model.PageOutcome
 import foundry.domainlayer.search.domain.model.PageProvider
@@ -44,8 +46,10 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 import java.net.http.HttpResponse
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 
 /** P2-29 과 V16: 검색 결과와 읽어 저장한 원문이 갈리고, 기록은 고칠 수 없다. */
@@ -56,6 +60,8 @@ class SearchPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val log: SearchLog,
+    private val pages: ReadPages,
+    private val transactions: TransactionTemplate,
 ) {
     private lateinit var session: TestSession
     private lateinit var channel: UUID
@@ -186,6 +192,48 @@ class SearchPostgresTest @Autowired constructor(
         assertEquals(4, versions.size)
         assertEquals(setOf(1, 2), versions.map { it.versionNo }.toSet())
         assertEquals(2, count("web_page_versions"))
+    }
+
+    /** 근거 승인이 결정한 뒤 본문이 바뀌었는지 보는 조회(ADR-079). 그 시각까지의 마지막 읽기와 그 뒤의 읽기를 모두 본다. */
+    @Test
+    fun `versions seen since a moment include the last one before it`() {
+        val other = WebUrl.parse("https://b.example.test/")!!
+        listOf("앞", "그때").forEach { read(it) }
+        val since = activity().reads.last().createdAt
+        fun seen(channel: UUID = this.channel) = pages.findSeenSince(channel, setOf(url, other), since)
+        val versions = { activity().reads.map { it.version?.id } }
+        assertEquals(mapOf(url to setOf(versions()[1])), seen())
+        read("그때")
+        log.addRead(answer, PageProvider.HTTP, url, PageOutcome.Failed(ToolFailure.TIMEOUT))
+        assertEquals(mapOf(url to setOf(versions()[1])), seen())
+        listOf("뒤", "그때").forEach { read(it) }
+        assertEquals(mapOf(url to setOf(versions()[1], versions()[4])), seen())
+        assertEquals(emptyMap<WebUrl, Set<UUID>>(), seen(newChannel(port, session)))
+        assertEquals(emptyMap<WebUrl, Set<UUID>>(), pages.findSeenSince(channel, emptySet(), since))
+    }
+
+    /** 채널의 읽기 기록이 쌓여도 찾는 주소의 행만 읽는다. 채운 행은 되돌린다. */
+    @Test
+    fun `versions seen since a moment use the latest read index`() {
+        read("본문")
+        val plan = transactions.execute { status ->
+            status.setRollbackOnly()
+            jdbc.sql(
+                """
+                INSERT INTO web_page_reads (id, channel_id, message_id, provider, url, url_hash, outcome, version_id, final_url)
+                SELECT gen_random_uuid(), channel_id, message_id, provider, url, encode(sha256(n::text::bytea), 'hex'), outcome,
+                    version_id, final_url
+                FROM web_page_reads, generate_series(1, 5000) n WHERE channel_id = ?
+                """,
+            ).param(channel).update()
+            jdbc.sql("ANALYZE web_page_reads").update()
+            jdbc.sql("EXPLAIN $FIND_SEEN_SINCE_SQL")
+                .param("channelId", channel).param("hashes", arrayOf(url.hash))
+                .param("since", OffsetDateTime.parse("2026-01-01T00:00:00Z"))
+                .query(String::class.java).list().joinToString("\n")
+        }
+        assertEquals(2, Regex("web_page_reads_latest_idx").findAll(plan).count(), plan)
+        assertFalse("Seq Scan on web_page_reads" in plan, plan)
     }
 
     @Test

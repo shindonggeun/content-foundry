@@ -1,12 +1,9 @@
 package foundry.domainlayer.discovery.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
-import foundry.domainlayer.discovery.application.port.out.ClaimPackReader
-import foundry.domainlayer.discovery.application.port.out.EvidenceReviewReader
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
 import foundry.domainlayer.discovery.domain.model.ClaimEvidence
-import foundry.domainlayer.discovery.domain.model.ClaimPack
 import foundry.domainlayer.discovery.domain.model.ClaimSubject
 import foundry.domainlayer.discovery.domain.model.OmittedRefutations
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
@@ -19,8 +16,6 @@ import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Instant
 import java.util.UUID
-
-private const val MAX_OMITTED = 200
 
 /** [research] 가 null 이면 조사한 적이 없다. */
 class TopicResearch(val topicId: UUID, val latestRevision: Int?, val research: CheckedResearch?)
@@ -46,8 +41,7 @@ class CheckedEvidence(val item: ClaimEvidence, val page: SourcePage, val review:
 class TopicResearchService(
     private val topics: TopicReader,
     private val research: ResearchReader,
-    private val packs: ClaimPackReader,
-    private val reviews: EvidenceReviewReader,
+    private val sealed: SealedResearchReader,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     /** [revisionNo] 가 null 이면 가장 최근 회차. 봉인된 회차는 바뀌지 않으므로 나눠 읽어도 섞이지 않는다. */
@@ -57,23 +51,21 @@ class TopicResearchService(
         val number = revisionNo ?: latest ?: return TopicResearch(topicId, latestRevision = null, research = null)
         // 최근 번호를 읽은 뒤에 봉인된 회차는 다음 조회부터 보인다
         if (latest == null || number > latest) throw ResourceNotFoundException()
-        val pack = packs.find(ResearchRevision(topic.channelId, topicId, number)) ?: throw ResourceNotFoundException()
-        return TopicResearch(topicId, latest, check(pack))
+        val found = sealed.find(ResearchRevision(topic.channelId, topicId, number)) ?: throw ResourceNotFoundException()
+        return TopicResearch(topicId, latest, check(found))
     }
 
-    private fun check(pack: ClaimPack): CheckedResearch {
-        val keys = pack.evidenceKeys()
-        val found = if (keys.isEmpty()) emptyList() else reviews.find(pack.revision, keys)
-        val pages = if (keys.isEmpty()) emptyMap() else research.findPages(pack.revision)
-        val byKey = found.associateBy { it.key }
+    private fun check(sealed: SealedResearch): CheckedResearch {
+        val pack = sealed.pack
+        val pages = research.findPages(pack.revision)
+        val byKey = sealed.reviews.associateBy { it.key }
         val now = clock.instant()
-        val claims = pack.claims.zip(pack.verify(found, now).claims) { claim, verdict ->
+        val claims = pack.claims.zip(pack.verify(sealed.reviews, now).claims) { claim, verdict ->
             val evidence = claim.evidence.map {
                 CheckedEvidence(it, pages.getValue(it.sourceVersionId), byKey[claim.keyOf(it)])
             }
             CheckedClaim(claim.subject, verdict.status, evidence)
         }
-        val omitted = research.findOmittedRefutations(pack.revision, MAX_OMITTED)
-        return CheckedResearch(pack.revision.researchRevision, now, claims, omitted)
+        return CheckedResearch(pack.revision.researchRevision, now, claims, sealed.omittedRefutations)
     }
 }

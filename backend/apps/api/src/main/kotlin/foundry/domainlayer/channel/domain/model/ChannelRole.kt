@@ -32,6 +32,9 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 조사 회차의 원문 검토 */
     REVIEW_EVIDENCE(ChannelRole.REVIEWER),
 
+    /** 조사 회차의 근거 승인과 반려 */
+    APPROVE_EVIDENCE(ChannelRole.REVIEWER),
+
     /** 대본과 장면의 승인과 반려 */
     APPROVE_SCRIPT(ChannelRole.REVIEWER),
 }

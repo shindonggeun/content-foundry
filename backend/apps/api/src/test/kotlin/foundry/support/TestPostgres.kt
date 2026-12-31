@@ -152,12 +152,14 @@ fun Connection.blocksAnother(): Boolean = createStatement().use { statement ->
 }
 
 /**
- * [content] 를 다른 연결에서 잠근 채 [block] 을 부른 뒤 커밋한다. `waiting(n)` 은 잠금을 기다리는 연결이 n 개가 될 때까지
+ * [table] 의 행 [id] 를 다른 연결에서 잠근 채 [block] 을 부른 뒤 커밋한다. `waiting(n)` 은 잠금을 기다리는 연결이 n 개가 될 때까지
  * 기다린다. 그래서 기다리는 순서를 정할 수 있다.
  */
-fun <T> JdbcClient.whileLocked(content: UUID, block: (waiting: (Int) -> Unit) -> T): T = TestPostgres.connect().use { holder ->
+fun <T> JdbcClient.whileLocked(
+    id: UUID, table: String = "contents", block: (waiting: (Int) -> Unit) -> T,
+): T = TestPostgres.connect().use { holder ->
     holder.autoCommit = false
-    holder.createStatement().execute("SELECT 1 FROM contents WHERE id = '$content' FOR UPDATE")
+    holder.createStatement().execute("SELECT 1 FROM $table WHERE id = '$id' FOR UPDATE")
     val result = block { expected ->
         await().atMost(Duration.ofSeconds(10)).until {
             val waiting = "pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
