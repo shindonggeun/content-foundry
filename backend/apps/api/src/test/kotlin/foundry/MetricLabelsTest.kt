@@ -190,7 +190,7 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
                 "retry_wait", "needs_reconciliation", "ready", "published", "unconfirmed",
             ),
             "reason" to labels(IgnoreReason.entries) + labels(DeadLetterReason.entries) + "none",
-            "consumer_role" to setOf("discovery-v1", "orchestrator-v1"),
+            "consumer_role" to setOf("discovery-v1", "orchestrator-v1", "speech-v1"),
             "outcome" to labels(CallOutcome.entries) + setOf("returned", "threw", "lease_lost"),
             "target" to labels(CallTarget.entries),
             "operation" to labels(CallOperation.entries),

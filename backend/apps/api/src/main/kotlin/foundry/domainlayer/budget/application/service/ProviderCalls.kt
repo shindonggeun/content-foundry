@@ -18,6 +18,8 @@ import foundry.domainlayer.provider.domain.model.Submission
 import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Service
 import java.time.Clock
 import java.time.Duration
 import java.util.UUID
@@ -51,6 +53,8 @@ class ProviderRequestUnresolvedException(requestId: UUID, cause: Throwable? = nu
  * 이 실행이 보낸 요청이 남지 않은 것이 확실할 때만 던지고, 나머지는 모두 결과 불명이다. 앞 실행의 요청까지 보려면
  * [unreleasedRequest] 로 묻는다.
  */
+@Service
+@Profile("worker")
 class ProviderCalls(
     private val ledger: BudgetLedger,
     private val provider: ProviderPort,

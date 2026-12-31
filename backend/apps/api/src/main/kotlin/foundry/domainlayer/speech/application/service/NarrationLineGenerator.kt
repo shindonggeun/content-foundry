@@ -32,6 +32,8 @@ import foundry.domainlayer.speech.domain.model.narrationAssetId
 import foundry.domainlayer.speech.domain.model.readWav
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionOperations
 import java.time.Duration
 import java.time.Instant
@@ -47,11 +49,13 @@ class NarrationLeaseLostException(jobId: UUID) : RuntimeException("lease 를 잃
  * 트랙의 한 줄을 음성으로 만들어 파일과 `narration_lines` 에 한 번만 저장한다. 작업 하나가 줄 하나를 맡는다.
  *
  * 돈을 쓰는 곳은 [ProviderCalls.submit] 한 번뿐이고, 그 앞에서 이미 만든 줄과 파일을 찾는다. 순서와 멈춘 지점마다의
- * 동작은 `docs/speech-narration.md` 에 있다. 이 생성기를 부르는 작업 종류는 아직 없다(#51).
+ * 동작은 `docs/speech-narration.md` 에 있다.
  *
  * @param provider [calls] 가 부르는 것과 같은 공급사. 보내기 전에 음색과 맞는지만 묻는다
  * @param maxWait 접수된 요청을 한 실행에서 기다리는 시간. 지나면 결과 불명으로 남긴다
  */
+@Service
+@Profile("worker")
 class NarrationLineGenerator(
     private val approvals: ScriptApprovals,
     private val tracks: NarrationTrackStore,

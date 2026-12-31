@@ -46,9 +46,9 @@ class StorageProperties(
     val enabled: Boolean get() = missing.isEmpty()
 }
 
-/** 파일을 다루는 역할은 아직 API 뿐이다. */
+/** API 는 올린 파일을, worker 는 만든 파일을 다룬다. */
 @Configuration(proxyBeanMethods = false)
-@Profile("api")
+@Profile("api | worker")
 @EnableConfigurationProperties(StorageProperties::class)
 class StorageConfig {
     @Bean
@@ -89,7 +89,7 @@ private fun openDirectly(uri: URI): HttpURLConnection =
 
 /** 일부만 적은 설정이면 DB 에 연결하기 전에 기동을 멈춘다. 메시지에 값을 적지 않는다. */
 @Component
-@Profile("api")
+@Profile("api | worker")
 class StorageSettingsGuard : BeanFactoryPostProcessor, EnvironmentAware {
     private lateinit var environment: Environment
 

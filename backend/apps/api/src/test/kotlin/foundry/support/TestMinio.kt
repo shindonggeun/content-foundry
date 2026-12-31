@@ -51,14 +51,7 @@ annotation class StorageApiTest
 
 class MinioSettings : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
-        val storage = TestMinio.properties()
-        TestPropertyValues.of(
-            "STORAGE_ENDPOINT=${storage.endpoint}",
-            "STORAGE_REGION=${storage.region}",
-            "STORAGE_BUCKET=${storage.bucket}",
-            "STORAGE_ACCESS_KEY=${storage.accessKey}",
-            "STORAGE_SECRET_KEY=${storage.secretKey}",
-        ).applyTo(context)
+        TestPropertyValues.of(TestMinio.settings).applyTo(context)
     }
 }
 
@@ -90,6 +83,18 @@ object TestMinio {
     fun properties(accessKey: String = this.accessKey, secretKey: String = this.secretKey) = StorageProperties(
         "http://${container.host}:${container.getMappedPort(PORT)}", "us-east-1", BUCKET, accessKey, secretKey,
     )
+
+    /** 앱에 넘기는 접속 정보. */
+    val settings: List<String>
+        get() = properties().let {
+            listOf(
+                "STORAGE_ENDPOINT=${it.endpoint}",
+                "STORAGE_REGION=${it.region}",
+                "STORAGE_BUCKET=${it.bucket}",
+                "STORAGE_ACCESS_KEY=${it.accessKey}",
+                "STORAGE_SECRET_KEY=${it.secretKey}",
+            )
+        }
 
     /** 앱을 거치지 않고 버킷을 들여다본다. */
     private val s3: S3Client by lazy { s3Client(properties()) }

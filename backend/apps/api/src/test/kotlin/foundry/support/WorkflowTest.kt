@@ -20,6 +20,8 @@ import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.job.domain.model.WorkflowEvents
+import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -27,6 +29,7 @@ import org.apache.kafka.common.utils.Utils
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.beans.factory.support.BeanDefinitionRegistry
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
@@ -65,21 +68,25 @@ annotation class WorkflowTest
 class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
         TestPropertyValues.of(database).and("PROVIDER_MODE=fake", "KAFKA_ENV=test")
-            .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").applyTo(context)
-        context.withoutDiscoveryHandler()
+            .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").and(NO_STORAGE).applyTo(context)
+        context.withoutOwnHandlers()
     }
 
     companion object {
         val database by lazy { TestPostgres.migratedDatabase("workflow") }
+
+        /** 빈 값도 넘겨야 backend/.env 의 값을 덮는다. */
+        val NO_STORAGE = listOf("STORAGE_ENDPOINT=", "STORAGE_BUCKET=", "STORAGE_ACCESS_KEY=", "STORAGE_SECRET_KEY=")
     }
 }
 
 /**
- * 운영의 소재 수집 handler 를 뺀다. 시험은 이 작업 종류로 workflow 를 확인하므로, 두면 그 작업을 먼저 가져간다.
- * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다.
+ * 운영의 handler 를 뺀다. 시험은 그 작업 종류로 workflow 를 확인하므로, 두면 그 작업을 먼저 가져간다.
+ * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다. 시험이 넣은 handler 는 남기려고 클래스를 적는다.
  */
-private fun ConfigurableApplicationContext.withoutDiscoveryHandler() = addBeanFactoryPostProcessor { factory ->
-    factory.getBeanNamesForType(DiscoveryHandler::class.java, false, false)
+private fun ConfigurableApplicationContext.withoutOwnHandlers() = addBeanFactoryPostProcessor { factory ->
+    listOf(DiscoveryHandler::class.java, NarrationLineHandler::class.java)
+        .flatMap { factory.getBeanNamesForType(it, false, false).toList() }
         .forEach((factory as BeanDefinitionRegistry)::removeBeanDefinition)
 }
 
@@ -284,19 +291,32 @@ fun assertCommittedAreRecorded(env: KafkaEnv, topic: String, role: String, workf
     }
 }
 
-/** 같은 DB 와 [env] 로 [role] 프로세스를 띄운다. worker 에는 운영의 handler 를 빼고 [handler] 를 더한다. */
-fun startRole(env: KafkaEnv, role: String, vararg args: String, handler: JobHandler? = null) =
-    SpringApplicationBuilder(ContentFoundryApplication::class.java)
+/**
+ * 같은 DB 와 [env] 로 [role] 프로세스를 띄운다. worker 에는 운영의 handler 를 빼고 [handler] 를 더한다.
+ *
+ * @param provider 주면 운영의 handler 를 그대로 두고 공급사만 이것으로 바꾼다
+ */
+fun startRole(
+    env: KafkaEnv, role: String, vararg args: String, handler: JobHandler? = null, provider: ProviderPort? = null,
+): ConfigurableApplicationContext {
+    val defaults = (WorkflowSettings.database + WorkflowSettings.NO_STORAGE).map { "--$it" } + listOf(
+        "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}",
+        "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
+        "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=",
+    )
+    // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
+    val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
+    return SpringApplicationBuilder(ContentFoundryApplication::class.java)
         .initializers({ context ->
-            context.withoutDiscoveryHandler()
+            if (provider == null) context.withoutOwnHandlers() else context.beanFactory.addBeanPostProcessor(Replacing(provider))
             if (handler != null) context.beanFactory.registerSingleton("jobHandler", handler)
         })
-        .run(
-            *WorkflowSettings.database.map { "--$it" }.toTypedArray(),
-            "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}",
-            "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
-            "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=", *args,
-        )
+        .run(*merged.toTypedArray())
+}
+
+private class Replacing(private val provider: ProviderPort) : BeanPostProcessor {
+    override fun postProcessAfterInitialization(bean: Any, beanName: String): Any = if (bean is ProviderPort) provider else bean
+}
 
 /** 결함이 있는 레코드를 보내지 않는 테스트의 DLT. */
 val noDeadLetters: DeadLetter = { record, _, field -> error("결함이 있는 레코드입니다: ${record.offset()} $field") }

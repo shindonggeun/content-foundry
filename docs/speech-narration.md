@@ -1,6 +1,9 @@
 # 줄 계획과 줄 음성, 발음 사전 저장
 
-#51의 저장, 계획, 생성 단계다([ADR-073](decisions.md)). V32의 테이블과 제약, [발음 사전](speech-pronunciation.md)을 버전으로 읽고 쓰는 서비스, 승인한 대본을 줄로 나눠 트랙으로 저장하는 서비스, 트랙의 한 줄을 음성으로 만들어 저장하는 `NarrationLineGenerator`가 있다. **아직 이것을 부르는 작업 종류와 API가 없고 공급사도 등록하지 않아, 앱이 음성을 만들지는 않는다.**
+#51의 저장, 계획, 생성, 실행 단계다([ADR-073](decisions.md), [ADR-078](decisions.md)). V32의 테이블과 제약, [발음 사전](speech-pronunciation.md)을 버전으로 읽고 쓰는 서비스, 승인한 대본을 줄로 나눠 트랙으로 저장하는 서비스, 트랙의 한 줄을 음성으로 만들어 저장하는 `NarrationLineGenerator`, 이것을 worker에서 실행하는 작업 종류 `NARRATION_LINE`이 있다.
+
+- **된다**: `NARRATION_LINE` 작업이 DB에 있으면 저장소를 설정한 worker가 받아 가짜 음성을 만들고 파일과 줄을 저장한다.
+- **아직 안 된다**: 작업을 접수하는 API(`POST /api/v1/revisions/{revisionId}/narration-jobs`)가 없어 화면이나 앱에서 이 작업을 만들 수 없다. 공급사도 가짜(`PROVIDER_MODE=fake`)뿐이라 실제 음성은 만들지 않고 비용도 들지 않는다.
 
 ## 테이블
 
@@ -83,6 +86,22 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 
 ## 줄 음성 생성
 
+### 작업
+
+작업 종류는 `NARRATION_LINE`이고 대상은 대본 revision이다. 토픽은 `job.speech.v1`, 그룹은 `speech-v1`이다. worker의 `NarrationLineHandler`가 작업 입력을 읽어 `NarrationLineGenerator.generate`를 부르고, 완료와 실패는 [공통 실행기](workflow-design.md#실행과-완료)가 적는다. 입력의 다른 키(`round`, `scriptApprovalId`)는 읽지 않는다.
+
+| 입력 | 값 |
+| --- | --- |
+| `trackId` | 트랙의 UUID |
+| `lineNo` | 1 이상의 줄 번호 |
+| `accountId` | 값을 치를 공급사 계정의 UUID |
+
+이 종류는 `externalEffect`다. 실행 중에 lease가 만료되거나 취소되면 `NEEDS_RECONCILIATION`이 되고, 결과를 모르는 요청을 자동으로 다시 사지 않는다.
+
+**저장소를 설정하지 않은 worker는 이 작업을 받지 않는다.** `STORAGE_*` 넷을 모두 비우면 worker는 뜨지만 `job.speech.v1`을 구독하지 않고, 작업은 `READY`로 남는다. 받아서 실패로 끝내면 사람이 작업마다 다시 열어야 하기 때문이다. 저장소를 설정한 worker가 뜨면 남은 명령부터 실행한다. 명령은 Kafka에 7일만 남는다. 그 뒤에는 OWNER가 `READY` 작업을 [`REDISPATCH`](workflow-design.md#사람이-하는-재처리)해야 한다. 넷 중 일부만 적으면 worker가 뜨지 않는다.
+
+### 순서
+
 `NarrationLineGenerator.generate`가 트랙의 한 줄을 맡는다. 작업 하나가 줄 하나다. 순서를 바꾸면 다시 사거나 산 음성을 잃는다.
 
 1. 트랙과 줄을 읽고 지금 유효한 승인이 트랙의 승인과 같은지 본다.
@@ -93,7 +112,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 6. WAV로 읽히고 60초 이하인지 확인하고 피크를 낮춘 뒤, 트랜잭션 밖에서 저장한다. 먼저 저장된 파일이 있으면 덮어쓰지 않고 그 파일을 쓴다. 회수나 종료의 interrupt로 저장이 끊기면 한 번만 더 저장한다.
 7. 한 트랜잭션에서 lease를 확인하고 파일 행(READY)과 줄을 넣는다. 이미 있으면 되돌리고 3처럼 먼저 저장된 줄을 읽는다.
 
-파일 저장은 asset의 `GeneratedAssets`가 맡는다. 저장소가 아직 API 역할에만 있어 두 클래스 모두 빈이 아니다. 작업 종류를 등록하는 PR이 저장소, 공급사와 함께 만든다. **그 종류는 `externalEffect`여야 한다.** 아니면 결과를 모르는 요청이 자동으로 다시 실행된다.
+파일 저장은 asset의 `GeneratedAssets`가 맡는다. 음성은 디스크에 쓰지 않고 메모리에 통째로 올린다.
 
 ### 멈춘 지점
 
@@ -143,6 +162,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 
 | 코드 | 조건 |
 | --- | --- |
+| `NARRATION_INPUT_INVALID` | 작업 입력에 트랙, 줄 번호, 계정이 없거나 형식이 틀리다 |
 | `NARRATION_LINE_NOT_FOUND` | 이 채널의 트랙이 아니거나 없는 줄 번호 |
 | `APPROVAL_STALE` | 트랙의 승인이 지금 유효하지 않다. 다시 계획한다 |
 | `NARRATION_PLAN_OUTDATED`, `SPEECH_PROVIDER_MISMATCH` | 계획한 뒤 음색 표가 바뀌었거나, 등록한 공급사가 이 음색의 것이 아니다 |
@@ -216,10 +236,12 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
    하루 단위 행은 기간 규칙을 고칠 수 없다. 예약과 관측이 없으면 지우고 `MONTH`로 다시 넣는다. 쓴 기록이 있으면 지우지 말고 새 migration을 정한 뒤 진행한다. 지금까지 글자 수 한도를 등록하는 절차는 없었다.
 3. 정리한 뒤 새 이미지를 다시 배포한다. 배포 도중 이전 앱에 500,000을 넘는 정책 변경을 보내면 422가 아니라 500이다. 값은 바뀌지 않는다.
 4. 되돌릴 때는 이전 이미지만 배포하고 테이블과 제약은 남긴다. 상한을 올리거나 없애려면 새 migration을 더한다.
+5. 줄 음성 작업에는 migration이 없다. 토픽과 권한을 앱보다 먼저 만든다. 순서와 되돌리기는 [줄 음성 작업 켜기와 끄기](infra-integration.md#줄-음성-작업-켜기와-끄기)에 있다.
 
 ## 후속
 
-- 줄마다 음성을 만드는 작업 종류와 토픽, 작업을 만드는 API. 작업은 서로 다른 `line_key`마다 하나만 만든다. 정산하고 파일을 저장하지 못한 줄에 새 작업을 만들면 다시 사므로, 앞의 작업을 다시 낸다. worker 역할에 저장소와 공급사를 등록한다.
+- 작업을 만드는 API. 작업은 서로 다른 `line_key`마다 하나만 만든다. 정산하고 파일을 저장하지 못한 줄에 새 작업을 만들면 다시 사므로, 앞의 작업을 다시 낸다.
+- worker에 실제 공급사 등록. 먼저 [남은 조건](speech-google-chirp.md#실제-연결-전-남은-조건)을 채운다.
 - 60초를 넘은 줄은 이 작업만 멈춘다. DB에 남지 않아 같은 줄로 새 작업을 만들면 다시 산다. 가짜 음성은 599자부터 넘고 계획이 거절하지만, 실제 음성은 더 짧은 문구도 넘을 수 있다.
 - `line_key`가 문구와 맞는지는 DB가 보지 않는다. 줄 음성을 찾는 다른 코드도 `voice_id`와 `spoken_text`가 같은지 확인한다.
 - 줄 음성의 권리를 사람이 확인하는 길. 지금은 음원으로 등록해야만 권리를 바꿀 수 있다. 줄 음성 파일은 음원 등록에서 뺀다.
@@ -229,5 +251,5 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 ## 검증 (`backend`에서, Docker 필요)
 
 ```sh
-./gradlew :apps:api:test --tests 'foundry.domainlayer.speech.*' --tests '*GeneratedAssetsTest' --tests 'foundry.PostgresMigrationTest' --tests '*Budget*'
+./gradlew :apps:api:test --tests 'foundry.domainlayer.speech.*' --tests '*GeneratedAssetsTest' --tests '*RoleStartupTest' --tests 'foundry.PostgresMigrationTest' --tests '*Budget*'
 ```

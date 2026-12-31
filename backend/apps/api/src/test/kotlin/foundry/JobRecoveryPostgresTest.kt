@@ -370,7 +370,7 @@ class JobRecoveryPostgresTest @Autowired constructor(
         }
     }
 
-    /** 외부 효과가 있는 종류의 실행과 복구. 앱에는 그런 종류가 아직 없다. */
+    /** 발굴의 작업을 외부 효과가 있는 것으로 보고 실행하고 복구한다. */
     private inner class ExternalJob(private val job: Job) {
         private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60)) { true }
         private val recovery = JobRecovery(jobs, outbox, joinGrace = Duration.ZERO) { true }

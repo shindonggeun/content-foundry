@@ -56,7 +56,7 @@ class ProviderCallRecoveryPostgresTest @Autowired constructor(
         // 응답을 잃고 작업의 실패를 적기 전에 죽었다
         val first = call(job, generation = 1).also { runCatching { calls.submit(it) } }
         workflow.expireLease(job)
-        // 앱에는 외부 효과가 있는 종류가 아직 없다
+        // 발굴의 작업을 외부 효과가 있는 것으로 본다
         val recovery = JobRecovery(jobs, outbox, joinGrace = Duration.ZERO) { true }
         repeat(2) { transactions.executeWithoutResult { recovery.reclaimExpired(); recovery.releaseDueRetries() } }
         assertEquals("NEEDS_RECONCILIATION" to 1, workflow.status(job) to workflow.commands(job).size)

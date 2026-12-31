@@ -16,7 +16,7 @@ import java.time.Duration
  *
  * 메서드마다 한 묶음을 처리하고 바꾼 작업을 돌려준다. [BATCH_SIZE] 개면 더 남아 있을 수 있다.
  *
- * @param externalEffect 테스트만 바꾼다. 외부 효과가 있는 종류가 아직 없다
+ * @param externalEffect 테스트만 바꾼다
  */
 @Transactional
 class JobRecovery(

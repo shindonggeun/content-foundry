@@ -59,12 +59,14 @@ class JobMetricsTest {
         metrics.reclaiming { emptyList() }
         metrics.deadLettering("discovery-v1") { _, _, _ -> }
         metrics.publishing { _, _ -> emptySet() }
-        assertEquals(3 + IgnoreReason.entries.size, meters("foundry.job.commands").size)
+        val types = JobType.entries.size
+        assertEquals((3 + IgnoreReason.entries.size) * types, meters("foundry.job.commands").size)
         assertEquals(setOf("returned", "threw", "lease_lost"), meters("foundry.job.run").map { it.id.getTag("outcome") }.toSet())
-        assertEquals(listOf(3, 6), listOf("foundry.job.heartbeats", "foundry.job.completions").map { meters(it).size })
-        assertEquals(listOf(1, 3, 4), listOf("retries", "lease.reclaimed").map { meters("foundry.job.$it").size } + meters("foundry.dead.letters").size)
+        assertEquals(listOf(3 * types, 6 * types), listOf("foundry.job.heartbeats", "foundry.job.completions").map { meters(it).size })
+        assertEquals(listOf(types, 3 * types), listOf("retries", "lease.reclaimed").map { meters("foundry.job.$it").size })
+        assertEquals(4, meters("foundry.dead.letters").size)
         assertEquals(2, meters("foundry.outbox.published").size)
-        assertEquals(1, meters("foundry.job.queue.wait").size)
+        assertEquals(types, meters("foundry.job.queue.wait").size)
         assertEquals(emptyMap<String, Double>(), counted())
     }
 
@@ -80,7 +82,7 @@ class JobMetricsTest {
     /** 명령을 만든 프로세스의 시계가 앞서면 0 이고, 시각이 없거나 너무 멀면 재지 않는다. */
     @Test
     fun `a wrong time of occurrence never fails the command`() {
-        val waits = { registry.get("foundry.job.queue.wait").timer() }
+        val waits = { registry.get("foundry.job.queue.wait").tag("job_type", "discovery_run").timer() }
         val accept = metrics.accepting { AcceptResult.Accepted(job) }
         accept(command)
         assertEquals(0, waits().count())

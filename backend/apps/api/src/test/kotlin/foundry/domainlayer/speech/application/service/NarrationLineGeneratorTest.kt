@@ -31,6 +31,7 @@ import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.application.service.JobRunner
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
@@ -112,10 +113,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
-/**
- * 한 줄을 어디에서 멈춰도 스스로는 한 번만 사고, 행은 하나만 남긴다.
- * 이 작업의 종류가 아직 없어 발굴의 작업을 쓰고, 외부 효과가 있는 것으로 끝을 적는다.
- */
+/** 한 줄을 어디에서 멈춰도 스스로는 한 번만 사고, 행은 하나만 남긴다. worker 가 부르는 길은 NarrationLineKafkaTest 가 본다. */
 @StorageApiTest
 @ExtendWith(OutputCaptureExtension::class)
 class NarrationLineGeneratorTest @Autowired constructor(
@@ -140,7 +138,7 @@ class NarrationLineGeneratorTest @Autowired constructor(
     private val jobs: JobStore,
     outbox: OutboxStore,
 ) {
-    private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60)) { true }
+    private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60))
     private val channel = UUID.randomUUID()
     private val draft = RevisionDraft(
         "제목",
@@ -774,7 +772,7 @@ class NarrationLineGeneratorTest @Autowired constructor(
     private inner class Work(
         plan: Plan, private val lineNo: Int = 1, private val trackId: UUID = plan.track.id, private val payer: TestAccount = account,
     ) {
-        private val job = script.start(plan.revision, plan.approval)
+        private val job = script.start(plan.revision, plan.approval, type = JobType.NARRATION_LINE)
         private var generation = 1
 
         fun accept(): AcceptedJob =
