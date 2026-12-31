@@ -35,8 +35,9 @@ fun researchAnswerOf(vararg claims: Map<String, Any>): String = Contracts.json.w
 /** 근거가 하나인 주장. */
 fun researchClaim(
     statement: String, url: String = CABLE_URL, quote: String = CABLE_QUOTE, relation: String = "SUPPORTS", type: String = "FACT",
+    scope: String = "해저 광케이블",
 ): Map<String, Any> = mapOf(
-    "statement" to statement, "scope" to "해저 광케이블", "type" to type,
+    "statement" to statement, "scope" to scope, "type" to type,
     "evidence" to listOf(mapOf("url" to url, "quote" to quote, "relation" to relation)),
 )
 

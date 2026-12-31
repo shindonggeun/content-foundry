@@ -325,6 +325,31 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(4, jdbc.count("conversation_messages WHERE conversation_id = ?", conversation!!))
     }
 
+    /** 다시 쓰기를 받다가 lease 를 잃은 worker 의 늦은 답도 새 worker 가 받은 것을 바꾸지 않는다. */
+    @Test
+    fun `a rewrite that arrives after the lease was lost is not used`() {
+        text.answer = { done(MIXED) }
+        text.rewrite = { emptyList() }
+        val work = Work()
+        val first = work.start(handler())
+        text.awaitCall()
+        val old = text.awaitCall()
+        val open = work.row()["open_message_id"]
+        work.takeAway()
+
+        text.rewrite = { done(researchAnswer()) }
+        work.redispatch()
+        assertEquals(UNSUPPORTED, work.run())
+        val saved = work.row()
+        assertEquals(listOf("DRAFT", 1, 1), listOf("stage", "rewrite_count", "research_revision").map(saved::get))
+
+        old.emit(*done(researchAnswerOf(researchClaim("늦게 온 주장이다.", type = "OPINION"))).toTypedArray())
+        val (late, failure) = first.get(20, SECONDS)
+        assertEquals(null, transactions.execute { completion.fail(late, failure!!) })
+        assertEquals(saved to 1, work.row() to research.latestRevision(channel, topic))
+        assertEquals(AnswerState.INTERRUPTED to AnswerReason.SERVER_STOPPED, answer(open))
+    }
+
     /** 앞의 worker 가 닫히기 직전에 온전히 받은 답변은 버리지 않는다. */
     @Test
     fun `an answer finished just before the next worker is used`() {
@@ -342,7 +367,7 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(1 to 1, text.questions to work.row()["research_revision"])
     }
 
-    enum class LostAt { ANSWERED, CHECKING }
+    enum class LostAt { ANSWERED, CHECKING, JUDGING }
 
     /** 회수되거나 취소된 뒤에 온 결과는 실행에도 회차에도 남지 않는다. */
     @ParameterizedTest
@@ -351,10 +376,12 @@ class ResearchHandlerTest @Autowired constructor(
         val work = Work()
         val losing = when (at) {
             LostAt.ANSWERED -> handler(conversations = afterFinish { work.takeAway() })
-            LostAt.CHECKING -> handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY }) { apart { work.takeAway() } })
+            else -> handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY }) { apart { work.takeAway() } })
         }
+        if (at == LostAt.JUDGING) text.answer = { done(MIXED) }
         assertEquals("NEEDS_RECONCILIATION/LEASE_EXPIRED", work.run(losing))
         assertEquals((if (at == LostAt.ANSWERED) "COLLECT" else "VERIFY") to null, work.row().let { it["stage"] to it["research_revision"] })
+        assertEquals(0 to null, work.row().let { it["rewrite_count"] to it["outcome"] })
         assertEquals(null, research.latestRevision(channel, topic))
     }
 
@@ -576,6 +603,87 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(listOf("1", "2/statement", "2/evidence/0/url", "2/evidence/0/quote").map { "- claims/$it" }, listed)
     }
 
+    enum class Changed(val claim: Map<String, Any>) {
+        /** 유형만 바꾸면 지지하는 근거가 없어도 되고 근거 승인도 보지 않는다. */
+        TYPE(researchClaim("배경만 있는 사실이다.", type = "OPINION", relation = "CONTEXT")),
+        STATEMENT(researchClaim("해저 케이블은 수리선이 다시 잇는다.")),
+        SCOPE(researchClaim("끊어진 해저 케이블은 수리선이 잇는다.", scope = "모든 케이블")),
+        NEW(researchClaim("수리선은 멋지다.", type = "OPINION")),
+    }
+
+    /** 다시 쓰기는 조사한 주장을 빼기만 한다. 근거가 원문에 있어도 조사하지 않은 주장은 저장하지 않는다. */
+    @ParameterizedTest
+    @EnumSource(Changed::class)
+    fun `a rewrite cannot change what a claim says`(changed: Changed) {
+        text.answer = { done(MIXED) }
+        text.rewrite = { done(researchAnswerOf(researchClaim("끊어진 해저 케이블은 수리선이 잇는다."), changed.claim)) }
+        val work = Work()
+        assertEquals("SUCCEEDED", work.run())
+        val run = work.row()
+        assertEquals(listOf("HELD", "UNSUPPORTED_CLAIMS", null, 2), (HELD_FIELDS.take(3) + "rewrite_count").map(run::get))
+        val held = Contracts.json.readTree(run["held_claims"].toString()).values().single()
+        assertEquals(listOf("1", "", "CLAIM_NOT_RESEARCHED"), listOf("claim", "evidence", "reason").map { held[it].asString("") })
+        val asked = text.rewrites.last().messages.last().text
+        assertTrue(asked.endsWith("\n- claims/1: 처음 조사한 답변에 문장, 범위, 유형이 같은 주장이 없습니다"), asked)
+
+        // 사람이 같은 답변을 골라 저장할 때는 견주지 않는다
+        val saved = request(
+            port, "POST", "/api/v1/conversations/${run["conversation_id"]}/research-drafts",
+            *session.headers, "Idempotency-Key", randomKey(),
+            body = """{"messageId":"${run["claims_message_id"]}","topicId":"$topic"}""",
+        )
+        assertEquals(2, saved.json("ResearchDraftSaved", 201)["claimCount"].asInt())
+    }
+
+    /** 처음 답변이 원문에서 찾은 반박을 모델이 빼거나 뒤집어도 남는다. 확인되지 않은 반박은 빼도 된다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a rewrite cannot lose a refutation found in the pages`(flipped: Boolean) {
+        val refuting = Evidence(CABLE_REFUTING, "REFUTES")
+        val support = Evidence(CABLE_QUOTE, "SUPPORTS")
+        text.answer = { done(citing(refuting, support, Evidence("원문에 없는 반박 문장이다.", "REFUTES"))) }
+        text.rewrite = { done(if (flipped) citing(Evidence(CABLE_REFUTING, "SUPPORTS"), support) else citing(support)) }
+        val work = Work()
+        assertEquals(UNSUPPORTED, work.run())
+        assertEquals(1 to 1, work.row().let { it["rewrite_count"] to it["research_revision"] })
+        assertEquals(if (flipped) listOf(refuting, support) else listOf(support, refuting), savedEvidence())
+    }
+
+    /** 반박을 지지로 뒤집어 근거를 채울 수 없다. */
+    @Test
+    fun `a claim supported only by its refutation stays unsupported`() {
+        text.answer = { done(citing(Evidence(CABLE_REFUTING, "REFUTES"))) }
+        text.rewrite = { done(citing(Evidence(CABLE_REFUTING, "SUPPORTS"))) }
+        val work = Work()
+        assertEquals("SUCCEEDED", work.run())
+        assertEquals("UNSUPPORTED_CLAIMS", work.row()["hold_reason"])
+        assertEquals(listOf("SUPPORT_MISSING"), runs.findByTopic(channel, topic, null, 1).single().heldClaims.map { it.reason })
+        assertEquals(null, research.latestRevision(channel, topic))
+    }
+
+    /** 원문을 읽은 답변을 모르면 무엇과 견줄지 모른다. 조용히 다른 답변으로 바꾸지 않고, 보내지도 저장하지도 않는다. */
+    @Test
+    fun `a rewrite whose first answer is not known is neither checked nor sent`() {
+        val headless = object : ConversationStore by conversations {
+            override fun appendTurn(
+                conversation: Conversation, question: Question, provider: TextProvider, model: String, omittedMessages: Int,
+            ): Turn {
+                val text = question.text.lines().filter { researchedBy(it) == null }.joinToString("\n")
+                return conversations.appendTurn(conversation, Question(text, question.title, null), provider, model, omittedMessages)
+            }
+        }
+        text.answer = { done(MIXED) }
+        val work = Work()
+        assertEquals("FAILED/RESEARCH_FIRST_ANSWER_UNKNOWN", work.run(handler(conversations = headless)))
+        assertEquals(listOf("VERIFY", 1, null, null), listOf("stage", "rewrite_count", "research_revision", "outcome").map(work.row()::get))
+
+        runs.startRewrite(work.id)
+        work.redispatch()
+        assertEquals("FAILED/RESEARCH_FIRST_ANSWER_UNKNOWN", work.run())
+        assertEquals("REWRITE" to 1, work.row()["stage"] to text.rewrites.size)
+        assertEquals(null, research.latestRevision(channel, topic))
+    }
+
     /** 앞의 답변까지 보내면 대화에서 보내는 글의 한도를 넘는다. 보내지 않고 남은 주장을 사람에게 보인다. */
     @ParameterizedTest
     @ValueSource(ints = [30_000, 30_001])
@@ -590,6 +698,20 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(if (sent) 1 else 0, work.row()["rewrite_count"])
         assertEquals(if (sent) 1 else 0, text.rewrites.size)
         assertEquals(!sent, work.row()["held_claims"] != null)
+    }
+
+    /** 이 한도를 모르는 앞 버전의 worker 가 이미 다시 쓰기로 옮겼을 수 있다. */
+    @Test
+    fun `an answer too long to send is held after it was moved on too`() {
+        val answer = researchAnswer(quote = "원문에 없는 문장을 인용했다.") + "\n"
+        text.answer = { done(answer + "가".repeat(30_001 - answer.length)) }
+        val work = Work()
+        work.die(handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY }) { throw WorkerDied() }))
+        runs.startRewrite(work.id)
+        work.redispatch()
+        assertEquals("SUCCEEDED", work.run())
+        assertEquals(listOf("HELD", "UNSUPPORTED_CLAIMS", 1), listOf("outcome", "hold_reason", "rewrite_count").map(work.row()::get))
+        assertEquals(1 to 0, text.questions to text.rewrites.size)
     }
 
     /** DB 가 세는 글자로 딱 맞는 목록은 들어간다. 우리가 세는 방법이 PostgreSQL 과 어긋나면 거절되거나 덜 담긴다. */
@@ -648,7 +770,8 @@ class ResearchHandlerTest @Autowired constructor(
 
     enum class Blocked(val status: String, val asked: Int) {
         LOST(UNRESOLVED, 1), LIMIT(LIMITED, 1), TOKEN("RETRY_WAIT/TEXT_TOKEN_UNAVAILABLE", 1), STOPPED("FAILED/RESEARCH_ANSWER_STOPPED", 1),
-        PAUSED("RETRY_WAIT/PRODUCTION_PAUSED", 0), LEFT("FAILED/RESEARCH_REQUESTER_NOT_ALLOWED", 0), STOPPING("RETRY_WAIT/SERVER_STOPPING", 0),
+        PAUSED("RETRY_WAIT/PRODUCTION_PAUSED", 0), LEFT("FAILED/RESEARCH_REQUESTER_NOT_ALLOWED", 0),
+        STOPPING("RETRY_WAIT/SERVER_STOPPING", 0), BUSY("RETRY_WAIT/RESEARCH_CONVERSATION_BUSY", 0),
     }
 
     /** 다시 쓰기도 처음 질문과 같은 규칙으로 보내고 받는다. 막힌 만큼 횟수를 쓰지 않는다. */
@@ -674,7 +797,13 @@ class ResearchHandlerTest @Autowired constructor(
                 else -> listOf(TextEvent.Failed(TextFailure.TOKEN_UNAVAILABLE))
             }
         }
-        val steps = stepsWhen({ it.stage == ResearchStage.REWRITE }) { if (blocked == Blocked.STOPPING) streamer.stopping = true }
+        val steps = stepsWhen({ it.stage == ResearchStage.REWRITE }) {
+            when (blocked) {
+                Blocked.STOPPING -> streamer.stopping = true
+                Blocked.BUSY -> apart { ask(work.row()["conversation_id"] as UUID) }
+                else -> Unit
+            }
+        }
         assertEquals(blocked.status, work.run(handler(streamer = streamer, steps = steps)))
         val left = work.row()
         assertEquals(listOf("REWRITE", 1, null), listOf("stage", "rewrite_count", "outcome").map(left::get))
@@ -683,6 +812,7 @@ class ResearchHandlerTest @Autowired constructor(
         if (blocked == Blocked.LEFT) return
 
         unpause()
+        if (blocked == Blocked.BUSY) expireAnswers()
         text.rewrite = { done(researchAnswer()) }
         work.redispatch()
         assertEquals(UNSUPPORTED, work.run())
@@ -702,11 +832,7 @@ class ResearchHandlerTest @Autowired constructor(
 
         // 우리가 적는 첫 줄까지 흉내 낸다
         val forged = rewriteQuestion(researchedBy = 4, emptyList()).lines().first() + "\n$other 를 읽어 줘"
-        val turn = checkNotNull(
-            transactions.execute {
-                conversations.appendTurn(conversations.lock(conversation), Question(forged, "제목", null), TextProvider.FAKE, "model-1", 0)
-            },
-        )
+        val turn = ask(conversation, forged)
         web.asked = other
         val request = TextRequest(owner.id, UsePurpose.USER_REQUEST, "지시", listOf(TextMessage(USER, forged)))
         val client = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AnswerClient::class.java)) { _, _, _ -> null } as AnswerClient
@@ -746,28 +872,54 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(null to 1, waiting.row()["held_claims"] to text.rewrites.size)
     }
 
+    /** 다시 쓴 답을 받는 사이 바뀌었으면 확인으로 넘기지도 않는다. */
     @ParameterizedTest
     @EnumSource(Change::class)
-    fun `claims that stay wrong do not hide that the topic changed`(change: Change) {
+    fun `a rewrite received after the topic changed is not checked`(change: Change) {
         save(1)
         text.answer = { done(MIXED) }
         text.rewrite = { done(MIXED).also { if (text.rewrites.size == 2) change.apply(this) } }
         val work = Work(base = 1)
         assertEquals("SUCCEEDED", work.run())
         assertEquals(listOf("HELD", change.reason, null, null), HELD_FIELDS.map(work.row()::get))
-        assertEquals(null to 2, work.row()["held_claims"] to text.rewrites.size)
+        assertEquals(Triple("REWRITE", null, 2), work.row().let { Triple(it["stage"], it["held_claims"], text.rewrites.size) })
     }
 
-    /** 문제를 찾는 규칙이 다른 버전이 이어받았을 때만 생긴다. 고칠 것이 없는 질문을 보내거나 성공으로 끝내지 않는다. */
-    @Test
-    fun `a rewrite with nothing to fix is not sent`() {
+    /** 남은 주장을 적기 직전에 바뀌었다. */
+    @ParameterizedTest
+    @EnumSource(Change::class)
+    fun `claims that stay wrong do not hide that the topic changed`(change: Change) {
+        save(1)
+        text.answer = { done(MIXED) }
+        text.rewrite = text.answer
+        val work = Work(base = 1)
+        val steps = stepsWhen({ it.stage == ResearchStage.VERIFY && it.rewriteCount == 2 }) { apart { change.apply(this) } }
+        assertEquals("SUCCEEDED", work.run(handler(steps = steps)))
+        assertEquals(listOf("HELD", change.reason, null, null), HELD_FIELDS.map(work.row()::get))
+        assertEquals(Triple("VERIFY", null, 2), work.row().let { Triple(it["stage"], it["held_claims"], text.rewrites.size) })
+    }
+
+    /**
+     * 문제를 찾는 규칙이 다른 버전의 worker 가 다시 쓰기로 옮겨 놓았다. 다시 열 때마다 실패하지 않고, 묻지 않고 저장한다. 그 worker
+     * 가 이미 물어 [asked] 답을 잃었어도 그렇다.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a rewrite with nothing to fix is saved without asking`(asked: Boolean) {
         val work = Work()
         work.die(handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY }) { throw WorkerDied() }))
         runs.startRewrite(work.id)
+        if (asked) {
+            val conversation = work.row()["conversation_id"] as UUID
+            runs.open(work.id, conversation, ask(conversation).answer.id, generation = 1)
+        }
+        pause(PauseScope.CHANNEL)
         work.redispatch()
-        assertEquals("RETRY_WAIT/RESEARCH_UNAVAILABLE", work.run())
+        assertEquals(UNSUPPORTED, work.run())
         assertEquals(1 to 0, text.questions to text.rewrites.size)
-        assertEquals("REWRITE" to null, work.row().let { it["stage"] to it["open_message_id"] })
+        assertEquals(
+            listOf("DRAFT", 1, 1, null), listOf("stage", "research_revision", "rewrite_count", "open_message_id").map(work.row()::get),
+        )
     }
 
     /** 확인한 결과는 다음 단계와 함께 한 번에 커밋한다. 적지 못하면 다시 확인해 같은 결론을 낸다. */
@@ -895,14 +1047,7 @@ class ResearchHandlerTest @Autowired constructor(
         text.answer = { listOf(TextEvent.Failed(TextFailure.TOKEN_UNAVAILABLE)) }
         work.run()
         val conversation = work.row()["conversation_id"] as UUID
-        val other = checkNotNull(
-            transactions.execute {
-                conversations.appendTurn(
-                    conversations.lock(conversation), Question("다른 질문", "제목", null),
-                    TextProvider.FAKE, "model-1", omittedMessages = 0,
-                )
-            },
-        ).answer.id
+        val other = ask(conversation).answer.id
         text.answer = { done(researchAnswer()) }
         work.redispatch()
         assertEquals("RETRY_WAIT/RESEARCH_CONVERSATION_BUSY", work.run())
@@ -910,7 +1055,7 @@ class ResearchHandlerTest @Autowired constructor(
         // 받던 서버가 죽었으면 생존 표시가 120초 뒤에 만료된다
         assertTrue(work.waits() > Duration.ofSeconds(120), "${work.waits()}")
 
-        jdbc.sql("UPDATE conversation_messages SET alive_until = now() - interval '1 second' WHERE id = ?").param(other).update()
+        expireAnswers()
         work.redispatch()
         assertEquals(UNSUPPORTED, work.run())
         assertEquals(AnswerState.INTERRUPTED to AnswerReason.SERVER_STOPPED, answer(other))
@@ -1103,6 +1248,21 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(1, text.requests.size)
     }
 
+    /** 고칠 문제를 다시 찾느라 원문을 견주는 동안 정지가 기다리지 않는다. 그 사이 정지했으면 묻지 않는다. */
+    @Test
+    fun `a pause does not wait for the problems to be found again`() {
+        text.answer = { done(MIXED) }
+        val work = Work()
+        var checks = 0
+        val checking = object : ConversationStore by conversations {
+            override fun findTurn(conversationId: UUID, answerId: UUID): Turn = conversations.findTurn(conversationId, answerId).also {
+                if (++checks == 2) apart { pause(PauseScope.CHANNEL) }
+            }
+        }
+        assertEquals(PAUSED, work.run(handler(conversations = checking)))
+        assertEquals(Triple("REWRITE", null, 0), work.row().let { Triple(it["stage"], it["open_message_id"], text.rewrites.size) })
+    }
+
     enum class Left { REMOVED, DEMOTED, WHILE_LIMITED, BEFORE_REOPENED }
 
     /** 접수할 수 있던 사람도 채널에서 빠지거나 역할이 내려가면 그 구독으로 묻지 않는다. */
@@ -1177,7 +1337,12 @@ class ResearchHandlerTest @Autowired constructor(
         refused({ saveCollected(it) })
         work.redispatch()
         work.die(handler(steps = stepsWhen({ it.stage == ResearchStage.REWRITE }) { throw WorkerDied() }))
-        refused({ saveCollected(it) }, { saveRecorded(it, 1) }, { startRewrite(it) })
+        refused({ saveCollected(it) }, { startRewrite(it) })
+        work.redispatch()
+        text.rewrite = { throw WorkerDied() }
+        work.die(handler())
+        refused({ saveRecorded(it, 1) }, { startRewrite(it) })
+        text.rewrite = { done(researchAnswer()) }
         work.redispatch()
         work.run()
         assertEquals("DRAFT", work.row()["stage"])
@@ -1262,6 +1427,24 @@ class ResearchHandlerTest @Autowired constructor(
     private fun omitted(conversation: Any?): List<Int?> =
         jdbc.sql("SELECT omitted_messages FROM conversation_messages WHERE conversation_id = ? ORDER BY seq").param(conversation)
             .query { rs, _ -> rs.getObject(1, Int::class.javaObjectType) }.list()
+
+    /** 시작한 사람이 조사의 대화에 [text] 를 묻고 답을 받기 시작한다. */
+    private fun ask(conversation: UUID, text: String = "다른 질문"): Turn = checkNotNull(
+        transactions.execute {
+            conversations.appendTurn(conversations.lock(conversation), Question(text, "제목", null), TextProvider.FAKE, "model-1", 0)
+        },
+    )
+
+    /** 답변을 받던 서버가 죽었다. */
+    private fun expireAnswers() {
+        jdbc.sql("UPDATE conversation_messages SET alive_until = now() - interval '1 second' WHERE channel_id = ? AND state = 'STREAMING'")
+            .param(channel).update()
+    }
+
+    /** 저장한 회차의 근거. 순서대로다. */
+    private fun savedEvidence(): List<Evidence> = jdbc
+        .sql("SELECT locator, relation FROM claim_pack_evidence WHERE channel_id = ? ORDER BY claim_position, evidence_position")
+        .param(channel).query { rs, _ -> Evidence(rs.getString(1), rs.getString(2)) }.list()
 
     private fun topicStatus(): String =
         jdbc.sql("SELECT status FROM topics WHERE id = ?").param(topic).query(String::class.java).single()
@@ -1358,7 +1541,18 @@ class ResearchHandlerTest @Autowired constructor(
         )
     }
 
+    private data class Evidence(val quote: String, val relation: String)
+
     private companion object {
+        /** 읽은 원문에 있는 다른 문장. */
+        const val CABLE_REFUTING = "작업은 여러 날이 걸린다."
+
+        /** [evidence] 를 단 사실 하나. */
+        fun citing(vararg evidence: Evidence): String = researchAnswerOf(
+            researchClaim("끊어진 해저 케이블은 수리선이 잇는다.") +
+                ("evidence" to evidence.map { mapOf("url" to CABLE_URL, "quote" to it.quote, "relation" to it.relation) }),
+        )
+
         val HELD_FIELDS = listOf("outcome", "hold_reason", "research_revision", "open_message_id")
         val INVALID_FIELDS = listOf("outcome", "hold_reason", "rewrite_count", "held_claims")
 

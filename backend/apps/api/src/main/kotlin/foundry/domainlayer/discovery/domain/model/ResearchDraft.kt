@@ -8,6 +8,8 @@ import foundry.global.validation.withoutHiddenText
 import java.text.Normalizer
 
 private val CLAIMS = 1..200
+private val STATEMENT = 1..2000
+private val SCOPE = 1..1000
 private val EVIDENCE = 0..50
 private val QUOTE = 10..1000
 private val CLAIM_TEXT = ONE_LINE_TEXT.withoutHiddenText()
@@ -29,6 +31,9 @@ class ResearchDraft(val claims: List<DraftClaim>) {
  */
 enum class DraftProblemCode(val field: String?) {
     CLAIM_DUPLICATED(null),
+
+    /** 다시 쓴 답변에 처음 조사한 답변에 없던 주장이 있다. 유형을 바꾸거나 고쳐 쓴 주장도 그렇다. */
+    CLAIM_NOT_RESEARCHED(null),
     STATEMENT_INVALID("statement"),
     SCOPE_INVALID("scope"),
 
@@ -53,6 +58,9 @@ class DraftClaim(val content: ClaimContent, val evidence: List<DraftEvidence>)
 
 /** 문장, 범위, 유형이 모두 같아야 같은 주장이다. */
 data class ClaimContent(val statement: String, val scope: String, val type: ClaimType) {
+    internal val statementProblem: String? get() = textProblem(statement, STATEMENT, CLAIM_TEXT)
+    internal val scopeProblem: String? get() = textProblem(scope, SCOPE, CLAIM_TEXT)
+
     override fun toString() = "ClaimContent(type=$type)"
 }
 
@@ -73,6 +81,11 @@ class DraftEvidence(url: String, val quote: String, val relation: EvidenceRelati
         val padded = comparable != null && comparable.codePointCount(0, comparable.length) < QUOTE.first
         quoteProblem = written ?: "공백을 줄이면 ${QUOTE.first}자가 되지 않습니다".takeIf { padded }
     }
+
+    /**
+     * 같은 근거인지 견줄 자리. 주소나 인용을 읽을 수 없으면 null. 한 주소는 원문 버전 하나로 정해지므로 주소가 같으면 버전도 같다.
+     */
+    val place: Pair<WebUrl, String>? = if (address == null || comparable == null) null else address to comparable
 }
 
 /** 인용과 원문을 견줄 모양. 공백은 하나로 줄이고 NFC 로 맞춘다. 대소문자와 문장부호는 그대로 둔다. */
@@ -91,8 +104,8 @@ fun ResearchDraft.problems(): List<DraftProblem> = buildList {
     claims.forEachIndexed { index, claim ->
         fun add(code: DraftProblemCode, reason: String) = add(DraftProblem(code, index, evidence = null, reason))
         if (!seen.add(claim.content)) add(DraftProblemCode.CLAIM_DUPLICATED, "앞의 주장과 문장, 범위, 유형이 같습니다")
-        textProblem(claim.content.statement, 1..2000, CLAIM_TEXT)?.let { add(DraftProblemCode.STATEMENT_INVALID, it) }
-        textProblem(claim.content.scope, 1..1000, CLAIM_TEXT)?.let { add(DraftProblemCode.SCOPE_INVALID, it) }
+        claim.content.statementProblem?.let { add(DraftProblemCode.STATEMENT_INVALID, it) }
+        claim.content.scopeProblem?.let { add(DraftProblemCode.SCOPE_INVALID, it) }
         evidenceCountProblem(claim.evidence.size)?.let { add(DraftProblemCode.EVIDENCE_TOO_MANY, it) }
         addAll(claim.evidenceProblems(index))
     }
@@ -110,9 +123,7 @@ private fun DraftClaim.evidenceProblems(claim: Int): List<DraftProblem> = buildL
         fun add(code: DraftProblemCode, reason: String) = add(DraftProblem(code, claim, index, reason))
         if (item.address == null) add(DraftProblemCode.URL_INVALID, "서버가 읽을 수 있는 http 나 https 주소여야 합니다")
         item.quoteProblem?.let { add(DraftProblemCode.QUOTE_INVALID, it) }
-        val quote = item.comparable ?: return@forEachIndexed
-        // 한 주소는 원문 버전 하나로 정해지므로 주소가 같으면 버전도 같다
-        if (item.address != null && !seen.add(item.address to quote)) {
+        if (item.place?.let(seen::add) == false) {
             add(DraftProblemCode.EVIDENCE_DUPLICATED, "이 주장에 같은 원문의 같은 인용이 이미 있습니다")
         }
     }
