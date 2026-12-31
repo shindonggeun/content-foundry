@@ -26,7 +26,7 @@ export const demuxers: Record<string, string> = {
   '.png': 'image2', '.jpg': 'image2', '.jpeg': 'image2',
   '.mp4': 'mov', '.m4a': 'mov', '.wav': 'wav', '.mp3': 'mp3',
 };
-const streamRules: Record<AssetKind, {type: 'video' | 'audio'; codec: RegExp; maxBytes: number}> = {
+export const streamRules: Record<AssetKind, {type: 'video' | 'audio'; codec: RegExp; maxBytes: number}> = {
   IMAGE: {type: 'video', codec: /^(png|mjpeg)$/, maxBytes: 64 * 1_024 ** 2},
   VIDEO: {type: 'video', codec: /^h264$/, maxBytes: 512 * 1_024 ** 2},
   AUDIO: {type: 'audio', codec: /^(pcm_.+|mp3|aac)$/, maxBytes: 128 * 1_024 ** 2},

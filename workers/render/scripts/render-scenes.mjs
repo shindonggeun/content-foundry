@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
+import {measureLoudness} from '../src/audio-levels.ts';
 import {renderFrames, renderTimeline, withRenderSession} from '../src/render-timeline.ts';
 import {callFf, workerDir} from '../src/render-tools.ts';
 import {frameAt} from '../src/timeline.ts';
@@ -56,10 +57,21 @@ const compositions = [
   },
 ];
 
+/** 목소리가 든 영상 셋만 이은 구성. 음악과 앱 음성이 없어 원본 소리가 빠지면 무음 검사에 걸린다. */
+const voiceClips = 'scenes-3-voice-clips';
+const voiceClipScenes = [
+  // 배경음은 전환이 덮는 동안에도 파일에 이어지지만 결과에는 없어야 한다. 다음 장면은 그만큼 늦게 말한다.
+  {durationMs: 4_000, gainDb: 0, sound: {ambience: 0.02}},
+  {durationMs: 3_800, gainDb: 0, sound: {leadMs: 600}, transition: crossfade},
+  {durationMs: 4_200, gainDb: -6, sound: {}, transition: slideLeft},
+];
+
 // 이름을 주면 그 구성만 렌더한다.
 const only = process.argv[2];
 const selected = compositions.filter(({name}) => !only || name === only);
-assert(selected.length, `Unknown composition "${only}". Use one of: ${compositions.map(({name}) => name).join(', ')}`);
+const withVoiceClips = !only || only === voiceClips;
+assert(selected.length || withVoiceClips,
+  `Unknown composition "${only}". Use one of: ${[...compositions.map(({name}) => name), voiceClips].join(', ')}`);
 
 /** 음성 사이 간격이 같도록 장면마다 자막을 놓고, 자막은 다음 음성이 시작할 때까지 둔다. 효과음은 전환과 강조할 자막에 맞춘다. */
 function buildTimeline({scenes, emphasis}, assets) {
@@ -119,12 +131,59 @@ async function createAssets(inputDir) {
   return assets;
 }
 
+/** 자막은 장면 내내 보여 준다. 영상은 다음 전환이 덮는 만큼 더 길고, 그때는 말이 끝나 있다. */
+async function buildVoiceClips(inputDir) {
+  const assets = [];
+  const scenes = [];
+  const captions = [];
+  let startMs = 0;
+  for (const [index, {durationMs, gainDb, sound, transition}] of voiceClipScenes.entries()) {
+    const id = `voice-clip-${index + 1}`;
+    const text = sentences[index];
+    const clipDurationMs = durationMs + (voiceClipScenes[index + 1]?.transition.durationMs ?? 0);
+    await sunriseClip(join(inputDir, `${id}.mp4`), clipDurationMs, speechLikeVoice(text, {...sound, clipMs: clipDurationMs}).wav);
+    const sha256 = createHash('sha256').update(await readFile(join(inputDir, `${id}.mp4`))).digest('hex');
+    assets.push({id, kind: 'VIDEO', file: `${id}.mp4`, sha256, durationMs: clipDurationMs, rightsStatus: 'NOT_PUBLISHABLE'});
+    const endMs = startMs + durationMs;
+    scenes.push({startMs, endMs, assetId: id, ...(transition && {transition}), sourceAudio: {gainDb}});
+    captions.push({startMs, endMs, text});
+    startMs = endMs;
+  }
+  return {schemaVersion: 1, target: {...target, durationMs: startMs}, assets, tracks: {scenes, captions}};
+}
+
+/** 원본의 소리가 잘리거나 다른 장면으로 밀리지 않고 결과에 들어 있는지 잰다. */
+async function renderVoiceClips(session, inputDir) {
+  const timeline = await buildVoiceClips(inputDir);
+  const {assets, tracks: {scenes, captions}} = timeline;
+  // 말이 끝나기 전에 장면이 끝나는 입력은 인코딩하기 전에 거절돼야 한다.
+  const cut = {
+    ...timeline, target: {...timeline.target, durationMs: 1_000}, assets: assets.slice(0, 1),
+    tracks: {scenes: [{...scenes[0], endMs: 1_000}], captions: [{...captions[0], endMs: 1_000}]},
+  };
+  await assert.rejects(renderFrames(session, {timelineJson: JSON.stringify(cut), inputDir}, []),
+    /- Scene 1 at 0ms ends after 1000ms, but the sound in "voice-clip-1" goes on/);
+
+  const report = await renderTimeline(session, {timelineJson: JSON.stringify(timeline, null, 2), inputDir, name: voiceClips});
+  for (const [index, {startMs, endMs, sourceAudio}] of scenes.entries()) {
+    const original = sourceAudio.gainDb + await measureLoudness(join(inputDir, assets[index].file), 'mov', {startMs: 0, endMs: endMs - startMs});
+    const rendered = await measureLoudness(join(output, `${voiceClips}.mp4`), 'mov', {startMs, endMs});
+    assert(Math.abs(original - rendered) < 1, `Scene ${index + 1} is ${rendered} LUFS, but its clip is ${original} LUFS`);
+  }
+  const [{endMs}] = scenes;
+  const afterCut = await measureLoudness(join(output, `${voiceClips}.mp4`), 'mov', {startMs: endMs + 50, endMs: endMs + crossfade.durationMs});
+  assert(afterCut < -50, `The sound of scene 1 goes on at ${afterCut} LUFS while scene 2 covers it`);
+  console.log(JSON.stringify(report, null, 2));
+}
+
 const started = performance.now();
 const since = (from) => Math.round(performance.now() - from);
 await withRenderSession(output, async (session) => {
   const sessionMilliseconds = since(started);
   const inputDir = join(session.stage, 'input');
   await mkdir(inputDir);
+  if (withVoiceClips) await renderVoiceClips(session, inputDir);
+  if (!selected.length) return;
   const assetsStarted = performance.now();
   const assets = await createAssets(inputDir);
   const sampleMilliseconds = since(assetsStarted);

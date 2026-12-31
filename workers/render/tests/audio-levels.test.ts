@@ -3,8 +3,10 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
-import {assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, voiceOverMusic} from '../src/audio-levels.ts';
-import {callFf} from '../src/render-tools.ts';
+import {
+  assertSceneVoices, assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, voiceOverMusic,
+} from '../src/audio-levels.ts';
+import {callFf, probeFile} from '../src/render-tools.ts';
 import {inputPath, type CaptionTimeline, type TimelineAsset} from '../src/timeline.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'audio-levels-'));
@@ -157,4 +159,92 @@ test('each voice is compared with the music that plays under it', async () => {
   await assert.rejects(check(0, [0, 'short']), /all shorter than 400ms, too short to compare/);
   assert.equal(await check(undefined, [0, 'voice']), null);
   assert.equal(await check(0, [0]), null);
+});
+
+/** 10fps 회색 화면에 구간마다 진폭이 다른 소리를 붙인 MP4. 소리 구간이 없으면 무음 영상이다. */
+async function writeClip(asset: TimelineAsset, ...parts: {ms: number; amplitude: number}[]) {
+  const tone = parts.length ? await writeTone(`${asset.id}-tone.wav`, ...parts) : undefined;
+  await callFf('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'rawvideo', '-pixel_format', 'gray', '-video_size', '16x16',
+    '-frame_size', '256', '-framerate', '10', '-i', 'pipe:0', ...(tone ? ['-i', tone, '-c:a', 'aac'] : []),
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(root, inputPath(asset))], {input: Buffer.alloc(256 * asset.durationMs! / 100, 60)});
+}
+const clip = (id: string, durationMs: number): TimelineAsset => ({...asset(id, durationMs, 'mp4'), kind: 'VIDEO'});
+/** 장면마다 2초씩 이어지는 영상. */
+const clipTimeline = (clips: TimelineAsset[], gainDb = 0, muted: number[] = []): CaptionTimeline => ({
+  schemaVersion: 1, target: {width: 108, height: 192, fps: 30, durationMs: clips.length * 2_000}, assets: clips,
+  tracks: {
+    scenes: clips.map(({id}, index) => ({
+      startMs: index * 2_000, endMs: (index + 1) * 2_000, assetId: id, ...(!muted.includes(index) && {sourceAudio: {gainDb}}),
+    })),
+    captions: [],
+  },
+});
+const loud = 0.1;
+
+test('a scene video must have a voice that ends before the scene does', async () => {
+  const [exact, trailing, cut, silent, late, soundless] =
+    [clip('exact', 2_000), clip('trailing', 3_000), clip('cut', 3_000), clip('silent', 2_000), clip('late', 3_000), clip('soundless', 2_000)];
+  await writeClip(exact, {ms: 2_000, amplitude: loud});
+  // 말이 끝난 뒤 20dB 작은 배경음만 남은 파일은 잘려도 된다.
+  await writeClip(trailing, {ms: 1_900, amplitude: loud}, {ms: 1_100, amplitude: loud / 10});
+  await writeClip(cut, {ms: 2_300, amplitude: loud}, {ms: 700, amplitude: 0});
+  await writeClip(silent, {ms: 2_000, amplitude: 0});
+  await writeClip(late, {ms: 2_500, amplitude: 0}, {ms: 500, amplitude: loud});
+  await writeClip(soundless);
+
+  await assertSceneVoices(clipTimeline([exact, trailing]), root);
+  await assert.rejects(assertSceneVoices(clipTimeline([exact, cut, silent, late, soundless]), root), (error: Error) => {
+    const [title, ...lines] = error.message.split('\n');
+    assert.equal(title, 'The voices in the scene videos cannot be used:');
+    assert.equal(lines.length, 4);
+    assert.match(lines[0], /^- Scene 2 at 2000ms ends after 2000ms, but the sound in "cut" goes on/);
+    assert.match(lines[1], /^- Scene 3 at 4000ms plays no audible sound from "silent"/);
+    assert.match(lines[2], /^- Scene 4 at 6000ms plays no audible sound from "late" before the scene ends$/);
+    assert.match(lines[3], /^- Scene 5 at 8000ms needs one supported audio stream in "soundless", found none$/);
+    return true;
+  });
+  // 음소거한 장면은 보지 않으므로 앞에서 만든 타임라인은 그대로 통과한다.
+  await assertSceneVoices(clipTimeline([cut, silent, soundless], 0, [0, 1, 2]), root);
+});
+
+test('a voice that would not be heard is not a voice', async () => {
+  const faint = clip('faint', 2_000);
+  await writeClip(faint, {ms: 2_000, amplitude: loud});
+  // 원본은 -23 LUFS 다.
+  await assertSceneVoices(clipTimeline([faint], -26), root);
+  await assert.rejects(assertSceneVoices(clipTimeline([faint], -28), root), /Scene 1 at 0ms plays no audible sound from "faint"/);
+});
+
+test('sound that starts late is followed to its real end', async () => {
+  // 트랙 길이는 2초지만 0.5초 늦게 시작해 2.5초에 끝난다.
+  const [source, delayed] = [clip('delay-source', 2_000), clip('delayed', 2_000)];
+  await writeClip(source, {ms: 2_000, amplitude: loud});
+  const path = join(root, inputPath(source));
+  await callFf('ffmpeg', ['-v', 'error', '-y', '-i', path, '-itsoffset', '0.5', '-i', path, '-map', '0:v', '-map', '1:a', '-c', 'copy',
+    join(root, inputPath(delayed))]);
+  const audio = (await probeFile(join(root, inputPath(delayed)))).streams.find(({codec_type}) => codec_type === 'audio');
+  assert(Number(audio?.duration) < 2.1, `the track must look as short as the scene, but it is ${audio?.duration}s`);
+  await assert.rejects(assertSceneVoices(clipTimeline([delayed]), root), /Scene 1 at 0ms ends after 2000ms, but the sound in "delayed" goes on/);
+});
+
+test('sound that runs past the picture is part of the clip', async () => {
+  const longSound = clip('long-sound', 2_000);
+  await writeClip(longSound, {ms: 3_000, amplitude: loud});
+  await assert.rejects(assertSceneVoices(clipTimeline([longSound]), root), /Scene 1 at 0ms ends after 2000ms, but the sound in "long-sound" goes on/);
+});
+
+test('the voice in a video is compared with the music at the gain it plays', async () => {
+  const spoken = clip('spoken', 2_000);
+  const under = asset('under', 2_000);
+  await writeClip(spoken, {ms: 2_000, amplitude: loud});
+  await writeTone(inputPath(under), {ms: 2_000, amplitude: loud / 10});
+  const check = (gainDb: number) => {
+    const timeline = clipTimeline([spoken], gainDb);
+    return assertVoicesAboveMusic({
+      ...timeline, assets: [spoken, under], tracks: {...timeline.tracks, music: {assetId: 'under', gainDb: 0}},
+    }, root);
+  };
+  near((await check(0))!, 20);
+  near((await check(-7.5))!, 12.5);
+  await assert.rejects(check(-10), /Music is too loud for the voices:\n- Scene 1 at 0ms has a voice at -33/);
 });

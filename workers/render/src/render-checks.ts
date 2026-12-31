@@ -7,7 +7,8 @@ const DURATION_TOLERANCE_MS = 50;
 const MAX_SILENCE_MS = 3_000;
 const MAX_TRUE_PEAK_DBTP = -1;
 const BLACK_LIMIT_MS = 500;
-const SILENCE_NOISE_DB = -50;
+/** 이보다 작은 소리는 들리지 않는 것으로 본다. */
+export const SILENCE_NOISE_DB = -50;
 
 // Remotion 에 든 FFmpeg 에는 blackdetect 가 없어 작은 회색조 프레임으로 센다. 밤하늘 같은 어두운 그림은 통과시킨다.
 const BLACK_LUMA = 10;

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Content Foundry render timeline v1",
-  "description": "형식만 검사한다. 자막과 장면의 순서와 길이, 음성 길이, 파일 종류와 음악·효과음 권리, 효과음 겹침, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역, 실제 파일의 해시와 길이, 음악 대비 음성 음량은 렌더 워커가 렌더 전에 검사한다.",
+  "description": "형식만 검사한다. 자막과 장면의 순서와 길이, 음성 길이, 장면 영상의 목소리와 앱 음성의 겹침, 파일 종류와 음악·효과음 권리, 효과음 겹침, NFC 여부는 workers/render/src/timeline.ts 의 validateTimeline 이 검사한다. 프리셋 등록 여부와 폰트 글자, 안전 영역, 실제 파일의 해시와 길이, 장면 영상의 소리가 있는지와 장면 끝에서 잘리는지, 음악 대비 음성 음량은 렌더 워커가 렌더 전에 검사한다.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "target", "tracks"],
@@ -101,6 +101,15 @@
                 "properties": {
                   "type": { "enum": ["crossfade", "slide-left"] },
                   "durationMs": { "type": "integer", "minimum": 1, "maximum": 2000 }
+                }
+              },
+              "sourceAudio": {
+                "description": "장면 영상에 든 목소리를 장면이 끝날 때까지 재생한다. VIDEO 에만 쓰고 없으면 음소거한다. 한 장면이라도 쓰면 모든 장면에 목소리나 음성이 있어야 하고, 같은 장면의 자막에는 voiceAssetId 를 쓰지 않는다.",
+                "type": "object",
+                "required": ["gainDb"],
+                "additionalProperties": false,
+                "properties": {
+                  "gainDb": { "description": "원본 대비 음량.", "type": "number", "minimum": -40, "maximum": 0 }
                 }
               }
             }
