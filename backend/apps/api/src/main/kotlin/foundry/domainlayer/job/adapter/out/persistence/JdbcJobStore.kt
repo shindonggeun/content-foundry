@@ -59,6 +59,15 @@ private const val HOLDS_LEASE =
 /** 이 빌드가 아는 종류. 종류 목록은 비어 있을 수 있어 쉼표로 이은 값으로 넘긴다. IN 은 빈 목록에서 문법 오류가 난다. */
 internal const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
 
+/**
+ * 지금 정지하지 않은 채널. LIMIT 앞에서 걸러야 정지한 채널의 작업이 묶음을 채워 다른 채널을 밀어내지 않는다.
+ * 작업마다 다시 읽지 않도록 `j` 를 하위 질의 밖에 둔다. 읽은 직후의 정지는 worker 가 명령을 받을 때 다시 본다.
+ */
+private const val NOT_PAUSED = """
+    NOT EXISTS (SELECT 1 FROM production_pause_state WHERE scope = 'GLOBAL' AND paused)
+    AND j.channel_id <> ALL (ARRAY(SELECT channel_id FROM production_pause_state WHERE scope = 'CHANNEL' AND paused))
+"""
+
 private const val WAITS_FOR =
     "j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
         "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
@@ -95,7 +104,7 @@ internal fun listSql(byContent: Boolean = false, byTopic: Boolean = false) = """
 internal const val RELEASE_DUE_SQL = """
     WITH due AS (
         SELECT j.id FROM jobs j
-        WHERE j.status = 'RETRY_WAIT' AND j.next_run_at <= CURRENT_TIMESTAMP AND $KNOWN_TYPE
+        WHERE j.status = 'RETRY_WAIT' AND j.next_run_at <= CURRENT_TIMESTAMP AND $KNOWN_TYPE AND $NOT_PAUSED
         ORDER BY j.next_run_at, j.created_at LIMIT :limit FOR NO KEY UPDATE SKIP LOCKED
     )
     UPDATE jobs AS j
@@ -132,7 +141,7 @@ internal const val RECLAIM_EXPIRED_SQL = """
 internal const val RELEASE_WAITING_SQL = """
     WITH open AS (
         SELECT j.id FROM jobs j
-        WHERE j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE
+        WHERE j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND $NOT_PAUSED
           AND (SELECT bool_and(p.status = 'SUCCEEDED'
                        AND p.updated_at < CURRENT_TIMESTAMP - :graceMillis * INTERVAL '1 millisecond')
                FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id WHERE d.job_id = j.id)
@@ -374,6 +383,18 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             .param("traceId", job.traceId)
             .update()
         return job
+    }
+
+    override fun hold(jobId: UUID, reason: String, delay: Duration) {
+        val held = jdbc.sql(
+            """
+            UPDATE jobs
+            SET status = 'RETRY_WAIT', next_run_at = clock_timestamp() + :delayMillis * INTERVAL '1 millisecond',
+                last_error_code = :reason, updated_at = clock_timestamp()
+            WHERE id = :jobId AND status = 'READY'
+            """,
+        ).param("delayMillis", delay.toMillis()).param("reason", reason).param("jobId", jobId).update()
+        check(held == 1) { "보류할 작업이 READY 가 아닙니다: $jobId" }
     }
 
     override fun extendLease(job: AcceptedJob, leaseTtl: Duration): Boolean {

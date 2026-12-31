@@ -6,6 +6,7 @@ import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobAcceptance
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.domain.model.AcceptResult
@@ -73,6 +74,7 @@ class JobControlApiTest @Autowired constructor(
     private val jobs: JobStore,
     private val inbox: InboxStore,
     private val approvals: ScriptApprovals,
+    private val pauses: ProductionPauseStore,
     private val outbox: OutboxStore,
     private val externalEffects: ExternalEffects,
     private val beans: BeanFactory,
@@ -439,7 +441,7 @@ class JobControlApiTest @Autowired constructor(
     }
 
     private fun accept(job: UUID, generation: Int): AcceptedJob {
-        val acceptance = JobAcceptance(jobs, inbox, approvals, "test-worker", Duration.ofMinutes(1))
+        val acceptance = JobAcceptance(jobs, inbox, approvals, pauses, "test-worker", Duration.ofMinutes(1))
         val command = JobCommand(UUID.randomUUID(), "trace", channel, 0, job, generation, JobType.DISCOVERY_RUN)
         return (transactions.execute { acceptance.accept(command) } as AcceptResult.Accepted).job
     }

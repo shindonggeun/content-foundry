@@ -7,6 +7,7 @@ import foundry.domainlayer.job.adapter.out.persistence.listSql
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobType
@@ -195,7 +196,9 @@ class JobListPostgresTest @Autowired constructor(
     private fun fail(job: UUID, generation: Int) {
         val (jobs, inbox) = beans.getBean(JobStore::class.java) to beans.getBean(InboxStore::class.java)
         val ttl = Duration.ofMinutes(1)
-        val acceptance = JobAcceptance(jobs, inbox, beans.getBean(ScriptApprovals::class.java), "test-worker", ttl)
+        val acceptance = JobAcceptance(
+            jobs, inbox, beans.getBean(ScriptApprovals::class.java), beans.getBean(ProductionPauseStore::class.java), "test-worker", ttl,
+        )
         val completion = JobCompletion(jobs, beans.getBean(OutboxStore::class.java), ttl)
         beans.getBean(TransactionTemplate::class.java).executeWithoutResult {
             val command = JobCommand(UUID.randomUUID(), "trace", channel, 0, job, generation, JobType.DISCOVERY_RUN)

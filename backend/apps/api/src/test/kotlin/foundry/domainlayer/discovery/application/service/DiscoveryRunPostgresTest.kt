@@ -18,6 +18,7 @@ import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.Lease
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobAcceptance
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.domain.model.AcceptResult
@@ -92,6 +93,7 @@ class DiscoveryRunPostgresTest @Autowired constructor(
     private val inbox: InboxStore,
     private val outbox: OutboxStore,
     private val approvals: ScriptApprovals,
+    private val pauses: ProductionPauseStore,
     private val sources: TopicSourceStore,
     private val runs: DiscoveryRunStore,
     private val candidates: TopicCandidateStore,
@@ -508,7 +510,7 @@ class DiscoveryRunPostgresTest @Autowired constructor(
                     rs.getObject("job_id", UUID::class.java), generation = 1, JobType.DISCOVERY_RUN,
                 )
             }.single()
-        val acceptance = JobAcceptance(jobs, inbox, approvals, "test", Duration.ofSeconds(60))
+        val acceptance = JobAcceptance(jobs, inbox, approvals, pauses, "test", Duration.ofSeconds(60))
         return (transactions.execute { acceptance.accept(command) } as AcceptResult.Accepted).job
     }
 

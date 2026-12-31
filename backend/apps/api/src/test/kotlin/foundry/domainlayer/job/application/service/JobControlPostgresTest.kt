@@ -5,6 +5,7 @@ import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.IgnoreReason
@@ -70,6 +71,7 @@ class JobControlPostgresTest @Autowired constructor(
     private val jobs: JobStore,
     private val inbox: InboxStore,
     private val approvals: ScriptApprovals,
+    private val pauses: ProductionPauseStore,
     private val outbox: OutboxStore,
     access: ChannelAccess,
     requests: IdempotentRequests,
@@ -357,7 +359,7 @@ class JobControlPostgresTest @Autowired constructor(
         val completion = JobCompletion(jobs, outbox, ttl) { true }
         val job = workflow.startRun()
         val running = checkNotNull(
-            transactions.execute { JobAcceptance(jobs, inbox, approvals, "test-worker", ttl).accept(workflow.command(job)) },
+            transactions.execute { JobAcceptance(jobs, inbox, approvals, pauses, "test-worker", ttl).accept(workflow.command(job)) },
         ) as AcceptResult.Accepted
         val started = CountDownLatch(1)
         val stopped = CountDownLatch(1)
