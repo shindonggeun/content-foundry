@@ -23,10 +23,12 @@ class PronunciationDictionary(entries: Map<String, String> = emptyMap()) {
         require(entries.values.all(::validEntry)) { "발음 사전 읽기가 잘못됐습니다" }
     }
 
-    fun applyTo(segment: SpeechSegment): SpeechSegment {
-        if (rules.isEmpty()) return segment
-        val source = segment.spokenText
-        val reading = buildString {
+    fun applyTo(segment: SpeechSegment): SpeechSegment = segment.copy(spokenText = applyTo(segment.spokenText))
+
+    /** 결과의 길이와 글자는 검사하지 않는다. */
+    fun applyTo(source: String): String {
+        if (rules.isEmpty()) return source
+        return buildString {
             var index = 0
             while (index < source.length) {
                 val match = rules[source[index]]?.firstOrNull { (term, _) ->
@@ -42,7 +44,6 @@ class PronunciationDictionary(entries: Map<String, String> = emptyMap()) {
                 }
             }
         }
-        return segment.copy(spokenText = reading)
     }
 
     private fun validEntry(text: String) =

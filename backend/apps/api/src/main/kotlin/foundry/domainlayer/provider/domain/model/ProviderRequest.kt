@@ -36,14 +36,13 @@ data class SpeechInput(val voiceId: String, val spokenText: String) : ProviderIn
 /** 음성의 과금 글자 수. 공백과 줄바꿈도 센다. 예산 미리보기(GenerationPlanPreview)와 같은 규칙이다. */
 fun speechCharacters(spokenText: String): Int = spokenText.codePointCount(0, spokenText.length)
 
-/**
- * 음성 공급사가 예약하기 전에 부른다. 가짜로 통과한 문구가 실제 공급사에서 막히지 않게 규칙을 함께 쓴다.
- * 읽을 것이 없는 기호뿐인 문구에 요청을 쓰지 않는다.
- */
-fun requireReadable(spokenText: String) = require(
+/** 음성 공급사가 받는 문구인가. 읽을 것이 없는 기호뿐인 문구에 요청을 쓰지 않는다. 줄을 계획할 때도 본다. */
+fun isReadable(spokenText: String): Boolean =
     speechCharacters(spokenText) in 1..1000 && MULTI_LINE_TEXT.matches(spokenText) &&
-        spokenText.codePoints().anyMatch(Character::isLetterOrDigit),
-) { "읽는 문구는 글자나 숫자가 있는 1~1000자입니다" }
+        spokenText.codePoints().anyMatch(Character::isLetterOrDigit)
+
+/** 음성 공급사가 예약하기 전에 부른다. 가짜로 통과한 문구가 실제 공급사에서 막히지 않게 규칙을 함께 쓴다. */
+fun requireReadable(spokenText: String) = require(isReadable(spokenText)) { "읽는 문구는 글자나 숫자가 있는 1~1000자입니다" }
 
 /** [requestedAt] 은 입력 해시에 들어가지 않는다. */
 data class ProviderRequest(val requestKey: String, val input: ProviderInput, val requestedAt: Instant)

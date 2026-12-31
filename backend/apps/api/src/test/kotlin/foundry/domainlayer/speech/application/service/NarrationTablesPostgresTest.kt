@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit
 private typealias Row = Map<String, Any?>
 private const val VOICE = "fake-ko"
 
-/** V32 의 줄 음성과 트랙. 쓰는 코드가 아직 없어 SQL 로 제약만 확인한다. */
+/** V32 의 줄 음성과 트랙. 앱이 만들지 않는 행도 거절하는지 SQL 로 확인한다. 계획은 [NarrationPlanPostgresTest] 가 본다. */
 @PostgresApiTest
 class NarrationTablesPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
