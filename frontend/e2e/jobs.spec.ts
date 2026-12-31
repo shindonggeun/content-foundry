@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import type { Job } from '@/api/jobs';
 import { createChannel, expectNoOverflow, logIn, newSlug } from './support';
 
 const channelId = randomUUID();
@@ -40,6 +41,13 @@ async function confirm(page: Page, name: string) {
   await button.click();
 }
 
+const allowed = { allowed: true, reasonCode: null };
+const blocked = (reasonCode: NonNullable<Job['actions']['retry']['reasonCode']>) => ({ allowed: false, reasonCode });
+const wrongState = blocked('JOB_STATE_CONFLICT');
+const reconcile = blocked('NEEDS_RECONCILIATION');
+const retryOnly: Job['actions'] = { retry: allowed, cancel: wrongState };
+const cancelOnly: Job['actions'] = { retry: wrongState, cancel: allowed };
+
 const conflict = (code: string) => ({ status: 409, json: { code, message: '상태 변경', details: [], traceId: 'test' } });
 
 for (const width of [360, 1280]) {
@@ -47,11 +55,108 @@ for (const width of [360, 1280]) {
     test.beforeEach(({ page }) => fakeSession(page));
     test.use({ viewport: { width, height: 800 } });
 
+    for (const scenario of [
+      { status: 'FAILED', label: '재시도', initial: retryOnly,
+        changed: { retry: blocked('TARGET_ARCHIVED'), cancel: wrongState }, reason: '채널 또는 콘텐츠가 보관되었습니다.' },
+      { status: 'RUNNING', label: '취소', initial: cancelOnly,
+        changed: { retry: blocked('CHANNEL_ACCESS_DENIED'), cancel: blocked('CHANNEL_ACCESS_DENIED') },
+        reason: '작업을 제어할 권한이 없습니다.' },
+    ]) {
+      test(`같은 ${scenario.status} 상태에서 서버가 ${scenario.label}를 차단하면 확인을 닫고 요청을 보내지 않는다`, async ({ page }) => {
+        const job = {
+          channelId, jobId, type: 'DISCOVERY_RUN', subjectType: 'CHANNEL', contentId: null, revisionId: null,
+          status: scenario.status, dispatchGeneration: 1, createdAt, updatedAt: createdAt,
+          lastErrorCode: null, nextRunAt: null, attempts: [], actions: scenario.initial,
+        };
+        const writes: string[] = [];
+        await page.route('**/api/v1/jobs/**', route => {
+          const request = route.request();
+          if (request.method() === 'GET') return route.fulfill({ json: job });
+          writes.push(request.url());
+          return route.fulfill(conflict('JOB_STATE_CONFLICT'));
+        });
+        await page.route(`**/channels/${channelId}/jobs`, route => route.fulfill({ json: { items: [job], nextCursor: null } }));
+        await page.goto(`/channels/jobs?id=${channelId}`);
+        await expect(page.getByText(scenario.label + ' 가능', { exact: true })).toBeVisible();
+        await page.getByRole('link', { name: /소재 발굴 ·/ }).click();
+        const button = page.getByRole('button', { name: '작업 ' + scenario.label, exact: true });
+        await button.click();
+        await expect(page.getByRole('group', { name: '작업 ' + scenario.label + ' 확인' })).toBeVisible();
+        // 폰에서는 정기 조회, 데스크톱에서는 확인 직전 조회로 차단 판정을 받는다.
+        job.actions = scenario.changed;
+        if (width === 1280) {
+          await button.click();
+          await expect(page.getByText(/요청을 보내지 않았습니다/)).toBeVisible();
+        }
+        const message = scenario.label + ' 불가 · ' + scenario.reason;
+        await expect(page.getByText(message)).toBeVisible({ timeout: 10000 });
+        await expect(page.getByRole('button', { name: /^작업 (취소|재시도)$/ })).toHaveCount(0);
+        await page.keyboard.press('Enter');
+        await expectNoOverflow(page);
+        await page.getByRole('link', { name: '이 채널의 작업' }).click();
+        await expect(page.getByText(message)).toBeVisible();
+        await expectNoOverflow(page);
+        expect(writes).toEqual([]);
+      });
+    }
+
+    test('확인 직전 실행 명령이 바뀌면 보내지 않고 권한 오류 뒤 조회가 회복되면 다시 연다', async ({ page }) => {
+      const job = {
+        channelId, jobId, type: 'DISCOVERY_RUN', status: 'FAILED', dispatchGeneration: 1, createdAt, updatedAt: createdAt,
+        contentId: null, attempts: [], actions: retryOnly,
+      };
+      let writes = 0;
+      let unavailable = false;
+      await page.route('**/api/v1/jobs/**', route => {
+        if (route.request().method() === 'GET') {
+          if (!unavailable) return route.fulfill({ json: job });
+          return route.fulfill({ status: 503, json: { code: 'INTERNAL_ERROR', message: '조회 중단', details: [], traceId: 'test' } });
+        }
+        writes++;
+        unavailable = true;
+        return route.fulfill({ status: 403, json: { code: 'CHANNEL_ACCESS_DENIED', message: '권한 변경', details: [], traceId: 'test' } });
+      });
+      await page.goto(`/jobs/view?id=${jobId}`);
+      const retry = page.getByRole('button', { name: '작업 재시도', exact: true });
+      await retry.click();
+      job.dispatchGeneration++;
+      await page.getByRole('group', { name: '작업 재시도 확인' }).getByRole('button', { name: '작업 재시도' }).click();
+      await expect(page.getByText(/요청을 보내지 않았습니다/)).toBeVisible();
+      expect(writes).toBe(0);
+      await confirm(page, '작업 재시도');
+      await expect(page.getByText('조회 중단')).toBeVisible({ timeout: 10000 });
+      await expect(retry).toHaveCount(0);
+      unavailable = false;
+      await expect(retry).toBeVisible({ timeout: 10000 });
+      expect(writes).toBe(1);
+    });
+
+    test('실패한 작업의 외부 결과 대조와 판정 누락 시에는 동작을 열지 않는다', async ({ page }) => {
+      const job = {
+        channelId, jobId, type: 'DISCOVERY_RUN', status: 'FAILED', dispatchGeneration: 1, createdAt, updatedAt: createdAt,
+        contentId: null, attempts: [], actions: { retry: reconcile, cancel: wrongState },
+      };
+      let missing = false;
+      await page.route(`**/api/v1/jobs/${jobId}`, route => route.fulfill({
+        json: missing ? { ...job, actions: undefined } : job,
+      }));
+      await page.goto(`/jobs/view?id=${jobId}`);
+      await expect(page.getByText('재시도 불가 · 먼저 외부 요청의 결과를 대조해야 합니다.')).toBeVisible();
+      await expect(page.getByText('취소 불가 · 현재 작업 상태에서는 실행할 수 없습니다.')).toBeVisible();
+      const controls = page.getByRole('button', { name: /^작업 (취소|재시도)$/ });
+      await expect(controls).toHaveCount(0);
+      missing = true;
+      await page.reload();
+      await expect(page.getByText(/실행 가능 여부를 확인할 수 없습니다/)).toHaveCount(2);
+      await expect(controls).toHaveCount(0);
+      await expectNoOverflow(page);
+    });
+
     test('발굴 접수, 실패, 재시도 후 완료와 취소 경합', async ({ page }) => {
       const job = {
         channelId, jobId, type: 'DISCOVERY_RUN', subjectType: 'CHANNEL', contentId: null, revisionId: null,
         status: 'FAILED', dispatchGeneration: 1, createdAt, updatedAt: createdAt, nextRunAt: null,
-        lastErrorCode: 'FEED_TIMEOUT',
+        lastErrorCode: 'FEED_TIMEOUT', actions: retryOnly,
         attempts: [{ attemptNo: 1, startedAt: createdAt, endedAt: createdAt, outcome: 'PERMANENT_ERROR', errorCode: 'FEED_TIMEOUT' }],
       };
       const keys: string[] = [];
@@ -67,10 +172,12 @@ for (const width of [360, 1280]) {
           keys.push(key);
           if (path.endsWith('/cancel')) {
             job.status = 'NEEDS_RECONCILIATION';
+            job.actions = { retry: reconcile, cancel: reconcile };
             return route.fulfill(conflict('JOB_STATE_CONFLICT'));
           }
           if (path.endsWith('/retry')) {
             job.status = 'RUNNING';
+            job.actions = cancelOnly;
             job.dispatchGeneration++;
           }
           return route.fulfill({ status: 202, json: { jobId, status: 'READY', statusUrl: `/api/v1/jobs/${jobId}` } });
@@ -83,9 +190,11 @@ for (const width of [360, 1280]) {
       await confirm(page, '작업 재시도');
       await expect(page.getByText('실행 중', { exact: true })).toBeVisible();
       job.status = 'SUCCEEDED';
+      job.actions = { retry: wrongState, cancel: wrongState };
       await expect(page.getByText('완료', { exact: true })).toBeVisible();
       await expectNoOverflow(page);
       job.status = 'RUNNING';
+      job.actions = cancelOnly;
       await page.reload();
       await confirm(page, '작업 취소');
       await expect(page.getByText(/요청 당시 실행 중.*현재 결과 대조 필요/)).toBeVisible();

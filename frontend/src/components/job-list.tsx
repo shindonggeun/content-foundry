@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { channelLabels } from '@/api/channel-names';
 import { newKey } from '@/api/client';
-import { denied, listJobs, submitJob } from '@/api/jobs';
+import { actionLabels, blockReason, denied, jobActions, listJobs, submitJob } from '@/api/jobs';
 import { jobName, statuses } from '@/jobs/progress';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
@@ -85,6 +85,12 @@ function ChannelJobs({ id }: { id: string }) {
           <li className={row} key={job.jobId}>
             <Link className={rowLink} href={`/jobs/view?id=${job.jobId}`}>{jobName(job)} · {statuses[job.status]}</Link>
             <p className="text-sm text-muted">시도 {job.attempts.length}회 · {localTime(job.createdAt)}</p>
+            <div className="text-sm text-muted">
+              {jobActions.map(action => {
+                const reason = blockReason(job, action);
+                return <p key={action}>{actionLabels[action]}{reason ? ' 불가 · ' + reason : ' 가능'}</p>;
+              })}
+            </div>
             {job.lastErrorCode && <p className="break-all text-danger">{job.lastErrorCode}</p>}
           </li>
         ))}
