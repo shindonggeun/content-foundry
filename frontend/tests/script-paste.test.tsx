@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import ScriptsPage from '@/app/scripts/page';
-import { forgetDrafts } from '@/conversations/drafts';
+import { forgetDrafts, readDraft, writeDraft } from '@/conversations/drafts';
+import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
 import { keepSourceNewlines, mergeScenes, seedPaste, splitScene } from '@/prompts/paste-script-draft';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { CHANNEL_ID, channel, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
@@ -608,11 +609,13 @@ it('제작안의 제목 후보는 고를 때만 편집 전후의 제목에 적�
   expect(screen.queryByText('대본 제목을(를) 입력하세요.')).toBeNull();
   expect(titleInput().value).toBe('둘째 후보');
   expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('첫 문장.');
-  // 같은 제작안에서 장면을 다시 만들어도 고른 후보는 남고, 직접 쓴 제목은 확인을 거쳐 초기화한다.
+  // 원문을 고쳐 장면을 다시 만들어도 고른 후보는 남고, 직접 쓴 제목은 확인을 거쳐 초기화한다.
   vi.spyOn(window, 'confirm').mockReturnValue(true);
+  change(source(), source().value + '\n');
   next();
   expect(titleInput().value).toBe('둘째 후보');
   change(titleInput(), '직접 쓴 제목');
+  change(source(), source().value + '\n');
   next();
   expect(titleInput().value).toBe('내 소재');
   fireEvent.click(candidates('둘째 후보')[0]);
@@ -811,7 +814,7 @@ it('잘못 적은 길이는 그 장면을 삭제한 뒤 다음 장면에 남지 
   expect(field(1, lengthLabel).value).toBe('');
 });
 
-it('빠진 항목이 없는 제작안도 자막이 따라가지만 보완 표시와 원문 복원은 나타나지 않는다', async () => {
+it('빠진 항목이 없는 제작안도 자막이 따라가고 원문을 복원하며 빈 칸이 생길 때만 보완을 표시한다', async () => {
   fakeApi();
   renderApp(<ScriptsPage />);
   await openContent();
@@ -820,10 +823,18 @@ it('빠진 항목이 없는 제작안도 자막이 따라가지만 보완 표시
   expect(field(1, lengthLabel).value).toBe('4');
   change(field(1, '내레이션'), '고친 장면');
   expect(field(1, '자막').value).toBe('고친 장면');
-  change(field(1, '내레이션'), '');
   expect(screen.queryByText(/보완 필요/)).toBeNull();
+  change(field(1, '내레이션'), '');
+  group(1).getByText('보완 필요 · 내레이션');
+  change(field(1, '내레이션'), '고친 장면');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: '편집 중인 장면으로 이동' }));
+  expect(confirm).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(titleInput());
   change(source(), '다른 글');
-  expect(screen.queryByRole('button', { name: '가져온 제작안 원문 복원' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '가져온 제작안 원문 복원' }));
+  expect(source().value).toBe('SCENE 01 | 00:00~00:04\n내레이션: 첫 장면');
+  expect(field(1, '내레이션').value).toBe('고친 장면');
 });
 
 it('자막 표시가 없던 예전 초안도 읽고 그 자막을 덮어쓰지 않는다', async () => {
@@ -858,4 +869,89 @@ it('제안대로 모두 나눈 장면은 실행 취소 한 번으로 되돌린�
   fireEvent.click(screen.getByRole('button', { name: '제안대로 모두 나누기' }));
   expect(narrations()).toEqual([text]);
   screen.getByText(/장면 길이를 0.002초 이상으로 입력하세요/);
+});
+
+const handoffs = () => readHandoffs(readDraft('user-1', handoffKey(CONTENT_ID)).text);
+const plan = [
+  '공통 지침: 남색', 'SCENE 01 | 00:00~00:04', '내레이션: 가나 다라', '영상: 바다',
+  'SCENE 01 | 00:04~00:08', '내레이션: 둘째', '영상: 산', 'SCENE 03 | 00:08~00:12', '내레이션: 셋째', '영상: 달',
+].join('\n');
+
+it('나누고 합치고 지우고 더하고 자막을 고친 장면이 제작안의 어느 장면인지 저장할 때 남긴다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed(plan);
+  const click = (n: number, name: string) => fireEvent.click(group(n).getByRole('button', { name }));
+  (field(1, '내레이션') as unknown as HTMLTextAreaElement).setSelectionRange(3, 3);
+  click(1, '장면 나누기');
+  click(2, '다음 장면과 합치기');
+  fireEvent.click(screen.getByRole('button', { name: '장면 추가' }));
+  change(field(4, '내레이션'), '새 장면');
+  change(field(2, '자막'), '따로 쓴 자막');
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  click(3, '장면 삭제');
+  fireEvent.click(screen.getByRole('button', { name: '장면 편집 실행 취소' }));
+  await reload();
+  click(3, '장면 삭제');
+  expect(handoffs()).toEqual([]);
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(handoffs()).toMatchObject([{ source: plan, scenes: [
+    { narration: '가나 ', outline: [0] }, { narration: '다라\n둘째', outline: [0, 1] }, { narration: '새 장면', outline: [] },
+  ] }]);
+  const body = String(api.callsTo(patch)[0].init.body);
+  expect(body).not.toMatch(/outline|남색|바다/);
+});
+
+it('응답을 잃은 저장도 서버의 대본과 맞추고 실패한 저장은 앞 기록을 밀어내지 않는다', async () => {
+  const { routes } = fakeApi({ [patch]: networkError });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed(plan);
+  fireEvent.click(save());
+  await screen.findByText(/저장 결과를 확인하지 못했습니다/);
+  const [lost] = handoffs();
+  const server = { ...revision(), title: '내 소재', scenes: lost.scenes.map(({ narration }, i) => ({
+    sceneId: 's' + i, seq: i + 1, durationMs: 4000, narration, caption: narration, imagePrompt: null, videoPrompt: null,
+  })) };
+  expect(outlineForRevision(handoffs(), server)).toMatchObject({ exact: true, guidance: '남색' });
+
+  routes[get] = () => reply(200, withScript('내 소재', { version: 12 }));
+  routes[get + '/revisions/3'] = () => reply(200, server);
+  fireEvent.click(screen.getByRole('button', { name: '최신 대본 확인' }));
+  fireEvent.click(await screen.findByRole('button', { name: '최신 버전을 기준으로 편집 계속' }));
+  routes[patch] = () => failure(409, 'CONTENT_STATE_CONFLICT');
+  await waitFor(() => expect(save().disabled).toBe(false));
+  change(field(1, '내레이션'), '저장되지 않은 문장');
+  fireEvent.click(save());
+  await screen.findByText('CONTENT_STATE_CONFLICT 설명');
+  expect(handoffs()).toEqual([lost]);
+  expect(outlineForRevision(handoffs(), server)?.exact).toBe(true);
+});
+
+it('장면 연결이 없는 예전 제작안 초안은 같은 원문으로 다시 만들어 이을 수 있다', async () => {
+  fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed(plan);
+  const key = 'script-paste-work-' + CONTENT_ID;
+  const old = JSON.parse(readDraft('user-1', key).text);
+  old.markers = old.markers.map(({ label }: { label: string }) => ({ label }));
+  act(() => writeDraft('user-1', key, JSON.stringify(old)));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(handoffs()[0].scenes.map(scene => scene.outline)).toEqual([[0], [1], [2]]);
+});
+
+it('제작안이 아닌 글을 저장하면 연결 기록을 남기지 않는다', async () => {
+  fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed();
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(handoffs()).toEqual([]);
 });

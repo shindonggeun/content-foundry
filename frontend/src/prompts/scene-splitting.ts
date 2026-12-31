@@ -2,8 +2,18 @@ import type { Edit } from '@/api/revisions';
 
 // 표제와 원래 한 문장이었던 경계는 편집기에만 둔다.
 // autoCaption 은 자막이 아직 내레이션에서 만든 초안이라는 표시다. 자막을 직접 고치면 지운다.
-export type Marker = { label: string; continuation?: boolean; captionJoin?: 'direct' | 'generated'; autoCaption?: boolean };
+// outline 은 이 장면이 온 제작안 장면의 순번(0부터)이다. 장면 번호는 중복될 수 있어 쓰지 않는다.
+export type Marker = {
+  label: string;
+  continuation?: boolean;
+  captionJoin?: 'direct' | 'generated';
+  autoCaption?: boolean;
+  outline?: number[];
+};
 export type Frame = { scenes: Edit['scenes']; markers: Marker[] };
+
+export const validOutline = (value: unknown): value is number[] =>
+  Array.isArray(value) && value.every(index => Number.isSafeInteger(index) && index >= 0);
 
 const numbered = /^장면[ \t]*\d+(?:[ \t.:：·–—-]|$)/u;
 const sectionName = /^(?:도입|소개|서론|설명|본론|전개|결론|마무리|엔딩|오프닝|인트로|아웃트로)$/u;

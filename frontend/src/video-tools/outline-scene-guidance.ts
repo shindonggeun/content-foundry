@@ -32,6 +32,7 @@ export function outlineSceneGuidance(common: string, scene: Pick<Scene, 'video' 
 }
 
 export function canCopyOutlinePrompt(text: string) {
-  // 제작안의 해상도 표기와 줄바꿈만 검사할 때 정규화한다. 복사할 본문은 그대로 둔다.
-  return safePrompt(text.replaceAll('1080×1920', '세로').replace(/\r\n?/g, '\n'));
+  // 제작안의 해상도 표기, 직접 넣은 소수 초와 줄바꿈만 검사할 때 정규화한다. 복사할 본문은 그대로 둔다.
+  return safePrompt(text.replaceAll('1080×1920', '세로').replace(/(이 장면의 계획 시간은 \d+)\.(\d{1,3}초다)/gu, '$1$2')
+    .replace(/\r\n?/g, '\n'));
 }

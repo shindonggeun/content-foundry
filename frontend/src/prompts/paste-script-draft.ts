@@ -2,7 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { Edit } from '@/api/revisions';
 import { blankScene, normalized } from '@/contents/revisions';
-import { plainSections, spliceFrame, suggestedDurationMs, suggestedOffset, type Frame, type Marker } from './scene-splitting';
+import { plainSections, spliceFrame, suggestedDurationMs, suggestedOffset, validOutline, type Frame, type Marker } from './scene-splitting';
 import { readScript } from './scene-preview';
 
 type Scene = Edit['scenes'][number];
@@ -158,6 +158,7 @@ export function splitFrame(frame: Frame, index: number, offset: number): Frame |
     // 따로 쓴 자막에서 갈라진 조각은 다시 나눠도 그 자막에 덧붙일 원문이 아니다.
     label: marker.label, continuation: true, captionJoin: mirrored && marker.captionJoin !== 'generated' ? 'direct' : 'generated',
     autoCaption: mirrored ? marker.autoCaption : true,
+    outline: marker.outline,
   }]);
 }
 
@@ -200,6 +201,7 @@ function storedEdit(value: unknown): value is Edit {
 function validMarkers(value: unknown, count: number): value is Marker[] {
   return Array.isArray(value) && value.length === count &&
     value.every(m => m && typeof m.label === 'string' && (m.continuation === undefined || typeof m.continuation === 'boolean') &&
+      (m.outline === undefined || validOutline(m.outline)) &&
       (m.autoCaption === undefined || typeof m.autoCaption === 'boolean') &&
       (m.captionJoin === undefined || m.captionJoin === 'direct' || m.captionJoin === 'generated'));
 }

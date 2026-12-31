@@ -67,7 +67,8 @@ export function ProductionOutlinePreview({ outline, disabled, onReview, resume, 
       <p className="whitespace-pre-wrap text-sm">{guidance}</p>
     </details>}
     <p className="text-sm text-muted">내레이션을 자막 초안으로 복사하고 계획 길이를 적용합니다.
-      제목은 직접 입력하거나 제목 후보에서 고르세요. 빠진 길이와 문장은 저장 전에 채워 주세요. 제작 지침과 연출 정보는 원문에만 남고 대본에는 저장되지 않습니다.</p>
+      제목은 직접 입력하거나 제목 후보에서 고르세요. 빠진 길이와 문장은 저장 전에 채워 주세요. 제작 지침과 연출 정보는 대본에 저장되지 않습니다.
+      저장하면 이 기기의 장면 영상 만들기에서 이어 쓸 수 있고, 다른 기기나 로그아웃 뒤에는 다시 붙여넣어야 합니다.</p>
     {scenes.length > 60 ? <p role="alert">한 번에 60개 장면까지만 편집할 수 있습니다. 원문을 나누어 주세요.</p>
       : <button type="button" className={primaryButton} disabled={disabled} onClick={onReview}>
         {resume ? '편집 중인 장면으로 이동' : '다음 · 장면 검토하기'}
@@ -112,16 +113,20 @@ function GuidancePanel({ prompts, post }: ReturnType<typeof outlineSceneGuidance
       </>}
       <Prompt label="영상" text={imageFirst ? prompts.fromImage : prompts.direct} />
     </> : <p>원문의 이 장면에 영상 지시를 추가하면 제작 프롬프트를 확인할 수 있습니다.</p>}
-    <div className="grid min-w-0 gap-2 border-t border-line pt-3">
-      <h5 className="font-semibold">후반 작업</h5>
-      <dl className="grid gap-2 text-sm">
-        <div><dt className="font-medium text-muted">강조 자막</dt>
-          <dd className="whitespace-pre-wrap">{post.emphasis || '지정 없음'}</dd></div>
-        <div><dt className="font-medium text-muted">효과음 및 전환</dt>
-          <dd className="whitespace-pre-wrap">{post.effects || '지정 없음'}</dd></div>
-      </dl>
-      <p className="text-sm text-muted">전체 자막은 저장한 대본과 대조하고, 표시 시점은 실제 음성에 맞춰 확인하세요.</p>
-    </div>
+    <PostWork {...post} />
+  </div>;
+}
+
+export function PostWork({ emphasis, effects, heading: Heading = 'h5' }: { emphasis: string; effects: string; heading?: 'h4' | 'h5' }) {
+  return <div className="grid min-w-0 gap-2 border-t border-line pt-3">
+    <Heading className="font-semibold">후반 작업</Heading>
+    <dl className="grid gap-2 text-sm">
+      <div><dt className="font-medium text-muted">강조 자막</dt>
+        <dd className="whitespace-pre-wrap">{emphasis || '지정 없음'}</dd></div>
+      <div><dt className="font-medium text-muted">효과음 및 전환</dt>
+        <dd className="whitespace-pre-wrap">{effects || '지정 없음'}</dd></div>
+    </dl>
+    <p className="text-sm text-muted">전체 자막은 저장한 대본과 대조하고, 표시 시점은 실제 음성에 맞춰 확인하세요.</p>
   </div>;
 }
 

@@ -7,6 +7,10 @@ import { button, input, primaryButton } from '@/components/styles';
 import { promptDrafts, safePrompt } from './clip-planning';
 import { sceneToolProblem, type GuideScene } from './guide-data';
 import { manualTool, seconds, toolProblem } from './manual-tools';
+import { canCopyOutlinePrompt, type outlineSceneGuidance } from './outline-scene-guidance';
+
+// 서버(SceneTool.prompt)가 설명이 없는 장면에만 돌려주는 문구.
+const MISSING_VISUAL = '장면에 영상 또는 이미지 설명을 적어 주세요';
 
 type PickerProps = {
   tools: VideoToolInfo[];
@@ -63,6 +67,8 @@ export function ToolPicker({ tools, targets, all, busy, onApply, children }: Pic
 type PromptProps = {
   scene: Scene;
   prompt: SceneVideoPrompt;
+  /** 가져온 제작안으로 만든 초안. 저장한 설명이 없는 장면에만 쓴다. */
+  imported?: ReturnType<typeof outlineSceneGuidance>['prompts'];
   tools: VideoToolInfo[];
   busy: boolean;
   hasUnappliedChoice: boolean;
@@ -93,28 +99,35 @@ export function CopyButton({ value, label, disabled, url }: CopyProps) {
   </>;
 }
 
-export function ScenePrompt({ scene, prompt, tools, busy, hasUnappliedChoice }: PromptProps) {
+export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnappliedChoice }: PromptProps) {
   const { durationMs, aspectRatio, text, selection } = prompt;
   const info = tools.find(tool => tool.tool === selection.tool);
   const known = manualTool(selection.tool);
   const name = known?.name;
   const safeUrl = known && info?.openUrl === known.url ? known.url : null;
-  const problem = prompt.problem ?? (info ? toolProblem(info, durationMs) : '현재 도구 정보를 불러올 수 없습니다.');
   const [first, setFirst] = useState(false);
-  const [drafts, setDrafts] = useState(() => promptDrafts(scene, text ?? ''));
+  const undescribed = !scene.imagePrompt && !scene.videoPrompt && !text;
+  // 편집 중에 다른 탭이 기록을 바꿔도 채운 초안과 안내를 그대로 둔다.
+  const [filled] = useState(() => undescribed && imported ? { ...imported, motion: imported.fromImage } : null);
+  const [drafts, setDrafts] = useState(() => filled ?? promptDrafts(scene, text ?? ''));
   const mode = first ? 'motion' : 'direct';
   const video = drafts[mode];
-  const valid = safePrompt(video);
-  const ready = !!text && !problem && !hasUnappliedChoice;
+  const canCopy = filled ? canCopyOutlinePrompt : safePrompt;
+  const valid = canCopy(video);
   // 서버가 거절한 설명을 원문으로 대체하지 않는다. 설명 자체가 없는 장면만 빈 편집기를 연다.
-  const blank = !scene.imagePrompt && !scene.videoPrompt && !text && info && !toolProblem(info, durationMs);
+  const blank = undescribed && info && !toolProblem(info, durationMs);
+  const serverProblem = blank && filled && prompt.problem === MISSING_VISUAL ? null : prompt.problem;
+  const problem = serverProblem ?? (info ? toolProblem(info, durationMs) : '현재 도구 정보를 불러올 수 없습니다.');
+  const ready = !!text && !problem && !hasUnappliedChoice;
+  const openable = ready || (blank && filled && !problem && !hasUnappliedChoice);
 
   return <div className="flex flex-col gap-3 rounded-xl bg-surface p-4">
     <h3 className="font-semibold">{name ? `${name}에서 영상 만들기` : '수동 영상 만들기'}</h3>
     {hasUnappliedChoice && <p>고른 도구를 적용하면 해당 도구의 프롬프트를 복사할 수 있습니다.</p>}
     {problem && <p>{problem}</p>}
     {!problem && !safeUrl && <p>이 도구의 주소를 확인할 수 없습니다.</p>}
-    {blank && <p>자막과 내레이션에서 대상과 배경을 골라 직접 입력하세요. 도구로 열려면 대본 짜기에서 설명을 저장하세요.</p>}
+    {blank && <p>{filled ? '가져온 제작안의 공통 지침과 이 장면의 영상 지시로 채웠습니다.'
+      : '자막과 내레이션에서 대상과 배경을 골라 직접 입력하세요. 도구로 열려면 대본 짜기에서 설명을 저장하세요.'}</p>}
     {(ready || (blank && !hasUnappliedChoice)) && <>
       <div role="group" aria-label="제작 경로" className="grid gap-2 sm:grid-cols-2">
         {[true, false].map(image => (
@@ -134,8 +147,8 @@ export function ScenePrompt({ scene, prompt, tools, busy, hasUnappliedChoice }: 
             placeholder="예시 · 세로 9:16 지구 위에 GPS 위성을 중앙에 배치한다."
             onChange={event => setDrafts({ ...drafts, image: event.target.value })} />
         </label>
-        {!safePrompt(drafts.image) && <p>주소나 인증 정보 없이 대상과 구도를 입력하세요.</p>}
-        <CopyButton key={drafts.image} value={drafts.image} label="이미지 프롬프트 복사" disabled={busy || !safePrompt(drafts.image)} />
+        {!canCopy(drafts.image) && <p>주소나 인증 정보 없이 대상과 구도를 입력하세요.</p>}
+        <CopyButton key={drafts.image} value={drafts.image} label="이미지 프롬프트 복사" disabled={busy || !canCopy(drafts.image)} />
         <p>2. 만든 이미지를 시작 프레임으로 지정하고 동작과 카메라 움직임을 확인하세요.</p>
       </>}
       {!first && <p>시작 이미지 없이 영상 도구에 바로 붙여넣으세요. 대상의 동작과 카메라 방향을 확인하세요.</p>}
@@ -159,7 +172,7 @@ export function ScenePrompt({ scene, prompt, tools, busy, hasUnappliedChoice }: 
     </>}
     {name && !blank && <CopyButton key={selection.tool + mode + video} value={video} label={`프롬프트 복사하고 ${name} 열기`}
       disabled={busy || !ready || !valid || !safeUrl} url={safeUrl ?? undefined} />}
-    {safeUrl && ready && !busy && valid &&
+    {safeUrl && openable && !busy && valid &&
       <a className="flex min-h-11 items-center underline" href={safeUrl} target="_blank" rel="noopener noreferrer">
         {name} 직접 열기 (새 탭)
       </a>}
