@@ -1,4 +1,7 @@
-import { primaryButton, rows, sectionHeading } from '@/components/styles';
+import { useState } from 'react';
+import { choiceButton, input, primaryButton, rows, sectionHeading } from '@/components/styles';
+import { canCopyOutlinePrompt, outlineSceneGuidance } from '@/video-tools/outline-scene-guidance';
+import { CopyButton } from '@/video-tools/scene-panel';
 import { missingOutlineFields, type ProductionOutline } from './production-outline';
 
 const seconds = (value: number) => `${Number(value.toFixed(1))}초`;
@@ -69,17 +72,57 @@ export function ProductionOutlinePreview({ outline, disabled, onReview, resume }
         </p>
         {scene.warnings.map(warning => <p key={warning} className="text-sm text-danger">{warning}</p>)}
         {scene.narration && <p className="whitespace-pre-wrap">{scene.narration}</p>}
-        {(scene.video || scene.emphasis || scene.effects) && <details>
-          <summary className="cursor-pointer py-2 text-sm font-medium">연출 정보</summary>
-          <dl className="grid gap-2 rounded-lg bg-surface p-3 text-sm">
-            {([['영상', scene.video], ['강조 자막', scene.emphasis], ['효과음 및 전환', scene.effects]] as const)
-              .map(([label, value]) => value && <div key={label}>
-                <dt className="font-medium text-muted">{label}</dt>
-                <dd className="whitespace-pre-wrap">{value}</dd>
-              </div>)}
-          </dl>
-        </details>}
+        {(scene.video || scene.emphasis || scene.effects) && <SceneDirections common={guidance} scene={scene} />}
       </li>)}
     </ol>
   </section>;
+}
+
+function SceneDirections({ common, scene }: { common: string; scene: ProductionOutline['scenes'][number] }) {
+  const [open, setOpen] = useState(false);
+  return <details name="outline-directions" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="min-h-11 cursor-pointer py-2 font-medium">연출 정보</summary>
+    {open && <GuidancePanel {...outlineSceneGuidance(common, scene)} />}
+  </details>;
+}
+
+function GuidancePanel({ prompts, post }: ReturnType<typeof outlineSceneGuidance>) {
+  const [imageFirst, setImageFirst] = useState(true);
+  return <div className="grid min-w-0 gap-4 rounded-xl bg-surface p-4">
+    {prompts ? <>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <button type="button" className={choiceButton} aria-pressed={imageFirst}
+          onClick={() => setImageFirst(true)}>이미지 먼저 만들기</button>
+        <button type="button" className={choiceButton} aria-pressed={!imageFirst}
+          onClick={() => setImageFirst(false)}>텍스트로 영상 만들기</button>
+      </div>
+      <p className="text-sm text-muted">공통 지침과 이 장면의 영상 설명을 반영했습니다. 도구에서 지원하는 화면 설정과 길이를 확인하세요.</p>
+      {imageFirst && <>
+        <Prompt label="시작 이미지" text={prompts.image} />
+        <p>만든 이미지를 영상 도구의 시작 프레임으로 지정하세요.</p>
+      </>}
+      <Prompt label="영상" text={imageFirst ? prompts.fromImage : prompts.direct} />
+    </> : <p>원문의 이 장면에 영상 지시를 추가하면 제작 프롬프트를 확인할 수 있습니다.</p>}
+    <div className="grid min-w-0 gap-2 border-t border-line pt-3">
+      <h5 className="font-semibold">후반 작업</h5>
+      <dl className="grid gap-2 text-sm">
+        <div><dt className="font-medium text-muted">강조 자막</dt>
+          <dd className="whitespace-pre-wrap">{post.emphasis || '지정 없음'}</dd></div>
+        <div><dt className="font-medium text-muted">효과음 및 전환</dt>
+          <dd className="whitespace-pre-wrap">{post.effects || '지정 없음'}</dd></div>
+      </dl>
+      <p className="text-sm text-muted">전체 자막은 저장한 대본과 대조하고, 표시 시점은 실제 음성에 맞춰 확인하세요.</p>
+    </div>
+  </div>;
+}
+
+function Prompt({ label, text }: { label: string; text: string }) {
+  const allowed = canCopyOutlinePrompt(text);
+  return <div className="grid min-w-0 gap-2">
+    <label className="grid min-w-0 gap-1 font-medium">{label} 프롬프트
+      <textarea className={`${input} py-2 font-normal`} readOnly rows={6} value={text} />
+    </label>
+    <CopyButton key={text} label={label + ' 프롬프트 복사'} value={text} disabled={!allowed} />
+    {!allowed && <p className="text-sm">원문의 공통 지침과 영상 지시에서 주소, 인증 정보, 지원하지 않는 특수 문자를 확인하세요.</p>}
+  </div>;
 }
