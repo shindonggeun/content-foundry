@@ -513,13 +513,23 @@ class FinalRenderHandlerTest @Autowired constructor(
             narration.plan(reviewed.revision.id)
         }
         assertEquals(ContentState.REVIEW_REQUIRED, state())
-        val used = jdbc.sql(
-            "SELECT split_part(input, '.', 1)::uuid FROM renders, jsonb_array_elements_text(check_record -> 'inputs') input WHERE production_id = ?",
-        ).param(production.id).query(UUID::class.java).list()
-        assertEquals((reviewed.clips + voices).toSet(), used.toSet())
+        assertEquals((reviewed.clips + voices).toSet(), usedFiles())
         // 가짜 음성이 들어간 완성본은 공개할 수 없다
         val file = "assets a JOIN renders r ON r.asset_id = a.id WHERE r.production_id = ?"
         assertEquals(1, jdbc.count("$file AND a.source_mode = 'MOCK' AND a.rights_status = 'NOT_PUBLISHABLE'", production.id))
+    }
+
+    @Test
+    fun `music joins the voices the app made`() {
+        val narration = narrated()
+        val voices = narration.speak(narration.plan(reviewed.revision.id))
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+        val music = track()
+        production = reviewed.start()
+        run(accepted())
+        assertEquals("INCLUDED", record("music"))
+        assertEquals(listOf(music), lastPlan().map { it.asset })
+        assertEquals((reviewed.clips + voices + music).toSet(), usedFiles())
     }
 
     @Test
@@ -654,6 +664,11 @@ class FinalRenderHandlerTest @Autowired constructor(
     ).param(reviewed.content).query { rs, _ ->
         Sound(rs.getString("role"), rs.getObject("asset_id", UUID::class.java), rs.getInt("start_ms"), rs.getInt("gain_db"))
     }.list()
+
+    /** 이 제작의 완성본에 들어간 파일. */
+    private fun usedFiles(): Set<UUID> = jdbc.sql(
+        "SELECT split_part(input, '.', 1)::uuid FROM renders, jsonb_array_elements_text(check_record -> 'inputs') input WHERE production_id = ?",
+    ).param(production.id).query(UUID::class.java).list().filterNotNull().toSet()
 
     private fun plans() = jdbc.count("sound_plans WHERE content_id = ?", reviewed.content)
 
