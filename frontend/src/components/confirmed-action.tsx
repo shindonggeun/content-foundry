@@ -24,6 +24,8 @@ type Props<T> = {
   target?: string;
   /** 재인증에 걸린 시간 동안 대상이 바뀌었는지 보내기 직전에 다시 읽는다. */
   readTarget?: () => Promise<string>;
+  /** 재인증을 거치지 않아도 보내기 전에 readTarget 으로 확인한다. 화면이 대상의 변경을 바로 알 수 없을 때 쓴다. */
+  alwaysRead?: boolean;
   send: (csrfToken: string) => Promise<T>;
   onSuccess: (result: T) => void;
   onError: (error: ApiError) => void;
@@ -35,7 +37,7 @@ type Props<T> = {
  * 아무것도 바꾸지 않음) 그 자리에서 코드를 받아, 이미 확인받은 이 동작만 한 번 이어서 보낸다
  */
 export function ConfirmedAction<T>(props: Props<T>) {
-  const { label, describedBy, children, available = true, target = '', readTarget, send, onSuccess, onError, hint } = props;
+  const { label, describedBy, children, available = true, target = '', readTarget, alwaysRead, send, onSuccess, onError, hint } = props;
   const client = useQueryClient();
   const { csrfToken, mfa } = useSession();
   const [opened, setOpened] = useState<{ step: 'confirm' | 'code'; target: string } | null>(null);
@@ -64,12 +66,15 @@ export function ConfirmedAction<T>(props: Props<T>) {
     setNotSent(null);
   }
 
-  async function run(token: string) {
+  async function run(token: string, read = alwaysRead) {
     if (sending.current) return;
     sending.current = true;
     setPending(true);
     clear();
     try {
+      if (read && !(await unchanged())) return;
+      // 읽는 동안 화면을 떠났으면 보내지 않는다
+      if (!mounted.current) return;
       const result = await send(token);
       setOpened(null);
       onSuccess(result);
@@ -98,15 +103,18 @@ export function ConfirmedAction<T>(props: Props<T>) {
       if (!reason.outcomeUnknown) throw reason;
       return stop('인증이 확인됐는지 알 수 없어 실행하지 않았습니다. 다시 누르세요.', reason);
     }
-    try {
-      if (readTarget && (await readTarget()) !== target) {
-        return stop('그사이 상태가 바뀌어 실행하지 않았습니다. 지금 상태를 확인하고 다시 누르세요.');
-      }
-    } catch (failure) {
-      return stop('지금 상태를 읽지 못해 실행하지 않았습니다. 다시 누르세요.', failure as ApiError);
-    }
     // 그사이 화면을 떠났으면 보내지 않는다. 쿠키가 바뀌어 이 렌더의 csrfToken 은 쓸 수 없다
-    if (mounted.current) await run(verified.csrfToken);
+    if ((await unchanged()) && mounted.current) await run(verified.csrfToken, false);
+  }
+
+  async function unchanged() {
+    try {
+      if (!readTarget || (await readTarget()) === target) return true;
+      stop('그사이 상태가 바뀌어 실행하지 않았습니다. 지금 상태를 확인하고 다시 누르세요.');
+    } catch (failure) {
+      stop('지금 상태를 읽지 못해 실행하지 않았습니다. 다시 누르세요.', failure as ApiError);
+    }
+    return false;
   }
 
   function stop(reason: string, failure: ApiError | null = null) {

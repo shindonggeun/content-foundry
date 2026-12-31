@@ -88,3 +88,78 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
   await expect(page.getByText('파일 준비 중')).toBeVisible();
   expect(keys).toHaveLength(2);
 });
+
+for (const width of [360, 1280]) {
+  test(`같은 버전의 주장 연결이 바뀌면 새 해시로 다시 확인받는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const contentId = randomUUID();
+    const channelId = randomUUID();
+    const revisionId = randomUUID();
+    const createdAt = '2026-10-01T00:00:00Z';
+    let hash = '1'.repeat(64);
+    let approved = false;
+    // 승인 직전의 조회까지는 옛 해시라서 서버가 거절하는 경우
+    let changeAfterRead = false;
+    const sent: { hash: string; key: string }[] = [];
+    await page.route('**/api/v1/**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname.slice('/api/v1'.length);
+      if (path === '/auth/session') return route.fulfill({ json: {
+        user: { userId: randomUUID(), loginId: 'approval-links', admin: true }, csrfToken: 'b'.repeat(64),
+        expiresAt: '2099-01-01T00:00:00Z', mfa: { enrolled: false, pending: false, verifiedAt: null },
+      } });
+      if (path === '/channels') return route.fulfill({ json: { items: [{ channelId, slug: 'history' }], nextCursor: null } });
+      if (path === `/contents/${contentId}`) return route.fulfill({ json: {
+        contentId, channelId, topic: { topicId: randomUUID(), title: '주장 연결' }, createdAt, updatedAt: createdAt,
+        currentRevision: { revisionId, revisionNo: 1, contentHash: '3'.repeat(64) },
+        version: approved ? 2 : 1, state: approved ? 'ASSETS_PENDING' : 'AWAITING_SCRIPT_REVIEW',
+      } });
+      if (path.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 10000\n\n' });
+      if (path === `/contents/${contentId}/revisions/1`) {
+        const scriptSubjectHash = hash;
+        if (changeAfterRead) hash = '4'.repeat(64);
+        return route.fulfill({ json: {
+          contentId, revisionId, revisionNo: 1, title: '한글 대본', createdAt, sceneCount: 1,
+          contentHash: '3'.repeat(64), scriptSubjectHash, source: null,
+          scenes: [{ sceneId: randomUUID(), seq: 1, narration: '문장', caption: '자막', durationMs: 3500, imagePrompt: null, videoPrompt: null }],
+        } });
+      }
+      if (path === `/revisions/${revisionId}/script-approvals`) {
+        const { subjectHash } = request.postDataJSON();
+        sent.push({ hash: subjectHash, key: request.headers()['idempotency-key'] });
+        if (subjectHash !== hash) {
+          return route.fulfill({ status: 409, json: { code: 'APPROVAL_STALE', message: '대상 변경', details: [], traceId: 'test' } });
+        }
+        approved = true;
+        return route.fulfill({ status: 201, json: {} });
+      }
+      return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: '없음', details: [], traceId: 'test' } });
+    });
+
+    await page.goto(`/contents/view?id=${contentId}`);
+    const approve = page.getByRole('button', { name: '대본과 장면 승인', exact: true });
+    const confirmation = page.getByRole('group', { name: '대본과 장면 승인 확인' });
+    const changed = page.getByText(/승인할 대상이 바뀌었습니다/);
+    await approve.click();
+    hash = '2'.repeat(64);
+    await approve.click();
+    await expect(page.getByText(/바뀌어 실행하지 않았습니다/)).toBeVisible();
+    await expect(changed).toBeVisible();
+    await expect(confirmation).toHaveCount(0);
+    expect(sent).toHaveLength(0);
+    await expectNoOverflow(page);
+
+    await approve.click();
+    changeAfterRead = true;
+    await approve.click();
+    await expect(page.getByText('4'.repeat(64))).toBeVisible();
+    await expect(confirmation).toHaveCount(0);
+    expect(sent.map(item => item.hash)).toEqual(['2'.repeat(64)]);
+    await approve.click();
+    await approve.click();
+    await expect(page.getByText('파일 준비 중')).toBeVisible();
+    expect(sent.map(item => item.hash)).toEqual(['2'.repeat(64), '4'.repeat(64)]);
+    expect(sent[1].key).not.toBe(sent[0].key);
+    await expectNoOverflow(page);
+  });
+}
