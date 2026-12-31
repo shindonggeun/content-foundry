@@ -30,7 +30,13 @@ private val MESSAGE_ID = TextField("messageId", 36..36, UUID_TEXT)
 private val TOPIC_ID = TextField("topicId", 36..36, UUID_TEXT)
 
 /** 재전송에는 처음 답한 값 그대로다. */
-class ResearchDraftSavedResponse(val topicId: UUID, val researchRevision: Int, val claimCount: Int, val evidenceCount: Int)
+class ResearchDraftSavedResponse(
+    val topicId: UUID,
+    val researchRevision: Int,
+    val claimCount: Int,
+    val evidenceCount: Int,
+    val carriedEvidenceCount: Int,
+)
 
 @RestController
 @Profile("api")
@@ -61,7 +67,9 @@ class ResearchDraftController(private val drafts: ResearchDraftService, private 
 
     private fun SavedResearch.toStored() = StoredResponse(
         HttpStatus.CREATED.value(),
-        json.writeValueAsString(ResearchDraftSavedResponse(topicId, researchRevision, claimCount, evidenceCount)),
+        json.writeValueAsString(
+            ResearchDraftSavedResponse(topicId, researchRevision, claimCount, evidenceCount, carriedEvidenceCount),
+        ),
         location = "/api/v1/topics/$topicId/research?researchRevision=$researchRevision",
     )
 }

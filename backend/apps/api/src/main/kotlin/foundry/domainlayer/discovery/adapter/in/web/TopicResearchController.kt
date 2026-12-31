@@ -1,6 +1,7 @@
 package foundry.domainlayer.discovery.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.discovery.application.port.out.OmittedRefutation
 import foundry.domainlayer.discovery.application.service.CheckedClaim
 import foundry.domainlayer.discovery.application.service.CheckedEvidence
 import foundry.domainlayer.discovery.application.service.CheckedResearch
@@ -25,7 +26,24 @@ import java.util.UUID
 /** 조사한 적이 없으면 둘 다 null 이다. */
 class TopicResearchResponse(val topicId: UUID, val latestRevision: Int?, val research: ResearchResponse?)
 
-class ResearchResponse(val researchRevision: Int, val checkedAt: Instant, val claims: List<ResearchClaimResponse>)
+class ResearchResponse(
+    val researchRevision: Int,
+    val checkedAt: Instant,
+    val claims: List<ResearchClaimResponse>,
+    val omittedRefutationCount: Int,
+    val omittedRefutations: List<OmittedRefutationResponse>,
+)
+
+/** [researchRevision] 은 이 주장이 마지막으로 있던 회차다. */
+class OmittedRefutationResponse(
+    val researchRevision: Int,
+    val claimId: UUID,
+    val version: Int,
+    val statement: String,
+    val scope: String,
+    val refutingEvidenceCount: Int,
+    val confirmed: Boolean,
+)
 
 class ResearchClaimResponse(
     val claimId: UUID,
@@ -76,7 +94,15 @@ class TopicResearchController(private val service: TopicResearchService) {
     private fun parseRevision(value: String): Int =
         value.toIntOrNull()?.takeIf { it >= 1 && "$it" == value } ?: invalid("researchRevision", "1 이상의 정수여야 합니다")
 
-    private fun CheckedResearch.toResponse() = ResearchResponse(researchRevision, checkedAt, claims.map { it.toResponse() })
+    private fun CheckedResearch.toResponse() = ResearchResponse(
+        researchRevision, checkedAt, claims.map { it.toResponse() },
+        omittedRefutations.total, omittedRefutations.claims.map { it.toResponse() },
+    )
+
+    private fun OmittedRefutation.toResponse() = OmittedRefutationResponse(
+        researchRevision, subject.claimId, subject.version, subject.statement, subject.scope, refutingEvidenceCount,
+        confirmed,
+    )
 
     private fun CheckedClaim.toResponse() = ResearchClaimResponse(
         claimId = subject.claimId,

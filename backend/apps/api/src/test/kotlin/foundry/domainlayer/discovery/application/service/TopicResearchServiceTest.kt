@@ -4,6 +4,8 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.MfaStatus
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.discovery.adapter.`in`.web.TopicResearchController
+import foundry.domainlayer.discovery.application.port.out.OmittedRefutation
+import foundry.domainlayer.discovery.application.port.out.OmittedRefutations
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
 import foundry.domainlayer.discovery.domain.model.Claim
@@ -52,6 +54,7 @@ class TopicResearchServiceTest {
     private val packs = mutableMapOf<ResearchRevision, ClaimPack>()
     private val reviews = mutableListOf<SourceReview>()
     private var provider = PageProvider.HTTP
+    private val omitted = mutableListOf<OmittedRefutation>()
 
     private val topics = object : TopicStore {
         override fun findByMember(topicId: UUID, userId: UUID) =
@@ -68,6 +71,9 @@ class TopicResearchServiceTest {
 
         override fun findPages(revision: ResearchRevision) = packs.getValue(revision).claims.flatMap { it.evidence }
             .associate { it.sourceVersionId to SourcePage(SAVED_URL, provider, versionNo = 3, fetchedAt = now) }
+
+        override fun findOmittedRefutations(revision: ResearchRevision, limit: Int) =
+            omitted.filter { it.researchRevision < revision.researchRevision }.let { OmittedRefutations(it.size, it.take(limit)) }
     }
 
     private fun service(at: Instant = now) = TopicResearchService(
@@ -173,6 +179,23 @@ class TopicResearchServiceTest {
         save(2, evidence(), limited)
         review(2, evidence())
         review(2, limited, expiresAt = now.plusSeconds(60))
+        assertEquals(emptySet<String>(), violations())
+    }
+
+    @Test
+    fun `omitted refutations are shown without changing the verdict`() {
+        val item = evidence()
+        listOf(1, 2).forEach { save(it, item) }
+        review(2, item)
+        val dropped = subject.copy(claimId = UUID.randomUUID(), statement = "수리는 하루면 끝난다.")
+        omitted += OmittedRefutation(1, dropped, refutingEvidenceCount = 2, confirmed = true)
+        assertEquals(0, get(1).research?.omittedRefutations?.total)
+        assertEquals(omitted, get().research?.omittedRefutations?.claims)
+        assertEquals(VerificationStatus.SUPPORTED, get().claim().status)
+        val response = respond(null).research?.omittedRefutations?.single()
+        assertEquals(listOf(1, dropped.claimId, 2, dropped.statement, dropped.scope, 2, true), response?.let {
+            listOf(it.researchRevision, it.claimId, it.version, it.statement, it.scope, it.refutingEvidenceCount, it.confirmed)
+        })
         assertEquals(emptySet<String>(), violations())
     }
 
