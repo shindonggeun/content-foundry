@@ -32,6 +32,11 @@ internal class PauseAwareJobStore(
         return delegate.insertReady(job)
     }
 
+    override fun insertAfter(job: NewJob, dependencies: Set<UUID>): Job {
+        pauses.lockStart(job.channelId).requireJobStart(job.channelId)
+        return delegate.insertAfter(job, dependencies)
+    }
+
     override fun startAttempt(
         jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration, commandEventId: UUID,
     ): AcceptedJob {

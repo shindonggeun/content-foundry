@@ -8,6 +8,8 @@ import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.concurrently
+import foundry.support.count
+import foundry.support.eventually
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -20,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -96,6 +99,33 @@ class JobJoinPostgresTest @Autowired constructor(
         }
         assertEquals(setOf(first, second), (result as JoinResult.Released).jobIds.toSet())
         assertEquals(List(2) { listOf("DISCOVERY_RUN_REQUESTED") }, dag.waiting.map(workflow::outbox))
+    }
+
+    /** 접수가 앞 작업을 본 뒤 커밋하기 전에 앞 작업이 끝난다. 완료가 접수를 기다리지 않으면 이벤트가 먼저 지나간다. */
+    @Test
+    fun `a dependency that finishes during intake still opens the job`() {
+        val before = workflow.startRun()
+        val running = acceptance.accept(workflow.command(before)) as AcceptResult.Accepted
+        val (next, finishing) = workflow.insertAfter(before) {
+            CompletableFuture.supplyAsync { completion.succeed(running.job) }
+                .also { eventually { workflow.jdbc.count("pg_locks WHERE NOT granted") > 0 } }
+        }
+        assertEquals("WAITING_DEPENDENCY", workflow.status(next))
+        assertTrue(finishing.get(10, TimeUnit.SECONDS))
+        val event = json.readWorkflowEvent(workflow.envelope(workflow.resultId(before)))
+        assertEquals(JoinResult.Released(listOf(next.id)), join.handle(event))
+    }
+
+    /** 새 종류를 접수한 API 보다 orchestrator 가 이전 버전일 수 있다. 던지면 결과 이벤트의 소비가 그 자리에서 멈춘다. */
+    @Test
+    fun `a waiting job of a type this version does not know is left for a newer one`() {
+        val dag = workflow.startDag(waiting = 2)
+        val (unknown, known) = dag.waiting
+        workflow.change(unknown, "type = 'FUTURE_RUN'")
+        val event = listOf(finish(dag.a), finish(dag.b)).last()
+        assertEquals(JoinResult.Released(listOf(known.id)), join.handle(event))
+        assertEquals("WAITING_DEPENDENCY", workflow.status(unknown))
+        assertEquals(emptyList<String>(), workflow.outbox(unknown))
     }
 
     /** 이벤트는 신호일 뿐이고 판정은 DB 상태로 한다. */

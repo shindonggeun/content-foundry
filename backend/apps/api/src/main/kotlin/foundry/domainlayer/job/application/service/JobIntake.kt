@@ -31,11 +31,15 @@ class JobIntake(
     private val changes = JobChanges(jobs, outbox, audit)
 
     /**
-     * 작업을 READY 로 넣고 명령과 감사를 남긴다. 제작이 정지돼 있으면 [JobStateConflictException] 이고, 같은 업무 키의
+     * 작업을 넣고 감사를 남긴다. [after] 의 작업이 모두 성공했거나 비어 있으면 READY 이고 명령도 남긴다. 아니면
+     * WAITING_DEPENDENCY 로 두고 orchestrator 가 연다. [after] 에 취소된 작업이 있으면
+     * [JobStateConflictException] 이다. 실패한 작업은 받는다. 다시 실행해 성공하면 연다.
+     *
+     * 제작이 정지돼 있으면 [JobStateConflictException] 이고, 같은 업무 키의
      * 작업이 있으면 DB 의 유일 제약이 거절한다. 어느 쪽이든 부르는 쪽의 트랜잭션을 되돌린다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun enqueue(actorId: UUID, job: NewJob): Job = changes.enqueue(actorId, job)
+    fun enqueue(actorId: UUID, job: NewJob, after: Set<UUID> = emptySet()): Job = changes.enqueue(actorId, job, after)
 
     /** 작업의 지금 상태. 이 채널의 작업이 아니면 null. 잠그지 않으며 트랜잭션 밖에서도 부를 수 있다. */
     fun find(channelId: UUID, jobId: UUID): Job? = jobs.find(channelId, jobId)

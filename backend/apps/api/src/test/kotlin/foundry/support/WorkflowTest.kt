@@ -142,7 +142,7 @@ class Workflow(
     }
 
     /**
-     * 운영의 fan-out 이 생기기 전(P2)이라 테스트가 만든다. [Dag.a] 의 명령은 파티션 0, [Dag.b] 는 1 로 간다.
+     * 운영에서 의존 작업을 접수하는 저장소로 만든다. [Dag.a] 의 명령은 파티션 0, [Dag.b] 는 1 로 간다.
      * [Dag.waiting] 은 id 가 큰 것부터 넣는다. PostgreSQL 이 찾는 순서가 id 순서와 달라진다.
      */
     fun startDag(waiting: Int = 1): Dag = checkNotNull(
@@ -154,18 +154,20 @@ class Workflow(
                 }
             }
             // UUID.compareTo 는 부호를 따져 PostgreSQL 의 순서와 다르다
-            val next = List(waiting) { UUID.randomUUID() }.sortedByDescending { "$it" }.map(::insertReady)
-            next.forEach { jdbc.sql("UPDATE jobs SET status = 'WAITING_DEPENDENCY' WHERE id = ?").param(it.id).update() }
-            siblings.flatMap { sibling -> next.map { it to sibling } }.forEach { (job, dependency) ->
-                jdbc.sql("INSERT INTO job_dependencies (channel_id, job_id, depends_on_job_id) VALUES (?, ?, ?)")
-                    .params(channel, job.id, dependency.id).update()
-            }
+            val next = List(waiting) { UUID.randomUUID() }.sortedByDescending { "$it" }
+                .map { store.insertAfter(newJob(it), siblings.map(Job::id).toSet()) }
             Dag(siblings[0], siblings[1], next)
         },
     )
 
-    private fun insertReady(id: UUID): Job =
-        store.insertReady(NewJob(id, channel, JobType.DISCOVERY_RUN, mapOf("requestId" to "$id"), "trace-$id"))
+    /** [before] 를 기다리는 작업을 넣고, 커밋하기 전에 [beforeCommit] 을 부른다. */
+    fun <T> insertAfter(before: Job, beforeCommit: () -> T): Pair<Job, T> = checkNotNull(
+        transactions.execute { store.insertAfter(newJob(UUID.randomUUID()), setOf(before.id)) to beforeCommit() },
+    )
+
+    private fun insertReady(id: UUID): Job = store.insertReady(newJob(id))
+
+    private fun newJob(id: UUID) = NewJob(id, channel, JobType.DISCOVERY_RUN, mapOf("requestId" to "$id"), "trace-$id")
 
     private fun partitionOf(jobId: UUID) = Utils.toPositive(Utils.murmur2("$jobId".toByteArray())) % 2
 
