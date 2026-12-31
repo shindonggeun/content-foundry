@@ -1,5 +1,7 @@
 package foundry.domainlayer.discovery.application.service
 
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAssetReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.application.port.out.EvidenceReviewReader
@@ -19,9 +21,11 @@ import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.global.hash.sha256Hex
 import foundry.support.PostgresApiTest
+import foundry.support.addAsset
 import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.whileFailing
+import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -31,6 +35,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.UUID
 
@@ -41,6 +46,9 @@ class ClaimEvidenceStorePostgresTest @Autowired constructor(
     private val writer: ClaimPackWriter,
     private val packs: ClaimPackReader,
     private val reviews: EvidenceReviewReader,
+    private val links: ClaimEvidenceAssetReader,
+    private val flyway: Flyway,
+    private val transactions: TransactionTemplate,
 ) {
     private val now = Instant.parse("2026-12-30T00:00:00Z")
     private val validator = ValidateClaimPack(packs, reviews)
@@ -120,6 +128,135 @@ class ClaimEvidenceStorePostgresTest @Autowired constructor(
         assertEquals(checked.source, record.source)
         assertEquals(checked.expiresAt, record.expiresAt)
         assertEquals(listOf(VerificationStatus.UNAVAILABLE, VerificationStatus.UNVERIFIED), statuses())
+    }
+
+    @Test
+    fun `file references belong to exact ordered evidence occurrences`() {
+        val item = page()
+        val firstAsset = jdbc.addAsset(revision.channelId, kind = "IMAGE")
+        val secondAsset = jdbc.addAsset(revision.channelId, kind = "IMAGE")
+        val first = ClaimEvidenceAsset(UUID(0, 1), 1, 1, firstAsset)
+        val sameOccurrence = ClaimEvidenceAsset(UUID(0, 2), 1, 1, secondAsset)
+        val repeatedEvidence = ClaimEvidenceAsset(UUID.randomUUID(), 1, 2, firstAsset)
+        val secondClaim = ClaimEvidenceAsset(UUID.randomUUID(), 2, 1, firstAsset)
+        val proposal = ClaimPack(
+            revision, listOf(Claim(subject, listOf(item, item)), Claim(subject.copy(claimId = UUID.randomUUID()), listOf(item))),
+        )
+        val expected = listOf(first, sameOccurrence, repeatedEvidence, secondClaim)
+        writer.save(proposal, listOf(review(item)), expected.reversed())
+
+        assertEquals(expected, links.findAssets(revision))
+        assertEquals(listOf(2, 1), packs.find(revision)?.claims?.map { it.evidence.size })
+        assertEquals(1, reviews.find(revision, setOf(review(item).key)).size)
+        val other = fixture()
+        for (scope in listOf(
+            revision.copy(channelId = other.channelId), revision.copy(topicId = other.topicId),
+            revision.copy(researchRevision = 2),
+        )) {
+            assertTrue(links.findAssets(scope).isEmpty())
+        }
+
+        val attempt = jdbc.addAsset(revision.channelId, kind = "IMAGE")
+        for (sql in listOf(
+            "UPDATE claim_evidence_assets SET asset_id = '$attempt' WHERE channel_id = ?",
+            "DELETE FROM claim_evidence_assets WHERE channel_id = ?",
+            """
+            INSERT INTO claim_evidence_assets
+                (id, channel_id, topic_id, research_revision, claim_position, evidence_position, asset_id)
+            SELECT '$attempt', channel_id, topic_id, research_revision, claim_position, evidence_position, '$attempt'
+            FROM claim_evidence_assets WHERE channel_id = ? AND id = '${first.id}'
+            """,
+        )) {
+            assertThrows(DataIntegrityViolationException::class.java) { jdbc.sql(sql).param(revision.channelId).update() }
+        }
+        assertEquals(expected, links.findAssets(revision))
+    }
+
+    @Test
+    fun `invalid evidence positions or unavailable files roll back links reviews and pack`() {
+        val item = page()
+        val pack = pack(item)
+        val review = review(item)
+        val valid = ClaimEvidenceAsset(UUID.randomUUID(), 1, 1, jdbc.addAsset(revision.channelId, kind = "IMAGE"))
+        val foreign = jdbc.addAsset(fixture().channelId, kind = "IMAGE")
+        val pending = jdbc.addAsset(revision.channelId, kind = "IMAGE", status = "PENDING")
+        val expired = jdbc.addAsset(revision.channelId, kind = "IMAGE", status = "EXPIRED")
+        val invalid = listOf(
+            valid.copy(id = UUID.randomUUID()), valid.copy(id = UUID.randomUUID(), claimPosition = 2),
+            valid.copy(id = UUID.randomUUID(), evidencePosition = 2),
+        ) + listOf(UUID.randomUUID(), foreign, pending, expired).map {
+            valid.copy(id = UUID.randomUUID(), assetId = it)
+        }
+        invalid.forEach { link ->
+            val failure = assertThrows(DataIntegrityViolationException::class.java) {
+                writer.save(pack, listOf(review), listOf(valid, link))
+            }
+            assertNull(failure.cause)
+            assertNull(packs.find(revision))
+            assertTrue(links.findAssets(revision).isEmpty())
+            for (table in listOf("claim_packs", "claim_source_origins", "claim_evidence_reviews", "claim_evidence_assets")) {
+                assertEquals(0, jdbc.count("$table WHERE channel_id = ?", revision.channelId))
+            }
+        }
+
+        jdbc.whileFailing("INSERT", "claim_pack_seals", "NEW.topic_id = '${revision.topicId}'") {
+            assertThrows(DataAccessException::class.java) { writer.save(pack, listOf(review), listOf(valid)) }
+        }
+        assertTrue(links.findAssets(revision).isEmpty())
+        assertNull(packs.find(revision))
+        writer.save(pack, listOf(review), listOf(valid))
+        assertEquals(listOf(valid), links.findAssets(revision))
+        assertEquals(listOf(VerificationStatus.SUPPORTED), statuses())
+    }
+
+    @Test
+    fun `V31 keeps sealed V30 evidence and reviews without inferring file links`() {
+        val schema = "claim_assets_" + UUID.randomUUID().toString().replace("-", "")
+        fun migrate(target: String) {
+            Flyway.configure().configuration(flyway.configuration)
+                .schemas(schema).createSchemas(true).target(target).load().migrate()
+        }
+        try {
+            migrate("30")
+            lateinit var scope: ResearchRevision
+            lateinit var item: ClaimEvidence
+            lateinit var checked: SourceReview
+            transactions.executeWithoutResult {
+                jdbc.sql("SET LOCAL search_path = $schema").update()
+                scope = fixture()
+                item = page(scope = scope)
+                checked = review(item, scope = scope)
+                writer.save(pack(item, scope = scope), listOf(checked))
+                // V30 does not attach a file even when its ID is the same as the saved page version.
+                val id = item.sourceVersionId
+                jdbc.sql(
+                    """
+                    INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, source_mode,
+                                        rights_status, status, expires_at, ready_at)
+                    VALUES (?, ?, 'IMAGE', 'image/png', ?, repeat('a', 64), 1, 'MOCK', 'NOT_PUBLISHABLE', 'READY',
+                            now() + interval '1 day', now())
+                    """,
+                ).params(id, scope.channelId, "channels/${scope.channelId}/assets/$id/original.png").update()
+            }
+            migrate("31")
+            transactions.executeWithoutResult {
+                jdbc.sql("SET LOCAL search_path = $schema").update()
+                val stored = packs.find(scope)?.claims?.single()?.evidence?.single()
+                assertEquals(item.sourceVersionId, stored?.sourceVersionId)
+                assertEquals(item.locator, stored?.locator)
+                assertEquals(checked.key, reviews.find(scope, setOf(checked.key)).single().key)
+                assertTrue(links.findAssets(scope).isEmpty())
+
+                val next = scope.copy(researchRevision = 2)
+                val nextReview = review(item, scope = next)
+                writer.save(pack(item, scope = next), listOf(nextReview))
+                assertEquals(item.sourceVersionId, packs.find(next)?.claims?.single()?.evidence?.single()?.sourceVersionId)
+                assertEquals(nextReview.key, reviews.find(next, setOf(nextReview.key)).single().key)
+                assertTrue(links.findAssets(next).isEmpty())
+            }
+        } finally {
+            jdbc.sql("DROP SCHEMA IF EXISTS $schema CASCADE").update()
+        }
     }
 
     @Test
