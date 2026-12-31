@@ -92,6 +92,8 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 
 콘텐츠는 `RENDER_READY`가 된다. 취소하거나 실패한 합성이 남긴 `RENDERING`에서도 접수할 수 있다. 유효한 대본 승인이 없으면 `ScriptApprovals.record`로 함께 승인하지만, 근거는 따로 승인하고 와야 한다.
 
+접수부터 완성본까지는 `FirstReviewToVideoTest`가 세 역할을 따로 띄워 잇는다. 시험의 실행기는 가짜이고, 실제 Remotion으로 확인한 결과는 그 PR에 적는다([P3-46](verification-plan.md)).
+
 ## 합성 작업
 
 `RENDER_FINAL`의 입력은 `productionId`와 몇 번째 작업인지다. `FinalRenderHandler`가 제작 하나를 완성본 하나로 만든다. 렌더는 트랜잭션 밖에서 하고 앞뒤의 짧은 트랜잭션이 유효한지 확인한다.
