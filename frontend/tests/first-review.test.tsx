@@ -282,6 +282,7 @@ test.each<[string, (server: View['server']) => void, string, Partial<FirstApprov
   await user.click(submit());
   await waitFor(async () => expect(await status()).toBe(
     `확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: ${name}. 위의 새 내용을 확인하세요.`));
+  expect(script().queryByText('바뀜') !== null).toBe(name === '대본');
   expect(sent()).toHaveLength(0);
   expect(canApprove()).toBe(false);
   expect(document.activeElement?.id).toBe('approval');
@@ -1259,15 +1260,18 @@ const REJECTED = decided(901, 'REJECT', '도입이\n깁니다');
 const script = () => within(screen.getByRole('region', { name: '대본' }));
 
 test.each<[string, ScriptDecision, RegExp, string | null]>([
-  ['반려했다', REJECTED, /에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인한 뒤 승인하세요/, '반려 메모: 도입이\n깁니다'],
-  ['메모 없이 반려했다', decided(901, 'REJECT'), /에 반려됐습니다/, '반려 메모: 없음'],
-  ['반려한 뒤 근거가 바뀌었다', decided(901, 'REJECT', '메모', hash('9')), /글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다/, '반려 메모: 메모'],
+  ['반려했다', REJECTED, /에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인하세요\.$/, '반려 메모: 도입이\n깁니다'],
+  ['메모 없이 반려했다', decided(901, 'REJECT'), /고치지 않고 다시 검수를 요청했습니다\.$/, '반려 메모: 없음'],
+  ['반려한 뒤 근거가 바뀌었다', decided(901, 'REJECT', '메모', hash('9')), /그 뒤 다시 검수를 요청했고, 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었습니다/, '반려 메모: 메모'],
   ['승인이 무효가 됐다', decided(901, 'APPROVE'), /에 승인됐습니다. 그 승인은 지금 쓸 수 없어 이번에 다시 승인합니다/, null],
+  ['메모를 남긴 승인이 무효가 됐다', decided(901, 'APPROVE', '메모'), /에 승인됐습니다/, '승인 메모: 메모'],
 ])('대본도 함께 승인하면 앞의 결정과 메모를 보이고 그 결정을 접수와 함께 보낸다: %s', async (_, last, text, notes) => {
   const { user, sent } = open({ decisions: [last, decided(900, 'REJECT', '앞의 메모')] });
   await opener();
   script().getByText(text);
-  expect(script().queryByText(/ 메모: /)?.textContent ?? null).toBe(notes);
+  const memo = script().queryByText(/ 메모: /);
+  expect(memo?.textContent ?? null).toBe(notes);
+  if (memo) expect(memo.className).toContain('whitespace-pre-wrap');
   await approve(user);
   await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
   expect(sent().map(({ body }) => body)).toEqual([{ ...BODY, lastScriptDecisionId: uuid(901) }]);
@@ -1280,6 +1284,34 @@ test('이미 승인된 대본이면 앞의 결정을 읽지 않는다', async ()
   expect([api.callsTo(DECISIONS).length, script().queryByText(/반려|아직 승인/)]).toEqual([0, null]);
   await approve(user);
   await waitFor(() => expect(sent()[0]?.body.lastScriptDecisionId).toBe(uuid(303)));
+});
+
+test('확인하는 사이 다른 사람이 대본을 승인하면 승인된 대상이 바뀌었다고만 하고, 그 뒤의 반려는 알린다', async () => {
+  const { user, server } = open({ decisions: [decided(900, 'REJECT', '앞의 메모')] });
+  await opener();
+  Object.assign(server, { decisions: [decided(901, 'APPROVE'), ...server.decisions], approved: { ...ALL, topic: false, production: false } });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 이미 승인된 대상\./));
+  expect(script().queryByText('바뀜')).toBeNull();
+  await user.click(ack());
+  await opener();
+  Object.assign(server, { decisions: [decided(902, 'REJECT', '새 메모'), ...server.decisions], approved: { ...server.approved, script: false } });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정, 이미 승인된 대상\./));
+  script().getByText('반려 메모: 새 메모');
+});
+
+test('거절된 뒤 새 결정을 읽지 못했으면 읽은 내용을 확인하라고 하지 않는다', async () => {
+  const { user, api, server } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    server.decisions = [REJECTED];
+    api.routes[DECISIONS] = () => failure(500, 'INTERNAL_ERROR');
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(submit());
+  await screen.findByText(/보지 못한 대본 결정이 생겼거나.*다시 읽은 뒤 확인하세요/);
+  expect(screen.queryByText(/다시 읽은 내용을 확인하세요/)).toBeNull();
 });
 
 test('확인하는 사이 반려하고 고치지 않은 채 다시 요청했으면 보내지 않고, 그 반려를 보인 뒤 다시 확인받는다', async () => {

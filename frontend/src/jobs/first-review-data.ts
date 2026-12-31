@@ -147,9 +147,10 @@ export function changesOf(seen: Seen, now: Seen) {
   return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (![SIZES, SPEECH].includes(name) || !known(SCRIPT, SETTINGS, '장면 ')));
 }
 
-/** 접수하면 콘텐츠의 상태와 승인된 대상, 대본의 승인도 바뀐다. 이것은 다시 확인받을 변경이 아니다. 접수한 뒤의 반려는 그렇지 않다. */
-export const withAccepted = (seen: Seen, now: Seen, { script }: FirstReview): Seen => (
-  { ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED], ...(script.approvalId && { [DECISION]: now[DECISION] }) });
+/** 접수하면 콘텐츠의 상태와 승인된 대상도 바뀐다. 이것은 다시 확인받을 변경이 아니다. */
+export const withAccepted = (seen: Seen, now: Seen): Seen => ({ ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED] });
+/** 대본이 승인돼 있으면 접수가 덮을 결정이 없어, 마지막 결정은 다시 확인받을 변경이 아니다. 그 뒤의 반려는 그렇지 않다. */
+export const withDecision = (seen: Seen, now: Seen, { script }: FirstReview): Seen => (script.approvalId ? { ...seen, [DECISION]: now[DECISION] } : seen);
 
 const ACCEPTED: ContentState[] = ['RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
 /** 끝까지 갈 수 있는 작업의 상태. 서버도 이때만 앞의 작업을 잇는다. */

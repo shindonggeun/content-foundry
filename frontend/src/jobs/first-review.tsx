@@ -21,7 +21,7 @@ import { alertBox, badge, button, dangerBadge, heading, section, sectionHeading 
 import { FIRST_REVIEW, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import {
-  acceptedOf, BRIEF, changesOf, clipOf, DECISION, doubtOf, EVIDENCE, lastJobOf, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TITLE, TOPIC, withAccepted,
+  acceptedOf, BRIEF, changesOf, clipOf, DECISION, doubtOf, EVIDENCE, lastJobOf, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TITLE, TOPIC, withAccepted, withDecision,
   type Read, type Seen,
 } from './first-review-data';
 import { clipKey, ReviewScenes, type Clips } from './first-review-scenes';
@@ -186,7 +186,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const lastJob = lastJobOf(read);
   const mine = sent?.state === 'done' && !sent.settled && read !== sent.read;
   if (now) {
-    const next = !seen ? now : accepted || mine ? withAccepted(seen, now, target.review) : seen;
+    const next = !seen ? now : withDecision(accepted || mine ? withAccepted(seen, now) : seen, now, target.review);
     if (JSON.stringify(next) !== JSON.stringify(seen)) setSeen(next);
     if (mine) setSent({ ...sent, settled: true });
   }
@@ -377,7 +377,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
               : doubt && <p>{DOUBTS[doubt]}</p>}
           </div>
         </div>
-        {refused && <Refused error={refused.error} reread={refused.after !== null} failed={failed} review={review} />}
+        {refused && <Refused error={refused.error} reread={refused.after !== null && !doubt} failed={failed || !!doubt} review={review} />}
         {!behind && render === undefined && <p>합성 작업을 읽지 못해 진행 상황이나 멈춘 이유를 보일 수 없습니다.</p>}
         {failed && <p>지금 상태를 다시 읽지 못했습니다. 이 화면은 앞에서 읽은 내용입니다.</p>}
         {!sending && (failed || (!behind && (!target || shut || doubt || render === undefined))) && (
@@ -492,7 +492,7 @@ function LastDecision({ last, hash }: { last: ScriptDecision | null | undefined;
       <p>
         이 버전은 {localTime(last.decidedAt)}에 {name}됐습니다.{' '}
         {!rejected ? '그 승인은 지금 쓸 수 없어 이번에 다시 승인합니다.'
-          : `그 뒤 ${last.subjectHash === hash ? '고치지 않고' : '글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고,'} 다시 검수를 요청했습니다. 메모를 확인한 뒤 승인하세요.`}
+          : `그 뒤 ${last.subjectHash === hash ? '고치지 않고 다시 검수를 요청했습니다.' : '다시 검수를 요청했고, 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었습니다.'}${last.notes ? ' 메모를 확인하세요.' : ''}`}
       </p>
       {(rejected || last.notes) && <p className="whitespace-pre-wrap">{name} 메모: {last.notes ?? '없음'}</p>}
     </>
