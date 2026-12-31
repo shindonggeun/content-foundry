@@ -53,11 +53,12 @@ const linkPath = (index: number) => 'PUT /api/v1/revisions/' + initial.revisionI
 const list = 'GET /api/v1/channels/' + CHANNEL_ID + '/assets?kind=VIDEO';
 const create = 'POST /api/v1/assets/uploads';
 const complete = 'POST /api/v1/assets/' + ASSET_ID + '/complete';
-function readiness(links: Record<number, VideoInput> = {}, version = 3, script = initial) {
+type VoiceSource = 'APP_SPEECH' | 'SCENE_VIDEO';
+function readiness(links: Record<number, VideoInput> = {}, version = 3, script = initial, voiceSource: VoiceSource = 'APP_SPEECH') {
   const response = reply(200, {
-    revisionId: script.revisionId, remainingScenes: script.scenes.length - Object.keys(links).length,
+    revisionId: script.revisionId, voiceSource, remainingScenes: script.scenes.length - Object.keys(links).length,
     scenes: script.scenes.map(({ sceneId, durationMs, seq }, i) => ({
-      sceneId, seq, durationMs, ready: !!links[i], video: links[i] ? { ...links[i], includeSourceAudio: false } : null,
+      sceneId, seq, durationMs, ready: !!links[i], video: links[i] ? { hasAudio: false, voiceChecked: false, ...links[i], includeSourceAudio: false } : null,
     })),
   });
   response.headers.set('ETag', '"' + version + '"');
@@ -459,4 +460,94 @@ it('폴더 선택 미지원 환경에서는 직접 선택을 안내한다', asyn
   expect(screen.getByText(/폴더 감시를 지원하지/)).toBeTruthy();
   change(field, [clip()]);
   expect(row('a.mp4').getByText(/장면 1에/)).toBeTruthy();
+});
+
+const voiced = (links: Record<number, VideoInput> = {}, version = 3) => readiness(links, version, initial, 'SCENE_VIDEO');
+const voiceField = (name: string) => row(name).getByLabelText<HTMLSelectElement>(name + ' 영상의 목소리');
+const listen = (name: string, value: string) => fireEvent.change(voiceField(name), { target: { value } });
+
+it('앱 음성을 쓰는 대본에서는 목소리를 묻지도 보내지도 않는다', async () => {
+  const { callsTo } = open({
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => readiness({ 0: input }, 4),
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4');
+  expect(row('a.mp4').queryByLabelText('a.mp4 영상의 목소리')).toBeNull();
+  fireEvent.click(confirm());
+  expect((await screen.findByText('장면 1 연결 완료')).parentElement?.textContent).not.toContain('목소리');
+  expect(JSON.parse(String(callsTo(linkPath(0))[0].init.body))).toEqual(input);
+});
+
+it.each([
+  ['checked', { hasAudio: true, voiceChecked: true }, '목소리 확인함'],
+  ['sound', { hasAudio: true, voiceChecked: false }, '목소리 확인 전'],
+  ['none', { hasAudio: false, voiceChecked: false }, '소리 없음 또는 확인 전'],
+])('영상의 목소리를 쓰는 대본은 확인 결과(%s)를 고른 뒤에만 함께 보낸다', async (value, fields, saved) => {
+  const { callsTo } = open({
+    [statusPath]: () => voiced(),
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => voiced({ 0: { ...input, ...fields } }, 4),
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4');
+  expect(row('a.mp4').getByText(/첫 줄\s+둘째 줄/)).toBeTruthy();
+  expect(confirm().disabled).toBe(true);
+  listen('a.mp4', value);
+  fireEvent.click(confirm());
+  expect((await screen.findByText('장면 1 연결 완료')).parentElement?.textContent).toContain(saved);
+  expect(JSON.parse(String(callsTo(linkPath(0))[0].init.body))).toEqual({ ...input, ...fields });
+});
+
+it('들은 파일을 다른 장면으로 옮기면 확인을 거두고, 제자리로 돌아오면 되살린다', async () => {
+  open({ [statusPath]: () => voiced() });
+  change(await picker(), [clip(), clip('b.mp4', 'def')]);
+  listen('a.mp4', 'checked');
+  listen('b.mp4', 'none');
+  fireEvent.click(control('a.mp4', '아래로 이동'));
+  expect(row('a.mp4').getByText('장면 2에 임시 배치 제안')).toBeTruthy();
+  expect(voiceField('a.mp4').value).toBe('');
+  expect(voiceField('b.mp4').value).toBe('none');
+  fireEvent.click(control('a.mp4', '위로 이동'));
+  expect(voiceField('a.mp4').value).toBe('checked');
+});
+
+it('연결하기 전에 음성 방식이 바뀌면 ETag 가 같아도 멈추고 목소리를 묻는다', async () => {
+  const { callsTo, routes } = open({ [list]: () => reply(200, { items: [video], nextCursor: null }) });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4');
+  routes[statusPath] = () => voiced();
+  fireEvent.click(confirm());
+  await screen.findByText(/연결 상태가 변경되었습니다/);
+  expect(voiceField('a.mp4').value).toBe('');
+  expect(confirm().disabled).toBe(true);
+  expect(callsTo(linkPath(0))).toHaveLength(0);
+});
+
+it('목소리 확인이 저장되지 않은 응답은 연결 완료로 보지 않는다', async () => {
+  const { routes } = open({
+    [statusPath]: () => voiced(),
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => { routes[statusPath] = () => voiced({ 0: input }, 4); return voiced({ 0: input }, 4); },
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4'); listen('a.mp4', 'checked');
+  fireEvent.click(confirm());
+  await screen.findByText('다음 연결 전에 최신 장면 배치를 확인하세요.');
+  expect(screen.getByRole('listitem', { name: 'a.mp4' })).toBeTruthy();
+});
+
+it('서버가 목소리 확인을 거절하면 형식 안내 대신 그 이유를 보인다', async () => {
+  const reason = '소리가 없는 영상의 목소리는 확인할 수 없습니다';
+  open({
+    [statusPath]: () => voiced(),
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => reply(422, {
+      code: 'UNPROCESSABLE_REQUEST', message: '거절', traceId: 'trace-1', details: [{ path: '/voiceChecked', reason }],
+    }),
+  });
+  change(await picker(), [clip()]);
+  measure('a.mp4'); watermark('a.mp4'); listen('a.mp4', 'checked');
+  fireEvent.click(confirm());
+  expect(await row('a.mp4').findByText(reason)).toBeTruthy();
 });

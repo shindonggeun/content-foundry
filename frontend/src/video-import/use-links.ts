@@ -7,11 +7,14 @@ import { UUID } from '@/components/asset-view';
 import { currentCsrfToken, currentUserId, recheckSession } from '@/session/session';
 import { seconds } from '@/video-tools/manual-tools';
 import { knownVideos, VideoUploads } from './upload';
+import { sameVoice, usesClipVoice, voiceFields, type Voice } from './voice-check';
 
 export type Media = Pick<VideoInput, 'width' | 'height' | 'durationMs'>;
 export type Candidate = {
   id: number; file: File; identity: string;
   media?: Media; tool?: VideoInput['tool']; watermark?: boolean;
+  /** 고를 때 배치된 장면의 내레이션과 견준 결과다. */
+  voice?: { sceneId: string; value: Voice };
   /** 폴더 감시로 찾았다. 확인을 기다리지 않고 한 번 올린다. */
   auto?: boolean;
   /** 미리보기가 크기와 길이를 읽었거나 읽지 못했다. */
@@ -39,6 +42,10 @@ export function mediaProblem(media: Media | undefined, scene: Scene) {
   if (problems.length) return problems.join(' ');
 }
 
+/** 확인은 들어 본 장면에만 쓴다. 다른 장면으로 옮기면 그 내레이션과 다시 견준다. */
+export const voiceFor = ({ voice }: Candidate, { sceneId }: Pick<Scene, 'sceneId'>) =>
+  voice && (voice.value !== 'checked' || voice.sceneId === sceneId) ? voice.value : undefined;
+
 export function isEmpty(status: VideoStatus, scene: Scene) {
   const row = status.scenes.find(item => item.sceneId === scene.sceneId);
   return row?.seq === scene.seq && row.durationMs === scene.durationMs && row.ready === false && row.video === null;
@@ -49,13 +56,16 @@ function matchesLink(status: VideoStatus, scene: Scene, input: VideoInput) {
   const video = row?.video;
   return row?.ready && video && video.assetId === input.assetId && video.tool === input.tool &&
     video.visibleWatermark === input.visibleWatermark && video.width === input.width &&
-    video.height === input.height && video.durationMs === input.durationMs;
+    video.height === input.height && video.durationMs === input.durationMs && sameVoice(video, input);
 }
 
 function message(error: unknown) {
   if (!(error instanceof ApiError)) return '파일을 읽지 못했습니다. 파일을 다시 선택하세요.';
   if (error.status === 401 || error.status === 403) return '로그인과 채널 편집 권한을 확인하세요.';
   if (error.status === 404) return '현재 채널에서 파일이나 대본을 찾을 수 없습니다.';
+  // 화면이 막는 조합이다. 다른 값의 거절과 섞이지 않게 서버의 이유를 그대로 보인다.
+  const voice = error.details.find(({ path }) => path === '/voiceChecked');
+  if (voice) return voice.reason;
   if (error.status === 422) return 'MP4 형식, 세로 9:16 비율과 장면 길이를 확인하세요.';
   if (error.status === 409) return '상태가 변경되었습니다. 배치를 다시 확인하세요.';
   return '처리 결과를 확인하지 못했습니다. 상태를 확인하고 다시 시도하세요.';
@@ -167,7 +177,8 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
       let status = await getSceneVideos(revisionId, signal);
       signal.throwIfAborted();
       client.setQueryData(queryKey, status);
-      if (query.data.etag !== status.etag) {
+      // 음성 방식만 바뀌면 ETag 는 그대로다. 받을 값이 달라지므로 다시 확인하게 한다.
+      if (query.data.etag !== status.etag || usesClipVoice(query.data) !== usesClipVoice(status)) {
         setNotice('연결 상태가 변경되었습니다. 새 배치를 확인하고 다시 연결하세요.');
         return;
       }
@@ -179,6 +190,11 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
         if (media && problem) continue;
         if (!isEmpty(status, scene) || !media || problem || !tool || watermark === undefined) {
           fail(id, problem ?? '빈 장면과 제작 도구, 워터마크를 확인하세요.');
+          continue;
+        }
+        const voice = usesClipVoice(status) ? voiceFor(item, scene) : undefined;
+        if (usesClipVoice(status) && !voice) {
+          fail(id, '영상의 목소리를 듣고 확인 결과를 고르세요.');
           continue;
         }
         let input: VideoInput | undefined;
@@ -194,7 +210,7 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
             fail(id, '같은 영상이 이미 대본에 연결되어 있습니다.');
             continue;
           }
-          input = { ...media, assetId: asset.assetId, tool, visibleWatermark: watermark };
+          input = { ...media, assetId: asset.assetId, tool, visibleWatermark: watermark, ...(voice && voiceFields(voice)) };
           status = await linkSceneVideo(status, scene.sceneId, input, csrf(), signal);
           signal.throwIfAborted();
           if (!matchesLink(status, scene, input)) throw new ApiError(200, null);

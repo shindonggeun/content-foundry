@@ -4,6 +4,7 @@ import type { VideoInput } from '@/api/scene-video-links';
 import type { Scene } from '@/api/contents';
 import type { SceneVideoPrompt, VideoTool, VideoToolInfo } from '@/api/video-tools';
 import { button, input, primaryButton } from '@/components/styles';
+import { sameVoice, savedVoice, voiceFields, VoiceField, type Voice } from '@/video-import/voice-check';
 import { promptDrafts, safePrompt } from './clip-planning';
 import { sceneToolProblem, type GuideScene } from './guide-data';
 import { manualTool, seconds, toolProblem } from './manual-tools';
@@ -207,23 +208,44 @@ export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, h
   </div>;
 }
 
-type LinkedProps = { seq: number; video: VideoInput; disabled: boolean; remaking: boolean; onRemake: () => void };
+type LinkedProps = {
+  seq: number; video: VideoInput; voiced: boolean; disabled: boolean; remaking: boolean; onRemake: () => void;
+  failed: boolean; onFailed: (failed: boolean) => void;
+};
 
-export function LinkedVideo({ seq, video, disabled, remaking, onRemake }: LinkedProps) {
-  const [failed, setFailed] = useState(false);
+export function LinkedVideo({ seq, video, voiced, disabled, remaking, onRemake, failed, onFailed }: LinkedProps) {
   return <figure className="flex min-w-0 flex-col gap-2">
     {failed ? <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
       <p role="status">연결 영상을 재생할 수 없습니다.</p>
-      <button type="button" className={button} onClick={() => setFailed(false)}>미리보기 다시 시도</button>
-    </div> : <video controls playsInline muted preload="metadata" aria-label={`장면 ${seq} 연결 영상`}
-      src={assetContentPath(video.assetId)} onError={() => setFailed(true)}
+      <button type="button" className={button} onClick={() => onFailed(false)}>미리보기 다시 시도</button>
+    </div> : <video controls playsInline muted={!voiced} preload="metadata" aria-label={`장면 ${seq} 연결 영상`}
+      src={assetContentPath(video.assetId)} onError={() => onFailed(true)}
       className="aspect-[9/16] max-h-96 w-full rounded-xl bg-black object-contain" />}
     <figcaption className="text-sm text-muted">
       {video.tool === 'GOOGLE_FLOW' ? 'Google Flow' : 'Muse'} · {seconds(video.durationMs)}
-      {' · '}워터마크 {video.visibleWatermark ? '있음' : '없음'}
+      {' · '}워터마크 {video.visibleWatermark ? '있음' : '없음'}{voiced && ` · ${savedVoice(video)}`}
     </figcaption>
     <button type="button" className={button} disabled={disabled} onClick={onRemake}>
       {remaking ? '연결 푸는 중…' : '이 장면 다시 만들기'}
     </button>
   </figure>;
+}
+
+type ReviewProps = {
+  narration: string; video: VideoInput; unplayable: boolean; disabled: boolean; saving: boolean; onSave: (voice: Voice) => void;
+};
+
+/** 연결한 영상의 목소리를 듣고 확인한다. 연결할 때 미룬 확인도 여기서 마친다. */
+export function VoiceReview({ narration, video, unplayable, disabled, saving, onSave }: ReviewProps) {
+  const [voice, setVoice] = useState<Voice | ''>(video.voiceChecked ? 'checked' : video.hasAudio ? 'sound' : '');
+  // 소리 없음은 적은 적이 없는 영상과 구분되지 않으므로 언제나 저장할 수 있다.
+  const unchanged = !voice || (voice !== 'none' && sameVoice(video, voiceFields(voice)));
+  return <div role="group" aria-label="목소리 확인" className="flex flex-col gap-3 rounded-xl border border-line p-4">
+    <h3 className="font-semibold">목소리 확인</h3>
+    <VoiceField narration={narration} value={voice} onChange={setVoice} />
+    {unplayable && <p>영상을 재생할 수 없어 듣고 확인한 결과를 저장할 수 없습니다. 미리보기를 다시 시도하세요.</p>}
+    <p className="text-sm text-muted">확인 결과를 바꿔 저장하면 기존 렌더와 최종 영상 승인은 무효가 됩니다. 대본 승인은 유지됩니다.</p>
+    <button type="button" className={button} disabled={disabled || unchanged || (unplayable && voice === 'checked')}
+      onClick={() => { if (voice) onSave(voice); }}>{saving ? '저장하는 중…' : '목소리 확인 저장'}</button>
+  </div>;
 }

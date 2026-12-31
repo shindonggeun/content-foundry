@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset } from '@/api/client';
+import type { VideoInput } from '@/api/scene-video-links';
 import { AssetView } from '@/components/asset-view';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { asset, ASSET_ID, CHANNEL_ID, failure, renderApp, reply, session, stubApi } from './helpers';
@@ -129,10 +130,11 @@ describe('확정 영상 연결', () => {
   const action = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
   const select = (name: string) => screen.findByRole<HTMLSelectElement>('combobox', { name });
 
-  function snapshot(assetId: string | null, version = 3) {
+  function snapshot(assetId: string | null, version = 3, voice?: Pick<VideoInput, 'hasAudio' | 'voiceChecked'>) {
     const response = reply(200, {
+      voiceSource: voice ? 'SCENE_VIDEO' : 'APP_SPEECH',
       revisionId: script.revisionId, remainingScenes: assetId ? 0 : 1,
-      scenes: [{ ...scene, ready: !!assetId, video: assetId ? { ...input, assetId, includeSourceAudio: false } : null }],
+      scenes: [{ ...scene, ready: !!assetId, video: assetId ? { ...input, hasAudio: false, voiceChecked: false, ...voice, assetId, includeSourceAudio: false } : null }],
     });
     response.headers.set('ETag', '"' + version + '"');
     return response;
@@ -185,6 +187,42 @@ describe('확정 영상 연결', () => {
     expect(init.headers).toMatchObject({ 'If-Match': '"3"', 'X-CSRF-Token': session().csrfToken });
     expect(JSON.parse(String(init.body))).toEqual(input);
     expect(screen.queryByRole('button', { name: '교체 검토' })).toBeNull();
+  });
+
+  it('영상의 목소리를 쓰는 대본은 듣고 고른 결과를 함께 보내고, 장면을 다시 고르면 확인을 비운다', async () => {
+    const heard = { hasAudio: true, voiceChecked: true };
+    const { user, api } = await choose({ [status]: () => snapshot(null, 3, {}), [put]: () => snapshot(ASSET_ID, 4, heard) });
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    expect(screen.getByText(/첫 줄\s+둘째 줄/)).toBeTruthy();
+    expect(action('이 장면에 연결').disabled).toBe(true);
+    await user.selectOptions(await select('영상의 목소리'), 'checked');
+    await user.selectOptions(await select('장면'), '');
+    await user.selectOptions(await select('장면'), scene.sceneId);
+    expect((await select('영상의 목소리')).value).toBe('');
+    await user.selectOptions(await select('영상의 목소리'), 'checked');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByText('장면 1에 연결했습니다.');
+    expect(JSON.parse(String(api.callsTo(put)[0].init.body))).toEqual({ ...input, ...heard });
+    expect(screen.getByText(/현재 연결 영상 · .*목소리 확인함/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /목소리 확인하기/ })).toBeNull();
+  });
+
+  it('목소리 확인이 저장되지 않은 응답은 연결 완료로 보지 않는다', async () => {
+    const { user } = await choose({
+      [status]: () => snapshot(null, 3, {}), [put]: () => snapshot(ASSET_ID, 4, { hasAudio: true, voiceChecked: false }),
+    });
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    await user.selectOptions(await select('영상의 목소리'), 'checked');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByText(/결과를 확인하지 못했습니다/);
+    expect(screen.queryByText('장면 1에 연결했습니다.')).toBeNull();
+  });
+
+  it('이미 연결된 영상의 목소리를 확인하지 않았으면 장면 화면으로 보낸다', async () => {
+    await choose({ [status]: () => snapshot(ASSET_ID, 3, { hasAudio: true, voiceChecked: false }) });
+    expect(screen.getByRole('link', { name: /장면 1 목소리 확인하기/ }).getAttribute('href')).toBe('/scene-videos?id=' + CONTENT_ID);
   });
 
   it('기존 연결을 확인하고 교체를 취소하면 쓰지 않는다', async () => {

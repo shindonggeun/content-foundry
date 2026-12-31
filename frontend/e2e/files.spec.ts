@@ -334,7 +334,8 @@ function sceneFixture(replacing: boolean) {
   const scene = { sceneId, seq: 1, durationMs: 5000, caption: '북쪽 하늘', narration: '먼저 북쪽을 찾습니다.' };
   const revision = `/api/v1/revisions/${revisionId}`;
   const dimensions = { width: 180, height: 320, durationMs: 45000 };
-  const input: VideoInput = { assetId, tool: replacing ? 'GOOGLE_FLOW' : 'MUSE', visibleWatermark: replacing, ...dimensions };
+  const input: VideoInput = { assetId, tool: replacing ? 'GOOGLE_FLOW' : 'MUSE', visibleWatermark: replacing, ...dimensions,
+    ...(replacing && { hasAudio: true, voiceChecked: true }) };
   const existing = (id: string): VideoInput => ({ assetId: id, tool: 'MUSE', visibleWatermark: false, ...dimensions });
   let linked = previous ? existing(previous) : null;
   let version = 3;
@@ -366,9 +367,9 @@ function sceneFixture(replacing: boolean) {
     }
     res.setHeader('ETag', `"${version}"`);
     return json(200, {
-      revisionId, remainingScenes: linked ? 0 : 1,
+      revisionId, remainingScenes: linked ? 0 : 1, voiceSource: replacing ? 'SCENE_VIDEO' : 'APP_SPEECH',
       scenes: [{ sceneId, seq: 1, durationMs: scene.durationMs, ready: !!linked,
-        video: linked ? { ...linked, includeSourceAudio: false } : null }],
+        video: linked ? { hasAudio: false, voiceChecked: false, ...linked, includeSourceAudio: !!linked.voiceChecked } : null }],
     });
   }
   return { assetId, previous, concurrent, contentId, sceneId, input, writes, respond };
@@ -389,6 +390,14 @@ for (const width of [360, 1280]) {
       await select('장면').selectOption(sceneId);
       await select('제작 도구').selectOption(input.tool);
       await select('보이는 워터마크').selectOption(replacing ? 'yes' : 'no');
+      const voice = select('영상의 목소리');
+      if (replacing) {
+        await expect(page.getByText('먼저 북쪽을 찾습니다.')).toBeVisible();
+        await expect(button('교체 검토')).toBeDisabled();
+        await voice.selectOption('checked');
+      } else {
+        await expect(voice).toHaveCount(0);
+      }
       await expectNoOverflow(page);
       const first = { etag: '"3"', csrf: session.csrfToken, input };
       if (replacing) {
@@ -408,6 +417,7 @@ for (const width of [360, 1280]) {
         await expect(select('장면')).toHaveValue(sceneId);
         await expect(select('제작 도구')).toHaveValue(input.tool);
         await expect(select('보이는 워터마크')).toHaveValue('yes');
+        await expect(voice).toHaveValue('checked');
         await expect(button('교체 확정')).toHaveCount(0);
         await expectNoOverflow(page);
         await button('교체 검토').click();

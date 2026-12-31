@@ -842,3 +842,125 @@ it('앱 음성을 쓰면 초안을 바로 채우므로 설명 저장을 권하�
   await screen.findByText(filled);
   expect(screen.queryByRole('region', { name: '제작안 지시를 장면 설명으로 저장' })).toBeNull();
 });
+
+const link = `PUT ${path(0)}/video`;
+const review = () => screen.findByRole('group', { name: '목소리 확인' });
+const voiceSelect = async () => within(await review()).getByLabelText<HTMLSelectElement>('영상의 목소리');
+const saveVoice = async () => within(await review()).getByRole<HTMLButtonElement>('button', { name: '목소리 확인 저장' });
+/** 장면 1에 영상이 있고 영상의 목소리를 쓰는 대본. */
+function clipVoice(hasAudio: boolean, voiceChecked: boolean, id = ASSET_ID, etag = '"3"') {
+  const response = reply(200, {
+    revisionId: script.revisionId, remainingScenes: 1, voiceSource: 'SCENE_VIDEO',
+    scenes: scenes.map(({ sceneId, seq, durationMs }, i) => ({
+      sceneId, seq, durationMs, ready: !i,
+      video: i ? null : {
+        assetId: id, width: 1080, height: 1920, durationMs, tool: 'MUSE', visibleWatermark: false,
+        hasAudio, voiceChecked, includeSourceAudio: hasAudio && voiceChecked,
+      },
+    })),
+  });
+  response.headers.set('ETag', etag);
+  return response;
+}
+
+it('앱 음성을 쓰면 연결한 영상의 목소리를 묻지 않고 소리를 끈 채 보인다', async () => {
+  openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  expect((await screen.findByLabelText<HTMLVideoElement>(preview)).muted).toBe(true);
+  expect(screen.queryByRole('group', { name: '목소리 확인' })).toBeNull();
+  expect(nav().queryByText(/목소리/)).toBeNull();
+});
+
+it('연결한 영상을 듣고 확인하면 연결 정보는 그대로 두고 확인만 저장한다', async () => {
+  const { callsTo, user } = openGuide({
+    [links]: () => clipVoice(false, false), [link]: () => clipVoice(true, true, ASSET_ID, '"4"'),
+  });
+  expect((await screen.findByLabelText<HTMLVideoElement>(preview)).muted).toBe(false);
+  expect(nav().getByText(/목소리를 확인할 장면/).textContent).toBe('목소리를 확인할 장면 1개');
+  expect(sceneButton(1).textContent).toContain('목소리 확인 전');
+  expect((await review()).textContent).toMatch(/기존 렌더와 최종 영상 승인은 무효가 됩니다/);
+  expect((await saveVoice()).disabled).toBe(true);
+  await user.selectOptions(await voiceSelect(), 'checked');
+  await user.click(await saveVoice());
+  await screen.findByText(/장면 1 · 목소리를 확인했습니다/);
+  const [{ init }] = callsTo(link);
+  expect(new Headers(init.headers).get('If-Match')).toBe('"3"');
+  expect(JSON.parse(String(init.body))).toEqual({
+    assetId: ASSET_ID, tool: 'MUSE', visibleWatermark: false, width: 1080, height: 1920,
+    durationMs: scenes[0].durationMs, hasAudio: true, voiceChecked: true,
+  });
+  expect(nav().queryByText(/목소리/)).toBeNull();
+  expect((await saveVoice()).disabled).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: /^장면 1/ }));
+});
+
+it('확인하는 사이 영상이 바뀌면 고른 결과를 버리고 새 영상을 다시 듣게 한다', async () => {
+  const { callsTo, routes, user } = openGuide({
+    [links]: () => clipVoice(true, false),
+    [link]: () => {
+      routes[links] = () => clipVoice(true, false, OTHER_ID, '"4"');
+      return failure(409, 'VERSION_CONFLICT');
+    },
+  });
+  await user.selectOptions(await voiceSelect(), 'checked');
+  await user.click(await saveVoice());
+  expect((await screen.findByRole('alert')).textContent).toMatch(/새로 읽은 영상을 확인하고 다시 누르세요/);
+  expect((await voiceSelect()).value).toBe('sound');
+  expect((await saveVoice()).disabled).toBe(true);
+  expect(callsTo(link)).toHaveLength(1);
+});
+
+it.each([
+  ['저장됐으면 완료로 본다', true, /목소리를 확인했습니다/],
+  ['저장되지 않았으면 다시 확인하게 한다', false, /처리 결과를 확인하지 못했습니다/],
+] as const)('확인 응답을 잃은 뒤 읽은 상태에 %s', async (_, saved, text) => {
+  const { callsTo, routes, user } = openGuide({
+    [links]: () => clipVoice(true, false),
+    [link]: () => { routes[links] = () => clipVoice(true, saved, ASSET_ID, saved ? '"4"' : '"3"'); return networkError(); },
+  });
+  await user.selectOptions(await voiceSelect(), 'checked');
+  await user.click(await saveVoice());
+  await screen.findByText(text);
+  expect(callsTo(link)).toHaveLength(1);
+});
+
+it('재생하지 못한 영상은 들었다고 저장할 수 없고 다시 열면 저장할 수 있다', async () => {
+  const { user } = openGuide({ [links]: () => clipVoice(true, false) });
+  fireEvent.error(await screen.findByLabelText(preview));
+  await user.selectOptions(await voiceSelect(), 'checked');
+  expect((await saveVoice()).disabled).toBe(true);
+  expect((await review()).textContent).toMatch(/영상을 재생할 수 없어/);
+  await user.selectOptions(await voiceSelect(), 'none');
+  expect((await saveVoice()).disabled).toBe(false);
+  await user.selectOptions(await voiceSelect(), 'checked');
+  await user.click(screen.getByRole('button', { name: '미리보기 다시 시도' }));
+  expect((await saveVoice()).disabled).toBe(false);
+});
+
+it.each([
+  ['다른 영상으로 바뀌면', () => clipVoice(false, false, OTHER_ID, '"5"')],
+  ['앱 음성으로 바뀌면', () => progress([ASSET_ID, null], 1, '"4"')],
+])('확인을 저장한 뒤 %s 완료 안내를 남기지 않는다', async (_, next) => {
+  const { routes, user } = openGuide({
+    [links]: () => clipVoice(true, false), [link]: () => clipVoice(true, true, ASSET_ID, '"4"'),
+  });
+  await user.selectOptions(await voiceSelect(), 'checked');
+  await user.click(await saveVoice());
+  await screen.findByText(/목소리를 확인했습니다/);
+  routes[links] = next;
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await waitFor(() => expect(screen.queryByText(/목소리를 확인했습니다/)).toBeNull());
+  expect(screen.getByLabelText(preview)).toBeTruthy();
+});
+
+it.each([
+  ['none', false, /소리가 없는 영상입니다.*다시 만드세요/], ['sound', true, /소리가 있다고 저장했습니다/],
+] as const)('확인을 거두고 %s(으)로 저장하면 확인할 장면으로 돌아온다', async (voice, hasAudio, text) => {
+  const { callsTo, user } = openGuide({
+    [links]: () => clipVoice(true, true), [link]: () => clipVoice(hasAudio, false, ASSET_ID, '"4"'),
+  });
+  await user.selectOptions(await voiceSelect(), voice);
+  await user.click(await saveVoice());
+  await screen.findByText(text);
+  expect(JSON.parse(String(callsTo(link)[0].init.body))).toMatchObject({ hasAudio, voiceChecked: false });
+  expect(sceneButton(1).textContent).toContain('목소리 확인 전');
+});
