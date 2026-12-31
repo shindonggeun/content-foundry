@@ -1,6 +1,6 @@
 import {availableParallelism} from 'node:os';
 import {extname, join, resolve} from 'node:path';
-import {ProblemsError, unusableFile, type Problem} from './problems.ts';
+import {isEnvironmentFailure, ProblemsError, unusableFile, type Problem} from './problems.ts';
 import {LOUDNESS_FILTER, parseAudioLog, SILENCE_NOISE_DB, TRUE_PEAK_FILTER} from './render-checks.ts';
 import {demuxers, streamRules} from './render-inputs.ts';
 import {callFf, probeFile} from './render-tools.ts';
@@ -141,37 +141,75 @@ export async function assertSceneVoices(
   if (problems.length) throw listed('The voices in the scene videos cannot be used:', problems);
 }
 
-/** 음악에 묻히는 음성이 있으면 던지고, 없으면 가장 작은 차이(LU)를 돌려준다. 음악이나 음성이 없으면 null 이다. */
-export async function assertVoicesAboveMusic(
-  {target: {fps}, assets, tracks: {music, captions, scenes = []}}: CaptionTimeline, publicDir: string,
-): Promise<number | null> {
-  if (!music || !(captions.some((cue) => cue.voiceAssetId) || scenes.some((scene) => scene.sourceAudio))) return null;
-  const assetOf = (assetId: string) => assets!.find(({id}) => id === assetId)!;
-  // 헤더에 적힌 길이보다 긴 파일이 있어도 영상에 쓰는 만큼만 푼다.
-  const measurePart = (asset: TimelineAsset, startMs: number, durationMs: number) =>
-    measureLoudness(join(publicDir, inputPath(asset)), demuxers[extname(asset.file)], {startMs, endMs: startMs + durationMs});
+interface SpokenVoice {
+  readonly label: string;
+  readonly sceneNo?: number;
+  readonly startMs: number;
+  readonly asset: TimelineAsset;
+  readonly durationMs: number;
+  readonly gainDb: number;
+}
 
-  const captionVoices = captions.flatMap(({startMs, voiceAssetId}, index) => {
-    const voice = voiceAssetId ? assetOf(voiceAssetId) : undefined;
-    const sceneNo = sceneNoAt(scenes, startMs);
-    return voice ? [{label: `Caption ${index + 1} at ${startMs}ms`, sceneNo, startMs, voice, durationMs: voice.durationMs!, gainDb: 0}] : [];
+const assetIn = ({assets}: CaptionTimeline, assetId: string) => assets!.find(({id}) => id === assetId)!;
+
+/** 음량을 잴 수 있을 만큼 긴 목소리. 앱이 만든 음성과 장면 영상의 목소리 모두다. */
+function measurableVoices(timeline: CaptionTimeline): SpokenVoice[] {
+  const {target: {fps}, tracks: {captions, scenes = []}} = timeline;
+  const captionVoices = captions.flatMap(({startMs, voiceAssetId}, index): SpokenVoice[] => {
+    if (!voiceAssetId) return [];
+    const asset = assetIn(timeline, voiceAssetId);
+    return [{
+      label: `Caption ${index + 1} at ${startMs}ms`, sceneNo: sceneNoAt(scenes, startMs), startMs, asset,
+      durationMs: asset.durationMs!, gainDb: 0,
+    }];
   });
-  const sceneVoices = scenes.flatMap((scene, index) => scene.sourceAudio ? [{
-    label: `Scene ${index + 1} at ${scene.startMs}ms`, sceneNo: index + 1, startMs: scene.startMs, voice: assetOf(scene.assetId),
-    durationMs: playedMs(scene, fps), gainDb: scene.sourceAudio.gainDb,
+  const sceneVoices = scenes.flatMap((scene, index): SpokenVoice[] => scene.sourceAudio ? [{
+    label: `Scene ${index + 1} at ${scene.startMs}ms`, sceneNo: index + 1, startMs: scene.startMs,
+    asset: assetIn(timeline, scene.assetId), durationMs: playedMs(scene, fps), gainDb: scene.sourceAudio.gainDb,
   }] : []);
-  const spoken = [...captionVoices, ...sceneVoices].filter(({durationMs}) => durationMs >= MIN_MEASURABLE_MS);
-  const levels: VoiceLevel[] = [];
-  // 자막이 많아도 FFmpeg 가 한꺼번에 뜨지 않게 코어 수만큼씩 잰다.
+  return [...captionVoices, ...sceneVoices].filter(({durationMs}) => durationMs >= MIN_MEASURABLE_MS);
+}
+
+/** 헤더에 적힌 길이보다 긴 파일이 있어도 영상에 쓰는 만큼만 푼다. */
+const measurePart = (publicDir: string, asset: TimelineAsset, startMs: number, durationMs: number) =>
+  measureLoudness(join(publicDir, inputPath(asset)), demuxers[extname(asset.file)], {startMs, endMs: startMs + durationMs});
+
+/** 자막이 많아도 FFmpeg 가 한꺼번에 뜨지 않게 코어 수만큼씩 부른다. */
+async function inBatches<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = [];
   const batch = availableParallelism();
-  for (let first = 0; first < spoken.length; first += batch) {
-    levels.push(...await Promise.all(spoken.slice(first, first + batch).map(async ({label, sceneNo, startMs, voice, durationMs, gainDb}) => {
-      const [voiceLufs, playedLufs] = await Promise.all([
-        decoding(measurePart(voice, 0, durationMs), sceneNo), decoding(measurePart(assetOf(music.assetId), startMs, durationMs)),
-      ]);
-      return {label, sceneNo, voiceLufs: voiceLufs + gainDb, musicLufs: playedLufs + music.gainDb};
-    })));
+  for (let first = 0; first < items.length; first += batch) {
+    results.push(...await Promise.all(items.slice(first, first + batch).map(work)));
   }
+  return results;
+}
+
+/**
+ * 가장 작은 목소리의 통합 음량을 내림한 LUFS. 잴 목소리가 없거나 들리지 않거나 풀 수 없는 목소리가 있으면 null 이다.
+ * 그런 목소리를 거절할지는 렌더의 검사가 이유와 함께 정한다.
+ */
+export async function quietestVoiceLufs(timeline: CaptionTimeline, publicDir: string): Promise<number | null> {
+  const levels = await inBatches(measurableVoices(timeline), ({asset, durationMs, gainDb}) =>
+    measurePart(publicDir, asset, 0, durationMs).then((lufs) => lufs + gainDb, (error) => {
+      if (isEnvironmentFailure(error)) throw error;
+      return NaN;
+    }));
+  // 재지 못한 값(NaN)이 섞이면 NaN 이고, 비면 Infinity 다.
+  const quietest = Math.min(...levels);
+  return quietest > SILENCE_NOISE_DB && quietest < Infinity ? Math.min(0, Math.floor(quietest)) : null;
+}
+
+/** 음악에 묻히는 음성이 있으면 던지고, 없으면 가장 작은 차이(LU)를 돌려준다. 음악이나 음성이 없으면 null 이다. */
+export async function assertVoicesAboveMusic(timeline: CaptionTimeline, publicDir: string): Promise<number | null> {
+  const {tracks: {music, captions, scenes = []}} = timeline;
+  if (!music || !(captions.some((cue) => cue.voiceAssetId) || scenes.some((scene) => scene.sourceAudio))) return null;
+  const song = assetIn(timeline, music.assetId);
+  const levels = await inBatches(measurableVoices(timeline), async ({label, sceneNo, startMs, asset, durationMs, gainDb}) => {
+    const [voiceLufs, playedLufs] = await Promise.all([
+      decoding(measurePart(publicDir, asset, 0, durationMs), sceneNo), decoding(measurePart(publicDir, song, startMs, durationMs)),
+    ]);
+    return {label, sceneNo, voiceLufs: voiceLufs + gainDb, musicLufs: playedLufs + music.gainDb};
+  });
   if (!levels.length) {
     throw new Error(`Music plays under voices that are all shorter than ${MIN_MEASURABLE_MS}ms, too short to compare`);
   }

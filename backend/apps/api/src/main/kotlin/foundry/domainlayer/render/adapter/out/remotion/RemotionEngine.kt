@@ -61,6 +61,10 @@ private const val KEPT_OUTPUT_BYTES = 1024 * 1024
 
 /** 렌더 실행 구성이 파일 하나에 두는 한도와 같다. */
 private const val MAX_VIDEO_BYTES = 2048L * 1024 * 1024
+private val SHA256 = Regex("[0-9a-f]{64}")
+
+/** 소리 계획이 받는 음량과 같다. */
+private val VOICE_LUFS = -70..0
 
 /** 렌더 하나의 제한 시간보다 훨씬 길어, 다른 프로세스가 쓰고 있는 폴더를 지우지 않는다. */
 private val ABANDONED_AFTER: Duration = Duration.ofHours(24)
@@ -145,6 +149,7 @@ class RemotionEngine(
         private val out = directory.resolve("out")
         private val temp = directory.resolve("tmp")
         private val video = out.resolve("video.mp4")
+        private val existing = directory.resolve("existing.mp4")
         private val output = directory.resolve("render.log")
         private var existingSha256: String? = null
 
@@ -158,24 +163,54 @@ class RemotionEngine(
         }
 
         override fun addExisting(source: InputStream) {
-            existingSha256 = copy(source, directory.resolve("existing.mp4"))
+            onDisk { Files.deleteIfExists(existing) }
+            existingSha256 = copy(source, existing)
+        }
+
+        override fun measureVoices(timelineJson: String): Int? = keepingCause {
+            execute(timelineJson, null, "--voices")
+            val lufs = parse(readJson("voices.json")).path("narrationLufs")
+            trust(lufs.isNull || (lufs.isIntegralNumber && lufs.intValue(1) in VOICE_LUFS), "목소리의 음량")
+            if (lufs.isNull) null else lufs.intValue()
         }
 
         override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
             val soundPlanId = soundPlanJson?.let(::soundPlanIdOf)
+            // 다음 렌더는 다른 입력일 수 있어 넣은 완성본을 이어 쓰지 않는다
+            val expected = existingSha256.also { existingSha256 = null }
+            if (expected == null) onDisk { Files.deleteIfExists(existing) }
+            return keepingCause {
+                execute(timelineJson, soundPlanJson, "--tabs", settings.tabs.toString())
+                inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId, expected)
+            }
+        }
+
+        /** 실행기를 한 번 돌린다. 앞 실행의 결과와 입력이 섞이지 않게 먼저 지운다. */
+        @OptIn(ExperimentalPathApi::class)
+        private fun execute(timelineJson: String, soundPlanJson: String?, vararg options: String) {
             onDisk {
-                Files.writeString(directory.resolve("timeline.json"), timelineJson)
-                soundPlanJson?.let { Files.writeString(directory.resolve("sound-plan.json"), it) }
+                out.deleteRecursively()
+                Files.createDirectory(out)
+                rewrite("timeline.json", timelineJson)
+                rewrite("sound-plan.json", soundPlanJson)
             }
-            try {
-                val exitCode = run()
-                if (exitCode == REJECTED) throw rejection()
-                if (exitCode != 0) throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
-                return inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId)
-            } catch (failure: RenderException) {
-                keepCause(failure)
-                throw failure
-            }
+            val exitCode = run(options)
+            if (exitCode == REJECTED) throw rejection()
+            if (exitCode != 0) throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
+        }
+
+        /** [text] 가 null 이면 지우기만 한다. */
+        private fun rewrite(name: String, text: String?) {
+            val file = directory.resolve(name)
+            Files.deleteIfExists(file)
+            text?.let { Files.writeString(file, it, CREATE_NEW, WRITE) }
+        }
+
+        private inline fun <T> keepingCause(work: () -> T): T = try {
+            work()
+        } catch (failure: RenderException) {
+            keepCause(failure)
+            throw failure
         }
 
         override fun open(): InputStream = readingResult { Files.newInputStream(video, NOFOLLOW_LINKS) }
@@ -220,8 +255,8 @@ class RemotionEngine(
         )
 
         /** 끝나면 성공이든 아니든 [ProcessTree] 가 본 프로세스를 남기지 않는다. */
-        private fun run(): Int {
-            val process = start()
+        private fun run(options: Array<out String>): Int {
+            val process = start(options)
             val tree = ProcessTree(process)
             val startedAt = System.nanoTime()
             try {
@@ -244,8 +279,8 @@ class RemotionEngine(
          * 이 프로세스의 환경변수에는 DB 와 저장소의 비밀값이 있어 필요한 것만 넘긴다.
          * stdin 은 열어 둔다. 이 프로세스가 강제로 죽으면 닫히고, 실행기는 그것을 보고 스스로 끝난다.
          */
-        private fun start(): Process {
-            val command = settings.command + listOf(directory.toString(), "--tabs", settings.tabs.toString())
+        private fun start(options: Array<out String>): Process {
+            val command = settings.command + directory.toString() + options
             val builder = ProcessBuilder(command).directory(settings.workerDir.toFile())
                 .redirectErrorStream(true).redirectOutput(output.toFile())
             builder.environment().apply {
@@ -284,7 +319,7 @@ class RemotionEngine(
         }
 
         /** 잘못된 입력에 뚫린 실행기가 다른 파일을 가리키거나 기록을 꾸밀 수 있어 결과를 직접 확인한다. */
-        private fun inspect(timelineSha256: String, soundPlanId: String?): RenderedVideo {
+        private fun inspect(sentSha256: String, soundPlanId: String?, existingSha256: String?): RenderedVideo {
             val recordJson = readJson("video.json")
             val record = parse(recordJson)
             val sizeBytes = sizeOf(video, MAX_VIDEO_BYTES)
@@ -293,12 +328,13 @@ class RemotionEngine(
             trust(record.path("bytes").longValue(-1) == sizeBytes, "영상의 크기")
             trust(existingSha256 == null || existingSha256 == sha256, "검사만 하기로 한 영상")
             // 소리 계획을 적용하면 타임라인이 바뀌어 보낸 것의 해시와 다르다
-            trust(soundPlanId != null || record.path("timelineSha256").stringValue(null) == timelineSha256, "타임라인의 해시")
+            val timelineSha256 = record.path("timelineSha256").stringValue(null).orEmpty()
+            trust(if (soundPlanId == null) timelineSha256 == sentSha256 else SHA256.matches(timelineSha256), "타임라인의 해시")
             trust(record.path("soundPlanId").stringValue(null) == soundPlanId, "소리 계획의 ID")
             trust(record.path("checks").path("loudnessLufs").isNumber, "음량. 소리가 없습니다")
             val durationMs = record.path("durationSeconds").doubleValue(0.0).times(1_000)
             trust(durationMs >= 1 && durationMs <= Int.MAX_VALUE, "영상의 길이")
-            return RenderedVideo(sha256, sizeBytes, durationMs.roundToLong().toInt(), recordJson)
+            return RenderedVideo(sha256, sizeBytes, durationMs.roundToLong().toInt(), timelineSha256, recordJson)
         }
 
         private fun hashVideo(): String = readingResult {

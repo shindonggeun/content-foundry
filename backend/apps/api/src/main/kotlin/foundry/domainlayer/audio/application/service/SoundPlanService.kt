@@ -58,13 +58,7 @@ class SoundPlanService(
         val inputHash = soundPlanInputHash(request)
         val latest = plans.findLatest(revisionId)?.takeIf { it.inputHash == inputHash }
 
-        val candidates = tracks.findUsable(channelId, AudioTrackKind.MUSIC)
-            .filter { it.mood == request.mood && it.durationMs >= request.durationMs }
-        val previous = latest?.music?.trackId ?: plans.latestMusicOf(contentId)
-        val music = selectMusic(candidates, previous, plans.lastMusicUse(channelId, contentId))?.let {
-            val gainDb = musicGainDb(request.narrationLufs, checkNotNull(it.loudnessLufs))
-            PlannedSound(it.id, it.assetId, startMs = 0, it.durationMs, gainDb)
-        }
+        val music = request.narrationLufs?.let { chooseMusic(channelId, contentId, request, it, latest?.music?.trackId) }
         val usable = tracks.findUsable(channelId, AudioTrackKind.EFFECT)
         val kept = latest?.effects.orEmpty().map { it.trackId }.toSet()
         val effects = placeEffects(
@@ -77,6 +71,17 @@ class SoundPlanService(
         val plan = plans.insert(NewSoundPlan(channelId, contentId, revisionId, inputHash, music, effects))
         audit.record(AuditEvent(actorId, channelId, "SOUND_PLAN_RECORDED", "SOUND_PLAN", plan.id, traceId))
         return plan
+    }
+
+    private fun chooseMusic(
+        channelId: UUID, contentId: UUID, request: SoundPlanRequest, narrationLufs: Int, planned: UUID?,
+    ): PlannedSound? {
+        val candidates = tracks.findUsable(channelId, AudioTrackKind.MUSIC)
+            .filter { (request.mood == null || it.mood == request.mood) && it.durationMs >= request.durationMs }
+        val previous = planned ?: plans.latestMusicOf(contentId)
+        return selectMusic(candidates, previous, plans.lastMusicUse(channelId, contentId))?.let {
+            PlannedSound(it.id, it.assetId, startMs = 0, it.durationMs, musicGainDb(narrationLufs, checkNotNull(it.loudnessLufs)))
+        }
     }
 
     /**

@@ -4,7 +4,9 @@ import foundry.domainlayer.asset.application.service.GeneratedAssets
 import foundry.domainlayer.asset.application.service.GeneratedFile
 import foundry.domainlayer.asset.application.service.VerifyingInputStream
 import foundry.domainlayer.asset.application.service.VerifyingInputStream.Fault
+import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.ImportFormat
+import foundry.domainlayer.asset.domain.model.ImportRules
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
@@ -42,21 +44,23 @@ private val RIGHTS_ORDER = listOf(RightsStatus.CLEARED, RightsStatus.REVIEW_REQU
 /** 렌더 하나가 끝나 공간이 날 만한 시간. 기본 간격은 몇십 초라 시도를 금방 다 쓴다. */
 private val DISK_RETRY_AFTER: Duration = Duration.ofMinutes(5)
 
+/** 소리 계획은 작업 폴더를 빌린 뒤에 정해진다. 음악과 전환 효과음 하나씩의 자리를 미리 비운다. */
+private val PLANNED_SOUND_BYTES = 2 * ImportRules.maxBytes(AssetKind.AUDIO)
+
 /** 최종 위치에 저장된 완성본. `assets` 행은 [VideoRenders.record] 가 넣는다. */
 class StoredRender internal constructor(
     internal val file: GeneratedFile,
-    val timelineSha256: String,
     val video: RenderedVideo,
     internal val sourceIds: List<UUID>,
     val sourceMode: SourceMode,
-    /** 렌더를 시작할 때의 값. */
+    /** 파일을 고를 때의 값. */
     val rightsStatus: RightsStatus,
 ) {
     val assetId: UUID get() = file.assetId
 }
 
 /**
- * 타임라인으로 완성본을 만들어 저장한다. [render] 는 트랜잭션 밖에서, [record] 는 완성본을 쓰는 행과 같은 트랜잭션에서 부른다.
+ * 타임라인으로 완성본을 만들어 저장한다. [prepare] 는 트랜잭션 밖에서, [record] 는 완성본을 쓰는 행과 같은 트랜잭션에서 부른다.
  *
  * 부르는 작업은 렌더하기 전에 자기가 이미 적은 완성본이 있는지 본다. 적고 나서 멈춘 작업이 다시 실행되면 [record] 는 같은 ID 로
  * 실패한다. [record] 앞에는 같은 트랜잭션에서 lease 와 작업을 만든 승인이 지금도 유효한지 확인하고, 스레드에
@@ -74,28 +78,64 @@ class VideoRenders(
     private val json = JsonMapper.builder().build()
 
     /**
-     * 앞 실행이 저장만 하고 멈췄으면 그 파일을 검사해 쓴다.
+     * 자리가 나면 [timelineJson] 의 파일을 넣은 작업 폴더를 [work] 에 빌려준다. 목소리를 재고 소리를 계획해 렌더할 때까지 같은 파일을 쓴다.
      *
      * @throws PermanentJobException 이 입력으로는 다시 해도 같다. 실행기가 거절한 이유는 원인인 [RenderRejectedException] 에 있다
      * @throws RetryableJobException 일시 장애나 한도 초과다
      * @throws InterruptedException 작업이 회수되거나 취소됐거나, 실행기가 종료 중이다
      */
-    fun render(request: RenderRequest): StoredRender {
+    fun <T> prepare(channelId: UUID, timelineJson: String, work: (Draft) -> T): T {
         requireNoTransaction()
-        val file = GeneratedFile(request.channelId, request.assetId, ImportFormat.MP4)
         try {
-            val sources = findSources(request)
-            fun attempt() = engine.use(sources.values.sumOf { it.sizeBytes }) { produce(it, request, sources, file) }
-            // 인코딩은 실행마다 조금씩 달라, 다른 실행이 먼저 저장했으면 이 영상을 버리고 저장된 것을 검사해 쓴다
-            val video = attempt() ?: attempt() ?: throw RetryableJobException("RENDER_STORED_BY_ANOTHER_RUN")
-            // MOCK 인 파일은 DB 제약으로 언제나 NOT_PUBLISHABLE 이라 결과도 그렇게 된다
-            return StoredRender(
-                file, request.timelineSha256, video, sources.values.map { it.assetId },
-                sourceMode = if (sources.values.any { it.sourceMode == SourceMode.MOCK }) SourceMode.MOCK else SourceMode.LOCAL,
-                rightsStatus = worst(sources.values.map { it.rightsStatus }),
-            )
+            val sources = findSources(channelId, timelineJson)
+            return engine.use(sources.values.sumOf { it.sizeBytes } + PLANNED_SOUND_BYTES) { workspace ->
+                work(Draft(workspace, channelId, timelineJson, sources))
+            }
         } catch (failure: RuntimeException) {
             throw classify(failure)
+        }
+    }
+
+    /** [prepare] 가 빌려준 작업 폴더. 그 안에서만 쓴다. */
+    inner class Draft internal constructor(
+        private val workspace: RenderWorkspace, private val channelId: UUID, private val timelineJson: String,
+        private val sources: Map<String, RenderInput>,
+    ) {
+        private val added = mutableSetOf<String>()
+
+        init {
+            sources.forEach(::add)
+        }
+
+        /** 소리 계획의 `narrationLufs`. 재지 못했으면 null. */
+        fun measureVoices(): Int? = workspace.measureVoices(timelineJson)
+
+        /**
+         * 앞 실행이 저장만 하고 멈췄으면 그 파일을 검사해 쓴다. 거절되면 소리를 바꿔 다시 부를 수 있다.
+         *
+         * @param request 타임라인은 [prepare] 에 준 것에 [sounds] 만 더한 것이다
+         * @param sounds 소리 계획이 쓰는 파일
+         * @throws RenderRejectedException 실행기가 거절했다
+         */
+        fun render(request: RenderRequest, sounds: List<RenderInput> = emptyList()): StoredRender {
+            require(request.channelId == channelId) { "다른 채널의 요청입니다" }
+            sounds.forEach { add(it.fileName, it) }
+            val file = GeneratedFile(channelId, request.assetId, ImportFormat.MP4)
+            // 인코딩은 실행마다 조금씩 달라, 다른 실행이 먼저 저장했으면 이 영상을 버리고 저장된 것을 검사해 쓴다
+            val video = produce(workspace, request, file) ?: produce(workspace, request, file)
+                ?: throw RetryableJobException("RENDER_STORED_BY_ANOTHER_RUN")
+            val used = sources.values + sounds
+            // MOCK 인 파일은 DB 제약으로 언제나 NOT_PUBLISHABLE 이라 결과도 그렇게 된다
+            return StoredRender(
+                file, video, used.map { it.assetId }.distinct(),
+                sourceMode = if (used.any { it.sourceMode == SourceMode.MOCK }) SourceMode.MOCK else SourceMode.LOCAL,
+                rightsStatus = worst(used.map { it.rightsStatus }),
+            )
+        }
+
+        /** 다시 계획해도 대개 같은 파일이라 한 번만 받는다. */
+        private fun add(name: String, source: RenderInput) {
+            if (added.add(name)) addInput(workspace, name, source)
         }
     }
 
@@ -107,7 +147,7 @@ class VideoRenders(
         val current = inputs.find(stored.file.channelId, stored.sourceIds).map { it.rightsStatus }
         files.record(
             stored.file, stored.video.sha256, stored.video.sizeBytes, stored.video.durationMs, stored.sourceMode,
-            worst(current + stored.rightsStatus), "완성본 타임라인 ${stored.timelineSha256}",
+            worst(current + stored.rightsStatus), "완성본 타임라인 ${stored.video.timelineSha256}",
         )
     }
 
@@ -118,9 +158,9 @@ class VideoRenders(
      * 적힌 값이 저장 기록과 다르면 다른 채널의 파일이거나 권리가 바뀐 것이다. 권리는 저장 기록보다 나쁘게 적을 수 있고,
      * 그러면 적은 값을 쓴다. 상업 이용이 안 되는 음성은 파일의 권리를 확인했어도 공개할 수 없다.
      */
-    private fun findSources(request: RenderRequest): Map<String, RenderInput> {
+    private fun findSources(channelId: UUID, timelineJson: String): Map<String, RenderInput> {
         val declared = try {
-            json.readTree(request.timelineJson).path("assets").values().toList()
+            json.readTree(timelineJson).path("assets").values().toList()
         } catch (failure: JacksonException) {
             throw PermanentJobException("RENDER_INPUT_REJECTED", failure)
         }
@@ -128,7 +168,7 @@ class VideoRenders(
         // 완성본에는 장면과 음성이 있어야 한다
         if (ids.isEmpty()) rejectInput()
         val ready = try {
-            inputs.find(request.channelId, ids)
+            inputs.find(channelId, ids)
         } catch (failure: RuntimeException) {
             throw RetryableJobException("RENDER_DATABASE_UNAVAILABLE", cause = failure)
         }.associateBy { it.assetId.toString() }
@@ -152,11 +192,8 @@ class VideoRenders(
     }
 
     /** 다른 실행이 먼저 저장했으면 null. */
-    private fun produce(
-        workspace: RenderWorkspace, request: RenderRequest, sources: Map<String, RenderInput>, file: GeneratedFile,
-    ): RenderedVideo? {
+    private fun produce(workspace: RenderWorkspace, request: RenderRequest, file: GeneratedFile): RenderedVideo? {
         val reused = addExisting(workspace, file)
-        sources.forEach { (name, source) -> addInput(workspace, name, source) }
         val video = workspace.render(request.timelineJson, request.soundPlanJson)
         return video.takeIf { reused || store(workspace, video, file) }
     }

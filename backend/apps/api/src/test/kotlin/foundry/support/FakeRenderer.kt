@@ -15,9 +15,11 @@ import kotlin.io.path.writeText
 
 /**
  * `workers/render` 실행기를 대신하는 독립된 JVM. 타임라인의 `scenario` 로 동작을 고른다. 없으면 성공한다.
- * 인코딩은 할 때마다 다른 바이트를 만들고, `existing.mp4` 가 있으면 그대로 옮긴다.
+ * 목소리의 음량은 [VOICE_LUFS] 라고 답한다. 인코딩은 할 때마다 다른 바이트를 만들고, `existing.mp4` 가 있으면 그대로 옮긴다.
  */
 object FakeRenderer {
+    const val VOICE_LUFS = -18
+
     enum class Scenario {
         SUCCEED, REJECT_INPUT, REJECT_CHECK, REJECT_UNKNOWN, REJECT_UNKNOWN_CODE, REJECT_NO_CODE, REJECT_BAD_SCENE,
         REJECT_ZERO_SCENE, REJECT_NULL_SCENE, REJECT_ZERO_SHORT, REJECT_BAD_SHORT, CRASH,
@@ -32,6 +34,9 @@ object FakeRenderer {
         LEAVE_CHILD,
         WRONG_HASH, WRONG_SIZE, WRONG_TIMELINE, WRONG_SOUND_PLAN, SILENT, EMPTY_VIDEO, NOT_MP4, LINKED_VIDEO, LINKED_FOLDER,
         NO_RECORD, BROKEN_RECORD, HUGE_RECORD, REENCODE_EXISTING,
+
+        /** 목소리의 음량만 다르게 답한다. */
+        NO_VOICE, LOUD_VOICE, FRACTIONAL_VOICE, TEXT_VOICE,
     }
 
     fun settings(
@@ -109,7 +114,7 @@ object FakeRenderer {
             Scenario.LEAVE_CHILD -> startChild(job, "sleep").also { Thread.sleep(1_000) }
             else -> Unit
         }
-        succeed(job, out, timeline, scenario, options)
+        if (options == listOf("--voices")) answerVoices(out, scenario) else succeed(job, out, timeline, scenario, options)
         // 정리하지 않은 자손이 있어도 바로 끝난다
         Runtime.getRuntime().halt(0)
     }
@@ -117,6 +122,17 @@ object FakeRenderer {
     private fun startChild(job: Path, mode: String) {
         val child = ProcessBuilder(command(mode)).inheritIO().start()
         writePid(job.parent.parent.resolve("child-pid"), child.pid())
+    }
+
+    private fun answerVoices(out: Path, scenario: Scenario) {
+        val lufs = when (scenario) {
+            Scenario.NO_VOICE -> "null"
+            Scenario.LOUD_VOICE -> "1"
+            Scenario.FRACTIONAL_VOICE -> "-18.5"
+            Scenario.TEXT_VOICE -> "\"-18\""
+            else -> "$VOICE_LUFS"
+        }
+        out.resolve("voices.json").writeText("""{"narrationLufs":$lufs}""")
     }
 
     private fun reject(out: Path, stage: String, problems: String = """[{"code":"CAPTION_OVERFLOW","sceneNo":3}]""") {
@@ -137,14 +153,14 @@ object FakeRenderer {
         } else {
             video.writeBytes(bytes)
         }
-        val soundPlanId = job.resolve("sound-plan.json").takeIf { it.exists() }
-            ?.let { Regex("\"id\":\"([^\"]+)\"").find(it.readText())?.groupValues?.get(1) }
+        val soundPlan = job.resolve("sound-plan.json").takeIf { it.exists() }?.readBytes()
+        val soundPlanId = soundPlan?.let { Regex("\"id\":\"([^\"]+)\"").find(it.decodeToString())?.groupValues?.get(1) }
         val inputs = Files.list(job.resolve("input")).use { files ->
             files.sorted().map { "\"${it.fileName}:${sha256Hex(it.readBytes())}\"" }.toList()
         }
         val record = """
             {
-              "timelineSha256": "${if (scenario == Scenario.WRONG_TIMELINE || soundPlanId != null) "0".repeat(64) else sha256Hex(timeline)}",
+              "timelineSha256": "${if (scenario == Scenario.WRONG_TIMELINE) "0".repeat(63) else sha256Hex(timeline + (soundPlan ?: ByteArray(0)))}",
               "sha256": "${if (scenario == Scenario.WRONG_HASH) "0".repeat(64) else sha256Hex(bytes)}",
               "bytes": ${bytes.size + if (scenario == Scenario.WRONG_SIZE) 1 else 0},
               "durationSeconds": 1.2345,

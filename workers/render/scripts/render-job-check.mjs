@@ -6,19 +6,25 @@ import {copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:f
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {measureLoudness} from '../src/audio-levels.ts';
 import {workerDir} from '../src/render-tools.ts';
-import {encodeWav, shapePicture, speechLikeVoice} from './sample-media.mjs';
+import {chordMusic, encodeWav, shapePicture, speechLikeVoice} from './sample-media.mjs';
 
 const target = {width: 1080, height: 1920, fps: 30, durationMs: 4_000};
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const soundPlanId = '01234567-89ab-cdef-0123-456789abcdef';
 const root = await mkdtemp(join(tmpdir(), 'render-job-'));
 
-async function createJob(name, {silent = false, changed = false, text = '화면 뒤에서는\n많은 일이 일어납니다'} = {}) {
+/** soundGainDb 를 주면 그 크기의 음악이 든 소리 계획을 함께 둔다. */
+async function createJob(name, {silent = false, changed = false, text = '화면 뒤에서는\n많은 일이 일어납니다', soundGainDb} = {}) {
   const jobDir = join(root, name);
   for (const folder of ['input', 'out', 'tmp']) await mkdir(join(jobDir, folder), {recursive: true});
   const spoken = speechLikeVoice('화면 뒤에서는\n많은 일이 일어납니다');
   const wav = silent ? encodeWav(new Int16Array(spoken.durationMs * 48)) : spoken.wav;
-  const files = {'picture.png': shapePicture(0, target.width, target.height), 'voice.wav': wav};
+  const planned = soundGainDb !== undefined;
+  const files = {
+    'picture.png': shapePicture(0, target.width, target.height), 'voice.wav': wav, ...(planned && {'song.wav': chordMusic(target.durationMs)}),
+  };
   for (const [file, bytes] of Object.entries(files)) await writeFile(join(jobDir, 'input', file), bytes);
   const startMs = Math.floor((target.durationMs - spoken.durationMs) / 2);
   await writeFile(join(jobDir, 'timeline.json'), JSON.stringify({
@@ -26,22 +32,29 @@ async function createJob(name, {silent = false, changed = false, text = '화면 
     assets: [
       {id: 'picture', kind: 'IMAGE', file: 'picture.png', sha256: changed ? '0'.repeat(64) : sha256(files['picture.png']), rightsStatus: 'NOT_PUBLISHABLE'},
       {id: 'voice', kind: 'AUDIO', file: 'voice.wav', sha256: sha256(wav), durationMs: spoken.durationMs, rightsStatus: 'NOT_PUBLISHABLE'},
+      ...(planned ? [{
+        id: 'song', kind: 'AUDIO', file: 'song.wav', sha256: sha256(files['song.wav']), durationMs: target.durationMs, rightsStatus: 'CLEARED',
+      }] : []),
     ],
     tracks: {
       scenes: [{startMs: 0, endMs: target.durationMs, assetId: 'picture', motion: 'zoom-in'}],
       captions: [{startMs, endMs: target.durationMs, text, voiceAssetId: 'voice'}],
     },
   }));
+  if (planned) {
+    const music = {assetId: 'song', startMs: 0, durationMs: target.durationMs, gainDb: soundGainDb};
+    await writeFile(join(jobDir, 'sound-plan.json'), JSON.stringify({id: soundPlanId, music, effects: []}));
+  }
   return jobDir;
 }
 
-function start(jobDir) {
-  const child = spawn(process.execPath, ['scripts/render-job.mjs', jobDir, '--tabs', '64'], {
+function start(jobDir, options = ['--tabs', '64']) {
+  const child = spawn(process.execPath, ['scripts/render-job.mjs', jobDir, ...options], {
     cwd: workerDir, env: {...process.env, TMPDIR: join(jobDir, 'tmp')}, stdio: ['pipe', 'ignore', 'inherit'],
   });
   return {child, exited: new Promise((resolve) => child.on('exit', (code) => resolve(code)))};
 }
-const run = (jobDir) => start(jobDir).exited;
+const run = (jobDir, options) => start(jobDir, options).exited;
 const readJson = async (jobDir, file) => JSON.parse(await readFile(join(jobDir, 'out', file), 'utf8'));
 
 /** 실행 중인 자손의 pid 와 명령줄. 끝났지만 거두지 않은 프로세스는 명령줄이 비어 빠진다. */
@@ -96,6 +109,31 @@ try {
   }
   await Promise.all([reuses(), rejects('silent', {silent: true}, 'CHECK', {code: 'VIDEO_SILENT'}),
     rejects('changed', {changed: true}, 'INPUT', {code: 'INPUT_FILE_UNUSABLE', sceneNo: 1})]);
+
+  // 목소리를 재서 음악의 크기를 정하고, 가려서 거절되면 알려 준 만큼 낮춘다. 재는 데에는 브라우저가 필요 없다.
+  const measured = await createJob('voices');
+  assert.equal(await run(measured, ['--voices']), 0);
+  assert.deepEqual(await readdir(join(measured, 'out')), ['voices.json']);
+  const {narrationLufs} = await readJson(measured, 'voices.json');
+  assert(Number.isInteger(narrationLufs) && narrationLufs < 0 && narrationLufs > -50, `Unexpected narration loudness ${narrationLufs}`);
+  const broken = await createJob('broken-voices', {changed: true});
+  assert.equal(await run(broken, ['--voices']), 3);
+  assert.deepEqual((await readJson(broken, 'failure.json')).problems, [{code: 'INPUT_FILE_UNUSABLE', sceneNo: 1}]);
+
+  const loud = await createJob('loud-music', {soundGainDb: 0});
+  assert.equal(await run(loud), 3);
+  const {stage, problems: [buried, ...others]} = await readJson(loud, 'failure.json');
+  assert.deepEqual([stage, buried.code, buried.sceneNo, others], ['INPUT', 'VOICE_UNDER_MUSIC', 1, []]);
+  const mixed = await createJob('mixed', {soundGainDb: -Math.ceil(buried.shortLu)});
+  assert.equal(await run(mixed), 0);
+  const withMusic = await readJson(mixed, 'video.json');
+  assert.equal(withMusic.soundPlanId, soundPlanId);
+  assert(withMusic.checks.voiceOverMusicLu >= 12);
+  // 목소리가 시작하기 전에는 음악만 나온다. 계획 없이 만든 영상은 그 자리가 무음이다.
+  const beforeVoice = (jobDir) => measureLoudness(join(jobDir, 'out/video.mp4'), 'mov', {startMs: 0, endMs: 800});
+  assert.equal(await beforeVoice(first), -Infinity);
+  assert(await beforeVoice(mixed) > -50, 'The planned music cannot be heard');
+
   // 자막 넘침은 브라우저의 오류 문구로 알아본다. 한 줄 22자를 넘기면 브라우저까지 가지 않는다.
   await rejects('overflow', {text: 'W'.repeat(22)}, 'INPUT', {code: 'CAPTION_OVERFLOW', sceneNo: 1});
 
@@ -120,7 +158,7 @@ try {
       stops('signal', /libx264/, (child) => child.kill('SIGTERM'), 143),
     ]);
   }
-  console.log('render-job: 성공, 재사용, 거절, 중단을 확인했습니다');
+  console.log('render-job: 성공, 재사용, 음량 측정, 음악, 거절, 중단을 확인했습니다');
 } finally {
   await rm(root, {recursive: true, force: true});
 }

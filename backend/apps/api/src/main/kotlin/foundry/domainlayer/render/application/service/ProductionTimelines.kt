@@ -1,9 +1,11 @@
 package foundry.domainlayer.render.application.service
 
+import foundry.domainlayer.audio.domain.model.SoundPlan
 import foundry.domainlayer.production.domain.model.ProductionScene
 import foundry.domainlayer.render.application.port.out.RenderInputReader
 import foundry.domainlayer.render.domain.model.FinalScene
 import foundry.domainlayer.render.domain.model.FinalTimeline
+import foundry.domainlayer.render.domain.model.RenderInput
 import foundry.domainlayer.render.domain.model.timelineWithClipVoices
 import org.springframework.stereotype.Service
 import java.util.UUID
@@ -27,5 +29,13 @@ class ProductionTimelines(private val inputs: RenderInputReader) {
             },
             captionPresetId,
         )
+    }
+
+    /** [plan] 이 쓰는 파일. 파일마다 한 번이다. 계획한 트랜잭션에서 읽는다. */
+    fun findSounds(channelId: UUID, plan: SoundPlan): List<RenderInput> {
+        val sounds = (listOfNotNull(plan.music) + plan.effects).map { it.assetId }.distinct()
+        if (sounds.isEmpty()) return emptyList()
+        val files = inputs.find(channelId, sounds).associateBy { it.assetId }
+        return sounds.map { checkNotNull(files[it]) { "소리 계획의 파일이 없습니다" } }
     }
 }

@@ -36,10 +36,12 @@ object ImportRules {
         AssetKind.CAPTION to 1 * MIB,
     )
 
+    fun maxBytes(kind: AssetKind): Long = maxBytes.getValue(kind)
+
     /** @throws UnprocessableRequestException 받지 않는 형식이거나, 너무 크거나, 길이가 맞지 않게 적혔다 */
     fun check(kind: AssetKind, mediaType: String, sizeBytes: Long, durationMs: Int?): ImportFormat {
         val format = ImportFormat.entries.find { it.kind == kind && it.mediaType == mediaType }
-        val limit = maxBytes.getValue(kind)
+        val limit = maxBytes(kind)
         val timed = kind == AssetKind.VIDEO || kind == AssetKind.AUDIO
         val reasons = buildMap {
             if (format == null) put("mediaType", "$kind 로 받지 않는 형식입니다")

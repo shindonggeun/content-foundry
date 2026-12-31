@@ -49,12 +49,37 @@ class RenderInput(
 ) {
     val extension: String get() = objectKey.extension
 
+    /** 앱이 고른 파일을 작업 폴더에 넣는 이름. 타임라인에도 이 이름으로 적는다. */
+    val fileName: String get() = renderFileName(assetId, extension)
+
     fun withRights(rightsStatus: RightsStatus) =
         RenderInput(assetId, kind, objectKey, sha256, sizeBytes, durationMs, sourceMode, rightsStatus)
 }
 
+internal fun renderFileName(assetId: UUID, extension: String) = "$assetId.$extension"
+
 /** 작업 폴더 밖을 가리킬 수 없는 이름만 받는다. */
 fun isRenderInputName(name: String) = name.length <= MAX_FILE_NAME && FILE_NAME.matches(name)
 
-/** 검사를 통과한 완성본. [recordJson] 은 실행기가 남긴 기록의 원문이다. */
-class RenderedVideo(val sha256: String, val sizeBytes: Long, val durationMs: Int, val recordJson: String)
+/**
+ * 검사를 통과한 완성본.
+ * @param timelineSha256 소리 계획까지 적용한 타임라인의 해시. 계획이 없으면 보낸 글자의 해시다
+ * @param recordJson 실행기가 남긴 기록의 원문
+ */
+class RenderedVideo(
+    val sha256: String, val sizeBytes: Long, val durationMs: Int, val timelineSha256: String, val recordJson: String,
+)
+
+/** 완성본에 배경 음악을 넣었는지와 넣지 않은 이유. 완성본의 기록에 남는다. */
+enum class MusicUse {
+    INCLUDED,
+
+    /** 권리가 유효하고 영상보다 긴 음악이 채널에 없다. */
+    NO_USABLE_TRACK,
+
+    /** 음악을 낮춰도 목소리를 가린다. */
+    UNDER_VOICE,
+
+    /** 목소리의 음량을 재지 못해 음악을 맞출 수 없다. */
+    VOICE_NOT_MEASURED,
+}

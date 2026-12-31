@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {
-  assertSceneVoices, assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, voiceOverMusic,
+  assertSceneVoices, assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, quietestVoiceLufs, voiceOverMusic,
 } from '../src/audio-levels.ts';
 import {problemsOf} from '../src/problems.ts';
 import {callFf, probeFile} from '../src/render-tools.ts';
@@ -274,4 +274,42 @@ test('the voice in a video is compared with the music at the gain it plays', asy
   near((await check(0))!, 20);
   near((await check(-7.5))!, 12.5);
   await assert.rejects(check(-10), /Music is too loud for the voices:\n- Scene 1 at 0ms has a voice at -33/);
+});
+
+/** 소리 계획이 음악을 맞추는 값이다. 높게 재면 작은 목소리가 묻힌다. */
+test('the quietest voice sets the narration loudness, rounded down', async () => {
+  const [soft, normal, noise, mute, bare] =
+    [clip('soft', 2_000), clip('normal', 2_000), clip('noise', 2_000), clip('mute', 2_000), clip('bare', 2_000)];
+  await writeClip(soft, {ms: 2_000, amplitude: loud / 2});
+  await writeClip(normal, {ms: 2_000, amplitude: loud});
+  await writeClip(noise, {ms: 2_000, amplitude: loud});
+  await writeClip(mute, {ms: 2_000, amplitude: 0});
+  await writeClip(bare);
+  const scenes = (clips: TimelineAsset[], gainDb = 0) => quietestVoiceLufs(clipTimeline(clips, gainDb), root);
+  // 진폭 0.1 은 -23, 0.05 는 -29 LUFS 다. 몇 번을 재도 같아야 다시 실행한 작업이 같은 계획을 찾는다.
+  const exact = await measureLoudness(join(root, inputPath(soft)), 'mov', {startMs: 0, endMs: 2_000});
+  near(exact, -29);
+  assert.equal(await scenes([normal, soft]), Math.floor(exact));
+  assert.equal(await scenes([normal, soft]), Math.floor(exact));
+  // 재생하는 크기로 잰다.
+  assert.equal(await scenes([normal], -7.5), Math.floor(await measureLoudness(join(root, inputPath(normal)), 'mov') - 7.5));
+
+  // 들리지 않거나 소리가 없거나 풀 수 없는 목소리가 하나라도 있으면 값이 없고, 거절은 렌더가 한다.
+  assert.equal(await scenes([normal, mute]), null);
+  assert.equal(await scenes([normal], -28), null);
+  assert.equal(await scenes([normal, bare]), null);
+  const path = join(root, inputPath(noise));
+  const bytes = readFileSync(path);
+  const at = bytes.indexOf('mdat');
+  writeFileSync(path, bytes.fill(0xff, at + 4, at - 4 + bytes.readUInt32BE(at - 4)));
+  assert.equal(await scenes([normal, noise]), null);
+
+  // 앱이 만든 음성도 같다. 400ms 보다 짧은 음성은 빼고, 남는 것이 없으면 값이 없다.
+  await writeTone(inputPath(voices[0]), {ms: 1_000, amplitude: 0.1});
+  await writeTone(inputPath(voices[1]), {ms: 1_000, amplitude: 0.02});
+  await writeTone(inputPath(voices[2]), {ms: 399, amplitude: 0.001});
+  assert.equal(await quietestVoiceLufs(timelineOf(undefined, [0, 'voice'], [1_000, 'quiet'], [2_000, 'short']), root),
+    Math.floor(await measureLoudness(join(root, inputPath(voices[1])), 'wav')));
+  assert.equal(await quietestVoiceLufs(timelineOf(undefined, [0, 'short']), root), null);
+  assert.equal(await quietestVoiceLufs(timelineOf(undefined, [0]), root), null);
 });

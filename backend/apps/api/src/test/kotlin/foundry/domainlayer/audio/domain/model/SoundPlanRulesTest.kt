@@ -98,6 +98,7 @@ class SoundPlanRulesTest {
         assertProblems(sampleSoundRequest)
         assertProblems(SoundPlanRequest("a".repeat(32), 60_000, 0, List(59) { 59_999 }, List(60) { 0 }))
         assertProblems(SoundPlanRequest("a", 1, -70, emptyList(), listOf(0)))
+        assertProblems(sampleSoundRequest.copy(mood = null, narrationLufs = null))
         listOf("", "a".repeat(33), "Calm", "calm-", "차분").forEach { assertProblems(sampleSoundRequest.copy(mood = it), "mood") }
         listOf(0, 60_001).forEach { assertProblems(request(durationMs = it), "durationMs") }
         listOf(-71, 1).forEach { assertProblems(sampleSoundRequest.copy(narrationLufs = it), "narrationLufs") }
@@ -117,12 +118,27 @@ class SoundPlanRulesTest {
             sampleSoundRequest.copy(mood = "bright"),
             sampleSoundRequest.copy(durationMs = 30_001),
             sampleSoundRequest.copy(narrationLufs = -17),
+            sampleSoundRequest.copy(mood = null),
+            sampleSoundRequest.copy(narrationLufs = null),
+            sampleSoundRequest.copy(mood = null, narrationLufs = null),
             sampleSoundRequest.copy(transitionStartsMs = listOf(5000)),
             sampleSoundRequest.copy(emphasisStartsMs = listOf(8001)),
             // 옆 목록으로 옮긴 값도 다르다
             sampleSoundRequest.copy(transitionStartsMs = listOf(5000), emphasisStartsMs = listOf(12_000, 8000)),
         )
         assertEquals(others.size + 1, (others.map(::soundPlanInputHash) + base).toSet().size)
+    }
+
+    /** 음악은 -40 dB 까지 낮출 수 있다. 모자란 크기를 모르거나 그보다 더 낮춰야 하면 음악을 뺀다. */
+    @ParameterizedTest
+    @CsvSource(
+        "-16, -14, 0.1, -17", "-16, -14, 3.0, -19", "-16, -14, 3.01, -20", "-16, -14, 26, -42", "-16, -14, 26.1, ", "-16, -40, 0.1, ",
+        "-16, -14, , ", "-70, 0, 1, ",
+    )
+    fun `music that buries a voice is lowered by the whole shortage`(narration: Int, gainDb: Int, shortLu: Double?, lowered: Int?) {
+        val request = sampleSoundRequest.copy(narrationLufs = narration)
+        val music = PlannedSound(high, low, 0, 60_000, gainDb)
+        assertEquals(request.copy(narrationLufs = lowered), request.quieter(music, shortLu))
     }
 
     private fun assertProblems(request: SoundPlanRequest, vararg names: String) =

@@ -25,5 +25,6 @@ class FirstReviewDecision(
     val subjectHash: String,
     val decision: ApprovalDecision,
     val notes: String?,
+    val decidedBy: UUID,
     val decidedAt: Instant,
 )

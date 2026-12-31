@@ -201,6 +201,22 @@ class SoundPlanPostgresTest @Autowired constructor(
         assertEquals(exact, plan(target = newDraft()).music?.trackId)
     }
 
+    @Test
+    fun `any mood fits when none is asked and no narration means no music`() {
+        val music = usable(music("mood" to "bright"))
+        val transition = usable(effect("TRANSITION"), 800)
+        usable(durationMs = 29_999)
+        assertEquals(null, plan().music)
+        val plan = plan(request.copy(mood = null))
+        assertEquals(listOf(music, transition, transition), plan.trackIds())
+        assertEquals(plan, plan(request.copy(mood = null)))
+        val silent = plan(request.copy(mood = null, narrationLufs = null))
+        assertEquals(null to listOf(transition, transition), silent.music to silent.effects.map { it.trackId })
+        // 음악 없는 계획을 다시 물어도 그대로다
+        assertEquals(silent, plan(request.copy(mood = null, narrationLufs = null)))
+        assertSaved(3)
+    }
+
     /** 만든 영상의 계획으로 물어야 한다. 새 계획이 유효해도 앞의 계획으로 만든 영상은 공개할 수 없다. */
     @Test
     fun `rights lost after planning block publishing`() {

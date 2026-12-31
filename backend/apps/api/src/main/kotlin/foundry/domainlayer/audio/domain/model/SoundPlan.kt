@@ -5,10 +5,14 @@ import java.util.UUID
 
 /** 음성과 장면에서 정해지는 계획의 입력. 시각은 영상의 시작부터 센다. */
 data class SoundPlanRequest(
-    val mood: String,
+    /** null 이면 분위기를 가리지 않고 채널의 쓸 수 있는 음악에서 고른다. */
+    val mood: String?,
     val durationMs: Int,
-    /** 내레이션의 통합 음량(LUFS). 소수점은 내린다. */
-    val narrationLufs: Int,
+    /**
+     * 음악을 맞출 내레이션의 통합 음량(LUFS). 소수점은 내린다. null 이면 음악 없이 계획한다. 목소리를 재지 못했거나 음악이 목소리를
+     * 가릴 때다.
+     */
+    val narrationLufs: Int?,
     /** 전환이 있는 장면의 시작. */
     val transitionStartsMs: List<Int>,
     val emphasisStartsMs: List<Int>,

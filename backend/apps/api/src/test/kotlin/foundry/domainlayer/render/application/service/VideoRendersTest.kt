@@ -111,6 +111,9 @@ class VideoRendersTest @Autowired constructor(
     private fun request(vararg entries: Map<String, Any?>, channelId: UUID = channel, renderKey: String = "revision-1", soundPlan: String? = null) =
         RenderRequest(channelId, renderKey, Contracts.json.writeValueAsString(mapOf("schemaVersion" to 1, "assets" to entries)), soundPlan)
 
+    /** 소리 계획이 없는 렌더 한 번. */
+    private fun VideoRenders.render(request: RenderRequest): StoredRender = prepare(request.channelId, request.timelineJson) { it.render(request) }
+
     private fun record(stored: StoredRender) = Contracts.json.readTree(stored.video.recordJson)
 
     private fun StoredRender.bytes() = storage.open(FinalKey(channel, assetId, "mp4")).use(InputStream::readAllBytes)
@@ -274,6 +277,36 @@ class VideoRendersTest @Autowired constructor(
         jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(voice.file.assetId).update()
         transactions.executeWithoutResult { renders.record(stored) }
         assertEquals("NOT_PUBLISHABLE", savedRights(stored))
+    }
+
+    /** 계획에 든 소리도 완성본의 재료다. 다시 렌더해도 파일은 한 번만 받는다. */
+    @Test
+    fun `소리 파일도 넣고 권리를 물려받는다`() {
+        val voice = source()
+        val song = source(ImportFormat.MP3)
+        val sounds = inputs.find(channel, listOf(song.file.assetId))
+        val base = request(voice.entry("voice-1"))
+        val planned = request(voice.entry("voice-1"), song.entry("${song.file.assetId}"), soundPlan = """{"id":"plan-1"}""")
+        val opened = mutableListOf<ObjectKey>()
+        val counting = object : ObjectStorage by storage {
+            override fun open(key: ObjectKey, range: ByteRange?) = storage.open(key, range).also { opened += key }
+        }
+        val renders = renders(counting)
+        val stored = renders.prepare(channel, base.timelineJson) { draft ->
+            assertEquals(FakeRenderer.VOICE_LUFS, draft.measureVoices())
+            draft.render(planned, sounds)
+            draft.render(planned, sounds)
+        }
+        assertEquals(1, opened.count { it == song.file.key })
+        assertEquals(planned.assetId to false, stored.assetId to record(stored)["encoded"].booleanValue())
+        assertEquals("${song.file.assetId}.mp3:${song.sha256}", record(stored)["inputs"].values().map { it.stringValue() }.single { ".mp3" in it })
+        assertEquals(RightsStatus.CLEARED, stored.rightsStatus)
+
+        jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(song.file.assetId).update()
+        transactions.executeWithoutResult { renders.record(stored) }
+        assertEquals("NOT_PUBLISHABLE", savedRights(stored))
+        val note = jdbc.sql("SELECT source_note FROM assets WHERE id = ?").param(stored.assetId).query(String::class.java).single()
+        assertEquals("완성본 타임라인 ${record(stored)["timelineSha256"].stringValue()}", note)
     }
 
     @ParameterizedTest
