@@ -88,24 +88,35 @@ export function validateTimeline(timeline: CaptionTimeline): void {
     throw new Error('Invalid render target');
   }
 
+  let previousStart = 0;
   let previousEnd = 0;
-  for (const {startMs, endMs, text} of timeline.tracks.captions) {
-    if (
-      ![startMs, endMs].every(Number.isSafeInteger) ||
-      startMs < previousEnd || endMs > durationMs ||
-      frameAt(endMs, fps) <= frameAt(startMs, fps)
-    ) {
-      throw new Error('Caption timing is invalid or overlapping');
+  timeline.tracks.captions.forEach(({startMs, endMs, text}, index) => {
+    const label = `Caption ${index + 1} at ${startMs}ms`;
+    if (![startMs, endMs].every(Number.isSafeInteger) || startMs < 0) {
+      throw new Error(`${label} must use whole milliseconds from 0`);
+    }
+    if (startMs < previousStart) {
+      throw new Error(`${label} is out of order: caption ${index} starts at ${previousStart}ms`);
+    }
+    if (startMs < previousEnd) {
+      throw new Error(`${label} overlaps caption ${index}, which ends at ${previousEnd}ms`);
+    }
+    if (endMs > durationMs) {
+      throw new Error(`${label} ends at ${endMs}ms, after the video ends at ${durationMs}ms`);
+    }
+    if (frameAt(endMs, fps) <= frameAt(startMs, fps)) {
+      throw new Error(`${label} ends at ${endMs}ms, which is less than one frame at ${fps}fps`);
     }
     if (
       text.normalize('NFC') !== text ||
       text.split('\n').length > 2 ||
       text.split('\n').some((line) => !line.trim() || [...line].length > 22)
     ) {
-      throw new Error('Caption text must use NFC and fit one or two lines');
+      throw new Error(`${label} must use NFC text and fit one or two lines of 22 characters`);
     }
+    previousStart = startMs;
     previousEnd = endMs;
-  }
+  });
   validateScenes(timeline);
 }
 

@@ -41,9 +41,9 @@ test('malformed input is rejected with the failing path', () => {
 test('rules outside the schema still apply', () => {
   const [first, second] = fixture.tracks.captions;
   const captions = (...cues: CaptionTimeline['tracks']['captions']) => ({...fixture, tracks: {captions: cues}});
-  assert.throws(() => parseTimeline(captions(first, {...second, startMs: 2_199})), /timing/);
-  assert.throws(() => parseTimeline(captions({...second, endMs: 5_001})), /timing/);
-  assert.throws(() => parseTimeline(captions({...first, startMs: 201, endMs: 202})), /timing/);
+  assert.throws(() => parseTimeline(captions(first, {...second, startMs: 2_199})), /Caption 2 at 2199ms overlaps caption 1/);
+  assert.throws(() => parseTimeline(captions({...second, endMs: 5_001})), /Caption 1 at 2200ms ends at 5001ms, after the video/);
+  assert.throws(() => parseTimeline(captions({...first, startMs: 201, endMs: 202})), /Caption 1 at 201ms .* less than one frame/);
   assert.throws(() => parseTimeline(captions({...first, text: first.text.normalize('NFD')})), /NFC|schema/);
 });
 
