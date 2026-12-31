@@ -44,7 +44,7 @@ async function openContent(id = CONTENT_ID) {
 
 function seed(text = '첫 문장\n두 번째 문장') {
   change(source(), text);
-  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
 }
 
 it('일반 대본의 원문과 편집을 새로고침 및 다른 소재 사이에서 유지한다', async () => {
@@ -54,7 +54,7 @@ it('일반 대본의 원문과 편집을 새로고침 및 다른 소재 사이�
   expect(screen.queryByRole('button', { name: '대본 붙여넣기' })).toBeNull();
   await openContent();
   fireEvent.paste(source(), { clipboardData: { getData: () => original } });
-  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
   change(screen.getByLabelText('대본 제목'), '내가 다듬은 제목');
 
   const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
@@ -190,7 +190,7 @@ it('원문의 줄바꿈과 도입부, 설명 표제, 본문 안의 빈 줄과 �
   await openContent();
   const original = '# 제목\r\n도입부\r\n장면 1\r\n  첫 줄\r\n\r\n둘째 줄\r\n## 장면 2 · 소개\r\n마지막';
   fireEvent.paste(source(), { clipboardData: { getData: () => original } });
-  fireEvent.click(screen.getByRole('button', { name: '편집 초안 만들기' }));
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
   const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
   expect(JSON.parse(stored!).text).toBe(original);
   expect(source().value).toBe(original.replaceAll('\r\n', '\n'));
@@ -454,4 +454,138 @@ it('앞 장면을 삭제해도 다음 장면의 누락된 내레이션을 채우
   change(screen.getByLabelText('내레이션'), '파도 소리');
   expect(screen.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('파도 소리');
   expect(screen.getByLabelText<HTMLInputElement>('길이(ms)').value).toBe('5000');
+});
+
+const titleInput = () => screen.getByRole<HTMLInputElement>('textbox', { name: '대본 제목' });
+const titleKey = 'content-foundry.draft.user-1.script-paste-title-' + CONTENT_ID;
+const next = () => fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
+async function reload() {
+  cleanup();
+  renderApp(<ScriptsPage />);
+  await screen.findByLabelText('대본 원문');
+}
+
+it.each([
+  ['제목: 별 이야기\n본문', '별 이야기'],
+  ['# 달 이야기\n본문', '달 이야기'],
+  ['{"title":"JSON 제목","scenes":[{"durationMs":5000,"narration":"글","caption":"글"}]}', 'JSON 제목'],
+  ['## 소제목\n본문', '내 소재'],
+  ['첫 문장입니다.\n둘째 문장', '내 소재'],
+  ['본문 첫 줄\n# 뒤에 나온 제목', '내 소재'],
+])('첫 화면 제목은 원문의 명시적인 제목만 가져온다 · %s', async (text, expected) => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  expect(titleInput().value).toBe('내 소재');
+  change(source(), text);
+  expect(titleInput().value).toBe(expected);
+  expect(localStorage.getItem(titleKey)).toBeNull();
+  next();
+  expect(titleInput().value).toBe(expected);
+});
+
+it('첫 화면에서 고친 제목은 원문 변경, 소재 전환, 새로고침 뒤에도 남아 편집 초안의 제목이 된다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), '# 찾은 제목\n본문');
+  change(titleInput(), '고친 제목');
+  change(source(), '# 바꾼 원문 제목\n다른 본문');
+  expect(titleInput().value).toBe('고친 제목');
+  await openContent(otherId);
+  expect(titleInput().value).toBe('다른 소재');
+  await openContent();
+  expect(titleInput().value).toBe('고친 제목');
+  await reload();
+  expect(titleInput().value).toBe('고친 제목');
+  next();
+  expect(titleInput().value).toBe('고친 제목');
+  await waitFor(() => expect(document.activeElement).toBe(titleInput()));
+  expect(localStorage.getItem(titleKey)).toBeNull();
+
+  // 편집을 시작한 뒤 원문으로 다시 만들면 그 원문의 제목을 쓴다.
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  next();
+  expect(titleInput().value).toBe('고친 제목');
+  next();
+  expect(titleInput().value).toBe('바꾼 원문 제목');
+});
+
+it('첫 화면에서 비운 제목은 새로고침 뒤에도 찾은 제목으로 되돌아가지 않는다', async () => {
+  const api = fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), '# 찾은 제목\n본문');
+  change(titleInput(), '');
+  expect(titleInput().value).toBe('');
+  await reload();
+  expect(titleInput().value).toBe('');
+  next();
+  expect(titleInput().value).toBe('');
+  fireEvent.click(save());
+  await screen.findByText('대본 제목을(를) 입력하세요.');
+  expect(api.callsTo(patch)).toHaveLength(0);
+});
+
+it('형식이 깨진 제목 초안은 무시하고 찾은 제목을 보인다', async () => {
+  localStorage.setItem(titleKey, JSON.stringify({ text: '{깨진 값', sent: null }));
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), '# 찾은 제목\n본문');
+  expect(titleInput().value).toBe('찾은 제목');
+});
+
+it('제작안의 제목 후보는 고를 때만 편집 전후의 제목에 적용하고 저장하면 잠근다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), [
+    '## 제목 후보', '- 첫 후보', '- 둘째 후보', '- 첫 후보',
+    '### SCENE 01 | 00:00~00:05', '내레이션: 첫 문장.',
+  ].join('\n'));
+  const candidates = (name: string) => screen.getAllByRole<HTMLButtonElement>('button', { name: '제목으로 사용 · ' + name });
+  const pressed = (name: string) => candidates(name).map(item => item.getAttribute('aria-pressed'));
+  expect(titleInput().value).toBe('내 소재');
+  expect(pressed('첫 후보')).toEqual(['false', 'false']);
+  fireEvent.click(candidates('첫 후보')[1]);
+  expect(titleInput().value).toBe('첫 후보');
+  expect(pressed('첫 후보')).toEqual(['true', 'true']);
+  expect(pressed('둘째 후보')).toEqual(['false']);
+  await reload();
+  expect(titleInput().value).toBe('첫 후보');
+  next();
+  expect(titleInput().value).toBe('첫 후보');
+
+  change(titleInput(), '');
+  fireEvent.click(save());
+  await screen.findByText('대본 제목을(를) 입력하세요.');
+  fireEvent.click(candidates('둘째 후보')[0]);
+  expect(screen.queryByText('대본 제목을(를) 입력하세요.')).toBeNull();
+  expect(titleInput().value).toBe('둘째 후보');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('첫 문장.');
+  // 같은 제작안에서 장면을 다시 만들어도 고른 후보는 남고, 직접 쓴 제목은 확인을 거쳐 초기화한다.
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  next();
+  expect(titleInput().value).toBe('둘째 후보');
+  change(titleInput(), '직접 쓴 제목');
+  next();
+  expect(titleInput().value).toBe('내 소재');
+  fireEvent.click(candidates('둘째 후보')[0]);
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(JSON.parse(String(api.callsTo(patch)[0].init.body)).title).toBe('둘째 후보');
+  expect(candidates('첫 후보').every(item => item.disabled)).toBe(true);
+});
+
+it('저장 결과를 확인해야 하는 동안에는 제목 후보를 적용하지 않는다', async () => {
+  fakeApi({ [patch]: networkError });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), '제목 후보: 새 제목\nSCENE 01 | 00:00~00:05\n내레이션: 문장');
+  next();
+  fireEvent.click(save());
+  await screen.findByText(/저장 결과를 확인하지 못했습니다/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '제목으로 사용 · 새 제목' }).disabled).toBe(true);
+  expect(titleInput().value).toBe('내 소재');
 });

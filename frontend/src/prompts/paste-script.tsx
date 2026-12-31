@@ -20,8 +20,8 @@ import { readingTenths, spliceFrame, suggestedOffset, type Marker } from './scen
 import { ScenePreview } from './scene-preview';
 import { ScriptReferences } from './script-source-chooser';
 import {
-  changeFrame, frameOf, keepSourceNewlines, mergeScenes, preparePaste, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint,
-  sourceForDisplay, splitScene, type PasteReceipt, type PasteWork,
+  changeFrame, frameOf, keepSourceNewlines, mergeScenes, preparePaste, readPasteReceipt, readPasteTitle, readPasteWork, replaceSource,
+  scriptFingerprint, sourceForDisplay, splitScene, type PasteReceipt, type PasteWork,
 } from './paste-script-draft';
 
 type SaveAttempt = Pick<PasteReceipt, 'version' | 'fingerprint'> & { sent: Edit };
@@ -32,6 +32,7 @@ export function PasteScript({ target }: { target: Content }) {
   const { channelId, contentId } = target;
   const sourceKey = 'script-paste-source-' + contentId;
   const workKey = 'script-paste-work-' + contentId;
+  const titleKey = 'script-paste-title-' + contentId;
   const receiptKey = 'script-paste-receipt-' + contentId;
   const source = useDraft(user.userId, sourceKey).text;
   const outline = useMemo(() => parseProductionOutline(source), [source]);
@@ -40,6 +41,10 @@ export function PasteScript({ target }: { target: Content }) {
   const editor = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const work = readPasteWork(useDraft(user.userId, workKey).text);
+  // 제작안의 제목 후보는 사용자가 고를 때만 쓴다.
+  const foundTitle = outline ? target.topic.title : prepared.edit.title;
+  const typedTitle = readPasteTitle(useDraft(user.userId, titleKey).text);
+  const title = work ? work.edit.title : typedTitle ?? foundTitle;
   const storedReceipt = readPasteReceipt(useDraft(user.userId, receiptKey).text);
   const receipt = storedReceipt?.version === work?.version ? storedReceipt : null;
   const [errors, setErrors] = useState<string[]>([]);
@@ -48,6 +53,8 @@ export function PasteScript({ target }: { target: Content }) {
   const policy = editPolicy(target.state);
   const writeSource = (text: string) => writeDraft(user.userId, sourceKey, text);
   const writeWork = (value: PasteWork) => writeDraft(user.userId, workKey, JSON.stringify(value));
+  // 비운 칸도 남도록 JSON 문자열로 감싼다.
+  const writeTitle = (value: string) => writeDraft(user.userId, titleKey, JSON.stringify(value));
   const writeReceipt = (value: PasteReceipt | null) =>
     writeDraft(user.userId, receiptKey, value === null ? '' : JSON.stringify(value));
 
@@ -98,6 +105,15 @@ export function PasteScript({ target }: { target: Content }) {
     (missing ?? reviewHeading.current ?? titleField.current)?.focus();
   }
 
+  function changeTitle(value: string) {
+    if (!work) {
+      writeTitle(value);
+      return;
+    }
+    writeWork({ ...work, edit: { ...work.edit, title: value } });
+    setErrors([]);
+  }
+
   function seed() {
     if (!source.trim() || needsReview || save.isPending || submitting.current) return;
     if (resume) {
@@ -107,6 +123,8 @@ export function PasteScript({ target }: { target: Content }) {
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
     // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
     const incomplete = outline?.scenes.some(scene => missingOutlineFields(scene).length > 0);
+    // 이 제작안에서 고른 제목 후보는 다시 만들어도 소재 제목으로 되돌리지 않는다.
+    const seedTitle = work && !outline?.titles.includes(title) ? foundTitle : title;
     const initial = outline ? {
       outlineSource: incomplete ? source : undefined,
       markers: incomplete ? outline.scenes.map(scene => ({
@@ -114,17 +132,16 @@ export function PasteScript({ target }: { target: Content }) {
         autoCaption: !scene.narration.trim(),
       })) : undefined,
       edit: {
-        title: target.topic.title,
+        title: seedTitle,
         scenes: outline.scenes.map(({ narration, durationMs }) => {
           const text = sourceForDisplay(narration);
           return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
         }),
       },
-    } : { edit: prepared.edit, markers: prepared.markers, structured: prepared.structured };
+    } : { edit: { ...prepared.edit, title: seedTitle }, markers: prepared.markers, structured: prepared.structured };
     writeWork({ version: target.version, ...initial });
-    if (outline || prepared.structured || prepared.problem) {
-      requestAnimationFrame(focusEditor);
-    }
+    writeDraft(user.userId, titleKey, '');
+    requestAnimationFrame(focusEditor);
     writeReceipt(null);
     save.reset();
     setErrors([]);
@@ -162,7 +179,10 @@ export function PasteScript({ target }: { target: Content }) {
 
   return <section className={section}>
     <h2 className={sectionHeading}>3. 대본 붙여넣고 편집</h2>
-    <p>일반 글, Markdown 또는 제목과 장면이 담긴 대본 JSON을 붙여넣으세요. 원문과 편집 중인 대본은 이 기기의 초안에 보관됩니다.</p>
+    <p>글이나 대본 JSON을 붙여넣으세요. 입력한 내용은 이 기기에 보관됩니다.</p>
+    {!work && <label className="flex flex-col gap-2">대본 제목
+      <input className={input} value={title} onChange={event => changeTitle(event.target.value)} />
+    </label>}
     <label className="flex flex-col gap-2">대본 원문
       <textarea className={`${input} py-2`} rows={7} value={sourceForDisplay(source)}
         onChange={event => writeSource(keepSourceNewlines(source, event.target.value))}
@@ -180,13 +200,14 @@ export function PasteScript({ target }: { target: Content }) {
       }
     }}>가져온 제작안 원문 복원</button>}
     {outline
-      ? <ProductionOutlinePreview outline={outline} resume={resume} disabled={!!needsReview || save.isPending || (resume && !!saved)} onReview={seed} />
+      ? <ProductionOutlinePreview outline={outline} resume={resume} disabled={!!needsReview || save.isPending || (resume && !!saved)} onReview={seed}
+        title={title} titleLocked={!!needsReview || save.isPending || !!saved} onTitle={changeTitle} />
       : <>
         {prepared.problem && <p role="status">{prepared.problem} 원문을 고치거나 그대로 편집을 시작하세요.</p>}
         {prepared.structured && <p>대본에서 장면 {prepared.edit.scenes.length}개를 찾았습니다. 검토한 뒤 초안으로 저장하세요.</p>}
-        <button type="button" className={prepared.structured ? primaryButton : button}
+        <button type="button" className={prepared.problem ? button : primaryButton}
           disabled={!source.trim() || !!needsReview || save.isPending} onClick={seed}>
-          {prepared.structured ? '다음 · 장면 검토하기' : prepared.problem ? '붙여넣은 글을 편집해서 저장' : '편집 초안 만들기'}
+          {prepared.problem ? '붙여넣은 글을 편집해서 저장' : '다음 · 장면 검토하기'}
         </button>
       </>}
     {work && <section aria-label={work.structured ? '답변 검토' : undefined} className="flex min-w-0 flex-col gap-4">
@@ -199,10 +220,7 @@ export function PasteScript({ target }: { target: Content }) {
         <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
         <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
           <label>대본 제목
-            <input ref={titleField} className={input} value={work.edit.title} onChange={event => {
-              writeWork({ ...work, edit: { ...work.edit, title: event.target.value } });
-              setErrors([]);
-            }} />
+            <input ref={titleField} className={input} value={title} onChange={event => changeTitle(event.target.value)} />
           </label>
           <PasteScenes work={work} onEdit={next => {
             writeWork(next);

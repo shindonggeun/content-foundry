@@ -55,7 +55,7 @@ for (const width of [360, 1280]) {
       : '달을 바라봅니다.\n\n별빛이 비칩니다.';
     const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
     await raw.fill(original);
-    await page.getByRole('button', { name: '편집 초안 만들기', exact: true }).click();
+    await page.getByRole('button', { name: '다음 · 장면 검토하기', exact: true }).click();
     const title = page.getByRole('textbox', { name: '대본 제목', exact: true });
     const first = page.getByRole('textbox', { name: '내레이션', exact: true }).first();
     await expect(title).toHaveValue(width === 360 ? '밤하늘 관측' : target.topic.title);
@@ -172,7 +172,7 @@ for (const width of [360, 1280]) {
     ].join('\n\n');
     const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
     await raw.fill(original);
-    await page.getByRole('button', { name: '편집 초안 만들기', exact: true }).click();
+    await page.getByRole('button', { name: '다음 · 장면 검토하기', exact: true }).click();
     await expect(page.getByRole('textbox', { name: '대본 제목', exact: true })).toHaveValue(title);
     await expect(page.getByRole('textbox', { name: '내레이션', exact: true })).toHaveCount(3);
     const scene = (number: number) => page.getByRole('group', { name: `장면 ${number}`, exact: true });
@@ -304,7 +304,7 @@ test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 �
   const original = '# 밤하늘 관측\n\n## 장면 1\n달을 바라봅니다.\n\n장면 2\n별빛이 비칩니다.';
   const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
   await raw.fill(original);
-  await page.getByRole('button', { name: '편집 초안 만들기' }).click();
+  await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
   await page.getByText('대본 미리보기', { exact: true }).click();
   const scenes = ['달을 바라봅니다.', '별빛이 비칩니다.'].map(text => ({ narration: text, caption: text }));
   const preview = page.getByRole('article');

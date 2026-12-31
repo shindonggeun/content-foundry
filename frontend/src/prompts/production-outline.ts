@@ -156,7 +156,7 @@ export function parseProductionOutline(source: string): ProductionOutline | null
       const scene = current;
       if (field === 'titles') storeBlock = value => {
         for (const line of value.split(/\r\n|\r|\n/u)) {
-          const title = line.trim().replace(/^(?:[-+*]|\d+[.)])[ \t]+/u, '');
+          const title = line.trim().replace(/^(?:[-+*]|\d+[.)])[ \t]+/u, '').replace(/^(\*\*|__)(.+)\1$/u, '$2').trim();
           if (title) outline.titles.push(title);
         }
       };

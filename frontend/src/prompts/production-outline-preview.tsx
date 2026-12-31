@@ -11,9 +11,12 @@ type Props = {
   disabled: boolean;
   onReview: () => void;
   resume?: boolean;
+  title: string;
+  titleLocked: boolean;
+  onTitle: (title: string) => void;
 };
 
-export function ProductionOutlinePreview({ outline, disabled, onReview, resume }: Props) {
+export function ProductionOutlinePreview({ outline, disabled, onReview, resume, title, titleLocked, onTitle }: Props) {
   const { scenes, titles, guidance } = outline;
   const planned = scenes.reduce((sum, scene) => sum + (scene.durationMs ?? 0), 0);
   const reading = scenes.reduce((sum, scene) => sum + scene.readingSeconds, 0);
@@ -51,14 +54,20 @@ export function ProductionOutlinePreview({ outline, disabled, onReview, resume }
     </div>}
     {titles.length > 0 && <div>
       <h4 className="font-semibold">제목 후보</h4>
-      <ul className="mt-1 list-disc pl-5">{titles.map((title, index) => <li key={index}>{title}</li>)}</ul>
+      <ul className={`mt-2 ${rows}`}>{titles.map((candidate, index) => (
+        <li key={index} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <span className="min-w-0">{candidate}</span>
+          <button type="button" className={`${choiceButton} shrink-0`} aria-label={`제목으로 사용 · ${candidate}`}
+            aria-pressed={candidate === title} disabled={titleLocked} onClick={() => onTitle(candidate)}>제목으로 사용</button>
+        </li>
+      ))}</ul>
     </div>}
     {guidance && <details>
       <summary className="cursor-pointer py-2 font-medium">공통 제작 지침</summary>
       <p className="whitespace-pre-wrap text-sm">{guidance}</p>
     </details>}
     <p className="text-sm text-muted">내레이션을 자막 초안으로 복사하고 계획 길이를 적용합니다.
-      제목은 편집 단계에서 정하세요. 빠진 길이와 문장은 저장 전에 채워 주세요. 제작 지침과 연출 정보는 원문에만 남고 대본에는 저장되지 않습니다.</p>
+      제목은 직접 입력하거나 제목 후보에서 고르세요. 빠진 길이와 문장은 저장 전에 채워 주세요. 제작 지침과 연출 정보는 원문에만 남고 대본에는 저장되지 않습니다.</p>
     {scenes.length > 60 ? <p role="alert">한 번에 60개 장면까지만 편집할 수 있습니다. 원문을 나누어 주세요.</p>
       : <button type="button" className={primaryButton} disabled={disabled} onClick={onReview}>
         {resume ? '편집 중인 장면으로 이동' : '다음 · 장면 검토하기'}
