@@ -189,4 +189,4 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **감사 시각**: `audit_log.created_at`과 상태를 바꿀 때의 `contents.updated_at`을 트랜잭션을 시작한 때가 아니라 적는 때로 바꿨다. 오래 기다린 요청이 먼저 끝난 반려의 앞에 기록되면 제작 기록을 이어 읽는 사람이 그 요청을 보지 못한다. `approvals.decided_at`은 그대로 시작한 때다. 유효 판정과 순서는 `decision_no`로 하므로 표시만 어긋날 수 있다.
 - **적용과 되돌리기**: migration, 이벤트, 새 상태 이름이 없다. worker는 콘텐츠의 상태가 아니라 승인 ID로 작업을 받으므로 이전 worker와 섞여도 된다. 이전 이미지로 되돌리면 요청만 할 수 없고, 이미 검수를 기다리는 콘텐츠는 그대로 승인하거나 반려할 수 있다.
 
-증거: `ScriptReviewRequestPostgresTest`, `FirstReviewApiPostgresTest`, `ContentStateTest`. 요청의 규칙은 [대본 검수 요청](contracts.md#대본-검수-요청)에 있고 P3-50으로 확인한다.
+증거: `ScriptReviewRequestPostgresTest`, `FirstReviewApiPostgresTest`, `ContentStateTest`. 요청의 규칙은 [대본 검수 요청](contracts.md#대본-검수-요청)에 있고 P3-51으로 확인한다.

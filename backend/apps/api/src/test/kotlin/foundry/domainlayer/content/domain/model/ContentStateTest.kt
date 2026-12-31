@@ -56,7 +56,7 @@ class ContentStateTest {
         }
     }
 
-    /** P3-50. 검수를 지난 대본은 요청하지 않고 다시 결정한다. */
+    /** P3-51. 검수를 지난 대본은 요청하지 않고 다시 결정한다. */
     @Test
     fun `review is requested only before the script is reviewed`() {
         val requested = ContentState.entries.associateWith { it.afterReviewRequest() }.filterValues { it != null }

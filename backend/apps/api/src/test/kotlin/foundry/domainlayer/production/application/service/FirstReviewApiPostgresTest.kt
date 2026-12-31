@@ -171,7 +171,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         assertEquals(false, review()["script"]["approvalId"].isNull)
     }
 
-    /** P3-50. 상태를 SQL 로 바꾸지 않고, 손으로 쓴 대본이 검수 요청을 거쳐 합성까지 접수된다. */
+    /** P3-51. 상태를 SQL 로 바꾸지 않고, 손으로 쓴 대본이 검수 요청을 거쳐 합성까지 접수된다. */
     @Test
     fun `a written script reaches the render through the review request`() {
         val editor = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "EDITOR") }.openSession(port)
