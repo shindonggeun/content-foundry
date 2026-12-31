@@ -2,6 +2,7 @@ package foundry.domainlayer.discovery.application.service
 
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
+import foundry.domainlayer.discovery.domain.model.HeldClaim
 import foundry.domainlayer.discovery.domain.model.ResearchDraft
 import foundry.domainlayer.discovery.domain.model.ResearchHold
 import foundry.domainlayer.discovery.domain.model.ResearchProgress
@@ -10,7 +11,6 @@ import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.domainlayer.topic.domain.model.Topic
-import foundry.global.error.UnprocessableRequestException
 import org.springframework.transaction.support.TransactionOperations
 import java.util.UUID
 
@@ -80,14 +80,15 @@ class ResearchSteps(
         /** 기다리던 답변이 쓸 수 없이 끝났다. 다음에 새로 보낸다. */
         fun forgetAnswer() = runs.clearOpen(run.id)
 
-        /** @throws UnprocessableRequestException 인용이나 근거에 문제가 있어 저장할 수 없다 */
-        fun record(draft: ResearchDraft, scope: ReadScope) {
-            val pack = recorder.record(topic.channelId, topic.id, draft, scope).pack
-            runs.saveRecorded(run.id, pack.revision.researchRevision)
-        }
+        /** 저장하지 않고 [draft] 의 문제를 모두 찾는다. */
+        fun inspect(draft: ResearchDraft, scope: ReadScope): InspectedResearch = recorder.inspect(topic, draft, scope)
+
+        /** [inspected] 는 이 단계에서 확인했고 문제가 없다. */
+        fun record(inspected: InspectedResearch) =
+            runs.saveRecorded(run.id, recorder.save(inspected).pack.revision.researchRevision)
 
         fun rewrite() = runs.startRewrite(run.id)
 
-        fun hold(reason: ResearchHold) = runs.hold(run.id, reason)
+        fun hold(reason: ResearchHold, claims: List<HeldClaim> = emptyList()) = runs.hold(run.id, reason, claims)
     }
 }

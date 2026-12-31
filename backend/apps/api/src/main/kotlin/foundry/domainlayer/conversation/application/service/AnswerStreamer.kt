@@ -47,6 +47,18 @@ interface AnswerClient {
     fun heartbeat()
 }
 
+/** 답변 하나가 쓸 수 있는 도구. */
+enum class AnswerTools {
+    /** 검색하고, 찾은 주소와 사용자가 적은 주소를 읽는다. */
+    ALL,
+
+    /** 검색하고, 그 답변이 찾은 주소만 읽는다. 질문을 서버가 만들었을 때 쓴다. */
+    FOUND_PAGES,
+
+    /** 도구도, 공급사의 내장 검색도 주지 않는다. */
+    NONE,
+}
+
 /**
  * 커밋된 답변 하나를 공급사에서 받아 클라이언트에 보내고 저장한다. 요청 스레드에서 끝까지 돌고 DB 연결은 저장할 때만 잡는다.
  *
@@ -68,20 +80,21 @@ class AnswerStreamer(
     override var stopping = false
 
     /**
-     * 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. [writtenUrls] 는 [SearchTools.session] 과 같다.
+     * 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. 검색을 끈 서버에서는 [offered] 와 관계없이 도구를 주지 않는다.
      *
      * 도구를 쓴 뒤의 요청마다 직전에 [isHeld] 를 묻는다. 작업은 여기서 정지와 시작한 사람의 권한을 본다. true 면 그 요청을
      * 보내지 않고 서버 중단으로 끝낸다. 앞 요청의 답은 모두 받았다. 끝난 이유로는 가를 수 없으므로 왜 막았는지는 부르는 쪽이
      * 기억한다.
      */
     fun stream(
-        turn: Turn, request: TextRequest, client: AnswerClient, writtenUrls: Boolean = true, isHeld: () -> Boolean = { false },
+        turn: Turn, request: TextRequest, client: AnswerClient, offered: AnswerTools = AnswerTools.ALL,
+        isHeld: () -> Boolean = { false },
     ) {
         val answerId = turn.answer.id
         val connection = StreamConnection(client, time)
         val received = Received()
         val ending = try {
-            receive(turn, request, received, connection, writtenUrls, isHeld)
+            receive(turn, request, received, connection, offered, isHeld)
         } catch (e: Exception) {
             log.error("답변을 받다가 실패했습니다. 답변 {} cause={}", answerId, e.kinds())
             Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
@@ -94,20 +107,20 @@ class AnswerStreamer(
     }
 
     private fun receive(
-        turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>, writtenUrls: Boolean,
+        turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>, offered: AnswerTools,
         isHeld: () -> Boolean,
     ): Ending? {
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return SERVER_STOPPED
-        return open(turn.answer.id, request, writtenUrls).use {
+        return open(turn.answer.id, request, offered).use {
             relay(turn.answer.id, it, received, connection, committedAt, isHeld)
         }
     }
 
-    private fun open(answerId: UUID, request: TextRequest, writtenUrls: Boolean): TextStream =
-        if (tools == null) provider.start(request)
-        else ToolLoop(provider, tools.offer(request), tools.session(answerId, request, writtenUrls))
+    private fun open(answerId: UUID, request: TextRequest, offered: AnswerTools): TextStream =
+        if (tools == null || offered == AnswerTools.NONE) provider.start(request)
+        else ToolLoop(provider, tools.offer(request), tools.session(answerId, request, writtenUrls = offered == AnswerTools.ALL))
 
     /** 먼저 본 조건 하나로 끝낸다. 저장할 답변이 없어졌으면 null. */
     private fun relay(

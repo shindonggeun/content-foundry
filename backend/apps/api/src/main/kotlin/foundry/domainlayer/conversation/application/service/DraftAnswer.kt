@@ -9,6 +9,7 @@ import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.Message
 import foundry.domainlayer.discovery.application.service.readResearchDraft
+import foundry.domainlayer.discovery.application.service.readResearchShape
 import foundry.domainlayer.discovery.domain.model.ResearchDraft
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.validation.DraftReading
@@ -23,6 +24,9 @@ internal fun sceneIn(answer: String): SceneDraft = readSceneDraft(jsonObjectIn(a
 
 /** 조사 회차로 저장할 주장. 나머지는 [draftIn] 과 같다. 원문을 읽었는지와 인용이 맞는지는 저장할 때 본다. */
 internal fun researchDraftIn(answer: String): ResearchDraft = readResearchDraft(jsonObjectIn(answer)).inAnswer()
+
+/** [researchDraftIn] 과 같고, 글자나 길이가 틀린 주장도 읽는다. 조사 작업이 그 문제를 모아 다시 쓰게 한다. */
+internal fun researchClaimsIn(answer: String): ResearchDraft = readResearchShape(jsonObjectIn(answer)).inAnswer()
 
 /** 사람이 고른 끝난 답변. 끊긴 답변도 받은 글을 돌려준다. 그 안의 초안이 온전한지는 읽어 봐야 안다. */
 internal fun ConversationStore.finishedAnswer(conversationId: UUID, answerId: UUID): Message {
