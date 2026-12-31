@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { newKey, type ApiError } from '@/api/client';
 import { getRevision, type ContentState } from '@/api/contents';
 import { decideScript, getScriptDecisions, type Content, type ScriptDecisionBody } from '@/api/conversations';
@@ -11,10 +11,10 @@ import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
 import { recoverFocus } from '@/components/focus';
 import { voiceName } from '@/components/setup-readiness';
-import { alertBox, button, input, section, sectionHeading } from '@/components/styles';
+import { alertBox, button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { UNLINKED_NOTICE } from './approval-context';
-import { LastDecision, readNow, SettingsLink } from './script-review';
+import { LastDecision, readNow, RejectFields, SettingsLink, tidyNotes } from './script-review';
 
 type Decision = components['schemas']['ScriptApprovalRequest']['decision'];
 type Read = Awaited<ReturnType<typeof readReapproval>>;
@@ -156,7 +156,7 @@ export function ScriptReapproval(props: Props) {
     if (!found) return;
     // 저장된 메모만 지운다. 그 뒤에 고쳐 쓴 메모는 남긴다
     onMemory((now) => now.sent?.state !== 'lost' || now.sent.found ? now : {
-      ...now, sent: { ...now.sent, found: true }, notes: (now.notes.trim().normalize('NFC') || null) === now.sent.notes ? '' : now.notes,
+      ...now, sent: { ...now.sent, found: true }, notes: (tidyNotes(now.notes) || null) === now.sent.notes ? '' : now.notes,
     });
   }, [found, onMemory]);
 
@@ -262,7 +262,6 @@ function Decisions({
   content, revisionId, memory, onMemory, onRefused, onRefresh, onDenied, query, read, again, onRestart,
 }: DecisionsProps) {
   const client = useQueryClient();
-  const notesId = useId();
   const [busy, setBusy] = useState<Decision | null>(null);
   const target = targetOf(read);
   const { reason, voiceSource, voiceId, problem, revision, productionSettingsVersion } = again;
@@ -282,7 +281,7 @@ function Decisions({
   }
 
   async function send(decision: Decision, token: string) {
-    const notes = decision === 'REJECT' ? memory.notes.trim().normalize('NFC') : '';
+    const notes = decision === 'REJECT' ? tidyNotes(memory.notes) : '';
     const { items } = read;
     const body = {
       decision,
@@ -403,24 +402,12 @@ function Decisions({
         </ul>
       </ConfirmedAction>
       <ConfirmedAction label="대본 반려" available={invalid && !forbidden && busy !== 'APPROVE'} {...action('REJECT')}>
-        <p>
-          버전 {revision.revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 다시 승인하려면
-          대본 아래에서 검수를 먼저 요청해야 합니다.
-        </p>
-        <div className="flex flex-col gap-1">
-          <label htmlFor={notesId} className="font-medium">반려 메모 (선택)</label>
-          <textarea
-            id={notesId}
-            className={`${input} py-2`}
-            rows={3}
-            maxLength={2000}
-            readOnly={busy === 'REJECT'}
-            aria-describedby={`${notesId}-hint`}
-            value={memory.notes}
-            onChange={({ target }) => remember({ notes: target.value })}
-          />
-          <p id={`${notesId}-hint`} className="text-sm text-muted">2000자까지. 결정과 함께 남고 고칠 수 없습니다.</p>
-        </div>
+        <RejectFields
+          revisionNo={revision.revisionNo}
+          notes={memory.notes}
+          onNotes={(notes) => remember({ notes })}
+          readOnly={busy === 'REJECT'}
+        />
       </ConfirmedAction>
     </>
   );

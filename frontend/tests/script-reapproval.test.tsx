@@ -272,6 +272,8 @@ test('응답을 잃은 반려가 저장된 것을 확인했으면 메모를 지�
   save('APPROVE');
   server.again = noApproval();
   reload();
+  // 검수를 기다리는 동안에는 첫 검수의 반려가 보인다
+  await screen.findByText('파일 준비 중');
   await user.click(await press(REJECT));
   expect(screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)').value).toBe('');
 });

@@ -2,27 +2,39 @@
 
 import { useQuery, useQueryClient, type QueryClient, type QueryFunction, type QueryKey } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState, type ReactNode } from 'react';
-import { newKey, type ProductionSettings } from '@/api/client';
+import { useEffect, useId, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { newKey, type ApiError, type ProductionSettings } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
-import { decideScript, getContent, getScriptDecisions } from '@/api/conversations';
+import { decideScript, getContent, getScriptDecisions, type ScriptDecisionBody } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
 import { localTime } from '@/components/file-parts';
 import { useSettings, voiceName } from '@/components/setup-readiness';
-import { button, section, sectionHeading } from '@/components/styles';
+import { button, input, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { ApprovalContext } from './approval-context';
 
+/** 응답을 잃은 결정. 저장됐는지 모른다. 결정이 저장되면 콘텐츠의 버전이 오르므로 at 이 지난 버전이면 이미 결말이 났다. */
+type Lost = { at: number; id: string; key: string; notes: string };
+/** 콘텐츠나 새 버전을 다시 읽는 사이 구역이 새로 생겨도 이을 것. 위 화면이 갖는다. */
+export type ReviewMemory = { notes: string; lost: Partial<Record<Decision['decision'], Lost>> };
+export const NOT_REVIEWED: ReviewMemory = { notes: '', lost: {} };
+
 type Props = {
   revision: Revision;
+  /** 콘텐츠의 진행 버전. */
+  version: number;
   channelId: string;
   canApprove: boolean;
   compareFrom?: number;
   onRefresh: (conflict?: { code: string; revisionNo: number; message: string }) => void;
   onDenied: () => void;
+  memory: ReviewMemory;
+  onMemory: Dispatch<SetStateAction<ReviewMemory>>;
+  /** 이 구역에서 초점을 둔 요소. 구역이 사라지면 검수 요청 구역이 초점을 받는다. */
+  focusedRef: RefObject<Element | null>;
 };
 
 /** 승인을 보내기 직전에 지금 값을 읽는다. 다시 시도하면 탭을 떠난 동안 멈췄다가 돌아온 뒤 사람이 모르게 보낸다. 앞선 조회에 합류해도 그렇다. */
@@ -55,10 +67,41 @@ export function LastDecision({ last, children }: { last?: Decision; children?: R
   );
 }
 
-const newAttempt = (hash: string, target: string, loading: boolean, changed: boolean) =>
-  ({ hash, target, loading, changed, key: newKey(), finished: false });
+/** 대본 반려의 확인 단계. 첫 검수와 재승인이 함께 쓴다. */
+export function RejectFields({ revisionNo, notes, onNotes, readOnly }: {
+  revisionNo: number; notes: string; onNotes: (notes: string) => void; readOnly: boolean;
+}) {
+  const id = useId();
+  return (
+    <>
+      <p>
+        버전 {revisionNo}의 대본을 반려합니다. 콘텐츠가 검수 전인 ‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 다시 승인하려면
+        대본 아래에서 검수를 먼저 요청해야 합니다.
+      </p>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={id} className="font-medium">반려 메모 (선택)</label>
+        <textarea
+          id={id}
+          className={`${input} py-2`}
+          rows={3}
+          maxLength={2000}
+          readOnly={readOnly}
+          aria-describedby={`${id}-hint`}
+          value={notes}
+          onChange={({ target }) => onNotes(target.value)}
+        />
+        <p id={`${id}-hint`} className="text-sm text-muted">2000자까지. 결정과 함께 남고 고칠 수 없습니다.</p>
+      </div>
+    </>
+  );
+}
 
-export function ScriptReview({ revision, channelId, canApprove, compareFrom, onRefresh, onDenied }: Props) {
+/** 서버는 NFC 만 받는다. 붙여 넣은 한글은 풀어져 있을 수 있다. */
+export const tidyNotes = (notes: string) => notes.trim().normalize('NFC');
+
+export function ScriptReview({
+  revision, version, channelId, canApprove, compareFrom, onRefresh, onDenied, memory, onMemory, focusedRef,
+}: Props) {
   const { user } = useSession();
   const client = useQueryClient();
   const { contentId, revisionId, revisionNo, scriptSubjectHash } = revision;
@@ -80,60 +123,120 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
 
   // 승인은 지금 제작 설정의 음성을 고정한다. 보인 설정의 버전을 함께 보내 보지 않은 음성이 고정되지 않게 한다.
   const settings = useSettings(channelId, true, canApprove);
-  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState<Decision['decision'] | null>(null);
   const settingsVersion = settings.error ? undefined : versionOf(settings.data);
   const decisionsQuery = scriptDecisions(user.userId, revisionId);
   const decisions = useQuery({ ...decisionsQuery, enabled: canApprove });
   const last = decisions.data?.items[0];
   const target = targetOf(scriptSubjectHash, settingsVersion, last);
-  /** 응답을 잃은 승인의 키. 저장됐는지 모른다. */
-  const [lostKey, setLostKey] = useState<string | null>(null);
 
-  async function readTarget() {
+  async function readTarget(decision: Decision['decision']) {
     // 콘텐츠는 위 화면이 읽는 것을 취소하거나 바꾸지 않게 캐시를 거치지 않고 읽는다
     const [content, now, voice, { items }] = await Promise.all([
-      getContent(contentId, new AbortController().signal), readNow(client, latest), readNow(client, settings).catch(() => undefined),
+      getContent(contentId, new AbortController().signal), readNow(client, latest),
+      decision === 'APPROVE' ? readNow(client, settings).catch(() => undefined) : undefined,
       readNow(client, decisionsQuery),
     ]);
     // 이미 승인된 대본이면 서버가 설정의 버전을 보고 다시 승인하는 것으로 받는다. 첫 검수에서는 그렇게 보내지 않는다
     if (content.state !== 'AWAITING_SCRIPT_REVIEW' || content.currentRevision?.revisionId !== revisionId) {
+      const [approve, reject] = [memory.lost.APPROVE, memory.lost.REJECT].map((lost) => lost?.at === version);
+      const lost = reject ? (approve ? '승인이나 반려가' : '반려가') : approve && '승인이';
       onRefresh({
         code: '보내지 않음', revisionNo,
-        message: lostKey
-          ? '승인을 다시 보내기 전에 콘텐츠가 바뀌었습니다. 응답을 받지 못한 앞의 승인이 저장됐거나, 다른 사람이 결정했거나 새 버전을 저장했을 수 있습니다.'
-          : '승인을 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저 결정했거나 새 버전을 저장했을 수 있습니다.',
+        message: `${decision === 'APPROVE' ? '승인을' : '반려를'} 보내기 전에 콘텐츠가 바뀌었습니다. ${
+          lost ? `응답을 받지 못한 앞의 ${lost} 저장됐거나, 다른 사람이` : '다른 사람이 먼저'} 결정했거나 새 버전을 저장했을 수 있습니다.`,
       });
       return '';
     }
     return targetOf(now.scriptSubjectHash, versionOf(voice), items[0]);
   }
 
-  // 멱등 키와 끝났는지는 승인할 대상마다 따로다. 해시나 설정이 바뀌면 다른 승인이므로 새 키로 다시 확인받는다.
   const loading = settings.isPending || !decisions.data;
-  const [attempt, setAttempt] = useState(() => newAttempt(scriptSubjectHash, target, loading, false));
-  if (attempt.target !== target || attempt.loading !== loading) {
+  const [shown, setShown] = useState({ hash: scriptSubjectHash, target, loading, changed: false });
+  if (shown.target !== target || shown.loading !== loading) {
     // 설정과 이력을 처음 읽은 것은 바뀐 것이 아니다. 그전에는 승인 버튼이 없다
-    const changed = attempt.changed || attempt.hash !== scriptSubjectHash || !attempt.loading;
-    setAttempt(newAttempt(scriptSubjectHash, target, loading, changed));
+    const changed = shown.changed || shown.hash !== scriptSubjectHash || !shown.loading;
+    setShown({ hash: scriptSubjectHash, target, loading, changed });
   }
-  const { key, finished, changed } = attempt;
-  const settle = (result: Partial<typeof attempt>) => setAttempt((now) => (now.key === key ? { ...now, ...result } : now));
+  /** 더 결정할 수 없는 콘텐츠의 버전. 저장한 뒤 콘텐츠를 아직 다시 읽지 못했을 때 또 누르게 하지 않는다. */
+  const [finished, setFinished] = useState<number | null>(null);
   // 거절된 뒤에는 대상이 그대로여도 해시와 이력을 모두 새로 읽어야 다시 승인할 수 있다. 읽는 동안 대상이 바뀌어도 이어진다
   const [rejected, setRejected] = useState(false);
   async function reread() {
     // 이력을 읽지 못하면 다시 읽을 때까지 decisions.error 가 승인을 막는다
-    const [read] = await Promise.all([current.refetch(), decisions.refetch(), settings.refetch()]);
-    if (read.error) return;
-    setAttempt((now) => newAttempt(now.hash, now.target, now.loading, now.changed));
-    setRejected(false);
+    void settings.refetch(); // 승인만 기다린다(ready). 설정이 늦어도 반려는 연다
+    const [read] = await Promise.all([current.refetch(), decisions.refetch()]);
+    if (!read.error) setRejected(false);
   }
+
+  async function send(body: ScriptDecisionBody, token: string) {
+    const { decision, notes } = body;
+    const id = JSON.stringify([revisionId, body]);
+    const lost = memory.lost[decision];
+    const retried = lost?.id === id;
+    const key = retried ? lost.key : newKey();
+    const settle = (next?: Lost) => onMemory((now) => ({ ...now, lost: { ...now.lost, [decision]: next } }));
+    try {
+      await decideScript(revisionId, body, token, key);
+      onMemory(NOT_REVIEWED);
+    } catch (failure) {
+      const { outcomeUnknown, status } = failure as ApiError;
+      if (outcomeUnknown) settle({ at: version, id, key, notes: notes ?? '' });
+      // 같은 키를 지금 판정해 거절했으니 앞의 결정도 저장되지 않았다
+      else if (retried && (status === 409 || status === 422)) settle();
+      throw failure;
+    }
+  }
+
+  function onError(error: ApiError) {
+    if (error.status === 409) {
+      setRejected(true);
+      void reread();
+      onRefresh({ code: error.code ?? '409', revisionNo, message: error.message });
+    } else if (error.code === 'CHANNEL_ACCESS_DENIED') {
+      setFinished(version);
+      onRefresh();
+    } else if (denied(error)) {
+      onDenied();
+    } else if (error.outcomeUnknown) {
+      onRefresh();
+    }
+  }
+
+  const available = canApprove && !!decisions.data && !decisions.error && finished !== version && !rejected;
+  const action = (decision: Decision['decision']) => ({
+    alwaysRead: true,
+    readTarget: () => readTarget(decision),
+    onBusyChange: (now: boolean) => setBusy((sending) => (now ? decision : sending === decision ? null : sending)),
+    onSuccess: () => {
+      setFinished(version);
+      onRefresh();
+    },
+    onError,
+  });
+  // 보내기 직전에 읽은 값이 아니라 사람이 확인한 화면의 값이다
+  const seen = { subjectVersion: revisionNo, subjectHash: scriptSubjectHash, lastDecisionId: last?.approvalId ?? null };
+
+  // 응답을 잃은 반려가 저장된 뒤 다시 검수하면, 그때 보낸 메모를 새 메모로 남기지 않는다
+  const lostReject = memory.lost.REJECT;
+  const saved = !!lostReject && lostReject.at !== version && last?.decision === 'REJECT' && (last.notes ?? '') === lostReject.notes;
+  useEffect(() => {
+    if (saved) onMemory((now) => ({ notes: tidyNotes(now.notes) === now.lost.REJECT?.notes ? '' : now.notes, lost: {} }));
+  }, [saved, onMemory]);
 
   useEffect(() => {
     if (denied(previous.error) || denied(decisions.error)) onDenied();
   }, [previous.error, decisions.error, onDenied]);
 
   return (
-    <section className={section}>
+    <section
+      className={section}
+      onFocus={({ target: element }) => void (focusedRef.current = element)}
+      onBlur={({ target: element }) => {
+        // 창만 떠난 것이면 초점은 그대로다
+        if (document.activeElement !== element) focusedRef.current = null;
+      }}
+    >
       <h3 className={sectionHeading}>버전 {revisionNo} 검수</h3>
       {revisionNo === 1 ? (
         <p>첫 버전입니다. 위 대본과 모든 장면을 확인하세요.</p>
@@ -150,7 +253,7 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
       )}
       {canApprove && (decisions.error ? (
         <ErrorNotice error={decisions.error}>
-          <p>이 버전에 앞서 내린 결정을 확인하지 못해 승인할 수 없습니다.</p>
+          <p>이 버전에 앞서 내린 결정을 확인하지 못해 승인하거나 반려할 수 없습니다.</p>
           <button type="button" className={button} onClick={() => void decisions.refetch()}>
             승인 이력 다시 읽기
           </button>
@@ -166,66 +269,52 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
       ))}
       <ApprovalContext revision={revision} />
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
-      {changed && canApprove && (
+      {shown.changed && canApprove && (
         <p role="status" className="rounded-lg bg-surface p-4">
-          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌거나 그사이 다른 결정이 있었을 수 있으니 다시 확인한 뒤 승인하세요.
+          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌거나 그사이 다른 결정이 있었을 수 있으니 다시 확인한 뒤 결정하세요.
         </p>
       )}
       <ConfirmedAction
+        {...action('APPROVE')}
         label="대본과 장면 승인"
         target={target}
-        alwaysRead
-        readTarget={readTarget}
         ready={!settings.isFetching}
-        onBusyChange={setSending}
-        available={canApprove && !loading && !finished && !rejected && !previous.error && !decisions.error && (revisionNo === 1 || !!previous.data)}
-        send={(token) =>
-          // 보내기 직전에 읽은 값이 아니라 사람이 확인한 화면의 값이다
-          decideScript(revisionId, {
-            decision: 'APPROVE',
-            subjectVersion: revisionNo,
-            subjectHash: scriptSubjectHash,
-            productionSettingsVersion: settingsVersion,
-            lastDecisionId: last?.approvalId ?? null,
-          }, token, key)
-        }
+        available={available && !loading && busy !== 'REJECT' && !previous.error && (revisionNo === 1 || !!previous.data)}
+        send={(token) => send({ ...seen, decision: 'APPROVE', productionSettingsVersion: settingsVersion }, token)}
         hint={({ code, details }) =>
           code === 'UNPROCESSABLE_REQUEST' && details.some(({ path }) => path === 'revisionId') && <VoiceMissing channelId={channelId} />
         }
-        onSuccess={() => {
-          settle({ finished: true });
-          onRefresh();
-        }}
-        onError={(error) => {
-          // 같은 키를 지금 판정해 거절했으니 앞의 승인도 저장되지 않았다
-          if (lostKey === key && (error.status === 409 || error.status === 422)) setLostKey(null);
-          if (error.status === 409) {
-            setRejected(true);
-            void reread();
-            onRefresh({ code: error.code ?? '409', revisionNo, message: error.message });
-          } else if (error.code === 'CHANNEL_ACCESS_DENIED') {
-            settle({ finished: true });
-            onRefresh();
-          } else if (denied(error)) {
-            onDenied();
-          } else if (error.outcomeUnknown) {
-            setLostKey(key);
-            onRefresh();
-          }
-        }}
       >
         <p>버전 {revisionNo}의 대본과 장면 {revision.sceneCount}개를 승인하면 에셋 준비 단계로 넘어갑니다.</p>
         {/* 승인은 그때의 음성 방식과 음색을 고정한다. 알리기만 하고 승인할 수 있는지는 서버가 정한다 */}
         <div className="text-sm">
           <p role="status">
             {/* 새 창에서 바꾸고 돌아오면 다시 읽는다. 그동안 앞의 값을 보이지 않는다. 보내기 직전의 조회는 확인한 것과 견주기만 한다 */}
-            이 승인에 함께 고정될 음성: {settings.isFetching && !sending ? '확인 중' : <CurrentVoice settings={settings.error ? undefined : settings.data} />}
+            이 승인에 함께 고정될 음성: {settings.isFetching && busy !== 'APPROVE' ? '확인 중' : <CurrentVoice settings={settings.error ? undefined : settings.data} />}
           </p>
           <p className="text-muted">
             승인한 뒤 바꾼 제작 설정은 이 승인에 적용되지 않습니다. 음성 방식이나 음색을 바꿨으면 이 콘텐츠 화면에서 대본을 고치지 않고 다시 승인할 수
             있습니다. 제작 우선순위 같은 다른 설정만 바꾼 것은 다시 승인할 수 없습니다.
           </p>
         </div>
+      </ConfirmedAction>
+      {/* 반려는 음성을 고정하지 않는다. 설정의 버전을 보내면 설정만 바뀌어도 거절되므로 보내지도 견주지도 않는다 */}
+      <ConfirmedAction
+        {...action('REJECT')}
+        label="대본 반려"
+        target={targetOf(scriptSubjectHash, undefined, last)}
+        available={available && busy !== 'APPROVE'}
+        send={(token) => {
+          const notes = tidyNotes(memory.notes);
+          return send({ ...seen, decision: 'REJECT', ...(notes && { notes }) }, token);
+        }}
+      >
+        <RejectFields
+          revisionNo={revisionNo}
+          notes={memory.notes}
+          onNotes={(notes) => onMemory((now) => ({ ...now, notes }))}
+          readOnly={busy === 'REJECT'}
+        />
       </ConfirmedAction>
       {canApprove && rejected && !current.isFetching && (
         <>
