@@ -392,11 +392,30 @@ const scopes: Record<Pause['scope'], string> = {
 const reasons: Record<PauseChange['reason'], string> = {
   MAINTENANCE: '점검', INCIDENT: '장애 대응', COST_REVIEW: '비용 검토', RIGHTS_REVIEW: '권리 검토', RESOLVED: '문제 해결',
 };
-const impact: Record<Pause['scope'], string> = {
-  CHANNEL: '이 채널의 새 작업 시작, 외부 요청과 공개',
-  GLOBAL: '모든 채널의 새 작업 시작, 외부 요청과 공개',
-  PROVIDER: '모든 채널에서 이 공급사를 쓰는 새 작업 시작, 외부 요청과 공개',
-  PUBLICATION: '모든 채널의 즉시 공개, 공개 예약 등록과 실행',
+// 지금 서버가 하는 대로 적는다. 정지로 되돌린 명령은 Kafka 파티션을 잡고 있어 다른 채널도 늦춘다
+const startStops = [
+  '새 작업은 접수하지 않고, 이미 접수한 작업은 시작하지 않습니다.',
+  '실행 중인 작업은 중단하지 않고 공급사에 보내는 새 요청만 막습니다. 마지막 시도였다면 실패합니다.',
+  '예약한 소재 수집은 예정 시각에서 6시간 안에 재개하지 않으면 그날은 건너뜁니다.',
+  '7일 넘게 정지하면 기다리던 작업이 재개해도 시작되지 않을 수 있습니다.',
+];
+const startResumes = [
+  '기다리던 작업, 정지한 동안 누른 재시도와 아직 6시간이 지나지 않은 예약 수집이 확인 없이 시작되고, 한도를 쓸 수 있습니다.',
+];
+const stops: Record<Pause['scope'], string[]> = {
+  CHANNEL: [...startStops, '기다리는 작업이 있으면 다른 채널의 작업도 재개할 때까지 늦어질 수 있습니다.'],
+  GLOBAL: startStops,
+  PROVIDER: [
+    '모든 채널의 작업이 이 공급사에 보내는 새 요청을 막습니다.',
+    '작업은 정지한 동안에도 시작되고, 1분쯤 안에 재시도를 다 쓰고 실패할 수 있습니다. 작업을 기다리게 하려면 채널이나 전체를 정지하세요.',
+  ],
+  PUBLICATION: ['공개 기능이 아직 없어 지금은 정지 상태만 기록합니다. 제작 작업은 멈추지 않습니다.'],
+};
+const resumes: Record<Pause['scope'], string[]> = {
+  CHANNEL: startResumes,
+  GLOBAL: startResumes,
+  PROVIDER: ['모든 채널의 작업이 이 공급사에 다시 요청을 보내고, 한도를 쓸 수 있습니다.'],
+  PUBLICATION: ['공개 기능이 아직 없어 지금은 상태만 바뀝니다.'],
 };
 
 function ProductionPauses({ channelId, name }: { channelId: string; name: string }) {
@@ -436,7 +455,7 @@ function ProductionPauses({ channelId, name }: { channelId: string; name: string
 
   return <section aria-label="자동 제작 일시 정지" className="flex min-w-0 flex-col gap-3 rounded-xl border border-line p-4 wrap-anywhere">
     <h2 className={sectionHeading}>자동 제작 일시 정지</h2>
-    <p>관리자 전용입니다. 지금은 정지 상태만 기록합니다. 실제 작업 시작, 외부 전송과 공개를 차단하지 않습니다.</p>
+    <p>관리자 전용입니다. 멈추는 것은 범위마다 다르며 확인 단계에서 보여 줍니다. 어느 범위를 정지해도 GPT 대화와 대본 편집, 승인은 계속할 수 있습니다.</p>
     {snapshot.error ? <ErrorNotice error={snapshot.error}>
       <p>현재 정지 상태를 확인할 수 없습니다.</p>
       <button className={button} type="button" disabled={busy} onClick={() => void snapshot.refetch()}>정지 상태 다시 확인</button>
@@ -456,7 +475,7 @@ function ProductionPauses({ channelId, name }: { channelId: string; name: string
           change.reset();
           setProvider(event.target.value);
         }} />
-        <span className="text-sm">영문 대문자로 시작하고 대문자, 숫자, 밑줄만 사용하세요. 최대 40자입니다.</span>
+        <span className="text-sm">영문 대문자로 시작하고 대문자, 숫자, 밑줄만 사용하세요. 최대 40자입니다. 예: OPENAI, GOOGLE. 없는 코드도 저장되지만 아무것도 멈추지 않습니다.</span>
       </label>}
       {valid && <>
         <p>{label} · {paused ? '정지 중' : '정지 없음'}</p>
@@ -490,9 +509,11 @@ function PauseAction({ label, scope, channelName, paused, disabled, reset, confi
   return <fieldset className="flex min-w-0 flex-col gap-3 rounded-lg bg-surface p-4">
     <legend className="font-semibold">{label} {paused ? '재개' : '일시 정지'} 확인</legend>
     {scope === 'CHANNEL' && <p>대상 채널 · {channelName}</p>}
-    <p>정지 정책의 대상은 {impact[scope]}입니다. 지금은 상태만 기록하며 실제 작업을 차단하지 않습니다.</p>
-    <p>{paused ? '선택한 범위의 정지만 해제합니다. 다른 정지는 유지되며 완료된 작업을 다시 실행하지 않습니다.' :
-      '이미 보낸 요청의 결과 회수와 정산은 계속합니다. 이미 등록된 예약은 별도로 확인하고 취소하세요.'}</p>
+    <ul className="flex list-disc flex-col gap-1 pl-5">
+      {(paused ? resumes : stops)[scope].map(line => <li key={line}>{line}</li>)}
+    </ul>
+    <p>{paused ? '선택한 범위의 정지만 해제합니다. 다른 정지는 유지되며, 끝난 작업과 실패한 작업은 저절로 다시 실행되지 않습니다.' :
+      '이미 보낸 요청은 취소되지 않습니다. YouTube에 이미 등록된 예약은 별도로 확인하고 취소하세요.'}</p>
     <label className="flex flex-col gap-1">변경 사유
       <select className={input} value={reason} onChange={event => setReason(event.target.value as typeof reason)}>
         <option value="">사유 선택</option>
