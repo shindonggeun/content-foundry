@@ -1,4 +1,15 @@
-import type { AudioTrack, AudioTrackKind, AudioTrackRights, AudioTrackRightsCreate } from '@/api/client';
+import type {
+  AssetRightsCreate,
+  AssetRightsRecord,
+  AudioTrack,
+  AudioTrackKind,
+  AudioTrackRights,
+  AudioTrackRightsCreate,
+} from '@/api/client';
+
+/** 소리와 가져온 영상이 함께 쓰는 권리 기록. 영상의 기록에는 만든 도구와 기록의 ID 가 더 있다. */
+export type RightsRecord = AudioTrackRights & Partial<Pick<AssetRightsRecord, 'rightsId' | 'toolName'>>;
+export type RightsBody = AudioTrackRightsCreate & Pick<AssetRightsCreate, 'toolName' | 'lastRightsId'>;
 
 export const TRACK_KINDS: Record<AudioTrackKind, string> = { MUSIC: '음악', EFFECT: '효과음' };
 export const PURPOSES: Record<NonNullable<AudioTrack['effectPurpose']>, string> = {
@@ -23,7 +34,7 @@ export type RightsState = {
 };
 
 /** 마지막 기록의 상태. 만료 시각과 같아지는 순간부터 만료다. */
-export function rightsState(rights: AudioTrackRights | null, now: number): RightsState {
+export function rightsState(rights: RightsRecord | null, now: number): RightsState {
   if (!rights) return { is: 'none', label: '권리 기록 없음' };
   if (rights.decision === 'NOT_PUBLISHABLE') return { is: 'blocked', label: '사용 불가로 기록됨' };
   const left = rights.expiresAt === null ? Infinity : Date.parse(rights.expiresAt) - now;
@@ -70,6 +81,8 @@ export function expiryOf(lastDay: string): string {
 
 export type RightsDraft = {
   decision: string;
+  /** 영상에만 적는다. */
+  toolName?: string;
   licenseName: string;
   source: string;
   attributionText: string;
@@ -79,7 +92,7 @@ export type RightsDraft = {
 };
 
 /** 기한을 늘릴 때 다시 적지 않게 채운다. 판정, 기한, 증빙은 다시 고르게 비운다. */
-export const rightsDraft = (rights: AudioTrackRights | null): RightsDraft => ({
+export const rightsDraft = (rights: RightsRecord | null): RightsDraft => ({
   decision: '',
   licenseName: rights?.licenseName ?? '',
   source: rights?.source ?? '',
@@ -106,15 +119,15 @@ export function rightsBody(draft: RightsDraft): AudioTrackRightsCreate {
 }
 
 /** 서버는 시각의 소수 자리를 바꿔 돌려주므로 만료는 글자가 아니라 시각으로 견준다. */
-export function sameRights(rights: AudioTrackRights | null, body: AudioTrackRightsCreate): boolean {
+export function sameRights(rights: RightsRecord | null, body: RightsBody): boolean {
   if (!rights) return false;
   const time = (value: string | null | undefined) => (value ? Date.parse(value) : null);
-  const texts = ['decision', 'licenseName', 'source', 'attributionText', 'evidenceAssetId', 'note'] as const;
-  return texts.every((name) => rights[name] === (body[name] ?? null)) && time(rights.expiresAt) === time(body.expiresAt);
+  const texts = ['decision', 'toolName', 'licenseName', 'source', 'attributionText', 'evidenceAssetId', 'note'] as const;
+  return texts.every((name) => (rights[name] ?? null) === (body[name] ?? null)) && time(rights.expiresAt) === time(body.expiresAt);
 }
 
-/** 마지막 기록을 가리키는 값. 기록은 고칠 수 없어 확인한 시각이 같으면 같은 기록이다. */
-export const recordOf = ({ rights }: AudioTrack) => rights?.confirmedAt ?? null;
+/** 마지막 기록을 가리키는 값. 소리의 기록에는 ID 가 없지만, 고칠 수 없어 확인한 시각이 같으면 같은 기록이다. */
+export const recordOf = ({ rights }: { rights: RightsRecord | null }) => rights?.rightsId ?? rights?.confirmedAt ?? null;
 
 /** 기록이 없는 것이 가장 이르다. */
-export const recordTime = (confirmedAt: string | null) => (confirmedAt === null ? -Infinity : Date.parse(confirmedAt));
+export const recordTime = (rights: RightsRecord | null) => (rights === null ? -Infinity : Date.parse(rights.confirmedAt));

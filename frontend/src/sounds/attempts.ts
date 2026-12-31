@@ -1,13 +1,12 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { AudioTrackRightsCreate } from '@/api/client';
-import type { RightsDraft } from './track';
+import type { RightsBody, RightsDraft, RightsRecord } from './track';
 
 export type Attempt = {
   idempotencyKey: string;
-  body: AudioTrackRightsCreate;
+  body: RightsBody;
   draft: RightsDraft;
   /** 보낼 때 사람이 본 마지막 기록. */
-  base: string | null;
+  base: RightsRecord | null;
   /** 응답을 받지 못했다. 뒤늦게 기록될 수 있다. */
   unsettled: boolean;
 };

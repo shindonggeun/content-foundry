@@ -24,6 +24,11 @@ const IN_USE: Record<string, Use> = {
   MUSIC: { name: '음악으로 등록', page: { path: '/sounds/view', label: '음악' } },
   EFFECT: { name: '효과음으로 등록', page: { path: '/sounds/view', label: '효과음' } },
   RIGHTS_EVIDENCE: { name: '음악·효과음의 권리 증빙' },
+  ASSET_RIGHTS: {
+    name: '이 영상의 이용 권리 기록',
+    note: '기록은 지울 수 없어 이 영상도 지울 수 없습니다. 권리를 거둬도 같습니다',
+  },
+  ASSET_RIGHTS_EVIDENCE: { name: '가져온 영상의 권리 증빙', note: '권리 기록은 지울 수 없어 증빙으로 쓴 이미지도 지울 수 없습니다' },
   SOUND_PLAN: { name: '대본의 소리 계획' },
   NARRATION_LINE: { name: '줄 음성' },
   CLAIM_EVIDENCE: { name: '조사 근거 자료' },

@@ -169,6 +169,20 @@ export const createAssetUpload = (body: AssetUploadCreate, csrfToken: string, id
 
 export const getAsset = (assetId: string, signal: AbortSignal) => request<Asset>(`/api/v1/assets/${assetId}`, { signal });
 
+export type AssetRights = Schemas['AssetRights'];
+export type AssetRightsRecord = Schemas['AssetRightsRecord'];
+export type AssetRightsCreate = Schemas['AssetRightsCreate'];
+
+/** 기록이 없는 파일도 준다. 이 경로가 없는 이전 서버는 404 로 답한다. */
+export const getAssetRights = (assetId: string, signal?: AbortSignal) =>
+  request<AssetRights>(`/api/v1/assets/${assetId}/rights`, { signal });
+
+export const confirmAssetRights = (assetId: string, body: AssetRightsCreate, csrfToken: string, idempotencyKey: string) =>
+  request<AssetRights>(
+    `/api/v1/assets/${assetId}/rights`,
+    postJson(body, { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': idempotencyKey }),
+  );
+
 /** 확정한 파일만, 최근에 확정한 것부터 온다. */
 export function listChannelAssets(
   channelId: string,

@@ -1,8 +1,8 @@
 import { useId, type ReactNode } from 'react';
 import Link from 'next/link';
-import type { AudioTrack, AudioTrackRights } from '@/api/client';
+import type { AudioTrack } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
-import { DECISIONS, PURPOSES, rightsState, TRACK_KINDS } from '@/sounds/track';
+import { DECISIONS, PURPOSES, rightsState, TRACK_KINDS, type RightsRecord } from '@/sounds/track';
 import { localTime } from './file-parts';
 import { badge, dangerBadge } from './styles';
 
@@ -38,18 +38,23 @@ export const traitFacts = ({ kind, mood, bpm, loudnessLufs, effectPurpose }: Tra
     : ([['쓰는 자리', effectPurpose && PURPOSES[effectPurpose]]] as Fact[])),
 ];
 
-export function RightsBadge({ rights, now }: { rights: AudioTrackRights | null; now: number }) {
+export function RightsBadge({ rights, now }: { rights: RightsRecord | null; now: number }) {
   const { is, label } = rightsState(rights, now);
   const style = is === 'cleared' ? badge : dangerBadge;
   return <span className={style}>{label}</span>;
 }
 
+/** 기록하는 대상마다 다르게 부르는 칸. toolName 은 영상에만 있다. */
+export type RightsNames = { toolName?: string; licenseName: string; source: string };
+export const SOUND_NAMES: RightsNames = { licenseName: '라이선스 이름', source: '출처' };
+
 /** 출처는 받은 글자다. 주소처럼 보여도 링크로 만들지 않는다. */
-export function RightsFacts({ rights }: { rights: AudioTrackRights }) {
+export function RightsFacts({ rights, names = SOUND_NAMES }: { rights: RightsRecord; names?: RightsNames }) {
   const { user } = useSession();
   const cleared: Fact[] = [
-    ['라이선스 이름', rights.licenseName],
-    ['출처', rights.source],
+    ...(names.toolName ? [[names.toolName, rights.toolName] as Fact] : []),
+    [names.licenseName, rights.licenseName],
+    [names.source, rights.source],
     ['설명란 표시 문구', rights.attributionText ?? '적지 않음'],
     [
       '증빙',

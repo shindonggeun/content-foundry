@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { findFormat, rejectionOf } from '@/files/formats';
 import type { ImportItem } from '@/files/import-file';
 import { useImports } from '@/files/imports';
@@ -15,7 +15,7 @@ export type Evidence = { assetId: string; label: string };
 const isImageOf = (channelId: string, { channel, upload }: ImportItem) =>
   channel.channelId === channelId && upload.kind === 'IMAGE';
 
-/** 고를 수 있는 증빙. 이 채널에서 이번에 가져온 이미지와 앞 기록의 증빙뿐이다. 파일 보관함의 파일은 고르지 않는다. */
+/** 고를 수 있는 증빙. 이 채널에서 이번에 가져온 이미지와 앞 기록의 증빙이다. */
 export function useEvidence(channelId: string, previous: string | null): { options: Evidence[]; uploading: boolean } {
   const { items } = useImports();
   const imported = items.flatMap(({ file, step, asset, upload }) =>
@@ -37,10 +37,22 @@ type Props = {
   value: string;
   onChange: (assetId: string) => void;
   errors: string[];
+  hint?: string;
+  /** 선택지를 더 불러오는 버튼. */
+  more?: ReactNode;
 };
 
 /** 권리 기록 폼 안에 있어 따로 폼을 두지 않는다. 올린 이미지를 자동으로 고르지 않는다. */
-export function EvidencePicker({ channelId, defaultNote, options, value, onChange, errors }: Props) {
+export function EvidencePicker({
+  channelId,
+  defaultNote,
+  options,
+  value,
+  onChange,
+  errors,
+  hint = '이용 조건을 찍은 이미지입니다. 이번에 이 채널로 가져온 이미지와 마지막 기록의 증빙만 고를 수 있습니다',
+  more,
+}: Props) {
   const id = useId();
   const { items, blocked, add } = useImports();
   const { channel } = useChannel(channelId);
@@ -85,7 +97,7 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
     <Choices
       name="evidenceAssetId"
       legend="증빙 이미지"
-      hint="이용 조건을 찍은 이미지입니다. 이번에 이 채널로 가져온 이미지와 마지막 기록의 증빙만 고를 수 있습니다"
+      hint={hint}
       options={options.map(({ assetId, label }) => ({ value: assetId, label }))}
       value={value}
       onChange={onChange}
@@ -94,6 +106,7 @@ export function EvidencePicker({ channelId, defaultNote, options, value, onChang
       <p ref={title} tabIndex={-1} role="status">
         {options.length === 0 ? '고를 수 있는 이미지가 없습니다. 아래에서 올리세요' : `고를 수 있는 이미지 ${options.length}개`}
       </p>
+      {more}
       {unfinished.length > 0 && (
         <ul className="flex flex-col gap-3">
           {unfinished.map((item) => (

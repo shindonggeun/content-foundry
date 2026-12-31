@@ -104,6 +104,9 @@ function Library({ channelId, kind, rightsStatus }: Props) {
         </Link>
         에서 확인하세요.
       </p>
+      <p className="text-sm text-muted">
+        기한을 적어 확인한 영상은 목록에 &ldquo;확인 안 됨&rdquo;으로 보입니다. 지금 권리는 파일을 열어 확인하세요.
+      </p>
       <p className="text-sm text-muted">쓰지 않는 파일은 열어서 지울 수 있습니다. 채널 소유자만 지울 수 있습니다.</p>
       {/* 늘 있어야 거른 결과가 바뀐 것을 화면 낭독기가 읽는다 */}
       <p role="status" className="empty:hidden">

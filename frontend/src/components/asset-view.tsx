@@ -10,11 +10,13 @@ import type { Content } from '@/api/conversations';
 import { getSceneVideos, linkSceneVideo, type VideoInput } from '@/api/scene-video-links';
 import { currentCsrfToken, currentUserId } from '@/session/session';
 import { KIND_NAMES } from '@/files/formats';
+import { takesRights } from '@/files/rights';
 import { useSession } from '@/session/auth-gate';
 import { AssetDelete, AssetGone, type Gone } from './asset-delete';
 import { sameVoice, savedVoice, usesClipVoice, voiceFields, VoiceField, type Voice } from '@/video-import/voice-check';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
+import { RightsEntry } from './rights-entry';
 import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
 
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -90,9 +92,13 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
   ];
   return (
     <>
-      <p>
-        <Rights status={asset.rightsStatus} />
-      </p>
+      {takesRights(asset) ? (
+        <RightsEntry asset={asset} />
+      ) : (
+        <p>
+          <Rights status={asset.rightsStatus} />
+        </p>
+      )}
       {asset.kind === 'AUDIO' && asset.rightsStatus === 'CLEARED' && (
         <p className="text-sm text-muted">
           사람이 기록한 판정입니다. 이용 기한이 지났는지는 반영되지 않습니다. 음악과 효과음은 채널의 &ldquo;음악과 효과음&rdquo;에서 확인하세요.
@@ -100,7 +106,7 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
       )}
       {asset.kind === 'IMAGE' && asset.rightsStatus !== 'CLEARED' && (
         <p className="text-sm text-muted">
-          이 이미지를 영상에 쓸 권리를 말합니다. 증빙으로 쓴 이미지라면 그 소리의 권리와는 상관없습니다.
+          이 이미지를 영상에 쓸 권리를 말합니다. 증빙으로 쓴 이미지라면 그 소리나 영상의 권리와는 상관없습니다.
         </p>
       )}
       {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}
@@ -126,7 +132,7 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
   );
 }
 
-function Preview({ asset }: { asset: Asset }) {
+export function Preview({ asset, linkable = true }: { asset: Asset; linkable?: boolean }) {
   const { user } = useSession();
   const [broken, setBroken] = useState(false);
   const { error, isPending, isFetching, refetch } = useQuery({
@@ -167,7 +173,7 @@ function Preview({ asset }: { asset: Asset }) {
           </button>
         </div>
       ) : (
-        <Media asset={asset} path={path} onError={onError} />
+        <Media asset={asset} path={path} linkable={linkable} onError={onError} />
       )}
       {/* download 가 있으면 503 이 와도 화면이 오류 본문으로 바뀌지 않는다 */}
       <a href={`${path}?download`} download className={button}>
@@ -177,14 +183,16 @@ function Preview({ asset }: { asset: Asset }) {
   );
 }
 
-function Media({ asset, path, onError }: { asset: Asset; path: string; onError: () => void }) {
+type MediaProps = { asset: Asset; path: string; linkable: boolean; onError: () => void };
+
+function Media({ asset, path, linkable, onError }: MediaProps) {
   switch (asset.kind) {
     case 'IMAGE':
       // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
       // eslint-disable-next-line @next/next/no-img-element
       return <img src={path} alt="미리보기" className="w-full max-h-[70dvh] rounded-lg object-contain" onError={onError} />;
     case 'VIDEO':
-      return <VideoPreview asset={asset} path={path} onError={onError} />;
+      return <VideoPreview asset={asset} path={path} linkable={linkable} onError={onError} />;
     case 'AUDIO':
       return <audio src={path} aria-label="미리듣기" className="w-full" onError={onError} controls preload="metadata" />;
     case 'CAPTION':
@@ -192,7 +200,7 @@ function Media({ asset, path, onError }: { asset: Asset; path: string; onError: 
   }
 }
 
-function VideoPreview({ asset, path, onError }: { asset: Asset; path: string; onError: () => void }) {
+function VideoPreview({ asset, path, linkable, onError }: MediaProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [media, setMedia] = useState<Measurements | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -234,7 +242,7 @@ function VideoPreview({ asset, path, onError }: { asset: Asset; path: string; on
           10초 앞으로
         </button>
       </div>
-      {asset.mediaType === 'video/mp4' && UUID.test(asset.channelId) && (
+      {linkable && asset.mediaType === 'video/mp4' && UUID.test(asset.channelId) && (
         choosing ? <SceneLinker asset={asset} media={media} close={() => setChoosing(false)} />
           : <button type="button" className={primaryButton} onClick={() => setChoosing(true)}>장면에 연결하기</button>
       )}

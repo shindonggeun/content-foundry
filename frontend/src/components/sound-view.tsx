@@ -1,17 +1,26 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { getAudioTrack, type AudioTrack } from '@/api/client';
+import { confirmAudioTrackRights, getAudioTrack, type AudioTrack } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
-import { recordOf } from '@/sounds/track';
+import { recordOf, rightsBody, rightsDraft } from '@/sounds/track';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
 import { RightsForm } from './rights-form';
-import { Facts, openFile, RightsBadge, RightsDisclaimer, RightsFacts, seconds, traitFacts } from './sound-parts';
+import {
+  Facts,
+  openFile,
+  RightsBadge,
+  RightsDisclaimer,
+  RightsFacts,
+  seconds,
+  SOUND_NAMES,
+  traitFacts,
+} from './sound-parts';
 import { button, heading, sectionHeading } from './styles';
 import { useChannelName } from './use-channels';
 import { useNow } from './use-now';
@@ -32,6 +41,7 @@ export function SoundView() {
 
 function Sound({ trackId }: { trackId: string }) {
   const { user } = useSession();
+  const client = useQueryClient();
   const queryKey = ['audio-track', user.userId, trackId];
   const { data: track, error, refetch } = useQuery({
     queryKey,
@@ -59,7 +69,11 @@ function Sound({ trackId }: { trackId: string }) {
           track={track}
           queryKey={queryKey}
           recorded={recorded}
-          onRecorded={(record) => setRecorded(({ count }) => ({ count: count + 1, record }))}
+          onRecorded={(saved) => {
+            void client.invalidateQueries({ queryKey: ['audio-tracks'] });
+            client.removeQueries({ queryKey: ['asset', user.userId, saved.assetId] });
+            setRecorded(({ count }) => ({ count: count + 1, record: recordOf(saved) }));
+          }}
         />
       )}
       <Link href={track ? `/channels/sounds?id=${track.channelId}` : '/channels'} className={button}>
@@ -76,7 +90,7 @@ type DetailsProps = {
   track: AudioTrack;
   queryKey: string[];
   recorded: Recorded;
-  onRecorded: (record: string | null) => void;
+  onRecorded: (saved: AudioTrack) => void;
 };
 
 function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
@@ -124,7 +138,25 @@ function Details({ track, queryKey, recorded, onRecorded }: DetailsProps) {
         )}
         <RightsDisclaimer />
       </section>
-      <RightsForm key={recorded.count} track={track} queryKey={queryKey} now={now} onRecorded={onRecorded} />
+      <RightsForm
+        key={recorded.count}
+        target={{
+          id: track.trackId,
+          channelId: track.channelId,
+          queryKey,
+          read: () => getAudioTrack(track.trackId),
+          send: (body, csrfToken, key) => confirmAudioTrackRights(track.trackId, body, csrfToken, key),
+          toDraft: rightsDraft,
+          toBody: rightsBody,
+          names: SOUND_NAMES,
+          sourceHint: '받은 곳의 주소나 이름. 500자까지',
+          evidenceNote: `${track.title} 이용 조건`,
+          warningOf: (decision) => (decision === 'NOT_PUBLISHABLE' ? '이 소리를 쓴 영상도 공개할 수 없게 됩니다.' : null),
+        }}
+        saved={track}
+        now={now}
+        onRecorded={onRecorded}
+      />
     </>
   );
 }
