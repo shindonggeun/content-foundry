@@ -34,6 +34,11 @@ export const STATES: Record<ContentState, { name: string; group: Group | null }>
 /** 1차 확인을 할 수 있는 상태. 서버가 같은 상태에서만 확인할 대상을 준다. */
 export const FIRST_REVIEW: ContentState[] = ['AWAITING_SCRIPT_REVIEW', 'ASSETS_PENDING', 'RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
 
+/** 2차 확인에서 완성본을 승인한 뒤의 상태. 권리나 근거가 바뀌어도 상태는 그대로라, 승인이 아직 유효하다는 뜻은 아니다. */
+export const FINAL_APPROVED: ContentState[] = [
+  'APPROVED', 'UPLOAD_PRIVATE_PENDING', 'PRIVATE_UPLOADED', 'PUBLISH_APPROVAL_REQUIRED', 'SCHEDULED', 'PUBLISHED',
+];
+
 /** 끝에 가까운 상태부터. */
 export const statesIn = (group: Group) =>
   (Object.keys(STATES) as ContentState[]).filter((state) => STATES[state].group === group).reverse();
