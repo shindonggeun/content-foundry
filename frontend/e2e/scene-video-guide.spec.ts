@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { expectNoOverflow, logIn, newSlug } from './support';
 
-async function savedScript(page: Page) {
+/** voiceSource 를 주면 채널의 음성 방식을 고른다. 고르지 않은 새 채널은 장면 영상의 목소리를 쓴다. */
+async function savedScript(page: Page, voiceSource?: 'APP_SPEECH') {
   await logIn(page);
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const post = async (path: string, data?: object) => {
@@ -17,6 +18,15 @@ async function savedScript(page: Page) {
   const { channelId } = await post('/api/v1/channels', {
     name: '별 관측', slug, locale: 'ko-KR', zoneId: 'Asia/Seoul',
   });
+  if (voiceSource) {
+    const path = `/api/v1/channels/${channelId}/production-settings`;
+    const current = await page.request.get(path);
+    const { settings } = await current.json();
+    const saved = await page.request.put(path, {
+      headers: { 'X-CSRF-Token': csrfToken, 'If-Match': current.headers()['etag'] }, data: { ...settings, voiceSource },
+    });
+    expect(saved.status()).toBe(200);
+  }
   const title = '밤하늘에서 별을 찾는 방법';
   const { topicId } = await post(`/api/v1/channels/${channelId}/topics`, { title });
   const { contentId, version } = await post(`/api/v1/topics/${topicId}/contents`);
@@ -34,7 +44,7 @@ async function savedScript(page: Page) {
 for (const width of [360, 1280]) {
   test(`저장한 대본에서 장면별 도구를 고르고 작업 중인 장면으로 돌아온다 (${width}px)`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 800 });
-    const { channelId, contentId } = await savedScript(page);
+    const { channelId, contentId } = await savedScript(page, 'APP_SPEECH');
     await page.goto('/scripts');
     await page.getByRole('combobox', { name: '채널', exact: true }).selectOption(channelId);
     await page.getByRole('combobox', { name: '소재', exact: true }).selectOption(contentId);
