@@ -79,6 +79,16 @@ export function SceneVideo({timeline, preset, font}: SceneVideoProps) {
           <SceneLayer placement={placement} asset={assetOf(placement.scene.assetId)} />
         </Sequence>
       ))}
+      {timeline.tracks.scenes?.map(({startMs, endMs, assetId, sourceAudio}) => {
+        if (!sourceAudio) return null;
+        const from = frameAt(startMs, fps);
+        // 다음 장면이 덮는 동안에는 화면만 이어지고 소리는 장면과 함께 끝난다.
+        return (
+          <Sequence key={`scene-voice-${startMs}`} from={from} durationInFrames={frameAt(endMs, fps) - from}>
+            <Html5Audio src={staticFile(inputPath(assetOf(assetId)))} volume={volumeOf(sourceAudio.gainDb)} />
+          </Sequence>
+        );
+      })}
       {cue && <Caption preset={preset} font={font} text={cue.text} />}
       {captions.map(({startMs, voiceAssetId}) => {
         if (!voiceAssetId) return null;

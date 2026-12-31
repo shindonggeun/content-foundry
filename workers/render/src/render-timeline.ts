@@ -6,7 +6,7 @@ import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderMedia, renderStill, selectComposition} from '@remotion/renderer';
 import {VERSION} from 'remotion/version';
-import {assertVoicesAboveMusic} from './audio-levels.ts';
+import {assertSceneVoices, assertVoicesAboveMusic} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
 import {resolveTimeline, type RenderSoundPlan} from './sound-plan.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
@@ -57,6 +57,7 @@ async function prepareTimeline(
   if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
   const style = resolveCaptionStyle(timeline);
   const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+  await assertSceneVoices(timeline, publicDir);
   const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
   await writeFile(join(publicDir, fontFile(style.font)), style.bytes);
   const inputProps: SceneVideoProps = captionProps(timeline, style);

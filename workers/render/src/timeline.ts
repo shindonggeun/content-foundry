@@ -31,6 +31,8 @@ export interface Scene {
   readonly assetId: string;
   readonly motion?: SceneMotion;
   readonly transition?: SceneTransition;
+  /** 장면 영상에 든 목소리를 쓴다. 없으면 음소거한다. */
+  readonly sourceAudio?: {readonly gainDb: number};
 }
 
 export interface SoundEffect {
@@ -147,7 +149,7 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
 
   const {fps, durationMs} = target;
   let previousEnd = 0;
-  scenes.forEach(({startMs, endMs, assetId, motion, transition}, index) => {
+  scenes.forEach(({startMs, endMs, assetId, motion, transition, sourceAudio}, index) => {
     const label = `Scene ${index + 1} at ${startMs}ms`;
     const asset = assetFor(label, assetId, 'IMAGE', 'VIDEO');
     if (startMs !== previousEnd) {
@@ -159,6 +161,9 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
     const sceneMs = endMs - startMs;
     if (motion && asset.kind !== 'IMAGE') {
       throw new Error(`${label} uses motion "${motion}", which only works on IMAGE`);
+    }
+    if (sourceAudio && asset.kind !== 'VIDEO') {
+      throw new Error(`${label} uses sourceAudio, which only works on VIDEO`);
     }
     if (transition) {
       if (index === 0) throw new Error(`${label} has a transition, but no scene comes before it`);
@@ -190,7 +195,8 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
       throw new Error(`${sound} plays until ${playedEnd}ms, after the video ends at ${durationMs}ms`);
     }
   };
-  const voices = captions.flatMap(({startMs, endMs, voiceAssetId}, index) => {
+  const doubled: string[] = [];
+  const captionVoices = captions.flatMap(({startMs, endMs, voiceAssetId}, index) => {
     if (!voiceAssetId) return [];
     const label = `Caption ${index + 1} at ${startMs}ms`;
     const voiceMs = assetFor(label, voiceAssetId, 'AUDIO').durationMs;
@@ -198,6 +204,10 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
       throw new Error(`${label} has a ${voiceMs}ms voice, but the caption is ${endMs - startMs}ms`);
     }
     const sceneIndex = scenes.findIndex((scene) => startMs < scene.endMs);
+    if (scenes[sceneIndex].sourceAudio) {
+      doubled.push(`${label} has a voice, but scene ${sceneIndex + 1} already uses the voice in its video`);
+      return [];
+    }
     const voiceEnd = startMs + voiceMs;
     if (voiceEnd > scenes[sceneIndex].endMs) {
       throw new Error(
@@ -208,6 +218,18 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
     assertPlaysToEnd(`${label} has a voice that`, startMs, voiceMs);
     return [{sceneIndex, startMs, endMs: voiceEnd}];
   });
+  if (doubled.length) throw new Error(doubled.join('\n'));
+  // 목소리가 영상의 어디에 있는지는 파일을 재 봐야 안다. 여기서는 장면 내내 말하는 것으로 본다.
+  const sceneVoices = scenes.flatMap(({startMs, endMs, sourceAudio}, sceneIndex) =>
+    sourceAudio ? [{sceneIndex, startMs, endMs}] : []);
+  const voices = [...captionVoices, ...sceneVoices].sort((first, second) => first.startMs - second.startMs);
+  if (sceneVoices.length) {
+    const silent = scenes.flatMap(({startMs}, index) =>
+      voices.some(({sceneIndex}) => sceneIndex === index) ? [] : [`- Scene ${index + 1} at ${startMs}ms`]);
+    if (silent.length) {
+      throw new Error(`Every scene needs a voice when a scene uses sourceAudio, but these have none:\n${silent.join('\n')}`);
+    }
+  }
   const assertSpoken = (label: string, range: {startMs: number; endMs: number}, spoken: typeof voices) => {
     let quietFrom = range.startMs;
     for (const {startMs, endMs} of [...spoken, {startMs: range.endMs, endMs: range.endMs}]) {

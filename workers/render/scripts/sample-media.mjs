@@ -32,17 +32,20 @@ function synthesize(durationMs, valueAt) {
 
 const wave = (hertz, seconds) => Math.sin(2 * Math.PI * hertz * seconds);
 
-/** 글자마다 높낮이가 다른 소리를 내서 말하는 속도와 길이를 흉내 낸다. */
-export function speechLikeVoice(text) {
+/** 글자마다 높낮이가 다른 소리를 내서 말하는 속도와 길이를 흉내 낸다. ambience 는 [clipMs] 내내 깔리는 배경음의 진폭이다. */
+export function speechLikeVoice(text, {leadMs = 0, ambience = 0, clipMs} = {}) {
   const letters = [...text.replace(/\s/g, '')];
   const letterMs = 130;
   const durationMs = letters.length * letterMs;
-  const wav = synthesize(durationMs, (seconds) => {
+  const wav = synthesize(clipMs ?? durationMs, (clipSeconds) => {
+    const noise = ambience * wave(330, clipSeconds);
+    const seconds = clipSeconds - leadMs / 1_000;
+    if (seconds < 0 || seconds * 1_000 >= durationMs) return noise;
     const index = Math.min(letters.length - 1, Math.floor(seconds * 1_000 / letterMs));
     const progress = seconds * 1_000 / letterMs - index;
     const pitch = 150 + letters[index].codePointAt(0) % 60 - 40 * index / letters.length;
     const envelope = Math.sin(Math.PI * Math.min(1, progress / 0.85)) ** 0.6;
-    return envelope * (0.22 * wave(pitch, seconds) + 0.12 * wave(pitch * 3, seconds) + 0.06 * wave(pitch * 6, seconds));
+    return noise + envelope * (0.22 * wave(pitch, seconds) + 0.12 * wave(pitch * 3, seconds) + 0.06 * wave(pitch * 6, seconds));
   });
   return {wav, durationMs};
 }
@@ -134,11 +137,11 @@ function pngChunk(type, data) {
   return chunk;
 }
 
-/** 물결 위로 해가 지나가는 영상. 원본 소리가 결과에 섞이면 음량 검사에 걸리도록 최대 음량의 소리를 넣는다. */
-export async function sunriseClip(path, durationMs) {
+/** 물결 위로 해가 지나가는 영상. 소리를 주지 않으면, 원본 소리가 결과에 섞일 때 음량 검사에 걸리도록 최대 음량의 소리를 넣는다. */
+export async function sunriseClip(path, durationMs, wav = synthesize(durationMs, (seconds) => wave(440, seconds))) {
   const [width, height, fps] = [540, 960, 30];
   const tonePath = `${path}.wav`;
-  await writeFile(tonePath, synthesize(durationMs, (seconds) => wave(440, seconds)));
+  await writeFile(tonePath, wav);
   await callFf('ffmpeg', [
     '-v', 'error', '-y',
     // Remotion 에 든 FFmpeg 에는 rawvideo 형식이 없어 프레임 크기를 정한 image2pipe 로 넣는다.

@@ -204,3 +204,57 @@ test('sound effects do not fill the time without a voice or music', () => {
   rejects({...base, assets: [...assets.slice(0, 5), whoosh], tracks: {scenes, captions, soundEffects}},
     /Video without music has no voice for 2500ms from 2500ms to 5000ms/);
 });
+
+/** 장면 셋이 모두 영상이고 둘째 장면만 앱 음성을 쓴다. */
+const spokenClips = (...sceneChanges: Partial<Scene>[]): CaptionTimeline => {
+  const sourceAudio = {gainDb: 0};
+  const clips: Scene[] = [
+    {startMs: 0, endMs: 4_000, assetId: 'intro', sourceAudio},
+    {startMs: 4_000, endMs: 9_000, assetId: 'clip'},
+    {startMs: 9_000, endMs: 12_000, assetId: 'outro', sourceAudio},
+  ];
+  return {
+    ...base,
+    assets: [video('intro', 4_000), video('clip', 5_300), video('outro', 3_000), assets[4]],
+    tracks: {
+      scenes: clips.map((scene, index) => JSON.parse(JSON.stringify({...scene, ...sceneChanges[index]}))),
+      captions: [{startMs: 0, endMs: 4_000, text: '첫 장면'}, captions[1], {startMs: 9_000, endMs: 12_000, text: '셋째 장면'}],
+    },
+  };
+};
+
+test('a video keeps its own voice only where the timeline asks for it', () => {
+  // 앱 음성과 섞어 써도 장면이 다르면 된다. 영상의 목소리는 장면 내내 말하는 것으로 본다.
+  parseTimeline(spokenClips());
+  const allClips = spokenClips({}, {sourceAudio: {gainDb: -40}});
+  parseTimeline({
+    ...allClips, assets: allClips.assets!.slice(0, 3),
+    tracks: {...allClips.tracks, captions: [{startMs: 0, endMs: 12_000, text: '내내'}]},
+  });
+  rejects(withScene(0, {sourceAudio: {gainDb: 0}}), /Scene 1 at 0ms uses sourceAudio, which only works on VIDEO/);
+  for (const sourceAudio of [{}, {gainDb: 1}, {gainDb: -41}, {gainDb: 0, muted: false}, true]) {
+    rejects(withScene(1, {sourceAudio: sourceAudio as never}), /schema: \/tracks\/scenes\/1\/sourceAudio/);
+  }
+});
+
+test('an app voice never plays over the voice in a video', () => {
+  rejects(spokenClips({}, {sourceAudio: {gainDb: 0}}),
+    /^Error: Caption 2 at 5000ms has a voice, but scene 2 already uses the voice in its video$/);
+  const both = withTracks({
+    scenes: [{startMs: 0, endMs: 5_000, assetId: 'clip'}, {startMs: 5_000, endMs: 12_000, assetId: 'long'}]
+      .map((scene) => ({...scene, sourceAudio: {gainDb: 0}})),
+    captions: captions.slice(0, 2),
+  });
+  rejects({...both, assets: [...assets, video('long', 7_000)]}, /Caption 1 at 500ms has a voice, [^\n]+\nCaption 2 at 5000ms has a voice, /);
+});
+
+test('every scene without a voice is named once a video voice is used', () => {
+  const input = spokenClips({sourceAudio: undefined}, {}, {});
+  rejects(input, /but these have none:\n- Scene 1 at 0ms$/);
+  const {voiceAssetId, ...quiet} = captions[1];
+  assert.equal(voiceAssetId, 'voice-2');
+  // 음악이 있어도 목소리가 빠진 장면은 받지 않는다.
+  rejects({
+    ...input, assets: [...input.assets!.slice(0, 3), assets[5]], tracks: {...input.tracks, music, captions: [quiet]},
+  }, /but these have none:\n- Scene 1 at 0ms\n- Scene 2 at 4000ms$/);
+});
