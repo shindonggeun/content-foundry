@@ -191,40 +191,93 @@ for (const width of [360, 1280]) {
   });
 }
 
-test('앱에서 받은 일반 답변도 같은 검토를 거쳐 가짜 공급사 출처로 저장한다', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  await logIn(page);
-  const api = await fixtureApi(page);
-  const channelId = await api.channel('앱 답변 검증 채널');
-  const target = await api.content(channelId, '앱에서 대본 쓰기');
-  await page.goto(`/contents/view?id=${target.contentId}`);
-  await page.getByRole('link', { name: '대본 쓰기', exact: true }).click();
-  await page.getByRole('button', { name: '앱에서 바로', exact: true }).click();
-  await page.getByRole('textbox', { name: '직접 쓴 요청', exact: true }).fill('별을 관측하는 대본을 써 주세요.');
-  await page.getByRole('button', { name: 'GPT로 보내기', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /답변 검토/ })).toBeVisible();
-  const input = page.getByRole('textbox', { name: '내레이션', exact: true }).first();
-  await expect(input).toHaveValue(/가짜 공급사의 답변/);
-  const narration = '별을 찾으려면 하늘이 어두워질 때까지 기다립니다.';
-  await input.fill(narration);
-  const response = page.waitForResponse(value => new URL(value.url()).pathname.endsWith('/drafts') &&
-    value.request().method() === 'POST');
-  await page.getByRole('button', { name: '답변을 초안으로 저장', exact: true }).click();
-  const saved = await response;
-  expect(saved.status()).toBe(201);
-  const request = saved.request().postDataJSON() as DraftSave;
-  const conversation = new URL(saved.url()).pathname.split('/').at(-2);
-  expect(request.contentId).toBe(target.contentId);
-  expect(request.draft?.scenes[0].narration).toBe(narration);
-  const revisionResponse = await page.request.get(`/api/v1/contents/${target.contentId}/revisions/1`);
-  expect(revisionResponse.status()).toBe(200);
-  const revision = await revisionResponse.json() as Revision;
-  expect(revision.source).toMatchObject({
-    conversationId: conversation, messageId: request.messageId, provider: 'FAKE', importedFrom: null,
+for (const width of [360, 1280]) {
+  const failure = width === 360 ? '저장 응답을 잃어도' : '저장이 충돌해도';
+  test(`앱 답변 ${width}px · ${failure} 편집값과 가짜 공급사 출처를 지켜 저장하고 검수로 안내한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await logIn(page);
+    const api = await fixtureApi(page);
+    const channelId = await api.channel('앱 답변 검증 채널');
+    const target = await api.content(channelId, '앱에서 대본 쓰기');
+    const contentApi = `/api/v1/contents/${target.contentId}`;
+    await page.goto(`/contents/view?id=${target.contentId}`);
+    await page.getByRole('link', { name: '대본 쓰기', exact: true }).click();
+    await page.getByRole('button', { name: '앱에서 바로', exact: true }).click();
+    const question = page.getByRole('textbox', { name: '직접 쓴 요청', exact: true });
+    await question.fill('별을 관측하는 대본을 써 주세요.');
+    await page.getByRole('button', { name: 'GPT로 보내기', exact: true }).click();
+    await expect(page.getByRole('heading', { name: /답변 검토/ })).toBeVisible();
+    const input = page.getByRole('textbox', { name: '내레이션', exact: true }).first();
+    await expect(input).toHaveValue(/가짜 공급사의 답변/);
+    const narration = '별을 찾으려면 하늘이 어두워질 때까지 기다립니다.';
+    await input.fill(narration);
+
+    const sent: { body: DraftSave; key?: string; ifMatch?: string; conversation?: string }[] = [];
+    await page.route('**/api/v1/conversations/*/drafts', async route => {
+      const request = route.request();
+      const headers = request.headers();
+      sent.push({
+        body: request.postDataJSON() as DraftSave, key: headers['idempotency-key'], ifMatch: headers['if-match'],
+        conversation: new URL(request.url()).pathname.split('/').at(-2),
+      });
+      if (width === 1280 || sent.length > 1) return route.continue();
+      // 서버에는 저장하고 응답만 잃는다.
+      expect((await route.fetch()).status()).toBe(201);
+      return route.abort('connectionreset');
+    });
+    let following = target.version;
+    if (width === 1280) {
+      const competing = await page.request.patch(contentApi, {
+        headers: { 'X-CSRF-Token': api.csrfToken, 'If-Match': `"${target.version}"` },
+        data: { title: '먼저 저장한 대본', scenes: [{ durationMs: 5000, narration: '달을 봅니다.', caption: '달' }] },
+      });
+      expect(competing.status()).toBe(200);
+      following = (await competing.json() as Content).version;
+    }
+    const save = page.getByRole('button', { name: '답변을 초안으로 저장', exact: true });
+    await save.click();
+    if (width === 360) {
+      await expect(page.getByText(/저장 결과를 확인하지 못했습니다/)).toBeVisible();
+      await expectNoOverflow(page);
+      await page.reload();
+      await expect(input).toHaveValue(narration);
+      expect(sent).toHaveLength(1);
+      await page.getByRole('button', { name: '같은 저장 다시 확인', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: '최신 대본 확인', exact: true }).click();
+      await expect(input).toHaveValue(narration);
+      await expect(save).toBeDisabled();
+      await expectNoOverflow(page);
+      await page.getByRole('button', { name: '최신 버전을 기준으로 편집 계속', exact: true }).click();
+      await expect(input).toHaveValue(narration);
+      await save.click();
+    }
+    await expect(page.getByRole('link', { name: '저장한 대본 검수하기', exact: true }))
+      .toHaveAttribute('href', `/contents/view?id=${target.contentId}#script`);
+    await expect(question).toHaveValue('별을 관측하는 대본을 써 주세요.');
+    await expectNoOverflow(page);
+
+    const [first, second] = sent;
+    expect(sent).toHaveLength(2);
+    expect(second.body).toEqual(first.body);
+    expect([first.ifMatch, second.ifMatch]).toEqual([`"${target.version}"`, `"${following}"`]);
+    expect(first.key).toBeTruthy();
+    if (width === 360) expect(second.key).toBe(first.key);
+    else expect(second.key).not.toBe(first.key);
+    expect(first.body).toMatchObject({ contentId: target.contentId, draft: { scenes: [{ narration }] } });
+
+    const revisionNo = width === 360 ? 1 : 2;
+    const current = await page.request.get(contentApi);
+    expect((await current.json() as Content).currentRevision?.revisionNo).toBe(revisionNo);
+    const saved = await page.request.get(`${contentApi}/revisions/${revisionNo}`);
+    expect(saved.status()).toBe(200);
+    const revision = await saved.json() as Revision;
+    expect(revision.scenes[0].narration).toBe(narration);
+    expect(revision.source).toMatchObject({
+      conversationId: first.conversation, messageId: first.body.messageId, provider: 'FAKE', importedFrom: null,
+    });
   });
-  await expect(page.getByRole('link', { name: '저장한 대본 검수하기', exact: true })).toBeVisible();
-  await expectNoOverflow(page);
-});
+}
 
 for (const width of [360, 1280]) {
   test(`요청 복원 ${width}px · 새로고침, 앱 전환과 뒤로 가기에서 소재별로 분리한다`, async ({ page }) => {
