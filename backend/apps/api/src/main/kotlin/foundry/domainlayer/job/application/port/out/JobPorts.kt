@@ -22,7 +22,9 @@ import java.util.UUID
  * 다른 트랜잭션이 잠근 작업은 기다리지 않고 건너뛰고, 이 빌드가 모르는 종류의 작업은 건드리지 않는다.
  */
 interface JobStore {
-    /** 바로 실행할 수 있는 작업을 만든다. */
+    /**
+     * 바로 실행할 수 있는 작업을 만든다. 같은 주제에 끝나지 않은 조사 작업이 있으면 [JobStateConflictException] 이다.
+     */
     fun insertReady(job: NewJob): Job
 
     /**
@@ -40,10 +42,16 @@ interface JobStore {
     fun find(channelId: UUID, jobId: UUID): Job?
 
     /**
-     * 채널의 작업을 [after] 다음부터 [limit] 개까지 시도 이력과 함께. [status] 와 [contentId] 는 null 이면 거르지 않는다.
-     * [contentId] 는 그 콘텐츠의 모든 revision 의 작업이다. 이 빌드가 모르는 종류의 작업은 뺀다.
+     * 채널의 작업을 [after] 다음부터 [limit] 개까지 시도 이력과 함께. [status], [contentId], [topicId] 는 null 이면 거르지
+     * 않는다. [contentId] 는 그 콘텐츠의 모든 revision 의 작업이고, [topicId] 는 그 주제가 대상인 작업이다. 이 빌드가 모르는
+     * 종류의 작업은 뺀다.
      */
-    fun findByChannel(channelId: UUID, status: JobStatus?, contentId: UUID?, after: JobPosition?, limit: Int): List<Job>
+    fun findByChannel(
+        channelId: UUID, status: JobStatus?, contentId: UUID?, topicId: UUID?, after: JobPosition?, limit: Int,
+    ): List<Job>
+
+    /** 주제에 아직 끝나지 않은 [type] 작업이 있다. 사람을 기다리는 작업도 끝나지 않은 것이다. */
+    fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
     fun lock(jobId: UUID): LockedJob?
@@ -62,7 +70,10 @@ interface JobStore {
     /** [job] 이 lease 를 아직 갖고 있으면 작업과 시도를 [end] 로 닫는다. 잃었으면 아무것도 바꾸지 않고 null. */
     fun finish(job: AcceptedJob, end: AttemptEnd): Job?
 
-    /** [lock] 으로 잠근 작업을 새 generation 의 READY 로 바꾼다. 남은 시도가 없으면 하나 늘린다. */
+    /**
+     * [lock] 으로 잠근 작업을 새 generation 의 READY 로 바꾼다. 남은 시도가 없으면 하나 늘린다. 끝난 조사 작업을 다시 열려는데
+     * 같은 주제의 다른 조사 작업이 끝나지 않았으면 [JobStateConflictException] 이다.
+     */
     fun redispatch(jobId: UUID): Job
 
     /**

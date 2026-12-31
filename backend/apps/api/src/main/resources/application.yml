@@ -126,6 +126,10 @@ foundry:
   first-review:
     # 완성본을 합성할 worker 를 올린 뒤에 켠다. 꺼져 있으면 조회만 되고 접수는 409 다. 켜 두고 worker 가 없으면 작업이 쌓인다
     accept: ${FIRST_REVIEW_ACCEPT:false}
+  # 주제의 조사 작업 접수. API 만 읽는다
+  research:
+    # 조사할 worker 를 올린 뒤에 켠다. 아직 그 handler 가 없어 켜면 작업이 READY 로 남는다. 꺼져 있으면 접수는 409 다
+    accept: ${RESEARCH_JOB_ACCEPT:false}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

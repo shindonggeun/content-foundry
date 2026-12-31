@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
@@ -159,8 +160,9 @@ class JobListPostgresTest @Autowired constructor(
     }
 
     /** 화면이 진행 스트림의 사건마다 읽으므로 채널에 쌓인 작업을 훑으면 안 된다. */
-    @Test
-    fun `the jobs of a content are found by its revisions`() {
+    @ParameterizedTest
+    @CsvSource("contentId, jobs_revision_created_idx", "topicId, jobs_topic_created_idx")
+    fun `the jobs of a content or a topic are found by their index`(filter: String, index: String) {
         val run = session.startRun(port, channel)
         val plan = beans.getBean(TransactionTemplate::class.java).execute { transaction ->
             transaction.setRollbackOnly()
@@ -172,15 +174,15 @@ class JobListPostgresTest @Autowired constructor(
                 """,
             ).param(run).update()
             jdbc.sql("ANALYZE jobs").update()
-            jdbc.sql("EXPLAIN ${listSql(byContent = true)}").params(
+            jdbc.sql("EXPLAIN ${listSql(byContent = filter == "contentId", byTopic = filter == "topicId")}").params(
                 mapOf(
-                    "channelId" to channel, "types" to "DISCOVERY_RUN", "status" to null, "contentId" to UUID.randomUUID(),
+                    "channelId" to channel, "types" to "DISCOVERY_RUN", "status" to null, filter to UUID.randomUUID(),
                     "afterCreatedAt" to OffsetDateTime.parse("9999-01-01T00:00:00Z"), "afterId" to UUID(-1, -1), "limit" to 21,
                 ),
             ).query { rs, _ -> rs.getString(1) }.list().joinToString("\n")
         }.orEmpty()
         // 다른 테스트가 남긴 작업 수에 따라 Index Scan 이나 Bitmap Index Scan 이 된다
-        assertTrue("jobs_revision_created_idx" in plan, plan)
+        assertTrue(index in plan, plan)
         assertFalse("Seq Scan on jobs" in plan, plan)
     }
 

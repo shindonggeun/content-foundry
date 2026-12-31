@@ -15,6 +15,7 @@ import foundry.domainlayer.conversation.application.service.AnswerService
 import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
 import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
 import foundry.domainlayer.discovery.application.port.out.FeedPort
+import foundry.domainlayer.discovery.application.port.out.ResearchAcceptance
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
 import foundry.domainlayer.job.adapter.`in`.kafka.JobHandlers
@@ -60,6 +61,7 @@ import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.context.ConfigurableApplicationContext
+import org.springframework.core.env.StandardEnvironment
 import org.springframework.kafka.listener.KafkaMessageListenerContainer
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
 import org.springframework.security.core.userdetails.UserDetailsService
@@ -253,6 +255,27 @@ class RoleStartupTest {
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.text" in it.message.orEmpty() }, "$failure")
     }
 
+    /** 조사할 handler 가 없는 동안 켜면 작업이 쌓인다. */
+    @ParameterizedTest
+    @CsvSource("'', false", "false, false", "true, true")
+    fun `api accepts research only when it is told to`(value: String, accepted: Boolean) =
+        start("api", "--RESEARCH_JOB_ACCEPT=$value", "--spring.flyway.enabled=false").use { context ->
+            assertEquals(accepted, context.getBean(ResearchAcceptance::class.java).isOn())
+            // backend/.env 에 적은 값과 관계없이, 아무 데도 적지 않으면 꺼져 있다
+            val setting = "foundry.research.accept"
+            val file = context.environment.propertySources.first { "application.yml" in it.name && it.containsProperty(setting) }
+            assertEquals("false", StandardEnvironment().resolvePlaceholders("${file.getProperty(setting)}"))
+        }
+
+    /** 잘못 적은 값을 꺼진 것으로 읽지 않는다. */
+    @Test
+    fun `api does not start when it cannot read whether research is accepted`() {
+        val failure = assertThrows(Exception::class.java) {
+            start("api", "--RESEARCH_JOB_ACCEPT=yep", "--spring.flyway.enabled=false").close()
+        }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.research" in it.message.orEmpty() }, "$failure")
+    }
+
     /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */
     @Test
     fun `cli does not need the login settings of the api`(@TempDir home: Path) =
@@ -284,7 +307,7 @@ class RoleStartupTest {
 
     /** 뜨기만 하고 아무 명령도 받지 않는 worker 를 막는다. */
     @ParameterizedTest
-    @ValueSource(strings = ["RENDER_FINAL", "DISCOVERY_RUN,RENDER_FINAL", "RENDER", ","])
+    @ValueSource(strings = ["RENDER_FINAL", "DISCOVERY_RUN,RENDER_FINAL", "TOPIC_RESEARCH", "RENDER", ","])
     fun `worker does not start with a type it cannot run`(types: String) {
         val failure = assertThrows(Exception::class.java) {
             start("worker", "--PROVIDER_MODE=fake", "--WORKER_TYPES=$types").close()

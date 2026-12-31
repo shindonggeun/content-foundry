@@ -92,12 +92,13 @@ class JobService(
         channelId: UUID,
         status: JobStatus?,
         contentId: UUID?,
+        topicId: UUID?,
         after: JobPosition?,
         limit: Int,
     ): JobPage {
         access.require(actor, channelId, ChannelAction.VIEW)
         val canControl = canControl(actor, channelId)
-        val found = jobs.findByChannel(channelId, status, contentId, after, limit + 1)
+        val found = jobs.findByChannel(channelId, status, contentId, topicId, after, limit + 1)
         val items = found.take(limit)
         val last = items.lastOrNull()?.takeIf { found.size > limit }
         return JobPage(items.map { JobWithActions(it, actions(it, canControl)) }, last?.let { JobPosition(it.createdAt, it.id) })

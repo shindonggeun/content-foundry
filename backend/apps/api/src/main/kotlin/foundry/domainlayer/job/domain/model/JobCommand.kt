@@ -17,7 +17,7 @@ data class JobCommand(
     val contentId: UUID? = null,
 )
 
-/** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. 채널이 대상이면 [revisionId] 와 [scriptApprovalId] 가 null 이다. */
+/** 잠근 작업 행. [due] 는 DB 시각으로 판정한 값이다. revision 이 대상이 아니면 [revisionId] 와 [scriptApprovalId] 가 null 이다. */
 data class LockedJob(
     val channelId: UUID,
     val type: JobType,

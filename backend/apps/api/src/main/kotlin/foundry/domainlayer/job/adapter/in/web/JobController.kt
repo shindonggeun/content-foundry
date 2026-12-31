@@ -47,6 +47,7 @@ class JobResponse(
     val jobId: UUID,
     val channelId: UUID,
     val subjectType: String,
+    val topicId: UUID?,
     val contentId: UUID?,
     val revisionId: UUID?,
     val type: String,
@@ -92,6 +93,7 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
         @PathVariable channelId: String,
         @RequestParam(required = false) status: String?,
         @RequestParam(required = false) contentId: String?,
+        @RequestParam(required = false) topicId: String?,
         @RequestParam(required = false) cursor: String?,
         @RequestParam(required = false) limit: String?,
     ): JobPageResponse {
@@ -100,6 +102,7 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
             parseUuid("channelId", channelId),
             status?.let(::parseStatus),
             contentId?.let { parseUuid("contentId", it) },
+            topicId?.let { parseUuid("topicId", it) },
             cursor?.let { parseTimeCursor(it, ::JobPosition) },
             parseLimit(limit),
         )
@@ -168,7 +171,12 @@ class JobController(private val jobs: JobService, private val json: JsonMapper) 
     private fun Job.toResponse(actions: JobActions) = JobResponse(
         jobId = id,
         channelId = channelId,
-        subjectType = if (revision == null) "CHANNEL" else "REVISION",
+        subjectType = when {
+            revision != null -> "REVISION"
+            topic != null -> "TOPIC"
+            else -> "CHANNEL"
+        },
+        topicId = topic?.id,
         contentId = revision?.contentId,
         revisionId = revision?.id,
         type = type.name,
