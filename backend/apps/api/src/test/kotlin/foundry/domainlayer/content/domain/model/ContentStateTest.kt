@@ -13,9 +13,9 @@ import java.util.UUID
 class ContentStateTest {
     /** 현재 | 다음 | 새 revision 을 저장하면(빈칸은 저장할 수 없음) */
     private val table = """
-        DRAFT                     | RESEARCH_READY            | DRAFT
-        RESEARCH_READY            | CLAIMS_VERIFIED           | RESEARCH_READY
-        CLAIMS_VERIFIED           | SCRIPT_READY              | CLAIMS_VERIFIED
+        DRAFT                     | RESEARCH_READY AWAITING_SCRIPT_REVIEW  | DRAFT
+        RESEARCH_READY            | CLAIMS_VERIFIED AWAITING_SCRIPT_REVIEW | RESEARCH_READY
+        CLAIMS_VERIFIED           | SCRIPT_READY AWAITING_SCRIPT_REVIEW    | CLAIMS_VERIFIED
         SCRIPT_READY              | AWAITING_SCRIPT_REVIEW    | SCRIPT_READY
         AWAITING_SCRIPT_REVIEW    | SCRIPT_READY ASSETS_PENDING | SCRIPT_READY
         ASSETS_PENDING            | RENDER_READY              | SCRIPT_READY
@@ -53,6 +53,19 @@ class ContentStateTest {
             assertEquals(state == ContentState.AWAITING_SCRIPT_REVIEW, state.canMoveTo(next), "$state")
             // 다시 저장해도 같은 자리다
             assertEquals(next, next.afterNewRevision(), "$state")
+        }
+    }
+
+    /** P3-50. 검수를 지난 대본은 요청하지 않고 다시 결정한다. */
+    @Test
+    fun `review is requested only before the script is reviewed`() {
+        val requested = ContentState.entries.associateWith { it.afterReviewRequest() }.filterValues { it != null }
+        val before = listOf("DRAFT", "RESEARCH_READY", "CLAIMS_VERIFIED", "SCRIPT_READY", "AWAITING_SCRIPT_REVIEW")
+        assertEquals(before.associateWith { "AWAITING_SCRIPT_REVIEW" }, requested.entries.associate { "${it.key}" to "${it.value}" })
+        // 표가 허용하는 전이이고, 이미 기다리면 제자리다. 새 대본을 저장할 수 있는 상태를 벗어나지 않는다
+        requested.forEach { (state, next) ->
+            assertTrue(next == state || state.canMoveTo(checkNotNull(next)), "$state")
+            assertTrue(!state.canReviewScriptAgain() && state.afterNewRevision() != null, "$state")
         }
     }
 

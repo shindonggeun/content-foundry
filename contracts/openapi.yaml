@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수(/api/v1/topics/{topicId}/research-jobs), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수(/api/v1/topics/{topicId}/research-jobs), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -1199,7 +1199,7 @@ paths:
       tags: [contents]
       summary: 콘텐츠의 제작 과정. 오래된 것부터
       description: |
-        지금은 콘텐츠 생성(CONTENT_CREATED), revision 저장(CONTENT_REVISION_CREATED), 대본의 승인과 재승인, 반려(SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED)를 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
+        지금은 콘텐츠 생성(CONTENT_CREATED), revision 저장(CONTENT_REVISION_CREATED), 대본 검수의 요청(SCRIPT_REVIEW_REQUESTED), 대본의 승인과 재승인, 반려(SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED)를 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
         제목, 대본, 프롬프트, 행위자는 담지 않는다. 기록이 없으면 빈 목록이다.
       x-phase: P1
       parameters:
@@ -2797,6 +2797,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /api/v1/revisions/{revisionId}/script-review-requests:
+    post:
+      operationId: requestScriptReview
+      tags: [approvals]
+      summary: 대본 검수 요청
+      description: |
+        현재 revision 의 검수를 요청해 콘텐츠를 AWAITING_SCRIPT_REVIEW 로 옮긴다. EDITOR 이상이 할 수 있다. revision 조회가 준 revisionNo 와 scriptSubjectHash 를 subjectVersion 과 subjectHash 로 보낸다.
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY 에서 받고 콘텐츠의 version 이 1 오른다. 이미 AWAITING_SCRIPT_REVIEW 면 아무것도 바꾸지 않고 지금 값을 답한다. 검수를 지난 대본은 요청하지 않고 approveScript 로 다시 결정한다.
+        승인이 아니다. 근거 승인이나 음성 설정이 갖춰졌는지는 보지 않고, 승인할 때 본다.
+        같은 요청 키로 다시 보내면 처음의 200 을 그대로 답한다. 그 뒤 상태가 바뀌었을 수 있으므로 콘텐츠를 다시 읽는다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScriptReviewRequest' }
+      responses:
+        '200':
+          description: 검수를 기다리는 콘텐츠
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestedScriptReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT, 현재 revision 이 아니거나 subjectVersion, subjectHash 가 지금과 다르면 APPROVAL_STALE, 검수를 지났거나 끝난 콘텐츠면 CONTENT_STATE_CONFLICT, 콘텐츠나 채널을 보관했으면 이미 검수를 기다려도 CONTENT_STATE_CONFLICT. 이 순서로 본다
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/revisions/{revisionId}/script-approvals:
     post:
       operationId: approveScript
@@ -4706,7 +4741,7 @@ components:
           type: string
           maxLength: 64
           pattern: '^[A-Z][A-Z0-9_]+$'
-          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED, SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED]
+          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED, SCRIPT_REVIEW_REQUESTED, SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED]
         traceId: { description: 이 기록을 남긴 요청이나 작업의 추적 ID, type: string, minLength: 1, maxLength: 128 }
         revisionNo: { description: revision 의 기록이 아니면 null, type: [integer, 'null'], minimum: 1 }
     ContentHistoryPage:
@@ -5775,6 +5810,23 @@ components:
           description: 검수한 대상의 해시. 현재 해시와 다르면 409 APPROVAL_STALE
           $ref: '#/components/schemas/Sha256'
         notes: { description: 줄바꿈 말고는 제어 문자를 받지 않는다. 보이지 않는 태그 문자와 방향 제어 문자도 받지 않는다. null 은 보내지 않은 것과 같다, type: [string, 'null'], minLength: 1, maxLength: 2000, pattern: '\S' }
+    ScriptReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [subjectVersion, subjectHash]
+      properties:
+        subjectVersion: { $ref: '#/components/schemas/ApprovalRequest/properties/subjectVersion' }
+        subjectHash: { $ref: '#/components/schemas/ApprovalRequest/properties/subjectHash' }
+    RequestedScriptReview:
+      type: object
+      required: [contentId, revisionId, state, version]
+      properties:
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        state:
+          description: 답할 때 AWAITING_SCRIPT_REVIEW 였다
+          $ref: '#/components/schemas/ContentState'
+        version: { description: 콘텐츠 상세의 version 과 같은 값, type: integer, minimum: 1 }
     ScriptApprovalRequest:
       type: object
       additionalProperties: false

@@ -79,7 +79,7 @@ import java.util.concurrent.TimeUnit
 
 private const val NOTE = "첫 장면을 다시 봐 주세요"
 
-/** 대본 승인과 재승인. P1-14, P1-15, P3-36. 검수 대기 상태는 아직 API 로 만들 수 없어 SQL 로 바꾼다. */
+/** 대본 승인과 재승인. P1-14, P1-15, P3-36. 검수 대기 상태는 SQL 로 바꾼다. 요청하는 API 는 [ScriptReviewRequestPostgresTest] 가 본다. */
 @PostgresApiTest
 class ScriptApprovalPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
