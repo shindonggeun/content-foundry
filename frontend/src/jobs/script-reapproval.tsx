@@ -328,7 +328,10 @@ function Decisions({
           {/* 이유의 종류는 응답에 없다. 문장을 읽어 가르지 않고, 있을 수 있는 이유의 화면을 함께 둔다 */}
           {invalid && (
             <>
-              <p>근거가 이유이면 연결한 근거를 확인하세요. 근거를 승인하는 화면은 아직 없습니다.</p>
+              <p>
+                근거가 이유이면 근거 화면에서 승인할 수 있는지 확인하고 승인하세요. 이 대본에 연결한 조사 회차가 최근 회차가 아니면 최근 회차를
+                승인해도 이 이유는 남습니다.
+              </p>
               <Link href={`/topics/research?id=${content.topic.topicId}&content=${content.contentId}`} className={button}>
                 연결한 근거 확인하기
               </Link>
