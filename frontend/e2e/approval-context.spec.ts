@@ -30,7 +30,8 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
     } });
     if (path === '/channels') return route.fulfill({ json: { items: [{ channelId, slug: 'history' }], nextCursor: null } });
     if (path === `/channels/${channelId}/production-settings`) return route.fulfill({ json: {
-      channelId, usingDefaults: false, settings: { productionModePriority: ['AI_VIDEO_INCLUDED', 'IMAGE_CENTRIC'] },
+      channelId, version: 4, usingDefaults: false, voiceSourceChosen: true,
+      settings: { voiceSource: 'SCENE_VIDEO', voiceId: null, productionModePriority: ['AI_VIDEO_INCLUDED', 'IMAGE_CENTRIC'] },
     } });
     if (path === `/contents/${contentId}`) return route.fulfill({ json: {
       contentId, channelId, topic, currentRevision: current, createdAt, updatedAt: createdAt,
@@ -42,6 +43,7 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
     }
     if (path.endsWith('/script-approvals')) {
       expect(path).toBe(`/revisions/${current.revisionId}/script-approvals`);
+      if (request.method() === 'GET') return route.fulfill({ json: { items: [], effectiveApprovalId: null, reapproval: null } });
       expect(request.method()).toBe('POST');
       expect(request.headers()['x-csrf-token']).toBe(csrfToken);
       const key = request.headers()['idempotency-key'];
@@ -50,6 +52,7 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
       keys.push(key);
       expect(request.postDataJSON()).toEqual({
         decision: 'APPROVE', subjectVersion: current.revisionNo, subjectHash: current.scriptSubjectHash,
+        productionSettingsVersion: 4,
       });
       if (keys.length === 1) {
         current = versions[1];
@@ -132,7 +135,10 @@ for (const width of [360, 1280]) {
         } });
       }
       if (path === `/revisions/${revisionId}/script-approvals`) {
-        const { subjectHash } = request.postDataJSON();
+        if (request.method() === 'GET') return route.fulfill({ json: { items: [], effectiveApprovalId: null, reapproval: null } });
+        const { subjectHash, productionSettingsVersion } = request.postDataJSON();
+        // 이 시험의 제작 설정은 404 다. 모르는 버전을 지어내지 않는다
+        expect(productionSettingsVersion).toBeUndefined();
         sent.push({ hash: subjectHash, key: request.headers()['idempotency-key'] });
         if (subjectHash !== hash) {
           return route.fulfill({ status: 409, json: { code: 'APPROVAL_STALE', message: '대상 변경', details: [], traceId: 'test' } });

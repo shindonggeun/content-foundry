@@ -38,6 +38,7 @@ for (const width of [360, 1280]) {
         scenes: [{ sceneId: randomUUID(), seq: 1, narration: '문장', caption: '자막', durationMs: 5000, imagePrompt: null, videoPrompt: 'pan' }],
       } });
       if (path === `/revisions/${revisionId}/script-approvals`) {
+        if (request.method() === 'GET') return route.fulfill({ json: { items: [], effectiveApprovalId: null, reapproval: null } });
         version = 2;
         return route.fulfill({ status: 201, json: {} });
       }

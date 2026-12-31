@@ -13,6 +13,7 @@ afterEach(() => void vi.useRealTimers());
 const REVISION_ID = revision().revisionId;
 const VIEW = `GET /api/v1/contents/${CONTENT_ID}`;
 const PLANS = `POST /api/v1/revisions/${REVISION_ID}/generation-plans`;
+const DECISIONS = `GET /api/v1/revisions/${REVISION_ID}/script-approvals`;
 const HOUR = 3_600_000;
 const inFuture = (ms = HOUR) => new Date(Date.now() + ms).toISOString();
 
@@ -39,6 +40,7 @@ function open(answer: () => Response | Promise<Response>, values: Partial<Conten
     [VIEW]: () => reply(200, server.content),
     [`${VIEW}/revisions/3`]: () => reply(200, revision()),
     [`${VIEW}/revisions/2`]: () => reply(200, { ...revision(), revisionNo: 2 }),
+    [DECISIONS]: () => reply(200, { items: [], effectiveApprovalId: null, reapproval: null }),
     [PLANS]: answer,
   });
   const app = renderApp(<ContentView />);
@@ -158,6 +160,7 @@ test('한도에 맞지만 우선순위에 없는 안은 고를 안이 없는 것
   const { user } = open(() => reply(200, plans({ selectedMode: null })));
   await user.click(await checkButton());
   await screen.findByText(/한도에 맞는 안\(이미지 중심\)이 대본을 승인할 때의 채널 제작 우선순위에 없습니다/);
+  screen.getByText(/제작 우선순위만 바꾼 것은 고치지 않고 다시 승인할 수 없습니다/);
   card('이미지 중심').getByText('확인한 때 한도에 맞음');
   expect(screen.queryByText(/확인된 안이 없습니다|가장 높은 안/)).toBeNull();
 });
@@ -329,7 +332,7 @@ test.each(['VERSION_CONFLICT', 'APPROVAL_STALE', 'CONTENT_STATE_CONFLICT'] as co
   await screen.findByText(/진행 버전 5/);
   await errorCode(code);
   expect(sent()).toHaveLength(1);
-  expect(screen.queryAllByText(/새 버전으로 저장해 다시 승인받아야/)).toHaveLength(code === 'APPROVAL_STALE' ? 1 : 0);
+  expect(screen.queryAllByText(/대본을 고치지 않고 그곳에서 다시 승인할 수 있습니다/)).toHaveLength(code === 'APPROVAL_STALE' ? 1 : 0);
   // 대본 버전은 그대로라 검수 비교를 다시 띄우지 않는다
   expect(screen.queryByText(/검수한 버전/)).toBeNull();
   api.routes[PLANS] = () => reply(200, plans({ contentVersion: 5 }));

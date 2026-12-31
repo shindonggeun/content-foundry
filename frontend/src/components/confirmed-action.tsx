@@ -20,6 +20,8 @@ type Props<T> = {
   children: ReactNode;
   /** 지금 할 수 없으면 버튼만 감춘다. 방금 실패한 이유는 남는다. */
   available?: boolean;
+  /** 사람이 확인할 것이 아직 다 보이지 않았으면 false 다. 보내는 버튼만 막는다. */
+  ready?: boolean;
   /** 사람이 확인하는 대상의 상태. 달라지면 앞에서 받은 확인을 쓰지 않는다. */
   target?: string;
   /** 재인증에 걸린 시간 동안 대상이 바뀌었는지 보내기 직전에 다시 읽는다. */
@@ -39,7 +41,7 @@ type Props<T> = {
  * 아무것도 바꾸지 않음) 그 자리에서 코드를 받아, 이미 확인받은 이 동작만 한 번 이어서 보낸다
  */
 export function ConfirmedAction<T>(props: Props<T>) {
-  const { label, describedBy, children, available = true, target = '', readTarget, alwaysRead, send, onSuccess, onError, hint, onBusyChange } = props;
+  const { label, describedBy, children, available = true, ready = true, target = '', readTarget, alwaysRead, send, onSuccess, onError, hint, onBusyChange } = props;
   const client = useQueryClient();
   const { csrfToken, mfa } = useSession();
   const [opened, setOpened] = useState<{ step: 'confirm' | 'code'; target: string } | null>(null);
@@ -162,8 +164,8 @@ export function ConfirmedAction<T>(props: Props<T>) {
               <button
                 type="button"
                 className={`${primaryButton} aria-disabled:opacity-60`}
-                aria-disabled={pending}
-                onClick={() => void run(csrfToken)}
+                aria-disabled={pending || !ready}
+                onClick={() => ready && void run(csrfToken)}
               >
                 {pending ? '보내는 중' : label}
               </button>

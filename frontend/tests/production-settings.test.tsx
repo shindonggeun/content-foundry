@@ -410,7 +410,7 @@ describe('음성 방식', () => {
     expect(checked()).toEqual([]);
     expect(status()).toContain(`아직 고르지 않았습니다. 음색이 ${has} 지금 적용되는 방식은 ‘${name}’입니다`);
     expect(status()).not.toContain('승인할 수 없습니다');
-    voices().getByText(/기능은 아직 없습니다. 바꾼 값은 새로 승인하는 대본부터 적용됩니다. 이미 승인한 대본은/);
+    voices().getByText(/기능은 아직 없습니다. 바꾼 값은 새로 승인하는 대본부터 적용됩니다. 이미 승인한 대본은.*콘텐츠 화면에서 대본을 고치지 않고 바꾼 음성으로 다시 승인/);
     voices().getByText(/영상 프롬프트는 아직 소리 없는 영상용/);
     screen.getByText(new RegExp(`음성 방식 고르지 않음 · 지금은 ${name}`));
   });

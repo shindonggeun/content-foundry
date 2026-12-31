@@ -273,8 +273,10 @@ for (const width of [360, 1280]) {
       await page.route('**/api/v1/revisions/*/script-approvals', (route) => {
         const request = route.request();
         expect(request.url()).toContain(ids[revisionNo - 1]);
+        // 승인한 뒤의 화면은 다시 승인할 것이 있는지 읽는다
+        if (request.method() === 'GET') return route.fulfill({ json: { items: [], effectiveApprovalId: null, reapproval: null } });
         expect(request.headers()['idempotency-key']).toBeTruthy();
-        expect(request.postDataJSON()).toEqual({ decision: 'APPROVE', subjectVersion: revisionNo, subjectHash: String(revisionNo).repeat(64) });
+        expect(request.postDataJSON()).toEqual({ decision: 'APPROVE', subjectVersion: revisionNo, subjectHash: String(revisionNo).repeat(64), productionSettingsVersion: 1 });
         if (++sends === 1) {
           revisionNo = 2;
           return route.fulfill(conflict(width === 360 ? 'APPROVAL_STALE' : 'VERSION_CONFLICT'));

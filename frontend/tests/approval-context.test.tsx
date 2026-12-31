@@ -39,7 +39,7 @@ test('버전 해시가 다른 소재와 설정은 표시하지 않고 승인 권
   const script = { ...revision(), revisionNo: 1 };
   const api = stubApi(auth);
   const { client } = renderApp(
-    <ScriptReview revision={script} canApprove={false} onRefresh={() => {}} onDenied={() => {}} />,
+    <ScriptReview revision={script} channelId={CHANNEL_ID} canApprove={false} onRefresh={() => {}} onDenied={() => {}} />,
   );
   client.setQueryData(['content', session().user.userId, script.contentId], withScript('다른 소재', {
     currentRevision: { ...script, contentHash: 'd'.repeat(64) },
