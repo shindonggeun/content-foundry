@@ -408,6 +408,33 @@ it.each(['  {"title":"덜 쓴 답변",\r\n  ', '{"title":"제목","scenes":[{"du
   },
 );
 
+it('제작안 미리보기는 장면마다 제목, 계획 시간과 읽을 문장을 순서대로 보이고 연출은 접어 둔다', async () => {
+  const api = fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), [
+    '### SCENE 01 | 00:00~00:08 | 첫 질문', '나레이션: 하나.\n  이어 읽기.', '영상: 바다', '강조 자막: 내 위치는?',
+    '### SCENE 02 | 00:08~00:13 | 신호 비교', '내레이션: 둘째 문장', '효과음 및 전환: 알림음',
+    '### SCENE 03 | 00:13~00:16', '영상: 달',
+  ].join('\n'));
+  const preview = within(screen.getByRole('region', { name: '제작안 미리보기' }));
+  const next = preview.getByRole('button', { name: '다음 · 장면 검토하기' });
+  const items = preview.getAllByRole('heading', { name: /^장면 0/ }).map(heading => heading.closest('li')!);
+  expect(items.map(item => [...item.children].filter(child => child.tagName !== 'DETAILS').map(child => child.textContent))).toEqual([
+    ['장면 01 · 첫 질문', '00:00~00:08 · 계획 8초 · 추정 낭독 2.2초', '하나.\n  이어 읽기.'],
+    ['장면 02 · 신호 비교', '00:08~00:13 · 계획 5초 · 추정 낭독 0.8초', '둘째 문장'],
+    ['장면 03', '00:13~00:16 · 계획 3초 · 추정 낭독 확인 필요', '내레이션이 없습니다.'],
+  ]);
+  for (const item of items) {
+    expect(next.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(item.querySelector('details')?.open).toBe(false);
+  }
+  expect(preview.getByText('전체 계획 시간').nextElementSibling?.textContent).toBe('16초');
+  expect(preview.getByText('입력된 문장 낭독 추정').nextElementSibling?.textContent).toBe('3초');
+  preview.getByText('장면 03 · 내레이션');
+  expect(api.callsTo(patch)).toHaveLength(0);
+});
+
 it('제작안의 빠진 두 필드만 채워 원문 복원 후 저장해도 정상 장면과 제작 정보는 섞이지 않는다', async () => {
   const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
   renderApp(<ScriptsPage />);
