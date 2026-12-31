@@ -1,6 +1,7 @@
 package foundry.domainlayer.text.adapter.out.chatgpt
 
 import com.sun.net.httpserver.HttpExchange
+import foundry.domainlayer.connection.adapter.`in`.cli.captureChatGptOutput
 import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
 import foundry.domainlayer.connection.adapter.out.chatgpt.OAuthClient
 import foundry.domainlayer.connection.application.service.ChatGptAccess
@@ -289,7 +290,7 @@ class ChatGptTextTest : ChatGptFixture() {
         assertEquals(reason, failed.reason)
         assertNull(failed.limit)
         assertEquals(1, server.responseRequests.size)
-        assertTrue("HTTP $status 사유 $reason" in output.all, output.all)
+        assertTrue("HTTP $status 사유 $reason" in output.all)
         if (code != null) assertFalse(code in output.all)
         assertEquals(ConnectionStatus.CONNECTED, store.find()!!.status, "연결 상태는 바꾸지 않는다")
     }
@@ -309,6 +310,54 @@ class ChatGptTextTest : ChatGptFixture() {
         connect()
         respond(event, COMPLETED)
         assertEquals(reason, readFailure(start()).reason)
+    }
+
+    private val tokenMarker = "redaction-stream-token-731"
+    private val accountMarker = "redaction-stream-account-824"
+    private val conversationMarker = "redaction-stream-conversation-956"
+
+    private fun assertRedacted(text: String) {
+        assertFalse(tokenMarker in text, "스트림 토큰 노출")
+        assertFalse(accountMarker in text, "스트림 계정 식별자 노출")
+        assertFalse(conversationMarker in text, "스트림 대화 원문 노출")
+    }
+
+    // 매개변수는 테스트 보고서에 표시되므로 오류 본문은 테스트 안에서만 만든다.
+    @ParameterizedTest
+    @ValueSource(strings = ["error", "response.failed"])
+    fun `stream errors after partial text log only the local failure`(type: String, output: CapturedOutput) {
+        connect()
+        val error = Contracts.json.writeValueAsString(
+            mapOf(
+                "code" to "server_error", "message" to conversationMarker,
+                "access_token" to tokenMarker, "account_id" to accountMarker,
+            ),
+        )
+        val event = if (type == "error") """{"type":"error","error":$error}"""
+        else """{"type":"response.failed","response":{"error":$error}}"""
+        respond(delta(conversationMarker), event, COMPLETED)
+        val diagnostics = captureChatGptOutput {
+            start().use { stream ->
+                val partial = stream.next(WAIT)
+                assertTrue(partial is TextEvent.Delta && partial.text == conversationMarker, "부분 응답이 다릅니다")
+                val failed = readFailure(stream)
+                assertEquals(TextFailure.PROVIDER_ERROR, failed.reason)
+                assertNull(failed.limit)
+                assertTrue(stream.next(Duration.ZERO) == null, "오류 뒤에 추가 사건이 있습니다")
+            }
+        }
+        assertEquals(1, server.responseRequests.size)
+        assertTrue("HTTP 200 사유 PROVIDER_ERROR" in diagnostics)
+        assertRedacted(diagnostics)
+        assertRedacted(output.all)
+    }
+
+    @Test
+    fun `stream redaction failures omit the captured log from diagnostics`() {
+        for (marker in listOf(tokenMarker, accountMarker, conversationMarker)) {
+            val failure = assertThrows<AssertionError> { assertRedacted("응답 오류 $marker") }
+            assertRedacted(failure.stackTraceToString())
+        }
     }
 
     @Test
