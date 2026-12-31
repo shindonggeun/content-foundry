@@ -161,7 +161,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
 | `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
-| `RESEARCH_JOB_ACCEPT` | | 주제의 조사 작업 접수(#48). `true`일 때만 받는다. 조사할 worker가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
+| `RESEARCH_JOB_ACCEPT` | | 주제의 조사 작업 접수(#48). `true`일 때만 받는다. 조사를 끝까지 하는 worker가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
@@ -171,7 +171,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 [담당 경로와 선행 조건](infra-ownership.md#배포와-공유-자원)을 기준으로 기존 설정과 필요한 차이만 요청한다.
 
-- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API 4개, worker 12개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 31개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
+- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API 4개, worker 16개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 35개다. 조사 작업을 넣으면서 worker가 12개에서 16개로 늘었고, 조사를 끈 worker도 16개를 연다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
 - API와 화면만 신뢰 프록시 대역을 공유한다. API는 호스트에 공개하지 않고, 화면 포트는 nginx에서만 닿아야 한다. 같은 서버의 다른 컨테이너에서도 차단을 확인한다. 우회 접속은 로그인 시도 제한에 쓰는 주소를 위조할 수 있다. 내부 구간을 신뢰할 수 없으면 VPN이나 TLS가 필요하다. 토큰 볼륨은 UID 10001로 제한하고 백업에서 제외한다.
 - 구독 웹 검색은 V26으로 `web_searches_provider` 제약을 확장하고 모든 API를 새 버전으로 교체한 뒤 운영자 승인으로 켠다. 기존 API는 새 제공자 값을 읽지 못한다. 중단할 때는 새 버전에서 `SEARCH_PROVIDER=off`로 재기동하고 기록과 제약을 유지한다. [모델 정책과 호출 한도](chatgpt-connection.md#웹-검색-선택)를 확인한다.
 - `searxng`를 켜려면 내부 SearXNG의 JSON 응답과 API 접근이 필요하다. 원문 읽기는 DNS와 외부 HTTP·HTTPS만 허용하고 내부망과 자기 공인 주소를 차단한다. DB, 저장소와 검색 등 필요한 내부 목적지만 예외로 요청한다.
@@ -359,7 +359,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성, 장면, 합성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
 | `WORKER_TYPES` | | | 선택 | 받을 작업 종류를 쉼표로 잇는다(예: `DISCOVERY_RUN`). 비우면 이 버전이 실행할 수 있는 모든 종류를 받는다. 모르는 종류이거나 실행할 코드가 없는 종류를 적으면 기동하지 않는다. 지금은 비워 둔다. 저장소를 비운 worker에 `NARRATION_LINE`이나 `SCENE_ASSET`을 적어도 기동하지 않는다. 권한은 [받는 종류의 토픽과 그룹](#필요한-권한)에만 준다 |
-| `RESEARCH_RUN_ON` | | | | 조사를 실행하는 곳(#48). `off`(기본)나 `worker`. `worker`면 그 worker도 API와 같은 `TEXT_PROVIDER`, `CHATGPT_*`, `SEARCH_PROVIDER`, `SEARXNG_URL`을 읽고, `chatgpt`면 토큰 폴더도 있어야 한다. 조사할 handler가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
+| `RESEARCH_RUN_ON` | | | | 조사를 실행하는 곳(#48). `off`(기본)나 `worker`. `worker`면 그 worker도 API와 같은 `TEXT_PROVIDER`, `CHATGPT_*`, `SEARCH_PROVIDER`, `SEARXNG_URL`을 읽고, `chatgpt`면 토큰 폴더도 있어야 한다. 조사를 끝까지 하는 handler가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `RENDER_WORKER_DIR`, `RENDER_WORK_ROOT`, `REMOTION_BROWSER_EXECUTABLE` | | | | 완성본 합성에 쓴다. 지금 배포하는 이미지에는 렌더 실행기가 없고 compose도 넘기지 않아 이 구성으로는 합성을 켤 수 없다. 조건은 [렌더 이미지](#렌더-이미지)에 있다 |
 
 두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
@@ -372,8 +372,8 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | CPU | 0.5 | 1.0 | **가정.** x86_64에서 기동에 12초와 5초가 걸렸다 |
 | 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 여기에 파일을 만들지 않는다. 줄 음성은 메모리에서 바로 MinIO로 보낸다. 큰 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
-| 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 7 | 12 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 4 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 23이다 |
+| 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 모두 합쳐 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 조사하는 worker가 ChatGPT 토큰을 갱신하던 중이면 최대 35초를 더 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. worker의 합은 65초이고 작업 종류가 늘어도 그대로다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
+| DB 연결 | 7 | 16 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 5 × (수락 1 + 자리 1 × 2) + 조사 1이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 27이다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -474,7 +474,7 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 저장소를 설정한 worker는 새 버전이 뜨면 바로 `job.asset.v1`을 구독한다. 켜는 설정이 따로 없다. 이 작업을 만드는 API는 아직 없어 명령은 오지 않는다.
 
 1. 새 버전의 API가 V40을 적용한다. `jobs`, `productions`, `scenes`, `assets`의 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
-2. worker를 올리기 전에 Infra에서 `job.asset.v1`과 `job.asset.v1.dlt`, 그룹 `asset-v1`의 [권한](#필요한-권한)을 만들고 worker의 DB 연결을 12개까지 허용한다. 권한이 없어도 다른 작업은 계속되지만 30초마다 구독을 다시 시도한다.
+2. worker를 올리기 전에 Infra에서 `job.asset.v1`과 `job.asset.v1.dlt`, 그룹 `asset-v1`의 [권한](#필요한-권한)을 만들고 worker의 DB 연결을 16개까지 허용한다. 권한이 없어도 다른 작업은 계속되지만 30초마다 구독을 다시 시도한다.
 3. orchestrator, worker 순서로 새 버전으로 바꾼다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
 4. 장면 작업의 접수를 켜기 전에 worker가 만든 영상을 합성에 쓰는 버전([P3-53](verification-plan.md))인지 확인한다. 이전 worker는 승인한 길이로 영상을 만들고, 연결한 영상이 없는 장면의 합성을 `TIMELINE_REJECTED`로 끝낸다.
 5. 그룹 `asset-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 장면 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
@@ -497,7 +497,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 스위치와 관계없이 새 버전의 API가 V41을 적용한다. `jobs`의 읽기와 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
 
-아직 켜지 않는다. `TOPIC_RESEARCH`를 실행할 handler가 없어, API에 `RESEARCH_JOB_ACCEPT=true`를 적으면 접수한 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. handler가 생기면 아래 순서로 켠다.
+아직 켜지 않는다. 지금 handler는 조사 회차를 저장하는 데까지만 하고 작업을 `FAILED`로 끝낸다. API에만 `RESEARCH_JOB_ACCEPT=true`를 적으면 받을 worker가 없어 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. `DONE`까지 하는 handler가 생기면 아래 순서로 켠다. 스위치와 관계없이 이 버전의 worker는 DB 연결을 16개까지 열므로, 올리기 전에 [연결 예산](#infra-레포에-등록할-작업)을 늘린다.
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 이 종류를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않는다.

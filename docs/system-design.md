@@ -98,7 +98,7 @@ foundry/
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |
-| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안이나 조사 회차로 저장 | `conversations`, `conversation_messages` | auth, channel, connection, content, discovery, prompt, search, text |
+| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안이나 조사 회차로 저장, 조사 작업의 실행 | `conversations`, `conversation_messages` | auth, channel, connection, content, discovery, job, prompt, search, text |
 | job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content |
 | notification | 알림, 읽음, 푸시 | `notifications`, `notification_*`, `push_*` | auth, job |
 | provider | 생성 공급사 포트와 능력 | 없음 | 없음 |
