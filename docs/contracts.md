@@ -156,6 +156,16 @@
 - 서버의 `foundry.generation-preview` 아래에 `video-pool-id`, `image-pool-id`, `speech-pool-id`와 각 용도의 `video-price-id`, `image-price-id`, `speech-price-id`를 지정한다. `usd-per-video-second`와 `usd-per-image`는 해당 가격 버전에 대응하는 예상 최대 차감량이다. 실제 현금 단가를 크레딧으로 변환하지 않는다. 사용하는 한도나 최대 차감량이 없으면 `CONFIGURATION_MISSING`이다. 지정한 가격 행이 현재 유효한 현금 무료 행과 일치하지 않으면 `PRICE_UNAVAILABLE`이다. 영상은 GOOGLE·VIDEO·USD, 이미지는 OPENAI·IMAGE·USD, 음성은 GOOGLE·SPEECH·CHARACTERS를 확인한다.
 - 미리보기 해시는 제작 승인이나 예약 증명이 아니다. 장면별 도구와 선택 버전은 제작 승인 단계에서 추가로 고정해야 한다. 실행 시점의 승인·단가·잔액 재검사와 일괄 예약, 실제 제작은 이 요청에서 하지 않는다. 유료 호출과 다른 공급사로의 전환도 없다.
 
+### 1차 확인의 접수
+
+`GET /api/v1/contents/{contentId}/first-review`가 주제, 근거, 대본, 제작의 버전과 해시, 지금 유효한 승인, 제작 설정, 완성본을 만들 수 없는 이유(`problems`)를 준다. `scenes`는 해시에 든 장면 영상이다. 화면이 재생해 준 영상과 `assetId`가 다르면 다시 보여 준다. 화면은 이 값을 사람에게 보여 준 뒤 그대로 `POST /api/v1/contents/{contentId}/first-approvals`에 보낸다. 접수하기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. 설계는 [1차 확인의 접수](first-approval-production-plan.md#1차-확인의-접수)에 있다.
+
+- 조회는 채널의 멤버면 할 수 있다. 접수는 근거와 대본을 모두 승인할 수 있는 역할만 할 수 있다.
+- `productionHash`는 음성 방식, 자막 모양, 장면마다 연결한 영상과 목소리 확인을 묶는다. 하나라도 바뀌면 409 `APPROVAL_STALE`이고 다시 조회한다.
+- 유효한 승인은 새로 적지 않는다. 대본이 검수를 기다리거나 승인이 무효가 됐으면 `productionSettingsVersion`의 설정으로 함께 승인한다. 근거는 `approveEvidence`로 먼저 승인한다.
+- 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 제작 정지 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
+- 답은 202이고 `productionId`, `productionNo`, `finished`, `jobId`, `jobStatus`다. `finished`면 완성본이 있으므로 `jobStatus`로 진행을 판단하지 않는다. 새 키로 다시 보내도 유효한 제작이 합성 중이거나 완성됐으면 그 제작을 답한다.
+
 ### 줄 음성 작업 접수
 
 `POST /api/v1/revisions/{revisionId}/narration-jobs`는 승인한 대본의 음성을 줄마다 만드는 작업(`NARRATION_LINE`)을 접수한다(#51, [ADR-078](decisions.md)). 이 절은 규칙이고, 이 경로가 동작하는 빌드인지는 [줄 계획과 줄 음성](speech-narration.md)의 첫 문단에 적는다. 헤더와 권한, 버전, 승인, 상태의 판정은 [제작 계획 미리보기](#제작-계획-미리보기)의 1~2와 같다. 멱등 응답은 이 판정을 통과한 뒤에 찾고 범위는 채널·호출자·`startNarrationJobs`다. 본문은 보내지 않는다.
@@ -184,8 +194,8 @@
 | `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) | `SCRIPT_READY` | 첫 검수 |
 | `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `RENDER_READY` | `RENDERING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
-| `RENDERING` | `REVIEW_REQUIRED` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
-| `REVIEW_REQUIRED` | `APPROVED` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `RENDERING` | `REVIEW_REQUIRED`, `RENDER_READY`(다시 접수) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `REVIEW_REQUIRED` | `APPROVED`, `RENDER_READY`(새 제작) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 | 할 수 없음 |
 | `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 | 할 수 없음 |
@@ -193,7 +203,7 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인이다. `RESEARCH_READY`, `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`, `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -211,6 +221,7 @@
 | 로그인된 기기 | `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/{sessionId}` | 본인의 유효한 세션 목록과 개별 로그아웃. 남의 세션은 404 |
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. 저장된 revision은 바뀌지 않음 |
+| 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 대본의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
@@ -475,6 +486,8 @@
 | 채널 목록(멤버인 채널만) | 빈 목록 | 가능 | 가능 | 가능 | 가능 |
 | 작업 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 콘텐츠, revision과 그 차이, 대본 승인 이력 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 1차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 1차 확인 접수 | 404 | 403 | 403 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
 | 소재 후보, 출처, 수집 결과 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -816,6 +829,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
 | `NARRATION_LINE_REQUESTED` | `job.speech.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 트랙과 줄 번호, 계정, 같은 문구로 앞서 만든 작업의 수는 `jobs.input`에 있다 |
+| `RENDER_FINAL_REQUESTED` | `job.render.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작 ID와 그 제작의 몇 번째 작업인지는 `jobs.input`에 있다 |
 | `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | 작업의 명령과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 

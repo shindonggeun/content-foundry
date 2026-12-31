@@ -125,7 +125,7 @@ class ArchitectureTest {
             "discovery" to setOf("auth", "channel", "connection", "content", "job", "search", "topic"),
             "job" to setOf("auth", "channel", "content"),
             "notification" to setOf("auth", "job"),
-            "production" to setOf("channel", "content", "discovery", "topic"),
+            "production" to setOf("auth", "channel", "content", "discovery", "job", "topic"),
             "prompt" to setOf("auth", "channel"),
             "publishing" to setOf("discovery"),
             "render" to setOf("asset", "content", "job", "production", "provider", "speech", "storage"),

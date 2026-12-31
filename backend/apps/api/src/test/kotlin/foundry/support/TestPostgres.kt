@@ -49,6 +49,7 @@ import java.util.UUID
         "CHATGPT_MODEL=",
         "SEARCH_PROVIDER=fake",
         "SEARXNG_URL=",
+        "FIRST_REVIEW_ACCEPT=true",
     ],
 )
 annotation class PostgresApiTest

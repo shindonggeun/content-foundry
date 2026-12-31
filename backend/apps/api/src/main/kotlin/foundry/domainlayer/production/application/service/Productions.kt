@@ -1,12 +1,13 @@
 package foundry.domainlayer.production.application.service
 
+import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.FirstReviewDecisions
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.EvidenceDecision
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
-import foundry.domainlayer.content.domain.model.ScriptApproval
+import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.discovery.application.service.EvidenceApprovals
 import foundry.domainlayer.production.application.port.out.ProductionSources
@@ -43,6 +44,9 @@ class Productions(
     private val evidenceDecisions: EvidenceDecisions,
     private val decisions: FirstReviewDecisions,
 ) {
+    /** 콘텐츠의 지금 제작. 아직 없으면 null. 유효하다는 뜻은 아니다. */
+    fun findCurrent(channelId: UUID, contentId: UUID): Production? = productions.findCurrent(channelId, contentId)
+
     /** 이 채널의 제작이 아니면 null. */
     fun find(channelId: UUID, productionId: UUID): Production? = productions.find(channelId, productionId)
 
@@ -62,40 +66,50 @@ class Productions(
 
     /**
      * 콘텐츠를 지금 1차 확인하면 승인할 대상 넷. 아무것도 잠그지 않아 읽은 뒤에 바뀔 수 있다. 보여 줄 때 쓴다.
+     * 유효한 대본 승인이 없으면 [revision] 을 [current] 설정으로 승인할 때의 대상이다. 대본을 승인할 수 있는 상태인지는 보지 않는다.
      * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니다
-     * @throws ApprovalStaleException 유효한 대본 승인이나 근거 승인이 없다. 대본에 연결한 조사 회차를 승인하지 않은 것도 같다
+     * @throws ApprovalStaleException 유효한 근거 승인이 없다. 대본에 연결한 조사 회차를 승인하지 않은 것도 같다. [revision] 이 현재
+     *   revision 이 아닌 것도 같다
      */
-    fun review(channelId: UUID, contentId: UUID): ProductionReview {
+    fun review(
+        channelId: UUID, contentId: UUID, revision: RevisionSummary, current: ProductionSettings,
+    ): ProductionReview {
         val content = sources.findContent(channelId, contentId) ?: throw ResourceNotFoundException()
-        val script = content.revisionId?.let { scripts.findEffective(channelId, it) } ?: throw ApprovalStaleException()
-        val settings = script.productionSettings?.values ?: throw ApprovalStaleException()
+        if (content.revisionId != revision.id) throw ApprovalStaleException()
         val approvedEvidence = findEvidence(channelId, content) ?: throw ApprovalStaleException()
+        // 설정을 적지 않던 때(V30 전)의 승인은 쓰지 않고 다시 승인한다
+        val script = scripts.findEffective(channelId, revision.id)?.takeIf { it.productionSettings != null }
+        val scriptHash = scriptSubjectHash(script?.revision ?: revision, approvedEvidence.id)
         // 연결 묶음이 있는 대본의 승인은 근거 승인에 묶여 있다. 두 조회 사이에 근거를 다시 승인했으면 어긋난 짝을 내지 않는다
-        if (script.subjectHash != scriptSubjectHash(script.revision, approvedEvidence.id)) throw ApprovalStaleException()
-        val scenes = sources.findScenes(channelId, script.revision.id)
+        if (script != null && script.subjectHash != scriptHash) throw ApprovalStaleException()
+        val settings = script?.productionSettings?.values ?: current.values
+        val scenes = sources.findScenes(channelId, revision.id)
         val targets = ProductionTargets(
             topic = content.topic.target(),
             evidence = approvedEvidence.run { ApprovalTarget(topicId, researchRevision, subjectHash) },
-            script = script.run { ApprovalTarget(revision.id, revision.revisionNo, subjectHash) },
-            production = script.productionTarget(settings, scenes),
+            script = ApprovalTarget(revision.id, revision.revisionNo, scriptHash),
+            production = productionTarget(revision, settings, scenes),
         )
         return ProductionReview(
-            targets, approvedEvidence.id, script.id,
+            targets, approvedEvidence.id, script?.id,
             topicApprovalId = findApproval(channelId, FirstReviewSubject.TOPIC, targets.topic),
             productionApprovalId = findApproval(channelId, FirstReviewSubject.PRODUCTION, targets.production),
-            settings.captionPresetId, productionProblems(content.topic, settings.voiceSource, scenes),
+            settingsVersion = script?.productionSettings?.version ?: current.version,
+            voiceSource = settings.voiceSource, captionPresetId = settings.captionPresetId, scenes = scenes,
+            problems = productionProblems(content.topic, settings.voiceSource, scenes),
         )
     }
 
     /**
-     * 커밋할 때까지 콘텐츠와 주제를 잠그고 [review] 를 읽는다. 이 트랜잭션에서 주제와 제작의 결정을 적고 제작을 넣으면 순번이
-     * 겹치지 않고, 넣은 제작이 그때의 대상과 맞는다. [ProductionReview.problems] 가 있으면 넣지 않는다. [findStop] 은 보지 않는다.
+     * 커밋할 때까지 콘텐츠와 주제를 잠근다. 그 뒤에 읽은 [review] 로 주제와 제작의 결정을 적고 제작을 넣으면 순번이 겹치지 않고,
+     * 넣은 제작이 그때의 대상과 맞는다. [ProductionReview.problems] 가 있으면 넣지 않는다. [findStop] 은 보지 않는다.
+     * 근거 승인은 주제만 잠그고 주제는 여러 콘텐츠가 함께 쓰므로 둘 다 잠근다. 어디서나 이 순서로 잠근다.
      * 잠금을 기다리는 사이 커밋된 결정을 읽으려면 격리 수준이 `READ COMMITTED` 여야 한다. [findStop] 도 같다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun lockReview(channelId: UUID, contentId: UUID): ProductionReview {
-        lock(channelId, contentId)
-        return review(channelId, contentId)
+    fun lock(channelId: UUID, contentId: UUID) {
+        val topicId = sources.lockContent(channelId, contentId) ?: throw ResourceNotFoundException()
+        topics.lock(channelId, topicId) ?: throw ResourceNotFoundException()
     }
 
     /**
@@ -113,7 +127,7 @@ class Productions(
         val script = scripts.findEffective(channelId, production.revisionId)?.takeIf { it.id == production.approvals.script }
         val settings = script?.productionSettings?.values ?: return ProductionStop.APPROVAL_STALE
         val content = sources.findContent(channelId, production.contentId) ?: throw ResourceNotFoundException()
-        val target = script.productionTarget(settings, findScenes(production))
+        val target = productionTarget(script.revision, settings, findScenes(production))
         val valid = productions.findCurrent(channelId, production.contentId)?.id == production.id &&
             content.topic.status.allowsContent &&
             findApproval(channelId, FirstReviewSubject.TOPIC, content.topic.target()) == production.approvals.topic &&
@@ -121,12 +135,6 @@ class Productions(
             // 회차의 주장과 근거를 모두 읽으므로 마지막에 본다
             findEvidence(channelId, content)?.id == production.approvals.evidence
         return if (valid) null else ProductionStop.PRODUCTION_SUPERSEDED
-    }
-
-    /** 근거 승인은 주제만 잠그고 주제는 여러 콘텐츠가 함께 쓰므로 둘 다 잠근다. 어디서나 이 순서로 잠근다. */
-    private fun lock(channelId: UUID, contentId: UUID) {
-        val topicId = sources.lockContent(channelId, contentId) ?: throw ResourceNotFoundException()
-        topics.lock(channelId, topicId) ?: throw ResourceNotFoundException()
     }
 
     /** 대본이 고정한 조사 회차의 유효한 근거 승인. 고정하지 않은 대본이면 마지막으로 결정한 회차를 본다. */
@@ -142,9 +150,9 @@ class Productions(
     private fun findApproval(channelId: UUID, subject: FirstReviewSubject, target: ApprovalTarget): UUID? =
         decisions.findLatest(channelId, subject, target.id)?.takeIf { it.approves(target) }?.id
 
-    /** [settings] 는 승인에 고정한 것이다. 설정을 적지 않던 때(V30 전)의 승인은 제작에 쓰지 않는다. */
-    private fun ScriptApproval.productionTarget(settings: ProductionSettingsValues, scenes: List<ProductionScene>) = ApprovalTarget(
-        revision.id, revision.revisionNo,
-        productionSubjectHash(revision.id, settings.voiceSource, settings.captionPresetId, scenes),
-    )
+    private fun productionTarget(revision: RevisionSummary, settings: ProductionSettingsValues, scenes: List<ProductionScene>) =
+        ApprovalTarget(
+            revision.id, revision.revisionNo,
+            productionSubjectHash(revision.id, settings.voiceSource, settings.captionPresetId, scenes),
+        )
 }

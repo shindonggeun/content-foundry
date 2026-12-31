@@ -53,6 +53,15 @@ enum class ContentState {
         -> null
     }
 
+    /** 1차 확인을 접수해 합성을 기다리는 상태. 접수할 수 없는 상태면 null. 합성했거나 합성하던 것이 무효가 됐으면 다시 접수한다. */
+    fun afterFirstReview(): ContentState? = when (this) {
+        ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED -> RENDER_READY
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW, APPROVED,
+        UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> null
+    }
+
     /** 대본 검수를 지났고 업로드는 시작하지 않았는지. 대본을 고치지 않고 다시 검수하는 것은 이때만 된다. */
     fun canReviewScriptAgain(): Boolean = when (this) {
         ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED -> true

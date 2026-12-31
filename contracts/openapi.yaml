@@ -2771,6 +2771,69 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/contents/{contentId}/first-review:
+    get:
+      operationId: getFirstReview
+      tags: [approvals]
+      summary: 1차 확인에서 승인할 대상 넷
+      description: |
+        주제, 근거 묶음, 대본, 제작(장면마다 연결한 영상과 음성, 자막 모양)의 지금 버전과 해시다. 사람에게 보여 준 뒤 이 값을 그대로 접수에 보낸다. 화면이 재생해 준 장면 영상이 scenes 의 assetId 와 다르면 그 사이 바뀐 것이므로 다시 보여 준다. approvalId 가 있는 대상은 이미 승인했고 접수가 그대로 묶는다.
+        problems 가 비어 있지 않으면 접수는 422 다. 읽은 뒤에 바뀔 수 있어 접수할 때 다시 비교한다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+      responses:
+        '200':
+          description: 승인할 대상과 접수할 수 없는 이유
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 대본이 없거나 검수를 요청하지 않았거나 최종 승인을 지났으면 CONTENT_STATE_CONFLICT, 유효한 근거 승인이 없으면 APPROVAL_STALE. 이 순서로 본다
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/contents/{contentId}/first-approvals:
+    post:
+      operationId: approveFirstReview
+      tags: [approvals]
+      summary: 1차 확인을 접수하고 완성본 합성을 시작
+      description: |
+        getFirstReview 가 준 값을 그대로 보낸다. 네 승인, 제작, 합성 작업을 한 트랜잭션에 적는다. 하나라도 지금과 다르면 아무것도 적지 않는다.
+        유효한 승인은 새로 적지 않고 묶는다. 근거는 approveEvidence 로 먼저 승인해야 한다. 콘텐츠는 RENDER_READY 가 된다.
+        같은 내용의 제작을 만드는 중이거나 완성본이 있으면 새로 만들지 않고 그 제작과 작업을 답한다. 작업이 실패, 취소, 차단됐으면 같은 제작에 새 작업을 만든다. 확인한 뒤 바꿨다가 되돌려 콘텐츠가 ASSETS_PENDING 이면 앞 작업이나 완성본을 쓰지 않고 다시 만든다. 내용이 바뀌었으면 앞 제작의 끝나지 않은 작업을 취소하고 새 제작을 만든다.
+        같은 요청 키로 다시 보내면 처음의 202 를 그대로 답한다. finished 가 false 면 진행은 jobId 의 작업으로 본다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstApprovalRequest' }
+      responses:
+        '202':
+          description: 제작을 접수했거나 이미 접수한 제작
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AcceptedProduction' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT, 보관했거나 대본이 없거나 검수를 요청하지 않았거나 최종 승인을 지났으면 CONTENT_STATE_CONFLICT, 보낸 값이 지금과 다르거나 유효한 근거 승인이 없으면 APPROVAL_STALE, 제작을 정지했거나 이 환경이 아직 합성을 받지 않으면 JOB_STATE_CONFLICT. 이 순서로 본다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: problems 가 있어 완성본을 만들 수 없음. UNPROCESSABLE_REQUEST 이고 details 의 path 는 장면의 문제면 /scenes/장면 번호(1 부터), 제작 전체의 문제면 contentId 다. 고친 뒤 같은 요청 키로 다시 보낼 수 있다
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/renders/{renderId}/approvals:
     post:
       operationId: approveRender
@@ -5601,6 +5664,91 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ScriptReapproval'
             - type: 'null'
+
+    FirstReview:
+      type: object
+      additionalProperties: false
+      required: [topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems]
+      properties:
+        topic:
+          description: 주제의 제목과 설명. subjectVersion 은 언제나 1 이다
+          $ref: '#/components/schemas/FirstReviewTarget'
+        evidence:
+          description: 근거 승인을 받은 조사 회차. subjectId 는 주제, subjectVersion 은 회차 번호다. approvalId 는 언제나 있다
+          $ref: '#/components/schemas/FirstReviewTarget'
+        script:
+          description: 현재 revision. approvalId 가 없으면 접수할 때 대본도 승인한다
+          $ref: '#/components/schemas/FirstReviewTarget'
+        production:
+          description: 현재 revision 에 지금 연결한 장면 영상, 음성 방식, 자막 모양. subjectId 와 subjectVersion 은 script 와 같다
+          $ref: '#/components/schemas/FirstReviewTarget'
+        productionSettingsVersion: { description: 대본 승인에 고정한 제작 설정 version. 대본을 함께 승인할 것이면 지금 version, type: integer, minimum: 1 }
+        voiceSource:
+          description: 이 version 의 음성 방식
+          $ref: '#/components/schemas/VoiceSource'
+        captionPresetId: { description: 이 version 의 자막 모양. 완성본이 이 모양으로 나온다, type: string }
+        scenes:
+          description: production 의 해시에 든 장면. 대본의 순서다
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [sceneId, sceneNo, assetId, voiceChecked, tool, visibleWatermark]
+            properties:
+              sceneId: { $ref: '#/components/schemas/Uuid' }
+              sceneNo: { description: 1 부터 센 장면 번호, type: integer, minimum: 1 }
+              assetId: { description: 연결한 영상. 없으면 null 이고 아래 셋도 비어 있다, type: [string, 'null'], format: uuid }
+              voiceChecked: { description: 이 영상의 목소리를 사람이 듣고 확인했는지, type: boolean }
+              tool: { description: 영상을 만든 도구, type: [string, 'null'] }
+              visibleWatermark: { description: 화면에 보이는 워터마크가 있는지, type: [boolean, 'null'] }
+        problems:
+          description: 이대로는 완성본을 만들 수 없는 이유
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [sceneNo, reason]
+            properties:
+              sceneNo: { description: 1 부터 센 장면 번호. 제작 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
+              reason: { type: string }
+    FirstReviewTarget:
+      type: object
+      additionalProperties: false
+      required: [subjectId, subjectVersion, subjectHash, approvalId]
+      properties:
+        subjectId: { $ref: '#/components/schemas/Uuid' }
+        subjectVersion: { type: integer, minimum: 1 }
+        subjectHash: { $ref: '#/components/schemas/Sha256' }
+        approvalId:
+          description: 이 내용을 승인한 유효한 마지막 결정. 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+    FirstApprovalRequest:
+      description: getFirstReview 의 값이다. 사람이 본 값을 보내고, 접수하기 직전에 다시 읽어 채우지 않는다
+      type: object
+      additionalProperties: false
+      required: [topicHash, researchRevision, evidenceHash, revisionNo, scriptHash, productionHash, productionSettingsVersion]
+      properties:
+        topicHash: { description: topic.subjectHash, $ref: '#/components/schemas/Sha256' }
+        researchRevision: { description: evidence.subjectVersion, type: integer, minimum: 1 }
+        evidenceHash: { description: evidence.subjectHash, $ref: '#/components/schemas/Sha256' }
+        revisionNo: { description: script.subjectVersion, type: integer, minimum: 1 }
+        scriptHash: { description: script.subjectHash, $ref: '#/components/schemas/Sha256' }
+        productionHash: { description: production.subjectHash, $ref: '#/components/schemas/Sha256' }
+        productionSettingsVersion: { type: integer, minimum: 1 }
+    AcceptedProduction:
+      type: object
+      additionalProperties: false
+      required: [productionId, productionNo, finished, jobId, jobStatus]
+      properties:
+        productionId: { $ref: '#/components/schemas/Uuid' }
+        productionNo: { description: 콘텐츠마다 1 부터 오르는 제작 번호, type: integer, minimum: 1 }
+        finished: { description: 이 제작의 완성본이 있는지. true 면 jobStatus 로 진행을 판단하지 않는다. 완성본을 저장한 직후 멈춘 작업은 FAILED 로 남을 수 있다, type: boolean }
+        jobId: { description: 완성본을 합성하는 작업, $ref: '#/components/schemas/Uuid' }
+        jobStatus:
+          description: 답한 때의 상태
+          $ref: '#/components/schemas/JobStatus'
 
     ChatGptSignIn:
       type: object

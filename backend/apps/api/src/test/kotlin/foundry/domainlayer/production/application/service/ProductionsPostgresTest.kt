@@ -102,7 +102,7 @@ class ProductionsPostgresTest @Autowired constructor(
         listOf(targets.script, targets.production).forEach { assertEquals(mine.revision.run { id to revisionNo }, it.id to it.version) }
         val approved = "approvals WHERE id = ? AND kind = ? AND subject_hash = ?"
         assertEquals(1, jdbc.count(approved, review.evidenceApprovalId, "EVIDENCE", targets.evidence.hash))
-        assertEquals(1, jdbc.count(approved, review.scriptApprovalId, "SCRIPT", targets.script.hash))
+        assertEquals(1, jdbc.count(approved, checkNotNull(review.scriptApprovalId), "SCRIPT", targets.script.hash))
         // 읽거나 접수해도 대상은 그대로다
         mine.start()
         assertEquals(targets, mine.review().targets)
@@ -125,15 +125,18 @@ class ProductionsPostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `nothing can be reviewed without the current script and evidence approvals`() {
-        listOf(Change.SCRIPT_REJECTED, Change.REVISION_ADDED, Change.EVIDENCE_REJECTED, Change.RESEARCH_ADDED).forEach { change ->
+    fun `a script without an approval is still named but evidence must be approved first`() {
+        listOf(Change.SCRIPT_REJECTED, Change.REVISION_ADDED).forEach { change ->
+            assertNull(reviewed(channel).also { change.apply(it, jdbc) }.review().scriptApprovalId, "$change")
+        }
+        listOf(Change.EVIDENCE_REJECTED, Change.RESEARCH_ADDED).forEach { change ->
             val changed = reviewed(channel)
             change.apply(changed, jdbc)
             assertThrows(ApprovalStaleException::class.java, { changed.review() }, "$change")
         }
         val other = newChannel()
-        assertThrows(ResourceNotFoundException::class.java) { productions.review(other, mine.content) }
-        assertThrows(ResourceNotFoundException::class.java) { transactions.execute { productions.lockReview(other, mine.content) } }
+        assertThrows(ResourceNotFoundException::class.java) { transactions.execute { productions.lock(other, mine.content) } }
+        assertThrows(ResourceNotFoundException::class.java) { mine.review(from = other) }
     }
 
     /** 대본의 문장이 고정한 회차가 아니면, 주제에 다른 유효한 근거 승인이 있어도 쓰지 않는다. */
@@ -280,7 +283,7 @@ class ProductionsPostgresTest @Autowired constructor(
     @Test
     fun `the locked reads need a transaction`() {
         val production = mine.start()
-        assertThrows(IllegalTransactionStateException::class.java) { productions.lockReview(channel, mine.content) }
+        assertThrows(IllegalTransactionStateException::class.java) { productions.lock(channel, mine.content) }
         assertThrows(IllegalTransactionStateException::class.java) { productions.findStop(production) }
     }
 

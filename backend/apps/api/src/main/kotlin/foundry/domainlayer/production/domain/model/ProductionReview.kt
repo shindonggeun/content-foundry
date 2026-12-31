@@ -25,12 +25,12 @@ data class ProductionTargets(
 data class ProductionProblem(val sceneNo: Int?, val reason: String)
 
 /** 지금 1차 확인을 하면 승인할 것. [problems] 가 있으면 승인해도 완성본을 만들 수 없어 접수하지 않는다. */
-class ProductionReview(
+data class ProductionReview(
     val targets: ProductionTargets,
     /** 지금 유효한 근거 승인. 제작에 그대로 묶는다. */
     val evidenceApprovalId: UUID,
-    /** 지금 유효한 대본 승인. 제작에 그대로 묶는다. */
-    val scriptApprovalId: UUID,
+    /** 지금 유효한 대본 승인. 제작에 그대로 묶는다. 없으면 null 이고 접수할 때 대본도 함께 승인한다. */
+    val scriptApprovalId: UUID?,
     /**
      * 마지막 결정이 이 주제를 지금 내용대로 승인했으면 그 ID. 있으면 새로 적지 않고 제작에 묶는다. 주제는 여러 콘텐츠가 함께 쓰므로
      * 새로 적으면 같은 주제의 다른 제작이 멈춘다.
@@ -38,8 +38,12 @@ class ProductionReview(
     val topicApprovalId: UUID?,
     /** 마지막 결정이 지금 연결한 영상을 승인했으면 그 ID. */
     val productionApprovalId: UUID?,
-    /** 대본 승인에 고정한 자막 모양. 완성본이 이 모양으로 나오므로 함께 보여 준다. */
+    /** 대본 승인에 고정한 제작 설정. 대본도 함께 승인할 것이면 그때 고정할 지금 설정이다. */
+    val settingsVersion: Int,
+    val voiceSource: VoiceSource,
     val captionPresetId: String,
+    /** 해시를 계산한 장면. 장면 순서다. */
+    val scenes: List<ProductionScene>,
     val problems: List<ProductionProblem>,
 )
 

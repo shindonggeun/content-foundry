@@ -158,6 +158,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `CHATGPT_REASONING_MODE`, `CHATGPT_REASONING_EFFORT` | | ChatGPT 대화의 추론 옵션(#165). 방식은 `pro`, 강도는 `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 비운 항목은 공급사 요청에서 생략한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
+| `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
 
@@ -310,7 +311,7 @@ DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 두 작업을 만드는 API는 아직 없다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 줄 음성을 만드는 API는 아직 없다. **합성은 `FIRST_REVIEW_ACCEPT`를 켠 API만 접수하고, 켠 뒤에 실행기를 갖춘 worker가 없으면 `READY`로 남는다.** 명령은 7일 뒤 토픽에서 사라지므로, 그 뒤에 worker를 올리면 작업마다 다시 보내거나 취소하고 다시 접수한다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -462,6 +463,18 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 줄 음성만 끄려면 실행 중인 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 소재 수집은 계속된다. 새 작업은 `READY`로 쌓인다.
 
 이전 버전으로 되돌릴 때는 아래 순서를 따르되, 먼저 `RUNNING`, `RETRY_WAIT`, `NEEDS_RECONCILIATION`인 `NARRATION_LINE` 작업이 없는지 본다. 이전 orchestrator는 이 종류를 건드리지 않아 그대로 멈추고, 이전 API는 이 종류를 몰라 작업 조회와 취소, 대조가 500으로 끝난다. `READY` 작업도 실행되지 않고 남으며, 새 버전을 다시 올리면 이어진다. 만든 줄 음성과 파일은 지우지 않는다.
+
+### 합성 작업 켜기와 끄기
+
+migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orchestrator는 따로 올린다.
+
+1. orchestrator를 먼저 새 버전으로 올린다. 이전 orchestrator는 명령은 보내지만 만료된 `RENDER_FINAL`을 회수하지 않고 재시도도 내지 않는다.
+2. `STORAGE_*`와 `RENDER_WORKER_DIR`이 모두 있는 worker를 올리고 그룹 `render-v1`에 멤버가 있는지 확인한다.
+3. API에 `FIRST_REVIEW_ACCEPT=true`를 적는다. 그 전에는 1차 확인을 조회할 수만 있고 접수는 409라 작업이 쌓이지 않는다. 지금 compose는 이 값을 넘기지 않으므로 함께 고친다.
+
+끌 때는 `FIRST_REVIEW_ACCEPT`를 먼저 비운다. 켠 채 worker만 내리면 접수한 작업은 `READY`로 남고 콘텐츠는 `RENDER_READY`다. 명령은 7일 뒤 토픽에서 사라지며, 그때는 OWNER가 `REDISPATCH`한다. 기다리는 동안 그 제작의 영상은 지울 수 없고 콘텐츠도 보관할 수 없다. 작업을 취소하면 풀린다.
+
+이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `RENDER_FINAL` 작업을 취소한다. 이전 API는 이 종류의 작업 조회와 취소를 500으로 끝내고, 이전 orchestrator는 만료된 작업을 그대로 둔다. 완성본과 제작은 지우지 않는다.
 
 ### 작업 역할 되돌리기
 
