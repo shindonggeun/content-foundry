@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
-import { expectNoOverflow, logIn, newSlug } from './support';
+import { chooseVoiceSource, expectNoOverflow, logIn, newSlug } from './support';
 
 async function openPaste(page: Page) {
   await logIn(page, '/scripts');
@@ -15,6 +15,8 @@ async function openPaste(page: Page) {
     return response.json();
   }
   const { channelId } = await create('channels', { slug: newSlug(), locale: 'ko-KR', zoneId: 'Asia/Seoul' });
+  // 제작안의 지시로 초안을 채우는 것은 앱 음성을 쓰는 채널이다. 영상의 목소리를 쓰면 저장한 설명으로만 만든다.
+  await chooseVoiceSource(page, channelId, 'APP_SPEECH');
   const { topicId } = await create(`channels/${channelId}/topics`, { title: '지구 관측' });
   const { contentId } = await create(`topics/${topicId}/contents`);
   await page.reload();

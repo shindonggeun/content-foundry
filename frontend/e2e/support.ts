@@ -47,3 +47,15 @@ export async function expectNoOverflow(page: Page) {
   });
   expect(content, page.url()).toBeLessThanOrEqual(screen);
 }
+
+/** 채널의 음성 방식을 고른다. 고르지 않은 새 채널은 장면 영상의 목소리를 쓴다. */
+export async function chooseVoiceSource(page: Page, channelId: string, voiceSource: 'APP_SPEECH' | 'SCENE_VIDEO') {
+  const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+  const path = `/api/v1/channels/${channelId}/production-settings`;
+  const current = await page.request.get(path);
+  const { settings } = await current.json();
+  const saved = await page.request.put(path, {
+    headers: { 'X-CSRF-Token': csrfToken, 'If-Match': current.headers()['etag'] }, data: { ...settings, voiceSource },
+  });
+  expect(saved.status()).toBe(200);
+}
