@@ -64,6 +64,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -73,6 +74,7 @@ import org.springframework.beans.factory.getBean
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.JsonNode
 import java.net.http.HttpResponse
 import java.time.Clock
 import java.time.Duration
@@ -230,17 +232,36 @@ class ScriptEvidencePostgresTest @Autowired constructor(
         assertEquals(evidence, script.decideEvidence())
         assertEquals(approval, effective())
 
+        // 근거 승인이 없는 동안은 다시 승인해도 유효하지 않으므로 이유를 알려 주고 받지 않는다. 음성을 고른 채널이라 근거만 막는다
         script.decideEvidence(REJECT)
+        val offered = reapproval()
+        assertEquals("NO_EFFECTIVE_APPROVAL", offered["reason"].asString())
+        assertEquals("연결한 조사 회차에 유효한 근거 승인이 없습니다", offered["problem"].asString())
+        assertError(409, "APPROVAL_STALE", again(APPROVE))
+        assertState(ContentState.ASSETS_PENDING)
+
         assertNotEquals(evidence, script.decideEvidence())
         assertNull(effective())
         assertEquals(AcceptResult.Ignored(IgnoreReason.APPROVAL_STALE), now.accept(job))
 
-        // 같은 revision 을 다시 승인하는 길은 #320 이 만든다. 여기서는 상태를 SQL 로 맞춘다
-        val renewed = script.decide(revision)
+        // 대본을 고치지 않고 다시 승인한다(P3-36)
+        assertTrue(reapproval()["problem"].isNull)
+        val renewed = UUID.fromString(again(APPROVE).json("Approval", 201)["approvalId"].asString())
         assertEquals(renewed, effective())
+        assertTrue(reapproval().isNull)
         val next = script.start(revision, renewed, input = emptyMap())
         assertEquals(AcceptResult.Accepted::class, now.accept(next)?.let { it::class })
         assertEquals("BLOCKED APPROVAL_STALE 0", row(job))
+    }
+
+    /** 근거 승인 없이도 검수를 지난 대본을 반려해 SCRIPT_READY 로 돌릴 수 있다. */
+    @Test
+    fun `a reviewed script whose evidence approval ended can be sent back`() {
+        script.decideEvidence()
+        script.decide(revision)
+        script.decideEvidence(REJECT)
+        again(REJECT).json("Approval", 201)
+        assertState(ContentState.SCRIPT_READY)
     }
 
     /** 근거 승인을 보지 않고 적은 승인은 뒤에 근거를 승인해도 유효해지지 않는다. */
@@ -350,17 +371,29 @@ class ScriptEvidencePostgresTest @Autowired constructor(
     private fun seen(): String =
         request(port, "GET", "/api/v1/contents/${script.content}/revisions/1", *session.headers).json("Revision")["scriptSubjectHash"].asString()
 
+    private fun history(): JsonNode =
+        request(port, "GET", "/api/v1/revisions/${revision.id}/script-approvals", *session.headers).json("ScriptApprovalHistory")
+
     /** 조회가 답하는 유효한 승인. */
-    private fun listed(): String? =
-        request(port, "GET", "/api/v1/revisions/${revision.id}/script-approvals", *session.headers)
-            .json("ScriptApprovalHistory")["effectiveApprovalId"].takeUnless { it.isNull }?.asString()
+    private fun listed(): String? = history()["effectiveApprovalId"].takeUnless { it.isNull }?.asString()
+
+    private fun reapproval(): JsonNode = history()["reapproval"]
 
     /** 검수를 요청한 상태로 바꾸고 API 로 결정을 보낸다. */
     private fun submit(decision: ApprovalDecision, hash: String): HttpResponse<String> {
         jdbc.setContentState(script.content, ContentState.AWAITING_SCRIPT_REVIEW)
-        val body = mapOf("decision" to decision, "subjectVersion" to 1, "subjectHash" to hash)
-        return decideScript(port, session, revision.id, Contracts.json.writeValueAsString(body))
+        return send(mapOf("decision" to decision, "subjectVersion" to 1, "subjectHash" to hash))
     }
+
+    /** 상태를 바꾸지 않고, 검수를 지난 대본을 조회한 대로 다시 결정한다. */
+    private fun again(decision: ApprovalDecision): HttpResponse<String> = send(
+        mapOf(
+            "decision" to decision, "subjectVersion" to 1, "subjectHash" to seen(),
+            "productionSettingsVersion" to reapproval()["productionSettingsVersion"].asInt(),
+        ),
+    )
+
+    private fun send(body: Map<String, Any>) = decideScript(port, session, revision.id, Contracts.json.writeValueAsString(body))
 
     private fun assertStale(response: HttpResponse<String>) {
         assertError(409, "APPROVAL_STALE", response)
