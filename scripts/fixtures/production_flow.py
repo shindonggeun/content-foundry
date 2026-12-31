@@ -17,7 +17,9 @@ import time
 import urllib.request
 
 from local_api import Content, DRAFT, LocalApi
-from production import DOCKER, IMAGE as POSTGRES, JAR, ROOT, api_env, container, database, database_env, docker, isolated, ready, role
+from production import (
+    DOCKER, IMAGE as POSTGRES, JAR, ROOT, api_env, container, database, database_env, docker, isolated, ready, role, stop_interrupts,
+)
 from render_preview import WORKER, check_probe, execute, probe_movie
 
 KAFKA = "apache/kafka:4.3.1"
@@ -30,7 +32,10 @@ PARTITIONS = 3
 DURATION_MS = sum(scene["durationMs"] for scene in DRAFT["scenes"])
 RATE = 48_000
 AUDIBLE = 500  # 16비트 표본의 진폭. 시험 목소리는 10000 을 넘고 AAC 가 만드는 잡음은 이보다 훨씬 작다
-ENDED = {"SUCCEEDED", "FAILED", "CANCELLED", "BLOCKED"}
+# 저절로 더 진행하지 않는 상태
+SETTLED = {"SUCCEEDED", "FAILED", "CANCELLED", "BLOCKED", "NEEDS_RECONCILIATION", "AWAITING_INPUT"}
+GROUPS = {f"content-foundry.{KAFKA_ENV}.{name}" for name in ("render-v1", "orchestrator-v1", "notification-v1")}
+REQUESTED = "RENDER_FINAL_REQUESTED render-v1"
 
 
 def topics(manifest):
@@ -200,22 +205,32 @@ class Stack:
             if process.poll() is not None:
                 raise RuntimeError(f"{name} 프로세스가 끝났습니다. 종료 코드 {process.returncode}")
 
-    def renderers(self):
-        """렌더하고 있는 실행기의 PID. 목소리만 재는 앞 단계는 세지 않는다."""
-        found = []
-        for path in Path("/proc").glob("[0-9]*/cmdline"):
+    def render_processes(self):
+        """실행기와 그 아래의 Chromium, FFmpeg. 명령이나 환경에 작업 폴더가 있다. PID 마다 명령을 준다."""
+        marker = os.fsencode(self.render_root) + b"/render-"
+        found = {}
+        for process in Path("/proc").glob("[0-9]*"):
             try:
-                command = path.read_bytes().split(b"\0")
+                command = (process / "cmdline").read_bytes()
+                if marker in command or marker in (process / "environ").read_bytes():
+                    found[int(process.name)] = command.split(b"\0")
             except OSError:
                 continue
-            if b"--tabs" in command and any(part.startswith(os.fsencode(self.render_root) + b"/") for part in command):
-                found.append(int(path.parent.name))
         return found
+
+    def drawing(self):
+        """프레임을 그리고 있다. 목소리만 재는 앞 단계에는 --tabs 가 없다."""
+        return any(b"--tabs" in command for command in self.render_processes().values())
 
     def rows(self, query):
         """[query] 에는 서버가 만든 UUID 만 끼운다."""
         wrapped = f"SELECT coalesce(json_agg(found), '[]') FROM ({query}) found"
         return json.loads(run_in(self.postgres, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-Atc", wrapped))
+
+    def dead_letters(self):
+        """읽지 못해 .dlt 로 옮긴 레코드 수. .dlt 는 아무도 읽지 않아 lag 에 나오지 않는다."""
+        command = [f"{KAFKA_BIN}/kafka-get-offsets.sh", "--bootstrap-server", self.server, "--topic", rf"content-foundry\.{KAFKA_ENV}\..*\.dlt"]
+        return sum(int(line.rsplit(":", 1)[1]) for line in run_in(self.broker, *command).split())
 
     def groups(self):
         command = [f"{KAFKA_BIN}/kafka-consumer-groups.sh", "--bootstrap-server", self.server, "--describe", "--all-groups"]
@@ -235,18 +250,20 @@ STATE_QUERIES = {
 
 
 def lag(described):
-    """`kafka-consumer-groups --describe` 의 표에서 아직 확정하지 않은 레코드 수. 확정한 적이 없는 파티션은 그 파티션의 끝까지 센다."""
+    """`kafka-consumer-groups --describe` 의 표에서 [GROUPS] 가 아직 확정하지 않은 레코드 수. 확정한 적이 없는 파티션은 끝까지 센다."""
     total = 0
     columns = []
+    seen = set()
     for line in described.splitlines():
         fields = line.split()
         if fields[:2] == ["GROUP", "TOPIC"]:
             columns = fields
         elif columns and len(fields) == len(columns):
             row = dict(zip(columns, fields))
+            seen.add(row["GROUP"])
             total += int(row["LOG-END-OFFSET"] if row["LAG"] == "-" else row["LAG"])
-    if not columns:
-        raise ValueError(f"consumer group 을 읽지 못했습니다: {described[:500]}")
+    if absent := GROUPS - seen:
+        raise ValueError(f"구독하지 않는 consumer group 이 있습니다: {sorted(absent)}")
     return total
 
 
@@ -260,7 +277,7 @@ class Round:
         paths = [clips / f"clip-{index + 1}.mp4" for index in range(len(durations))]
         self.clips = [self.api.upload(self.channel, path, duration) for path, duration in zip(paths, durations)]
         self.other = self.api.upload(self.channel, clips / "clip-other.mp4", durations[0])
-        self.jobs = {}
+        self.expected = {}
 
     def run(self):
         for name, check in [("once", self.accept_once), ("restart", self.survive_restart_and_edit),
@@ -276,9 +293,7 @@ class Round:
 
     def accept(self, content):
         reviewed = content.review()
-        accepted = content.accept(reviewed)
-        self.jobs[accepted["jobId"]] = content
-        return reviewed, accepted
+        return reviewed, content.accept(reviewed)
 
     def job(self, accepted):
         return self.api.get(f"/jobs/{accepted['jobId']}")
@@ -286,27 +301,33 @@ class Round:
     def ended(self, accepted, seconds):
         def found():
             job = self.job(accepted)
-            return job if job["status"] in ENDED else None
+            return job if job["status"] in SETTLED else None
         return wait(f"작업 {accepted['jobId']}", seconds, found, self.stack.alive)
 
     def rendering(self, accepted):
         """실행기가 이 작업의 프레임을 그리기 시작할 때까지 기다린다. 자리가 하나라 렌더는 한 번에 하나다."""
         def found():
             job = self.job(accepted)
-            if job["status"] in ENDED:
+            if job["status"] in SETTLED:
                 raise RuntimeError(f"렌더를 보기 전에 끝났습니다: {job['status']} {job['lastErrorCode']}")
-            return job["status"] == "RUNNING" and self.stack.renderers()
-        return wait(f"렌더 시작 {accepted['jobId']}", 180, found, self.stack.alive)
+            return job["status"] == "RUNNING" and self.stack.drawing()
+        wait(f"렌더 시작 {accepted['jobId']}", 180, found, self.stack.alive)
 
-    def finished(self, content, accepted, outcomes):
-        """작업이 [outcomes] 의 시도로 끝나고 콘텐츠에 완성본이 하나만 있다. 완성본의 파일 ID 를 준다."""
+    def ends_as(self, content, accepted, status, error, attempts, state, events):
+        """작업이 [attempts] 의 시도로 끝나고 콘텐츠의 제작은 하나다. [events] 는 [settle] 이 비교할 이 작업의 이벤트다."""
+        self.expected[accepted["jobId"]] = {"status": status, "attempt": len(attempts), "events": sorted(events)}
         job = self.ended(accepted, 600)
-        expect((job["status"], job["lastErrorCode"]), ("SUCCEEDED", None), "합성 작업")
-        expect([attempt["outcome"] for attempt in job["attempts"]], outcomes, "합성 시도")
+        seen = [attempt["errorCode"] or attempt["outcome"] for attempt in job["attempts"]]
+        expect((job["status"], job["lastErrorCode"], seen), (status, error, attempts), "합성 작업")
+        expect(self.productions(content), [accepted["productionId"]], "제작")
+        expect(content.state, state, "콘텐츠 상태")
+
+    def finished(self, content, accepted, attempts):
+        """완성본이 하나만 있다. 완성본의 파일 ID 를 준다."""
+        events = [f"{REQUESTED} ACCEPTED"] * len(attempts) + ["JOB_SUCCEEDED orchestrator-v1 ACCEPTED"]
+        self.ends_as(content, accepted, "SUCCEEDED", None, attempts, "REVIEW_REQUIRED", events)
         renders = self.renders(content)
         expect([(render["production_id"], render["job_id"]) for render in renders], [(accepted["productionId"], accepted["jobId"])], "완성본")
-        expect(self.productions(content), [accepted["productionId"]], "제작")
-        expect(content.state, "REVIEW_REQUIRED", "콘텐츠 상태")
         return renders[0]["asset_id"]
 
     def renders(self, content):
@@ -322,7 +343,6 @@ class Round:
         # 두 번 누른 요청이 겹쳐 도착한다
         with ThreadPoolExecutor(2) as pool:
             first, second = pool.map(lambda _: content.accept(reviewed, key), range(2))
-        self.jobs[first["jobId"]] = content
         expect(second, first, "같은 키로 다시 보낸 접수")
         identity = [first["productionId"], first["jobId"]]
         again = content.accept(reviewed)
@@ -337,64 +357,65 @@ class Round:
         """렌더하는 worker 를 끝낸다. worker 가 없는 동안 다른 제작을 접수하고 대본을 고친 뒤 새 worker 를 띄운다."""
         survivor = self.content(f"{self.number}회 재시작")
         _, survived = self.accept(survivor)
-        renderers = self.rendering(survived)
+        self.rendering(survived)
         self.stack.kill_worker()
         job = self.job(survived)
         expect((job["status"], [attempt["outcome"] for attempt in job["attempts"]]), ("RUNNING", [None]), "강제로 끝낸 직후의 작업")
-        wait("남은 렌더 프로세스 종료", 30, lambda: not self.stack.renderers())
+        wait("남은 렌더 프로세스 종료", 30, lambda: not self.stack.render_processes())
 
         edited = self.content(f"{self.number}회 대본 수정")
         reviewed, stale = self.accept(edited)
         edited.edit_script()
-        edited.accept(reviewed, expect=409)
+        expect(edited.accept(reviewed, expect=409)["code"], "CONTENT_STATE_CONFLICT", "대본을 고친 뒤 다시 보낸 접수")
         self.stack.start_worker()
 
         asset = self.finished(survivor, survived, ["LEASE_EXPIRED", "SUCCEEDED"])
         facts = self.check_movie(asset, f"{self.number}-restart.mp4")
-        return {**facts, "killedRenderers": len(renderers), "edited": self.stopped(edited, stale, "BLOCKED APPROVAL_STALE", attempts=0)}
+        self.ends_as(edited, stale, "BLOCKED", "APPROVAL_STALE", [], "SCRIPT_READY", [f"{REQUESTED} IGNORED APPROVAL_STALE"])
+        expect(self.renders(edited), [], "대본을 고친 제작의 완성본")
+        return facts
 
     def replace_video(self):
         content = self.content(f"{self.number}회 영상 교체")
         reviewed, stale = self.accept(content)
         self.rendering(stale)
         content.link(content.revision["scenes"][0], self.other)
-        content.accept(reviewed, expect=409)
-        return {"replaced": self.stopped(content, stale, "FAILED PRODUCTION_SUPERSEDED", attempts=1)}
-
-    def stopped(self, content, accepted, result, attempts):
-        """앞의 승인으로 만든 완성본이 없다."""
-        job = self.ended(accepted, 600)
-        expect(f"{job['status']} {job['lastErrorCode']}", result, "앞의 승인으로 접수한 작업")
-        expect(len(job["attempts"]), attempts, "바뀐 제작의 시도 수")
-        expect(self.renders(content), [], "바뀐 제작의 완성본")
-        return result
+        expect(content.accept(reviewed, expect=409)["code"], "APPROVAL_STALE", "영상을 바꾼 뒤 다시 보낸 접수")
+        events = [f"{REQUESTED} ACCEPTED", "JOB_FAILED orchestrator-v1 ACCEPTED"]
+        self.ends_as(content, stale, "FAILED", "PRODUCTION_SUPERSEDED", ["PRODUCTION_SUPERSEDED"], "ASSETS_PENDING", events)
+        expect(self.renders(content), [], "영상을 바꾼 제작의 완성본")
+        return {}
 
     def settle(self):
-        """합성 작업은 접수한 것뿐이고 모두 끝났다. 보낼 이벤트, 읽지 않은 명령, 렌더의 파일과 프로세스가 남지 않았다."""
-        def leftovers():
-            channel = f"channel_id = '{self.channel}'"
-            jobs = self.stack.rows(f"SELECT id, status, lease_token FROM jobs WHERE {channel}")
-            expect(sorted(job["id"] for job in jobs), sorted(self.jobs), "채널의 작업")
-            return {
-                "작업": [job["status"] for job in jobs if job["status"] not in ENDED or job["lease_token"]],
+        """접수한 작업이 모두 정해진 대로 끝났다. 명령과 결과는 한 번씩만 오갔고 남은 이벤트, 레코드, 렌더의 파일과 프로세스가 없다."""
+        channel = f"channel_id = '{self.channel}'"
+        seen = {}
+
+        def clean():
+            seen.update({
                 "시도": len(self.stack.rows(f"SELECT id FROM job_attempts WHERE {channel} AND ended_at IS NULL")),
                 "보낼 이벤트": len(self.stack.rows(f"SELECT event_id FROM outbox_events WHERE {channel} AND status <> 'SENT'")),
                 "읽지 않은 레코드": lag(self.stack.groups()),
                 "작업 폴더": sorted(self.stack.render_folders() - self.stack.abandoned),
-                "렌더 프로세스": self.stack.renderers(),
-            }
-        seen = {}
-
-        def clean():
-            seen.update(leftovers())
+                "렌더 프로세스": len(self.stack.render_processes()),
+            })
             return not any(seen.values())
         try:
             wait("남은 작업 정리", 60, clean, self.stack.alive)
         except TimeoutError as late:
             raise RuntimeError(f"끝난 뒤 남은 것이 있습니다: { {name: value for name, value in seen.items() if value} }") from late
-        movies = self.stack.rows(f"SELECT id FROM assets WHERE channel_id = '{self.channel}' AND kind = 'VIDEO' AND source_mode <> 'MANUAL_IMPORT'")
-        expect(len(movies), 2, "채널에 저장된 완성본 파일")
-        return {"jobs": len(self.jobs), "movies": len(movies)}
+        expect(self.stack.dead_letters(), 0, "DLT 로 옮긴 레코드")
+        expect(self.stack.rows("SELECT scope, channel_id FROM production_pause_state WHERE paused"), [], "제작 정지")
+        # 알림처럼 작업의 진행과 관계없는 이벤트는 비교하지 않는다
+        jobs = self.stack.rows(f"""
+            SELECT j.id, j.status, j.attempt, coalesce(json_agg(concat_ws(' ', o.event_type, i.consumer_role, i.outcome, i.reason))
+                FILTER (WHERE o.topic_suffix LIKE 'job.%' OR o.topic_suffix = 'workflow.events.v1'), '[]') AS events
+            FROM jobs j LEFT JOIN outbox_events o ON o.job_id = j.id LEFT JOIN inbox_events i ON i.event_id = o.event_id
+            WHERE j.{channel} GROUP BY j.id""")
+        expect({job.pop("id"): {**job, "events": sorted(job["events"])} for job in jobs}, self.expected, "채널의 작업과 이벤트")
+        movies = self.stack.rows(f"SELECT id FROM assets WHERE {channel} AND kind = 'VIDEO' AND source_mode <> 'MANUAL_IMPORT'")
+        expect(len(movies), 2, "채널에 기록된 완성본 파일")
+        return {}
 
     def check_movie(self, asset, name):
         """API 로 받은 완성본이 기록과 같고 끝까지 재생되며 장면마다 목소리가 있다."""
@@ -486,14 +507,16 @@ def run_flow(root, repeat):
                     for number in range(1, repeat + 1):
                         Round(stack, number, clips, output, report).run()
                 except (Exception, KeyboardInterrupt):
+                    stop_interrupts()
+                    print("멈췄습니다. 상태를 모으고 정리합니다", file=sys.stderr, flush=True)
                     # 프로세스와 컨테이너를 끝내기 전에 읽는다
                     keep_evidence(stack, output, report)
                     raise
             report.update(status="passed", stage="complete")
         except (Exception, KeyboardInterrupt) as failure:
             report.update(status="failed", error=redact(f"{type(failure).__name__}: {failure}", stack.hidden))
-    path = output / "report.json"
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        path = output / "report.json"
+        path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(path)
     if "error" in report:
         print(report["error"], file=sys.stderr)

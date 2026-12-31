@@ -19,6 +19,12 @@ DOCKER = ["docker", "--host=unix:///var/run/docker.sock"]
 IMAGE = "postgres:17.9-alpine"
 
 
+def stop_interrupts():
+    """정리를 끝까지 한다. 도중에 한 번 더 멈추라고 하면 프로세스와 컨테이너가 남는다. 하위 명령도 물려받는다."""
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_IGN)
+
+
 def docker(*args, **kwargs):
     return subprocess.check_output([*DOCKER, *args], text=True, **kwargs).strip()
 
@@ -49,6 +55,7 @@ def container(*args, env):
         docker("run", "--rm", "--pull=never", "-d", "--name", name, *args, env=env)
         yield name
     finally:
+        stop_interrupts()
         subprocess.run([*DOCKER, "rm", "-f", "-v", name], stdout=subprocess.DEVNULL, check=True)
 
 
@@ -93,10 +100,13 @@ def role(log, work, env):
     directory = work / "backend" / "api"
     directory.mkdir(parents=True, exist_ok=True)
     with log.open("w") as output:
-        process = subprocess.Popen(["java", "-jar", str(JAR)], cwd=directory, stdout=output, stderr=subprocess.STDOUT, env=env)
+        # 터미널의 Ctrl+C 를 함께 받지 않게 한다. 상태와 로그를 모은 뒤 여기서 끝낸다
+        process = subprocess.Popen(
+            ["java", "-jar", str(JAR)], cwd=directory, stdout=output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
     try:
         yield process
     finally:
+        stop_interrupts()
         process.terminate()
         try:
             process.wait(timeout=12)
