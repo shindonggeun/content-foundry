@@ -1,7 +1,8 @@
 import {resolve} from 'node:path';
 import type {CaptionBox, CaptionPreset} from './caption-style.ts';
+import type {Problem, ProblemCode} from './problems.ts';
 import {callFf, probeFile} from './render-tools.ts';
-import {captionAt, frameAt, type CaptionTimeline} from './timeline.ts';
+import {captionAt, frameAt, sceneNoAt, type CaptionTimeline} from './timeline.ts';
 
 const DURATION_TOLERANCE_MS = 50;
 const MAX_SILENCE_MS = 3_000;
@@ -117,11 +118,12 @@ export function longestBlackMs(
 /** 기준을 벗어난 항목을 모두 돌려준다. 비어 있으면 통과다. */
 export function findRenderProblems(
   timeline: CaptionTimeline, {safeArea}: Pick<CaptionPreset, 'safeArea'>, measured: RenderMeasurements,
-): string[] {
-  const {target: {width, height, fps, durationMs}, tracks: {captions}} = timeline;
-  const problems: string[] = [];
+): Problem[] {
+  const {target: {width, height, fps, durationMs}, tracks: {captions, scenes = []}} = timeline;
+  const problems: Problem[] = [];
+  const add = (code: ProblemCode, message: string, sceneNo?: number) => problems.push({code, sceneNo, message});
   const expect = (name: string, actual: unknown, expected: unknown) => {
-    if (actual !== expected) problems.push(`${name} is ${actual}, expected ${expected}`);
+    if (actual !== expected) add('OUTPUT_INVALID', `${name} is ${actual}, expected ${expected}`);
   };
   expect('Resolution', `${measured.width}x${measured.height}`, `${width}x${height}`);
   expect('Frame rate', measured.frameRate, `${fps}/1`);
@@ -135,21 +137,21 @@ export function findRenderProblems(
   // 영상은 프레임 단위로 올림되고, 오디오 패킷만큼 조금 더 길 수 있다.
   const videoMs = Math.round(frames * 1_000 / fps);
   if (!(Math.abs(measured.durationMs - videoMs) <= DURATION_TOLERANCE_MS)) {
-    problems.push(`Duration is ${measured.durationMs}ms, expected ${videoMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`);
+    add('OUTPUT_INVALID', `Duration is ${measured.durationMs}ms, expected ${videoMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`);
   }
 
   if (measured.longestSilenceMs >= videoMs - DURATION_TOLERANCE_MS) {
-    problems.push('The whole video is silent');
+    add('VIDEO_SILENT', 'The whole video is silent');
   } else if (measured.longestSilenceMs > MAX_SILENCE_MS) {
-    problems.push(`Silence lasts ${measured.longestSilenceMs}ms, the limit is ${MAX_SILENCE_MS}ms`);
+    add('VIDEO_SILENT', `Silence lasts ${measured.longestSilenceMs}ms, the limit is ${MAX_SILENCE_MS}ms`);
   } else if (!(measured.loudnessLufs > SILENCE_NOISE_DB)) {
-    problems.push(`Loudness is ${measured.loudnessLufs} LUFS, too quiet to hear (limit ${SILENCE_NOISE_DB} LUFS)`);
+    add('VIDEO_SILENT', `Loudness is ${measured.loudnessLufs} LUFS, too quiet to hear (limit ${SILENCE_NOISE_DB} LUFS)`);
   }
   if (!(measured.truePeakDbtp <= MAX_TRUE_PEAK_DBTP)) {
-    problems.push(`True peak is ${measured.truePeakDbtp}dBTP, the limit is ${MAX_TRUE_PEAK_DBTP}dBTP`);
+    add('PEAK_TOO_HIGH', `True peak is ${measured.truePeakDbtp}dBTP, the limit is ${MAX_TRUE_PEAK_DBTP}dBTP`);
   }
   if (measured.longestBlackMs >= BLACK_LIMIT_MS) {
-    problems.push(`Black screen lasts ${measured.longestBlackMs}ms, the limit is ${BLACK_LIMIT_MS}ms`);
+    add('BLACK_SCREEN', `Black screen lasts ${measured.longestBlackMs}ms, the limit is ${BLACK_LIMIT_MS}ms`);
   }
 
   expect('Measured caption count', measured.captionBoxes.length, captions.length);
@@ -159,13 +161,14 @@ export function findRenderProblems(
     const cue = captions[index];
     if (!cue) return;
     const label = `Caption ${index + 1} at ${cue.startMs}ms`;
+    const sceneNo = sceneNoAt(scenes, cue.startMs);
     if (
       box.topPx < safeArea.topPx - tolerance || box.leftPx < safeArea.leftPx - tolerance ||
       box.rightPx > width - safeArea.rightPx + tolerance || box.bottomPx > height - safeArea.bottomPx + tolerance
     ) {
-      problems.push(`${label} leaves the safe area`);
+      add('CAPTION_OVERFLOW', `${label} leaves the safe area`, sceneNo);
     }
-    if (cue.endMs > measured.durationMs) problems.push(`${label} ends at ${cue.endMs}ms, after the video`);
+    if (cue.endMs > measured.durationMs) add('OUTPUT_INVALID', `${label} ends at ${cue.endMs}ms, after the video`, sceneNo);
   });
   return problems;
 }

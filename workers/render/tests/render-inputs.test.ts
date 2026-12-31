@@ -4,6 +4,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, t
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
+import {problemsOf} from '../src/problems.ts';
 import {assertVideosFillScenes, prepareInputs} from '../src/render-inputs.ts';
 import {callFf, probeFile} from '../src/render-tools.ts';
 import {inputPath, type AssetKind, type CaptionTimeline, type TimelineAsset} from '../src/timeline.ts';
@@ -84,7 +85,26 @@ test('a video whose sound outlasts the picture may state either length, and the 
   ]}}) as unknown as CaptionTimeline;
   assertVideosFillScenes(timeline(1_000), inputs);
   assert.throws(() => assertVideosFillScenes(timeline(1_100), inputs), /Scene 1 at 0ms needs 1100ms .* ends at 1000ms/);
-  assert.throws(() => assertVideosFillScenes(timeline(900, 200), inputs), /Scene 1 at 0ms needs 1100ms/);
+  assert.throws(() => assertVideosFillScenes(timeline(900, 200), inputs), (error: Error) => {
+    assert.match(error.message, /Scene 1 at 0ms needs 1100ms/);
+    assert.deepEqual(problemsOf(error).map(({code, sceneNo}) => [code, sceneNo]), [['SCENE_VIDEO_SHORT', 1]]);
+    return true;
+  });
+});
+
+test('an unusable file names the first scene that uses it', async () => {
+  const changed = {...assetFor('IMAGE', 'picture.png'), id: 'changed', sha256: '0'.repeat(64)};
+  const scenesOf = (assetId: string) => [{startMs: 0, endMs: 500, assetId: 'other'}, {startMs: 500, endMs: 1_000, assetId}];
+  const captions = [{startMs: 600, endMs: 900, text: '자막', voiceAssetId: 'changed'}];
+  // 장면의 영상, 자막의 내레이션, 장면이 없는 음악 순서다.
+  for (const [tracks, sceneNo] of [
+    [{scenes: scenesOf('changed')}, 2], [{scenes: scenesOf('other'), captions}, 2], [{scenes: scenesOf('other')}, undefined],
+  ] as const) {
+    await assert.rejects(prepareInputs([changed], inputDir, publicDir, tracks), (error) => {
+      assert.deepEqual(problemsOf(error).map(({code, sceneNo}) => [code, sceneNo]), [['INPUT_FILE_UNUSABLE', sceneNo]]);
+      return true;
+    });
+  }
 });
 
 test('the other accepted formats pass with the length read by ffprobe', async () => {

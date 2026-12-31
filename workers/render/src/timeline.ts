@@ -278,6 +278,10 @@ function validateScenes({target, assets, tracks: {scenes, music, soundEffects, c
   if (unused) throw new Error(`Asset "${unused.id}" is not used by any scene, voice, music or sound effect`);
 }
 
+/** [startMs] 에 나오는 장면의 번호. 1부터 세고, 없으면 undefined 다. */
+export const sceneNoAt = (scenes: readonly Scene[], startMs: number): number | undefined =>
+  scenes.findIndex(({endMs}) => startMs < endMs) + 1 || undefined;
+
 /** 해시를 확인한 입력 파일을 두는 publicDir 안의 경로. */
 export function inputPath({sha256, file}: TimelineAsset): string {
   return `inputs/${sha256}${file.slice(file.lastIndexOf('.'))}`;

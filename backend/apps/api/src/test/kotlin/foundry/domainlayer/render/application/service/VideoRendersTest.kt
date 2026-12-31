@@ -17,6 +17,8 @@ import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderDiskFullException
 import foundry.domainlayer.render.domain.model.RenderFailedException
 import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
+import foundry.domainlayer.render.domain.model.RenderProblem
+import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderRequest
 import foundry.domainlayer.render.domain.model.RenderTimeoutException
@@ -302,7 +304,7 @@ class VideoRendersTest @Autowired constructor(
             override fun <T> use(inputBytes: Long, work: (RenderWorkspace) -> T): T = throw failure
         })
         listOf(RejectedStage.INPUT to "RENDER_INPUT_REJECTED", RejectedStage.CHECK to "RENDER_CHECK_FAILED").forEach { (stage, code) ->
-            val rejected = RenderRejectedException(stage, "자막이 화면을 벗어납니다")
+            val rejected = RenderRejectedException(stage, "자막이 화면을 벗어납니다", listOf(RenderProblem(RenderProblemCode.CAPTION_OVERFLOW, 1)))
             assertSame(rejected, assertPermanent(code) { failing(rejected).render(request) }.cause)
         }
         mapOf(

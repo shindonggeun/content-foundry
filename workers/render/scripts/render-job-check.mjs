@@ -87,15 +87,17 @@ try {
     assert.equal(await run(jobDir), 0);
     assert.equal((await readJson(jobDir, 'video.json')).sha256, report.sha256);
   }
-  async function rejects(name, change, stage) {
+  async function rejects(name, change, stage, ...problems) {
     const jobDir = await createJob(name, change);
     assert.equal(await run(jobDir), 3);
-    assert.equal((await readJson(jobDir, 'failure.json')).stage, stage);
+    const failure = await readJson(jobDir, 'failure.json');
+    assert.deepEqual([failure.stage, failure.problems], [stage, problems]);
     assert.deepEqual(await readdir(join(jobDir, 'out')), ['failure.json']);
   }
-  await Promise.all([reuses(), rejects('silent', {silent: true}, 'CHECK'), rejects('changed', {changed: true}, 'INPUT')]);
-  // 자막 넘침은 브라우저의 오류 문구로 알아본다.
-  await rejects('overflow', {text: '가'.repeat(60)}, 'INPUT');
+  await Promise.all([reuses(), rejects('silent', {silent: true}, 'CHECK', {code: 'VIDEO_SILENT'}),
+    rejects('changed', {changed: true}, 'INPUT', {code: 'INPUT_FILE_UNUSABLE', sceneNo: 1})]);
+  // 자막 넘침은 브라우저의 오류 문구로 알아본다. 한 줄 22자를 넘기면 브라우저까지 가지 않는다.
+  await rejects('overflow', {text: 'W'.repeat(22)}, 'INPUT', {code: 'CAPTION_OVERFLOW', sceneNo: 1});
 
   // 부모가 강제로 죽거나 신호를 보내면 브라우저와 FFmpeg 까지 끝나야 한다. 프로세스는 /proc 으로 찾으므로 Linux 에서만 본다.
   async function stops(name, running, stop, expected) {

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, test} from 'node:test';
 import {
   assertSceneVoices, assertVoicesAboveMusic, findBuriedVoices, measureLevels, measureLoudness, voiceOverMusic,
 } from '../src/audio-levels.ts';
+import {problemsOf} from '../src/problems.ts';
 import {callFf, probeFile} from '../src/render-tools.ts';
 import {inputPath, type CaptionTimeline, type TimelineAsset} from '../src/timeline.ts';
 
@@ -88,21 +89,26 @@ test('a title that looks like a measurement is not read as one', async () => {
 });
 
 test('a voice exactly 12 LU above the music passes and 11.9 LU is reported with the gain that would pass', () => {
-  const level = (label: string, voiceLufs: number, musicLufs: number) => ({label, voiceLufs, musicLufs});
-  assert.deepEqual(findBuriedVoices([level('A', -18.7, -30.7)], -14), []);
+  const level = (label: string, voiceLufs: number, musicLufs: number) => ({label, sceneNo: 3, voiceLufs, musicLufs});
+  const messages = (...input: Parameters<typeof findBuriedVoices>) => findBuriedVoices(...input).map(({message}) => message);
+  assert.deepEqual(messages([level('A', -18.7, -30.7)], -14), []);
   // 음악이 무음이면 음성이 묻힐 일이 없다.
-  assert.deepEqual(findBuriedVoices([level('A', -18, -Infinity), level('B', -Infinity, -Infinity)], -14), []);
-  assert.deepEqual(findBuriedVoices([level('A', -18.7, -30.6), level('B', -18.7, -40), level('C', -20.05, -19)], -14), [
+  assert.deepEqual(messages([level('A', -18, -Infinity), level('B', -Infinity, -Infinity)], -14), []);
+  assert.deepEqual(messages([level('A', -18.7, -30.6), level('B', -18.7, -40), level('C', -20.05, -19)], -14), [
     'A has a voice at -18.7 LUFS over music at -30.6 LUFS, which is 11.9 LU, but it needs 12 LU. Music gainDb must be -14.1 or less',
     'C has a voice at -20.05 LUFS over music at -19 LUFS, which is -1.05 LU, but it needs 12 LU. Music gainDb must be -27.1 or less',
   ]);
   // 무음이거나 재지 못한 음성은 통과하지 않고, 음악의 gainDb 를 고치라고 하지도 않는다.
   const unmeasured = 'has a voice or music whose loudness could not be measured';
-  assert.deepEqual(findBuriedVoices([level('A', -Infinity, -30), level('B', NaN, -30), level('C', -18, NaN)], -14),
+  assert.deepEqual(messages([level('A', -Infinity, -30), level('B', NaN, -30), level('C', -18, NaN)], -14),
     ['A has a silent voice', `B ${unmeasured}`, `C ${unmeasured}`]);
   // gainDb 의 하한 -40 까지는 값을 알려 주고, 그보다 작아야 하면 다른 방법을 알려 준다.
-  assert.match(findBuriedVoices([level('A', -45, -24)], -7)[0], /Music gainDb must be -40 or less$/);
-  assert.match(findBuriedVoices([level('A', -45, -24)], -7.1)[0], /cannot go below -40, so use a louder voice or quieter music$/);
+  assert.match(messages([level('A', -45, -24)], -7)[0], /Music gainDb must be -40 or less$/);
+  assert.match(messages([level('A', -45, -24)], -7.1)[0], /cannot go below -40, so use a louder voice or quieter music$/);
+  // 음악을 얼마나 더 낮춰야 하는지 코드와 함께 알린다. 재지 못했으면 값이 없다.
+  const codes = findBuriedVoices([level('A', -18.7, -30.6), level('B', -Infinity, -30), level('C', NaN, -30)], -14)
+    .map(({code, sceneNo, shortLu}) => [code, sceneNo, shortLu]);
+  assert.deepEqual(codes, [['VOICE_UNDER_MUSIC', 3, 0.1], ['SCENE_VOICE_MISSING', 3, undefined], ['VOICE_UNDER_MUSIC', 3, undefined]]);
   assert.equal(voiceOverMusic(level('A', -18, -Infinity)), Infinity);
 });
 
@@ -181,6 +187,25 @@ const clipTimeline = (clips: TimelineAsset[], gainDb = 0, muted: number[] = []):
 });
 const loud = 0.1;
 
+test('a sound that cannot be decoded names its scene, or no scene when it is the music', async () => {
+  const [fine, broken] = [clip('fine', 2_000), clip('broken', 2_000)];
+  for (const each of [fine, broken]) await writeClip(each, {ms: 2_000, amplitude: loud});
+  const path = join(root, inputPath(broken));
+  const bytes = readFileSync(path);
+  // 헤더는 두고 영상과 소리의 내용만 깨뜨린다. ffprobe 는 통과한다.
+  const at = bytes.indexOf('mdat');
+  writeFileSync(path, bytes.fill(0xff, at + 4, at - 4 + bytes.readUInt32BE(at - 4)));
+  const unusable = (sceneNo?: number) => (error: unknown) => {
+    assert.deepEqual(problemsOf(error).map(({code, sceneNo}) => [code, sceneNo]), [['INPUT_FILE_UNUSABLE', sceneNo]]);
+    return true;
+  };
+  await assert.rejects(assertSceneVoices(clipTimeline([fine, broken]), root), unusable(2));
+  const timeline = clipTimeline([fine]);
+  await assert.rejects(assertVoicesAboveMusic({
+    ...timeline, assets: [fine, broken], tracks: {...timeline.tracks, music: {assetId: 'broken', gainDb: 0}},
+  }, root), unusable());
+});
+
 test('a scene video must have a voice that ends before the scene does', async () => {
   const [exact, trailing, cut, silent, late, soundless] =
     [clip('exact', 2_000), clip('trailing', 3_000), clip('cut', 3_000), clip('silent', 2_000), clip('late', 3_000), clip('soundless', 2_000)];
@@ -201,6 +226,8 @@ test('a scene video must have a voice that ends before the scene does', async ()
     assert.match(lines[1], /^- Scene 3 at 4000ms plays no audible sound from "silent"/);
     assert.match(lines[2], /^- Scene 4 at 6000ms plays no audible sound from "late" before the scene ends$/);
     assert.match(lines[3], /^- Scene 5 at 8000ms needs one supported audio stream in "soundless", found none$/);
+    assert.deepEqual(problemsOf(error).map(({code, sceneNo}) => [code, sceneNo]),
+      [['SCENE_VOICE_CUT', 2], ['SCENE_VOICE_MISSING', 3], ['SCENE_VOICE_MISSING', 4], ['SCENE_VOICE_MISSING', 5]]);
     return true;
   });
   // 음소거한 장면은 보지 않으므로 앞에서 만든 타임라인은 그대로 통과한다.

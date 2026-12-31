@@ -34,7 +34,9 @@ try {
   process.exit(0);
 } catch (error) {
   if (error instanceof RenderRejectedError) {
-    await writeFile(pathOf('out/failure.json'), JSON.stringify({stage: error.stage, reason: error.message}));
+    // 문장에는 대본 문구가 섞일 수 있어 reason 에만 둔다
+    const problems = error.problems.map(({code, sceneNo, shortLu}) => ({code, sceneNo, shortLu}));
+    await writeFile(pathOf('out/failure.json'), JSON.stringify({stage: error.stage, reason: error.message, problems}));
     process.exit(REJECTED);
   }
   console.error(error);

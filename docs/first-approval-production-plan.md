@@ -154,7 +154,7 @@ V40은 `scene_assets`와 `scene_regenerations`를 만들고 둘 다 추가만 �
 | 렌더 전이나 도중에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 실패하고 완성본을 적지 않는다. 다시 실행하지 않는다 |
 | 실패한 작업을 다시 접수한 뒤 그 앞 작업을 재시도함 | 다음 `round`의 작업이 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다. 한 제작을 둘이 합성하지 않는다 |
 | 접수나 사람이 작업을 취소하거나 lease를 잃음 | 아무것도 적지 않는다. 콘텐츠는 `RENDERING`에 남고, 다음 작업이 `RENDERING`에서도 시작한다 |
-| 실행기가 입력이나 결과를 거절 | `RENDER_INPUT_REJECTED`나 `RENDER_CHECK_FAILED`로 끝낸다. 이유는 그 worker의 `last-failure.log`에만 있다 |
+| 실행기가 입력이나 결과를 거절 | `RENDER_INPUT_REJECTED`나 `RENDER_CHECK_FAILED`로 끝낸다. [이유 코드와 장면 번호](media-and-publication.md#거절-이유)는 그 worker의 로그에, 문장은 `last-failure.log`에만 있다 |
 | 이 장면으로는 배치를 만들 수 없음 | `TIMELINE_REJECTED`. 접수가 같은 계산으로 먼저 막는다. 로그에는 장면 번호만 남긴다 |
 
 적지 못한 파일은 저장소에 남는다. 행이 없어 화면과 삭제 대상에 나오지 않는다. 완성본의 파일과 제작이 있는 채널의 영상은 [수동 업로드 삭제](asset-retention-preflight.md)가 `RENDER_OUTPUT`, `RENDER_INPUT_UNVERIFIED`, `ACTIVE_RENDER`로 막는다. 화면이나 완성본 검사를 바꿔 배포할 때는 키의 `final-v1`을 올린다.
