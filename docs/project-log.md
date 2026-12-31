@@ -1065,6 +1065,17 @@ V39. `web_page_reads.created_at`의 기본값을 저장하는 시각으로 바�
 | SearchPostgresTest | 시각을 적지 않은 읽기 둘이 트랜잭션을 시작한 때보다 뒤의 서로 다른 시각으로 남는다 |
 | 미실행 | 운영 DB의 `web_page_reads` 건수와 잠금 대기 |
 
+## 2026-12-31 · 근거 승인 API (#48)
+
+P2-56. 조사 회차의 근거를 승인하고 반려하는 API를 열고, 승인할 때 보낼 값과 지금 승인할 수 있는지를 조사 결과 조회에 더했다. 기준 main `e2f690f`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 4,218건 통과(API 모듈 4,140건), 실패와 건너뜀 0건 |
+| 관리 화면의 lint, typecheck, test, build | 모두 통과. test 1,251건 |
+| EvidenceApprovalApiPostgresTest | 조회가 준 값을 되보내 승인과 반려를 기록한다. 못 본 반려, 지난 회차, 교체된 원문, 보류한 주제는 거절하고 조회의 이유와 422가 같다. 역할을 잃은 사람은 같은 키로 다시 보내도 403이나 404다 |
+| 미실행 | 운영의 worker 이미지 버전과 `revision_claim_sets` 건수 확인 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

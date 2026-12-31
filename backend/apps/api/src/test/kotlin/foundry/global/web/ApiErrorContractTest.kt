@@ -9,6 +9,7 @@ import foundry.support.assertError
 import foundry.support.createChannel
 import foundry.support.createContent
 import foundry.support.createTopic
+import foundry.support.decideEvidence
 import foundry.support.decideScript
 import foundry.support.randomKey
 import foundry.support.request
@@ -318,6 +319,24 @@ class ApiErrorContractTest @Autowired constructor(
         val contract = Contracts.violations(Contracts.openApiSchema("ScriptApprovalRequest"), Contracts.json.readTree(sent))
         assertTrue(contract.isNotEmpty(), sent)
         assertError(400, "VALIDATION_FAILED", decideScript(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
+    }
+
+    /** `{H}` 는 올바른 해시다. 대본과 달리 회차는 1부터이고, 보지 않은 마지막 결정은 null 이나 생략으로 적는다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiter = '|',
+        value = [
+            """'{}' | '/decision,/subjectVersion,/subjectHash'""",
+            """'{"decision":"HOLD","subjectVersion":0,"subjectHash":"A","lastDecisionId":"1"}' | '/decision,/subjectVersion,/subjectHash,/lastDecisionId'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","lastDecisionId":1,"notes":" ","researchRevision":1}' | '/lastDecisionId,/notes,/researchRevision'""",
+            """'{"decision":"APPROVE","subjectVersion":"1","subjectHash":"{H}","lastDecisionId":""}' | '/subjectVersion,/lastDecisionId'""",
+        ],
+    )
+    fun `evidence decision is checked before it is looked up`(body: String, paths: String) {
+        val sent = body.replace("{H}", "0a".repeat(32))
+        val contract = Contracts.violations(Contracts.openApiSchema("EvidenceApprovalRequest"), Contracts.json.readTree(sent))
+        assertTrue(contract.isNotEmpty(), sent)
+        assertError(400, "VALIDATION_FAILED", decideEvidence(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
     }
 
     /** 계약의 schema 로 적지 않은 글자다. 여기서 걸리지 않으면 DB 가 거절해 500 이 된다. */

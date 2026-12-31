@@ -30,9 +30,13 @@ class LatestResearch(
     val number: Int get() = pack?.revision?.researchRevision ?: 0
 }
 
+/** 보류하거나 반려한 주제면 그 이유. 아니면 비어 있다. */
+internal fun Topic.closedProblems(): Map<String, String> =
+    if (status.allowsContent) emptyMap() else mapOf("topicId" to "보류하거나 반려한 주제입니다")
+
 /** @throws UnprocessableRequestException 보류하거나 반려한 주제다 */
 internal fun Topic.requireOpen() {
-    if (!status.allowsContent) throw UnprocessableRequestException(mapOf("topicId" to "보류하거나 반려한 주제입니다"))
+    closedProblems().let { if (it.isNotEmpty()) throw UnprocessableRequestException(it) }
 }
 
 /**

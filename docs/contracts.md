@@ -9,13 +9,13 @@
 | 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
-| 주제와 근거 | `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
+| 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`. 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
-| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을 가리킴 |
+| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을, 근거 승인은 같은 채널의 주제와 봉인한 조사 회차를 가리킴 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines`(V32, [ADR-073](decisions.md)). 네 테이블 모두 추가만 허용하고 트랙은 입력 해시로 하나. 음색은 테이블이 아니라 코드의 음색 표에 있고, 자막 시각은 저장하지 않고 줄 음성의 길이로 계산한다. `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`는 뒤의 단계에서 만들고 recipe는 불변이며 입력 해시로 연결 |
@@ -97,29 +97,35 @@
 
 대본 승인은 revision 하나에 내린 결정이다([ADR-058](decisions.md)). 결정은 고치지 않고 쌓이며, revision마다 순번(`decision_no`)이 1부터 오른다.
 
-승인 해시 `approval-script-v1`은 `approval-script-v1`, `revisionId`, revision ID, `contentHash`, 내용 해시를 이 순서로 넣은 SHA-256이다. 값마다 `길이:값` 모양으로 잇는다. revision 조회의 `scriptSubjectHash`가 이 값이다. 근거 묶음은 아직 없어 넣지 않았고, P2에서 `approval-script-v2`로 더한다. 버전을 올리면 저장된 승인은 모두 무효가 되어 다시 검수한다. 이미 검수를 지난 콘텐츠는 상태를 되돌리지 않고 [고치지 않은 대본의 재승인](#고치지-않은-대본의-재승인)으로 결정한다.
+승인 해시는 revision에 [주장 연결 묶음](claim-evidence-store.md#대본-문구와의-연결)이 있는지에 따라 다르다. revision 조회의 `scriptSubjectHash`가 지금의 값이다. 아래 이름과 값을 이 순서로 넣은 SHA-256이고 값마다 `길이:값` 모양으로 잇는다. 연결을 저장하는 API는 아직 없어 지금 운영에서는 v1만 나온다. 해시가 바뀌면 저장된 승인은 무효가 되고, 이미 검수를 지난 콘텐츠는 상태를 되돌리지 않고 [고치지 않은 대본의 재승인](#고치지-않은-대본의-재승인)으로 결정한다.
+
+| 연결 묶음 | 해시에 넣는 값 |
+| --- | --- |
+| 없음 | `approval-script-v1`, `revisionId`, revision ID, `contentHash`, 내용 해시 |
+| 있음 | `approval-script-v3`, `revisionId`, revision ID, `contentHash`, 내용 해시, `claimSetNo`, 묶음 번호, `claimLinksHash`, 연결의 해시, `evidenceApprovalId`, 유효한 [근거 승인](#근거-승인)의 ID. 유효한 근거 승인이 없으면 마지막 이름과 값을 함께 뺀다 |
 
 지금 유효한 승인은 아래를 모두 만족하는 것 하나다. 콘텐츠의 상태는 보지 않는다.
 
 1. 콘텐츠의 현재 revision에 내린 마지막 결정이다. 순번으로 정하고 시각은 쓰지 않는다.
 2. 그 결정이 `APPROVE`다.
 3. 저장된 해시가 지금 계산한 해시와 같다.
+4. 연결 묶음이 있으면 그 묶음이 고정한 조사 회차의 근거 승인이 지금 유효하다.
 
-- 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니고 아래의 재승인도 할 수 없으면 409 `CONTENT_STATE_CONFLICT`다.
-- 검수할 때 본 제작 설정의 `version`을 `productionSettingsVersion`으로 함께 보낼 수 있다. 보내면 승인과 반려, 콘텐츠 상태에 관계없이 해시 다음에 비교하고, 지금 설정과 다르면 409 `APPROVAL_STALE`이다. 비교, 음성 조건, 승인에 고정하는 값은 한 번 읽은 설정을 쓴다. 보내지 않은 요청의 멱등 해시는 이 필드가 생기기 전과 같다.
+- 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 연결 묶음이 있는데 유효한 근거 승인이 없으면 해시가 같아도 승인은 409 `APPROVAL_STALE`이고 반려는 받는다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니고 아래의 재승인도 할 수 없으면 409 `CONTENT_STATE_CONFLICT`다.
+- 검수할 때 본 제작 설정의 `version`을 `productionSettingsVersion`으로 함께 보낼 수 있다. 보내면 승인과 반려, 콘텐츠 상태에 관계없이 해시와 근거 승인 다음에 비교하고, 지금 설정과 다르면 409 `APPROVAL_STALE`이다. 비교, 음성 조건, 승인에 고정하는 값은 한 번 읽은 설정을 쓴다. 보내지 않은 요청의 멱등 해시는 이 필드가 생기기 전과 같다.
 - 승인은 그때의 제작 설정과 채널 시간대를 함께 고정한다. `APPROVE`인데 지금 설정의 [음성 방식](#채널-제작-설정)이 `APP_SPEECH`이고 등록된 음색이 없으면 422이고 `path`는 `revisionId`다([ADR-080](decisions.md)). 위의 409를 모두 본 뒤에 본다. 결정, 상태, 감사, 멱등 기록이 모두 남지 않으므로 설정을 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다. `SCENE_VIDEO`면 음색 없이 승인하고, 반려는 음성 방식을 보지 않는다.
 - 음성 방식이 생기기 전(V36 전)의 승인도 그대로 유효하다. 적힌 방식이 없으면 그 승인에 적힌 음색으로 읽으며, 음색이 있으면 `APP_SPEECH`, 없으면 `SCENE_VIDEO`다. 승인한 뒤 설정을 바꿔도 승인의 방식은 바뀌지 않는다.
 - 승인은 `ASSETS_PENDING`, 반려는 `SCRIPT_READY`로 옮기고 `contents.version`을 1 올린다. 결정, 상태, 감사 기록은 한 트랜잭션이다. 메모는 결정에만 남고 감사와 제작 기록에는 넣지 않는다.
 - 새 revision을 저장하면 이전 승인은 무효다. 승인받은 내용으로 되돌려도 새 revision이라 다시 검수한다. 같은 내용을 다시 저장하면 revision이 생기지 않아 승인이 유지된다.
 - 승인이 필요한 첫 작업은 줄 음성 작업이다([줄 음성 작업 접수](#줄-음성-작업-접수)). 승인이 필요한 작업을 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
 - 작업을 만든 뒤에도 승인은 무효가 될 수 있다. worker는 명령을 수락할 때 같은 판정을 다시 하고, 작업에 적힌 승인이 지금 유효한 승인이 아니면 실행하지 않고 `BLOCKED`로 둔다([수락 판정](workflow-design.md#수락-판정)). 수락한 뒤의 변경은 막지 않으므로, 외부에 요청을 보내는 작업은 보내기 직전에 한 번 더 확인해야 한다.
-- 유효한 승인을 거두는 요청은 없다. 승인한 대본을 막으려면 새 revision을 저장한다. 승인을 다른 승인으로 바꾸는 것은 음성이 달라졌을 때만 된다.
+- 유효한 승인을 거두는 요청은 없다. 승인한 뒤에는 새 revision을 저장하거나, 연결이 바뀌거나, 연결한 회차의 근거 승인이 무효가 되어야 무효가 된다. 근거 때문에 무효가 돼도 콘텐츠의 상태는 그대로이고, 연결한 회차의 근거가 다시 승인되기 전에는 대본을 승인할 수 없다. 이유별로 할 일은 [근거 승인이 끝난 뒤](claim-evidence-store.md#근거-승인이-끝난-뒤)에 있다. 승인을 다른 승인으로 바꾸는 것은 음성이 달라졌을 때만 된다.
 - 같은 `Idempotency-Key`로 다시 보낸 승인은 처음의 201을 그대로 답한다. 지금도 유효한지는 조회의 `effectiveApprovalId`로 본다.
 - `GET /api/v1/revisions/{id}/script-approvals`는 마지막 결정부터 100개, 지금 유효한 승인의 ID, 지금 다시 검수할 수 있는지(`reapproval`)를 한 시점의 값으로 준다. 결정한 사람은 응답에 없다.
 
 #### 고치지 않은 대본의 재승인
 
-검수를 지난 대본을 글자를 고치지 않고 같은 revision으로 다시 결정한다([ADR-080](decisions.md)). 첫 검수와 같은 경로, 권한, 검사를 쓰고 새 상태를 만들지 않는다. 음성을 바꾼 때만이 아니라, 근거 승인이 무효가 되는 것처럼 유효한 대본 승인이 없어진 콘텐츠도 이 길로 다시 승인한다.
+검수를 지난 대본을 글자를 고치지 않고 같은 revision으로 다시 결정한다([ADR-080](decisions.md)). 첫 검수와 같은 경로, 권한, 검사를 쓰고 새 상태를 만들지 않는다. 음성을 바꾼 때만이 아니라, 근거 승인이 무효가 되는 것처럼 유효한 대본 승인이 없어진 콘텐츠도 이 길로 다시 승인한다. 근거 승인이 끝난 대본은 [연결한 회차의 근거](claim-evidence-store.md#근거-승인이-끝난-뒤)를 다시 승인한 뒤에 받는다.
 
 | 콘텐츠 상태 | 유효한 승인 | `APPROVE` | `REJECT` | `reapproval.reason` |
 | --- | --- | --- | --- | --- |
@@ -187,11 +193,11 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인이다. `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인이다. `RESEARCH_READY`, `CLAIMS_VERIFIED`, `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
-콘텐츠에 속한 것을 바꾸는 트랜잭션은 `contents` 행을 먼저 잠근다. 작업 행도 함께 바꾸면 `contents`, `jobs` 순서로 잠근다. worker가 결과를 저장할 때도 같다. 검수 요청 뒤에 내용이 바뀌면 상태가 되돌아가지만, 이전 승인의 무효 여부는 상태가 아니라 승인에 묶인 버전과 해시로 판단한다.
+콘텐츠에 속한 것을 바꾸는 트랜잭션은 `contents` 행을 먼저 잠근다. 작업 행도 함께 바꾸면 `contents`, `jobs` 순서로 잠근다. worker가 결과를 저장할 때도 같다. 검수 요청 뒤에 내용이 바뀌면 상태가 되돌아가지만, 이전 승인의 무효 여부는 상태가 아니라 승인에 묶인 버전과 해시, 연결한 회차의 근거 승인으로 판단한다.
 
 직접 등록한 주제는 `TRIAGED`로 시작한다. 주제 승인은 1차 확인에서 따로 기록한다(ADR-027). `HOLD`와 `REJECTED`인 주제에는 콘텐츠를 만들 수 없다(422).
 
@@ -219,15 +225,16 @@
 | 줄 음성 작업 | `POST /api/v1/revisions/{id}/narration-jobs` | 승인한 대본의 서로 다른 읽는 문구마다 작업 하나. DB 커밋 후 202와 작업 목록. 규칙은 위 [줄 음성 작업 접수](#줄-음성-작업-접수) |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
-| 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
+| 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 근거를 승인할 때 보낼 값과 승인할 수 없는 이유. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
 | 원문 검토 | `POST /api/v1/topics/{id}/research-reviews` | 최근 회차의 근거를 검토한 결과로 다음 회차를 만듦. 최근 회차가 아니면 409. 승인이 아님. 규칙은 아래 [원문 검토 저장](#원문-검토-저장) |
+| 근거 승인 | `POST /api/v1/topics/{id}/evidence-approvals` | 최근 회차의 해시와 마지막으로 본 결정으로 승인하거나 반려. 작업과 이벤트를 만들지 않음. 규칙은 아래 [근거 승인](#근거-승인) |
 | 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`와 `contentId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
 | 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
-| 그 밖의 승인 | evidence/render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
+| 그 밖의 승인 | render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 미사용 파일 삭제 | `DELETE /api/v1/assets/{assetId}` | 채널 OWNER의 미사용 확정 수동 업로드. DB 삭제 기록부터 처리 |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
@@ -251,7 +258,7 @@
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
 | `VERSION_CONFLICT` | 409 | `If-Match`로 보낸 버전이 지금과 다름 |
-| `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
+| `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이나 최근 조사 회차가 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
@@ -266,7 +273,7 @@
 
 멤버가 아닌 채널의 자원은 있든 없든 같은 본문의 404로 답한다. 목록에서는 빼고, 객체 URL과 SSE 재접속에도 같은 규칙을 적용한다([ADR-020](decisions.md)).
 
-승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 지금 revision과 내용 해시만 묶는다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
+승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 revision과 내용 해시를 묶고, 주장 연결 묶음이 있으면 연결과 근거 승인도 묶는다. 근거는 조사 회차의 주장, 근거, 검토, 빠진 반박을 묶는다. 최종 영상은 revision·근거 묶음·recipe·출력 파일·권리·AI 공개 표시·공개 정보를, 공개는 최종 영상 승인·대상 채널·공개 정보·AI 공개 표시·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
 
 ### 파일 저장
 
@@ -390,7 +397,7 @@
 - 채널 목록과 채널별 콘텐츠 목록에서 `archived`는 기본 false이고 true이면 보관한 항목만 반환한다. 각 목록은 해당 자원의 `archivedAt`을 기준으로 한다. 미보관은 null이며 이전에 저장한 응답에는 필드가 없을 수 있다. 보관한 채널에서도 목록과 상세, 이력을 읽을 수 있다.
 - 콘텐츠 목록의 `q`는 양끝 공백을 뺀 한 줄 1~200자다. 주제 제목과 현재 대본 제목 중 하나에 포함되면 대소문자 구분 없이 찾는다. %와 _도 문자 그대로 찾는다. 상태와 보관 필터를 함께 적용하고 기존 커서 순서를 유지한다.
 - 대상의 작업이 종료되지 않았거나 작업에 연결된 외부 요청이 RESERVED, SUBMITTED, UNKNOWN이면 보관할 수 없다. 이전 대본에 연결된 작업도 확인한다. 답변 수신 중이거나 채널에 유효한 업로드 접수가 남아 있어도 보관을 거절한다. 409 `CONTENT_STATE_CONFLICT` 메시지에 이유를 담는다.
-- 채널 또는 해당 콘텐츠가 보관 상태면 새 작업과 재시도, 대화와 메시지, 콘텐츠와 대본 추가, 승인, 채널 파일 접수를 409로 거절한다. 이미 저장한 멱등 응답은 다시 받을 수 있다. 보관한 채널은 예약 소재 수집에서도 빠진다.
+- 채널 또는 해당 콘텐츠가 보관 상태면 새 작업과 재시도, 대화와 메시지, 콘텐츠와 대본 추가, 승인, 채널 파일 접수를 409로 거절한다. 이미 저장한 멱등 응답은 다시 받을 수 있다. 이미 유효한 근거 승인을 다시 승인하는 요청은 쓰는 것이 없어 409가 아니라 그 승인을 답한다. 보관한 채널은 예약 소재 수집에서도 빠진다.
 
 ### 장면 영상 도구
 
@@ -412,7 +419,7 @@
 
 콘텐츠 행을 잠근 뒤 연결 변경, 버전 증가, 상태 변경과 감사 기록을 함께 커밋한다. 같은 값의 재저장과 빈 장면 해제는 버전을 유지한다. 실제 변경은 워터마크 표시만 고쳐도 합성 준비·합성 중·최종 검수·승인 상태를 `ASSETS_PENDING`으로 되돌린다. 그 이전 상태와 대본 승인은 유지한다. 비공개 업로드 대기 이후, 차단·취소·정정 상태에서는 409로 거절한다.
 
-현재 저장하는 승인 기록은 대본에 한정된다. 후속 합성 결과 수락과 공개 직전에는 콘텐츠를 잠그고 현재 revision과 장면별 연결 입력이 작업 및 최종 승인에 고정한 값과 일치하는지 다시 확인해야 한다. 변경 후 예전 작업이 완료돼도 그 결과로 승인을 복구하거나 공개할 수 없다.
+지금 승인을 저장하는 API는 대본과 근거뿐이다. 후속 합성 결과 수락과 공개 직전에는 콘텐츠를 잠그고 현재 revision과 장면별 연결 입력이 작업 및 최종 승인에 고정한 값과 일치하는지 다시 확인해야 한다. 변경 후 예전 작업이 완료돼도 그 결과로 승인을 복구하거나 공개할 수 없다.
 
 ### 채널 제작 설정
 
@@ -472,7 +479,9 @@
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
 | 채널 말투 변경 | 404 | 403 | 403 | 403 | 가능 |
+| 조사 결과와 근거 결정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 조사 회차의 원문 검토 | 404 | 403 | 403 | 가능 | 가능 |
+| 조사 회차의 근거 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |
 | 대본·장면 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |
 | 작업 대조(결과 불명, 외부 효과가 있는 작업의 실패, 사라졌거나 DLT로 간 명령), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -697,11 +706,16 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `GET /api/v1/topics/{id}/research`는 저장된 조사 회차 하나를 읽는다(#48). 조사를 시작하거나 근거를 승인하지 않는다. 채널의 모든 멤버가 볼 수 있고, 주제가 없거나 멤버가 아니면 같은 404다.
 
-- `researchRevision`이 없으면 가장 최근 회차다. 없는 회차는 404, 1 이상의 정수가 아니면 400이다. 조사한 적이 없는 주제를 회차 없이 읽으면 200이고 `latestRevision`과 `research`가 null이다.
+- `researchRevision`이 없으면 가장 최근 회차다. 없는 회차는 404, 1 이상의 정수가 아니면 400이다. 조사한 적이 없는 주제를 회차 없이 읽으면 200이고 `latestRevision`, `lastDecision`, `research`가 null이다.
 - `verificationStatus`는 저장하지 않는다. 조회한 시각(`checkedAt`)에 [판정 순서](claim-evidence-validation.md#판정-순서)로 계산하므로, 근거가 만료되면 같은 회차도 다음 조회부터 달라진다. 모델이 제안한 상태는 쓰지 않는다.
 - `relation`은 제출한 관계이고 `review.finding`은 검토한 결과다. 둘은 다를 수 있다. 검토한 기록이 없으면 `review`가 null이다.
 - `url`, `provider`, `versionNo`, `fetchedAt`은 저장된 원문 버전의 값이다. 가짜 원문은 `provider`가 `FAKE`다. 원문의 본문은 응답에 없다.
-- `omittedRefutations`는 마지막으로 있던 회차에 반박 근거가 있었고 이 회차에 같은 `claimId`가 없는 주장이다. 반박 근거는 검토한 `finding`이 `REFUTES`이거나, `relation`이 `REFUTES`인데 사람이 위치를 확인하고 다른 `finding`으로 검토하지 않은 것이다. 항목은 `{researchRevision, claimId, version, statement, scope, refutingEvidenceCount, confirmed}`다. `researchRevision`은 그 주장이 마지막으로 있던 회차다. 사람이 반증으로 검토한 것(`confirmed`)이 먼저이고 그 안에서 최근 회차부터 200개까지 준다. 전체 수는 `omittedRefutationCount`다. 뺐던 주장을 다시 넣으면 새 `claimId`가 되고 앞의 반박은 붙지 않으므로 이 목록에 계속 나온다. 문장을 고치거나 주장을 빼면 `claimId`가 이어지지 않아 반박이 함께 빠지므로 사람에게 보여 주는 목록이다. 검증 상태를 바꾸지 않는다. 근거 묶음의 승인이 이 목록을 확인하는 것은 후속이다.
+- `omittedRefutations`는 마지막으로 있던 회차에 반박 근거가 있었고 이 회차에 같은 `claimId`가 없는 주장이다. 반박 근거는 검토한 `finding`이 `REFUTES`이거나, `relation`이 `REFUTES`인데 사람이 위치를 확인하고 다른 `finding`으로 검토하지 않은 것이다. 항목은 `{researchRevision, claimId, version, statement, scope, refutingEvidenceCount, confirmed}`다. `researchRevision`은 그 주장이 마지막으로 있던 회차다. 사람이 반증으로 검토한 것(`confirmed`)이 먼저이고 그 안에서 최근 회차부터 200개까지 준다. 전체 수는 `omittedRefutationCount`다. 뺐던 주장을 다시 넣으면 새 `claimId`가 되고 앞의 반박은 붙지 않으므로 이 목록에 계속 나온다. 문장을 고치거나 주장을 빼면 `claimId`가 이어지지 않아 반박이 함께 빠지므로 사람에게 보여 주는 목록이다. 검증 상태를 바꾸지 않는다. 이 목록과 전체 수는 근거 승인의 해시에 들어가고, 200개를 넘으면 그 회차를 승인할 수 없다. 조회는 그대로 된다.
+- [근거 승인](#근거-승인)에 쓰는 값도 준다. `lastDecision`은 주제에 마지막으로 내린 결정의 `{approvalId, researchRevision, decision, decidedAt}`이고 결정한 사람과 메모는 없다. 나머지는 `research` 안에 있다.
+  - `evidenceSubjectHash`는 그 회차의 승인 해시다.
+  - `approvalProblems`는 최근 회차를 지금 승인할 수 없는 이유 전부이고, 비어 있으면 승인할 수 있다. 저장한 뒤에 교체된 원문은 `verificationStatus`에 드러나지 않아 `SUPPORTED`인 주장도 여기에 나올 수 있다. 채널의 보관은 보지 않는다. 지난 회차는 승인할 수 없으므로 판정하지 않고 null이다.
+  - `effectiveApprovalId`는 그 회차의 지금 유효한 근거 승인이다. 지난 회차는 항상 null이다. 승인한 뒤 주제를 보류하거나 반려해도 그대로이고 그때는 `approvalProblems`에 `topicId`가 나오므로 둘을 함께 본다.
+  - 네 필드 모두 이 API와 함께 생겼다. 배포하는 동안 앞의 버전이 답한 응답에는 없을 수 있고, 없으면 승인할 수 있다고 보지 않는다.
 
 ### 원문 검토 저장
 
@@ -723,7 +737,35 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - `sameOriginAs`가 null이면 이 회차의 다른 원문과 따로 된 원자료임을 사람이 확인했다는 뜻이다. 원천이 없던 원문이면 채널에서 따로 된 원천으로 고정된다. 재인용이나 옮긴 글이면 같은 원자료인 원문 버전 하나를 적어 묶는다. 이 채널에서 원천을 정한 원문이면 이 회차에 없어도 되고, 아니면 이 회차가 인용하고 같은 요청에 null로 적혀 있어야 한다. 이미 정한 원천과 다르거나, 자기 자신이나 다른 원문을 다시 가리키는 원문을 적으면 422다. 독립인지 확인하지 못했거나 재인용인데 원천이 이미 따로 정해져 있으면 `DIRECT`로 검토하지 않는다. 원천이 없는 원문은 독립인지 확인해야 반증도 적을 수 있다. 잘못 정한 원천을 고치는 방법은 아직 없다.
 - 원문이 교체됐는지는 요청으로 받지 않는다. 채널이 그 주소를 가장 최근에 성공해 읽은 버전이 아니면 `superseded`가 true다. 이어진 검토도 회차를 만들 때마다 다시 정한다. 저장한 뒤에 원문이 바뀌면 다음 회차부터 반영된다.
 - `HOLD`와 `REJECTED` 주제는 422(`topicId`), 보관한 채널은 409 `CONTENT_STATE_CONFLICT`다. 감사 기록 `RESEARCH_REVIEWED`에는 주제의 ID, 회차, 개수만 남는다.
-- 작업, 이벤트, 승인을 만들지 않고 주제의 상태를 바꾸지 않는다. 모든 주장이 `SUPPORTED`여도 근거 묶음을 승인한 것이 아니다.
+- 작업, 이벤트, 승인을 만들지 않고 주제의 상태를 바꾸지 않는다. 모든 주장이 `SUPPORTED`여도 근거 묶음을 승인한 것이 아니다. 승인은 [근거 승인](#근거-승인)으로 따로 한다. 새 회차가 생기므로 앞 회차의 근거 승인은 무효가 된다.
+
+### 근거 승인
+
+`POST /api/v1/topics/{id}/evidence-approvals`는 주제의 가장 최근 조사 회차에 내린 결정을 기록한다([ADR-079](decisions.md)). `REVIEWER`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 [조사 결과 조회](#조사-결과-조회)가 준 값을 그대로 옮긴다.
+
+```json
+{"decision": "APPROVE", "subjectVersion": 4, "subjectHash": "…", "lastDecisionId": null, "notes": "표를 확인했다"}
+```
+
+| 필드 | 값 |
+| --- | --- |
+| `subjectVersion` | `research.researchRevision` |
+| `subjectHash` | `research.evidenceSubjectHash`. 규칙은 [조사 회차의 승인 기록](claim-evidence-store.md#조사-회차의-승인-기록)에 있다 |
+| `lastDecisionId` | 검수하면서 본 `lastDecision.approvalId`. 결정이 없던 주제면 null이거나 보내지 않는다 |
+| `notes` | 1~2,000자. 없어도 된다 |
+
+응답은 201 `{approvalId, subjectId, subjectVersion, subjectHash, decision, decidedAt}`이다. `subjectId`는 주제, `subjectVersion`은 회차다. 작업, 이벤트를 만들지 않고 주제와 콘텐츠의 상태를 바꾸지 않는다. 연결 묶음이 있는 [대본의 승인](#대본-승인)이 이 승인을 확인한다. 거절은 아래 순서로 본다.
+
+1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다.
+2. 가장 최근 회차가 아니거나, 해시가 지금과 다르거나, 조사한 적이 없으면 409 `APPROVAL_STALE`이다.
+3. `APPROVE`인데 `HOLD`나 `REJECTED` 주제면 422(`topicId`)다. 그다음 승인할 수 없는 회차면 422다. `path`는 확인되지 않은 사실 주장이나 반증으로 검토한 근거가 있는 주장이면 `/claims/{index}`(조회의 `claims` 순서, 0부터), 빠진 반박을 다 보여 줄 수 없으면 `/omittedRefutations`다. 앞의 100개까지 답한다.
+4. `APPROVE`인데 `lastDecisionId`가 지금의 마지막 결정이 아니면 409 `APPROVAL_STALE`이다. 그사이 내린 반려를 모르고 덮지 않게 한다.
+5. 보관한 채널에 결정을 새로 쓰려 하면 409 `CONTENT_STATE_CONFLICT`다. 승인하는 사이 원문의 본문이 바뀌었으면 409 `APPROVAL_STALE`이다. 2부터 5까지의 거절은 저장하는 것이 없어 고친 뒤 같은 키로 다시 보낼 수 있다.
+
+- **이미 유효한 승인을 다시 승인하면 새로 쓰지 않고 그 승인을 답한다.** 4와 5보다 먼저 보므로 `lastDecisionId`가 다르거나 채널을 보관했어도 201이다. 3은 앞서 보므로 보류하거나 반려한 주제면 유효한 승인이 있어도 422다. 이번에 보낸 메모와 보낸 사람은 남지 않는다.
+- 반려는 승인을 거두는 길이라 3과 4를 보지 않는다. 승인할 수 없는 회차나 보류하거나 반려한 주제에도 기록한다.
+- 승인은 새 회차가 생기거나, 반려하거나, 검토가 만료되거나, 검토한 원문의 본문이 바뀌면 무효가 된다. 본문이 돌아와도 되살아나지 않는다. 지금 유효한지는 조회의 `effectiveApprovalId`로 본다. 같은 키로 다시 보낸 요청은 무효가 된 뒤에도 처음의 201을 그대로 답한다.
+- 결정한 사람과 메모는 응답에 없다. 감사 기록 `EVIDENCE_APPROVED`와 `EVIDENCE_REJECTED`에는 결정한 사람, 승인의 ID, 회차, 빠진 반박의 수가 남고, 메모는 결정에만 남는다.
 
 ### 답변의 주장을 조사 회차로 저장
 
@@ -734,7 +776,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - `quote`는 그 버전의 저장된 본문에 있어야 한다. 이어진 공백과 줄바꿈은 한 칸으로 보고, 앞뒤 공백은 빼고, NFC로 맞춰 견준다. 대소문자와 문장부호까지 같아야 한다. 없으면 422(`.../quote`)다. 공백을 줄여 10자가 안 되는 인용도 거절한다.
 - 문장, 범위, 유형이 같은 주장이 둘이거나 한 주장에 같은 원문의 같은 인용이 둘이면 뒤의 위치를 알리는 422다. 틀린 곳이 많으면 앞의 100개만 답한다. 이유와 로그에 원문, 인용, 주소를 적지 않는다.
 - `topicId`는 대화와 같은 채널의 주제여야 하고, 대화가 콘텐츠에 연결돼 있으면 그 콘텐츠의 주제여야 한다. `HOLD`와 `REJECTED`에는 저장하지 않는다. 모두 422(`/topicId`)이고 다른 채널의 주제는 없는 주제와 구분하지 않는다. 보관한 채널은 409 `CONTENT_STATE_CONFLICT`다.
-- 저장한 근거의 `locator`는 인용한 글, `url`은 저장된 원문의 주소, `relation`은 답변이 적은 값이다. 주소의 쿼리도 그대로 저장되므로 토큰이 든 주소는 읽히지 않는다. 새로 넣은 근거에는 검토 기록이 없어 그 근거가 있는 주장은 검토할 때까지 `SUPPORTED`가 아니다.
+- 저장한 근거의 `locator`는 인용한 글, `url`은 저장된 원문의 주소, `relation`은 답변이 적은 값이다. 주소의 쿼리도 그대로 저장되고 멤버에게 보인다. 서버는 쿼리를 거르거나 막지 않으므로, 운영자는 토큰이나 서명이 든 주소를 읽게 하지 않는다. 새로 넣은 근거에는 검토 기록이 없어 그 근거가 있는 주장은 검토할 때까지 `SUPPORTED`가 아니다.
 - 회차 번호는 최근 회차의 다음이다. 직전 회차에 문장, 범위, 유형이 같은 주장이 있으면 `claimId`와 `version`을 이어 쓴다. 같은 답변을 새 키로 다시 보내면 새 회차가 된다.
 - 이어 쓰는 주장에서 원문 버전과 `locator`까지 같은 근거의 [검토](#원문-검토-저장)와 파일 연결은 새 회차로 이어진다. 다른 근거로 옮기지 않는다.
 - 이어 쓰는 주장의 직전 회차에 [반박 근거](#조사-결과-조회)가 있는데 답변에 같은 원문 버전과 `locator`가 없으면, 그 근거를 검토와 파일 연결까지 함께 뒤에 붙인다. 이 대화에서 읽지 않은 원문이어도 같다. 붙인 수가 `carriedEvidenceCount`이고 `evidenceCount`에도 들어간다. 붙인 뒤 50개를 넘으면 422(`/answer/claims/0/evidence`)다. 반박으로 제출한 근거를 검토 없이 다른 `relation`으로 바꿔 적으면 `REFUTES`로 저장한다. 사람이 위치를 확인하고 반증이 아니라고 검토한 근거는 붙이지도 되돌리지도 않는다. 고치거나 뺀 주장의 반박은 붙이지 않고 조회 응답의 `omittedRefutations`에 나온다.

@@ -3,6 +3,10 @@ package foundry.domainlayer.discovery.application.service
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.MfaStatus
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.content.application.port.out.EvidenceDecisionStore
+import foundry.domainlayer.content.application.service.EvidenceDecisions
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.EvidenceDecision
 import foundry.domainlayer.discovery.adapter.`in`.web.TopicResearchController
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
@@ -20,6 +24,7 @@ import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.SourceVersion
 import foundry.domainlayer.discovery.domain.model.VerificationStatus
+import foundry.domainlayer.search.application.port.out.ReadPages
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.domainlayer.topic.application.port.out.TopicStore
@@ -28,9 +33,17 @@ import foundry.domainlayer.topic.domain.model.NewTopic
 import foundry.domainlayer.topic.domain.model.Topic
 import foundry.domainlayer.topic.domain.model.TopicStatus
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.idempotency.IdempotencyStore
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.IdempotentRequests
+import foundry.global.idempotency.RequestScope
+import foundry.global.idempotency.StoredResponse
 import foundry.global.web.InvalidRequestException
 import foundry.support.Contracts
+import foundry.support.FakeAuditStore
+import foundry.support.channelAccess
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
@@ -76,11 +89,47 @@ class TopicResearchServiceTest {
             omitted.filter { it.researchRevision < revision.researchRevision }.let { OmittedRefutations(it.size, it.take(limit)) }
     }
 
-    private fun service(at: Instant = now) = TopicResearchService(
-        TopicReader(topics), research,
-        SealedResearchReader(packs::get, { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } }, research),
-        Clock.fixed(at, ZoneOffset.UTC),
-    )
+    private var last: EvidenceDecision? = null
+    private val decisions = EvidenceDecisions(object : EvidenceDecisionStore {
+        override fun findLatest(channelId: UUID, topicId: UUID) = last
+        override fun append(
+            channelId: UUID, topicId: UUID, researchRevision: Int, subjectHash: String, decision: ApprovalDecision, notes: String?,
+            actorId: UUID, traceId: String,
+        ) = error("쓰지 않는다")
+    })
+
+    /** 이 채널이 지금 읽은 [SAVED_URL] 의 버전. */
+    private var current: UUID = UUID.randomUUID()
+
+    /** [ReadPages] 를 부른 이름. */
+    private val looked = mutableListOf<String>()
+
+    private val pages = object : ReadPages {
+        override fun findCurrent(channelId: UUID, urls: Set<WebUrl>) = urls.associateWith { current }.also { looked += "current" }
+        override fun findSeenSince(channelId: UUID, urls: Set<WebUrl>, since: Instant) =
+            urls.associateWith { setOf(current) }.also { looked += "since" }
+
+        override fun findLatest(conversationId: UUID, upToSeq: Int, urls: Set<WebUrl>) = error("쓰지 않는다")
+        override fun body(channelId: UUID, versionId: UUID) = error("쓰지 않는다")
+    }
+
+    private fun service(at: Instant = now): TopicResearchService {
+        val clock = Clock.fixed(at, ZoneOffset.UTC)
+        val reader =
+            SealedResearchReader(packs::get, { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } }, research)
+        // 조회의 판정은 권한, 멱등 기록, 감사를 쓰지 않는다
+        val approvals = EvidenceApprovals(
+            channelAccess(role = null), IdempotentRequests(unused), TopicReader(topics), research, reader, decisions, pages,
+            FakeAuditStore(), clock,
+        )
+        return TopicResearchService(TopicReader(topics), research, reader, decisions, approvals, clock)
+    }
+
+    private val unused = object : IdempotencyStore {
+        override fun claim(id: UUID, scope: RequestScope, request: IdempotentRequest) = error("쓰지 않는다")
+        override fun find(scope: RequestScope, request: IdempotentRequest) = error("쓰지 않는다")
+        override fun saveResponse(id: UUID, response: StoredResponse) = error("쓰지 않는다")
+    }
 
     private fun get(revisionNo: Int? = null, at: Instant = now) = service(at).get(member, topic.id, revisionNo)
 
@@ -93,7 +142,7 @@ class TopicResearchServiceTest {
     }
 
     private fun review(number: Int, item: ClaimEvidence, expiresAt: Instant? = null) {
-        val saved = SourceVersion(PageProvider.HTTP, checkNotNull(WebUrl.parse(SAVED_URL)), UUID.randomUUID(), superseded = false)
+        val saved = SourceVersion(PageProvider.HTTP, checkNotNull(WebUrl.parse(SAVED_URL)), originId = source, superseded = false)
         reviews += SourceReview(
             ResearchRevision(topic.channelId, topic.id, number), EvidenceKey(subject, item.sourceVersionId, item.locator),
             saved, locatorConfirmed = true, rightsConfirmed = true, expiresAt, EvidenceFinding.AUTHORITATIVE,
@@ -116,6 +165,7 @@ class TopicResearchServiceTest {
         assertEquals(topic.id, result.topicId)
         assertNull(result.latestRevision)
         assertNull(result.research)
+        assertNull(result.lastDecision)
         assertThrows(ResourceNotFoundException::class.java) { get(1) }
     }
 
@@ -180,7 +230,50 @@ class TopicResearchServiceTest {
         review(2, evidence())
         review(2, limited, expiresAt = now.plusSeconds(60))
         assertEquals(emptySet<String>(), violations())
+        // 지난 회차, 승인할 수 있는 회차, 유효한 승인이 있는 회차
+        assertEquals(emptySet<String>(), violations("1"))
+        current = source
+        last = approved(2)
+        assertNotNull(respond(null).research?.effectiveApprovalId)
+        assertEquals(emptySet<String>(), violations())
     }
+
+    /** 원문이 교체된 것은 주장의 상태가 아니라 승인할 수 없는 이유로 보인다. 만료는 [CheckedResearch.checkedAt] 의 시각으로 본다. */
+    @Test
+    fun `the latest revision shows why it cannot be approved and which approval counts`() {
+        val item = evidence()
+        val expiry = now.plusSeconds(60)
+        listOf(1, 2).forEach { save(it, item) }
+        review(2, item, expiresAt = expiry)
+        last = approved(2)
+        val replaced = checkNotNull(get().research)
+        assertEquals(VerificationStatus.SUPPORTED, replaced.claims.single().status)
+        assertEquals(setOf("claims/0") to null, checkNotNull(replaced.approval).run { problems.keys to effective })
+        // 승인할 수 없으면 결정한 뒤의 읽기까지 찾지 않는다
+        assertEquals(listOf("current"), looked)
+
+        current = source
+        val approvable = get(at = expiry.minusNanos(1))
+        assertEquals(emptySet<String>() to last, checkNotNull(approvable.research?.approval).run { problems.keys to effective })
+        assertEquals(setOf("claims/0") to null, checkNotNull(get(at = expiry).research?.approval).run { problems.keys to effective })
+    }
+
+    @Test
+    fun `a past revision shows its hash and decision without looking up its pages`() {
+        val item = evidence()
+        listOf(1, 2).forEach { save(it, item) }
+        last = approved(1)
+        val past = get(1)
+        assertNull(past.research?.approval)
+        assertEquals(last, past.lastDecision)
+        assertEquals(last?.subjectHash, past.research?.subjectHash)
+        assertEquals(emptyList<String>(), looked)
+    }
+
+    /** [number] 회차에 지금 내린 승인. */
+    private fun approved(number: Int) = EvidenceDecision(
+        UUID.randomUUID(), topic.id, number, checkNotNull(get(number).research).subjectHash, ApprovalDecision.APPROVE, notes = null, now,
+    ).also { looked.clear() }
 
     @Test
     fun `omitted refutations are shown without changing the verdict`() {
@@ -206,9 +299,9 @@ class TopicResearchServiceTest {
         assertEquals(listOf("researchRevision"), error.details.map { it.path })
     }
 
-    private fun violations() = Contracts.violations(
+    private fun violations(revision: String? = null) = Contracts.violations(
         Contracts.openApiSchema("TopicResearch"),
-        Contracts.json.readTree(Contracts.json.writeValueAsString(respond(null))),
+        Contracts.json.readTree(Contracts.json.writeValueAsString(respond(revision))),
     )
 
     private fun respond(revision: String?) = TopicResearchController(service()).get(

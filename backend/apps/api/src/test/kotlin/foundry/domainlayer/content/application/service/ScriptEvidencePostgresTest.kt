@@ -53,6 +53,7 @@ import foundry.support.ReviewedScript
 import foundry.support.addUser
 import foundry.support.assertError
 import foundry.support.count
+import foundry.support.decideEvidence
 import foundry.support.decideScript
 import foundry.support.insertDecision
 import foundry.support.json
@@ -167,6 +168,22 @@ class ScriptEvidencePostgresTest @Autowired constructor(
         script.decideEvidence(REJECT)
         assertNull(listed())
         assertEquals(unapproved, seen())
+    }
+
+    /** P2-56. 화면이 쓸 길 그대로다. 조회가 준 값으로 근거를 승인하고, 다시 조회한 해시로 대본을 승인한다. */
+    @Test
+    fun `evidence approved over the api opens the linked script`() {
+        assertStale(submit(APPROVE, seen()))
+        val shown = request(port, "GET", "/api/v1/topics/${script.topic}/research", *session.headers).json("TopicResearch")
+        val body = mapOf(
+            "decision" to APPROVE, "subjectVersion" to shown["latestRevision"], "subjectHash" to shown["research"]["evidenceSubjectHash"],
+            "lastDecisionId" to shown["lastDecision"].takeUnless { it.isNull }?.get("approvalId"),
+        )
+        val evidence = decideEvidence(port, session, script.topic, Contracts.json.writeValueAsString(body)).json("Approval", 201)
+        val approvable = seen()
+        assertEquals(hash(UUID.fromString(evidence["approvalId"].asString())), approvable)
+        assertEquals(submit(APPROVE, approvable).json("Approval", 201)["approvalId"].asString(), listed())
+        assertState(ContentState.ASSETS_PENDING)
     }
 
     /** 검수할 사람이 조회한 뒤 근거 쪽이 바뀌었다. 반려도 지금의 해시를 본 것만 받는다. */
