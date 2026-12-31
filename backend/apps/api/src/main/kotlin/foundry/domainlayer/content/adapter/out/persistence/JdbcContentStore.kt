@@ -242,7 +242,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         val changed = jdbc
             .sql(
                 """
-                UPDATE contents SET state = :state, version = version + 1, updated_at = now()
+                UPDATE contents SET state = :state, version = version + 1, updated_at = clock_timestamp()
                 WHERE id = :contentId AND version = :version
                 """,
             )
