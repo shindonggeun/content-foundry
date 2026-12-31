@@ -229,6 +229,7 @@
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
 | 그 밖의 승인 | evidence/render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
+| 미사용 파일 삭제 | `DELETE /api/v1/assets/{assetId}` | 채널 OWNER의 미사용 확정 수동 업로드. DB 삭제 기록부터 처리 |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
 | 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
@@ -282,11 +283,12 @@
 3. **확정** `POST /assets/{id}/complete`는 임시 파일을 다시 읽어 확인하면서 최종 키로 옮긴다. 이미 확정한 파일이면 같은 결과를 돌려준다. 응답을 받지 못했으면 다시 부른다.
 4. **조회** `GET /assets/{id}/content`는 `READY`만 돌려준다. 단일 `Range`를 지원하고 여러 구간은 무시한다. 형식이 이미지, 영상, 음성이 아니거나 `?download`가 있으면 첨부로 보낸다. `ETag`는 큰따옴표로 묶은 SHA-256이고, 범위를 벗어난 구간은 `Content-Range: bytes */크기`와 416이다. 캐시하지 않게 하고(`private, no-store`), 브라우저가 내용을 실행하거나 다른 origin이 불러 쓰지 못하게 `nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`을 붙인다.
 5. **목록** `GET /channels/{id}/assets`는 채널의 `READY` 파일을 최근에 확정한 것부터 준다. 접수만 했거나 만료된 파일은 ID로만 조회한다. 읽는 도중 파일을 확정해도 이미 읽은 파일이 다시 나오거나 있던 파일이 빠지지 않는다. 새로 확정한 파일은 맨 앞에 붙으므로 처음부터 다시 읽어야 보인다. 거의 동시에 확정한 파일은 이어 읽는 쪽에 나올 수 있다. `rightsStatus`로 거르는 동안 권리 판정이 바뀐 파일은 바뀐 값을 따른다.
-6. **저장 용량** `GET /channels/{id}/storage-usage`는 `READY` 파일의 개수와 `sizeBytes` 합계를 전체와 종류별로 준다. 종류는 파일이 없어도 네 가지를 모두 준다. DB에 적힌 값의 합이라 임시 파일과 저장소의 부가 용량은 들어 있지 않다.
+6. **삭제** `DELETE /assets/{id}`는 확정한 수동 업로드의 사용처를 재검사한 뒤 204를 돌려준다. 참조되거나 과거 제작에서 사용 여부를 확인할 수 없으면 409 `ASSET_STATE_CONFLICT`다. `details.path`는 `/references/<종류>`, `details.reason`은 관련 ID다. 다른 채널의 파일과 이미 지운 파일은 404다. 운영 기능을 끈 상태에서는 503이다.
+7. **저장 용량** `GET /channels/{id}/storage-usage`는 `READY` 파일의 개수와 `sizeBytes` 합계를 전체와 종류별로 준다. 종류는 파일이 없어도 네 가지를 모두 준다. DB에 적힌 값의 합이라 임시 파일과 저장소의 부가 용량은 들어 있지 않다.
 
 - 임시 키는 `uploads/<channelId>/<assetId>/<uuid>`, 최종 키는 `contracts/asset-ref.schema.json`의 모양이다. 최종 키는 이미 있으면 쓰지 않는다. REST 응답에는 저장소 키를 넣지 않는다.
 - 확정은 [요청 멱등 처리](#요청-멱등-처리)의 순서에서 하나만 다르다. 긴 파일 전송을 트랜잭션 밖에 두려고 최종 object를 멱등 기록보다 먼저 쓴다. 내용이 접수한 해시로 정해져 있어 여러 번 해도 결과가 같고, `READY` 전환, 감사, 멱등 기록은 함께 커밋한다.
-- 임시 object는 확정하거나 만료된 뒤 1시간이 지나면 지운다. 10분마다 최대 50건을 처리하고, 삭제에 실패하면 그 파일을 뒤로 미루고 다음 주기에 이어 한다. 최종 object는 자동으로 지우지 않는다.
+- 임시 object는 확정하거나 만료된 뒤 1시간이 지나면 지운다. 10분마다 최대 50건을 처리하고, 삭제에 실패하면 그 파일을 뒤로 미루고 다음 주기에 이어 한다. 확정 파일은 삭제가 접수된 건에 대해서만 [별도 정리 작업](asset-retention-preflight.md#삭제-접수와-저장소-정리)으로 지운다.
 - API 프로세스 하나가 동시에 옮기는 파일은 올리기 2개, 확정 1개, 내려받기 16개다. 넘으면 503이고 내려받기만 2초까지 기다린다. 한 번의 올리기와 내려받기는 30분, 확정은 10분까지다. 내려받다가 넘으면 연결이 끊기므로 받지 못한 구간을 `Range`로 다시 요청한다.
 - 저장소 연결은 3초, 응답은 30초까지 기다리고 저장소 요청을 스스로 재시도하지 않는다. `STORAGE_*`를 비워 두면 파일을 옮기는 요청만 503이고 나머지 API는 동작한다.
 - `durationMs`는 올린 쪽이 적은 값이다. 렌더 전에 실제 길이와 대조한다.
@@ -458,6 +460,7 @@
 | 파일 조회·목록·저장 용량·미리보기·내려받기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
+| 확정한 미사용 수동 업로드 삭제 | 404 | 403 | 403 | 403 | 가능 |
 | 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 음악·효과음 등록 | 404 | 403 | 가능 | 가능 | 가능 |
 | 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |

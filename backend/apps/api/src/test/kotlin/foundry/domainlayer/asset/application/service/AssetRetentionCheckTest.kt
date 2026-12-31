@@ -11,6 +11,7 @@ import foundry.support.channelAccess
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
@@ -28,7 +29,7 @@ class AssetRetentionCheckTest {
     }
 
     @Test
-    fun `recheck refuses unknown usage and propagates lookup failures after locking`() {
+    fun `recheck reads after locking and propagates lookup failures`() {
         var locked = false
         var unavailable = false
         val source = reader(lock = { ch, id ->
@@ -41,9 +42,7 @@ class AssetRetentionCheckTest {
             emptyList()
         }
         val check = AssetRetentionCheck(channelAccess(ChannelRole.EDITOR), source)
-        val report = check.recheck(actor, channel, asset)
-        assertFalse(report.eligibleForDeletion)
-        assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
+        assertTrue(check.recheck(actor, channel, asset).eligibleForDeletion)
         unavailable = true
         locked = false
         val failure = assertThrows(IllegalStateException::class.java) { check.recheck(actor, channel, asset) }
@@ -69,14 +68,7 @@ class AssetRetentionCheckTest {
         val files = mutableMapOf((channel to asset) to emptyList<AssetReference>())
         val access = channelAccess(ChannelRole.EDITOR)
         val check = AssetRetentionCheck(access, reader { ch, id -> files[ch to id] })
-        val report = check.inspect(actor, channel, asset)
-        assertFalse(report.eligibleForDeletion)
-        assertEquals(RetentionStatus.UNVERIFIED, report.status)
-        assertEquals(
-            setOf(UnverifiedReference.CLAIM_EVIDENCE, UnverifiedReference.RENDER,
-                UnverifiedReference.FINAL_APPROVAL, UnverifiedReference.PUBLICATION),
-            report.unverified,
-        )
+        assertTrue(check.inspect(actor, channel, asset).eligibleForDeletion)
         files.clear()
         assertThrows(ResourceNotFoundException::class.java) { check.inspect(actor, channel, asset) }
         val unavailable = AssetRetentionCheck(access, reader { _, _ -> error("조회 중단") })
@@ -84,7 +76,7 @@ class AssetRetentionCheckTest {
     }
 
     @Test
-    fun `same kind and id collapse without dropping other uses or implying complete coverage`() {
+    fun `same kind and id collapse without dropping other uses`() {
         val id = UUID.randomUUID()
         val scene = AssetReference(AssetReferenceKind.SCENE_VIDEO, id)
         val approval = AssetReference(AssetReferenceKind.SCRIPT_APPROVAL_CONTEXT, id)
@@ -93,8 +85,6 @@ class AssetRetentionCheckTest {
         val check = AssetRetentionCheck(channelAccess(ChannelRole.REVIEWER), reader { _, _ -> uses })
         val report = check.inspect(actor, channel, asset)
         assertFalse(report.eligibleForDeletion)
-        assertEquals(RetentionStatus.REFERENCED, report.status)
         assertEquals(setOf(scene, approval, published), report.references)
-        assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
     }
 }

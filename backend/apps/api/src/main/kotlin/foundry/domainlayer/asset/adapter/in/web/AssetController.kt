@@ -1,6 +1,7 @@
 package foundry.domainlayer.asset.adapter.`in`.web
 
 import foundry.domainlayer.asset.application.service.AssetContentService
+import foundry.domainlayer.asset.application.service.AssetDeletionService
 import foundry.domainlayer.asset.application.service.AssetImportService
 import foundry.domainlayer.asset.application.service.AssetLibraryService
 import foundry.domainlayer.asset.application.service.NewUpload
@@ -30,6 +31,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -84,6 +86,7 @@ class AssetController(
     private val imports: AssetImportService,
     private val contents: AssetContentService,
     private val library: AssetLibraryService,
+    private val deletions: AssetDeletionService,
     private val json: JsonMapper,
 ) {
     @PostMapping(UPLOADS_PATH, consumes = [MediaType.APPLICATION_JSON_VALUE])
@@ -127,6 +130,16 @@ class AssetController(
     @GetMapping("/api/v1/assets/{assetId}")
     fun get(@AuthenticationPrincipal session: Session, @PathVariable assetId: String): AssetResponse =
         contents.get(session.actor, parseUuid("assetId", assetId)).toResponse()
+
+    @DeleteMapping("/api/v1/assets/{assetId}")
+    fun delete(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable assetId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<Void> {
+        deletions.delete(session.actor, parseUuid("assetId", assetId), request.traceId)
+        return ResponseEntity.noContent().build()
+    }
 
     @GetMapping("/api/v1/channels/{channelId}/assets")
     fun list(

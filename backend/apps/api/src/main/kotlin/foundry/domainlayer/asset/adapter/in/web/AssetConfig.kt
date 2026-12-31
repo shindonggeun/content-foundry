@@ -1,7 +1,10 @@
 package foundry.domainlayer.asset.adapter.`in`.web
 
+import foundry.domainlayer.asset.application.service.AssetDeletionService
+import foundry.domainlayer.asset.application.service.AssetDeletionSettings
 import foundry.domainlayer.asset.application.service.TempUploadSweeper
 import foundry.domainlayer.asset.application.service.TransferLimits
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
@@ -17,11 +20,20 @@ import java.util.concurrent.TimeUnit
 class AssetConfig {
     @Bean
     fun transferLimits() = TransferLimits()
+
+    @Bean
+    fun deletionSettings(@Value("\${foundry.storage.final-delete-enabled:false}") enabled: Boolean) = AssetDeletionSettings(enabled)
 }
 
 @Component
 @Profile("api")
-class TempUploadSchedule(private val sweeper: TempUploadSweeper) {
+class TempUploadSchedule(
+    private val sweeper: TempUploadSweeper,
+    private val deletions: AssetDeletionService,
+) {
+    @Scheduled(initialDelay = 10, fixedDelay = 10, timeUnit = TimeUnit.MINUTES)
+    fun purgeDeleted() = deletions.purge()
+
     @Scheduled(initialDelay = 10, fixedDelay = 10, timeUnit = TimeUnit.MINUTES)
     fun run() = sweeper.sweep()
 }

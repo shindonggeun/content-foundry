@@ -151,6 +151,7 @@ class StorageProbe(val real: ObjectStorage) : ObjectStorage {
     override fun open(key: ObjectKey, range: ByteRange?) = next().open(key, range)
 
     override fun delete(key: TempKey) = next().delete(key)
+    override fun deleteFinal(key: FinalKey) = next().deleteFinal(key)
 
     override fun deleteUploads(channelId: UUID, assetId: UUID) = next().deleteUploads(channelId, assetId)
 }

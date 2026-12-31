@@ -12,6 +12,9 @@ enum class AssetReferenceKind {
     /** 봉인된 조사 회차의 근거와 파일을 잇는 행의 ID다. */
     CLAIM_EVIDENCE,
 
+    /** 완성본 파일이거나 실행/과거 제작에서 입력으로 사용됐는지 확인할 수 없는 파일이다. */
+    RENDER_OUTPUT, ACTIVE_RENDER, RENDER_INPUT_UNVERIFIED, APPROVED_MEDIA_UNVERIFIED,
+
     /** 연결된 revision의 정황이다. 특정 파일이 승인된 렌더에 포함됐다는 증명은 아니다. */
     SCRIPT_APPROVAL_CONTEXT, APPROVED_CONTENT_CONTEXT, PUBLISHED_CONTENT_CONTEXT,
 }
@@ -22,6 +25,6 @@ interface AssetReferenceReader {
     /** 호출자 트랜잭션이 끝날 때까지 같은 채널의 READY 행에 대한 신규 FK 참조를 차단한다. */
     fun lockReady(channelId: UUID, assetId: UUID): Boolean
 
-    /** 같은 채널의 READY 파일이 아니면 null. 빈 목록은 조회 가능한 참조가 없다는 뜻뿐이다. */
+    /** 같은 채널의 READY 파일이 아니면 null. 빈 목록이면 붙잡고 있는 곳이 없다. */
     fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>?
 }

@@ -13,16 +13,13 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-enum class RetentionStatus { REFERENCED, UNVERIFIED }
-
-enum class UnverifiedReference { CLAIM_EVIDENCE, RENDER, FINAL_APPROVAL, PUBLICATION }
-
-/** 어느 결과도 삭제 허가가 아니다. 조회할 수 없는 연결은 확인된 사용처와 별도로 남긴다. */
+/**
+ * 파일을 붙잡고 있는 곳. 비어 있으면 지울 수 있다. 사용처를 저장하는 표가 빠지지 않았는지는 `AssetReferenceCatalogPostgresTest` 가
+ * 본다. 빠졌더라도 `assets` 행을 지울 때 외래 키가 거절한다.
+ */
 class AssetRetentionReport(found: List<AssetReference>) {
     val references: Set<AssetReference> = found.toSet()
-    val unverified = UnverifiedReference.entries.toSet()
-    val eligibleForDeletion = references.isEmpty() && unverified.isEmpty()
-    val status = if (references.isEmpty()) RetentionStatus.UNVERIFIED else RetentionStatus.REFERENCED
+    val eligibleForDeletion = references.isEmpty()
 }
 
 @Service

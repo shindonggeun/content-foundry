@@ -23,6 +23,9 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 파일 접수, 올리기, 확정 */
     IMPORT_ASSET(ChannelRole.EDITOR),
 
+    /** 확정한 수동 업로드의 영구 삭제 접수 */
+    DELETE_ASSET(ChannelRole.OWNER),
+
     /** 소재 후보와 주제 등록, 콘텐츠 생성과 편집, 프롬프트 템플릿 편집 */
     EDIT_CONTENT(ChannelRole.EDITOR),
 

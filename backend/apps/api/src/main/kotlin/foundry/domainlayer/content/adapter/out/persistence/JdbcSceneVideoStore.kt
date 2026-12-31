@@ -40,6 +40,7 @@ class JdbcSceneVideoStore(private val jdbc: JdbcClient) : SceneVideoStore {
         """
         SELECT kind = 'VIDEO' AND status = 'READY' AS ready_video, duration_ms
         FROM assets WHERE channel_id = ? AND id = ?
+        FOR KEY SHARE
         """,
     ).params(channelId, assetId)
         .query { rs, _ ->

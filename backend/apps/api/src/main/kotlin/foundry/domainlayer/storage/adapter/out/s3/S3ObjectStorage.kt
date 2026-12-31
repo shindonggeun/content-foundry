@@ -76,6 +76,8 @@ class S3ObjectStorage(private val s3: S3Client, private val bucket: String) : Ob
 
     override fun delete(key: TempKey) = delete(key.value)
 
+    override fun deleteFinal(key: FinalKey) = delete(key.value)
+
     override fun deleteUploads(channelId: UUID, assetId: UUID) = orUnavailable {
         s3.listObjectsV2Paginator { it.bucket(bucket).prefix(TempKey.prefix(channelId, assetId)) }
             .contents().forEach { delete(it.key()) }

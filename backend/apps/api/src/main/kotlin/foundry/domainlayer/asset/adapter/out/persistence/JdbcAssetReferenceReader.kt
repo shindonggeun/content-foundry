@@ -20,11 +20,12 @@ class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceRea
     }
 
     override fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>? {
+        // assets 를 가리키는 외래 키를 모두 읽는다. 새 표를 더하면 AssetReferenceCatalogPostgresTest 도 고친다.
         // 이전 revision과 보관한 콘텐츠도 포함한다. 같은 계획에 같은 효과음이 반복되면 계획 하나로 센다.
         val rows = jdbc.sql(
             """
             WITH target AS (
-                SELECT channel_id, id FROM assets
+                SELECT channel_id, id, created_at FROM assets
                 WHERE channel_id = :channel AND id = :asset AND status = 'READY'
             ), tracks AS (
                 SELECT t.channel_id, t.id, t.kind
@@ -52,6 +53,35 @@ class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceRea
                 UNION ALL
                 SELECT 'CLAIM_EVIDENCE', e.id
                 FROM target a JOIN claim_evidence_assets e ON e.channel_id = a.channel_id AND e.asset_id = a.id
+                UNION ALL
+                SELECT 'RENDER_OUTPUT', r.id
+                FROM target a JOIN renders r ON r.channel_id = a.channel_id AND r.asset_id = a.id
+                UNION ALL
+                SELECT 'RENDER_INPUT_UNVERIFIED', r.id
+                FROM target a JOIN LATERAL (
+                    SELECT r.id FROM renders r
+                    WHERE r.channel_id = a.channel_id AND r.asset_id <> a.id AND r.created_at >= a.created_at
+                    ORDER BY r.created_at DESC, r.id LIMIT 1
+                ) r ON TRUE
+                UNION ALL
+                SELECT 'ACTIVE_RENDER', j.id
+                FROM target a JOIN LATERAL (
+                    SELECT j.id FROM jobs j
+                    WHERE j.channel_id = a.channel_id AND j.type = 'RENDER_FINAL'
+                      AND j.status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+                    ORDER BY j.created_at DESC, j.id LIMIT 1
+                ) j ON TRUE
+                UNION ALL
+                SELECT 'APPROVED_MEDIA_UNVERIFIED', c.id
+                FROM target a JOIN LATERAL (
+                    SELECT c.id FROM contents c
+                    WHERE c.channel_id = a.channel_id AND c.updated_at >= a.created_at
+                      AND c.state IN ('RENDERING', 'REVIEW_REQUIRED', 'APPROVED', 'UPLOAD_PRIVATE_PENDING',
+                          'PRIVATE_UPLOADED', 'PUBLISH_APPROVAL_REQUIRED', 'SCHEDULED', 'PUBLISHED', 'CORRECTION_REQUIRED')
+                      AND NOT EXISTS (SELECT 1 FROM linked l WHERE l.channel_id = c.channel_id
+                          AND l.revision_id = c.current_revision_id)
+                    ORDER BY c.updated_at DESC, c.id LIMIT 1
+                ) c ON TRUE
                 UNION ALL
                 SELECT DISTINCT 'SCRIPT_APPROVAL_CONTEXT', a.id
                 FROM linked l JOIN approvals a ON a.channel_id = l.channel_id AND a.revision_id = l.revision_id
