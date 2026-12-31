@@ -50,6 +50,9 @@ sealed interface Reservation {
     /** 이 작업이 같은 입력으로 이미 정산한 요청이 있어 예약하지 않았다. */
     class Paid(val request: BudgetRequest) : Reservation
 
+    /** 다른 작업이 같은 입력으로 낸 요청이 끝나지 않아 예약하지 않았다. [ReserveCommand.exclusiveInput] 일 때만 나온다. */
+    class InFlight(val requestId: UUID) : Reservation
+
     /** 한도가 허락하지 않아 예약하지 않았다. */
     class Refused(val reason: BudgetRefusal) : Reservation
 }
@@ -96,6 +99,11 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         // 계정을 껐거나 한도가 끝났어도 이미 보낸 요청은 이어야 하므로 먼저 본다
         val previous = store.lockRequestByKey(command.requestKey) ?: store.lockLastRequest(command.jobId)
         if (previous != null) answerWith(previous, command, account, now)?.let { return it }
+        // 한도보다 먼저 본다. 앞의 요청이 끝나면 새로 살 필요가 없어, 그 예약 때문에 한도가 모자라도 소진이 아니다
+        if (command.exclusiveInput) {
+            store.findOpenRequestOfAnotherJob(account.id, command.inputHash, command.jobId)
+                ?.let { return Reservation.InFlight(it) }
+        }
 
         if (!command.fits(account)) return Reservation.Refused(BudgetRefusal.ACCOUNT_MISMATCH)
         if (!account.enabled) return Reservation.Refused(BudgetRefusal.ACCOUNT_DISABLED)
@@ -116,6 +124,9 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
         pools.zip(used).forEach { (pool, amount) -> warnIfNearLimit(pool, amount) }
         return Reservation.Held(request)
     }
+
+    /** 이 작업이 냈고 해제되지 않은 요청. 끝나지 않은 것이 먼저다. 잠그지 않으므로 다른 실행이 곧 바꿀 수 있다. */
+    fun findUnreleasedRequest(jobId: UUID): BudgetRequest? = store.findUnreleasedRequest(jobId)
 
     /** 보내기 직전에 부르고, true 일 때만 보낸다. false 면 다른 실행이 보냈거나 예약이 풀렸다. */
     fun markSubmitting(requestId: UUID, now: Instant): Boolean = store.markSubmitting(requestId, now)

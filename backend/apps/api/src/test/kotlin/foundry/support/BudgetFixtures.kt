@@ -22,7 +22,8 @@ val BUDGET_NOW: Instant = Instant.parse("2026-12-15T03:00:00Z")
 
 /**
  * 예산 테스트의 공급사 계정과 현금이 들지 않는 이미지 가격. 앱에는 이런 행을 만드는 길이 아직 없다.
- * 지울 수 없는 테이블이라 행이 남는다. 계정마다 모델 이름을 새로 써서 가격이 섞이지 않게 한다.
+ * 지울 수 없는 테이블이라 행이 남는다. 계정마다 모델 이름을 새로 써서 가격이 섞이지 않게 한다. [model] 을 정한 계정끼리는
+ * 처음 넣은 가격을 나눠 쓴다.
  */
 class TestAccount(
     private val jdbc: JdbcClient,
@@ -47,6 +48,7 @@ class TestAccount(
             INSERT INTO provider_price_versions
                 (id, provider, model, capability, unit, cash_free, price_per_unit, currency, effective_at, checked_at)
             VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? THEN 0.04 END, CASE WHEN ? THEN 'USD' END, 'epoch', 'epoch')
+            ON CONFLICT (provider, model, capability, unit, effective_at) DO NOTHING
             """,
         ).params(UUID.randomUUID(), provider, model, capability.name, unit.name, !cash, cash, cash).update()
     }

@@ -217,6 +217,32 @@ class JdbcBudgetStore(private val jdbc: JdbcClient) : BudgetStore {
     override fun lockLastRequest(jobId: UUID): BudgetRequest? =
         lockRequest("job_id = :value ORDER BY closed_at IS NULL DESC, created_at DESC LIMIT 1", jobId)
 
+    override fun findUnreleasedRequest(jobId: UUID): BudgetRequest? = jdbc
+        .sql(
+            """
+            SELECT $REQUEST_COLUMNS FROM provider_requests WHERE job_id = :jobId AND state <> 'RELEASED'
+            ORDER BY closed_at IS NULL DESC, created_at DESC LIMIT 1
+            """,
+        )
+        .param("jobId", jobId)
+        .query { rs, _ -> rs.toRequest() }
+        .optional().getOrNull()
+
+    override fun findOpenRequestOfAnotherJob(accountId: UUID, inputHash: String, jobId: UUID): UUID? = jdbc
+        .sql(
+            """
+            SELECT id FROM provider_requests
+            WHERE account_id = :accountId AND state IN $OPEN_STATES AND input_hash = :inputHash
+                AND job_id IS DISTINCT FROM :jobId
+            LIMIT 1
+            """,
+        )
+        .param("accountId", accountId)
+        .param("inputHash", inputHash)
+        .param("jobId", jobId)
+        .query { rs, _ -> rs.uuid("id") }
+        .optional().getOrNull()
+
     override fun insertRequest(command: ReserveCommand, priceId: UUID, poolIds: List<UUID>, at: Instant): BudgetRequest {
         val request = jdbc
             .sql(

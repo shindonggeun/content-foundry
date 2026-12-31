@@ -87,11 +87,11 @@ foundry/
 | channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth |
 | connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth |
 | storage | 객체 저장 포트와 키 | 없음 | 없음 |
-| asset | 업로드, 가져오기, 권리 상태 | `assets` | auth, channel, provider, storage |
+| asset | 업로드, 가져오기, 만든 파일 저장, 권리 상태 | `assets` | auth, channel, provider, storage |
 | topic | 주제 | `topics` | auth, channel |
 | content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals` | auth, channel, topic |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
-| speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터, 발음 사전 버전, 승인한 대본의 줄 계획, 줄 음성과 트랙, 음성의 상업 이용 판정 | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines` | asset, channel, content, provider |
+| speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터, 발음 사전 버전, 승인한 대본의 줄 계획과 트랙, 줄 음성 생성, 음성의 상업 이용 판정 | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines` | asset, budget, channel, content, job, provider |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |

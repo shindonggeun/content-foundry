@@ -188,7 +188,7 @@ internal class GenerationBudgetReservation(private val store: BudgetStore, priva
         return bound.map { command ->
             when (val result = ledger.reserve(command, now)) {
                 is Reservation.Refused -> throw PlanBudgetRefused(result.reason)
-                is Reservation.Pending, is Reservation.Paid -> throw PlanReservationConflict()
+                is Reservation.Pending, is Reservation.Paid, is Reservation.InFlight -> throw PlanReservationConflict()
                 is Reservation.Held -> result.request.also {
                     if (it.jobId != command.jobId || it.state != RequestState.RESERVED) throw PlanReservationConflict()
                 }
