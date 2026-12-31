@@ -1,0 +1,36 @@
+provider: codex
+version: 1
+source_of_truth: docs/codex-agents.md
+agents_dir: .codex/agents
+skills_dir: .agents/skills
+auto_runs_antigravity_environment_json: false
+tiers:
+  ARCHITECTURE:
+    model: gpt-6.3-astra
+    effort: high
+    max_effort: xhigh
+    notes: "표준 설계 high, 경합·계약 설계 기본값 xhigh"
+  CORE:
+    model: gpt-6.2-sol
+    effort: high
+    max_effort: xhigh
+  STANDARD:
+    model: gpt-6.2-sol
+    effort: medium
+    escalation_effort: high
+  FAST:
+    model: gpt-6.1-terra
+    effort: low
+    search_effort: medium
+roles:
+  architect: { tier: ARCHITECTURE, model: gpt-6.3-astra, effort: xhigh, access: read-only }
+  explorer: { tier: FAST, model: gpt-6.1-terra, effort: medium, access: read-only }
+  git-ops: { tier: FAST, model: gpt-6.1-terra, effort: low, access: git-gh-only }
+  be-executor: { tier: CORE, model: gpt-6.2-sol, effort: high, access: write }
+  be-hexagonal-reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }
+  be-db-reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }
+  be-security-reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }
+  be-workflow-reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }
+  fe-implementer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: write }
+  fe-reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }
+  reviewer: { tier: CORE, model: gpt-6.2-sol, effort: high, access: read-only }

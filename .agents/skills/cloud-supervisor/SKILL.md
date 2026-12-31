@@ -68,3 +68,13 @@ description: Content Foundry의 착수 가능한 이슈를 확인해 필요한 �
 작업자는 `main` 기준으로 작업하는 실제 Codex Cloud 세션이다. 새 슬롯 기본 요청은 Sol 6.2 · `high`이며, 승인 프로필에서 Astra 6.3과 Terra 6.1도 고를 수 있다. 실제 적용값은 Cloud 화면에서 확인한다. 신규 슬롯도 제목 확인 뒤 `probe-worker`와 `collect-worker`로 작업 가능 상태를 확인한다. 기존 세션에는 배정할 때 모델 옵션을 다시 전달하지 않는다. 작업자 이슈 흐름은 `$issue-start` → `$orchestrator` → 검증 → `$pr`이다.
 
 외부 요청은 감독 스크립트의 권한 검증과 요청 장부를 통해 실행한다. 셸에서 직접 Cloud 배정이나 PR 머지를 실행하면 인계 보호가 적용되지 않는다. 유료 호출·계정 연결·공유 인프라·배포·실제 업로드와 공개는 별도 승인을 받는다. 운영 기록의 세션 ID·경로·원본 로그를 공개 이슈나 PR에 적지 않는다.
+
+## Antigravity Remote Agents 감독
+
+Antigravity CLI(`agy`) 또는 Antigravity App 환경에서 `/cloud-supervisor`로 Remote Agents를 관리할 때는 `python -B -X utf8 scripts/antigravity_cloud_supervisor.py`와 [Antigravity 감독 운영](../../../docs/antigravity-cloud-supervisor.md)을 따른다.
+
+- 기존 Codex Cloud와 동일한 SQLite 장부(`~/.codex/cloud-supervisor/<범위>/supervisor.sqlite3`), OS 잠금(`authority.lock`), 감독 권한 세대(`ownership.generation`)와 공유 `job` 테이블을 사용해 공급자 간 이슈·소유 경로 중복 배정과 동시 자동 예약 실행을 차단한다.
+- 실행 환경은 `ANTIGRAVITY_REMOTE_AGENTS`만 원격 작업자로 허용한다. `ANTIGRAVITY_LOCAL`, `ANTIGRAVITY_REMOTE_CONTROL`, `ANTIGRAVITY_SSH`는 원격 슬롯으로 등록하지 않는다.
+- 공식 CLI 제약(`agy --remote-agent --print` 미지원)을 존중해 비대화형 원격 실행을 시도하지 않고, `dispatch-prepare`로 장부 예약·충돌/사용량 검증 후 대화형 명령과 프롬프트를 준비하고 `confirm-dispatch`로 수신 결과를 기록한다. 응답 유실은 `UNKNOWN`으로 남기고 중복 제출하지 않는다.
+- 사용량(`agy usage --json`) 기반 모드(`NORMAL` >40%, `CONSERVE` 15~40%, `CRITICAL` ≤15%, `UNKNOWN`)와 동시성 제한(기본 2개, 여유 시 최대 3개, Carbon/Neon High 합계 최대 1개, XHigh·추가 크레딧 승인 필수)을 적용하며, `CRITICAL`이나 CLI 제약으로 로컬 개발 워커를 자동 실행하지 않는다(Cloud-Only).
+- 선택 플러그인(GitHub, Context7, Context Mode, TokenEconomizer)의 미확인·미지원 상태로 일반 개발 작업 배정을 차단하지 않으며, 로컬 설치와 Remote Agents 실측 증거를 구분해 보고한다.
