@@ -143,7 +143,7 @@ for (const width of [360, 1280]) {
     expect(approvals[0].key).toBeTruthy();
     expect(approvals[1].key).not.toBe(approvals[0].key);
     expect(approvals.map(({ body }) => body)).toEqual([3, 4].map((productionSettingsVersion) => (
-      { decision: 'APPROVE', subjectVersion: 1, subjectHash: hash, productionSettingsVersion })));
+      { decision: 'APPROVE', subjectVersion: 1, subjectHash: hash, productionSettingsVersion, lastDecisionId: null })));
   });
 }
 

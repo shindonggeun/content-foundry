@@ -3,9 +3,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import { newKey, postJson, request, type ApiError } from '@/api/client';
+import { newKey, type ApiError } from '@/api/client';
 import { getRevision, type ContentState } from '@/api/contents';
-import { getScriptDecisions, type Content } from '@/api/conversations';
+import { decideScript, getScriptDecisions, type Content, type ScriptDecisionBody } from '@/api/conversations';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
@@ -14,7 +14,7 @@ import { voiceName } from '@/components/setup-readiness';
 import { alertBox, button, input, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { UNLINKED_NOTICE } from './approval-context';
-import { readNow, SettingsLink } from './script-review';
+import { LastDecision, readNow, SettingsLink } from './script-review';
 
 type Decision = components['schemas']['ScriptApprovalRequest']['decision'];
 type Read = Awaited<ReturnType<typeof readReapproval>>;
@@ -62,9 +62,12 @@ async function readReapproval(contentId: string, revisionId: string, revisionNo:
 }
 
 /** 사람이 확인하는 것. 하나라도 달라지면 앞의 확인으로 보내지 않는다. */
-const targetOf = ({ again }: Read) =>
+const targetOf = ({ again, items }: Read) =>
   again
-    ? JSON.stringify([again.revision.scriptSubjectHash, again.reason, again.productionSettingsVersion, again.voiceSource, again.voiceId, !!again.problem])
+    ? JSON.stringify([
+        again.revision.scriptSubjectHash, again.reason, again.productionSettingsVersion, again.voiceSource, again.voiceId, !!again.problem,
+        items[0]?.approvalId ?? null,
+      ])
     : '';
 
 /** 응답을 잃은 결정과 같은 것의 자리. 보내기 전의 결정까지만 본다. 목록이 거기까지 닿지 않으면 없다고 할 수 없어 null 이다. */
@@ -276,26 +279,25 @@ function Decisions({
 
   async function send(decision: Decision, token: string) {
     const notes = decision === 'REJECT' ? memory.notes.trim().normalize('NFC') : '';
+    const { items } = read;
     const body = {
       decision,
       subjectVersion: revision.revisionNo,
       subjectHash: revision.scriptSubjectHash,
       // 보인 음성의 버전이다. 따로 읽은 설정으로 바꾸면 보지 않은 음성이 고정된다
       productionSettingsVersion,
+      // 사람이 확인한 화면의 마지막 결정이다. 보내기 직전에 읽은 목록에서 고르면 보지 않은 결정을 봤다고 하게 된다
+      lastDecisionId: items[0]?.approvalId ?? null,
       ...(notes && { notes }),
-    } satisfies components['schemas']['ScriptApprovalRequest'];
+    } satisfies ScriptDecisionBody;
     const id = JSON.stringify([target, body]);
-    const items = client.getQueryData<Read>(query.queryKey)?.items ?? [];
     const lost = memory.sent?.state === 'lost' ? memory.sent : null;
-    // 앞의 결정이 이미 저장됐는데 같은 키로 보내면 지난 응답만 받고 지금 것은 저장되지 않는다
-    const retried = lost?.id === id && findLost(lost, items) === -1 ? lost : null;
+    // 앞의 결정이 이미 저장됐는데 같은 키로 보내면 지난 응답만 받고 지금 것은 저장되지 않는다. 저장됐으면 마지막 결정이 달라져 id 도 다르다
+    const retried = lost?.id === id ? lost : null;
     const key = retried?.key ?? newKey();
     onRefused(null);
     try {
-      const { approvalId } = await request<components['schemas']['Approval']>(
-        `/api/v1/revisions/${revisionId}/script-approvals`,
-        postJson(body, { 'X-CSRF-Token': token, 'Idempotency-Key': key }),
-      );
+      const { approvalId } = await decideScript(revisionId, body, token, key);
       remember({ sent: { state: 'done', decision, approvalId }, gone: null, notes: '' });
     } catch (failure) {
       const { outcomeUnknown, status } = failure as ApiError;
@@ -348,6 +350,7 @@ function Decisions({
           적혀 있지 않으면 음성과 제작 계획을 만들 수 없습니다.
         </p>
       )}
+      <LastDecision last={read.items[0]} />
       <p>
         다시 승인하면 고정될 음성: <strong className="wrap-anywhere">{voice}</strong>
       </p>

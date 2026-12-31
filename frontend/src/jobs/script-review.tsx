@@ -3,9 +3,9 @@
 import { useQuery, useQueryClient, type QueryClient, type QueryFunction, type QueryKey } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
-import { newKey, postJson, request, type ProductionSettings } from '@/api/client';
+import { newKey, type ProductionSettings } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
-import { getContent, getScriptDecisions } from '@/api/conversations';
+import { decideScript, getContent, getScriptDecisions } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
@@ -43,19 +43,20 @@ export const scriptDecisions = (userId: string, revisionId: string) => ({
   queryFn: ({ signal }: { signal: AbortSignal }) => getScriptDecisions(revisionId, signal),
 });
 
-/** 마지막 결정이 반려면 언제 왜 반려됐는지 보인다. */
-export function LastRejection({ last, children }: { last?: Decision; children: ReactNode }) {
-  if (last?.decision !== 'REJECT') return null;
+/** 결정을 보내는 사람에게 마지막 결정을 보인다. 보인 것의 ID 를 결정과 함께 보낸다. */
+export function LastDecision({ last, children }: { last?: Decision; children?: ReactNode }) {
+  if (!last) return <p className="text-sm text-muted">이 버전에는 아직 승인이나 반려가 없습니다.</p>;
+  const name = last.decision === 'REJECT' ? '반려' : '승인';
   return (
     <div className="wrap-anywhere">
-      <p>이 버전은 {localTime(last.decidedAt)}에 반려됐습니다. {children}</p>
-      <p className="whitespace-pre-wrap">반려 메모: {last.notes ?? '없음'}</p>
+      <p>이 버전은 {localTime(last.decidedAt)}에 {name}됐습니다. {children}</p>
+      {(last.notes || last.decision === 'REJECT') && <p className="whitespace-pre-wrap">{name} 메모: {last.notes ?? '없음'}</p>}
     </div>
   );
 }
 
 const newAttempt = (hash: string, target: string, loading: boolean, changed: boolean) =>
-  ({ hash, target, loading, changed, key: newKey(), finished: false, rejected: false });
+  ({ hash, target, loading, changed, key: newKey(), finished: false });
 
 export function ScriptReview({ revision, channelId, canApprove, compareFrom, onRefresh, onDenied }: Props) {
   const { user } = useSession();
@@ -85,6 +86,8 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
   const decisions = useQuery({ ...decisionsQuery, enabled: canApprove });
   const last = decisions.data?.items[0];
   const target = targetOf(scriptSubjectHash, settingsVersion, last);
+  /** 응답을 잃은 승인의 키. 저장됐는지 모른다. */
+  const [lostKey, setLostKey] = useState<string | null>(null);
 
   async function readTarget() {
     // 콘텐츠는 위 화면이 읽는 것을 취소하거나 바꾸지 않게 캐시를 거치지 않고 읽는다
@@ -94,14 +97,18 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
     ]);
     // 이미 승인된 대본이면 서버가 설정의 버전을 보고 다시 승인하는 것으로 받는다. 첫 검수에서는 그렇게 보내지 않는다
     if (content.state !== 'AWAITING_SCRIPT_REVIEW' || content.currentRevision?.revisionId !== revisionId) {
-      onRefresh({ code: '보내지 않음', revisionNo, message: '승인을 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저 결정했거나 새 버전을 저장했을 수 있습니다.' });
+      onRefresh({
+        code: '보내지 않음', revisionNo,
+        message: lostKey
+          ? '승인을 다시 보내기 전에 콘텐츠가 바뀌었습니다. 응답을 받지 못한 앞의 승인이 저장됐거나, 다른 사람이 결정했거나 새 버전을 저장했을 수 있습니다.'
+          : '승인을 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저 결정했거나 새 버전을 저장했을 수 있습니다.',
+      });
       return '';
     }
     return targetOf(now.scriptSubjectHash, versionOf(voice), items[0]);
   }
 
   // 멱등 키와 끝났는지는 승인할 대상마다 따로다. 해시나 설정이 바뀌면 다른 승인이므로 새 키로 다시 확인받는다.
-  // 거절된 뒤에는 대상이 그대로여도 새로 읽어야 다시 승인할 수 있다.
   const loading = settings.isPending || !decisions.data;
   const [attempt, setAttempt] = useState(() => newAttempt(scriptSubjectHash, target, loading, false));
   if (attempt.target !== target || attempt.loading !== loading) {
@@ -109,23 +116,21 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
     const changed = attempt.changed || attempt.hash !== scriptSubjectHash || !attempt.loading;
     setAttempt(newAttempt(scriptSubjectHash, target, loading, changed));
   }
-  const { key, finished, rejected, changed } = attempt;
+  const { key, finished, changed } = attempt;
   const settle = (result: Partial<typeof attempt>) => setAttempt((now) => (now.key === key ? { ...now, ...result } : now));
+  // 거절된 뒤에는 대상이 그대로여도 해시와 이력을 모두 새로 읽어야 다시 승인할 수 있다. 읽는 동안 대상이 바뀌어도 이어진다
+  const [rejected, setRejected] = useState(false);
   async function reread() {
-    const [read] = await Promise.all([current.refetch(), settings.refetch()]);
-    if (!read.error) settle(newAttempt(scriptSubjectHash, target, loading, changed));
+    // 이력을 읽지 못하면 다시 읽을 때까지 decisions.error 가 승인을 막는다
+    const [read] = await Promise.all([current.refetch(), decisions.refetch(), settings.refetch()]);
+    if (read.error) return;
+    setAttempt((now) => newAttempt(now.hash, now.target, now.loading, now.changed));
+    setRejected(false);
   }
 
   useEffect(() => {
     if (denied(previous.error) || denied(decisions.error)) onDenied();
   }, [previous.error, decisions.error, onDenied]);
-
-  const body = {
-    decision: 'APPROVE',
-    subjectVersion: revisionNo,
-    subjectHash: scriptSubjectHash,
-    productionSettingsVersion: settingsVersion,
-  } satisfies components['schemas']['ScriptApprovalRequest'];
 
   return (
     <section className={section}>
@@ -145,20 +150,19 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
       )}
       {canApprove && (decisions.error ? (
         <ErrorNotice error={decisions.error}>
-          <p>이 버전이 앞서 반려됐는지 확인하지 못해 승인할 수 없습니다.</p>
+          <p>이 버전에 앞서 내린 결정을 확인하지 못해 승인할 수 없습니다.</p>
           <button type="button" className={button} onClick={() => void decisions.refetch()}>
             승인 이력 다시 읽기
           </button>
         </ErrorNotice>
       ) : decisions.data ? (
-        <LastRejection last={last}>
-          {last?.subjectHash === scriptSubjectHash
-            ? '그 뒤 고치지 않고 다시 검수를 요청했습니다.'
-            : '그 뒤 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다.'}{' '}
-          메모를 확인한 뒤 결정하세요.
-        </LastRejection>
+        <LastDecision last={last}>
+          {last?.decision === 'REJECT' && (last.subjectHash === scriptSubjectHash
+            ? '그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인한 뒤 결정하세요.'
+            : '그 뒤 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다. 메모를 확인한 뒤 결정하세요.')}
+        </LastDecision>
       ) : (
-        <p role="status">이 버전이 앞서 반려됐는지 확인하고 있습니다</p>
+        <p role="status">이 버전에 앞서 내린 결정을 확인하고 있습니다</p>
       ))}
       <ApprovalContext revision={revision} />
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
@@ -176,10 +180,14 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
         onBusyChange={setSending}
         available={canApprove && !loading && !finished && !rejected && !previous.error && !decisions.error && (revisionNo === 1 || !!previous.data)}
         send={(token) =>
-          request<components['schemas']['Approval']>(
-            `/api/v1/revisions/${revisionId}/script-approvals`,
-            postJson(body, { 'X-CSRF-Token': token, 'Idempotency-Key': key }),
-          )
+          // 보내기 직전에 읽은 값이 아니라 사람이 확인한 화면의 값이다
+          decideScript(revisionId, {
+            decision: 'APPROVE',
+            subjectVersion: revisionNo,
+            subjectHash: scriptSubjectHash,
+            productionSettingsVersion: settingsVersion,
+            lastDecisionId: last?.approvalId ?? null,
+          }, token, key)
         }
         hint={({ code, details }) =>
           code === 'UNPROCESSABLE_REQUEST' && details.some(({ path }) => path === 'revisionId') && <VoiceMissing channelId={channelId} />
@@ -190,7 +198,9 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
         }}
         onError={(error) => {
           if (error.status === 409) {
-            settle({ rejected: true });
+            // 같은 키를 지금 판정해 거절했으니 앞의 승인도 저장되지 않았다
+            if (lostKey === key) setLostKey(null);
+            setRejected(true);
             void reread();
             onRefresh({ code: error.code ?? '409', revisionNo, message: error.message });
           } else if (error.code === 'CHANNEL_ACCESS_DENIED') {
@@ -199,6 +209,7 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
           } else if (denied(error)) {
             onDenied();
           } else if (error.outcomeUnknown) {
+            setLostKey(key);
             onRefresh();
           }
         }}

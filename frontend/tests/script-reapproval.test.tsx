@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () 
 afterEach(() => focusManager.setFocused(undefined));
 
 type Again = components['schemas']['ScriptReapproval'];
-type Item = Pick<components['schemas']['ScriptDecision'], 'approvalId' | 'decision' | 'subjectHash' | 'notes'>;
+type Item = Pick<components['schemas']['ScriptDecision'], 'approvalId' | 'decision' | 'subjectHash' | 'notes' | 'decidedAt'>;
 
 const REVISION_ID = revision().revisionId;
 const VIEW = `GET /api/v1/contents/${CONTENT_ID}`;
@@ -20,6 +20,7 @@ const DECIDE = `POST /api/v1/revisions/${REVISION_ID}/script-approvals`;
 const READ = DECIDE.replace('POST', 'GET');
 const EVIDENCE = '연결한 조사 회차에 유효한 근거 승인이 없습니다';
 const PROBLEM = '앱이 음성을 만드는 방식인데 등록된 음색이 없습니다. 제작 설정에서 음색을 고르거나 음성 방식을 바꿔 주세요';
+const AT = '2026-10-04T03:04:05Z';
 const [OLD, NEW] = ['c'.repeat(64), 'd'.repeat(64)];
 
 const voiceChanged = (values: Partial<Again> = {}): Again => ({
@@ -30,12 +31,12 @@ const noApproval = (values: Partial<Again> = {}) => voiceChanged({ reason: 'NO_E
 /** 결정 목록과 재승인의 판정은 서버처럼 한다. 결정하면 상태와 버전이 바뀌고 다시 승인할 것이 없어진다. */
 function open(again: Again | null, values: Partial<Content> = {}, routes: Parameters<typeof stubApi>[0] = {}) {
   const server = {
-    again, hash: OLD, items: [{ approvalId: 'approval-1', decision: 'APPROVE', subjectHash: OLD, notes: null }] as Item[],
+    again, hash: OLD, items: [{ approvalId: 'approval-1', decision: 'APPROVE', subjectHash: OLD, notes: null, decidedAt: AT }] as Item[],
     content: withScript('주제', { state: 'RENDER_READY', version: 4, ...values }),
   };
   const save = (decision: Item['decision'], notes: string | null = null) => {
     const approvalId = `approval-${server.items.length + 1}`;
-    server.items = [{ approvalId, decision, subjectHash: server.hash, notes }, ...server.items];
+    server.items = [{ approvalId, decision, subjectHash: server.hash, notes, decidedAt: AT }, ...server.items];
     server.again = null;
     server.content = { ...server.content, version: server.content.version + 1, state: decision === 'APPROVE' ? 'ASSETS_PENDING' : 'SCRIPT_READY' };
     return { approvalId };
@@ -99,7 +100,7 @@ test('음성이 바뀌었으면 이유와 고정될 음성을 보이고, 본 설
   expect(screen.queryByRole('button', { name: APPROVE })).toBeNull();
   expect(document.activeElement).toBe(await region());
   expect(sent()).toMatchObject([{ csrf: 'csrf-1' }]);
-  expect(sent()[0]!.body).toEqual({ decision: 'APPROVE', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7 });
+  expect(sent()[0]!.body).toEqual({ decision: 'APPROVE', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7, lastDecisionId: 'approval-1' });
 });
 
 test('제작 계획보다 위에 있다', async () => {
@@ -158,7 +159,7 @@ test('유효한 승인이 없으면 알리고, 확인할 영향과 메모를 받
   within(await region()).getByText(/^대본을 반려했습니다.*대본 아래에서 검수를 다시 요청할 수 있습니다/);
   expect(document.activeElement).toBe(await region());
   expect(sent()[0]!.body).toEqual({
-    decision: 'REJECT', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7, notes: '도입이 깁니다',
+    decision: 'REJECT', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7, lastDecisionId: 'approval-1', notes: '도입이 깁니다',
   });
 });
 
@@ -604,7 +605,7 @@ test('목록이 보내기 전의 결정까지 닿지 않으면 저장되지 않�
   const { user, api, server } = open(noApproval());
   api.routes[DECIDE] = () => {
     server.again = null;
-    server.items = Array.from({ length: 100 }, (_, at) => ({ approvalId: `later-${at}`, decision: 'REJECT', subjectHash: OLD, notes: null }));
+    server.items = Array.from({ length: 100 }, (_, at) => ({ approvalId: `later-${at}`, decision: 'REJECT', subjectHash: OLD, notes: null, decidedAt: AT }));
     return networkError();
   };
   await user.click(await press(APPROVE));
@@ -632,7 +633,9 @@ test('응답을 잃은 결정이 저장된 뒤 다시 승인할 것이 생기면
   await user.click(submit(APPROVE));
   await screen.findByText(/^대본을 다시 승인했습니다/);
   const [first, second] = sent();
-  expect(second!.body).toEqual(first!.body);
+  // 앞의 결정이 저장돼 마지막 결정이 달라졌다. 그 밖의 내용은 같다
+  expect(first!.body.lastDecisionId).toBe('approval-1');
+  expect(second!.body).toEqual({ ...first!.body, lastDecisionId: 'approval-2' });
   expect(second!.key).not.toBe(first!.key);
 });
 
@@ -906,4 +909,108 @@ test('보관한 채널이면 거절 이유도 감춘다', async () => {
   await act(() => client.invalidateQueries({ queryKey: ['channels'] }));
   await screen.findByText(/보관한 채널입니다/);
   await gone();
+});
+
+const other = (approvalId: string, notes: string | null, decision: Item['decision'] = 'REJECT'): Item =>
+  ({ approvalId, decision, subjectHash: OLD, notes, decidedAt: AT });
+
+test.each([
+  ['승인', other('a-1', null, 'APPROVE'), /^이 버전은 .*에 승인됐습니다/, null],
+  ['메모가 있는 승인', other('a-1', '음성만 다시 확인', 'APPROVE'), /에 승인됐습니다/, '승인 메모: 음성만 다시 확인'],
+  ['반려', other('a-1', '도입이 깁니다'), /^이 버전은 .*에 반려됐습니다/, '반려 메모: 도입이 깁니다'],
+  ['메모가 없는 반려', other('a-1', null), /에 반려됐습니다/, '반려 메모: 없음'],
+] as const)('결정하기 전에 마지막 결정(%s)과 시각, 메모를 보인다', async (_, last, text, notes) => {
+  const { server, reload } = open(noApproval());
+  server.items = [last, other('a-0', '지난 메모')];
+  await reload();
+  const again = within(await region());
+  await waitFor(() => expect(again.getByText(text).textContent).toContain('2026. 10. 4.'));
+  if (notes) again.getByText(notes);
+  else expect(again.queryByText(/메모:/)).toBeNull();
+  expect(again.queryByText(/지난 메모/)).toBeNull();
+});
+
+test.each([[APPROVE, 'APPROVE'], [REJECT, 'REJECT']])('결정이 없으면 없다고 보이고 %s 에 null 을 넣어 보낸다', async (name, decision) => {
+  const { user, server, sent } = open(noApproval());
+  server.items = [];
+  await user.click(await press(name));
+  within(await region()).getByText('이 버전에는 아직 승인이나 반려가 없습니다.');
+  await user.click(submit(name));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]!.body).toEqual({ decision, subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7, lastDecisionId: null });
+});
+
+test.each([[APPROVE], [REJECT]])('확인하는 사이 다른 결정만 생겨도 %s 을(를) 보내지 않고, 새 메모를 보인 뒤 그 ID 로 다시 확인받는다', async (name) => {
+  const { user, server, sent } = open(noApproval());
+  await user.click(await press(name));
+  server.items = [other('a-9', '연도를 확인하세요'), ...server.items];
+  await user.click(submit(name));
+  await screen.findByText('반려 메모: 연도를 확인하세요');
+  await screen.findByText(/확인할 내용이 바뀌었습니다/);
+  expect(screen.queryByRole('group', { name: `${name} 확인` })).toBeNull();
+  expect(sent()).toHaveLength(0);
+  await user.click(await press(name));
+  await user.click(submit(name));
+  await waitFor(() => expect(sent()).toMatchObject([{ body: { lastDecisionId: 'a-9' } }]));
+});
+
+test('다시 읽은 뒤에 생긴 결정은 보지 않았으므로 화면에 보인 ID 를 보내고, 409 뒤 새 결정을 보고 새 키로 보낸다', async () => {
+  const { user, api, server, sent } = open(noApproval());
+  const decide = api.routes[DECIDE]!;
+  api.routes[DECIDE] = () => {
+    server.items = [other('a-9', '연도를 확인하세요'), ...server.items];
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(await press(APPROVE));
+  await user.click(submit(APPROVE));
+  await screen.findByText('반려 메모: 연도를 확인하세요');
+  screen.getByText(/결정을 저장하지 않았습니다/);
+  expect(screen.queryByRole('group', { name: `${APPROVE} 확인` })).toBeNull();
+  expect(sent()).toHaveLength(1);
+  api.routes[DECIDE] = decide;
+  await user.click(await press(APPROVE));
+  expect(sent()).toHaveLength(1);
+  await user.click(submit(APPROVE));
+  await screen.findByText(/^대본을 다시 승인했습니다/);
+  const [first, second] = sent();
+  expect([first!.body.lastDecisionId, second!.body.lastDecisionId]).toEqual(['approval-1', 'a-9']);
+  expect(second!.key).not.toBe(first!.key);
+});
+
+test('보내기 직전의 이력을 화면이 그리기 전이어도 그린 값을 보낸다', async () => {
+  const { user, api, client, server, sent } = open(noApproval());
+  await user.click(await press(APPROVE));
+  const read = api.routes[READ]!;
+  api.routes[READ] = (init) => {
+    const response = read(init);
+    // 비교를 마친 뒤 보내기 전에 다른 조회가 캐시를 먼저 바꾼 때다
+    const key = client.getQueryCache().findAll({ queryKey: ['script-reapproval'] })[0]!.queryKey;
+    const stop = client.getQueryCache().subscribe(({ type, query }) => {
+      const data = query.state.data as { items: Item[] } | undefined;
+      if (type !== 'updated' || query.queryKey !== key || query.state.fetchStatus !== 'idle' || !data) return;
+      stop();
+      query.state.data = { ...data, items: [other('a-9', null), ...data.items] };
+    });
+    return response;
+  };
+  await user.click(submit(APPROVE));
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]!.body.lastDecisionId).toBe('approval-1');
+  expect(server.items).toHaveLength(2);
+});
+
+test('보내기 직전에 이력을 읽지 못하면 null 로 보내지 않는다', async () => {
+  const { user, api, sent } = open(noApproval());
+  await user.click(await press(APPROVE));
+  api.routes[READ] = () => failure(400, 'VALIDATION_FAILED');
+  await user.click(submit(APPROVE));
+  await screen.findByText(/읽지 못해 실행하지 않았습니다/);
+  expect(sent()).toHaveLength(0);
+});
+
+test('이력을 처음부터 읽지 못하면 결정하게 하지 않는다', async () => {
+  open(noApproval(), {}, { [READ]: () => failure(400, 'VALIDATION_FAILED') });
+  await screen.findByText(/다시 승인해야 하는지 확인하지 못했습니다/);
+  expect(screen.queryByRole('button', { name: APPROVE })).toBeNull();
+  expect(screen.queryByRole('button', { name: REJECT })).toBeNull();
 });

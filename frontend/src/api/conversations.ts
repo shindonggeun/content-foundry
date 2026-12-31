@@ -74,3 +74,10 @@ export const compareRevisions = (id: string, from: number, to: number, signal: A
 
 export const getScriptDecisions = (revisionId: string, signal: AbortSignal) =>
   request<Schemas['ScriptApprovalHistory']>(`/api/v1/revisions/${revisionId}/script-approvals`, { signal });
+
+/** 사람이 본 마지막 결정의 ID 를 빼면 서버가 비교하지 않는다. 결정이 없는 것을 봤으면 null 이다. */
+export type ScriptDecisionBody = Schemas['ScriptApprovalRequest'] & { lastDecisionId: string | null };
+
+export const decideScript = (revisionId: string, body: ScriptDecisionBody, csrf: string, key: string) =>
+  request<Schemas['Approval']>(`/api/v1/revisions/${revisionId}/script-approvals`,
+    postJson(body, { 'X-CSRF-Token': csrf, 'Idempotency-Key': key }));
