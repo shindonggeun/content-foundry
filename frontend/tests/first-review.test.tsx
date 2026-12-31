@@ -998,24 +998,46 @@ test('접수된 상태인데 지금 제작이 없으면 접수되는 사이 읽�
   expect(api.callsTo(REVIEW)).toHaveLength(2);
 });
 
-test('접수한 뒤 앱 음성이 바뀌었으면 앞의 제작이 유효해도 다시 접수할 수 있고 새 제작이 된다', async () => {
-  const { user, server, sent } = open({ ...RUNNING, voiceSource: 'APP_SPEECH' });
+const UNHEARD = '앱이 만든 음성을 쓰는 제작입니다. 이 화면은 아직 그 음성을 들려주지 못해 승인할 수 없습니다.';
+
+test('접수한 뒤 앱 음성이 바뀌었으면 앞의 제작이 유효해도 지금 것으로 보지 않고, 들려주지 못한 음성은 승인하지 못하게 한다', async () => {
+  const { user, server } = open({ ...RUNNING, voiceSource: 'APP_SPEECH' });
   await screen.findByRole('region', { name: '접수된 제작' });
   server.revoiced = true;
   await comeBack();
   await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성이나 연결한 영상의 크기나 길이, 이미 승인된 대상\./));
-  screen.getByText(/이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. 지금 음성으로 만들려면 이 화면에서/);
+  screen.getByText(/이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. 앱이 만든 음성을 쓰는 제작은 아직 1차 확인에서 승인할 수 없습니다/);
   screen.getByText('합성 작업 · 실행 중');
   await user.click(ack());
-  await approve(user);
-  await waitFor(async () => expect(await status()).toBe('제작 2번이 접수돼 있습니다.'));
-  expect(sent()[0]!.body.productionHash).toBe(hash('d1112e'));
-  expect(screen.queryByText(/앞에서 확인한 음성/)).toBeNull();
+  screen.getByText(UNHEARD);
+  expect(canApprove()).toBe(false);
+  expect(screen.queryByText('다시 접수하면 새 작업이 생깁니다.')).toBeNull();
+});
+
+test('앱 음성을 쓰는 제작은 서버가 접수할 수 있어도 음성을 들려주지 못해 승인하지 못하게 한다', async () => {
+  const { user, server, api } = open({ voiceSource: 'APP_SPEECH' });
+  await area();
+  screen.getByText(UNHEARD);
+  expect(canApprove()).toBe(false);
+  // 더 앞의 까닭이 있으면 그것만 말한다
+  server.enabled = false;
+  await comeBack();
+  await waitFor(() => expect(screen.queryByText(UNHEARD)).toBeNull());
+  Object.assign(server, { enabled: true, voiceSource: 'SCENE_VIDEO' });
+  await comeBack();
+  await user.click(await waitFor(() => ack()));
+  // 확인 단계를 연 뒤 앱 음성으로 바뀌어도 보내지 않는다
+  await user.click(await opener());
+  server.voiceSource = 'APP_SPEECH';
+  await user.click(submit());
+  await screen.findByText(UNHEARD);
+  expect(canApprove()).toBe(false);
+  expect(api.callsTo(APPROVE)).toHaveLength(0);
 });
 
 test('앱 음성을 쓰는 제작도 영상이 바뀌면 영상만 바뀌었다고 한다', async () => {
   const { server } = open({ voiceSource: 'APP_SPEECH' });
-  await opener();
+  await area();
   server.clips = [uuid(13), uuid(12)];
   await comeBack();
   await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 장면 1의 영상\./));

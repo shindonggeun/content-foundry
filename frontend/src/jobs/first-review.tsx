@@ -200,7 +200,9 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     const { played, vouched } = clips[clipKey(scene)] ?? {};
     return scene.assetId && changes.includes(clipOf(scene.sceneNo)) && !played && !vouched;
   }) ?? [];
-  const ready = !!review && review.acceptanceEnabled && !readOnly && !forbidden && !accepted && !behind &&
+  // 서버는 음성이 모두 있으면 접수한다. 사람이 듣지 않은 음성을 승인하지 않게, 들려주는 기능이 생길 때까지 화면이 막는다
+  const unheard = review?.voiceSource === 'APP_SPEECH';
+  const ready = !!review && review.acceptanceEnabled && !unheard && !readOnly && !forbidden && !accepted && !behind &&
     changes.length + review.problems.length + unplayable.length === 0;
   const here = JSON.stringify([id, accepted, ready]);
   if (unsent && unsent.at === null && read === unsent.read) setUnsent({ ...unsent, at: here });
@@ -284,7 +286,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const mark = (name: string) => changes.includes(name) && <span className={dangerBadge}>바뀜</span>;
   const moved = changes.length > 0 && !accepted && !behind;
   const shut = !!review && !accepted && !behind && !review.acceptanceEnabled;
-  const blocked = shut || (!!review && review.problems.length > 0);
+  const blocked = shut || unheard || (!!review && review.problems.length > 0);
   const researchHref = `/topics/research?id=${topic.topicId}&content=${contentId}`;
   return (
     <div className="flex flex-col gap-5 wrap-anywhere" {...focus}>
@@ -390,6 +392,9 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
                 1차 확인은 근거와 대본을 모두 승인할 수 있는 REVIEWER 이상만 접수할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을
                 새로 여세요.
               </p>
+            )}
+            {unheard && !shut && review.problems.length === 0 && (
+              <p>앱이 만든 음성을 쓰는 제작입니다. 이 화면은 아직 그 음성을 들려주지 못해 승인할 수 없습니다.</p>
             )}
             {unplayable.length > 0 && (
               <p>
