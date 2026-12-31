@@ -15,6 +15,7 @@ import foundry.domainlayer.discovery.domain.model.ClaimType
 import foundry.domainlayer.discovery.domain.model.EvidenceFinding
 import foundry.domainlayer.discovery.domain.model.EvidenceKey
 import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.PackVerdict
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.SourceVersion
@@ -22,6 +23,7 @@ import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.global.hash.sha256Hex
+import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
 import foundry.support.addAsset
@@ -41,6 +43,8 @@ import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.time.Instant
 import java.util.UUID
 
@@ -134,6 +138,73 @@ class ClaimEvidenceStorePostgresTest @Autowired constructor(
         assertEquals(checked.expiresAt, record.expiresAt)
         assertEquals(listOf(VerificationStatus.UNAVAILABLE, VerificationStatus.UNVERIFIED), statuses())
     }
+
+    /** 계약의 예시를 저장했다가 읽어 같은 형식으로 적는다. 저장하지 않는 것은 형식의 버전과, 읽을 때 정하는 검증 상태뿐이다. */
+    @Test
+    fun `contract examples survive storage`() {
+        val schema = Contracts.schema("claim-pack.schema.json")
+        val examples = Contracts.read("fixtures/claim-pack.valid.json").toList().map { it as ObjectNode }
+        val sources = examples.flatMap { it["claims"].toList() }.flatMap { it["evidence"].toList() }
+            .groupBy({ it["sourceVersionId"].asString() }, { it["url"]?.asString() })
+            .mapValues { (id, urls) -> page(urls.firstNotNullOfOrNull { it } ?: "https://example.org/$id").sourceVersionId }
+        assertTrue(examples.size > 1 && sources.size > 1)
+
+        for (example in examples) {
+            val topic = UUID.randomUUID()
+            jdbc.sql("INSERT INTO topics (id, channel_id, title, status) VALUES (?, ?, '통신', 'RESEARCHING')")
+                .params(topic, revision.channelId).update()
+            example.put("topicId", "$topic").put("researchRevision", 1)
+            val claims = example["claims"].toList().map { it as ObjectNode }
+            claims.flatMap { it["evidence"].toList() }.forEach {
+                (it as ObjectNode).put("sourceVersionId", "${sources.getValue(it["sourceVersionId"].asString())}")
+            }
+            val scope = revision.copy(topicId = topic)
+            writer.save(ClaimPack(scope, claims.map(::claimOf)), emptyList())
+
+            val written = contractOf(checkNotNull(validator.validate(scope, now)), checkNotNull(packs.find(scope)))
+            assertEquals(emptySet<String>(), Contracts.violations(schema, written))
+            assertEquals(
+                claims.map {
+                    if (!it["evidence"].isEmpty) "UNAVAILABLE" else if (it["type"].asString() == "FACT") "INSUFFICIENT" else "UNVERIFIED"
+                },
+                written["claims"].toList().map { it["verificationStatus"].asString() }, "적어 온 상태는 믿지 않는다",
+            )
+            (claims + written["claims"].toList().map { it as ObjectNode }).forEach { it.remove("verificationStatus") }
+            assertEquals(example, written)
+        }
+    }
+
+    private fun claimOf(row: JsonNode) = Claim(
+        ClaimSubject(
+            UUID.fromString(row["claimId"].asString()), row["version"].asInt(), row["statement"].asString(), row["scope"].asString(),
+            ClaimType.valueOf(row["type"].asString()),
+        ),
+        row["evidence"].toList().map {
+            ClaimEvidence(
+                UUID.fromString(it["sourceVersionId"].asString()), it["locator"].asString(),
+                EvidenceRelation.valueOf(it["relation"].asString()), it["url"]?.asString(),
+            )
+        },
+    )
+
+    private fun contractOf(verdict: PackVerdict, pack: ClaimPack): JsonNode = Contracts.json.valueToTree(
+        mapOf(
+            "schemaVersion" to 1, "topicId" to "${pack.revision.topicId}", "researchRevision" to pack.revision.researchRevision,
+            "claims" to pack.claims.zip(verdict.claims) { claim, judged ->
+                claim.subject.run {
+                    mapOf(
+                        "claimId" to "$claimId", "version" to version, "statement" to statement, "scope" to scope, "type" to type.name,
+                        "evidence" to claim.evidence.map {
+                            mapOf(
+                                "sourceVersionId" to "${it.sourceVersionId}", "locator" to it.locator, "relation" to it.relation.name, "url" to it.url,
+                            ).filterValues { value -> value != null }
+                        },
+                        "verificationStatus" to judged.status.name,
+                    )
+                }
+            },
+        ),
+    )
 
     @Test
     fun `file references belong to exact ordered evidence occurrences`() {
