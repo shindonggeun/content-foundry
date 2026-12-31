@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.domainlayer.conversation.adapter.out.settings.AnswerConfig
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.application.service.AnswerStreamer
 import foundry.domainlayer.search.adapter.out.fake.FakePages
@@ -139,6 +140,7 @@ class SearchConfigTest {
     fun `other roles have neither`() {
         api().withPropertyValues("spring.profiles.active=worker").run {
             assertFalse(it.containsBean("searchPort") || it.containsBean("pagePort") || it.containsBean("searchTools"))
+            assertFalse(it.containsBean("answerStreamer"))
         }
     }
 
@@ -150,7 +152,7 @@ class SearchConfigTest {
 
     /** 도구가 꺼져도 답변은 그대로 돈다. [AnswerStreamer] 도 함께 띄워 도구 없이 만들어지는지 본다. */
     private fun api(text: TextProvider = TextProvider.FAKE) = ApplicationContextRunner()
-        .withUserConfiguration(SearchConfig::class.java, AnswerStreamer::class.java)
+        .withUserConfiguration(SearchConfig::class.java, AnswerConfig::class.java)
         .withBean(TextPort::class.java, { NamedText(text) })
         .withBean(SearchLog::class.java, { MemorySearchLog() })
         .withBean(ConversationStore::class.java, { MemoryConversationStore() })

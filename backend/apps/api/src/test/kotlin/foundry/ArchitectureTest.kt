@@ -224,9 +224,9 @@ class ArchitectureTest {
 
         val cli: DescribedPredicate<JavaClass> = resideInAnyPackage("foundry.domainlayer.*.adapter.in.cli..")
 
-        /** global 에 밖으로 나가는 패키지를 더하면 여기에 적는다. 적지 않은 global 패키지는 core 규칙을 받는다. */
+        /** global 에 core 가 쓰지 못하는 타입을 쓰는 패키지를 더하면 여기에 적는다. 적지 않은 global 패키지는 core 규칙을 받는다. */
         val globalInfra: DescribedPredicate<JavaClass> = resideInAnyPackage(
-            "foundry.global.kafka..", "foundry.global.metrics..", "foundry.global.persistence..",
+            "foundry.global.kafka..", "foundry.global.metrics..", "foundry.global.persistence..", "foundry.global.role..",
         )
 
         val infra: DescribedPredicate<JavaClass> = resideInAnyPackage(

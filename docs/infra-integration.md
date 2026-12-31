@@ -357,6 +357,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성, 장면, 합성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
 | `WORKER_TYPES` | | | 선택 | 받을 작업 종류를 쉼표로 잇는다(예: `DISCOVERY_RUN`). 비우면 이 버전이 실행할 수 있는 모든 종류를 받는다. 모르는 종류이거나 실행할 코드가 없는 종류를 적으면 기동하지 않는다. 지금은 비워 둔다. 저장소를 비운 worker에 `NARRATION_LINE`이나 `SCENE_ASSET`을 적어도 기동하지 않는다. 권한은 [받는 종류의 토픽과 그룹](#필요한-권한)에만 준다 |
+| `RESEARCH_RUN_ON` | | | | 조사를 실행하는 곳(#48). `off`(기본)나 `worker`. `worker`면 그 worker도 API와 같은 `TEXT_PROVIDER`, `CHATGPT_*`, `SEARCH_PROVIDER`, `SEARXNG_URL`을 읽고, `chatgpt`면 토큰 폴더도 있어야 한다. 조사할 handler가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `RENDER_WORKER_DIR`, `RENDER_WORK_ROOT`, `REMOTION_BROWSER_EXECUTABLE` | | | | 완성본 합성에 쓴다. 지금 배포하는 이미지에는 렌더 실행기가 없고 compose도 넘기지 않아 이 구성으로는 합성을 켤 수 없다. 조건은 [렌더 이미지](#렌더-이미지)에 있다 |
 
 두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
@@ -496,7 +497,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 이 종류를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않는다.
-3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
+3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다. 이 worker에는 `RESEARCH_RUN_ON=worker`와 API와 같은 글·검색 설정, 토큰 폴더를 준다. 올리기 전에 외부 자료를 다루는 프로세스의 DB 계정을 나누고([ADR-049](decisions.md)), SearXNG에 닿는 길을 열고, 원문 읽기의 내부망과 자기 공인 주소 차단을 이 worker에도 적용한다.
 4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
 
 끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.

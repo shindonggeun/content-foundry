@@ -73,13 +73,14 @@ foundry/
     ├── web                                # 오류 본문, 요청 해석, 추적 ID, Host 검사
     ├── persistence                        # 감사·멱등 저장소와 JDBC 헬퍼
     ├── kafka · metrics                    # Kafka 접속 정보와 이름, 지표 도구와 포트
+    ├── role                               # 설정에 따라 여러 역할이 함께 쓰는 빈의 조건
     └── error · hash · logging · stream · validation · io · transaction · audit · idempotency
 ```
 
 - `application/port/in`은 필요한 코드가 생길 때 만든다. 빈 패키지를 미리 만들지 않는다.
 - 도메인 안의 방향은 `domain/model ← application/port ← application/service ← adapter`다.
 - `in`은 Kotlin 예약어라 `package`와 `import` 줄에 백틱을 쓴다(``foundry.domainlayer.auth.adapter.`in`.web``).
-- `global`에서 `web`, `persistence`, `kafka`, `metrics`를 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
+- `global`에서 `web`, `persistence`, `kafka`, `metrics`, `role`을 뺀 패키지는 `application`과 같은 제한을 받는다. HTTP, JDBC, Kafka 타입과 Spring의 환경 설정을 쓰지 않는다. 그런 타입을 쓰는 패키지를 더하면 `ArchitectureTest`의 `globalInfra`에 적는다.
 
 | 도메인 | 책임 | 소유 테이블 | 참조해도 되는 도메인 |
 | --- | --- | --- | --- |
