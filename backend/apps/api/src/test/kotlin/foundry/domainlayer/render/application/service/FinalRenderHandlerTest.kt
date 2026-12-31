@@ -21,11 +21,15 @@ import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.domain.model.AcceptedJob
+import foundry.domainlayer.job.domain.model.EventEnvelope
 import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
+import foundry.domainlayer.notification.application.service.NotificationIntake
+import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.notification.domain.model.NOTIFICATION_TOPIC
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.RenderJob
@@ -89,6 +93,7 @@ import javax.sql.DataSource
 
 /**
  * P3-44: 접수한 제작 하나가 어디에서 멈추거나 무엇이 바뀌어도 완성본은 하나이고, 확인한 것과 다른 완성본은 남지 않는다.
+ * P3-60: 완성본이 생기면 2차 확인을 한 번만 알린다.
  * P3-50: 권리가 유효한 음악과 효과음을 넣고, 넣을 수 없으면 음악 없이 완성하며 이유를 남긴다.
  */
 @StorageApiTest
@@ -110,7 +115,9 @@ class FinalRenderHandlerTest @Autowired constructor(
     private val editing: ContentService,
     private val settings: ProductionSettingsService,
     private val dataSource: DataSource,
-    outbox: OutboxStore,
+    private val outbox: OutboxStore,
+    private val notifications: NotificationRequests,
+    private val notificationIntake: NotificationIntake,
     passwords: PasswordHasher,
 ) {
     /** 작업하는 동안 생기는 변화와 작업에 남는 이유. */
@@ -171,6 +178,9 @@ class FinalRenderHandlerTest @Autowired constructor(
         val video = storage.open(FinalKey(channel, render["asset_id"] as UUID, "mp4")).use { it.readAllBytes() }
         assertEquals(asset["size_bytes"], video.size.toLong())
         assertEquals(true, transactions.execute { completion.succeed(job) })
+        val alert = jdbc.sql("SELECT envelope -> 'payload' ->> 'kind' AS kind, envelope ->> 'traceId' AS trace_id FROM outbox_events WHERE $ALERTS")
+            .params(NOTIFICATION_TOPIC, reviewed.content.toString()).query().singleRow()
+        assertEquals(listOf("SECOND_REVIEW_READY", job.traceId), listOf(alert["kind"], alert["trace_id"]))
     }
 
     /** 승인한 뒤 채널의 자막 모양을 바꿔도 이 제작은 승인한 모양으로 끝난다. 새 모양은 대본을 다시 승인한 제작부터 쓴다. */
@@ -384,6 +394,36 @@ class FinalRenderHandlerTest @Autowired constructor(
         run(restarted(job))
         assertEquals(1, rendered)
         assertEquals(1, jdbc.count("renders WHERE production_id = ?", production.id))
+        assertEquals(1, alerts())
+    }
+
+    /** 알리지 못한 완성본을 남기지 않는다. 파일은 이미 올렸으므로 다시 인코딩하지 않는다. */
+    @Test
+    fun `a video whose alert cannot be written is saved by the next run`() {
+        val broken = object : OutboxStore by outbox {
+            override fun append(topicSuffix: String, partitionKey: String, envelope: EventEnvelope) =
+                error("커밋하기 전에 연결이 끊겼다")
+        }
+        val job = accepted()
+        val failure = assertThrows(RetryableJobException::class.java) {
+            handler(notifications = NotificationRequests(broken, notificationIntake)).run(job, Lease())
+        }
+        assertEquals("RENDER_NOT_SAVED", failure.errorCode)
+        assertNothingSaved()
+        run(restarted(job))
+        assertEquals(1, jdbc.count("renders WHERE production_id = ? AND check_record -> 'encoded' = 'false'", production.id))
+        assertEquals(1, alerts())
+    }
+
+    /** 다시 만든 완성본도 다시 확인해야 한다. */
+    @Test
+    fun `the video of the next production asks for a review again`() {
+        run(accepted())
+        reviewed.link(reviewed.scenes[0]).also { upload(it) }
+        production = reviewed.start()
+        move(ContentState.RENDER_READY)
+        run(accepted())
+        assertEquals(2, alerts())
     }
 
     /** 커밋됐지만 응답을 잃은 것은 실패가 아니다. */
@@ -400,6 +440,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         handler(transactions = lost).run(accepted(), Lease())
         assertEquals(1 to ContentState.REVIEW_REQUIRED, rendered to state())
         assertEquals(1, jdbc.count("renders WHERE production_id = ?", production.id))
+        assertEquals(1, alerts())
     }
 
     @ParameterizedTest
@@ -643,7 +684,7 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     private fun handler(
         renders: RenderStore = this.renders, transactions: TransactionOperations = this.transactions,
-        measured: (Int?) -> Int? = { it }, during: (Int?) -> Unit = {},
+        notifications: NotificationRequests = this.notifications, measured: (Int?) -> Int? = { it }, during: (Int?) -> Unit = {},
     ): FinalRenderHandler {
         val remotion = RemotionEngine(FakeRenderer.settings(root), pollInterval = Duration.ofMillis(50))
         val engine = object : RenderEngine {
@@ -651,7 +692,7 @@ class FinalRenderHandlerTest @Autowired constructor(
                 remotion.use(inputBytes) { work(Watched(it, measured, during)) }
         }
         val videos = VideoRenders(inputs, engine, storage, GeneratedAssets(assets, storage))
-        return FinalRenderHandler(productions, timelines, sounds, videos, renders, contents, jobs, completion, transactions)
+        return FinalRenderHandler(productions, timelines, sounds, videos, renders, contents, jobs, completion, notifications, transactions)
     }
 
     private fun captionPreset(timelineJson: String) = Contracts.json.readTree(timelineJson)["captionPresetId"].asString()
@@ -784,5 +825,13 @@ class FinalRenderHandlerTest @Autowired constructor(
     private fun assertNothingSaved() {
         assertEquals(0, jdbc.count("renders WHERE production_id = ?", production.id))
         assertEquals(0, jdbc.count("assets WHERE channel_id = ? AND source_mode = 'LOCAL'", channel))
+        assertEquals(0, alerts())
+    }
+
+    /** 이 콘텐츠의 알림 요청. */
+    private fun alerts() = jdbc.count("outbox_events WHERE $ALERTS", NOTIFICATION_TOPIC, reviewed.content.toString())
+
+    private companion object {
+        const val ALERTS = "topic_suffix = ? AND envelope -> 'payload' ->> 'subjectId' = ?"
     }
 }

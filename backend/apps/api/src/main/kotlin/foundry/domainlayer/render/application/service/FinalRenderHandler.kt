@@ -14,6 +14,9 @@ import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
+import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.notification.domain.model.NotificationKind
+import foundry.domainlayer.notification.domain.model.SubjectType
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionStop
@@ -51,6 +54,7 @@ class FinalRenderHandler(
     private val contents: RenderingContent,
     private val jobs: JobStore,
     private val completion: JobCompletion,
+    private val notifications: NotificationRequests,
     private val transactions: TransactionOperations,
 ) : JobHandler {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -165,6 +169,10 @@ class FinalRenderHandler(
                 if (!contents.finish(production.channelId, production.contentId)) superseded()
                 videos.record(stored)
                 renders.insert(production, job.id, stored.assetId, stored.video.timelineSha256, stored.video.recordJson, music)
+                // 완성본은 제작마다 하나라 알림도 하나다
+                notifications.request(
+                    production.channelId, NotificationKind.SECOND_REVIEW_READY, SubjectType.CONTENT, production.contentId, job.traceId,
+                )
             } ?: return
         } catch (failure: RuntimeException) {
             if (failure is PermanentJobException) throw failure

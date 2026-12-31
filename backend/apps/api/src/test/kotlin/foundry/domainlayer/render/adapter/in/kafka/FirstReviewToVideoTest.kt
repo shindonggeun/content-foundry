@@ -53,7 +53,9 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
     @TempDir
     lateinit var root: Path
 
-    private val env = KafkaEnv("job.discovery.v1", "job.asset.v1", "job.render.v1", "workflow.events.v1")
+    private val env = KafkaEnv(
+        "job.discovery.v1", "job.asset.v1", "job.render.v1", "workflow.events.v1", "workflow.notifications.v1",
+    )
     private val storage = TestMinio.storage()
     private lateinit var reviewed: ReviewedProduction
     private lateinit var user: TestUser
@@ -79,6 +81,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
             val expired = "UPDATE jobs SET lease_until = now() - interval '1 second' WHERE id = ? AND status = 'RUNNING'"
             assertEquals(1, workflow.jdbc.sql(expired).param(job).update())
             startWorker(fakeRender()).use { eventually { status(api, session, job) == "SUCCEEDED" } }
+            eventually { reviewAlerts(api, session) == listOf("${reviewed.content}") }
         }
         val content = get(api, session, "/api/v1/contents/${reviewed.content}")
         assertEquals("REVIEW_REQUIRED", content["state"].asString())
@@ -174,6 +177,10 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals(202, response.statusCode(), response.body())
         return UUID.fromString(Contracts.json.readTree(response.body())["jobId"].asString())
     }
+
+    /** 알림함에 온 2차 확인 요청이 가리키는 콘텐츠. */
+    private fun reviewAlerts(api: ConfigurableApplicationContext, session: TestSession) = get(api, session, "/api/v1/notifications")["items"]
+        .filter { it["kind"].asString() == "SECOND_REVIEW_READY" }.map { it["subjectId"].asString() }
 
     private fun status(api: ConfigurableApplicationContext, session: TestSession, job: UUID) =
         get(api, session, "/api/v1/jobs/$job")["status"].asString()

@@ -5,6 +5,7 @@ import foundry.domainlayer.audio.application.service.SoundPlanService
 import foundry.domainlayer.content.application.service.RenderingContent
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.service.JobCompletion
+import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.render.adapter.out.remotion.RemotionEngine
 import foundry.domainlayer.render.adapter.out.remotion.RemotionSettings
@@ -45,12 +46,13 @@ class RenderWorkerConfig {
         settings: RenderWorkerSettings, storage: ObjectStorage, files: GeneratedAssets, inputs: RenderInputReader,
         productions: Productions, timelines: ProductionTimelines, renders: RenderStore, contents: RenderingContent,
         jobs: JobStore, completion: JobCompletion, transactions: TransactionOperations, sounds: SoundPlanService,
+        notifications: NotificationRequests,
     ): FinalRenderHandler? {
         if (settings.workerDir.isBlank() || !storage.enabled) {
             LoggerFactory.getLogger(javaClass).info("렌더 실행기나 저장소가 설정되지 않아 완성본 합성을 받지 않습니다")
             return null
         }
         val videos = VideoRenders(inputs, RemotionEngine(settings.toRemotion()), storage, files)
-        return FinalRenderHandler(productions, timelines, sounds, videos, renders, contents, jobs, completion, transactions)
+        return FinalRenderHandler(productions, timelines, sounds, videos, renders, contents, jobs, completion, notifications, transactions)
     }
 }
