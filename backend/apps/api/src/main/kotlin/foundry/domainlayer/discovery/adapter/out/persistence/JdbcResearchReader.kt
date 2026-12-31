@@ -1,11 +1,11 @@
 package foundry.domainlayer.discovery.adapter.out.persistence
 
-import foundry.domainlayer.discovery.application.port.out.OmittedRefutation
-import foundry.domainlayer.discovery.application.port.out.OmittedRefutations
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
 import foundry.domainlayer.discovery.domain.model.ClaimSubject
 import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.OmittedRefutation
+import foundry.domainlayer.discovery.domain.model.OmittedRefutations
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.global.persistence.instant

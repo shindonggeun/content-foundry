@@ -4,8 +4,6 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.auth.domain.model.MfaStatus
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.discovery.adapter.`in`.web.TopicResearchController
-import foundry.domainlayer.discovery.application.port.out.OmittedRefutation
-import foundry.domainlayer.discovery.application.port.out.OmittedRefutations
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
 import foundry.domainlayer.discovery.domain.model.Claim
@@ -16,6 +14,8 @@ import foundry.domainlayer.discovery.domain.model.ClaimType
 import foundry.domainlayer.discovery.domain.model.EvidenceFinding
 import foundry.domainlayer.discovery.domain.model.EvidenceKey
 import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.OmittedRefutation
+import foundry.domainlayer.discovery.domain.model.OmittedRefutations
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.SourceVersion

@@ -1,7 +1,6 @@
 package foundry.domainlayer.discovery.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
-import foundry.domainlayer.discovery.application.port.out.OmittedRefutation
 import foundry.domainlayer.discovery.application.service.CheckedClaim
 import foundry.domainlayer.discovery.application.service.CheckedEvidence
 import foundry.domainlayer.discovery.application.service.CheckedResearch
@@ -9,6 +8,7 @@ import foundry.domainlayer.discovery.application.service.TopicResearchService
 import foundry.domainlayer.discovery.domain.model.ClaimType
 import foundry.domainlayer.discovery.domain.model.EvidenceFinding
 import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.OmittedRefutation
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.search.domain.model.PageProvider

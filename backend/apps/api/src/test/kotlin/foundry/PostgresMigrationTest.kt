@@ -10,6 +10,7 @@ import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestUser
+import foundry.support.approvedSettings
 import foundry.support.count
 import foundry.support.randomKey
 import foundry.support.randomSlug
@@ -35,7 +36,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -616,14 +617,7 @@ class PostgresMigrationTest @Autowired constructor(
         lateinit var topic: UUID
         fun writePrevious(vararg researchRevisions: Int) = using(schema) {
             repeat(2) { revision(channel, contentRow(channel, topic).let { insert("contents", it); it["id"] as UUID }) }
-            researchRevisions.forEach { number ->
-                val pack = mapOf("channel_id" to channel, "topic_id" to topic, "research_revision" to number)
-                insert("claim_packs", pack)
-                val fact = pack + mapOf("claim_version" to 1, "statement" to "주장", "scope" to "범위", "claim_type" to "FACT")
-                insert("claim_pack_claims", fact + mapOf("claim_position" to 1, "claim_id" to claim))
-                insert("claim_pack_claims", fact + mapOf("claim_position" to 2, "claim_id" to UUID.randomUUID()))
-                insert("claim_pack_seals", pack)
-            }
+            researchRevisions.forEach { insertResearch(channel, topic, it, claim, UUID.randomUUID()) }
         }
         using(schema) {
             channel = channel()
@@ -633,6 +627,39 @@ class PostgresMigrationTest @Autowired constructor(
         migrate("34")
         writePrevious(3)
         assertEquals(4 to 6, jdbc.count("$schema.contents") to jdbc.count("$schema.claim_pack_claims"))
+    }
+
+    /** V35 는 approvals 의 CHECK 를 바꾼다. 제작 설정을 함께 적은 승인과 반려, 그 승인을 가리키는 작업이 있어도 적용돼야 한다. */
+    @Test
+    fun `script approvals written by the previous version still fit after V35`() = inSchema { schema, migrate ->
+        migrate("34")
+        lateinit var channel: UUID
+        lateinit var topic: UUID
+        fun writePrevious() = using(schema) {
+            channel = channel()
+            topic = topic(channel)
+            val revision = revision(channel, contentRow(channel, topic).let { insert("contents", it); it["id"] as UUID })
+            val approval = approvalRow(channel, revision, user()) + jdbc.approvedSettings(channel)
+            insert("approvals", approval)
+            insert("approvals", approvalRow(channel, revision, user()) + mapOf("decision_no" to 2, "decision" to "REJECT"))
+            insert(
+                "jobs",
+                job(channel) + mapOf(
+                    "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+                    "script_approval_id" to approval["id"],
+                ),
+            )
+            insertResearch(channel, topic, 1, UUID.randomUUID())
+        }
+        writePrevious()
+        migrate("35")
+        writePrevious()
+        assertEquals(4, jdbc.count("$schema.approvals WHERE kind = 'SCRIPT' AND topic_id IS NULL"))
+        assertEquals(2, jdbc.count("$schema.approvals WHERE production_settings_version = 1 AND decision = 'APPROVE'"))
+        using(schema) {
+            val evidence = mapOf("kind" to "EVIDENCE", "subject_id" to topic, "topic_id" to topic, "revision_id" to null)
+            insert("approvals", approvalRow(channel, topic, user()) + evidence)
+        }
     }
 
     @Test
@@ -796,7 +823,7 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     @Test
-    fun `recovery scans use partial indexes`() {
+    fun `scans use partial indexes`() {
         val conditions = mapOf(
             "jobs_retry_due_idx" to "RETRY_WAIT",
             "jobs_lease_expiry_idx" to "RUNNING",
@@ -804,6 +831,7 @@ class PostgresMigrationTest @Autowired constructor(
             "assets_pending_expiry_idx" to "PENDING",
             "assets_unpurged_idx" to "PENDING",
             "push_deliveries_due_idx" to "PENDING",
+            "web_page_reads_latest_idx" to "OK",
         )
         conditions.forEach { (index, status) ->
             val definition = jdbc.sql("SELECT indexdef FROM pg_indexes WHERE indexname = ?")
@@ -1327,6 +1355,17 @@ class PostgresMigrationTest @Autowired constructor(
 
     private fun revision(channel: UUID, content: UUID): UUID =
         revisionRow(channel, content).let { insertRevision(it); it["id"] as UUID }
+
+    /** 근거 없는 사실 주장만 담아 봉인한 조사 회차. */
+    private fun insertResearch(channel: UUID, topic: UUID, number: Int, vararg claims: UUID) {
+        val pack = mapOf("channel_id" to channel, "topic_id" to topic, "research_revision" to number)
+        insert("claim_packs", pack)
+        val fact = pack + mapOf("claim_version" to 1, "statement" to "주장", "scope" to "범위", "claim_type" to "FACT")
+        claims.forEachIndexed { index, claim ->
+            insert("claim_pack_claims", fact + mapOf("claim_position" to index + 1, "claim_id" to claim))
+        }
+        insert("claim_pack_seals", pack)
+    }
 
     /** 새 대화의 답변으로 만들었다고 적는다. */
     private fun revisionSourceRow(channel: UUID, revision: UUID): Map<String, Any?> {
