@@ -250,19 +250,24 @@ class JobIntakePostgresTest @Autowired constructor(
         assertEquals("$status", status(job))
     }
 
-    /** 잠금을 기다리는 사이 바뀐 상태로 판정한다. */
+    /** 잠금을 기다리는 사이 바뀐 상태로 판정하고 기록한다. */
     @ParameterizedTest
-    @CsvSource("RETRY_WAIT, CANCELLED", "FAILED, FAILED", "SUCCEEDED, SUCCEEDED")
+    @CsvSource("RUNNING, CANCELLED", "RETRY_WAIT, CANCELLED", "FAILED, FAILED", "SUCCEEDED, SUCCEEDED")
     fun `a job that changes while waiting is judged again`(changed: JobStatus, expected: String) {
         val job = enqueue()
         val cancelling = checkNotNull(
             transactions.execute {
-                change(job, "status = '$changed'")
+                move(job, changed)
                 CompletableFuture.supplyAsync { cancel(job) }.also { awaitWaiter() }
             },
         )
         assertEquals(if (expected == "CANCELLED") 1 else 0, cancelling.get(10, TimeUnit.SECONDS).size)
         assertEquals(expected, status(job))
+        val recorded = if (expected == "CANCELLED") listOf("$changed") else emptyList()
+        assertEquals(recorded, audits(job.id, "JOB_CANCELLED").map { it["from"] })
+        if (changed == JobStatus.RUNNING) {
+            assertEquals(0, jdbc.count("job_attempts WHERE job_id = ? AND ended_at IS NULL", job.id), "시도도 닫힌다")
+        }
     }
 
     @Test
