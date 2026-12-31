@@ -16,7 +16,6 @@ import foundry.domainlayer.production.domain.model.ProductionScene
 import foundry.domainlayer.production.domain.model.ProductionStop
 import foundry.domainlayer.publishing.domain.model.FinalVideo
 import foundry.domainlayer.render.application.service.FinishedRenders
-import foundry.domainlayer.render.domain.model.RELINK_VIDEOS
 import foundry.domainlayer.render.domain.model.RenderBlock
 import foundry.domainlayer.render.domain.model.renderBlocks
 import foundry.domainlayer.render.domain.model.sceneVideos
@@ -91,7 +90,7 @@ class FinalVideos(
         val sounds = video.sounds?.blockers.orEmpty()
         val videos = sceneVideos(scenes, productions.findGeneratedVideos(video.production), voices.narrated)
         val reported = voices.reported + sounds.map { it.assetId }
-        val files = renderBlocks(video.render, videos, video.contents, voices.assetIds, reported, state.isFinalVideoApproved())
+        val files = renderBlocks(video.render, videos, video.contents, voices.assetIds, reported, state)
         val problems = voices.problems + sounds.map { RenderBlock(sceneNo = null, it.reason(state)) } + files
         // 완성본 전체의 문제가 앞이고 나머지는 장면 순서다
         return problems.sortedBy { it.sceneNo ?: 0 }
@@ -114,7 +113,7 @@ class FinalVideos(
     private fun ended(state: ContentState) = RenderBlock(
         sceneNo = null,
         "이 완성본을 만들 때 확인한 주제나 근거, 장면 영상, 음성이 바뀌었거나 그 승인이 끝났습니다. 주제와 근거를 확인해 필요하면 다시 승인" + when (state) {
-            ContentState.APPROVED -> "하고, $RELINK_VIDEOS"
+            ContentState.APPROVED -> "하고, $RELINK"
             else -> "한 뒤 1차 확인을 다시 하세요"
         },
     )
@@ -130,7 +129,7 @@ class FinalVideos(
         return "$problem. " + when (state) {
             ContentState.REVIEW_REQUIRED -> "${remedy}이 소리를 빼려면 반려한 뒤 1차 확인을 다시 하세요"
             // 권리를 다시 확인해도 앞의 승인은 살아나지 않는다
-            ContentState.APPROVED -> "완성본을 새로 만들도록 $RELINK_VIDEOS"
+            ContentState.APPROVED -> "완성본을 새로 만들도록 $RELINK"
             else -> "이 소리를 빼고 완성본을 새로 만들도록 1차 확인을 다시 하세요"
         }
     }
@@ -189,5 +188,11 @@ class FinalVideos(
     private companion object {
         const val UNKNOWN_SCRIPT = "이 완성본을 만든 대본 승인이 지금은 유효하지 않아 어떤 음성을 썼는지 확인할 수 없습니다. " +
             "근거와 대본의 승인을 먼저 확인한 뒤 1차 확인을 다시 하세요"
+
+        /**
+         * 최종 영상을 승인한 콘텐츠를 1차 확인을 할 수 있는 상태로 되돌리는 길. 앱이 만든 장면 영상은 모의뿐이라 승인한 완성본에는 연결한
+         * 영상만 있다. 실제로 만들게 되면 연결한 영상이 하나도 없는 완성본의 길을 따로 안내한다.
+         */
+        const val RELINK = "장면 영상을 풀었다가 다시 연결한 뒤 1차 확인을 다시 하세요"
     }
 }

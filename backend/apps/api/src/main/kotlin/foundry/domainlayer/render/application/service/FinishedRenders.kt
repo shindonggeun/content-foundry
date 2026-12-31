@@ -31,6 +31,7 @@ class FinishedRenders(
         val ids = render.inputIds.orEmpty()
         val files = if (ids.isEmpty()) emptyList() else inputs.find(render.channelId, ids)
         val videos = files.filter { it.kind == AssetKind.VIDEO }.map { it.assetId }.toSet()
-        return RenderFiles(files, rights.check(render.channelId, ids.filter { it in videos }))
+        val complete = ids.isNotEmpty() && files.size == ids.size
+        return RenderFiles(files, rights.check(render.channelId, ids.filter { it in videos }), complete)
     }
 }

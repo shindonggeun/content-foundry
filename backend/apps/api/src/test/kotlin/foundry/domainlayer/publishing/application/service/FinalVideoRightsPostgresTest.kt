@@ -115,6 +115,51 @@ class FinalVideoRightsPostgresTest @Autowired constructor(
         assertEquals(again["approvalId"].asString(), "${effective()}")
     }
 
+    /** 새 기록이 없어도 시간이 지나면 끝난다. 기록은 고칠 수 없어 이 연결에서만 트리거를 끄고 기한을 당긴다. */
+    @Test
+    fun `an approval ends when the record it used expires`() {
+        confirm(expiresAt = Instant.now().plusSeconds(3600))
+        screen.decide().json("Approval", 201)
+        assertNotEquals(null, effective())
+        transactions.executeWithoutResult {
+            jdbc.sql("SET LOCAL session_replication_role = replica").update()
+            val moved = jdbc.sql("UPDATE asset_rights SET confirmed_at = now() - interval '1 day', expires_at = now() WHERE asset_id = ? AND expires_at IS NOT NULL")
+            assertEquals(1, moved.param(clip).update())
+        }
+        assertNull(effective())
+        assertTrue("이용 기한이 지났습니다" in screen.problems().single()["reason"].asString())
+    }
+
+    /** 적힌 순서대로 하면 막히지 않는다. 승인한 뒤에 권리부터 기록하면 이유가 사라져 앞 상태로 돌아가라는 말을 볼 수 없다. */
+    @Test
+    fun `what to do about ended rights follows the state`() {
+        Ended.EXPIRED.apply(this)
+        fun reason(state: ContentState): String {
+            jdbc.setContentState(mine.content, state)
+            return screen.problems().single()["reason"].asString()
+        }
+        val waiting = reason(ContentState.REVIEW_REQUIRED)
+        assertTrue("기록해야 승인할 수 있습니다" in waiting && "1차 확인" !in waiting, waiting)
+        val approved = reason(ContentState.APPROVED)
+        assertTrue(approved.indexOf("다시 연결하고") in 1 until approved.indexOf("기록한 뒤 1차 확인을 다시"), approved)
+        val returned = reason(ContentState.ASSETS_PENDING)
+        assertTrue("기록한 뒤 1차 확인을 다시" in returned && "연결" !in returned && "승인할 수" !in returned, returned)
+    }
+
+    /** 접수도 잠근 뒤의 기록으로 판정한다. */
+    @Test
+    fun `rights withdrawn while the decision waits are seen`() {
+        val seen = screen.see()
+        val response = jdbc.whileLocked(mine.content) { waiting ->
+            CompletableFuture.supplyAsync { screen.decide(seen) }.also {
+                waiting(1)
+                Ended.WITHDRAWN.apply(this)
+            }
+        }.get(20, TimeUnit.SECONDS)
+        assertError(409, "APPROVAL_STALE", response)
+        assertNull(effective())
+    }
+
     /** 기다리기 전에 읽은 기록으로 판정하면 끝난 승인을 유효하다고 답한다. */
     @Test
     fun `rights recorded again while waiting for the topic end the approval`() {

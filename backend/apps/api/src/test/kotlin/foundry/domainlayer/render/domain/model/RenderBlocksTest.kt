@@ -5,6 +5,7 @@ import foundry.domainlayer.asset.domain.model.AssetRightsBlockReason
 import foundry.domainlayer.asset.domain.model.AssetRightsBlocker
 import foundry.domainlayer.asset.domain.model.AssetRightsReport
 import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.support.TimelineSamples.id
@@ -93,17 +94,12 @@ class RenderBlocksTest {
         }
     }
 
-    /** 기한이 지난 것은 다시 확인하면 된다. 승인한 뒤에는 다시 확인해도 앞의 승인이 살아나지 않아 1차 확인으로 돌아가야 한다. */
     @Test
-    fun `what to do about unconfirmed rights follows the approval`() {
-        fun reason(rights: RightsStatus, approved: Boolean, vararg expired: Int) =
-            renderBlocks(render, scenes, listOf(file(11), file(12, rights = rights)), expired = expired.toSet(), approved = approved).single().reason
-        for (approved in listOf(false, true)) {
-            val unconfirmed = reason(RightsStatus.REVIEW_REQUIRED, approved)
-            val expired = reason(RightsStatus.CLEARED, approved, 12)
-            assertTrue("아직 확인하지 않았습니다" in unconfirmed && "기한이 지났습니다" in expired, "$unconfirmed $expired")
-            assertEquals(listOf(approved, approved), listOf(unconfirmed, expired).map { RELINK_VIDEOS in it })
-        }
+    fun `unconfirmed and expired rights are told apart`() {
+        val unconfirmed = renderBlocks(render, scenes, listOf(file(11), file(12, rights = RightsStatus.REVIEW_REQUIRED))).single()
+        val expired = renderBlocks(render, scenes, cleared, expired = setOf(12)).single()
+        assertEquals(listOf<Int?>(2, 2), listOf(unconfirmed, expired).map { it.sceneNo })
+        assertTrue("아직 확인하지 않았습니다" in unconfirmed.reason && "기한이 지났습니다" in expired.reason, "$unconfirmed $expired")
     }
 
     /** 다른 콘텐츠의 완성본을 장면에 쓴 것도 같다. 확인한 기록을 남길 수 없으므로 확인하라고 하지 않는다. */
@@ -186,7 +182,7 @@ class RenderBlocksTest {
     /** 영상은 권리 기록으로 판정한다. 파일에는 언제나 반대의 상태가 적혀 있어, 그것을 보면 시험이 깨진다. */
     private fun renderBlocks(
         render: FinishedRender, scenes: List<SceneVideo>, files: List<RenderInput>, voices: Set<UUID>? = emptySet(),
-        reported: Set<UUID> = emptySet(), expired: Set<Int> = emptySet(), approved: Boolean = false,
+        reported: Set<UUID> = emptySet(), expired: Set<Int> = emptySet(),
     ): List<RenderBlock> {
         val (videos, sounds) = files.partition { it.kind == AssetKind.VIDEO }
         val blockers = videos.mapNotNull { video ->
@@ -201,8 +197,8 @@ class RenderBlocksTest {
             val opposite = if (it.rightsStatus == RightsStatus.CLEARED) RightsStatus.NOT_PUBLISHABLE else RightsStatus.CLEARED
             RenderInput(it.assetId, it.kind, it.objectKey, it.sha256, it.sizeBytes, it.durationMs, it.sourceMode, opposite)
         }
-        val contents = RenderFiles(stored + sounds, AssetRightsReport(blockers, emptyList(), emptyList()))
-        return renderBlocks(render, scenes, contents, voices, reported, approved)
+        val contents = RenderFiles(stored + sounds, AssetRightsReport(blockers, emptyList(), emptyList()), complete = true)
+        return renderBlocks(render, scenes, contents, voices, reported)
     }
 
     private fun numbers(render: FinishedRender, scenes: List<SceneVideo>, files: List<RenderInput>) =

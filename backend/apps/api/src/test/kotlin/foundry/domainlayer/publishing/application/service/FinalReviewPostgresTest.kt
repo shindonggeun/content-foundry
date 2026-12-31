@@ -78,6 +78,27 @@ class FinalReviewPostgresTest @Autowired constructor(
         assertEquals(expected, expected.mapValues { (name, _) -> review["video"][name].asString() })
     }
 
+    /** 순서는 렌더 기록이 정한다. DB 가 준 순서로 묶으면 바뀐 것이 없어도 승인이 끝난다. */
+    @Test
+    fun `the rights are bound in the order of the record`() {
+        val rights = clearInputs()
+        val production = mine.start()
+        val render = jdbc.addRender(mine, production, record = renderRecord(mine.clips.reversed()))
+        val bound = rights.take(2) + rights.drop(2).reversed()
+        assertEquals(hash(production.id, render, *bound.toTypedArray()), review()["video"]["subjectHash"].asString())
+    }
+
+    /** 모르는 파일이 있으면 나머지 영상의 기록도 묶지 않는다. */
+    @Test
+    fun `the rights are not bound while a file is unknown`() {
+        clearInputs()
+        for (record in listOf("{}", renderRecord(mine.clips + UUID.randomUUID()))) {
+            val production = mine.start()
+            val render = jdbc.addRender(mine, production, record = record)
+            assertEquals(hash(production.id, render), review()["video"]["subjectHash"].asString())
+        }
+    }
+
     /** 완성본의 기록에는 합성할 때의 권리가 남지만 판정에 쓰지 않는다. 같은 파일을 다시 만들지 않아도 이유가 사라진다. */
     @Test
     fun `the rights of the inputs are judged as they are now`() {

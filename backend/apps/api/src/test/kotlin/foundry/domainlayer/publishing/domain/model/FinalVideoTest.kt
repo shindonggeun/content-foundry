@@ -59,14 +59,15 @@ class FinalVideoTest {
             ProductionApprovals(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()),
         )
         val used = rights.take(1)
-        fun video(sound: RightsBlocker? = null, clip: AssetRightsBlocker? = null) = FinalVideo(
+        fun video(sound: RightsBlocker? = null, clip: AssetRightsBlocker? = null, complete: Boolean = true) = FinalVideo(
             finished(soundPlan = soundPlan), production, summary(), SoundPlanCheck(listOfNotNull(sound), emptyList(), rights),
-            RenderFiles(emptyList(), AssetRightsReport(listOfNotNull(clip), emptyList(), used)),
+            RenderFiles(emptyList(), AssetRightsReport(listOfNotNull(clip), emptyList(), used), complete),
         )
         val expired = AssetRightsBlocker(UUID.randomUUID(), AssetRightsBlockReason.EXPIRED, Instant.EPOCH)
         assertEquals(hash(soundPlan = soundPlan, rights = rights, videos = used), video().subjectHash)
         assertEquals(hash(soundPlan = soundPlan, videos = used), video(sound = blocker).subjectHash)
         assertEquals(hash(soundPlan = soundPlan, rights = rights), video(clip = expired).subjectHash)
+        assertEquals(hash(soundPlan = soundPlan, rights = rights), video(complete = false).subjectHash)
     }
 
     private fun hash(
