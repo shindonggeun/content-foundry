@@ -1,6 +1,7 @@
 package foundry.domainlayer.job.application.port.out
 
 import foundry.domainlayer.job.domain.model.ProductionPause
+import foundry.domainlayer.job.domain.model.ProductionPausePolicy
 import java.util.UUID
 
 data class PauseTransition(val id: UUID, val revision: Long)
@@ -19,6 +20,9 @@ interface ProviderSubmissionGate {
 interface ProductionPauseStore {
     /** 한 SQL 문에서 읽은 현재 정지 범위. */
     fun active(): Set<ProductionPause>
+
+    /** 수락 트랜잭션이 끝날 때까지 전체와 해당 채널의 정지 전환을 막고, 잠근 뒤 읽은 정책을 반환한다. */
+    fun lockStart(channelId: UUID): ProductionPausePolicy
 
     /** 실제 채널이면 커밋까지 삭제되지 않도록 키를 잠근다. */
     fun holdChannel(channelId: UUID): Boolean
