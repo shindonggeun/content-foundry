@@ -135,7 +135,7 @@ class FirstReviews(
      * @throws ApprovalStaleException 확인한 뒤 네 대상이나 제작 설정이 바뀌었거나, 유효한 근거 승인이 없다. 대본을 함께 승인하는데
      *   본 뒤에 내린 대본 결정이 있는 것도 같다
      * @throws ContentStateConflictException 대본 검수를 요청하지 않았거나 최종 승인을 지났다. 보관했으면 DB 가 거절한다
-     * @throws UnprocessableRequestException 이대로는 완성본을 만들 수 없거나, 장면을 만들 계정이 없다
+     * @throws UnprocessableRequestException 이대로는 완성본을 만들 수 없거나, 멈춘 장면을 새로 만들 수 없거나, 장면을 만들 계정이 없다
      * @throws JobStateConflictException 제작을 정지했거나 이 환경이 아직 합성을 받지 않는다
      */
     @Transactional
@@ -251,7 +251,7 @@ class FirstReviews(
     /** 끝까지 갈 수 있는 합성 작업인지. 막히거나 실패한 작업은 다시 접수하면 새 작업으로 바꾼다. 장면을 기다리는 작업은 그 장면도 본다. */
     private fun Job.isMoving(production: Production, review: ProductionReview): Boolean = when (status) {
         JobStatus.READY, JobStatus.RUNNING, JobStatus.RETRY_WAIT -> true
-        JobStatus.WAITING_DEPENDENCY -> !sceneJobs.isStuck(production, review.generatedScenes)
+        JobStatus.WAITING_DEPENDENCY -> !sceneJobs.isStuck(production, this, review.generatedScenes)
         else -> false
     }
 

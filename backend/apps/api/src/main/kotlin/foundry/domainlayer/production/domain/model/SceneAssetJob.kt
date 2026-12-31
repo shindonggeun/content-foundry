@@ -19,6 +19,9 @@ object SceneFailure {
 
     /** 저장한 파일을 쓸 수 없다. 모든 차례가 같은 자리를 쓰므로 다시 만들어도 풀리지 않는다. */
     const val FILE_UNREADABLE = "SCENE_FILE_UNREADABLE"
+
+    /** 그림은 만들었지만 그 파일이 저장소에 없다. 만든 그림은 다시 만들지 않으므로 영상 작업을 새로 내도 같다. */
+    const val IMAGE_MISSING = "SCENE_IMAGE_MISSING"
 }
 
 /** 그림과 영상에 요청하는 크기. */

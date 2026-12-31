@@ -56,6 +56,15 @@ class JobIntake(
     fun findByApproval(channelId: UUID, type: JobType, revisionId: UUID, approvalId: UUID): List<Job> =
         jobs.findByApproval(channelId, type, revisionId, approvalId)
 
+    /** [jobIds] 의 작업이 기다리도록 접수한 앞 작업. 이미 끝난 것도 있다. 접수한 뒤에는 바뀌지 않는다. */
+    fun dependencies(channelId: UUID, jobIds: Collection<UUID>): Set<UUID> = jobs.findDependencies(channelId, jobIds)
+
+    /**
+     * [jobIds] 가운데 실행 중에 취소했고 앞의 lease 가 끝나지 않은 것. 앞의 실행이 취소된 줄 모르고 요청을 보낼 수 있어, 같은 일을 새로
+     * 접수하면 둘이 살 수 있다. lease 는 취소한 뒤 늘어나지 않아 최대 60초다.
+     */
+    fun cancelledButLeased(channelId: UUID, jobIds: Collection<UUID>): Set<UUID> = jobs.findCancelledButLeased(channelId, jobIds)
+
     /**
      * 새 작업으로 갈아 끼울 앞 작업을 취소하고, 취소한 것을 돌려준다. 끝났거나 이 채널의 것이 아닌 작업은 그대로 둔다.
      *
