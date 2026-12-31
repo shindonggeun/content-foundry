@@ -1005,6 +1005,17 @@ P2-47~49. 연결을 저장하고, 새 revision에 잇고, 연결 묶음이 있�
 | JobApprovalPostgresTest | 연결이 바뀐 승인을 적은 `READY` 작업은 시도 없이 `BLOCKED`와 `APPROVAL_STALE`이 된다 |
 | 미실행 | 연결 묶음이 있는 상태에서 이전 이미지로 되돌리는 절차 |
 
+## 2026-12-31 · 조사 회차의 승인 기록과 판정 규칙 (#48)
+
+P2-51~52. V35로 근거 승인을 남길 자리를 만들고 해시 `approval-evidence-v1`과 승인할 수 없는 이유를 정한다. 부르는 경로는 아직 없다. 기준 main `d1f3b21`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 3,963건 통과(API 모듈 3,885건), 실패와 건너뜀 0건 |
+| EvidenceDecisionPostgresTest, PostgresMigrationTest | 다른 주제나 채널, 봉인 전, 지난 회차의 승인을 제약 이름으로 거절한다. 저장 중인 새 회차를 기다린 뒤 판단한다. 대본 승인이 있는 V34 자료에 V35를 적용했다 |
+| EvidenceApprovalTest | 승인 대상의 값을 하나씩 바꾸면 해시가 달라지고, 따로 계산한 기준값과 같다. 지지되지 않은 사실 주장과 반증된 주장을 막는다 |
+| 미실행 | 공유 DB에 V35 적용, 운영 자료에서 잠금 시간 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
