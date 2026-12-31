@@ -21,7 +21,7 @@ import { alertBox, badge, button, dangerBadge, heading, section, sectionHeading 
 import { FIRST_REVIEW, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import {
-  acceptedOf, BRIEF, changesOf, clipOf, DECISION, doubtOf, EVIDENCE, lastJobOf, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TITLE, TOPIC, VOICE, voicesOf,
+  acceptedOf, BRIEF, changesOf, clipOf, DECISION, doubtOf, EVIDENCE, generates, lastJobOf, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TITLE, TOPIC, VOICE, voicesOf,
   withAccepted, withDecision, type Read, type Seen, type Voice,
 } from './first-review-data';
 import { clipKey, ReviewScenes, type Clip, type Clips } from './first-review-scenes';
@@ -221,7 +221,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   // 서버는 음성이 모두 있으면 접수한다. 사람이 듣지 않은 음성을 승인하지 않게 화면이 막는다
   const { unheard } = player;
   const doubt = target && doubtOf(target);
-  const ready = !!review && review.acceptanceEnabled && !doubt && !readOnly && !forbidden && !accepted && !behind &&
+  const ready = !!review && review.acceptanceEnabled && !generates(review) && !doubt && !readOnly && !forbidden && !accepted && !behind &&
     changes.length + review.problems.length + unplayable.length + unheard.length === 0;
   const here = JSON.stringify([id, accepted, ready]);
   if (unsent && unsent.at === null && read === unsent.read) setUnsent({ ...unsent, at: here });
@@ -305,7 +305,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const mark = (name: string) => changes.includes(name) && <span className={dangerBadge}>바뀜</span>;
   const moved = changes.length > 0 && !accepted && !behind;
   const shut = !!review && !accepted && !behind && !review.acceptanceEnabled;
-  const blocked = shut || !!doubt || (!!review && review.problems.length > 0);
+  const blocked = shut || !!doubt || (!!review && (review.problems.length > 0 || generates(review)));
   // 더 앞의 까닭이 있으면 듣는 것만으로 풀리지 않는다
   const listen = !blocked && unheard.length > 0;
   const relisten = listen && changes.includes(VOICE);
@@ -367,7 +367,10 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
           </Part>
           <section aria-labelledby="limits" className={section}>
             <h2 id="limits" className={sectionHeading}>한도와 비용</h2>
-            <p>이 접수로 시작하는 합성은 연결한 영상{review.voiceSource === 'APP_SPEECH' && '과 앱이 이미 만든 음성'}만 쓰고 외부 공급사를 부르지 않습니다. 공급사의 한도와 비용을 쓰지 않습니다.</p>
+            <p>
+              {generates(review) ? '연결한 영상이 없는 장면은 접수하면 앱이 공급사를 불러 그림과 영상을 만듭니다. 여기에 쓸 한도는 아직 보이지 않습니다.'
+                : `이 접수로 시작하는 합성은 연결한 영상${review.voiceSource === 'APP_SPEECH' ? '과 앱이 이미 만든 음성' : ''}만 쓰고 외부 공급사를 부르지 않습니다. 공급사의 한도와 비용을 쓰지 않습니다.`}
+            </p>
             {state === 'ASSETS_PENDING' && review.script.approvalId && (
               <Link href={`/contents/view?id=${contentId}`} className={button}>콘텐츠 화면에서 제작 계획 미리보기</Link>
             )}
@@ -406,6 +409,15 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
         {!accepted && !behind && !blocked && review?.currentProduction && <p>다시 접수하면 새 작업이 생깁니다.</p>}
         {jobId && <Link href={`/jobs/view?id=${jobId}`} className={button}>합성 작업 보기</Link>}
         {review && !accepted && review.problems.length > 0 && <Problems content={content} review={review} unvoiced={voices.some(({ audio }) => !audio)} researchHref={researchHref} />}
+        {review && !accepted && !behind && generates(review) && (
+          <>
+            <p>
+              앱이 그림과 영상을 만들 장면이 있어 이 화면에서는 아직 승인할 수 없습니다. 장면 영상 만들기에서 영상을 연결하세요.{' '}
+              <SceneLinks scenes={review.scenes.filter(({ willGenerate }) => willGenerate)} />
+            </p>
+            {review.problems.length === 0 && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
+          </>
+        )}
         {review && !accepted && !behind && (
           <>
             {readOnly && (

@@ -244,6 +244,9 @@ test('앞의 제작이 유효해도 확인한 앱 음성이 바뀌었으면 앞�
   expect(show(failed, read(failed)).text).toMatch(/제한 시간.*재시도하면 앞에서 확인한 음성으로 만듭니다.*다시 접수하세요/);
   // 새 음성이 아직 없으면 접수보다 그것이 먼저다
   expect(show(running, read(running, false, { problems: [{ sceneNo: null, reason: '음성이 없습니다' }] })).text).toMatch(/막힌 이유를 보고 먼저 해결하세요/);
+  // 앱이 만들 장면이 있으면 이 화면에서 아직 접수할 수 없다
+  const scenes = reviewOf().scenes.map((scene) => ({ ...scene, willGenerate: true }));
+  expect(show(running, read(running, false, { scenes })).text).toMatch(/막힌 이유를 보고 먼저 해결하세요/);
   // 파일 준비로 돌아갔으면 지금 작업은 저장하지 않는다
   expect(show(running, read(running, false, {}, 'ASSETS_PENDING')).text).toMatch(/지금 작업은 완성본을 저장하지 않습니다/);
 });

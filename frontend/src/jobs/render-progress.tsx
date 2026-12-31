@@ -7,7 +7,7 @@ import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
 import { FINAL_APPROVED, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { acceptedOf, lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
+import { acceptedOf, generates, lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
 import { statuses } from './progress';
 
 /** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
@@ -141,7 +141,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const again = (when = '') => shut ||
     (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
       : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
-      : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
+      : !read.target || read.target.review.problems.length > 0 || generates(read.target.review) ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
       : off ? '' : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {

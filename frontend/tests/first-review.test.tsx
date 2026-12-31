@@ -79,7 +79,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
       productionSettingsVersion: server.settings, voiceSource: server.voiceSource, captionPresetId: 'caption-bold-01',
       scenes: revision().scenes.map(({ sceneId, seq }, index) => {
         const assetId = server.clips[index]!;
-        return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark, willGenerate: false };
+        return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark, willGenerate: server.generates && assetId === null };
       }),
       problems: server.problems, narrationTrackId: server.track, lastScriptDecisionId: server.lastDecision(), currentProduction: current(), acceptanceEnabled: server.enabled,
     };
@@ -145,7 +145,7 @@ const start = () => ({
   /** 완성본이 있는데 콘텐츠가 2차 확인 대기가 아니다. */
   made: false,
   /** 접수한 뒤 앱 음성이 바뀌었다. */
-  revoiced: false, evidence: { approvalId: uuid(302) },
+  generates: false, revoiced: false, evidence: { approvalId: uuid(302) },
   /** 지금 승인으로 저장한 줄 계획과 그 줄. planTrack 은 줄 계획의 조회만 다르게 답할 때 쓴다. */
   track: null as string | null, planTrack: null as string | null, planFail: false, lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-1'), lineOf(3, 'scene-2')],
   /** 이 대본에 내린 결정. 최근 것부터다. */
@@ -1768,6 +1768,24 @@ async function hearAll(user: UserEvent, count = 3) {
 const lineAt = (n: number) => within(document.getElementById(`line-${n}`)!);
 const heard = () => [1, 2, 3].filter((n) => document.getElementById(`line-${n}`) && lineAt(n).queryByText('들음'));
 const LEFT = /앱 음성을 모두 끝까지 들어야/;
+
+test('앱이 만들 장면이 있으면 음성을 모두 들어도 승인을 막고, 영상을 연결하면 연다', async () => {
+  sound();
+  const { user, server } = open({ ...SPEECH, clips: [uuid(11), null], generates: true });
+  const why = await screen.findByText(/앱이 그림과 영상을 만들 장면이 있어 이 화면에서는 아직 승인할 수 없습니다/);
+  expect(within(why).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['#scene-2']);
+  expect(screen.getByRole('link', { name: '장면 영상 만들기' }).getAttribute('href')).toMatch(/^\/scene-videos\?id=/);
+  screen.getByText(/접수하면 앱이 공급사를 불러 그림과 영상을 만듭니다/);
+  await hearAll(user);
+  expect([heard(), canApprove(), screen.queryByText(LEFT), screen.queryByText(/외부 공급사를 부르지 않습니다/)]).toEqual([[1, 2, 3], false, null, null]);
+  server.clips = [uuid(11), uuid(22)];
+  await comeBack();
+  await waitFor(() => expect(screen.queryByText(/앱이 그림과 영상을 만들 장면이 있어/)).toBeNull());
+  screen.getByText(/외부 공급사를 부르지 않습니다/);
+  fireEvent.playing(video(2));
+  await user.click(ack());
+  await opener();
+});
 
 test('앱 음성은 안 들은 줄부터 차례로 들려주고, 모두 끝까지 들어야 승인한다', async () => {
   const { played } = sound();

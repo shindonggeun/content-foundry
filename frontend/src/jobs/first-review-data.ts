@@ -71,6 +71,9 @@ async function readDecision(review: FirstReview, signal: AbortSignal) {
   return last;
 }
 
+/** 접수하면 앱이 그림과 영상을 만들 장면이 있는지. 만드는 것과 드는 한도를 보이는 기능이 생길 때까지 화면이 접수를 막는다. */
+export const generates = ({ scenes }: FirstReview) => scenes.some(({ willGenerate }) => willGenerate);
+
 /** 저장한 줄 계획의 앱 음성을 쓰는지. */
 const speaks = ({ voiceSource, narrationTrackId }: FirstReview) => voiceSource === 'APP_SPEECH' && narrationTrackId !== null;
 
