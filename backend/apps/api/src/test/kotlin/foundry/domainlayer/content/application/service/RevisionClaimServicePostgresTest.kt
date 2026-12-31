@@ -80,6 +80,9 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
     private val script = ReviewedScript(beans, actor, channel)
     private val claims = script.research(1)
 
+    /** 연결이 있는 대본을 승인할 수 있게 첫 회차의 근거를 승인해 둔다. */
+    private val evidence = script.decideEvidence()
+
     private val title = ClaimEntry(ClaimPlace(TITLE), NoClaimReason.QUESTION)
     private val narrations = listOf(claims, claims.drop(1), claims.take(1))
     private val base = RevisionDraft("제목", listOf("가", "나", "다").map { SceneDraft(1000, "$it 내레이션", "$it 자막") })
@@ -100,27 +103,30 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
         val scenes = scenes().map { it.id }
         val seen = mutableListOf(revision)
         assertEquals(script.decide(revision), effective(revision))
-        script.research(2, claims)
         // 붙임, 바꿈, 비움, 앞의 연결로 되돌림, 조사 회차만 바꿈
         val steps = listOf(links to 1, links.drop(1) to 1, emptyList<ClaimEntry>() to 1, links to 1, links to 2)
         steps.forEachIndexed { index, (entries, research) ->
             val before = script.version
+            // 새 회차를 봉인하면 앞 회차의 근거 승인은 끝난다
+            if (research == 2) script.research(2, claims)
+            val approved = if (research == 2) script.decideEvidence(researchRevision = 2) else evidence
             val linked = link(entries, research)
             assertContent(ContentState.SCRIPT_READY, before + 1)
             assertNull(effective(revision))
             assertEquals(revision.id to index + 1, linked.id to linked.claims?.setNo)
             // 검수할 사람이 받는 값도 새 해시이고, 앞에서 본 값으로는 승인하지 못한다
             val read = request(port, "GET", "/api/v1/contents/${script.content}/revisions/1", *session.headers).json("Revision")
-            assertEquals(scriptSubjectHash(linked), read["scriptSubjectHash"].asString())
+            assertEquals(scriptSubjectHash(linked, approved), read["scriptSubjectHash"].asString())
             assertThrows(ApprovalStaleException::class.java) { script.decide(seen.last()) }
             seen += linked
 
-            val approved = script.decide(linked)
+            val decided = script.decide(linked)
             link(entries.reversed(), research)
             assertContent(ContentState.ASSETS_PENDING, before + 2)
-            assertEquals(approved, effective(revision))
+            assertEquals(decided, effective(revision))
         }
-        assertEquals(steps.size + 1, seen.map(::scriptSubjectHash).toSet().size)
+        // 근거 승인이 같아도 연결마다 해시가 다르다
+        assertEquals(steps.size + 1, seen.map { scriptSubjectHash(it, evidence) }.toSet().size)
         assertEquals(scenes, scenes().map { it.id })
         val listed = contents.list(actor, channel, state = null, after = null, limit = 1).items.single()
         assertEquals(seen.last().claims, listed.currentRevision?.claims)
@@ -236,7 +242,7 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
             val set = checkNotNull(store.findLatest(channel, saved.id))
             assertEquals(listOf(1, ClaimSetOrigin.CARRIED, 1), listOf(set.setNo, set.origin, set.links.researchRevision))
             assertEquals(expected, set.links.entries)
-            assertEquals(ClaimSetDigest(1, claimLinksHash(set.links)), saved.claims)
+            assertEquals(ClaimSetDigest(1, claimLinksHash(set.links), script.topic, researchRevision = 1), saved.claims)
             // 이은 연결도 다시 검수한다
             assertContent(ContentState.SCRIPT_READY, script.version)
             assertNull(effective(saved))
@@ -305,7 +311,7 @@ class RevisionClaimServicePostgresTest @Autowired constructor(
         assertContent(state, version + 1)
         assertEquals(if (first == Change.EDIT) 2 else 1, revisions())
         assertEquals(if (first == Change.APPROVE) 1 else 2, sets())
-        assertEquals(if (first == Change.APPROVE) 1 else 0, jdbc.count("approvals WHERE channel_id = ?", channel))
+        assertEquals(if (first == Change.APPROVE) 1 else 0, jdbc.count("approvals WHERE kind = 'SCRIPT' AND channel_id = ?", channel))
     }
 
     /** 작업을 잠근 worker 가 부르므로 기다리지 않고, 커밋하기 전의 승인과 커밋한 뒤의 거절 가운데 하나만 본다. */

@@ -40,8 +40,8 @@ enum class ClaimSetOrigin { LINKED, CARRIED }
 /** 저장한 연결 묶음. 바뀌지 않고 새 묶음만 쌓이며, [setNo] 가 가장 큰 것이 그 revision 의 지금 연결이다. */
 class ClaimSet(val setNo: Int, val origin: ClaimSetOrigin, val links: ClaimLinks)
 
-/** 묶음의 번호와 저장된 [claimLinksHash]. 연결을 읽지 않고 같은 묶음인지 안다. */
-data class ClaimSetDigest(val setNo: Int, val linksHash: String)
+/** 묶음의 번호, 저장된 [claimLinksHash] 와 고정한 조사 회차. 연결을 읽지 않고 같은 묶음인지, 어느 근거 승인을 볼지 안다. */
+data class ClaimSetDigest(val setNo: Int, val linksHash: String, val topicId: UUID, val researchRevision: Int)
 
 /**
  * 연결 해시 `claim-links-v1`. 규칙을 바꾸면 저장된 해시와 어긋나므로 접두어를 올린다.

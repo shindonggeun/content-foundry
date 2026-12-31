@@ -1044,6 +1044,17 @@ P2-53~54. 조사 회차를 승인하거나 반려하고, 그 승인이 지금도
 | SearchPostgresTest | 정한 시각부터 본 원문 버전을 모두 찾고, 두 조회 모두 `web_page_reads_latest_idx`를 쓴다 |
 | 미실행 | HTTP 상태와 오류 본문(REST를 여는 PR) |
 
+## 2026-12-31 · 대본 승인과 근거 승인의 결합 (#48)
+
+P2-55. 주장 연결이 있는 대본은 연결한 조사 회차의 근거 승인이 유효할 때만 승인할 수 있고, 근거 승인이 끝나면 대본 승인도 무효가 된다. 연결을 저장하는 REST는 아직 없다. 기준 main `4e246d8`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 4,129건 통과(API 모듈 4,051건), 실패와 건너뜀 0건 |
+| ScriptEvidencePostgresTest | 만료, 원문 교체, 새 회차, 반려로 끝난 근거의 대본 승인은 무효이고 같은 회차를 다시 승인해도 되살아나지 않는다. 대기하던 작업은 시도 0건으로 막힌다 |
+| ContentHashTest | `approval-script-v3`의 기준값을 코드와 따로 계산해 맞췄다. 연결이 없는 대본은 v1 그대로다 |
+| 미실행 | 운영 DB의 `revision_claim_sets` 건수 확인 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

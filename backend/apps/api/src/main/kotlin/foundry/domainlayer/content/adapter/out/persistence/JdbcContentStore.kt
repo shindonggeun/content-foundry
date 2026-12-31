@@ -26,12 +26,13 @@ import kotlin.jvm.optionals.getOrNull
 /** [toRevisionSummary] 가 읽는 열. `content_revisions` 를 `r` 로 두고 [CLAIM_SET_JOIN] 을 붙인다. */
 internal const val REVISION_COLUMNS =
     "r.id AS revision_id, r.revision_no, r.title AS revision_title, r.scene_count, r.content_hash, " +
-        "r.created_at AS revision_created_at, k.set_no AS claim_set_no, k.links_hash AS claim_links_hash"
+        "r.created_at AS revision_created_at, k.set_no AS claim_set_no, k.links_hash AS claim_links_hash, " +
+        "k.topic_id AS claim_topic_id, k.research_revision AS claim_research_revision"
 
 /** 지금 연결 묶음을 revision, 승인과 같은 문장에서 읽는다. 나눠 읽으면 그 사이 커밋한 묶음과 어긋난 승인 해시가 나온다. */
 internal const val CLAIM_SET_JOIN =
-    "LEFT JOIN LATERAL (SELECT set_no, links_hash FROM revision_claim_sets WHERE revision_id = r.id " +
-        "ORDER BY set_no DESC LIMIT 1) k ON true"
+    "LEFT JOIN LATERAL (SELECT set_no, links_hash, topic_id, research_revision FROM revision_claim_sets " +
+        "WHERE revision_id = r.id ORDER BY set_no DESC LIMIT 1) k ON true"
 
 private const val CONTENT_COLUMNS =
     "c.id, c.channel_id, c.topic_id, t.title AS topic_title, c.state, c.version, c.created_at, c.updated_at, c.archived_at, " +
@@ -51,7 +52,9 @@ internal fun ResultSet.toRevisionSummary() = RevisionSummary(
     sceneCount = getInt("scene_count"),
     contentHash = getString("content_hash"),
     createdAt = instant("revision_created_at"),
-    claims = getString("claim_links_hash")?.let { ClaimSetDigest(getInt("claim_set_no"), it) },
+    claims = getString("claim_links_hash")?.let {
+        ClaimSetDigest(getInt("claim_set_no"), it, uuid("claim_topic_id"), getInt("claim_research_revision"))
+    },
 )
 
 /** `contents`, `content_revisions`, `scenes`, `content_revision_sources` */
@@ -107,7 +110,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         val rows = jdbc
             .sql(
                 """
-                SELECT $REVISION_COLUMNS,
+                SELECT r.channel_id, $REVISION_COLUMNS,
                     s.id AS scene_id, s.seq, s.duration_ms, s.narration, s.caption, s.image_prompt, s.video_prompt,
                     o.conversation_id, o.message_id, o.scene_seq, o.template_id, o.template_version,
                     o.provider, o.model, o.imported_from
@@ -124,11 +127,13 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .param("userId", userId)
             .query { rs, _ ->
                 val replacedSeq = rs.getObject("scene_seq", Int::class.javaObjectType)
-                Revision(contentId, rs.toRevisionSummary(), listOf(rs.toScene()), rs.toRevisionSource(), replacedSeq)
+                Revision(
+                    rs.uuid("channel_id"), contentId, rs.toRevisionSummary(), listOf(rs.toScene()), rs.toRevisionSource(), replacedSeq,
+                )
             }
             .list()
         return rows.firstOrNull()?.let {
-            Revision(contentId, it.summary, rows.flatMap(Revision::scenes), it.source, it.replacedSeq)
+            Revision(it.channelId, contentId, it.summary, rows.flatMap(Revision::scenes), it.source, it.replacedSeq)
         }
     }
 

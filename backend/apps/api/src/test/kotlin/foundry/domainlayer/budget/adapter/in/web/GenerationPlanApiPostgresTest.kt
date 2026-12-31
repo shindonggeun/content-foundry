@@ -6,6 +6,10 @@ import foundry.domainlayer.budget.domain.model.PeriodUnit
 import foundry.domainlayer.budget.domain.model.periodAt
 import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.ProductionMode
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimPlace
+import foundry.domainlayer.content.domain.model.ClaimTarget
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
 import foundry.support.TestSession
@@ -75,6 +79,19 @@ class GenerationPlanApiPostgresTest @Autowired constructor(
         assertError(409, "VERSION_CONFLICT", preview(version = 2))
         script.edit()
         assertError(409, "APPROVAL_STALE", preview(version = 4))
+    }
+
+    /** 근거를 다시 승인해도 대본을 다시 승인하기 전에는 미리 보지 않는다. */
+    @Test
+    fun `preview of a linked script ends with its evidence approval`() {
+        val claim = script.research(1).first()
+        script.decideEvidence()
+        script.decide(script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), claim)))
+        preview(script.version).json("GenerationPlanPreview")
+        for (decision in listOf(ApprovalDecision.REJECT, ApprovalDecision.APPROVE)) {
+            script.decideEvidence(decision)
+            assertError(409, "APPROVAL_STALE", preview(script.version))
+        }
     }
 
     @Test

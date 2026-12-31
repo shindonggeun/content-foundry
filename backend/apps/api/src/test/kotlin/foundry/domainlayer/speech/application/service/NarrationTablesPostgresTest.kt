@@ -207,7 +207,7 @@ class NarrationTablesPostgresTest @Autowired constructor(
         insert("channel_production_settings", mapOf("channel_id" to channel, "version" to 3, "voice_id" to voice) + chosen)
         val revision = mine.reviewed.edit()
         val approval = jdbc.insertDecision(
-            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no = 1, "APPROVE", owner.id,
+            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision, evidenceApprovalId = null), no = 1, "APPROVE", owner.id,
             jdbc.approvedSettings(channel) + chosen,
         )
         val read = checkNotNull(approvals.findEffective(channel, revision.id)?.productionSettings?.values)

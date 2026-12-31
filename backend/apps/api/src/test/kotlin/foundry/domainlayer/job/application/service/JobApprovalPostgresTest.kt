@@ -87,6 +87,19 @@ class JobApprovalPostgresTest @Autowired constructor(
         assertBlocked(job)
     }
 
+    /** worker 도 근거 승인까지 본다. 근거 승인이 무효가 되는 길은 ScriptEvidencePostgresTest 에 있다. */
+    @Test
+    fun `a job of a linked script runs while its evidence approval is effective`() {
+        val linked = script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), script.research(1).first()))
+        script.decideEvidence()
+        val approval = script.decide(linked)
+        val (running, waiting) = List(2) { script.start(linked, approval) }
+        accept(running)
+        script.decideEvidence(ApprovalDecision.REJECT)
+        assertBlocked(waiting)
+        assertEquals("RUNNING", workflow.status(running))
+    }
+
     /** 무시한 기록만 남으면 같은 명령을 다시 받아도 작업이 READY 로 멈춰 있다. */
     @Test
     fun `a job that could not be blocked is judged again`() {
@@ -215,7 +228,11 @@ class JobApprovalPostgresTest @Autowired constructor(
     private fun Stale.happen() {
         when (this) {
             Stale.NEW_REVISION -> script.edit()
-            Stale.CLAIMS_LINKED -> script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), script.research(1).first()))
+            // 근거는 승인해 두어 연결을 바꾼 것만 남긴다
+            Stale.CLAIMS_LINKED -> {
+                script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), script.research(1).first()))
+                script.decideEvidence()
+            }
             // 상태를 옮기지 않고 결정만 더한다
             Stale.LATER_REJECTION -> insertDecision(no = 2, decision = "REJECT")
             Stale.LATER_APPROVAL -> insertDecision(no = 2)
@@ -225,7 +242,7 @@ class JobApprovalPostgresTest @Autowired constructor(
     private fun insertDecision(no: Int, decision: String = "APPROVE", hash: String? = null): UUID =
         workflow.jdbc.insertDecision(
             workflow.channel, revision.id, revision.revisionNo,
-            hash ?: scriptSubjectHash(revision), no, decision,
+            hash ?: scriptSubjectHash(revision, evidenceApprovalId = null), no, decision,
             workflow.actor.userId,
         )
 

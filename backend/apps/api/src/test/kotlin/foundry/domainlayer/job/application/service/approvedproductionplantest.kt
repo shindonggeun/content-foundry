@@ -52,12 +52,14 @@ class ApprovedProductionPlanTest {
         revisionId: UUID = revision,
         expiresAt: Instant = at.plusSeconds(60),
         claims: ClaimSetDigest? = null,
+        evidenceApproval: UUID? = null,
         lines: NarrationLines = narration,
     ) = ProductionReview(
         channel,
-        Revision(content, RevisionSummary(revisionId, 2, "제목", rows.size, digest, at, claims), rows, null, null),
+        Revision(channel, content, RevisionSummary(revisionId, 2, "제목", rows.size, digest, at, claims), rows, null, null),
         SubjectVersion(id(20), 1, stableHash("topic")),
         SubjectVersion(id(21), 2, stableHash("bundle")),
+        evidenceApproval,
         SubjectVersion(id(22), 3, stableHash("generation")),
         expiresAt,
         routes,
@@ -81,7 +83,23 @@ class ApprovedProductionPlanTest {
         val scriptHash = stableHash("approval-script-v1", "revisionId", "$revision", "contentHash", hash)
         assertEquals(scriptHash, current.targets.getValue(FirstSubject.SCRIPT).hash)
         // 연결이 바뀌면 앞의 대본 승인으로 제작하지 않는다
-        assertThrows<IllegalArgumentException> { plan(review(claims = ClaimSetDigest(1, stableHash("links")))) }
+        val links = ClaimSetDigest(1, stableHash("links"), id(20), researchRevision = 2)
+        val evidenceId = approvals.single { it.subject == FirstSubject.EVIDENCE }.approvalId
+        val linked = review(claims = links, evidenceApproval = evidenceId)
+        assertThrows<IllegalArgumentException> { plan(linked) }
+        // 연결이 있으면 근거 승인이 있어야 하고, 검토한 근거가 연결한 회차여야 한다
+        assertThrows<IllegalArgumentException> { review(claims = links) }
+        assertThrows<IllegalArgumentException> {
+            review(claims = links.copy(researchRevision = 1), evidenceApproval = evidenceId)
+        }
+        approved(linked)
+        // 근거를 다시 승인하면 대본도 다시 승인하고, 근거 결정도 그 승인이어야 한다
+        val renewed = review(claims = links, evidenceApproval = id(51))
+        val linkedApprovals = approvals.map { it.copy(target = linked.targets.getValue(it.subject)) }
+        assertThrows<IllegalArgumentException> { plan(renewed, linkedApprovals) }
+        assertThrows<IllegalArgumentException> { approved(renewed) }
+        // 연결이 없으면 근거 승인을 견주지 않는다
+        plan(review(evidenceApproval = id(51)))
         for (original in approvals) {
             val rest = approvals - original
             val target = original.target
