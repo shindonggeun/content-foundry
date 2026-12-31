@@ -29,12 +29,14 @@ type Props = {
   onClip: (key: string, clip: Clip) => void;
   /** 그 장면에서 앱이 읽는 줄. */
   children: (sceneId: string) => ReactNode;
+  /** 화면 아래에 듣기 막대가 붙는다. 초점을 받는 것이 막대에 가리지 않게 한다. */
+  barred: boolean;
 };
 
 /** 대본의 모든 장면. 승인할 영상을 그 장면의 글 옆에서 재생한다. */
-export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip, children }: Props) {
+export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip, children, barred }: Props) {
   return (
-    <ol className={rows}>
+    <ol className={`${rows} ${barred ? '[@media(min-height:501px)]:[&_:is(a,button,summary,video,input)]:scroll-mb-64' : ''}`}>
       {review.scenes.map((scene, index) => {
         const { sceneId, sceneNo, assetId, tool, visibleWatermark, voiceChecked } = scene;
         const reasons = review.problems.filter((problem) => problem.sceneNo === sceneNo);

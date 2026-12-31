@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FocusEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { ApiError, newKey } from '@/api/client';
 import { approveFirstReview, type AcceptedProduction, type FirstApproval, type FirstReview, type ScriptDecision } from '@/api/first-review';
 import { denied } from '@/api/jobs';
@@ -90,6 +90,10 @@ function useKeptFocus() {
     },
   };
 }
+
+/** 장면의 영상과 앱 음성은 하나씩만 울린다. */
+const playAlone = ({ target, currentTarget }: SyntheticEvent<HTMLElement>) =>
+  currentTarget.querySelectorAll<HTMLMediaElement>('audio, video').forEach((media) => media !== target && media.pause());
 
 /** 마지막으로 보낸 승인. read 는 보낼 때 알던 것이라, 화면의 것이 이와 다르면 그 뒤에 다시 읽었다는 뜻이다. */
 type Sent =
@@ -307,7 +311,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const relisten = listen && changes.includes(VOICE);
   const researchHref = `/topics/research?id=${topic.topicId}&content=${contentId}`;
   return (
-    <div className="flex flex-col gap-5 wrap-anywhere" {...focus}>
+    <div className="flex flex-col gap-5 wrap-anywhere" {...focus} onPlayCapture={playAlone}>
       <p className="text-sm text-muted">콘텐츠의 상태는 ‘{STATES[state]?.name ?? state}’입니다.</p>
       {review && (
         <p>
@@ -356,12 +360,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             <p className="text-sm text-muted">
               {review.script.approvalId ? '대본을 승인할 때 고정한 제작 설정입니다.' : '지금의 제작 설정입니다. 승인하면 대본과 함께 고정됩니다.'}
             </p>
-            <ReviewScenes target={target} contentId={contentId} changes={changes} clips={clips}
-              onClip={(key, clip) => {
-                // 앱 음성과 함께 울리지 않게 한다
-                if (clip.played) player.pause();
-                onClip(key, clip);
-              }}>
+            <ReviewScenes target={target} contentId={contentId} changes={changes} clips={clips} onClip={onClip} barred={player.voices.length > 0}>
               {(sceneId) => <VoiceLines voices={voices.filter((voice) => voice.sceneId === sceneId)} clips={clips} player={player} />}
             </ReviewScenes>
             <VoiceBar player={player} clips={clips} />
@@ -421,7 +420,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
                 새로 여세요.
               </p>
             )}
-            {listen && <Unheard unheard={unheard} clips={clips} relisten={relisten} />}
+            {(relisten || (listen && !readOnly && !forbidden)) && <Unheard unheard={unheard} clips={clips} relisten={relisten} />}
             {unplayable.length > 0 && (
               <p>
                 재생하지 못한 영상이 있어 승인할 수 없습니다. 다시 열거나, 다른 방법으로 확인했다고 그 장면에 표시하세요. <SceneLinks scenes={unplayable} />
@@ -519,9 +518,8 @@ function Unheard({ unheard, clips, relisten }: { unheard: Voice[]; clips: Clips;
   const first = broken[0] ?? unheard[0]!;
   return (
     <p id="unheard">
-      {broken.length > 0 ? `재생하지 못한 앱 음성이 ${broken.length}줄 있어 승인할 수 없습니다. 다시 열어 끝까지 들으세요.`
-        : `앱 음성을 모두 끝까지 들어야 승인할 수 있습니다. 남은 줄이 ${unheard.length}개입니다.`}
-      {relisten && ' 들은 뒤에 바뀐 내용을 확인했다고 표시할 수 있습니다.'}{' '}
+      앱 음성을 모두 끝까지 들어야 {relisten ? '바뀐 내용을 확인했다고 표시할' : '승인할'} 수 있습니다.{' '}
+      {broken.length > 0 ? `재생하지 못한 줄이 ${broken.length}개입니다. 다시 열어 들으세요.` : `남은 줄이 ${unheard.length}개입니다.`}{' '}
       <a href={`#line-${first.lineNo}`} className={openFile}>{first.name}</a>
     </p>
   );
@@ -589,11 +587,14 @@ function NotReviewable({ content: { contentId, state, currentRevision }, error, 
   );
 }
 
-/** 이유의 글은 서버가 준 그대로다. 문장을 읽어 가르지 않고, 있을 수 있는 이유의 할 일을 함께 둔다. */
 type ProblemsProps = { content: Content; review: FirstReview; unvoiced: boolean; researchHref: string };
 
+/** 이유의 글은 서버가 준 그대로다. 문장을 읽어 가르지 않고, 있을 수 있는 이유의 할 일을 함께 둔다. */
 function Problems({ content: { contentId, channelId }, review, unvoiced, researchHref }: ProblemsProps) {
   const { problems, voiceSource, script, narrationTrackId } = review;
+  const whole = problems.some(({ sceneNo }) => sceneNo === null);
+  const inScenes = problems.some(({ sceneNo }) => sceneNo !== null);
+  const unplanned = voiceSource === 'APP_SPEECH' && narrationTrackId === null;
   return (
     <div className={alertBox}>
       <p className="font-semibold text-danger">지금은 승인할 수 없습니다. 이유 {problems.length}개</p>
@@ -605,7 +606,8 @@ function Problems({ content: { contentId, channelId }, review, unvoiced, researc
           </li>
         ))}
       </ul>
-      {voiceSource === 'APP_SPEECH' && (narrationTrackId === null || unvoiced) && (
+      {/* 음성을 만든 적이 없으면 제작 전체의 이유로 온다 */}
+      {((unplanned && whole) || unvoiced) && (
         <>
           {!script.approvalId && (
             <>
@@ -620,13 +622,19 @@ function Problems({ content: { contentId, channelId }, review, unvoiced, researc
           <SettingsLink channelId={channelId} />
         </>
       )}
-      {problems.some(({ sceneNo }) => sceneNo !== null) && (
+      {unplanned && inScenes && script.approvalId && (
+        <>
+          <p>줄의 글이나 읽는 문구가 이유이면 대본이나 발음 사전을 고치세요.</p>
+          <Link href={`/channels/pronunciation?id=${channelId}`} target="_blank" rel="noopener" className={button}>발음 사전 열기 (새 창)</Link>
+        </>
+      )}
+      {inScenes && (
         <>
           <p>영상이 이유이면 장면 영상 만들기에서 연결하{voiceSource === 'APP_SPEECH' ? '세요' : '고 목소리를 확인하세요'}.</p>
           <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>
         </>
       )}
-      {problems.some(({ sceneNo }) => sceneNo === null) && (
+      {whole && (
         <>
           <p>주제가 이유이면 근거 화면에서 주제를 확인하세요. 보류하거나 반려한 주제를 되돌리는 기능은 아직 없습니다.</p>
           <Link href={researchHref} className={button}>주제와 근거 확인하기</Link>

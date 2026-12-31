@@ -293,9 +293,20 @@ for (const width of [360, 1280]) {
     await fits(page);
     await area(page).getByRole('link', { name: '장면 1의 1번째 줄' }).click();
     await expect(page.locator('#line-1')).toBeInViewport();
+    await expect(page.locator('#line-1')).toBeFocused();
     const bar = page.getByRole('group', { name: '앱 음성 듣기' });
     const start = bar.getByRole('button');
     await expect(start).toBeInViewport({ ratio: 1 });
+    // 붙어 있는 막대가 장면 목록에서 초점을 받은 것을 가리지 않는다
+    const list = page.locator('#scene-1, #scene-2, #scene-3').locator('a, button, summary, video, input');
+    for (const item of await list.all()) {
+      await item.focus();
+      const [box, over] = [(await item.boundingBox())!, (await bar.boundingBox())!];
+      expect(box.y + box.height).toBeLessThanOrEqual(over.y);
+    }
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(bar).toHaveCSS('position', 'static');
+    await page.setViewportSize({ width, height: 740 });
     await start.click();
     await expect(bar).toContainText('3줄 가운데 3줄을 들었습니다');
     await expect(page.locator('#line-3')).toHaveAttribute('aria-current', 'true');
@@ -318,6 +329,42 @@ for (const width of [360, 1280]) {
     expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e'), lastScriptDecisionId: evidenceId }]);
   });
 
+  test(`장면의 영상과 앱 음성은 하나씩만 울리고, 같은 파일의 다음 줄은 처음부터 들려준다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server } = await open(page);
+    Object.assign(server, { state: 'ASSETS_PENDING', lines: [lineOf(1, 1), lineOf(2, 1, voiceIds[0])] });
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const bar = page.getByRole('group', { name: '앱 음성 듣기' });
+    await bar.getByRole('button', { name: '처음부터 듣기' }).click();
+    await expect(bar).toContainText('2줄 가운데 2줄을 들었습니다');
+    server.seconds = 30;
+    await bar.getByRole('button', { name: '처음부터 다시 듣기' }).click();
+    const paused = () => page.locator('audio, video').evaluateAll((all) => all.map((media) => (media as HTMLMediaElement).paused));
+    await expect.poll(paused).toEqual([true, true, true, false]);
+    // 영상의 정보만 다시 읽는 것은 음성을 멈추지 않는다
+    const video = page.getByLabel('장면 1 영상');
+    await video.evaluate((media: HTMLVideoElement) => new Promise((done) => {
+      media.addEventListener('loadedmetadata', done, { once: true });
+      media.load();
+    }));
+    expect(await paused()).toEqual([true, true, true, false]);
+    for (const [seq, now] of [[1, [false, true, true, true]], [2, [true, false, true, true]]] as const) {
+      await page.getByLabel(`장면 ${seq} 영상`).evaluate((media: HTMLVideoElement) => {
+        media.loop = true;
+        void media.play();
+      });
+      await expect.poll(paused).toEqual(now);
+    }
+    await bar.getByRole('button').click();
+    await expect.poll(paused).toEqual([true, true, true, false]);
+    const at = () => bar.locator('audio').evaluate((media: HTMLAudioElement) => media.currentTime);
+    await bar.locator('audio').evaluate((media: HTMLAudioElement) => void (media.currentTime = 20));
+    await page.getByRole('button', { name: '장면 1의 1번째 줄 듣기' }).click();
+    expect(await at()).toBeGreaterThanOrEqual(20);
+    await page.getByRole('button', { name: '장면 1의 2번째 줄 듣기' }).click();
+    expect(await at()).toBeLessThan(5);
+  });
+
   test(`앱 음성을 재생하지 못하거나 건너뛰면 승인을 열지 않는다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     const { server } = await open(page);
@@ -329,7 +376,7 @@ for (const width of [360, 1280]) {
     await bar.getByRole('link', { name: '장면 2의 1번째 줄' }).click();
     await expect(page.locator('#line-2')).toContainText('파일 저장소를 쓸 수 없습니다');
     await expect(bar).toContainText('2줄 가운데 1줄을 들었습니다');
-    await expect(area(page)).toContainText('재생하지 못한 앱 음성이 1줄 있어 승인할 수 없습니다');
+    await expect(area(page)).toContainText('재생하지 못한 줄이 1개입니다');
     await expect(approve(page)).toHaveCount(0);
     await fits(page);
     // 끝나기 전에 탐색할 수 있게 길게 만든다
@@ -341,5 +388,14 @@ for (const width of [360, 1280]) {
     await expect(bar).toContainText('건너뛴 부분이 있어 들은 것으로 세지 않았습니다');
     await expect(bar).toContainText('2줄 가운데 1줄을 들었습니다');
     await expect(approve(page)).toHaveCount(0);
+    // 받다가 끊긴 파일은 끝까지 재생해도 서버가 잰 길이보다 짧다
+    server.seconds = 0.2;
+    await bar.getByRole('button', { name: '이어서 듣기' }).click();
+    await expect(bar).toContainText('이 줄을 재생하지 못했습니다');
+    await expect(page.locator('#line-2')).toContainText('받다가 끊겼거나');
+    server.seconds = 0.4;
+    await bar.getByRole('button', { name: '이어서 듣기' }).click();
+    await expect(bar).toContainText('2줄 가운데 2줄을 들었습니다');
+    await expect(approve(page)).toBeVisible();
   });
 }
