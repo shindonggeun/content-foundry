@@ -1,0 +1,207 @@
+package foundry.domainlayer.render.application.service
+
+import foundry.domainlayer.asset.application.service.GeneratedAssets
+import foundry.domainlayer.asset.application.service.GeneratedFile
+import foundry.domainlayer.asset.application.service.VerifyingInputStream
+import foundry.domainlayer.asset.application.service.VerifyingInputStream.Fault
+import foundry.domainlayer.asset.domain.model.ImportFormat
+import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.job.domain.model.PermanentJobException
+import foundry.domainlayer.job.domain.model.RetryableJobException
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.render.application.port.out.RenderEngine
+import foundry.domainlayer.render.application.port.out.RenderInputReader
+import foundry.domainlayer.render.application.port.out.RenderWorkspace
+import foundry.domainlayer.render.domain.model.RejectedStage
+import foundry.domainlayer.render.domain.model.RenderDiskFullException
+import foundry.domainlayer.render.domain.model.RenderInput
+import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
+import foundry.domainlayer.render.domain.model.RenderRejectedException
+import foundry.domainlayer.render.domain.model.RenderRequest
+import foundry.domainlayer.render.domain.model.RenderTimeoutException
+import foundry.domainlayer.render.domain.model.RenderedVideo
+import foundry.domainlayer.render.domain.model.isRenderInputName
+import foundry.domainlayer.storage.application.port.out.ObjectStorage
+import foundry.domainlayer.storage.domain.model.ObjectMissingException
+import foundry.domainlayer.storage.domain.model.StorageUnavailableException
+import foundry.global.io.DeadlineInputStream
+import foundry.global.transaction.requireNoTransaction
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.io.IOException
+import java.time.Duration
+import java.util.UUID
+
+/** 파일 하나를 옮기는 제한 시간. */
+private val TRANSFER_TIMEOUT: Duration = Duration.ofMinutes(10)
+
+/** 뒤로 갈수록 나쁘다. */
+private val RIGHTS_ORDER = listOf(RightsStatus.CLEARED, RightsStatus.REVIEW_REQUIRED, RightsStatus.NOT_PUBLISHABLE)
+
+/** 최종 위치에 저장된 완성본. `assets` 행은 [VideoRenders.record] 가 넣는다. */
+class StoredRender internal constructor(
+    internal val file: GeneratedFile,
+    val timelineSha256: String,
+    val video: RenderedVideo,
+    val sourceMode: SourceMode,
+    val rightsStatus: RightsStatus,
+) {
+    val assetId: UUID get() = file.assetId
+}
+
+/**
+ * 타임라인으로 완성본을 만들어 저장한다. [render] 는 트랜잭션 밖에서, [record] 는 완성본을 쓰는 행과 같은 트랜잭션에서 부른다.
+ *
+ * 외부에 요청을 보내지 않으므로 던지는 예외는 모두 다시 실행할 수 있는지를 확정한 것이다. 부르는 작업 종류가 아직 없어
+ * 빈으로 등록하지 않는다. 그 작업의 설정이 저장소, 실행기와 함께 만든다.
+ */
+class VideoRenders(
+    private val inputs: RenderInputReader,
+    private val engine: RenderEngine,
+    private val storage: ObjectStorage,
+    private val files: GeneratedAssets,
+) {
+    private val json = JsonMapper.builder().build()
+
+    /**
+     * 앞 실행이 저장만 하고 멈췄으면 그 파일을 검사해 쓴다.
+     *
+     * @throws PermanentJobException 이 입력으로는 다시 해도 같다. 실행기가 거절한 이유는 원인인 [RenderRejectedException] 에 있다
+     * @throws RetryableJobException 일시 장애나 한도 초과이거나, 다른 실행이 같은 완성본을 먼저 저장했다
+     * @throws InterruptedException 작업이 회수되거나 취소됐거나, 실행기가 종료 중이다
+     */
+    fun render(request: RenderRequest): StoredRender {
+        requireNoTransaction()
+        val file = GeneratedFile(request.channelId, request.assetId, ImportFormat.MP4)
+        try {
+            val sources = findSources(request)
+            val video = engine.use(sources.values.sumOf { it.sizeBytes }) { produce(it, request, sources, file) }
+            // MOCK 인 파일은 DB 제약으로 언제나 NOT_PUBLISHABLE 이라 결과도 그렇게 된다
+            return StoredRender(
+                file, request.timelineSha256, video,
+                sourceMode = if (sources.values.any { it.sourceMode == SourceMode.MOCK }) SourceMode.MOCK else SourceMode.LOCAL,
+                rightsStatus = sources.values.map { it.rightsStatus }.maxBy(RIGHTS_ORDER::indexOf),
+            )
+        } catch (failure: RuntimeException) {
+            throw classify(failure)
+        }
+    }
+
+    /** `assets` 행을 READY 로 넣는다. 실패하면 [GeneratedAssets.record] 와 같이 부르는 쪽의 트랜잭션도 되돌린다. */
+    fun record(stored: StoredRender) = files.record(
+        stored.file, stored.video.sha256, stored.video.sizeBytes, stored.video.durationMs, stored.sourceMode, stored.rightsStatus,
+        "완성본 타임라인 ${stored.timelineSha256}",
+    )
+
+    /**
+     * 타임라인이 가리키는 파일. 이름으로 찾는다. 타임라인은 이 실행이 쓰는 필드만 읽고 나머지는 실행기가 검사한다.
+     * 적힌 값이 저장 기록과 다르면 다른 채널의 파일이거나 권리가 바뀐 것이다.
+     */
+    private fun findSources(request: RenderRequest): Map<String, RenderInput> {
+        val declared = try {
+            json.readTree(request.timelineJson).path("assets").values().toList()
+        } catch (failure: JacksonException) {
+            throw PermanentJobException("RENDER_INPUT_REJECTED", failure)
+        }
+        val ids = declared.map { it.text("id")?.let(::uuidOrNull) ?: rejectInput() }
+        // 완성본에는 장면과 음성이 있어야 한다
+        if (ids.isEmpty()) rejectInput()
+        val ready = try {
+            inputs.find(request.channelId, ids)
+        } catch (failure: RuntimeException) {
+            throw RetryableJobException("RENDER_DATABASE_UNAVAILABLE", cause = failure)
+        }.associateBy { it.assetId.toString() }
+        val sources = declared.associate { asset ->
+            val name = asset.text("file").orEmpty()
+            val source = ready[asset.text("id")]
+            if (source == null || !isRenderInputName(name) || !asset.describes(source, name)) rejectInput()
+            name to source
+        }
+        if (ids.toSet().size != declared.size || sources.size != declared.size) rejectInput()
+        return sources
+    }
+
+    private fun JsonNode.describes(source: RenderInput, name: String): Boolean {
+        val duration = path("durationMs")
+        return text("kind") == source.kind.name && text("sha256") == source.sha256 &&
+            text("rightsStatus") == source.rightsStatus.name && name.substringAfterLast('.') == source.extension &&
+            (if (duration.isMissingNode) null else duration.longValue(-1)) == source.durationMs?.toLong()
+    }
+
+    private fun produce(
+        workspace: RenderWorkspace, request: RenderRequest, sources: Map<String, RenderInput>, file: GeneratedFile,
+    ): RenderedVideo {
+        val reused = addExisting(workspace, file)
+        sources.forEach { (name, source) -> addInput(workspace, name, source) }
+        val video = workspace.render(request.timelineJson, request.soundPlanJson)
+        if (!reused) store(workspace, video, file)
+        return video
+    }
+
+    private fun addExisting(workspace: RenderWorkspace, file: GeneratedFile): Boolean {
+        val source = try {
+            storage.open(file.key)
+        } catch (_: ObjectMissingException) {
+            return false
+        }
+        try {
+            DeadlineInputStream(source, TRANSFER_TIMEOUT).use(workspace::addExisting)
+        } catch (failure: IOException) {
+            throw StorageUnavailableException("저장한 완성본을 읽지 못했습니다", failure)
+        }
+        return true
+    }
+
+    private fun addInput(workspace: RenderWorkspace, name: String, source: RenderInput) {
+        val body = try {
+            storage.open(source.objectKey)
+        } catch (failure: ObjectMissingException) {
+            throw PermanentJobException("RENDER_INPUT_CORRUPTED", failure)
+        }
+        val verified = VerifyingInputStream(DeadlineInputStream(body, TRANSFER_TIMEOUT), source.sizeBytes, source.sha256)
+        try {
+            verified.use { workspace.addInput(name, it) }
+        } catch (failure: IOException) {
+            throw when (verified.fault) {
+                Fault.SHORT, Fault.LONG, Fault.HASH -> PermanentJobException("RENDER_INPUT_CORRUPTED", failure)
+                Fault.SOURCE, null -> StorageUnavailableException("입력 파일을 읽지 못했습니다", failure)
+            }
+        }
+    }
+
+    /** 응답만 잃었으면 다음 실행이 저장된 파일을 찾는다. */
+    private fun store(workspace: RenderWorkspace, video: RenderedVideo, file: GeneratedFile) {
+        val stored = VerifyingInputStream(workspace.open(), video.sizeBytes, video.sha256).use {
+            storage.putIfAbsent(file.key, it, video.sizeBytes, file.format.mediaType, TRANSFER_TIMEOUT)
+        }
+        // 인코딩은 실행마다 조금씩 달라 먼저 저장된 파일을 이 실행의 기록으로 적을 수 없다
+        if (!stored) throw RetryableJobException("RENDER_STORED_BY_ANOTHER_RUN")
+    }
+
+    private fun classify(failure: RuntimeException): RuntimeException = when (failure) {
+        is PermanentJobException, is RetryableJobException -> failure
+        is RenderRejectedException -> PermanentJobException(
+            when (failure.stage) {
+                RejectedStage.INPUT -> "RENDER_INPUT_REJECTED"
+                RejectedStage.CHECK -> "RENDER_CHECK_FAILED"
+            },
+            failure,
+        )
+        is RenderTimeoutException -> RetryableJobException("RENDER_TIMEOUT", cause = failure)
+        is RenderMemoryExceededException -> RetryableJobException("RENDER_MEMORY_EXCEEDED", cause = failure)
+        is RenderDiskFullException -> RetryableJobException("RENDER_DISK_FULL", cause = failure)
+        is StorageUnavailableException -> RetryableJobException("RENDER_STORAGE_UNAVAILABLE", cause = failure)
+        else -> RetryableJobException("RENDER_FAILED", cause = failure)
+    }
+
+    private fun JsonNode.text(name: String): String? = path(name).stringValue(null)
+
+    private fun uuidOrNull(text: String): UUID? = try {
+        UUID.fromString(text)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun rejectInput(): Nothing = throw PermanentJobException("RENDER_INPUT_REJECTED")
+}
