@@ -166,7 +166,12 @@ export function GenerationPlan({ target, refused, onRefused, onDenied, pressedRe
       {refused && (
         <ErrorNotice error={refused}>
           <p>예상 사용량을 계산하지 않았습니다. 콘텐츠를 다시 읽으니 지금 상태와 버전을 확인하세요.</p>
-          {refused.code === 'APPROVAL_STALE' && <p>유효한 대본 승인이 없으면 대본을 새 버전으로 저장해 다시 승인받아야 합니다.</p>}
+          {refused.code === 'APPROVAL_STALE' && (
+            <p>
+              유효한 대본 승인이 없거나 승인할 때의 제작 설정이 남아 있지 않습니다. 이 위에 ‘대본 다시 승인’이 보이면 대본을 고치지 않고
+              그곳에서 다시 승인할 수 있습니다.
+            </p>
+          )}
         </ErrorNotice>
       )}
       {target && (
@@ -253,7 +258,8 @@ function summary({ selectedMode, plans }: GenerationPlanPreview, now: number) {
   if (live.length < fits.length) return '한도에 맞던 결과가 만료됐습니다. 다시 확인하세요.';
   if (live.length > 0) {
     return `한도에 맞는 안(${live.map(({ mode }) => modes[mode]).join(', ')})이 대본을 승인할 때의 채널 제작 우선순위에 없습니다. ` +
-      '그 안으로 만들려면 채널 제작 설정에 넣은 뒤 대본을 새 버전으로 다시 승인받아야 합니다.';
+      '그 안으로 만들려면 채널 제작 설정에 넣고 대본을 고쳐 새 버전으로 승인받아야 합니다. 제작 우선순위만 바꾼 것은 고치지 않고 다시 승인할 수 없습니다. ' +
+      '새 버전의 검수를 요청하는 기능은 아직 없습니다.';
   }
   return '한도에 맞는다고 확인된 안이 없습니다. 안마다 이유를 확인하세요.';
 }

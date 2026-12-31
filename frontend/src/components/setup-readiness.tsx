@@ -16,6 +16,10 @@ export const VOICES: Record<VoiceSource, string> = {
   APP_SPEECH: '앱이 만드는 음성',
 };
 
+/** 승인에 고정할 음성을 한 줄로 적는다. 음색은 앱이 음성을 만들 때만 쓴다. */
+export const voiceName = (source: VoiceSource, voiceId: string | null) =>
+  source === 'APP_SPEECH' ? `${VOICES[source]} · 음색 ${voiceId ?? '없음'}` : VOICES[source];
+
 const action = 'inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4';
 
 export function SetupReadiness({ connection, failed }: { connection?: ProviderConnection; failed: boolean }) {
@@ -84,15 +88,12 @@ function ChannelSetup() {
   );
 }
 
-export function useSettings(channelId: string, refetchOnMount: boolean) {
+export function useSettings(channelId: string, refetchOnMount: boolean, enabled = true) {
   const { user } = useSession();
   const queryKey = ['production-settings', user.userId, channelId];
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => getProductionSettings(channelId, signal),
-    refetchOnMount,
-  });
-  return { queryKey, ...query };
+  const queryFn = ({ signal }: { signal: AbortSignal }) => getProductionSettings(channelId, signal);
+  const query = useQuery({ queryKey, queryFn, refetchOnMount, enabled });
+  return { queryKey, queryFn, ...query };
 }
 
 function ChannelStatus({ channelId }: { channelId: string }) {

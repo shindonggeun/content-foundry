@@ -1,5 +1,5 @@
 import { focusManager } from '@tanstack/react-query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import type { ContentState } from '@/api/contents';
 import { ContentView } from '@/components/content-view';
@@ -11,8 +11,13 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () 
 const VIEW = `GET /api/v1/contents/${CONTENT_ID}`;
 const REVISION = `${VIEW}/revisions/3`;
 const APPROVE = `POST /api/v1/revisions/${revision().revisionId}/script-approvals`;
+const DECISIONS = APPROVE.replace('POST', 'GET');
 const OLD = 'c'.repeat(64);
 const NEW = 'd'.repeat(64);
+
+const SETTINGS = `GET /api/v1/channels/${CHANNEL_ID}/production-settings`;
+const voiceOf = (voiceSourceChosen: boolean, voiceSource: string, voiceId: string | null, version = 1) => () =>
+  reply(200, { channelId: CHANNEL_ID, version, voiceSourceChosen, settings: { voiceSource, voiceId, productionModePriority: ['IMAGE_CENTRIC'] } });
 
 function open() {
   const server = { hash: OLD, state: 'AWAITING_SCRIPT_REVIEW' as ContentState };
@@ -22,6 +27,8 @@ function open() {
     [VIEW]: () => reply(200, withScript('주제', { state: server.state })),
     [REVISION]: () => reply(200, { ...revision(), scriptSubjectHash: server.hash }),
     [`${VIEW}/revisions/2`]: () => reply(200, { ...revision(), revisionNo: 2 }),
+    [SETTINGS]: voiceOf(true, 'SCENE_VIDEO', null),
+    [DECISIONS]: () => reply(200, { items: [], effectiveApprovalId: null, reapproval: null }),
     [APPROVE]: (init) => {
       if (JSON.parse(String(init.body)).subjectHash !== server.hash) return failure(409, 'APPROVAL_STALE');
       server.state = 'ASSETS_PENDING';
@@ -45,7 +52,7 @@ test('바뀐 것이 없으면 보내기 직전에 다시 읽은 해시로 한 �
   await user.click(submit());
   await screen.findByText('파일 준비 중');
   expect(api.callsTo(REVISION)).toHaveLength(reads + 1);
-  expect(sent()).toMatchObject([{ decision: 'APPROVE', subjectVersion: 3, subjectHash: OLD }]);
+  expect(sent()).toMatchObject([{ decision: 'APPROVE', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 1 }]);
 });
 
 test('확인하는 동안 연결이 바뀌면 보내지 않고 새 해시로 다시 확인받는다', async () => {
@@ -182,27 +189,73 @@ test('읽기에 실패한 채 탭을 떠났다가 돌아와도 승인을 저절�
 
 const VOICE = { path: 'revisionId', reason: '앱이 음성을 만드는 방식인데 등록된 음색이 없습니다' };
 
-test('음색이 없어 거절되면 제작 설정으로 안내하고, 고친 뒤 같은 확인에서 같은 키로 다시 승인한다', async () => {
+const comeBack = () => {
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+};
+
+test('음색이 없어 거절되면 제작 설정으로 안내하고, 고치고 돌아오면 바뀐 음성을 새 키로 다시 확인받는다', async () => {
   const { user, api, sent } = open();
+  api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', null, 4);
   const approve = api.routes[APPROVE];
   api.routes[APPROVE] = () => failure(422, 'UNPROCESSABLE_REQUEST', [VOICE]);
   await user.click(await opener());
   await user.click(submit());
   const notice = within(await screen.findByRole('alert'));
-  notice.getByText(/등록된 음색이 없어 승인하지 못했습니다.*OWNER 만/);
+  notice.getByText(/등록된 음색이 없어 승인하지 못했습니다/);
+  notice.getByText(/OWNER 만/);
   const link = notice.getByRole('link', { name: '제작 설정 열기 (새 창)' });
-  // 같은 창이면 이 화면의 멱등 키를 잃는다
   expect(['href', 'target', 'rel'].map((name) => link.getAttribute(name))).toEqual([
     `/channels/settings?id=${CHANNEL_ID}`, '_blank', 'noopener',
   ]);
-  expect(submit().getAttribute('aria-disabled')).toBe('false');
-  expect(sent()).toHaveLength(1);
 
   api.routes[APPROVE] = approve;
+  api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', 'fake-ko', 5);
+  try {
+    comeBack();
+    await screen.findByText(/승인할 대상이 바뀌었습니다/);
+    expect(confirmation()).toBeNull();
+    await user.click(await opener());
+    await waitFor(() => expect(fixedVoice()).toContain('음색 fake-ko'));
+    await user.click(submit());
+    await screen.findByText('파일 준비 중');
+  } finally {
+    focusManager.setFocused(undefined);
+  }
+  const [first, second] = sent();
+  expect([first, second].map((body) => body.productionSettingsVersion)).toEqual([4, 5]);
+  expect(second.key).not.toBe(first.key);
+});
+
+test('응답을 잃은 뒤 대상이 그대로면 같은 키로 다시 보낸다', async () => {
+  const { user, api, sent } = open();
+  const approve = api.routes[APPROVE];
+  api.routes[APPROVE] = networkError;
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  api.routes[APPROVE] = approve;
+  await waitFor(() => expect(submit().getAttribute('aria-disabled')).toBe('false'));
   await user.click(submit());
   await screen.findByText('파일 준비 중');
   const [first, second] = sent();
   expect(second).toEqual(first);
+});
+
+test('확인하는 동안 제작 설정이 바뀌면 보내지 않고 바뀐 음성과 버전으로 다시 확인받는다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', 'fake-ko', 2);
+  await user.click(submit());
+  await screen.findByText(/바뀌어 실행하지 않았습니다/);
+  screen.getByText(/승인할 대상이 바뀌었습니다/);
+  expect(confirmation()).toBeNull();
+  expect(sent()).toHaveLength(0);
+  await user.click(await opener());
+  await waitFor(() => expect(fixedVoice()).toContain('음색 fake-ko'));
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toMatchObject([{ productionSettingsVersion: 2 }]);
 });
 
 test.each([
@@ -219,9 +272,6 @@ test.each([
   expect(notice.queryByRole('link')).toBeNull();
 });
 
-const SETTINGS = `GET /api/v1/channels/${CHANNEL_ID}/production-settings`;
-const voiceOf = (voiceSourceChosen: boolean, voiceSource: string, voiceId: string | null) => () =>
-  reply(200, { channelId: CHANNEL_ID, voiceSourceChosen, settings: { voiceSource, voiceId, productionModePriority: ['IMAGE_CENTRIC'] } });
 const fixedVoice = () => within(confirmation()!).getByText(/이 승인에 함께 고정될 음성/).textContent;
 
 test.each([
@@ -234,22 +284,25 @@ test.each([
   api.routes[SETTINGS] = voiceOf(chosen, source, voiceId);
   await user.click(await opener());
   await waitFor(() => expect(fixedVoice()).toBe(`이 승인에 함께 고정될 음성: ${text}`));
-  within(confirmation()!).getByText(/바꾸려면 새로 승인해야 합니다/);
+  within(confirmation()!).getByText(/음성 방식이나 음색을 바꿨으면 .*대본을 고치지 않고 다시 승인할 수 있습니다. 제작 우선순위 같은 다른 설정만 바꾼 것은 다시 승인할 수 없습니다/);
 });
 
-test('다른 창에서 설정을 바꾸고 돌아오면 고정될 음성을 새로 읽고, 그동안 앞의 값을 보이지 않는다', async () => {
-  const { user, api } = open();
+test('돌아오면 고정될 음성을 새로 읽고, 그동안 앞의 값을 보이지도 보내지도 않는다', async () => {
+  const { user, api, sent } = open();
   api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', null);
   await user.click(await opener());
   await waitFor(() => expect(fixedVoice()).toContain('음색 없음'));
   let finish: (response: Response) => void = () => {};
   api.routes[SETTINGS] = () => new Promise((resolve) => (finish = resolve));
   try {
-    focusManager.setFocused(false);
-    focusManager.setFocused(true);
+    comeBack();
     await waitFor(() => expect(fixedVoice()).toContain('확인 중'));
-    finish(voiceOf(true, 'APP_SPEECH', 'fake-ko')());
-    await waitFor(() => expect(fixedVoice()).toContain('음색 fake-ko'));
+    // 음성이 보이지 않는 동안에는 누르지 못한다
+    expect(submit().getAttribute('aria-disabled')).toBe('true');
+    await user.click(submit());
+    finish(voiceOf(true, 'APP_SPEECH', null)());
+    await waitFor(() => expect(fixedVoice()).toContain('음색 없음'));
+    expect(sent()).toHaveLength(0);
   } finally {
     focusManager.setFocused(undefined);
   }
@@ -259,8 +312,131 @@ test('제작 설정을 읽지 못하면 확인할 수 없다고 알리고 승인
   const { user, api, sent } = open();
   api.routes[SETTINGS] = () => failure(404, 'RESOURCE_NOT_FOUND');
   await user.click(await opener());
-  await waitFor(() => expect(fixedVoice()).toBe('이 승인에 함께 고정될 음성: 확인할 수 없음'));
+  await waitFor(() => expect(fixedVoice()).toBe(
+    '이 승인에 함께 고정될 음성: 확인할 수 없음. 승인하면 그때 서버에 저장된 제작 설정의 음성이 그대로 고정됩니다.',
+  ));
   await user.click(submit());
   await screen.findByText('파일 준비 중');
   expect(sent()).toHaveLength(1);
+  expect(sent()[0]).not.toHaveProperty('productionSettingsVersion');
+});
+
+test('제작 설정을 처음 읽기 전에는 승인 버튼이 없고, 읽은 것을 바뀐 것으로 알리지 않는다', async () => {
+  const { api } = open();
+  let finish: (response: Response) => void = () => {};
+  api.routes[SETTINGS] = () => new Promise((resolve) => (finish = resolve));
+  await screen.findByText(OLD);
+  await waitFor(() => expect(api.callsTo(SETTINGS)).not.toHaveLength(0));
+  expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
+  finish(voiceOf(true, 'SCENE_VIDEO', null)());
+  await opener();
+  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+});
+
+const NEXT = { ...withScript('').currentRevision!, revisionId: '9d8c7b6a-5555-4666-8777-eeeeffff0000', revisionNo: 4 };
+
+test.each([
+  ['다른 사람이 먼저 승인했으면', { state: 'ASSETS_PENDING' }],
+  ['새 버전이 저장됐으면', { currentRevision: NEXT }],
+] as const)('보내기 직전에 %s 보내지 않고 콘텐츠를 다시 읽어 이유를 남긴다', async (_, values) => {
+  const { user, api, sent } = open();
+  api.routes[`${VIEW}/revisions/4`] = () => reply(200, { ...revision(), ...NEXT });
+  await user.click(await opener());
+  const reads = api.callsTo(VIEW).length;
+  api.routes[VIEW] = () => reply(200, withScript('주제', { state: 'AWAITING_SCRIPT_REVIEW', version: 2, ...values }));
+  await user.click(submit());
+  await screen.findByText(/^보내지 않음 · 검수한 버전 3 → 현재 버전 [34] · 승인을 보내기 전에 콘텐츠가 바뀌었습니다/);
+  await screen.findByText(/진행 버전 2/);
+  // 보내기 직전에 한 번, 화면이 다시 한 번 읽는다
+  expect(api.callsTo(VIEW)).toHaveLength(reads + 2);
+  expect(confirmation()).toBeNull();
+  expect(sent()).toHaveLength(0);
+});
+
+test('보내기 직전에 콘텐츠를 읽지 못하면 보내지 않고, 화면의 콘텐츠는 그대로 둔다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  const read = api.routes[VIEW];
+  api.routes[VIEW] = networkError;
+  await user.click(submit());
+  await screen.findByText(/읽지 못해 실행하지 않았습니다/);
+  expect(screen.getAllByRole('alert')).toHaveLength(1);
+  expect(sent()).toHaveLength(0);
+  api.routes[VIEW] = read;
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toHaveLength(1);
+});
+
+test('보내기 직전의 콘텐츠 조회가 화면이 읽던 조회를 멈추지 않는다', async () => {
+  const { user, api, client, sent } = open();
+  await user.click(await opener());
+  const read = api.routes[VIEW];
+  let finish = () => {};
+  api.routes[VIEW] = (init) => {
+    api.routes[VIEW] = read;
+    return new Promise((done) => (finish = async () => done(await read(init))));
+  };
+  act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await waitFor(() => expect(api.routes[VIEW]).toBe(read));
+  const reading = api.callsTo(VIEW).at(-1)!.init.signal!;
+  const approve = api.routes[APPROVE];
+  api.routes[APPROVE] = (init) => {
+    expect(reading.aborted).toBe(false);
+    return approve(init);
+  };
+  await user.click(submit());
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await act(async () => finish());
+  await screen.findByText('파일 준비 중');
+});
+
+test('앞서 시작한 조회에 합류하지 않고 보내기 직전에 새로 읽는다', async () => {
+  const { user, api, client, server, sent } = open();
+  await user.click(await opener());
+  const read = api.routes[REVISION];
+  const before = read({} as RequestInit);
+  let finish = () => {};
+  api.routes[REVISION] = () => {
+    api.routes[REVISION] = read;
+    return new Promise((done) => (finish = async () => done(await before)));
+  };
+  act(() => void client.invalidateQueries({ queryKey: ['content-revision'] }));
+  await waitFor(() => expect(api.routes[REVISION]).toBe(read));
+  // 앞의 조회는 바뀌기 전의 해시를 들고 있다
+  server.hash = NEW;
+  await user.click(submit());
+  await act(async () => finish());
+  await screen.findByText(/바뀌어 실행하지 않았습니다/);
+  await screen.findByText(NEW);
+  expect(sent()).toHaveLength(0);
+});
+
+test('한 번 읽은 제작 설정을 다시 읽지 못하면 앞의 버전을 보내지 않고 다시 확인받는다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  api.routes[SETTINGS] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await user.click(submit());
+  await screen.findByText(/바뀌어 실행하지 않았습니다/);
+  expect(sent()).toHaveLength(0);
+  await user.click(await opener());
+  await waitFor(() => expect(fixedVoice()).toContain('확인할 수 없음'));
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toHaveLength(1);
+  expect(sent()[0]).not.toHaveProperty('productionSettingsVersion');
+});
+
+test('보내기 직전에 설정을 다시 읽는 동안에는 확인한 음성을 그대로 보인다', async () => {
+  const { user, api } = open();
+  await user.click(await opener());
+  let finish = () => {};
+  const read = api.routes[SETTINGS];
+  api.routes[SETTINGS] = (init) => new Promise((done) => (finish = async () => done(await read(init))));
+  const reads = api.callsTo(SETTINGS).length;
+  await user.click(submit());
+  await waitFor(() => expect(api.callsTo(SETTINGS)).toHaveLength(reads + 1));
+  expect(fixedVoice()).toBe('이 승인에 함께 고정될 음성: 장면 영상에 든 목소리');
+  await act(async () => finish());
+  await screen.findByText('파일 준비 중');
 });

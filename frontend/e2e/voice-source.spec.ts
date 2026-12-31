@@ -61,7 +61,9 @@ async function fakeApi(page: Page) {
       contentHash: '3'.repeat(64), scriptSubjectHash: hash, source: null,
       scenes: [{ sceneId: channelId, seq: 1, narration: '문장', caption: '자막', durationMs: 3500, imagePrompt: null, videoPrompt: null }],
     });
-    if (path === `/revisions/${revisionId}/script-approvals` && request.method() === 'POST') {
+    if (path === `/revisions/${revisionId}/script-approvals`) {
+      if (request.method() === 'GET') return send({ items: [], effectiveApprovalId: null, reapproval: null });
+      if (request.postDataJSON().productionSettingsVersion !== version) return fail(409, 'APPROVAL_STALE');
       approvals.push({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
       if (voiceSource() === 'APP_SPEECH' && !values.voiceId) {
         return fail(422, 'UNPROCESSABLE_REQUEST', [{ path: 'revisionId', reason: '앱이 음성을 만드는 방식인데 등록된 음색이 없습니다' }]);
@@ -128,6 +130,10 @@ for (const width of [360, 1280]) {
     await settings.close();
     // 헤드리스 브라우저는 창을 가리지 않아, 돌아온 것을 직접 알린다
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+    // 설정이 바뀌었으니 앞의 확인을 닫고, 바뀐 음성을 보인 뒤 새 키로 승인한다
+    await expect(page.getByText(/승인할 대상이 바뀌었습니다/)).toBeVisible();
+    await expect(voice).toHaveCount(0);
+    await approve.click();
     await expect(voice).toHaveText('이 승인에 함께 고정될 음성: 앱이 만드는 음성 · 음색 fake-ko');
     await expectNoOverflow(page);
 
@@ -135,8 +141,9 @@ for (const width of [360, 1280]) {
     await expect(page.getByText('파일 준비 중')).toBeVisible();
     expect(approvals).toHaveLength(2);
     expect(approvals[0].key).toBeTruthy();
-    expect(approvals[1]).toEqual(approvals[0]);
-    expect(approvals[0].body).toEqual({ decision: 'APPROVE', subjectVersion: 1, subjectHash: hash });
+    expect(approvals[1].key).not.toBe(approvals[0].key);
+    expect(approvals.map(({ body }) => body)).toEqual([3, 4].map((productionSettingsVersion) => (
+      { decision: 'APPROVE', subjectVersion: 1, subjectHash: hash, productionSettingsVersion })));
   });
 }
 

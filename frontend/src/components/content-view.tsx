@@ -1,9 +1,10 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { denied } from '@/api/jobs';
 import { statuses, useProgress } from '@/jobs/progress';
+import { NOTHING_SENT, ScriptReapproval, type ReapprovalMemory } from '@/jobs/script-reapproval';
 import { ScriptReview } from '@/jobs/script-review';
 import { GenerationPlan } from '@/jobs/generation-plan';
 import Link from 'next/link';
@@ -52,15 +53,39 @@ type PlanProps = {
   onRefused: (error: ApiError | null) => void;
   pressedRef: RefObject<HTMLButtonElement | null>;
 };
+type AgainProps = {
+  refused: ApiError | null;
+  onRefused: (error: ApiError | null) => void;
+  onRefresh: () => void;
+  memory: ReapprovalMemory;
+  onMemory: Dispatch<SetStateAction<ReapprovalMemory>>;
+  focusedRef: RefObject<Element | null>;
+};
 /** seen 은 거절된 뒤 처음 다시 읽은 콘텐츠다. 그 뒤에 또 바뀌면 지난 이유라 지운다. */
 type Refused = { error: ApiError; at: number; seen: string | null };
+
+/** 콘텐츠를 다시 읽게 한 거절. 그 구역이 사라져도 이유가 남는다. */
+function useRefused(seen: string | undefined, readAt: number, reread: () => void) {
+  const [refused, setRefused] = useState<Refused | null>(null);
+  if (seen && refused && refused.seen === null && readAt >= refused.at) setRefused({ ...refused, seen });
+  if (seen && refused && refused.seen !== null && refused.seen !== seen) setRefused(null);
+  return {
+    refused: refused?.error ?? null,
+    onRefused: (reason: ApiError | null) => {
+      setRefused(reason && { error: reason, at: Date.now(), seen: null });
+      if (reason) reread();
+    },
+  };
+}
 
 function Loaded({ contentId }: { contentId: string }) {
   const { user } = useSession();
   const [blocked, setBlocked] = useState(false);
   const [conflict, setConflict] = useState<Conflict>();
-  const [refused, setRefused] = useState<Refused | null>(null);
+  const client = useQueryClient();
   const pressedRef = useRef<HTMLButtonElement>(null);
+  const focusedRef = useRef<Element>(null);
+  const [memory, setMemory] = useState(NOTHING_SENT);
   const { data, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['content', user.userId, contentId],
     queryFn: ({ signal }) => getContent(contentId, signal),
@@ -74,8 +99,13 @@ function Loaded({ contentId }: { contentId: string }) {
   const content = denied(error) || blocked ? undefined : data;
   // 보관은 버전을 올리지 않는다
   const seen = content && `${content.version}/${content.archivedAt ?? ''}`;
-  if (seen && refused && refused.seen === null && dataUpdatedAt >= refused.at) setRefused({ ...refused, seen });
-  if (seen && refused && refused.seen !== null && refused.seen !== seen) setRefused(null);
+  // 근거의 승인이 끝나거나 제작 설정이 바뀌어도 콘텐츠의 버전은 그대로라, 다시 승인할 것이 있는지도 함께 읽는다
+  const reread = () => {
+    void refetch();
+    void client.invalidateQueries({ queryKey: ['script-reapproval', user.userId] });
+  };
+  const planRefused = useRefused(seen, dataUpdatedAt, reread);
+  const againRefused = useRefused(seen, dataUpdatedAt, reread);
   const snapshot = useProgress(content ? contentId : null, refetch, setBlocked);
   const behind = content && snapshot && snapshot.version > content.version;
   useEffect(() => {
@@ -93,14 +123,8 @@ function Loaded({ contentId }: { contentId: string }) {
     },
   };
 
-  const plan = {
-    pressedRef,
-    refused: refused?.error ?? null,
-    onRefused: (reason: ApiError | null) => {
-      setRefused(reason && { error: reason, at: Date.now(), seen: null });
-      if (reason) void refetch();
-    },
-  };
+  const plan = { pressedRef, ...planRefused };
+  const again = { ...againRefused, onRefresh: reread, memory, onMemory: setMemory, focusedRef };
 
   if (blocked) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   return (
@@ -125,14 +149,16 @@ function Loaded({ contentId }: { contentId: string }) {
               <span key={state}> · {statuses[state as keyof typeof statuses]} {count}건</span>
             ))}
           </p>
-          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} plan={plan} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
+          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} plan={plan} again={again} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
         </>
       )}
     </>
   );
 }
 
-function Details({ content, review, plan, jobs }: { content: Content; review: ReviewProps; plan: PlanProps; jobs?: Snapshot['jobs'] }) {
+function Details({ content, review, plan, again, jobs }: {
+  content: Content; review: ReviewProps; plan: PlanProps; again: AgainProps; jobs?: Snapshot['jobs'];
+}) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
   const archive = useContentArchive(content);
   const { readOnly, channel } = archive;
@@ -153,6 +179,17 @@ function Details({ content, review, plan, jobs }: { content: Content; review: Re
       <Link href={`/topics/research?id=${content.topic.topicId}&content=${contentId}`} className={button}>
         근거 확인
       </Link>
+      {currentRevision && (
+        <ScriptReapproval
+          content={content}
+          revisionId={currentRevision.revisionId}
+          revisionNo={currentRevision.revisionNo}
+          readOnly={readOnly}
+          onDenied={review.onDenied}
+          {...again}
+          refused={channel.archived ? null : again.refused}
+        />
+      )}
       <GenerationPlan
         target={!readOnly && state === 'ASSETS_PENDING' && currentRevision ? { revisionId: currentRevision.revisionId, version: content.version } : null}
         onDenied={review.onDenied}
@@ -176,6 +213,7 @@ function Details({ content, review, plan, jobs }: { content: Content; review: Re
             readOnly={readOnly}
             canApprove={!readOnly && state === 'AWAITING_SCRIPT_REVIEW'}
             contentId={contentId}
+            channelId={channelId}
             revisionNo={currentRevision.revisionNo}
           />
         ) : (
@@ -193,8 +231,8 @@ function Details({ content, review, plan, jobs }: { content: Content; review: Re
   );
 }
 
-function Script({ contentId, revisionNo, review, canApprove, readOnly }: {
-  contentId: string; revisionNo: number; review: ReviewProps; canApprove: boolean; readOnly: boolean;
+function Script({ contentId, channelId, revisionNo, review, canApprove, readOnly }: {
+  contentId: string; channelId: string; revisionNo: number; review: ReviewProps; canApprove: boolean; readOnly: boolean;
 }) {
   const { user } = useSession();
   const { data: revision, error, refetch } = useQuery({
@@ -242,7 +280,7 @@ function Script({ contentId, revisionNo, review, canApprove, readOnly }: {
       </ol>
       {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
       {!readOnly && (canApprove || review.compareFrom !== undefined) && (
-        <ScriptReview key={revision.revisionId} revision={revision} canApprove={canApprove} {...review} />
+        <ScriptReview key={revision.revisionId} revision={revision} channelId={channelId} canApprove={canApprove} {...review} />
       )}
     </>
   );

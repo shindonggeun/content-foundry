@@ -1,32 +1,43 @@
 'use client';
 
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient, type QueryFunction, type QueryKey } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { newKey, postJson, request } from '@/api/client';
+import { newKey, postJson, request, type ProductionSettings } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
-import type { Content } from '@/api/conversations';
+import { getContent } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
-import { useSettings, VOICES } from '@/components/setup-readiness';
+import { useSettings, voiceName } from '@/components/setup-readiness';
 import { button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { ApprovalContext } from './approval-context';
 
 type Props = {
   revision: Revision;
+  channelId: string;
   canApprove: boolean;
   compareFrom?: number;
   onRefresh: (conflict?: { code: string; revisionNo: number; message: string }) => void;
   onDenied: () => void;
 };
 
-const newAttempt = (hash: string, changed: boolean) =>
-  ({ hash, changed, key: newKey(), finished: false, rejected: false });
+/** 승인을 보내기 직전에 지금 값을 읽는다. 다시 시도하면 탭을 떠난 동안 멈췄다가 돌아온 뒤 사람이 모르게 보낸다. 앞선 조회에 합류해도 그렇다. */
+export async function readNow<T>(client: QueryClient, { queryKey, queryFn }: { queryKey: QueryKey; queryFn: QueryFunction<T> }) {
+  await client.cancelQueries({ queryKey, exact: true });
+  return client.fetchQuery({ queryKey, queryFn, staleTime: 0, retry: false });
+}
 
-export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onDenied }: Props) {
+/** 고정될 음성을 아는 설정의 버전. 모르면 버전도 보내지 않는다. */
+const versionOf = (settings?: ProductionSettings) => (settings?.settings?.voiceSource ? settings.version : undefined);
+const targetOf = (hash: string, settingsVersion?: number) => `${hash}/${settingsVersion ?? ''}`;
+
+const newAttempt = (hash: string, target: string, loading: boolean, changed: boolean) =>
+  ({ hash, target, loading, changed, key: newKey(), finished: false, rejected: false });
+
+export function ScriptReview({ revision, channelId, canApprove, compareFrom, onRefresh, onDenied }: Props) {
   const { user } = useSession();
   const client = useQueryClient();
   const { contentId, revisionId, revisionNo, scriptSubjectHash } = revision;
@@ -46,20 +57,39 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
   };
   const current = useQuery({ ...latest, enabled: canApprove, staleTime: 5_000 });
 
-  /** 다시 시도하면 탭을 떠난 동안 멈췄다가 돌아온 뒤 사람이 모르게 승인을 보낸다. 앞선 조회에 합류해도 그렇다. */
-  async function readHash() {
-    await client.cancelQueries({ queryKey: latest.queryKey, exact: true });
-    return (await client.fetchQuery({ ...latest, staleTime: 0, retry: false })).scriptSubjectHash;
+  // 승인은 지금 제작 설정의 음성을 고정한다. 보인 설정의 버전을 함께 보내 보지 않은 음성이 고정되지 않게 한다.
+  const settings = useSettings(channelId, true, canApprove);
+  const [sending, setSending] = useState(false);
+  const settingsVersion = settings.error ? undefined : versionOf(settings.data);
+  const target = targetOf(scriptSubjectHash, settingsVersion);
+
+  async function readTarget() {
+    // 콘텐츠는 위 화면이 읽는 것을 취소하거나 바꾸지 않게 캐시를 거치지 않고 읽는다
+    const [content, now, voice] = await Promise.all([
+      getContent(contentId, new AbortController().signal), readNow(client, latest), readNow(client, settings).catch(() => undefined),
+    ]);
+    // 이미 승인된 대본이면 서버가 설정의 버전을 보고 다시 승인하는 것으로 받는다. 첫 검수에서는 그렇게 보내지 않는다
+    if (content.state !== 'AWAITING_SCRIPT_REVIEW' || content.currentRevision?.revisionId !== revisionId) {
+      onRefresh({ code: '보내지 않음', revisionNo, message: '승인을 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저 결정했거나 새 버전을 저장했을 수 있습니다.' });
+      return '';
+    }
+    return targetOf(now.scriptSubjectHash, versionOf(voice));
   }
 
-  // 멱등 키와 끝났는지는 승인 해시마다 따로다. 해시가 바뀌면 다른 승인이므로 새 키로 다시 확인받는다.
-  // 거절된 뒤에는 해시가 그대로여도 대상을 새로 읽어야 다시 승인할 수 있다.
-  const [attempt, setAttempt] = useState(() => newAttempt(scriptSubjectHash, false));
-  if (attempt.hash !== scriptSubjectHash) setAttempt(newAttempt(scriptSubjectHash, true));
+  // 멱등 키와 끝났는지는 승인할 대상마다 따로다. 해시나 설정이 바뀌면 다른 승인이므로 새 키로 다시 확인받는다.
+  // 거절된 뒤에는 대상이 그대로여도 새로 읽어야 다시 승인할 수 있다.
+  const loading = settings.isPending;
+  const [attempt, setAttempt] = useState(() => newAttempt(scriptSubjectHash, target, loading, false));
+  if (attempt.target !== target || attempt.loading !== loading) {
+    // 설정을 처음 읽은 것은 바뀐 것이 아니다. 그전에는 승인 버튼이 없다
+    const changed = attempt.changed || attempt.hash !== scriptSubjectHash || !attempt.loading;
+    setAttempt(newAttempt(scriptSubjectHash, target, loading, changed));
+  }
   const { key, finished, rejected, changed } = attempt;
   const settle = (result: Partial<typeof attempt>) => setAttempt((now) => (now.key === key ? { ...now, ...result } : now));
   async function reread() {
-    if (!(await current.refetch()).error) settle(newAttempt(scriptSubjectHash, changed));
+    const [read] = await Promise.all([current.refetch(), settings.refetch()]);
+    if (!read.error) settle(newAttempt(scriptSubjectHash, target, loading, changed));
   }
 
   useEffect(() => {
@@ -70,7 +100,8 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
     decision: 'APPROVE',
     subjectVersion: revisionNo,
     subjectHash: scriptSubjectHash,
-  } satisfies components['schemas']['ApprovalRequest'];
+    productionSettingsVersion: settingsVersion,
+  } satisfies components['schemas']['ScriptApprovalRequest'];
 
   return (
     <section className={section}>
@@ -92,15 +123,17 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
       {changed && canApprove && (
         <p role="status" className="rounded-lg bg-surface p-4">
-          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이 달라졌을 수 있으니 다시 확인한 뒤 승인하세요.
+          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌을 수 있으니 다시 확인한 뒤 승인하세요.
         </p>
       )}
       <ConfirmedAction
         label="대본과 장면 승인"
-        target={scriptSubjectHash}
+        target={target}
         alwaysRead
-        readTarget={readHash}
-        available={canApprove && !finished && !rejected && !previous.error && (revisionNo === 1 || !!previous.data)}
+        readTarget={readTarget}
+        ready={!settings.isFetching}
+        onBusyChange={setSending}
+        available={canApprove && !loading && !finished && !rejected && !previous.error && (revisionNo === 1 || !!previous.data)}
         send={(token) =>
           request<components['schemas']['Approval']>(
             `/api/v1/revisions/${revisionId}/script-approvals`,
@@ -108,7 +141,7 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
           )
         }
         hint={({ code, details }) =>
-          code === 'UNPROCESSABLE_REQUEST' && details.some(({ path }) => path === 'revisionId') && <VoiceMissing contentId={contentId} />
+          code === 'UNPROCESSABLE_REQUEST' && details.some(({ path }) => path === 'revisionId') && <VoiceMissing channelId={channelId} />
         }
         onSuccess={() => {
           settle({ finished: true });
@@ -130,7 +163,17 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
         }}
       >
         <p>버전 {revisionNo}의 대본과 장면 {revision.sceneCount}개를 승인하면 에셋 준비 단계로 넘어갑니다.</p>
-        <ApprovedVoice contentId={contentId} />
+        {/* 승인은 그때의 음성 방식과 음색을 고정한다. 알리기만 하고 승인할 수 있는지는 서버가 정한다 */}
+        <div className="text-sm">
+          <p role="status">
+            {/* 새 창에서 바꾸고 돌아오면 다시 읽는다. 그동안 앞의 값을 보이지 않는다. 보내기 직전의 조회는 확인한 것과 견주기만 한다 */}
+            이 승인에 함께 고정될 음성: {settings.isFetching && !sending ? '확인 중' : <CurrentVoice settings={settings.error ? undefined : settings.data} />}
+          </p>
+          <p className="text-muted">
+            승인한 뒤 바꾼 제작 설정은 이 승인에 적용되지 않습니다. 음성 방식이나 음색을 바꿨으면 이 콘텐츠 화면에서 대본을 고치지 않고 다시 승인할 수
+            있습니다. 제작 우선순위 같은 다른 설정만 바꾼 것은 다시 승인할 수 없습니다.
+          </p>
+        </div>
       </ConfirmedAction>
       {canApprove && rejected && !current.isFetching && (
         <>
@@ -144,51 +187,38 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
   );
 }
 
-function useChannelId(contentId: string) {
-  const { user } = useSession();
-  return useQueryClient().getQueryData<Content>(['content', user.userId, contentId])?.channelId;
-}
-
-/** 승인은 그때의 음성 방식과 음색을 고정한다. 알리기만 하고 승인할 수 있는지는 서버가 정한다. */
-function ApprovedVoice({ contentId }: { contentId: string }) {
-  const channelId = useChannelId(contentId);
-  return (
-    <div className="text-sm">
-      <p role="status">이 승인에 함께 고정될 음성: {channelId ? <CurrentVoice channelId={channelId} /> : '확인할 수 없음'}</p>
-      <p className="text-muted">승인한 뒤 제작 설정을 바꿔도 이 승인에는 적용되지 않습니다. 바꾸려면 새로 승인해야 합니다.</p>
-    </div>
-  );
-}
-
-function CurrentVoice({ channelId }: { channelId: string }) {
-  const { data, error, isFetching } = useSettings(channelId, true);
-  // 새 창에서 바꾸고 돌아오면 다시 읽는다. 그동안 앞의 값을 보이지 않는다
-  if (isFetching) return '확인 중';
-  const { voiceSource, voiceId } = data?.settings ?? {};
-  if (error || !voiceSource) return '확인할 수 없음';
+function CurrentVoice({ settings }: { settings?: ProductionSettings }) {
+  const { voiceSource, voiceId } = settings?.settings ?? {};
+  if (!voiceSource) return '확인할 수 없음. 승인하면 그때 서버에 저장된 제작 설정의 음성이 그대로 고정됩니다.';
   return (
     <strong className="wrap-anywhere">
-      {VOICES[voiceSource]}
-      {voiceSource === 'APP_SPEECH' && ` · 음색 ${voiceId ?? '없음'}`}
-      {!data?.voiceSourceChosen && ` (고르지 않음, 음색이 ${voiceId ? '있어' : '없어'} 적용)`}
+      {voiceName(voiceSource, voiceId ?? null)}
+      {!settings?.voiceSourceChosen && ` (고르지 않음, 음색이 ${voiceId ? '있어' : '없어'} 적용)`}
     </strong>
   );
 }
 
-/** 승인은 저장되지 않았다. 새 창으로 열어 이 화면의 멱등 키와 확인을 남겨 두고, 고친 뒤 같은 요청을 다시 보내게 한다. */
-function VoiceMissing({ contentId }: { contentId: string }) {
-  const channelId = useChannelId(contentId);
+/** 승인은 저장되지 않았다. 고치고 돌아오면 설정의 버전이 달라져 바뀐 음성을 다시 확인받는다. */
+function VoiceMissing({ channelId }: { channelId: string }) {
   return (
     <>
       <p>
-        이 채널은 앱이 만드는 음성을 쓰는데 등록된 음색이 없어 승인하지 못했습니다. 제작 설정에서 음색을 정하거나 음성 방식을 바꾼 뒤, 이 화면에서
-        다시 승인하세요. 제작 설정은 이 채널의 OWNER 만 바꿀 수 있습니다.
+        이 채널은 앱이 만드는 음성을 쓰는데 등록된 음색이 없어 승인하지 못했습니다. 제작 설정에서 음색을 정하거나 음성 방식을 바꾼 뒤 이 화면으로
+        돌아와, 바뀐 음성을 확인하고 다시 승인하세요.
       </p>
-      {channelId && (
-        <Link href={`/channels/settings?id=${channelId}`} target="_blank" rel="noopener" className={button}>
-          제작 설정 열기 (새 창)
-        </Link>
-      )}
+      <SettingsLink channelId={channelId} />
+    </>
+  );
+}
+
+/** 새 창으로 열어 이 화면에서 확인하던 것을 남겨 둔다. */
+export function SettingsLink({ channelId }: { channelId: string }) {
+  return (
+    <>
+      <p>제작 설정은 이 채널의 OWNER 만 바꿀 수 있습니다.</p>
+      <Link href={`/channels/settings?id=${channelId}`} target="_blank" rel="noopener" className={button}>
+        제작 설정 열기 (새 창)
+      </Link>
     </>
   );
 }
