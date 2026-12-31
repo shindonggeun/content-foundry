@@ -3,6 +3,7 @@ package foundry.domainlayer.channel.domain.model
 import foundry.support.Contracts
 import foundry.support.defaultSettings
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -48,6 +49,31 @@ class ProductionSettingsRulesTest {
         assertEquals(source to approvable, values.voiceSource to (values.voiceProblem() == null))
         // 음색은 나중에 골라도 되므로 저장은 음성 방식을 보지 않는다
         assertEquals(if (voiceId == "gone-ko") setOf("voiceId") else emptySet(), values.problems().keys)
+    }
+
+    /** P3-36. 고른 적 없는 방식은 해석한 값으로 견주고, 장면 영상의 목소리를 쓰면 음색은 보지 않는다. */
+    @ParameterizedTest
+    @CsvSource(
+        nullValues = ["-"],
+        value = [
+            "-, -, SCENE_VIDEO, -, true",
+            "-, -, SCENE_VIDEO, fake-ko, true",
+            "-, fake-ko, APP_SPEECH, fake-ko, true",
+            "SCENE_VIDEO, gone-ko, SCENE_VIDEO, fake-ko, true",
+            "-, fake-ko, SCENE_VIDEO, fake-ko, false",
+            "-, -, -, fake-ko, false",
+            "APP_SPEECH, gone-ko, APP_SPEECH, fake-ko, false",
+            "APP_SPEECH, -, APP_SPEECH, fake-ko, false",
+        ],
+    )
+    fun `the voice is the same when its source and the voice that source uses are`(
+        source: VoiceSource?, voiceId: String?, otherSource: VoiceSource?, otherVoiceId: String?, same: Boolean,
+    ) {
+        val values = defaultSettings.copy(chosenVoiceSource = source, voiceId = voiceId)
+        // 목소리와 관계없는 값은 달라도 된다
+        val other = defaultSettings.copy(chosenVoiceSource = otherSource, voiceId = otherVoiceId, targetSceneCount = 9)
+        assertEquals(same to same, values.hasSameVoice(other) to other.hasSameVoice(values))
+        assertFalse(values.hasSameVoice(null))
     }
 
     @ParameterizedTest

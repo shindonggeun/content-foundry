@@ -64,6 +64,14 @@ data class ProductionSettingsValues(
         null
     }
 
+    /**
+     * [approved] 로 승인한 대본과 목소리가 같은지. 음색은 앱이 음성을 만들 때만 견준다. 이 비교는 여기 한 곳에만 둔다.
+     * 설정을 적지 않은 승인(null)은 무엇으로 승인했는지 몰라 다른 것으로 본다.
+     */
+    fun hasSameVoice(approved: ProductionSettingsValues?): Boolean =
+        approved != null && voiceSource == approved.voiceSource &&
+            (voiceSource != VoiceSource.APP_SPEECH || voiceId == approved.voiceId)
+
     /** 형식은 맞지만 저장할 수 없는 이유. 필드 이름별로 답한다. 필드 하나의 범위는 컨트롤러와 DB 가 본다. */
     fun problems(): Map<String, String> = buildMap {
         if (!defaultVideoTool.enabled) put("defaultVideoTool", "꺼진 영상 도구입니다")

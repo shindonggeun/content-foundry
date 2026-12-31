@@ -13,6 +13,7 @@ import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.ReapprovalReason
 import foundry.domainlayer.content.domain.model.SceneChange
 import foundry.domainlayer.conversation.application.service.AnswerFormat
 import foundry.domainlayer.conversation.domain.model.AnswerReason
@@ -95,6 +96,7 @@ class OpenApiContractTest @Autowired constructor(
             "ResearchEvidence/properties/provider" to PageProvider.entries,
             "ApprovalRequest/properties/decision" to ApprovalDecision.entries,
             "ScriptDecision/properties/decision" to ApprovalDecision.entries,
+            "ScriptReapproval/properties/reason" to ReapprovalReason.entries,
         )
         enums.forEach { (schema, entries) ->
             val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

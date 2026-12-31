@@ -1,8 +1,13 @@
 package foundry.domainlayer.content.domain.model
 
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.support.defaultSettings
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Instant
+import java.util.UUID
 
 /** `docs/contracts.md` 의 콘텐츠 상태 표와 같아야 한다. */
 class ContentStateTest {
@@ -53,11 +58,49 @@ class ContentStateTest {
 
     @Test
     fun `script is decided only while it waits for the review`() {
-        val decided = ContentState.entries.associateWith { state -> ApprovalDecision.entries.map(state::afterScriptDecision) }
+        val decided = ContentState.entries.associateWith { state ->
+            ApprovalDecision.entries.map { state.afterScriptDecision(it, again = null) }
+        }
         assertEquals(
             mapOf(ContentState.AWAITING_SCRIPT_REVIEW to listOf(ContentState.ASSETS_PENDING, ContentState.SCRIPT_READY)),
             decided.filterValues { it != listOf(null, null) },
         )
         decided.forEach { (state, next) -> assertTrue(next.filterNotNull().all(state::canMoveTo), "$state") }
     }
+
+    /** P3-36. 검수를 지나고 업로드를 시작하기 전에만, 승인이 없거나 목소리가 달라졌을 때 다시 결정한다. */
+    @Test
+    fun `script that passed its review is decided again only without an approval or with another voice`() {
+        val silent = defaultSettings
+        val spoken = defaultSettings.copy(voiceId = "fake-ko")
+        val none = null to listOf(null, null)
+        val again = ReapprovalReason.NO_EFFECTIVE_APPROVAL to listOf(ContentState.ASSETS_PENDING, ContentState.SCRIPT_READY)
+        val voice = ReapprovalReason.VOICE_CHANGED to listOf(ContentState.ASSETS_PENDING, null)
+        val cases = listOf(null to again, approval(silent) to none, approval(spoken) to voice, approval(null) to voice)
+        val reviewed = listOf("ASSETS_PENDING", "RENDER_READY", "RENDERING", "REVIEW_REQUIRED", "APPROVED")
+        for (state in ContentState.entries - ContentState.AWAITING_SCRIPT_REVIEW) {
+            for ((effective, expected) in cases) {
+                val reason = content(state).reapprovalReason(effective, silent)
+                val next = ApprovalDecision.entries.map { state.afterScriptDecision(it, reason) }
+                assertEquals(if (state.name in reviewed) expected else none, reason to next, "$state")
+                assertNull(content(state, archivedAt = Instant.EPOCH).reapprovalReason(effective, silent), "$state")
+            }
+        }
+        // 첫 검수를 기다리면 다시 하는 것이 아니다
+        cases.forEach { (effective, _) ->
+            assertNull(content(ContentState.AWAITING_SCRIPT_REVIEW).reapprovalReason(effective, silent))
+        }
+    }
+
+    private val revision = RevisionSummary(UUID.randomUUID(), 1, "제목", 1, "0".repeat(64), Instant.EPOCH, claims = null)
+
+    private fun content(state: ContentState, archivedAt: Instant? = null) = Content(
+        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "주제", state, version = 1, revision, Instant.EPOCH, Instant.EPOCH, archivedAt,
+    )
+
+    /** [settings] 로 승인한 결정. null 이면 제작 설정을 적지 않던 때의 승인이다. */
+    private fun approval(settings: ProductionSettingsValues?) = ScriptApproval(
+        UUID.randomUUID(), revision, scriptSubjectHash(revision, evidenceApprovalId = null), ApprovalDecision.APPROVE, notes = null, Instant.EPOCH,
+        onCurrentRevision = true, settings?.let { ApprovedProductionSettings(1, it, "Asia/Seoul", usingDefaults = false) },
+    )
 }

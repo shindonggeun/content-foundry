@@ -12,7 +12,7 @@ enum class ContentState {
     UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
     BLOCKED, CANCELLED, CORRECTION_REQUIRED;
 
-    /** 다음 단계로 갈 수 있는가. 대본 반려도 여기에 있다. 나머지 되돌아가는 전이는 [afterNewRevision] 이다. */
+    /** 다음 단계로 갈 수 있는가. 대본 반려도 여기에 있다. 나머지 되돌아가는 전이는 아래의 `after` 함수들이 정한다. */
     fun canMoveTo(next: ContentState): Boolean = next in when (this) {
         DRAFT -> setOf(RESEARCH_READY)
         RESEARCH_READY -> setOf(CLAIMS_VERIFIED)
@@ -53,10 +53,24 @@ enum class ContentState {
         -> null
     }
 
-    /** 대본을 승인하거나 반려한 뒤의 상태. 검수를 기다리는 상태가 아니면 null. */
-    fun afterScriptDecision(decision: ApprovalDecision): ContentState? = when {
-        this != AWAITING_SCRIPT_REVIEW -> null
+    /** 대본 검수를 지났고 업로드는 시작하지 않았는지. 대본을 고치지 않고 다시 검수하는 것은 이때만 된다. */
+    fun canReviewScriptAgain(): Boolean = when (this) {
+        ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED -> true
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW,
+        UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> false
+    }
+
+    /**
+     * 대본을 승인하거나 반려한 뒤의 상태. 받을 수 없는 결정이면 null.
+     * 검수를 기다리는 상태가 아니면 [again] 이 있어야 한다. 이 값은 [reapprovalReason] 으로만 정한다.
+     */
+    fun afterScriptDecision(decision: ApprovalDecision, again: ReapprovalReason?): ContentState? = when {
+        this != AWAITING_SCRIPT_REVIEW && again == null -> null
         decision == ApprovalDecision.APPROVE -> ASSETS_PENDING
+        // 유효한 승인을 거두는 요청은 없다(ADR-058)
+        again == ReapprovalReason.VOICE_CHANGED -> null
         else -> SCRIPT_READY
     }
 }
