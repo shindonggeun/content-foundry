@@ -58,6 +58,7 @@ class TopicResearchServiceTest {
             topic.takeIf { topicId == it.id && userId == member.userId }
 
         override fun insert(id: UUID, channelId: UUID, topic: NewTopic, status: TopicStatus) = error("쓰지 않는다")
+        override fun lock(channelId: UUID, topicId: UUID) = error("쓰지 않는다")
         override fun rejectUnused(topicId: UUID) = error("쓰지 않는다")
     }
 

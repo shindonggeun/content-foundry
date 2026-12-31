@@ -1,0 +1,286 @@
+[
+  {
+    "name": "주장 없음",
+    "expectedPath": "/claims",
+    "instance": {
+      "claims": []
+    }
+  },
+  {
+    "name": "스키마 버전을 적음",
+    "expectedPath": "/schemaVersion",
+    "instance": {
+      "schemaVersion": 1,
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "회차를 적음",
+    "expectedPath": "/researchRevision",
+    "instance": {
+      "researchRevision": 2,
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "스스로 적은 검증 상태",
+    "expectedPath": "/claims/0/verificationStatus",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ],
+          "verificationStatus": "SUPPORTED"
+        }
+      ]
+    }
+  },
+  {
+    "name": "주장 ID를 적음",
+    "expectedPath": "/claims/0/claimId",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ],
+          "claimId": "00000000-0000-4000-8000-000000000011"
+        }
+      ]
+    }
+  },
+  {
+    "name": "범위 누락",
+    "expectedPath": "/claims/1/scope",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        },
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "빈 문장",
+    "expectedPath": "/claims/0/statement",
+    "instance": {
+      "claims": [
+        {
+          "statement": "",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "모르는 유형",
+    "expectedPath": "/claims/0/type",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "NEWS",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "근거 누락",
+    "expectedPath": "/claims/0/evidence",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT"
+        }
+      ]
+    }
+  },
+  {
+    "name": "근거의 검토 결과를 적음",
+    "expectedPath": "/claims/0/evidence/0/finding",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS",
+              "finding": "DIRECT"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "인용 누락",
+    "expectedPath": "/claims/0/evidence/0/quote",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "짧은 인용",
+    "expectedPath": "/claims/0/evidence/0/quote",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "사용자 정보가 든 주소",
+    "expectedPath": "/claims/0/evidence/0/url",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://user@example.org/",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "SUPPORTS"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "모르는 관계",
+    "expectedPath": "/claims/0/evidence/0/relation",
+    "instance": {
+      "claims": [
+        {
+          "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+          "scope": "해저 광케이블, 2026년 공개 설명",
+          "type": "FACT",
+          "evidence": [
+            {
+              "url": "https://example.org/cables",
+              "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+              "relation": "PROVES"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "객체가 아닌 주장",
+    "expectedPath": "/claims/0",
+    "instance": {
+      "claims": [
+        "해저 케이블"
+      ]
+    }
+  }
+]

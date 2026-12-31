@@ -1,0 +1,50 @@
+[
+  {
+    "claims": [
+      {
+        "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+        "scope": "해저 광케이블, 2026년 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "url": "https://example.org/cables",
+            "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+            "relation": "SUPPORTS"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "claims": [
+      {
+        "statement": "끊어진 해저 케이블은 수리선이 끌어올려 잇는다.",
+        "scope": "해저 광케이블, 2026년 공개 설명",
+        "type": "FACT",
+        "evidence": [
+          {
+            "url": "https://example.org/cables",
+            "quote": "해저 케이블은 전용 수리선이 끌어올려 잇는다.",
+            "relation": "SUPPORTS"
+          },
+          {
+            "url": "https://example.org/repair?year=2026",
+            "quote": "얕은 바다에서는 잠수부가 직접\n잇기도 한다.",
+            "relation": "REFUTES"
+          },
+          {
+            "url": "https://example.org/cables",
+            "quote": "수리에는 보통 여러 날이 걸린다.",
+            "relation": "CONTEXT"
+          }
+        ]
+      },
+      {
+        "statement": "케이블이 끊기는 가장 흔한 까닭은 무엇인가?",
+        "scope": "해저 광케이블, 2026년 공개 설명",
+        "type": "QUESTION",
+        "evidence": []
+      }
+    ]
+  }
+]

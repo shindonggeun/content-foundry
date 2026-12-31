@@ -49,7 +49,10 @@ private const val SCENE_RULE =
 private const val SCENE_EXAMPLE =
     """{"durationMs":5000,"narration":"소리 내어 읽을 문장","caption":"화면에 띄울 자막","imagePrompt":"글자가 없는 이미지의 프롬프트","videoPrompt":"글자가 없는 영상의 프롬프트"}"""
 
-/** 예시는 읽는 함수([draftIn], [sceneIn])가 그대로 받는 모양이다. */
+private const val RESEARCH_EXAMPLE =
+    """{"claims":[{"statement":"확인할 사실 하나를 적은 문장","scope":"대상, 시기, 지역, 단위","type":"FACT","evidence":[{"url":"https://example.org/report","quote":"원문에서 글자 그대로 옮긴 문장","relation":"SUPPORTS"}]}]}"""
+
+/** 예시는 읽는 함수([draftIn], [sceneIn], [researchDraftIn])가 그대로 받는 모양이다. */
 internal fun outputRule(format: AnswerFormat): String = when (format) {
     AnswerFormat.TEXT -> "답만 적어 주세요. 이 글의 구분선과 지침은 다시 적지 않습니다."
     AnswerFormat.JSON -> JSON_RULE
@@ -67,5 +70,19 @@ internal fun outputRule(format: AnswerFormat): String = when (format) {
         |$SCENE_EXAMPLE
         |- 장면 하나만 적고 title 이나 scenes 로 감싸지 않습니다.
         |$SCENE_RULE
+        """.trimMargin()
+    // 다른 서비스에도 붙여 넣는 글이라 앱의 도구 이름을 적지 않는다. 한도는 `research-draft.schema.json` 과 같다. 원문을 읽었는지와 인용이 맞는지는 저장할 때 서버가 본다
+    AnswerFormat.RESEARCH_DRAFT ->
+        """
+        |$JSON_RULE 모양은 아래와 같고 다른 키를 더하지 않습니다.
+        |$RESEARCH_EXAMPLE
+        |- claims 는 1~200개입니다. 한 문장에 사실이 여럿이면 주장을 나누고, 같은 주장을 두 번 적지 않습니다.
+        |- statement 는 2000자, scope 는 1000자까지이고 줄바꿈을 쓰지 않습니다.
+        |- type 은 FACT(사실), QUESTION(질문), OPINION(의견), ASSUMPTION(가정), ANALOGY(비유) 중 하나입니다.
+        |- evidence 는 50개까지입니다. 찾지 못했으면 [] 로 두고 지어내지 않습니다.
+        |- url 에는 이 대화에서 원문을 열어 읽은 주소만 그대로 적습니다. 검색 결과에서 보기만 한 주소는 적지 않습니다.
+        |- quote 는 그 원문에서 글자 그대로 옮긴 10~1000자입니다. 줄이거나 번역하거나 이어 붙이지 않습니다.
+        |- relation 은 SUPPORTS(지지), REFUTES(반박), CONTEXT(배경) 중 하나입니다. 지지하는 근거와 함께 반박하는 근거도 찾아 REFUTES 로 적습니다.
+        |- 확인했다는 표시나 검증 상태는 적지 않습니다. 원문을 보고 사람이 정합니다.
         """.trimMargin()
 }

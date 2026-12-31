@@ -30,6 +30,7 @@ class ContractFixtureTest {
         "usage-receipt" to "usage-receipt.schema.json",
         "push-message-v1" to "push-message-v1.schema.json",
         "script-draft" to "script-draft.schema.json",
+        "research-draft" to "research-draft.schema.json",
     )
 
     @Test
@@ -102,6 +103,14 @@ class ContractFixtureTest {
         rejects("claim-pack", "/claims/0/scope") { it.claim().put("scope", "가".repeat(1001)) }
         rejects("claim-pack", "/claims/0/evidence/0/locator") { it.evidence().put("locator", "가".repeat(1001)) }
         rejects("claim-pack", "/claims/0/evidence/0/url") { it.evidence().put("url", "https://a/" + "b".repeat(2039)) }
+        rejects("research-draft", "/claims") { draft -> repeat(200) { draft.withArray("claims").add(draft.claim().deepCopy()) } }
+        rejects("research-draft", "/claims/0/evidence") { draft ->
+            repeat(50) { draft.claim().withArray("evidence").add(draft.evidence().deepCopy()) }
+        }
+        rejects("research-draft", "/claims/0/statement") { it.claim().put("statement", "가".repeat(2001)) }
+        rejects("research-draft", "/claims/0/scope") { it.claim().put("scope", "가".repeat(1001)) }
+        rejects("research-draft", "/claims/0/evidence/0/quote") { it.evidence().put("quote", "가".repeat(1001)) }
+        rejects("research-draft", "/claims/0/evidence/0/url") { it.evidence().put("url", "https://a/" + "b".repeat(2039)) }
     }
 
     @Test

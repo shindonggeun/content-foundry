@@ -10,7 +10,6 @@ import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.domain.model.AnswerInProgressException
-import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.Conversation
 import foundry.domainlayer.conversation.domain.model.Turn
 import foundry.global.error.ActionNotAllowedException
@@ -92,7 +91,8 @@ class DraftService(
         expectedVersion: Int,
         traceId: String,
     ): Content {
-        val turn = finishedTurn(conversation.id, pick.messageId)
+        val answerId = conversations.finishedAnswer(conversation.id, pick.messageId).id
+        val turn = conversations.findTurn(conversation.id, answerId)
         if (conversation.contentId != null && conversation.contentId != pick.contentId) {
             throw UnprocessableRequestException(mapOf("contentId" to "이 대화가 연결된 콘텐츠가 아닙니다"))
         }
@@ -119,14 +119,6 @@ class DraftService(
         access.require(actor, channelId, ChannelAction.EDIT_CONTENT)
         // 다른 채널의 콘텐츠인지 없는 콘텐츠인지 구분하지 않는다(ADR-020)
         return content ?: throw UnprocessableRequestException(mapOf("contentId" to "이 채널의 콘텐츠가 아닙니다"))
-    }
-
-    /** 끊긴 답변도 받은 글을 돌려준다. 초안이 온전한지는 읽어 봐야 안다. */
-    private fun finishedTurn(conversationId: UUID, answerId: UUID): Turn {
-        val answer = conversations.findMessage(conversationId, answerId)?.answer
-            ?: throw UnprocessableRequestException(mapOf("messageId" to "이 대화의 답변이 아닙니다"))
-        if (answer.state == AnswerState.STREAMING) throw AnswerInProgressException("고른 답변을 아직 받는 중입니다")
-        return conversations.findTurn(conversationId, answerId)
     }
 
     private fun Turn.toSource(conversationId: UUID): RevisionSource {

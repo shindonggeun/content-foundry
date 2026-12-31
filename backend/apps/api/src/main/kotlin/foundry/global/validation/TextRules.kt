@@ -1,5 +1,7 @@
 package foundry.global.validation
 
+import java.text.Normalizer
+
 /**
  * 사람이 쓴 문구의 글자 규칙. 공백만 있는 값, 제어 문자, 짝 없는 surrogate 를 받지 않는다.
  *
@@ -21,3 +23,12 @@ val MULTI_LINE_TEXT_WITH_TABS = Regex("""(?sU)(?=.*\S)[\n\t[^\p{Cc}\p{Cs}]]+""")
  */
 fun Regex.withoutHiddenText() =
     Regex("""(?![\s\S]*[\x{202A}-\x{202E}\x{2066}-\x{2069}\x{E0000}-\x{E007F}])""" + pattern)
+
+/** 저장할 수 없는 글의 이유. 맞으면 null. [allowed] 는 위의 글자 규칙 가운데 하나다. */
+internal fun textProblem(text: String, length: IntRange, allowed: Regex): String? = when {
+    text.codePointCount(0, text.length) !in length -> "${length.first}~${length.last}자여야 합니다"
+    !allowed.matches(text) -> "공백만 있거나 쓸 수 없는 문자가 있습니다"
+    // 눈에 같은 글자가 다른 해시가 되지 않게 한다. 저장한 글자가 곧 해시한 글자라 조용히 고치지 않는다
+    !Normalizer.isNormalized(text, Normalizer.Form.NFC) -> "NFC 로 정규화한 글자여야 합니다"
+    else -> null
+}
