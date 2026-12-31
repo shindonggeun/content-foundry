@@ -46,6 +46,8 @@ class Claim(val subject: ClaimSubject, evidence: List<ClaimEvidence>) {
     init {
         require(evidence.size <= 50)
     }
+
+    fun keyOf(item: ClaimEvidence) = EvidenceKey(subject, item.sourceVersionId, item.locator)
 }
 
 class ClaimPack(val revision: ResearchRevision, claims: List<Claim>) {
@@ -55,6 +57,10 @@ class ClaimPack(val revision: ResearchRevision, claims: List<Claim>) {
         require(claims.size in 1..200)
         require(claims.map { it.subject.claimId }.toSet().size == claims.size) { "묶음 안에 중복된 주장 ID가 있습니다" }
     }
+
+    /** 원문 검토를 찾을 키. 같은 위치를 여러 번 인용해도 하나다. */
+    fun evidenceKeys(): Set<EvidenceKey> =
+        claims.flatMapTo(mutableSetOf()) { claim -> claim.evidence.map { claim.keyOf(it) } }
 }
 
 private fun String.fits(limit: Int) = isNotBlank() && codePointCount(0, length) <= limit
