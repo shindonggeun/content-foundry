@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFile, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {availableParallelism} from 'node:os';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
@@ -25,10 +26,19 @@ export class RenderRejectedError extends Error {
   }
 }
 
-async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
+/** 디스크가 찼거나 FFmpeg 이 강제로 끝났으면 입력의 문제가 아니다. */
+export function isEnvironmentFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const {errno, signal, cause} = error as NodeJS.ErrnoException & {signal?: string};
+  return typeof errno === 'number' || Boolean(signal) || isEnvironmentFailure(cause);
+}
+
+/** 입력을 검사하다 난 오류를 거절로 바꾼다. 다시 하면 될 수 있는 오류는 그대로 둔다. */
+export async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
   try {
     return await check();
   } catch (cause) {
+    if (isEnvironmentFailure(cause)) throw cause;
     throw new RenderRejectedError('INPUT', cause instanceof Error ? cause.message : String(cause), {cause});
   }
 }
@@ -98,9 +108,9 @@ export interface RenderRequest {
   readonly inputDir: string;
   /** 결과 파일 이름. <name>.mp4 와 <name>.json 을 만든다. */
   readonly name: string;
-  /** 앞 실행이 같은 입력으로 만든 MP4. 인코딩하지 않고 검사와 기록만 다시 한다. */
+  /** 앞 실행이 같은 입력으로 만든 MP4. 인코딩하지 않고 검사와 기록만 다시 한다. 화면이 입력과 같은지는 보지 않는다. */
   readonly existing?: string;
-  /** 프레임을 그리는 탭 수. 없으면 보이는 코어 수만큼 연다. 메모리는 이 수를 따라 는다. */
+  /** 프레임을 그리는 탭 수의 상한. 코어보다 많이 열지 않는다. 메모리는 이 수를 따라 는다. */
   readonly tabs?: number;
 }
 
@@ -121,7 +131,9 @@ export async function renderTimeline(session: RenderSession, {name, existing, ta
       ...session.shared, composition, inputProps,
       // JPEG 프레임의 전체 범위가 출력에 남지 않도록 BT.709 제한 범위로 변환한다.
       colorSpace: 'bt709', pixelFormat: 'yuv420p',
-      codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft, concurrency: tabs ?? '100%',
+      codec: 'h264', audioCodec: 'aac', enforceAudioTrack: true, outputLocation: draft,
+      // Remotion 은 코어보다 큰 수를 거절한다.
+      concurrency: tabs ? Math.min(tabs, availableParallelism()) : '100%',
     });
   }
   const encodeMilliseconds = Math.round(performance.now() - encodeStarted);
@@ -140,6 +152,8 @@ export async function renderTimeline(session: RenderSession, {name, existing, ta
     ...timeline.target, frames: measured.frames,
     ...identity,
     inputs,
+    // true 면 아래의 버전은 영상을 만든 것이 아니라 이번에 검사한 실행기의 것이다.
+    reused: existing !== undefined,
     sceneEffectsVersion: SCENE_EFFECTS_VERSION,
     captionPreset: {id: style.preset.id, version: style.preset.version},
     captionFont: {id: style.font.id, sha256: style.font.sha256},

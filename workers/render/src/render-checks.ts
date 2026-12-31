@@ -142,6 +142,8 @@ export function findRenderProblems(
     problems.push('The whole video is silent');
   } else if (measured.longestSilenceMs > MAX_SILENCE_MS) {
     problems.push(`Silence lasts ${measured.longestSilenceMs}ms, the limit is ${MAX_SILENCE_MS}ms`);
+  } else if (!(measured.loudnessLufs > SILENCE_NOISE_DB)) {
+    problems.push(`Loudness is ${measured.loudnessLufs} LUFS, too quiet to hear (limit ${SILENCE_NOISE_DB} LUFS)`);
   }
   if (!(measured.truePeakDbtp <= MAX_TRUE_PEAK_DBTP)) {
     problems.push(`True peak is ${measured.truePeakDbtp}dBTP, the limit is ${MAX_TRUE_PEAK_DBTP}dBTP`);

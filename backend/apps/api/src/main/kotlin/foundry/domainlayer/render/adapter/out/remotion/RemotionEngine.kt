@@ -21,13 +21,16 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.CREATE_NEW
+import java.nio.file.StandardOpenOption.READ
 import java.nio.file.StandardOpenOption.WRITE
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
@@ -38,6 +41,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.fileSize
 import kotlin.io.path.listDirectoryEntries
 import kotlin.math.roundToLong
 
@@ -48,6 +52,10 @@ private const val FAILURE_LOG = "last-failure.log"
 private const val REJECTED = 3
 private const val DISK_PER_INPUT = 5
 private const val MAX_JSON_BYTES = 1024L * 1024
+
+/** 실행기는 몇십 KB 를 쓴다. 넘으면 정상이 아니므로 디스크를 채우기 전에 멈춘다. */
+private const val MAX_OUTPUT_BYTES = 64L * 1024 * 1024
+private const val KEPT_OUTPUT_BYTES = 1024 * 1024
 
 /** 렌더 실행 구성이 파일 하나에 두는 한도와 같다. */
 private const val MAX_VIDEO_BYTES = 2048L * 1024 * 1024
@@ -73,7 +81,7 @@ class RemotionEngine(
     private val slots = Semaphore(settings.concurrency, true)
 
     init {
-        Files.createDirectories(settings.workRoot)
+        Files.createDirectories(settings.workRoot, *ownerOnly("rwx------"))
         settings.workRoot.listDirectoryEntries("$PREFIX*").filter(::isAbandoned).forEach(::delete)
         if (!ProcessTree.memoryReadable) log.warn("/proc 이 없어 렌더의 메모리를 제한하지 않습니다")
     }
@@ -100,10 +108,13 @@ class RemotionEngine(
     /** [Files.createTempDirectory] 의 이름은 길어 Chromium 의 소켓 경로 한도([RemotionSettings])를 넘기 쉽다. */
     private fun createDirectory(): Path {
         val directory = settings.workRoot.resolve(PREFIX + UUID.randomUUID().toString().take(8))
-        val ownerOnly = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
-        val posix = "posix" in directory.fileSystem.supportedFileAttributeViews()
-        return if (posix) Files.createDirectory(directory, ownerOnly) else Files.createDirectory(directory)
+        return Files.createDirectory(directory, *ownerOnly("rwx------"))
     }
+
+    /** Windows 에서는 부모 폴더의 권한을 물려받는다. */
+    private fun ownerOnly(permissions: String): Array<FileAttribute<*>> =
+        if ("posix" !in settings.workRoot.fileSystem.supportedFileAttributeViews()) emptyArray()
+        else arrayOf(PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(permissions)))
 
     private fun isAbandoned(path: Path): Boolean = try {
         val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
@@ -154,29 +165,32 @@ class RemotionEngine(
                 Files.writeString(directory.resolve("timeline.json"), timelineJson)
                 soundPlanJson?.let { Files.writeString(directory.resolve("sound-plan.json"), it) }
             }
-            val exitCode = try {
-                run()
+            try {
+                val exitCode = run()
+                if (exitCode == REJECTED) throw rejection()
+                if (exitCode != 0) throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
+                return inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId)
             } catch (failure: RenderException) {
-                keepOutput()
+                if (failure !is RenderRejectedException) keepOutput(failure)
                 throw failure
             }
-            if (exitCode == REJECTED) throw rejection()
-            if (exitCode != 0) {
-                keepOutput()
-                log.warn("렌더가 실패했습니다 exitCode={} 실행기의 출력은 {} 에 있습니다", exitCode, FAILURE_LOG)
-                throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
-            }
-            return inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId)
         }
 
-        override fun open(): InputStream = Files.newInputStream(video, NOFOLLOW_LINKS)
+        override fun open(): InputStream = readingResult { Files.newInputStream(video, NOFOLLOW_LINKS) }
 
         /** 폴더와 함께 지우면 원인을 찾을 수 없다. 남기지 못해도 원래의 실패를 알린다. */
-        private fun keepOutput() {
+        private fun keepOutput(failure: RenderException) {
             try {
-                Files.move(output, settings.workRoot.resolve(FAILURE_LOG), REPLACE_EXISTING)
-            } catch (failure: IOException) {
-                log.warn("실행기의 출력을 남기지 못했습니다 cause={}", failure.kinds())
+                val tail = Files.newByteChannel(output, READ, NOFOLLOW_LINKS).use { channel ->
+                    channel.position(maxOf(0, channel.size() - KEPT_OUTPUT_BYTES))
+                    Channels.newInputStream(channel).readNBytes(KEPT_OUTPUT_BYTES)
+                }
+                val kept = settings.workRoot.resolve(FAILURE_LOG)
+                Files.deleteIfExists(kept)
+                Files.newByteChannel(kept, setOf(CREATE_NEW, WRITE), *ownerOnly("rw-------")).use { it.write(ByteBuffer.wrap(tail)) }
+                log.warn("렌더가 실패했습니다: {} 실행기의 출력은 {} 에 있습니다", failure.message, FAILURE_LOG)
+            } catch (unsaved: IOException) {
+                log.warn("렌더가 실패했습니다: {} 실행기의 출력은 남기지 못했습니다 cause={}", failure.message, unsaved.kinds())
             }
         }
 
@@ -201,7 +215,7 @@ class RemotionEngine(
             null
         } ?: throw RenderRejectedException(RejectedStage.INPUT, "소리 계획에 ID 가 없습니다")
 
-        /** 끝나면 성공이든 아니든 실행기가 띄운 프로세스가 남지 않는다. */
+        /** 끝나면 성공이든 아니든 [ProcessTree] 가 본 프로세스를 남기지 않는다. */
         private fun run(): Int {
             val process = start()
             val tree = ProcessTree(process)
@@ -212,6 +226,7 @@ class RemotionEngine(
                     if (remaining <= 0) throw RenderTimeoutException(settings.timeout)
                     if (process.waitFor(minOf(remaining, pollInterval.toNanos()), TimeUnit.NANOSECONDS)) return process.exitValue()
                     tree.refresh()
+                    if (output.fileSize() > MAX_OUTPUT_BYTES) throw RenderFailedException("렌더의 출력이 너무 많습니다")
                     if (ProcessTree.memoryReadable && tree.memoryBytes() > settings.memoryLimitBytes) {
                         throw RenderMemoryExceededException(settings.memoryLimitBytes)
                     }
