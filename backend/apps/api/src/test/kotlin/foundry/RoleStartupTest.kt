@@ -29,6 +29,7 @@ import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort
@@ -62,6 +63,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.util.Base64
 import java.util.UUID
+import kotlin.reflect.KClass
 
 /** 같은 코드가 프로필에 따라 다른 프로세스로 뜨고, 역할이 없으면 뜨지 않는다. */
 class RoleStartupTest {
@@ -120,17 +122,16 @@ class RoleStartupTest {
 
     @Test
     fun `worker has only the fake provider`() = start("worker", "--PROVIDER_MODE=fake").use { context ->
-        assertBackground(context)
+        assertBackground(context, storages = 1)
         assertEquals(
             0, context.count<OutboxRelayLoop>() + context.count<JobRecoveryLoop>() + context.count<DiscoveryScheduleLoop>(),
         )
-        assertEquals(1, context.count<JobHandler>(), "운영 구성에 가짜 작업이 없다")
-        assertEquals(DiscoveryHandler::class, context.getBean(JobHandler::class.java)::class)
+        // 운영 구성에 가짜 작업이 없고, 저장소가 없으면 줄 음성을 받지 않는다
+        assertEquals(false, context.getBean(ObjectStorage::class.java).enabled)
+        assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
         assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
-        assertEquals(
-            listOf("content-foundry.test.job.discovery.v1"),
-            context.getBean(JobCommandContainers::class.java).containers.single().containerProperties.topics?.toList(),
-        )
+        // 작업 종류 2 × (수락 1 + 자리 1 × 2)
+        assertEquals(6, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         assertEquals(
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
@@ -141,6 +142,18 @@ class RoleStartupTest {
             context.getBeansOfType(ProviderPort::class.java).values.map { (it as MeteredProvider).provider::class },
         )
     }
+
+    /** 저장소가 답하지 않아도 뜬다. */
+    @Test
+    fun `worker with a storage also makes narration lines`() =
+        start("worker", "--PROVIDER_MODE=fake", *STORAGE.toTypedArray()).use { context ->
+            assertEquals(true, context.getBean(ObjectStorage::class.java).enabled)
+            assertHandles(
+                context,
+                DiscoveryHandler::class to "content-foundry.test.job.discovery.v1",
+                NarrationLineHandler::class to "content-foundry.test.job.speech.v1",
+            )
+        }
 
     /** 같은 연결로 Flyway 를 돌리는 api 에는 소켓 제한을 두지 않는다. */
     @ParameterizedTest
@@ -293,11 +306,11 @@ class RoleStartupTest {
 
     @ParameterizedTest
     @ValueSource(strings = ["STORAGE_ENDPOINT", "STORAGE_BUCKET", "STORAGE_ACCESS_KEY", "STORAGE_SECRET_KEY"])
-    fun `incomplete storage settings stop before the database`(name: String) {
+    fun `incomplete storage settings stop before the database`(name: String) = listOf("api", "worker").forEach { role ->
         val (one, others) = STORAGE.partition { it.startsWith("--$name=") }
-        assertStops("빠진 이름: [$name]", "api", *others.toTypedArray())
+        assertStops("빠진 이름: [$name]", role, "--PROVIDER_MODE=fake", *others.toTypedArray())
         val rest = others.map { it.substringBefore('=').removePrefix("--") }
-        assertStops("빠진 이름: $rest", "api", *one.toTypedArray())
+        assertStops("빠진 이름: $rest", role, "--PROVIDER_MODE=fake", *one.toTypedArray())
     }
 
     @ParameterizedTest
@@ -421,11 +434,22 @@ class RoleStartupTest {
         }
     }
 
-    private fun assertBackground(context: ConfigurableApplicationContext) {
+    /** 등록된 작업 코드와 구독이 정확히 [expected] 다. */
+    private fun assertHandles(context: ConfigurableApplicationContext, vararg expected: Pair<KClass<*>, String>) {
+        assertEquals(expected.map { it.first }.toSet(), context.getBeansOfType(JobHandler::class.java).values.map { it::class }.toSet())
+        assertEquals(
+            expected.map { listOf(it.second) }.toSet(),
+            context.getBean(JobCommandContainers::class.java).containers.map { it.containerProperties.topics?.toList() }.toSet(),
+        )
+        assertEquals(expected.size, context.getBean(JobCommandContainers::class.java).containers.size)
+    }
+
+    private fun assertBackground(context: ConfigurableApplicationContext, storages: Int = 0) {
         assertEquals(false, context is WebApplicationContext)
         assertEquals(0, context.count<SecurityFilterChain>())
         assertEquals(0, context.count<Flyway>(), "migration 은 API 만 실행한다")
-        assertEquals(0, context.count<ObjectStorage>() + context.count<TempUploadSweeper>())
+        assertEquals(storages, context.count<ObjectStorage>())
+        assertEquals(0, context.count<TempUploadSweeper>())
         assertEquals(0, context.count<TextPort>() + context.count<AnswerService>(), "GPT 대화는 API 만 한다")
         // 예약 작업이 있으면 할 일이 없는 역할이 끝나지 않는다
         assertEquals(0, context.count<ScheduledAnnotationBeanPostProcessor>())

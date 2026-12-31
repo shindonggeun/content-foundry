@@ -27,6 +27,9 @@ enum class JobType(
 ) {
     /** 읽기만 하는 수집이다. */
     DISCOVERY_RUN("job.discovery.v1", "DISCOVERY_RUN_REQUESTED", "discovery-v1", externalEffect = false),
+
+    /** 승인된 대본의 음성 한 줄을 사서 저장한다. */
+    NARRATION_LINE("job.speech.v1", "NARRATION_LINE_REQUESTED", "speech-v1", externalEffect = true),
 }
 
 /**

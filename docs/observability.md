@@ -54,7 +54,7 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 - 재시도와 회수는 스캔이 커밋된 뒤에 세므로 되돌아간 묶음은 들어가지 않는다. 커밋한 직후 프로세스가 죽거나 커밋 응답을 잃으면 빠질 수 있다.
 - storage의 `put`에는 클라이언트가 올리는 시간이 들어가고 `open`은 응답을 받기 시작할 때까지다. 느린지 판단하지 말고 오류 비율만 본다.
 - 클라이언트가 올리다 끊어도 storage의 `unavailable`로 센다. 외부 호출 오류 경고가 울리면 저장소 로그를 함께 본다.
-- worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행, DLT 지표를 만든다. 지금은 handler가 없어 실행되는 작업이 없다. 그래서 `FoundryJobReadyTooLong`과 모르는 종류의 작업을 뺀 `FoundryJob…` 경고는 울릴 수 없고, DLT 경고는 orchestrator의 결과 이벤트에서만 울린다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
+- worker는 작업 코드(handler)가 있는 종류를 구독할 때 명령, 대기, 실행, DLT 지표를 만든다. 지금은 소재 수집과 줄 음성이고, 줄 음성은 저장소를 설정한 worker만 구독한다. 저장소 없는 worker만 떠 있으면 줄 음성 작업이 `READY`로 남아 `FoundryJobReadyTooLong`이 울린다. 저장소를 설정하지 않은 API는 `foundry_*`를 내지 않는다.
 - 종료할 때 지표 포트는 구독을 멈춘 뒤 닫힌다. 그 뒤 종료 유예 동안 끝난 작업은 DB에는 있지만 지표에서 빠질 수 있다.
 - 푸시를 켜면 `web_push`의 `send`에 전송 결과를 기록한다. 성공은 ok, 만료된 구독은 not_found, 영구 거부는 rejected, 재시도는 unavailable, 예외는 error다. 구독 주소와 응답 본문은 기록하지 않는다.
 - JVM, DB 연결 풀, HTTP 요청 지표는 Spring Boot가 내는 이름을 그대로 쓴다. 디스크 지표는 라벨에 실행 폴더의 절대 경로가 들어가 끈다.

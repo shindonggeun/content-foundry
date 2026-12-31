@@ -12,6 +12,8 @@ import foundry.domainlayer.storage.domain.model.StorageUnavailableException
 import foundry.global.hash.sha256Hex
 import foundry.global.io.DeadlineInputStream
 import foundry.global.transaction.requireNoTransaction
+import org.springframework.context.annotation.Profile
+import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.io.IOException
 import java.time.Duration
@@ -32,12 +34,13 @@ class StoredFile internal constructor(val file: GeneratedFile, val bytes: ByteAr
     val sha256 = sha256Hex(bytes)
 }
 
-/**
- * 서버가 만든 파일을 저장한다. [find] 와 [put] 은 트랜잭션 밖에서, [record] 는 그 파일을 쓰는 행과 같은 트랜잭션에서 부른다.
- *
- * 저장소 빈이 아직 API 역할에만 있어 스스로 빈이 되지 않는다. 파일을 만드는 작업의 설정이 저장소와 함께 만든다.
- */
+/** 서버가 만든 파일을 저장한다. [find] 와 [put] 은 트랜잭션 밖에서, [record] 는 그 파일을 쓰는 행과 같은 트랜잭션에서 부른다. */
+@Service
+@Profile("worker")
 class GeneratedAssets(private val assets: AssetStore, private val storage: ObjectStorage) {
+    /** false 면 저장소 설정이 없어 [find] 와 [put] 이 언제나 실패한다. */
+    val enabled: Boolean get() = storage.enabled
+
     /**
      * 최종 위치의 내용. 없으면 null. `assets` 행이 있는지는 보지 않는다.
      * @throws StorageUnavailableException 있는지 알 수 없다

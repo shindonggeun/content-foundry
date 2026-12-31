@@ -13,7 +13,7 @@ import java.time.Duration
 /**
  * 실행 중인 작업의 lease 연장과 완료, 실패 기록. 모두 lease 를 아직 가진 실행만 할 수 있다.
  *
- * @param externalEffect 테스트만 바꾼다. 외부 효과가 있는 종류가 아직 없다
+ * @param externalEffect 테스트만 바꾼다
  */
 @Transactional
 class JobCompletion(

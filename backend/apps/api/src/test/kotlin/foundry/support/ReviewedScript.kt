@@ -39,7 +39,7 @@ import java.util.UUID
 
 /**
  * 콘텐츠 하나와 그 대본의 주장 연결, 근거와 대본의 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
- * 운영에서 대본의 작업을 만드는 종류는 아직 없어(#46, #48) 발굴의 종류로 만든다. [actor] 는 채널의 OWNER 다.
+ * 대본의 작업을 만드는 API 는 아직 없다(#51). [actor] 는 채널의 OWNER 다.
  */
 class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val channel: UUID) {
     private val jdbc = beans.getBean<JdbcClient>()
@@ -136,14 +136,15 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         return decided
     }
 
-    /** [approval] 이 유효한지 보지 않고 작업과 실행 명령을 커밋한다. */
+    /** [approval] 이 유효한지 보지 않고 작업과 실행 명령을 커밋한다. 무엇을 하는 작업인지 상관없으면 발굴의 종류로 만든다. */
     fun start(
         revision: RevisionSummary,
         approval: UUID,
         input: Map<String, String> = mapOf("requestId" to "${UUID.randomUUID()}"),
+        type: JobType = JobType.DISCOVERY_RUN,
     ): Job {
         val target = JobRevision(content, revision.id, revision.revisionNo, approval)
-        val job = NewJob(UUID.randomUUID(), channel, JobType.DISCOVERY_RUN, input, "trace-${UUID.randomUUID()}", target)
+        val job = NewJob(UUID.randomUUID(), channel, type, input, "trace-${UUID.randomUUID()}", target)
         return checkNotNull(transactions.execute { jobs.insertReady(job).also { outbox.appendCommand(it) } })
     }
 }

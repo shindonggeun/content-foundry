@@ -309,7 +309,7 @@ DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. 지금 worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47) 하나다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47)과 줄 음성(`NARRATION_LINE`, #51)이다. 줄 음성은 저장소를 설정한 worker만 받고, 이 작업을 만드는 API는 아직 없다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -352,6 +352,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. 운영은 `prod`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
+| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
 
 두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
 
@@ -359,12 +360,12 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 
 | 항목 | orchestrator | worker | 근거와 확인 방법 |
 | --- | --- | --- | --- |
-| 메모리 | 512MiB, heap은 그 절반 | 512MiB, heap은 그 절반 | **가정.** 샌드박스에서 이벤트 3,020건을 발행하고 3,000건을 소비할 때 orchestrator의 최댓값은 226MiB였다. worker는 할 일 없이 149MiB였으므로 작업을 붙일 때마다 다시 잰다. 최댓값이 한도의 70%를 넘으면 늘린다 |
+| 메모리 | 512MiB, heap은 그 절반 | 512MiB, heap은 그 절반 | **가정.** 샌드박스에서 이벤트 3,020건을 발행하고 3,000건을 소비할 때 orchestrator의 최댓값은 226MiB였다. worker는 할 일 없이 149MiB였으므로 작업을 붙일 때마다 다시 잰다. 줄 음성은 파일을 통째로 메모리에 올린다. 60초 WAV(48kHz 모노)가 5.8MB이고, 그 줄의 자리에 이미 있는 파일은 64MiB까지 읽으며, 읽고 다듬는 동안 사본이 더 생긴다. **이 작업을 붙인 뒤의 최댓값은 아직 재지 않았다.** 최댓값이 한도의 70%를 넘으면 늘린다 |
 | CPU | 0.5 | 1.0 | **가정.** x86_64에서 기동에 12초와 5초가 걸렸다 |
-| 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 파일을 만들지 않는다. 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
+| 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 여기에 파일을 만들지 않는다. 줄 음성은 메모리에서 바로 MinIO로 보낸다. 큰 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
 | 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 7 | 4 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류를 더하면 늘려야 한다 |
+| DB 연결 | 7 | 6 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 2 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 17이다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -388,7 +389,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | --- | --- | --- |
 | orchestrator | 토픽 `Write` | `topics.txt`의 13개 토픽. 다른 역할이 남긴 이벤트도 orchestrator만 발행한다. 아직 쓰지 않는 토픽까지 미리 주는 것은, 하나라도 빠지면 다른 명령의 발행까지 늦어지기 때문이다 |
 | orchestrator | 토픽 `Read`, 그룹 `Read` | `workflow.events.v1`은 그룹 `orchestrator-v1`, `workflow.notifications.v1`은 그룹 `notification-v1` |
-| worker | 토픽 `Read`, 그룹 `Read` | 현재는 `job.discovery.v1`과 `discovery-v1`만 사용한다. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
+| worker | 토픽 `Read`, 그룹 `Read` | `job.discovery.v1`과 `discovery-v1`, `job.speech.v1`과 `speech-v1`. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
 | API, 화면 서버, 렌더 | 없음 | Kafka에 접속하지 않는다 |
 
 | 작업 토픽 | 그룹 | 작업 토픽 | 그룹 |
@@ -409,10 +410,10 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | 자원 | orchestrator | worker |
 | --- | --- | --- |
 | PostgreSQL | 지금은 API와 같은 앱 계정(`content_foundry_app`)이다. 로그인과 승인 테이블까지 쓸 수 있으므로, 외부 자료를 다루는 첫 작업 전에 역할별 계정으로 나눈다([남은 조건](#남은-조건)). 테이블을 만들지 않는다. `pg_hba`는 앱 서버에서 오는 접속만 받는다 | 같음 |
-| MinIO | 쓰지 않는다 | 지금은 쓰지 않는다. 파일을 다루는 작업이 생기면 API와 계정을 나누고 [버킷 한정 권한](#환경별-자원-경계) 가운데 필요한 것만 준다. 렌더 컨테이너에는 주지 않는다 |
+| MinIO | 쓰지 않는다 | 줄 음성을 켤 때만 쓴다. API와 계정을 나누고 같은 버킷의 `channels/*`에 `GetObject`와 `PutObject`, 버킷에 `ListBucket`만 준다. worker는 지우지 않으므로 `DeleteObject`는 주지 않는다. `ListBucket`이 없으면 [없는 파일이 403으로 와](#환경별-자원-경계) 작업이 `NARRATION_UNAVAILABLE`로 끝난다. 렌더 컨테이너에는 주지 않는다 |
 | Vault | `kv/content-foundry/orchestrator/prod/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/prod/env` 후보. AppRole도 따로 만든다 |
 | Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
-| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
+| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, MinIO(줄 음성을 켤 때), DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
 
 ### 올리는 순서
@@ -442,6 +443,22 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `docker stats`와 기존 서비스의 상태 | 한도의 70% 아래이고 배포 전 기록과 차이가 없다 |
 
 확인 표의 그룹 멤버와 lag는 배포 뒤에도 계속 본다. 결과 이벤트의 형식이 깨지면 그 구독만 멈추고 프로세스는 떠 있어 `running 0`으로 보인다. 다시 띄워도 같은 자리에서 멈추므로 로그의 토픽과 위치를 보고 원인을 고친다.
+
+### 줄 음성 작업 켜기와 끄기
+
+migration은 없다. 앱보다 자원을 먼저 만든다.
+
+1. Infra에서 `job.speech.v1`과 `job.speech.v1.dlt`, worker의 [Kafka 권한과 MinIO 계정](#필요한-권한)을 만든다.
+2. [올리는 순서](#올리는-순서)대로 세 역할을 새 버전으로 바꾸고 worker에 `STORAGE_*` 네 개를 적는다. orchestrator가 worker보다 먼저다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
+3. 그룹 `speech-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 줄 음성 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
+
+저장소를 설정한 worker가 뜨기 전에 접수한 작업은 `READY`로 남았다가 worker가 뜨면 실행된다. 명령은 보존 기간 7일이 지나면 사라진다. 그때는 OWNER가 `READY` 작업을 [`REDISPATCH`](recovery-runbook.md#유형별-복구)한다.
+
+저장소가 약 40초 넘게 답하지 않으면 그동안 받은 작업은 세 번의 시도를 다 쓰고 `FAILED`가 된다. 음성을 사기 전이라 비용은 없다. 저장소를 복구한 뒤 OWNER가 작업마다 `REDISPATCH`한다.
+
+줄 음성만 끄려면 실행 중인 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 소재 수집은 계속된다. 새 작업은 `READY`로 쌓인다.
+
+이전 버전으로 되돌릴 때는 아래 순서를 따르되, 먼저 `RUNNING`, `RETRY_WAIT`, `NEEDS_RECONCILIATION`인 `NARRATION_LINE` 작업이 없는지 본다. 이전 orchestrator는 이 종류를 건드리지 않아 그대로 멈추고, 이전 API는 이 종류를 몰라 작업 조회와 취소, 대조가 500으로 끝난다. `READY` 작업도 실행되지 않고 남으며, 새 버전을 다시 올리면 이어진다. 만든 줄 음성과 파일은 지우지 않는다.
 
 ### 작업 역할 되돌리기
 

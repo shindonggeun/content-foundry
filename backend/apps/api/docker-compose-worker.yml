@@ -17,6 +17,11 @@ services:
       KAFKA_ENV: ${KAFKA_ENV:?}
       # 지금 가능한 값은 fake 하나다
       PROVIDER_MODE: ${PROVIDER_MODE:?}
+      # API 와 같은 버킷을 쓰되 계정은 삭제 권한이 없는 worker 전용이다. 넷이 모두 비어 있으면 줄 음성 작업만 받지 않는다. 일부만 있으면 기동하지 않는다
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
     # networks 를 적지 않아 전용 기본 네트워크를 쓴다. API 는 content-foundry 네트워크에서 온 접속 주소를 믿으므로 넣지 않는다.
     # healthcheck 도 없다. 웹 서버가 없는 역할이라 기동은 로그로 확인한다
     # 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다리고 연결을 정리한다.
