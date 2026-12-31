@@ -66,7 +66,7 @@ class ScriptReviewRequests(
         // 잠금을 기다리는 사이 역할이 바뀌었을 수 있다
         access.require(actor, channelId, ChannelAction.EDIT_CONTENT)
         val revision = content.currentRevision?.takeIf { it.id == revisionId } ?: throw ApprovalStaleException()
-        if (revisionNo != revision.revisionNo || subjectHash != approvals.subjectHash(channelId, revision)) {
+        if (revisionNo != revision.revisionNo || subjectHash != approvals.subject(channelId, revision).hash) {
             throw ApprovalStaleException()
         }
         val next = content.state.afterReviewRequest() ?: throw ContentStateConflictException(content.state)

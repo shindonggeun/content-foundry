@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 주장 연결(/api/v1/revisions/{revisionId}/claim-links), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -1151,7 +1151,8 @@ paths:
       operationId: getContentRevision
       tags: [contents]
       summary: revision 하나와 그 장면. 지난 revision 도 같은 경로로 읽는다
-      description: 저장된 revision 은 바뀌지 않는다. 번호는 1부터 현재 revision 까지 빈칸 없이 있다.
+      description: |
+        제목과 장면은 저장한 뒤 바뀌지 않는다. scriptSubjectHash 와 claimLinks 는 주장 연결이나 근거 승인이 바뀌면 달라지므로, 번호로 캐시한 응답을 쓰지 말고 승인하기 직전에 다시 읽는다. 번호는 1부터 현재 revision 까지 빈칸 없이 있다.
       x-phase: P1
       parameters:
         - $ref: '#/components/parameters/ContentId'
@@ -1199,7 +1200,7 @@ paths:
       tags: [contents]
       summary: 콘텐츠의 제작 과정. 오래된 것부터
       description: |
-        지금은 콘텐츠 생성(CONTENT_CREATED), revision 저장(CONTENT_REVISION_CREATED), 대본 검수의 요청(SCRIPT_REVIEW_REQUESTED), 대본의 승인과 재승인, 반려(SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED)를 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
+        지금은 콘텐츠 생성(CONTENT_CREATED), revision 저장(CONTENT_REVISION_CREATED), 주장 연결의 저장(REVISION_CLAIMS_SAVED), 대본 검수의 요청(SCRIPT_REVIEW_REQUESTED), 대본의 승인과 재승인, 반려(SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED)를 담는다. 이후 단계에서 type 과 필드가 늘어날 수 있으므로 모르는 type 과 필드를 받아도 오류로 다루지 않는다.
         제목, 대본, 프롬프트, 행위자는 담지 않는다. 기록이 없으면 빈 목록이다.
       x-phase: P1
       parameters:
@@ -2684,6 +2685,70 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/VideoToolInfo' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/revisions/{revisionId}/claim-links:
+    get:
+      operationId: getClaimLinks
+      tags: [contents]
+      summary: 대본 문구마다 이은 조사 회차의 주장과 조회한 때의 검증 상태. 지난 revision 도 읽는다
+      description: |
+        채널의 모든 멤버가 볼 수 있다. 연결을 저장한 적이 없는 revision 도 200 이고 모든 문구가 UNLINKED 다. 문구의 글은 getContentRevision 으로 읽는다.
+        검증 상태는 저장하지 않고 조회할 때마다 계산하므로 같은 묶음도 근거가 만료되거나 원문이 교체되면 달라진다. 그래서 ETag 를 주지 않는다. replaceClaimLinks 의 If-Match 에는 이 응답의 contentVersion 을 따옴표로 감싸 보낸다. getContent 만 다시 읽어 얻은 버전을 보내면 그 사이 다른 사람이 저장한 연결을 모르고 덮어쓴다.
+        getContentRevision 의 claimLinks.setNo 가 여기의 setNo 와 다르면 그 사이 연결이 바뀐 것이다. 다시 읽고 검수한다.
+      x-phase: P2
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+      responses:
+        '200':
+          description: 문구마다의 연결
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimLinks' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+    put:
+      operationId: replaceClaimLinks
+      tags: [contents]
+      summary: 현재 revision 의 주장 연결 전체를 바꾼다. EDITOR 부터 할 수 있다
+      description: |
+        보내지 않은 문구는 미연결이 되고, 빈 목록은 연결을 모두 지운다. 연결을 저장한 적이 없는 revision 에 빈 목록을 보내면 아무것도 쓰지 않고 setNo 가 null 인 200 이다. 한 번 연결한 대본은 연결을 모두 지워도, 편집해 새 revision 을 저장해도 근거 승인이 계속 필요하고 연결하기 전으로 되돌릴 수 없다. revision 과 장면은 그대로지만 승인 해시가 바뀌어 이전 대본 승인은 무효가 되고 콘텐츠는 새 revision 을 저장한 것과 같은 상태로 간다. 지금 연결과 같으면 상태와 관계없이 아무것도 쓰지 않아 version 과 승인이 그대로다.
+        researchRevision 은 이 콘텐츠의 주제에 저장된 회차면 받고, 가장 최근 회차인지는 보지 않는다. 지난 회차에 이은 대본은 근거를 승인할 수 없으므로, 주장이 새 회차에도 같은 version 으로 있으면 같은 entries 를 새 번호로 다시 보낸다. 서버가 옮기지는 않는다.
+        본문은 64KiB 까지다. 작업과 이벤트를 만들지 않는다. 운영자가 저장을 켜기 전에는 409 CONTENT_STATE_CONFLICT 다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - $ref: '#/components/parameters/ContentIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClaimLinksReplace' }
+      responses:
+        '200':
+          description: 저장한 뒤의 연결. ETag 는 본문의 contentVersion 과 같고 다음 저장의 If-Match 로 보낸다
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClaimLinks' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 저장을 켜지 않았으면 CONTENT_STATE_CONFLICT 이고 422 보다 먼저 본다. 그 사이 콘텐츠가 바뀌었거나 현재 revision 이 아니면 VERSION_CONFLICT. 편집할 수 없는 상태이거나 보관한 콘텐츠나 채널이면 CONTENT_STATE_CONFLICT 이고, 지금 연결과 같으면 쓰는 것이 없어 200 이다. message 로 구분한다. 저장한 것이 없다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: |
+            UNPROCESSABLE_REQUEST. details 의 path 로 구분한다. 편집과 같이 VERSION_CONFLICT 보다 먼저 본다. 틀린 곳이 많으면 앞의 100개만 답한다
+            - /researchRevision: 이 주제에 저장된 조사 회차가 아니다
+            - /entries/0: 이 대본에 없는 장면이거나, 이 회차에 없는 주장이거나, 주장의 version 이 다르거나, 같은 문구에 같은 주장을 두 번 이었거나, 주장이 없다고 적은 문구에 다른 표시가 있거나, 한 문구에 주장이 10개를 넘는다
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/revisions/{revisionId}/scene-videos:
     get:
       operationId: getSceneVideos
@@ -4638,6 +4703,21 @@ components:
           oneOf:
             - $ref: '#/components/schemas/RevisionSource'
             - type: 'null'
+        claimLinks:
+          description: 응답에는 항상 있다. 이 revision 에 붙인 주장 연결의 지금 묶음. 연결을 저장한 적이 없으면 null. 필드가 없는 응답은 이전 버전의 API 가 준 것이므로 연결이 없다고 보지 않는다
+          oneOf:
+            - $ref: '#/components/schemas/RevisionClaimLinks'
+            - type: 'null'
+    RevisionClaimLinks:
+      description: 문구마다의 연결은 getClaimLinks 로 읽는다
+      type: object
+      required: [setNo, researchRevision, evidenceApprovalId]
+      properties:
+        setNo: { description: 이 revision 에 저장한 몇 번째 묶음인지, type: integer, minimum: 1 }
+        researchRevision: { description: 묶음이 고정한 조사 회차, type: integer, minimum: 1 }
+        evidenceApprovalId:
+          description: scriptSubjectHash 에 넣은 값. 고정한 회차의 지금 유효한 근거 승인이다. null 이면 근거 승인이 먼저 필요하고, 고정한 회차가 최근이 아니면 새 회차로 다시 이어야 한다. 이때 대본 승인은 APPROVAL_STALE 이고 반려만 받는다
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
     RevisionSource:
       description: revision 의 출처로 선택한 대화 답변. 편집한 대본과 원문은 다를 수 있다. 저장할 때 옮겨 적은 값이고 내용 해시에 들어가지 않는다
       type: object
@@ -4767,7 +4847,7 @@ components:
           type: string
           maxLength: 64
           pattern: '^[A-Z][A-Z0-9_]+$'
-          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED, SCRIPT_REVIEW_REQUESTED, SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED]
+          examples: [CONTENT_CREATED, CONTENT_REVISION_CREATED, REVISION_CLAIMS_SAVED, SCRIPT_REVIEW_REQUESTED, SCRIPT_APPROVED, SCRIPT_REAPPROVED, SCRIPT_REJECTED]
         traceId: { description: 이 기록을 남긴 요청이나 작업의 추적 ID, type: string, minLength: 1, maxLength: 128 }
         revisionNo: { description: revision 의 기록이 아니면 null, type: [integer, 'null'], minimum: 1 }
     ContentHistoryPage:
@@ -5275,6 +5355,89 @@ components:
       description: UNVERIFIED 는 검토나 권리 확인이 끝나지 않았거나 사실 주장이 아님, SUPPORTED 는 독립 원천 두 개나 공식 규격이 뒷받침, PARTIAL 은 일부만 뒷받침, CONTRADICTED 는 유효한 반증이 있음, INSUFFICIENT 는 근거 부족, UNAVAILABLE 은 원문이나 위치를 대조하지 못함, STALE 은 원문이 교체됐거나 만료됨
       type: string
       enum: [UNVERIFIED, SUPPORTED, PARTIAL, CONTRADICTED, INSUFFICIENT, UNAVAILABLE, STALE]
+    ClaimTarget:
+      description: 주장을 잇는 문구의 종류
+      type: string
+      enum: [TITLE, NARRATION, CAPTION]
+    NoClaimReason:
+      description: 문구가 사실 주장이 아닌 까닭. 의견, 질문, 가정, 비유, 연출(인사나 전환)
+      type: string
+      enum: [OPINION, QUESTION, ASSUMPTION, ANALOGY, DIRECTION]
+    ClaimLinksReplace:
+      type: object
+      additionalProperties: false
+      required: [researchRevision, entries]
+      properties:
+        researchRevision: { description: 주장이 있는 조사 회차, type: integer, minimum: 1, maximum: 2147483647 }
+        entries:
+          description: 연결 전체. 순서는 상관없고, 보내지 않은 문구는 미연결이다
+          type: array
+          maxItems: 1210
+          items: { $ref: '#/components/schemas/ClaimLinkEntry' }
+    ClaimLinkEntry:
+      description: 문구 하나에 주장 하나를 잇거나, 그 문구가 사실 주장이 아니라고 적는다. 주장이 여럿이면 항목을 나눈다. null 은 보내지 않은 것과 같다
+      type: object
+      additionalProperties: false
+      required: [target]
+      properties:
+        target: { $ref: '#/components/schemas/ClaimTarget' }
+        sceneSeq: { description: 장면의 seq. TITLE 에는 적지 않고 나머지는 필수, type: [integer, 'null'], minimum: 1, maximum: 60 }
+        claimId:
+          description: claimVersion 과 함께 적는다
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
+        claimVersion: { type: [integer, 'null'], minimum: 1, maximum: 2147483647 }
+        noClaimReason:
+          description: claimId 가 없으면 필수이고, 있으면 적지 않는다
+          oneOf: [{ $ref: '#/components/schemas/NoClaimReason' }, { type: 'null' }]
+    ClaimLinks:
+      type: object
+      required: [revisionId, contentVersion, setNo, researchRevision, latestResearchRevision, checkedAt, claims, phrases]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        contentVersion: { description: 묶음보다 먼저 읽은 콘텐츠의 버전. 다음 저장의 If-Match 로 보낸다, type: integer, minimum: 1 }
+        setNo: { description: 이 revision 에 저장한 몇 번째 묶음인지. 저장한 적이 없으면 null, type: [integer, 'null'], minimum: 1 }
+        researchRevision: { description: 묶음이 고정한 조사 회차. 묶음이 없으면 null, type: [integer, 'null'], minimum: 1 }
+        latestResearchRevision: { description: 주제의 가장 최근 조사 회차. researchRevision 보다 크면 이 연결로는 근거를 승인할 수 없다. 조사한 적이 없으면 null, type: [integer, 'null'], minimum: 1 }
+        checkedAt: { description: 검증 상태를 계산한 시각, $ref: '#/components/schemas/UtcInstant' }
+        claims:
+          description: 묶음이 이은 주장. 여러 문구에 이어도 한 번만 있고, 조사 회차에 저장된 순서다. 이은 것이 없으면 비어 있다
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/LinkedClaim' }
+        phrases:
+          description: 제목 다음에 장면마다 내레이션, 자막
+          type: array
+          minItems: 3
+          maxItems: 121
+          items: { $ref: '#/components/schemas/ClaimLinkPhrase' }
+    ClaimLinkPhrase:
+      type: object
+      required: [target, sceneSeq, status, noClaimReason, claimIds]
+      properties:
+        target: { $ref: '#/components/schemas/ClaimTarget' }
+        sceneSeq: { description: TITLE 이면 null, type: [integer, 'null'], minimum: 1, maximum: 60 }
+        status: { description: UNLINKED 는 아직 표시하지 않음, NO_CLAIM 은 사실 주장이 아니라고 적음, LINKED 는 주장에 이음, type: string, enum: [UNLINKED, NO_CLAIM, LINKED] }
+        noClaimReason:
+          description: NO_CLAIM 에만 있다
+          oneOf: [{ $ref: '#/components/schemas/NoClaimReason' }, { type: 'null' }]
+        claimIds:
+          description: 이은 주장. 내용과 검증 상태는 claims 에 있다. LINKED 가 아니면 비어 있다
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/Uuid' }
+    LinkedClaim:
+      description: 묶음이 고정한 회차의 주장
+      type: object
+      required: [claimId, version, statement, scope, type, verificationStatus]
+      properties:
+        claimId: { $ref: '#/components/schemas/Uuid' }
+        version: { type: integer, minimum: 1 }
+        statement: { type: string, minLength: 1, maxLength: 2000 }
+        scope: { description: 주장이 성립하는 범위, type: string, minLength: 1, maxLength: 1000 }
+        type: { $ref: '#/components/schemas/ClaimType' }
+        verificationStatus:
+          description: 근거를 승인할 때와 같은 판정. 회차를 저장한 뒤 교체된 원문도 봐서, getTopicResearch 가 SUPPORTED 인 주장이 여기서는 STALE 일 수 있다
+          $ref: '#/components/schemas/VerificationStatus'
     TopicResearch:
       type: object
       required: [topicId, latestRevision, research]

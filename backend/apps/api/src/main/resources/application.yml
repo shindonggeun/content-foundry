@@ -88,6 +88,9 @@ foundry:
     access-key: ${STORAGE_ACCESS_KEY:}
     secret-key: ${STORAGE_SECRET_KEY:}
     final-delete-enabled: ${STORAGE_FINAL_DELETE_ENABLED:false}
+  claim-links:
+    # 대본의 주장 연결을 저장하는 요청을 받을지. worker 와 web 까지 연결을 아는 버전으로 바꾼 뒤에 켠다. API 만 읽는다
+    save-enabled: ${CLAIM_LINKS_SAVE_ENABLED:false}
   chatgpt:
     # 토큰 파일을 둘 절대 경로. 비어 있으면 OS 사용자별 기본 폴더다(CredentialFile)
     token-dir: ${CHATGPT_TOKEN_DIR:}

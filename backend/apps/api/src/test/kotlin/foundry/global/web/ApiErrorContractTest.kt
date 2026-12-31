@@ -387,6 +387,33 @@ class ApiErrorContractTest @Autowired constructor(
         assertError(500, "INTERNAL_ERROR", startResearch("""{"subjectVersion":0}"""))
     }
 
+    @Test
+    fun `claim links are checked before they are looked up`() {
+        val id = "${UUID.randomUUID()}"
+        fun put(entries: String, research: String = "1") = request(
+            port, "PUT", "/api/v1/revisions/$id/claim-links", *admin.headers, "If-Match", "\"1\"",
+            body = """{"researchRevision":$research,"entries":$entries}""",
+        )
+        listOf("null", "{}", "\"\"").forEach {
+            assertError(400, "VALIDATION_FAILED", put(it, research = "0"), "/researchRevision", "/entries")
+        }
+        val wrong = mapOf(
+            "1" to listOf(""),
+            "{}" to listOf("/target", "/sceneSeq", "/noClaimReason"),
+            """{"target":"TITLE","sceneSeq":1,"noClaimReason":"OPINION"}""" to listOf("/sceneSeq"),
+            """{"target":"BODY","sceneSeq":61,"claimId":"A","claimVersion":0}""" to listOf("/target", "/sceneSeq", "/claimId", "/claimVersion"),
+            """{"target":"CAPTION","claimId":"$id"}""" to listOf("/sceneSeq", "/claimVersion"),
+            """{"target":"CAPTION","sceneSeq":1,"claimId":"$id","claimVersion":1,"noClaimReason":"OPINION"}""" to listOf("/noClaimReason"),
+            """{"target":"CAPTION","sceneSeq":1,"noClaimReason":"FACT","note":"a"}""" to listOf("/noClaimReason", "/note"),
+        )
+        val paths = wrong.values.flatMapIndexed { index, names -> names.map { "/entries/$index$it" } }
+        assertError(400, "VALIDATION_FAILED", put("${wrong.keys}"), *paths.toTypedArray())
+        val title = """{"target":"TITLE","sceneSeq":null,"claimId":null,"claimVersion":null,"noClaimReason":"OPINION"}"""
+        assertError(400, "VALIDATION_FAILED", put("${List(1211) { """{"target":"TITLE"}""" }}"), "/entries", *Array(99) { "/entries/$it/noClaimReason" })
+        // H2 에는 테이블이 없어 형식을 지나면 500 이다
+        assertError(500, "INTERNAL_ERROR", put("[$title]"))
+    }
+
     /** 계약의 schema 로 적지 않은 글자다. 여기서 걸리지 않으면 DB 가 거절해 500 이 된다. */
     @Test
     fun `script notes hold only what can be stored`() {

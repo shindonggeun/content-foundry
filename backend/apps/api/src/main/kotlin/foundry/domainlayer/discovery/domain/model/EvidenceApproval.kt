@@ -87,8 +87,7 @@ private fun MutableList<String>.field(name: String, value: Any?) {
  * 있으면 막는다. 그 반증이 만료되거나 교체돼 `CONTRADICTED` 가 풀려도 같다. [omitted] 에 담지 못한 반박이 있으면 승인하는 사람이
  * 다 볼 수 없어 막는다.
  *
- * [current] 는 이 채널이 검토한 주소를 가장 최근에 읽은 원문 버전(`ReadPages.findCurrent`)이다. 회차에 고정된 교체 여부는
- * 봉인할 때의 값이라, 봉인한 뒤의 교체는 이것으로 본다. 주소가 없으면 교체된 것으로 본다.
+ * [current] 는 아래의 [verify] 와 같다.
  */
 fun ClaimPack.evidenceProblems(
     reviews: Collection<SourceReview>,
@@ -96,9 +95,8 @@ fun ClaimPack.evidenceProblems(
     current: Map<WebUrl, UUID>,
     now: Instant,
 ): Map<String, String> = buildMap {
-    val checked = reviews.map { it.replacedSince(current) }
     val refuting = reviews.filter { it.finding == EvidenceFinding.REFUTES }.map { it.key }.toSet()
-    verify(checked, now).claims.forEachIndexed { index, verdict ->
+    verify(reviews, current, now).claims.forEachIndexed { index, verdict ->
         val claim = claims[index]
         if (claim.subject.type == ClaimType.FACT && verdict.status != VerificationStatus.SUPPORTED) {
             put("claims/$index", "근거로 확인되지 않은 사실 주장입니다(${verdict.status})")
@@ -110,6 +108,13 @@ fun ClaimPack.evidenceProblems(
         put("omittedRefutations", "빠진 반박 ${omitted.total}개 가운데 ${omitted.claims.size}개만 볼 수 있습니다")
     }
 }
+
+/**
+ * 봉인한 뒤의 교체까지 본 판정. 회차에 고정된 교체 여부는 봉인할 때의 값이다. [current] 는 이 채널이 검토한 주소를 가장 최근에
+ * 읽은 원문 버전(`ReadPages.findCurrent`)이고, 주소가 없으면 교체된 것으로 본다.
+ */
+fun ClaimPack.verify(reviews: Collection<SourceReview>, current: Map<WebUrl, UUID>, now: Instant): PackVerdict =
+    verify(reviews.map { it.replacedSince(current) }, now)
 
 private fun SourceReview.replacedSince(current: Map<WebUrl, UUID>): SourceReview {
     val replaced = source.superseded || current[source.url] != key.sourceVersionId

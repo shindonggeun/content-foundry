@@ -21,6 +21,9 @@ interface ContentStore {
     /** 장면까지 읽는다. revision 이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findRevisionByMember(contentId: UUID, revisionNo: Int, userId: UUID): Revision?
 
+    /** [revisionId] 의 장면 수. 지난 revision 이어도 찾고, 이 채널에 없으면 null. 권한은 부르는 쪽이 확인한다. */
+    fun findSceneCount(channelId: UUID, revisionId: UUID): Int?
+
     /** 채널의 콘텐츠를 [after] 다음부터 [limit] 개까지. [after] 가 null 이면 처음부터, [state] 가 null 이면 모든 상태다. */
     fun findByChannel(
         channelId: UUID,

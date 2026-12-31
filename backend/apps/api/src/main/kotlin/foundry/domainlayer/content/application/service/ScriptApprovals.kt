@@ -16,6 +16,7 @@ import foundry.domainlayer.content.domain.model.NewScriptDecision
 import foundry.domainlayer.content.domain.model.ReapprovalReason
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.ScriptApproval
+import foundry.domainlayer.content.domain.model.ScriptSubject
 import foundry.domainlayer.content.domain.model.approvableWith
 import foundry.domainlayer.content.domain.model.reapprovalReason
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
@@ -165,9 +166,9 @@ class ScriptApprovals(
         return ScriptApprovalHistory(items, effective, reapproval)
     }
 
-    /** [revision] 을 지금 검수할 때의 해시. 조회가 검수할 사람에게 준다. 이 값으로 승인까지 할 수 있다는 뜻은 아니다. */
-    fun subjectHash(channelId: UUID, revision: RevisionSummary): String =
-        scriptSubjectHash(revision, findEvidence(channelId, revision))
+    /** [revision] 을 지금 검수할 때의 대상. 조회가 검수할 사람에게 준다. 이 값으로 승인까지 할 수 있다는 뜻은 아니다. */
+    fun subject(channelId: UUID, revision: RevisionSummary): ScriptSubject =
+        findEvidence(channelId, revision).let { ScriptSubject(scriptSubjectHash(revision, it), it) }
 
     /**
      * 콘텐츠의 지금 유효한 승인. 승인이 필요한 작업을 만드는 쪽이 같은 트랜잭션에서 먼저 부른다.

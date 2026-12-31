@@ -137,6 +137,11 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         }
     }
 
+    override fun findSceneCount(channelId: UUID, revisionId: UUID): Int? = jdbc
+        .sql("SELECT scene_count FROM content_revisions WHERE id = ? AND channel_id = ?")
+        .params(revisionId, channelId)
+        .query(Int::class.java).optional().getOrNull()
+
     override fun findByChannel(
         channelId: UUID,
         state: ContentState?,

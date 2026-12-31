@@ -78,7 +78,7 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
     /** 부르는 쪽의 트랜잭션에서 실행한다. */
     fun replaceLinks(
         entries: List<ClaimEntry>, researchRevision: Int = 1, revision: UUID = current.id, version: Int = this.version,
-    ): Content = claims.replace(channel, content, revision, version, researchRevision, entries, actor.userId, "trace")
+    ): Content = claims.replace(actor, channel, content, revision, version, researchRevision, entries, "trace")
 
     /** 커밋하고, 바뀐 현재 revision 과 버전을 기억한다. */
     fun change(action: () -> Content): RevisionSummary {
@@ -141,7 +141,7 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
     ): UUID {
         lateinit var decided: UUID
         val reviewed = NewScriptDecision(
-            decision, revision.revisionNo, approvals.subjectHash(channel, revision),
+            decision, revision.revisionNo, approvals.subject(channel, revision).hash,
             productionSettingsVersion = productionSettingsVersion,
         )
         val request = IdempotentRequest("decideScript", randomKey(), stableHash("test"))

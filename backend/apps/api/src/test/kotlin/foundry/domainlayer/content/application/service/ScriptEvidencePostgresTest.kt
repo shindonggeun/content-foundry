@@ -313,7 +313,7 @@ class ScriptEvidencePostgresTest @Autowired constructor(
     fun `evidence rejected during the decision leaves an approval that is not effective`() {
         script.decideEvidence()
         jdbc.setContentState(script.content, ContentState.AWAITING_SCRIPT_REVIEW)
-        val reviewed = NewScriptDecision(APPROVE, revision.revisionNo, approvals.subjectHash(channel, revision))
+        val reviewed = NewScriptDecision(APPROVE, revision.revisionNo, approvals.subject(channel, revision).hash)
         lateinit var approval: UUID
         approvals.decide(actor, revision.id, reviewed, IdempotentRequest("approveScript", randomKey(), hash(null)), "trace") {
             CompletableFuture.runAsync { script.decideEvidence(REJECT) }.get(10, TimeUnit.SECONDS)

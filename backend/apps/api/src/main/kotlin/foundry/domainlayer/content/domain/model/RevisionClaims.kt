@@ -67,7 +67,7 @@ fun claimLinksHash(links: ClaimLinks): String {
 
 /**
  * 장면이 [sceneCount] 개인 revision 에 저장할 수 없는 이유. 이름은 `entries/3` 처럼 받은 목록의 위치다. 문제가 없으면
- * 비어 있다. 주장이 그 조사 회차에 있는지는 여기서 알 수 없어 저장할 때 DB 가 막는다.
+ * 비어 있다. 주장이 그 조사 회차에 있는지는 여기서 알 수 없어 discovery 의 유스케이스가 함께 본다.
  */
 fun List<ClaimEntry>.problems(sceneCount: Int): Map<String, String> {
     val places = claimPlaces(sceneCount).toSet()
@@ -117,7 +117,7 @@ private fun Map<ClaimPlace, String>.inScene(place: ClaimPlace): List<String> =
     filterKeys { it.sceneSeq == place.sceneSeq }.values.toList()
 
 /** 주장을 이을 수 있는 자리 전부. 제목 다음에 장면마다 내레이션, 자막이 온다. */
-private fun claimPlaces(sceneCount: Int): List<ClaimPlace> = listOf(ClaimPlace(ClaimTarget.TITLE)) +
+fun claimPlaces(sceneCount: Int): List<ClaimPlace> = listOf(ClaimPlace(ClaimTarget.TITLE)) +
     (1..sceneCount).flatMap { listOf(ClaimPlace(ClaimTarget.NARRATION, it), ClaimPlace(ClaimTarget.CAPTION, it)) }
 
 private fun RevisionDraft.phrases(): Map<ClaimPlace, String> = claimPlaces(scenes.size)

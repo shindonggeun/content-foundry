@@ -21,19 +21,19 @@ V29의 조사 회차는 `(channel_id, topic_id, research_revision)`으로 구분
 
 ## 대본 문구와의 연결
 
-대본의 어느 문구가 어느 주장에 기대는지는 content의 `revision_claim_sets`와 `revision_claims`(V34)에 둔다([ADR-076](decisions.md)). 저장하는 서비스는 있지만 **부르는 REST가 아직 없어 운영에서는 묶음이 생기지 않는다.** 묶음이 없는 콘텐츠의 편집, 승인, 작업은 예전과 같다.
+대본의 어느 문구가 어느 주장에 기대는지는 content의 `revision_claim_sets`와 `revision_claims`(V34)에 둔다([ADR-076](decisions.md)). 저장과 조회의 규칙은 [계약](contracts.md#주장-연결)에 있다. **저장은 `CLAIM_LINKS_SAVE_ENABLED`를 켠 환경에서만 받는다.** 묶음이 없는 콘텐츠의 편집, 승인, 작업은 예전과 같다.
 
 - 문구는 제목, 장면의 내레이션, 장면의 자막이다. 한 문구에 주장을 10개까지 잇거나, 사실 주장이 아니라고 `OPINION`, `QUESTION`, `ASSUMPTION`, `ANALOGY`, `DIRECTION` 가운데 하나를 적는다. 아무것도 적지 않은 문구는 미연결이다.
 - 묶음은 현재 revision에 다음 번호로 붙이고 연결 전체를 담는다. 번호가 가장 큰 묶음이 지금 연결이며, 연결을 모두 지우는 것도 0건짜리 새 묶음이다. 앞의 묶음은 남는다.
 - 묶음 하나가 봉인한 조사 회차 하나를 고정한다. 조사 회차가 없는 주제의 콘텐츠는 묶음을 만들 수 없다. 가장 최근 회차가 아니어도 받는다.
-- 연결은 주장이 `SUPPORTED`라는 뜻이 아니다. 판정은 저장하지 않으며 그 회차로 `ValidateClaimPack`이 읽을 때 계산한다.
+- 연결은 주장이 `SUPPORTED`라는 뜻이 아니다. 판정은 저장하지 않고 조회할 때 계산한다. discovery의 `ScriptClaimService`가 근거를 승인할 때와 같은 함수로 봉인한 뒤 교체된 원문까지 본다.
 - `RevisionClaimStore.append`는 `ContentStore.lock`으로 콘텐츠를 잠근 트랜잭션에서 부른다.
 
-`RevisionClaims.replace`가 현재 revision의 연결 전체를 바꾼다([ADR-077](decisions.md)). 권한, 봉인한 회차인지, 주장이 그 회차에 있는지는 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
+`RevisionClaims.replace`가 현재 revision의 연결 전체를 바꾼다([ADR-077](decisions.md)). content는 discovery를 참조하지 않으므로, 봉인한 회차인지와 주장이 그 회차에 있는지는 `ScriptClaimService`가 먼저 확인해 422로 답한다.
 
-1. 콘텐츠를 잠그고 부르는 쪽이 본 `contents.version`과 revision을 비교한다. 다르면 409 `VERSION_CONFLICT`다. 같은 버전을 본 두 사람 가운데 뒤에 저장한 쪽도 여기서 멈춘다.
+1. 콘텐츠를 잠그고 `EDITOR` 이상인지 다시 확인한다. 기다리는 사이 역할이 바뀌었을 수 있다. 그다음 부르는 쪽이 본 `contents.version`과 revision을 비교한다. 다르면 409 `VERSION_CONFLICT`다. 같은 버전을 본 두 사람 가운데 뒤에 저장한 쪽도 여기서 멈춘다.
 2. 저장할 수 없는 연결이면 422다. 위치는 정렬하기 전, 보낸 순서의 `entries/3`이다.
-3. 주제, 회차, 연결이 지금 묶음과 같으면 상태와 관계없이 아무것도 쓰지 않는다. 승인도 유지된다. 묶음이 없던 revision에 0건을 저장하면 새 묶음이다.
+3. 주제, 회차, 연결이 지금 묶음과 같으면 상태와 관계없이 아무것도 쓰지 않는다. 승인도 유지된다. 묶음이 없던 revision에 0건을 저장하는 것도 같다. 묶음을 만들면 이은 것 없이 근거 승인만 필요해지고, 묶음은 지울 수 없어 되돌리지 못한다.
 4. 다음 번호의 묶음을 넣고 `contents.version`을 1 올린다. 상태는 새 revision을 저장할 때와 같은 [표](contracts.md#콘텐츠-상태)를 따라 검수를 요청한 뒤였다면 `SCRIPT_READY`로 돌아가고, 비공개 업로드 이후는 409 `CONTENT_STATE_CONFLICT`다. revision과 장면 ID, 장면 영상은 그대로다. 감사 기록 `REVISION_CLAIMS_SAVED`를 남긴다.
 
 묶음이 있는 revision의 승인 해시는 `approval-script-v3`다. `approval-script-v3`, `revisionId`, revision ID, `contentHash`, 내용 해시, `claimSetNo`, 묶음 번호, `claimLinksHash`, 저장된 `links_hash`, `evidenceApprovalId`, 유효한 근거 승인의 ID를 이 순서로 넣은 `stableHash`다. 유효한 근거 승인이 없으면 마지막 이름과 값을 함께 뺀다. 그래서 연결을 붙이거나 바꾸거나 비우면 앞의 승인은 무효이고, 앞의 연결로 되돌려도 번호가 달라 다시 검수한다. 그 승인을 적은 `READY` 작업은 수락할 때 `BLOCKED`와 `APPROVAL_STALE`이 된다. 묶음이 없으면 `approval-script-v1` 그대로다. 해시는 묶음까지 담은 `RevisionSummary`와 근거 승인의 ID로만 계산하고, 묶음은 승인, 현재 revision과 같은 SQL 문장에서 읽는다. 근거 승인과의 관계는 [대본 승인과의 결합](#대본-승인과의-결합)에 있다.
@@ -58,7 +58,7 @@ DB는 앱을 거치지 않은 행도 다음 이름으로 거절한다.
 
 ## 조사 회차의 승인 기록
 
-주제의 가장 최근 회차에 내린 승인과 반려는 content의 `approvals`에 `kind = 'EVIDENCE'`로 쌓는다(V35, [ADR-079](decisions.md)). 연결 묶음이 있는 대본의 승인과 작업은 이 기록이 유효할 때만 진행한다. 결정은 [근거 승인 API](contracts.md#근거-승인)로 적는다. 연결 묶음을 저장하는 API는 아직 없어, 지금 근거를 승인하거나 반려해도 대본과 작업은 바뀌지 않는다.
+주제의 가장 최근 회차에 내린 승인과 반려는 content의 `approvals`에 `kind = 'EVIDENCE'`로 쌓는다(V35, [ADR-079](decisions.md)). 연결 묶음이 있는 대본의 승인과 작업은 이 기록이 유효할 때만 진행한다. 결정은 [근거 승인 API](contracts.md#근거-승인)로 적는다.
 
 `subject_id`와 `topic_id`는 주제, `subject_version`은 조사 회차, `decision_no`는 그 주제에 내린 결정의 순번이다. 다른 도메인은 `EvidenceDecisions`로 쓰고 읽는다. 쓰기는 주제를 `FOR UPDATE`로 잠근 트랜잭션에서 부르고, 권한, 최근 회차, 해시, 판정은 부르는 쪽이 먼저 확인한다.
 
@@ -171,7 +171,7 @@ API에는 migration이 없다. **[#336](https://github.com/shindonggeun/content-
 | 함께 떠 있는 이미지 | 생기는 일 |
 | --- | --- |
 | #336보다 앞의 api | 읽기의 시각은 V39의 기본값이 채워 순서가 맞는다. 승인과 반려는 404다 |
-| #345보다 앞의 api와 worker | 근거를 보지 않고 대본을 승인하고 작업을 수락한다. 연결 묶음이 있는 대본만 해당하고 연결을 저장하는 API가 없는 지금은 0건이다 |
+| #345보다 앞의 api와 worker | 근거를 보지 않고 대본을 승인하고 작업을 수락한다. 연결 묶음이 있는 대본만 해당하고, 연결의 저장을 켜기 전에는 0건이다 |
 | #345부터 이 API 앞까지의 api | 승인과 반려가 404다. 조회 응답에 새 필드 넷이 없다. 저장된 결정과 유효 판정은 같다 |
 
 마지막 줄은 이 API를 배포하는 동안에도 생긴다. 화면은 필드가 없으면 승인할 수 있다고 보지 않고 다시 조회한다. 조회가 200이고 새 필드가 있는데 승인만 404면 같은 `Idempotency-Key`로 다시 보낸다. 결정이 두 번 적히지 않는다. 조회도 404면 없는 주제이거나 멤버가 아니므로 다시 보내지 않는다.
@@ -180,7 +180,7 @@ API에는 migration이 없다. **[#336](https://github.com/shindonggeun/content-
 
 ### 대본 승인 결합의 배포
 
-대본 승인을 근거 승인에 묶는 버전에는 migration이 없다. 배포하기 전에 `SELECT count(*) FROM revision_claim_sets`가 0인지 확인한다. 연결을 저장하는 REST를 연 적이 없으면 0이고, 0이면 `approval-script-v2`로 적힌 승인도 없어 무효가 될 승인이 없다.
+대본 승인을 근거 승인에 묶는 버전에는 migration이 없다. 배포하기 전에 `SELECT count(*) FROM revision_claim_sets`가 0인지 확인한다. 연결의 저장을 켠 적이 없으면 0이고, 0이면 `approval-script-v2`로 적힌 승인도 없어 무효가 될 승인이 없다.
 
 **연결 묶음이 생긴 뒤에는 이전 이미지로 바로 되돌리지 않는다.** 아래 순서로 되돌린다. 순서를 지키지 않으면 이미지에 따라 다음이 생긴다.
 
@@ -189,7 +189,7 @@ API에는 migration이 없다. **[#336](https://github.com/shindonggeun/content-
 | [#314](https://github.com/shindonggeun/content-foundry/pull/314)부터 이 버전 앞까지. `approval-script-v2`를 계산한다 | v3로 받은 승인은 모두 무효라 그 작업은 `BLOCKED`가 되고 취소만 된다. 근거 승인을 보지 않고 v2 승인을 새로 적고 그 작업을 실행한다. 새 버전을 다시 올리면 이 승인은 무효다 |
 | #314보다 앞. `approval-script-v1`만 계산한다 | 연결을 붙이기 전에 받은 v1 승인을 다시 유효하다고 보아 그 승인을 적은 작업을 실행한다. 연결을 보지 않은 채 승인하고, 편집하면 연결을 잇지 않는다 |
 
-1. 연결을 저장하는 요청을 먼저 막는다. 막지 않으면 대상을 찾은 뒤에 붙인 연결을 놓친다. 막는 방법은 연결 API를 여는 PR이 정한다. 그다음 대상을 찾는다.
+1. [연결의 저장을 끄고](#연결-저장-켜기와-끄기) 저장이 409인 것을 확인한다. 막지 않으면 대상을 찾은 뒤에 붙인 연결을 놓친다. 그다음 대상을 찾는다.
 
    ```sql
    SELECT DISTINCT c.channel_id, c.id FROM contents c
@@ -198,11 +198,29 @@ API에는 migration이 없다. **[#336](https://github.com/shindonggeun/content-
    ```
 
 2. 그 콘텐츠의 끝나지 않은 작업을 취소하고 콘텐츠를 [보관](contracts.md#채널과-콘텐츠-보관-176)한다. 끝나지 않은 작업이 있으면 보관이 거절되고, 보관한 동안에는 이전 앱이 편집, 승인, 작업 생성을 시도해도 DB가 거절한다. 외부 요청이 남은 작업은 `NEEDS_RECONCILIATION`이 되므로 대조를 끝내야 보관할 수 있다.
-3. 1번의 조회가 0건인지 다시 확인하고 api와 모든 worker를 함께 되돌린다. 되돌린 동안 이 콘텐츠를 복원하지 않는다.
-4. 새 버전을 다시 올린 뒤 복원한다. 연결이 있는 revision이 v1이나 v2로 받은 승인은 무효이고 묶음은 그대로 남아 있다. 보관하지 않은 채 이전 앱에서 편집했다면 그 revision에는 묶음이 없으므로 다시 연결하고 검수한다.
+3. 1번의 조회가 0건인지 다시 확인하고 api와 모든 worker를 함께 되돌린다. API는 [수동 실행](infra-integration.md#수동-실행과-격리-검증)의 `DEPLOY_COMMIT`에 되돌릴 SHA를 적고, orchestrator와 worker는 [작업 역할 되돌리기](infra-integration.md#작업-역할-되돌리기)를 따른다. [`deploy.sh`](../scripts/jenkins/deploy.sh)는 orchestrator만 떠 있어도 API를 바꾸지 않으므로, orchestrator가 남은 이벤트를 모두 처리한 뒤 멈추고 API를 바꾼다.
 
-같은 이유로 연결을 저장하는 API는 v3를 계산하는 버전이 api와 모든 worker에 배포된 뒤에 연다. 먼저 열면 v2를 계산하는 worker가 정상 승인의 작업까지 막고, v1만 계산하는 worker는 무효인 승인으로 작업을 수락한다.
+   되돌린 동안에는 **연결 묶음이 있는 콘텐츠를 하나도 복원하지 않는다.** 2번에서 보관한 것만이 아니라 전부터 보관돼 있던 것도 같다. `SELECT DISTINCT content_id FROM revision_claim_sets`로 찾는다.
+
+4. 새 버전을 api와 모든 worker에 다시 올린 뒤 복원한다. 저장은 [조건](#연결-저장-켜기와-끄기)을 다시 확인하고 켠다. 연결이 있는 revision이 v1이나 v2로 받은 승인은 무효이고 묶음은 그대로 남아 있다. 보관하지 않은 채 이전 앱에서 편집했다면 그 revision에는 묶음이 없으므로 다시 연결하고 검수한다.
+
+### 연결 저장 켜기와 끄기
+
+연결의 저장은 `CLAIM_LINKS_SAVE_ENABLED`로 연다. API만 읽고 기본값은 꺼짐이다. 자동 배포는 API와 웹만 바꾸고 worker는 바꾸지 않기 때문이다. 다음을 모두 확인한 뒤에 켠다.
+
+- v3를 계산하는 버전(#345부터)이 api와 모든 worker에 배포됐다. 이미지 버전으로 확인한다. 먼저 켜면 v2를 계산하는 worker가 정상 승인의 작업까지 막고, v1만 계산하는 worker는 무효인 승인으로 작업을 수락한다.
+- 대본 검수 화면이 주장 연결과 미연결 문구를 보여 주는 web이 배포됐다. 먼저 켜면 검수자가 연결을 보지 못한 채 승인한다.
+
+값만 바꿔서는 떠 있는 API에 닿지 않는다. 켤 때와 끌 때 모두 API를 다시 배포한다.
+
+1. Vault `kv/content-foundry/backend/prod/env`의 값을 문자열 `"true"`나 `"false"`로 바꾼다. 불리언으로 저장하면 [`vault-env.sh`](../scripts/jenkins/vault-env.sh)가 배포를 멈춘다.
+2. orchestrator와 worker를 [작업을 비워 멈춘다](infra-integration.md#올리는-순서). API를 배포하는 서버에 하나라도 떠 있으면 [`deploy.sh`](../scripts/jenkins/deploy.sh)가 교체를 거절한다.
+3. API 배포를 [수동으로 실행](infra-integration.md#수동-실행과-격리-검증)하고 `DEPLOY_COMMIT`에 지금 떠 있는 SHA를 적는다. 자동 배포는 [같은 SHA를 건너뛴다](../scripts/jenkins/plan.sh). 비워 두면 아직 배포하지 않은 `main`의 변경도 함께 나간다.
+4. `EDITOR` 이상이 지금 연결을 그대로 다시 저장해 본다. 연결한 적이 없는 대본이면 빈 목록을 보낸다. 켜졌으면 200, 꺼졌으면 저장이 꺼져 있다는 409 `CONTENT_STATE_CONFLICT`이고, 어느 쪽이든 쓰는 것이 없다.
+5. orchestrator와 worker를 다시 띄운다. 이전 버전으로 되돌리려고 껐으면 [되돌리는 순서](#대본-승인-결합의-배포)로 이어 간다.
+
+**끄는 것은 되돌리기 직전의 짧은 단계다.** 조회와, 편집할 때 앞의 연결을 잇는 것은 그대로지만 연결한 대본을 새 회차로 다시 이을 수 없다. 끈 동안 새 회차가 생기거나 근거가 만료되면 그 대본의 승인이 끝나고, 다시 켜기 전에는 풀 수 없다.
 
 ## 후속 작업
 
-조사 회차와 검증 상태의 [조회 API](contracts.md#조사-결과-조회)는 멤버 권한을 확인한다. 대화의 답변에 있는 주장은 [저장 API](contracts.md#답변의-주장을-조사-회차로-저장)가 새 회차로 넣고, 검토자의 입력은 [원문 검토 API](contracts.md#원문-검토-저장)가 다음 회차로 넣는다. 두 경로 모두 같은 주장, 원문 버전, 위치의 검토와 파일 연결을 잇는다. 답변이 이어 쓰는 주장의 반박 근거를 빠뜨리면 자동으로 붙이고, 고치거나 뺀 주장의 반박은 조회 응답의 `omittedRefutations`로 보여 준다. 이 목록까지 묶어 [근거를 승인하는 API](contracts.md#근거-승인)가 있다. 잘못 정한 원천의 정정, 조사 작업의 검색과 원문 수집은 별도 단계다. 대본 연결을 저장하는 API와 문구별 판정 조회도 아직 없다. 승인 전에는 근거 묶음과 조사 회차를 고정하고, 이후 실행 직전에는 원문 교체·권리·만료를 다시 확인해야 한다. 조사 회차와 검토를 저장하는 경로는 공급사, 작업 큐, 승인 및 공개 상태를 변경하지 않는다.
+조사 회차와 검증 상태의 [조회 API](contracts.md#조사-결과-조회)는 멤버 권한을 확인한다. 대화의 답변에 있는 주장은 [저장 API](contracts.md#답변의-주장을-조사-회차로-저장)가 새 회차로 넣고, 검토자의 입력은 [원문 검토 API](contracts.md#원문-검토-저장)가 다음 회차로 넣는다. 두 경로 모두 같은 주장, 원문 버전, 위치의 검토와 파일 연결을 잇는다. 답변이 이어 쓰는 주장의 반박 근거를 빠뜨리면 자동으로 붙이고, 고치거나 뺀 주장의 반박은 조회 응답의 `omittedRefutations`로 보여 준다. 이 목록까지 묶어 [근거를 승인하는 API](contracts.md#근거-승인)가 있다. 대본의 문구는 [주장 연결 API](contracts.md#주장-연결)로 잇고 문구별 판정도 거기서 읽는다. 잘못 정한 원천의 정정, 조사 작업의 검색과 원문 수집은 별도 단계다. 승인 전에는 근거 묶음과 조사 회차를 고정하고, 이후 실행 직전에는 원문 교체·권리·만료를 다시 확인해야 한다. 조사 회차와 검토를 저장하는 경로는 공급사, 작업 큐, 승인 및 공개 상태를 변경하지 않는다.
