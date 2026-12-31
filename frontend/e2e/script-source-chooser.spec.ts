@@ -377,7 +377,7 @@ for (const width of [360, 1280]) {
     await paste.click();
     await expect(raw).toHaveValue('');
     await raw.fill('별을 봅니다.');
-    await page.getByRole('button', { name: '편집 초안 만들기' }).click();
+    await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
     await toggle.click();
     await expect(conversation).toContainText(threads[1].title);
     await expect(conversation).not.toContainText(threads[0].title);

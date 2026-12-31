@@ -432,7 +432,7 @@ it('연결된 대화가 없어도 일반 글의 편집 초안에서 채널 양�
   renderApp(<ScriptsPage />);
   fireEvent.click(await screen.findByText('대본 붙여넣기'));
   change(screen.getByLabelText('대본 원문'), '일반 글 초안');
-  fireEvent.click(screen.getByText('편집 초안 만들기'));
+  fireEvent.click(screen.getByText('다음 · 장면 검토하기'));
   fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
   await screen.findByText('이 콘텐츠에 연결된 대화가 없습니다.');
   await screen.findByRole('option', { name: /인터뷰 양식/ });

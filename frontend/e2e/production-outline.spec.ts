@@ -30,7 +30,7 @@ const narration = (n: number) => `관측 지점 ${n}에서 지구를 봅니다.\
 const common = '9:16 · 1080×1920 · 30fps · 목표 79초\n남색과 금빛을 사용하고 위성 디자인을 동일하게 유지한다.';
 const visual = (n: number) => `푸른 바다 위의 위성 ${n}호를 따라 카메라가 이동한다.`;
 const outline = [
-  '## 제목 후보', '- 우주에서 바라본 지구', '## 공통 제작 지침', common,
+  '## 제목 후보', '- 우주에서 바라본 지구', '- ' + '띄어쓰기없는긴제목'.repeat(8), '## 공통 제작 지침', common,
   ...durations.map((seconds, index) => {
     const start = durations.slice(0, index).reduce((a, b) => a + b, 0);
     return [
@@ -67,9 +67,20 @@ for (const width of [360, 1280]) {
     await expect(preview.getByText('바람 소리').first()).toBeVisible();
     await expect(preview.getByRole('heading', { name: /^장면 / })).toHaveCount(11);
     await expectNoOverflow(page);
-    await preview.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
     const title = page.getByRole('textbox', { name: '대본 제목', exact: true });
     await expect(title).toHaveValue('지구 관측');
+    await title.fill('먼저 적은 제목');
+    await page.reload();
+    await expect(title).toHaveValue('먼저 적은 제목');
+    const candidate = preview.getByRole('button', { name: '제목으로 사용 · 우주에서 바라본 지구', exact: true });
+    await candidate.click();
+    await expect(candidate).toHaveAttribute('aria-pressed', 'true');
+    await expect(title).toHaveValue('우주에서 바라본 지구');
+    await expectNoOverflow(page);
+    await preview.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
+    await expect(title).toHaveCount(1);
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue('우주에서 바라본 지구');
     await title.fill('내가 정한 제목');
     await page.reload();
     await expect(raw).toHaveValue(outline);

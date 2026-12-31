@@ -186,6 +186,16 @@ export function readPasteWork(text: string): PasteWork | null {
   }
 }
 
+/** 비운 제목도 사용자가 정한 값이다. 고친 적이 없거나 형식이 깨졌으면 null 이다. */
+export function readPasteTitle(text: string): string | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'string' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 export function readPasteReceipt(text: string): PasteReceipt | null {
   try {
     const value = JSON.parse(text) as PasteReceipt;
