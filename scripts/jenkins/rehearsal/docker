@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# 가짜 Docker. 이미지 ID, 태그, 라벨과 실행 중인 이미지만 파일로 흉내 낸다. API와 웹 상태는 따로 둔다.
+set -euo pipefail
+images="$FIX/images"
+case "$1" in
+  run) cat >/dev/null < /dev/null; echo 'rehearsal dump' ;;
+  ps)
+    service=${4##*=}
+    if [[ -f "$FIX/running/$service" ]]; then echo aabb; fi ;;
+  inspect) cat "$FIX/running/content-foundry-$TARGET" ;;
+  image) cat "$images/$5.revision" ;;
+  tag) echo "$2" > "$images/$3.tag" ;;
+  build)
+    # docker build --pull --label L -f F -t 이미지 소스
+    tag=$8 source=$9
+    echo "build $TARGET $REVISION" >> "$FIX/events"
+    id="sha256:$(printf '%s' "$tag-$RANDOM-$$" | sha256sum | cut -d' ' -f1)"
+    echo "$id" > "$images/$tag.tag"
+    echo "${4#*revision=}" > "$images/$id.revision"
+    find "$source" -name 'Rehearsal*' -printf '%f\n' | sort > "$images/$id.files"
+    while [[ -f "$FIX/hold-$TARGET" ]]; do sleep 0.2; done ;;
+  compose)
+    case "$6" in
+      up)
+        tag="${API_IMAGE:-${WEB_IMAGE:?}}"
+        cat "$images/$tag.tag" > "$FIX/running/content-foundry-$TARGET"
+        echo "up $TARGET $tag" >> "$FIX/events"
+        if [[ -f "$FIX/fail-start" && "$tag" != *:rollback-* ]]; then exit 1; fi ;;
+      logs) echo '가짜 기동 로그' ;;
+      *) exit 99 ;;
+    esac ;;
+  exec) if [[ "$TARGET" == api ]]; then echo 401; fi ;;
+  images) ;;
+  *) echo "허용하지 않은 docker 명령: $*" >&2; exit 99 ;;
+esac

@@ -208,7 +208,7 @@ Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main
 **자동 배포는 기본적으로 꺼져 있다.** [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)에서 `jenkins/README.md`의 API·웹 멀티브랜치 작업 정의와 원본 저장소 push 트리거를 검토한다. 실제 전환과 [운영 검증 #229](https://github.com/shindonggeun/content-foundry/issues/229)는 별도 승인이 필요하다.
 
 - Infra에서 신뢰한 원본 저장소의 `main`만 발견하고, 포크·PR 코드는 운영 노드와 credential에 접근할 수 없게 한다. 저장소 안의 Jenkinsfile 검사만으로 이 경계를 대신할 수 없다. 두 작업 모두 문서 변경까지 포함해 push를 받아야 한다. 오래된 작업이 생략돼도 새 push의 후속 실행이 큐에 남는지 확인한다.
-- 승인 뒤 작업 환경에 `CF_AUTO_DEPLOY=true`를 설정한 경우 단일 `jenkins.branch.BranchEventCause`만 자동으로 받는다. 인덱싱, 혼합 원인, 태그, 다른 브랜치와 자동 실행의 수동 파라미터는 거부한다. 전환 전 실제 SCM URL·시작 원인, 전체 Git 이력, 배포 노드의 공개 Git 및 GitHub Actions 읽기, curl·jq와 Vault 권한을 확인한다. 자동 실행을 끌 때는 설정을 해제하고 대기 목록을 확인한다. 교체 중인 실행을 강제 중단하지 않는다.
+- 승인 뒤 작업 환경에 `CF_AUTO_DEPLOY=true`를 설정한 경우 push로 시작한 빌드(`jenkins.branch.BranchEventCause`)만 자동으로 받는다. 대기 중 들어온 push 여러 개는 Jenkins가 한 빌드로 합쳐 원인을 여러 개 남기므로, push가 하나 이상이고 나머지도 push나 인덱싱이면 받는다. 인덱싱만 있는 빌드, 수동·예약이 섞인 빌드, 태그, 다른 브랜치와 자동 실행의 수동 파라미터는 거부한다. 전환 전 실제 SCM URL·시작 원인, 전체 Git 이력, 배포 노드의 공개 Git 및 GitHub Actions 읽기, curl·jq와 Vault 권한을 확인한다. 자동 실행을 끌 때는 설정을 해제하고 대기 목록을 확인한다. 교체 중인 실행을 강제 중단하지 않는다.
 - API와 웹이 함께 바뀔 때 공통 잠금은 동시 교체만 막는다. 서로의 이전 버전과 호환되지 않거나 API 선행이 필수인 변경은 자동 실행을 끈 채 기존 수동 순서를 따른다. 401 응답으로 계약 호환성까지 확인할 수 없다.
 
 #### 후보와 CI 판정
@@ -223,7 +223,7 @@ Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main
 
 운영자는 자동 트리거를 멈추고 대기 작업을 확인한 뒤 `Build with Parameters`에서 `DEPLOY_COMMIT`에 main 이력의 이전 SHA를 지정한다. 빈 값은 최신 main이다. 수동 실행은 누적 변경과 무관하게 교체하며, 지정 SHA에 한해 최신성 검사만 면제한다. CI, 공통 잠금, 백업, 작업 역할 및 기동 보호는 유지한다. `ROLLBACK_DRILL`은 수동 복귀 훈련용이다. 빌드 실패 시 로그에서 백업·역할·CI·기동·복귀 결과를 먼저 확인한다. 직전 이미지 복귀도 실패하면 [되돌리기](#되돌리기) 절차를 따른다.
 
-저장소 루트에서 Bash, Git, jq, Groovy 3으로 아래 시험을 실행한다. 임시 Git 이력, 가짜 GitHub 응답·Docker 명령과 Jenkins DSL을 사용한다. 실제 트리거, Jenkins 플러그인과 운영 연결은 검증하지 않는다.
+저장소 루트에서 Bash, Git, jq, Groovy 3으로 아래 시험을 실행한다. 임시 Git 이력, 가짜 GitHub 응답·Docker 명령과 Jenkins DSL을 사용한다.
 
 ```sh
 bash -n scripts/jenkins/wait-ci.sh
@@ -231,6 +231,12 @@ bash -n scripts/jenkins/deploy.sh
 bash scripts/jenkins/test-ci.sh
 bash scripts/jenkins/test-deploy.sh
 groovy scripts/jenkins/test-pipeline.groovy
+```
+
+파이프라인의 시작 조건, 잠금이나 배포 순서를 바꾸면 실제 Jenkins로도 확인한다. 아래 리허설은 임시 Jenkins 두 개를 루프백에만 띄우고 연속 머지와 실패·복귀를 나눠 돌린다. 커밋한 파일만 시험하며 약 2분 걸린다. Linux(GNU 도구)와 Java 21, curl, openssl이 더 필요하고, 처음에는 Jenkins와 플러그인을 인자로 준 폴더에 받는다. GitHub, CI, Vault, 백업 저장소와 Docker는 가짜이므로 운영의 트리거·플러그인 버전·연결은 #229에서 확인한다.
+
+```sh
+bash scripts/jenkins/rehearsal/rehearse.sh <저장소 밖의 폴더>
 ```
 
 ### 배포

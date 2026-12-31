@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# 가짜 GitHub Actions, Vault, S3. 그 밖의 주소는 거절한다.
+set -euo pipefail
+url= put=
+for arg in "$@"; do
+  case "$arg" in https://*) url=$arg ;; esac
+done
+case "$url" in
+  https://api.github.com/repos/shindonggeun/content-foundry/actions/workflows/*)
+    workflow=${url#*workflows/}; workflow=${workflow%%.yml*}; sha=${url##*head_sha=}
+    while [[ "$workflow" == backend-ci && -f "$FIX/hold-ci" ]]; do touch "$FIX/held-ci"; sleep 0.2; done
+    state=success
+    if [[ -f "$FIX/ci/$workflow-$sha" ]]; then state=$(< "$FIX/ci/$workflow-$sha"); fi
+    if [[ "$state" == error ]]; then exit 22; fi
+    jq -nc --arg sha "$sha" --arg state "$state" '{workflow_runs: (if $state == "missing" then [] else
+      [{head_sha:$sha, event:"push", head_branch:"main", head_repository:{full_name:"shindonggeun/content-foundry"},
+        status:(if $state == "pending" then "in_progress" else "completed" end),
+        conclusion:(if $state == "pending" then null else $state end)}] end)}' ;;
+  "$VAULT_ADDR"/v1/auth/approle/login) cat >/dev/null; echo '{"auth":{"client_token":"rehearsal-only"}}' ;;
+  "$VAULT_ADDR"/v1/auth/token/revoke-self) cat >/dev/null ;;
+  "$VAULT_ADDR"/v1/kv/data/*) cat >/dev/null; cat "$FIX/secret.json" ;;
+  https://s3.invalid/*)
+    if [[ -f "$FIX/backup-down" ]]; then echo '가짜 저장소 장애' >&2; exit 22; fi
+    while (( $# )); do if [[ "$1" == -T ]]; then put=$2; fi; shift; done
+    if [[ -n "$put" ]]; then stat -c %s "$put" > "$FIX/backup-size"; echo backup >> "$FIX/events"
+    else echo "Content-Length: $(< "$FIX/backup-size")"; fi ;;
+  *) echo "허용하지 않은 주소: $url" >&2; exit 99 ;;
+esac
