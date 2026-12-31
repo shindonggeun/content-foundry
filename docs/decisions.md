@@ -306,3 +306,15 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **영향**: 스키마 변경은 없다. production이 budget의 계정 선택과 원장 조회를 쓴다. 의존 표에는 이미 있다. 스위치를 끄면 새 접수만 막히고 접수한 제작은 끝까지 간다. 이전 버전으로 되돌려도 작업과 제작은 남고, 그 버전의 API는 영상이 없는 장면이 있는 제작을 다시 접수하지 못한다. 앞 제작이 보낸 열린 요청은 새 제작의 접수를 막지 않는다. 새 제작은 앞 결과를 쓰지 않으므로 그 장면은 한 번 더 만든다. 되돌린 동안 이전 API가 새 제작을 만들면 합성만 취소한다. 앞 제작의 `IMAGE`는 스스로 멈추지만 그것을 기다리던 `VIDEO`는 남으므로 취소한다.
 
 증거: `SceneIntakePostgresTest`, `FirstReviewToVideoTest`, `RoleStartupTest`. [접수 규칙](first-approval-production-plan.md#장면-작업의-접수) · [켜기와 끄기](infra-integration.md#장면-작업-켜기와-끄기) · [P3-55](verification-plan.md) · [P3-58](verification-plan.md)
+
+## ADR-100 · 완성본이 생기면 2차 확인을 알린다 (#53)
+
+2026-12-31 채택. 합성 작업이 완성본을 저장할 때 그 콘텐츠를 가리키는 `SECOND_REVIEW_READY`를 채널의 멤버에게 보낸다. 알림 종류와 형식은 ADR-043의 것을 그대로 쓴다.
+
+- **저장과 같은 트랜잭션에서 요청한다**: 완성본은 제작마다 하나이므로(`renders`의 유일 제약) 알림도 하나다. 작업을 다시 실행하거나 커밋 응답을 잃어도 늘지 않는다. 작업의 성공 이벤트로 보내면, 완성본을 적고 작업을 끝내지 못한 경우를 놓친다.
+- **알림을 적지 못하면 완성본도 적지 않는다**: `RENDER_NOT_SAVED`로 재시도하고, 다음 실행은 올려 둔 파일을 쓴다. 합성에는 외부 효과가 없어 다시 실행해도 비용이 들지 않는다.
+- **다음 제작은 다시 알린다**: 새 완성본은 사람이 다시 확인해야 한다.
+- **영향**: render가 notification을 참조한다. notification은 auth와 job만 참조해 순환이 없다. 이 요청이 `workflow.notifications.v1`로 나가는 첫 알림이므로, worker를 배포하기 전에 토픽과 orchestrator의 `Write`를 확인한다.
+- **되돌리기**: worker를 이전 이미지로 배포한다. 남은 요청은 그대로 알림이 된다. 이전 worker가 저장한 완성본은 알림 없이 2차 확인을 기다린다.
+
+증거: `FinalRenderHandlerTest`, `FirstReviewToVideoTest`. [P3-60](verification-plan.md)

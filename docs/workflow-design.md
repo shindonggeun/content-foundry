@@ -300,7 +300,7 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 ### 지금 구현된 범위
 
-- 알림을 요청하는 코드는 예산의 `QUOTA_OR_CREDIT` 하나다. 다른 종류의 요청은 각 기능의 이슈가 넣는다.
+- 알림을 요청하는 코드는 예산의 `QUOTA_OR_CREDIT`과 완성본 저장의 `SECOND_REVIEW_READY` 둘이다. 다른 종류의 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET`, `TOPIC_RESEARCH` 다섯이다. `NARRATION_LINE`([줄 음성](speech-narration.md#작업))과 `SCENE_ASSET`([장면 작업](first-approval-production-plan.md#장면-작업))은 저장소를 설정한 worker만 받는다. `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `TOPIC_RESEARCH`는 `RESEARCH_RUN_ON=worker`이고 검색이 켜진 worker만 받는다. API는 [접수를 켰을 때만](speech-narration.md#접수-켜기와-끄기) `NARRATION_LINE`을 만들고, [장면을 만드는 환경](first-approval-production-plan.md#장면-작업의-접수)에서만 `SCENE_ASSET`을 만든다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
 - 외부 효과가 있는 작업 종류는 `NARRATION_LINE`, `SCENE_ASSET`, `TOPIC_RESEARCH`다. `NARRATION_LINE`과 `SCENE_ASSET`의 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.
