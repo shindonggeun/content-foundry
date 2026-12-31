@@ -11,6 +11,7 @@ export type PasteWork = {
   version: number;
   edit: Edit;
   structured?: true;
+  outlineSource?: string;
   markers?: Marker[];
   undo?: Frame[];
   redo?: Frame[];
@@ -174,6 +175,7 @@ export function readPasteWork(text: string): PasteWork | null {
   try {
     const value = JSON.parse(text) as PasteWork;
     if (!Number.isSafeInteger(value.version) || value.version < 1 || !storedEdit(value.edit)) return null;
+    if (typeof value.outlineSource !== 'string') delete value.outlineSource;
     if (value.structured !== true) delete value.structured;
     if (!validMarkers(value.markers, value.edit.scenes.length)) delete value.markers;
     if (!validHistory(value.undo)) delete value.undo;

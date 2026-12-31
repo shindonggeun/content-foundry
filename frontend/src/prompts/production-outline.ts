@@ -13,6 +13,13 @@ type Scene = {
 
 export type ProductionOutline = { titles: string[]; guidance: string; scenes: Scene[] };
 
+export function missingOutlineFields(scene: Scene) {
+  const missing: string[] = [];
+  if (scene.durationMs === null) missing.push('시간 구간');
+  if (!scene.narration.trim()) missing.push('내레이션');
+  return missing;
+}
+
 type SceneField = 'narration' | 'video' | 'emphasis' | 'effects';
 type Field = SceneField | 'titles' | 'guidance';
 
@@ -107,17 +114,22 @@ export function parseProductionOutline(source: string): ProductionOutline | null
     const depth = line.match(/^ {0,3}(#{1,6})[ \t]+/u)?.[1].length ?? 0;
     const isHeading = depth > 0;
     const headingText = isHeading ? line.replace(/[ \t]+#+[ \t]*$/u, '') : line;
-    const heading = headingText.trimEnd().replace(/^\*\*(SCENE\b.*)\*\*$/iu, '$1').match(sceneHeading);
+    const heading = headingText.trimEnd()
+      .replace(/^( {0,3}(?:#{1,6}[ \t]+)?)(\*\*|__)(SCENE[ \t]+\d+|SCENE\b.*)\2(?=[ \t|｜]|$)/iu, '$1$3')
+      .match(sceneHeading);
     if (heading) {
       flushBlock();
       const [range = '', ...titleParts] = (heading[2] ?? '').split(/[|｜]/u);
-      const title = (titleParts.length ? titleParts.join('|') : heading[3])?.trim();
+      // 구간을 빼고 제목만 적은 장면도 앞 장면에 합치지 않는다.
+      const timeLike = /\d\s*:|[~∼～]/u.test(range);
+      const titleOnly = !titleParts.length && !!range.trim() && !timeLike;
+      const title = (titleOnly ? range : titleParts.length ? titleParts.join('|') : heading[3])?.trim();
       const scene: Scene = {
-        number: heading[1], range: range.trim(), ...(title ? { title } : {}),
+        number: heading[1], range: titleOnly ? '' : range.trim(), ...(title ? { title } : {}),
         durationMs: null, narration: '', video: '', emphasis: '', effects: '', readingSeconds: 0, warnings: [],
       };
       const interval = readInterval(scene.range);
-      hasTimeHeading ||= heading[2] !== undefined && (!scene.range || /[:~∼～]/u.test(scene.range));
+      hasTimeHeading ||= heading[2] !== undefined && (!range.trim() || timeLike);
       if (interval) {
         if (interval.end - interval.start > 60000) scene.warnings.push('장면 길이를 60초 이하로 조정하세요.');
         scene.durationMs = interval.end - interval.start;

@@ -228,6 +228,68 @@ for (const width of [360, 1280]) {
     expect(script.scenes).toEqual(scenes.map((scene, index) => ({ ...scene, seq: index + 1, sceneId: expect.any(String) })));
     await expect(raw).toHaveValue(original);
   });
+
+  test(`제작안 ${width}px · 빠진 장면을 보완하고 원문을 복원해 저장한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await logIn(page, '/scripts');
+    const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
+    const title = '해안 산책';
+    const target = await createScriptTarget(page, csrfToken, title);
+    const path = `/api/v1/contents/${target.contentId}`;
+    await page.reload();
+    await selectTarget(page, target);
+    await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+
+    const opening = '해안 길을 걷습니다.';
+    const narration = '파도가 바위에 닿습니다.';
+    const closing = '등대에서 바다를 바라봅니다.';
+    const original = [
+      `### SCENE 01 | 00:00~00:04\n**내레이션:** ${opening}`,
+      '### SCENE 02\n**영상:** 바위 사이로 밀려오는 파도',
+      `### SCENE 03 | 00:08~00:14\n**내레이션:** ${closing}`,
+    ].join('\n\n');
+    const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await raw.fill(original);
+    const preview = page.getByRole('region', { name: '제작안 미리보기' });
+    await expect(preview.getByText('장면 02 · 시간 구간, 내레이션', { exact: true })).toBeVisible();
+    await preview.getByRole('button', { name: '다음 · 장면 검토하기', exact: true }).click();
+
+    const middle = page.getByRole('group', { name: '장면 2', exact: true });
+    const middleNarration = middle.getByRole('textbox', { name: '내레이션', exact: true });
+    const middleCaption = middle.getByRole('textbox', { name: '자막', exact: true });
+    const middleLength = middle.getByRole('spinbutton', { name: '길이(ms)', exact: true });
+    await expect(middleNarration).toBeFocused();
+    await expect(middleNarration).toHaveValue('');
+    await expect(middleLength).toHaveValue('');
+    await middleNarration.fill(narration);
+    await middleLength.fill('3750');
+    await expect(middleCaption).toHaveValue(narration);
+
+    await page.reload();
+    await expect(raw).toHaveValue(original);
+    await expect(middleNarration).toHaveValue(narration);
+    await expect(middleCaption).toHaveValue(narration);
+    await expect(middleLength).toHaveValue('3750');
+    await raw.fill('');
+    await page.getByRole('button', { name: '가져온 제작안 원문 복원', exact: true }).click();
+    await expect(raw).toHaveValue(original);
+    await expectNoOverflow(page);
+
+    const scenes = [
+      { narration: opening, caption: opening, durationMs: 4000, imagePrompt: null, videoPrompt: null },
+      { narration, caption: narration, durationMs: 3750, imagePrompt: null, videoPrompt: null },
+      { narration: closing, caption: closing, durationMs: 6000, imagePrompt: null, videoPrompt: null },
+    ];
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'PATCH');
+    await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual({ title, scenes });
+    const revision = await page.request.get(`${path}/revisions/1`);
+    expect(revision.status()).toBe(200);
+    const script = await revision.json() as Revision;
+    expect(script.scenes).toEqual(scenes.map((scene, index) => ({ ...scene, seq: index + 1, sceneId: expect.any(String) })));
+  });
 }
 
 test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 저장한다', async ({ page }) => {

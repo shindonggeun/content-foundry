@@ -14,7 +14,7 @@ import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from
 import { useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
-import { parseProductionOutline } from './production-outline';
+import { missingOutlineFields, parseProductionOutline } from './production-outline';
 import { ProductionOutlinePreview } from './production-outline-preview';
 import { readingTenths, spliceFrame, suggestedOffset, type Marker } from './scene-splitting';
 import { ScenePreview } from './scene-preview';
@@ -36,6 +36,7 @@ export function PasteScript({ target }: { target: Content }) {
   const outline = useMemo(() => parseProductionOutline(source), [source]);
   const prepared = useMemo(() => preparePaste(source, target.topic.title), [source, target.topic.title]);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const editor = useRef<HTMLFormElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const work = readPasteWork(useDraft(user.userId, workKey).text);
   const storedReceipt = readPasteReceipt(useDraft(user.userId, receiptKey).text);
@@ -89,20 +90,39 @@ export function PasteScript({ target }: { target: Content }) {
     onSettled: () => { submitting.current = false; },
   });
 
+  const original = work?.outlineSource;
+  const resume = original === source;
+  function focusEditor() {
+    const missing = editor.current?.querySelector<HTMLElement>('[data-repair]');
+    (missing ?? reviewHeading.current ?? titleField.current)?.focus();
+  }
+
   function seed() {
     if (!source.trim() || needsReview || save.isPending || submitting.current) return;
+    if (resume) {
+      focusEditor();
+      return;
+    }
     if (work && !window.confirm('현재 편집 내용을 지우고 원문으로 새 초안을 만들까요?')) return;
     // #235 제작 정보는 사용자·콘텐츠별 원문에서만 읽는다. #236 연계와 별도 저장 계약은 후속 범위다.
-    const initial = outline ? { edit: {
-      title: target.topic.title,
-      scenes: outline.scenes.map(({ narration, durationMs }) => {
-        const text = sourceForDisplay(narration);
-        return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
-      }),
-    } } : { edit: prepared.edit, markers: prepared.markers, structured: prepared.structured };
+    const incomplete = outline?.scenes.some(scene => missingOutlineFields(scene).length > 0);
+    const initial = outline ? {
+      outlineSource: incomplete ? source : undefined,
+      markers: incomplete ? outline.scenes.map(scene => ({
+        label: 'SCENE ' + scene.number,
+        autoCaption: !scene.narration.trim(),
+      })) : undefined,
+      edit: {
+        title: target.topic.title,
+        scenes: outline.scenes.map(({ narration, durationMs }) => {
+          const text = sourceForDisplay(narration);
+          return { ...blankScene(), narration: text, caption: text, durationMs: durationMs ?? 0 };
+        }),
+      },
+    } : { edit: prepared.edit, markers: prepared.markers, structured: prepared.structured };
     writeWork({ version: target.version, ...initial });
     if (outline || prepared.structured || prepared.problem) {
-      requestAnimationFrame(() => (reviewHeading.current ?? titleField.current)?.focus());
+      requestAnimationFrame(focusEditor);
     }
     writeReceipt(null);
     save.reset();
@@ -153,8 +173,13 @@ export function PasteScript({ target }: { target: Content }) {
           writeSource(replaceSource(source, field.selectionStart, field.selectionEnd, pasted));
         }} />
     </label>
+    {original && !resume && <button type="button" className={button} onClick={() => {
+      if (!source || window.confirm('현재 원문을 처음 가져온 제작안으로 바꿀까요? 장면 편집값은 유지됩니다.')) {
+        writeSource(original);
+      }
+    }}>가져온 제작안 원문 복원</button>}
     {outline
-      ? <ProductionOutlinePreview outline={outline} disabled={!!needsReview || save.isPending} onReview={seed} />
+      ? <ProductionOutlinePreview outline={outline} resume={resume} disabled={!!needsReview || save.isPending || (resume && !!saved)} onReview={seed} />
       : <>
         {prepared.problem && <p role="status">{prepared.problem} 원문을 고치거나 그대로 편집을 시작하세요.</p>}
         {prepared.structured && <p>대본에서 장면 {prepared.edit.scenes.length}개를 찾았습니다. 검토한 뒤 초안으로 저장하세요.</p>}
@@ -168,7 +193,7 @@ export function PasteScript({ target }: { target: Content }) {
         <h2 ref={reviewHeading} tabIndex={-1} className={sectionHeading}>답변 검토</h2>
         <ScenePreview result={work.edit} />
       </>}
-      <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
+      <form ref={editor} className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
         <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
         <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>
           <label>대본 제목
@@ -233,7 +258,12 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
   const redo = work.redo?.[0];
 
   function replace(index: number, count: number, items: Edit['scenes'], labels: Marker[]) {
-    onEdit(changeFrame(work, spliceFrame(frame, index, count, items, labels), 'structure'));
+    const next = spliceFrame(frame, index, count, items, labels);
+    // 앞 장면 삭제 시 이어진 경계만 끊고 다음 장면의 제작안 보완 설정은 유지한다.
+    if (!items.length && next.markers[index]) {
+      next.markers[index] = { ...markers[index + count], continuation: undefined, captionJoin: undefined };
+    }
+    onEdit(changeFrame(work, next, 'structure'));
     setSplitError(undefined);
   }
 
@@ -287,12 +317,18 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
     </div>}
     {scenes.map((scene, index) => {
       const suggested = suggestedOffset(scene.narration);
+      const marker = markers[index];
+      const autoCaption = 'autoCaption' in marker && marker.autoCaption === true;
       const patch = (values: Partial<typeof scene>) => {
         const next = scenes.slice();
         next[index] = { ...scene, ...values };
+        if (autoCaption && values.narration !== undefined && scene.caption === scene.narration) {
+          next[index].caption = values.narration;
+        }
         const labels = markers.slice();
         if (values.caption !== undefined) {
-          labels[index] = { ...labels[index], captionJoin: undefined };
+          const { label, continuation } = labels[index];
+          labels[index] = { label, continuation };
           if (labels[index + 1]?.captionJoin === 'direct') labels[index + 1] = { ...labels[index + 1], captionJoin: undefined };
         }
         onEdit(changeFrame(work, { scenes: next, markers: labels }, { field: index + ':' + Object.keys(values)[0] }));
@@ -304,14 +340,21 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
           {markers[index].label && <strong>{markers[index].label}</strong>}
           <span className="text-sm text-muted">예상 낭독 {estimates[index] / 10}초</span>
         </div>
+        {work.outlineSource && (!scene.narration.trim() || !scene.durationMs || !scene.caption.trim()) &&
+          <p className="text-danger sm:col-span-2">보완 필요 · {[
+            !scene.narration.trim() && '내레이션', !scene.caption.trim() && !autoCaption && '자막',
+            !scene.durationMs && '길이(ms)',
+          ].filter(Boolean).join(', ')}</p>}
         {fields.map(([key, label]) => (
           <label key={key} className="min-w-0">{label}
             <textarea className={`${input} block py-2`} rows={3} value={scene[key] ?? ''}
+              data-repair={work.outlineSource && (key === 'narration' || key === 'caption') && !scene[key].trim() ? true : undefined}
               ref={key === 'narration' ? node => { if (node) narration.current.set(index, node); else narration.current.delete(index); } : undefined}
               onChange={event => patch({ [key]: event.target.value })} />
           </label>
         ))}
         <label>길이(ms)<input className={input} type="number" min={1} max={60000} value={scene.durationMs || ''}
+          data-repair={work.outlineSource && !scene.durationMs ? true : undefined}
           onChange={event => patch({ durationMs: Number(event.target.value) })} /></label>
         <div className="flex flex-wrap gap-2 sm:col-span-2">
           <button type="button" className={button} disabled={scenes.length >= 60}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseProductionOutline } from '@/prompts/production-outline';
+import { missingOutlineFields, parseProductionOutline } from '@/prompts/production-outline';
 
 describe('제작안 미리보기', () => {
   it('제목 후보와 공통 지침을 분리하고 11개 장면의 순서와 79초 계획을 가져온다', () => {
@@ -130,4 +130,21 @@ describe('제작안 미리보기', () => {
   ])('일반 대본과 구조화된 응답을 제작안으로 처리하지 않는다 (%#)', (source) => {
     expect(parseProductionOutline(source)).toBeNull();
   });
+});
+
+it('누락된 시간과 내레이션은 원문 장면별로 구분하고 앞뒤 낭독문을 그대로 둔다', () => {
+  const source = [
+    '### SCENE 01 | 00:00~00:08', '내레이션: 시작',
+    '### **SCENE 03** | 2차 관측', '나레이션: 시간만 빠진 문장',
+    '### SCENE 04 | 00:13~00:19', '영상: 이 문장을 읽지 않는다',
+    '### SCENE 05 | | 관측 마무리', '내레이션:   ', '강조 자막: 강조',
+    '### SCENE 07 | 00:24~00:30', '나레이션: 끝',
+  ].join('\r\n');
+  const scenes = parseProductionOutline(source)!.scenes;
+  expect(scenes.map(s => s.number)).toEqual(['01', '03', '04', '05', '07']);
+  expect(scenes.map(s => s.durationMs)).toEqual([8000, null, 6000, null, 6000]);
+  expect(scenes.map(s => s.narration)).toEqual(['시작', '시간만 빠진 문장', '', '', '끝']);
+  expect(scenes.map(missingOutlineFields)).toEqual([[], ['시간 구간'], ['내레이션'], ['시간 구간', '내레이션'], []]);
+  expect(scenes[1].title).toBe('2차 관측');
+  expect(scenes[3].title).toBe('관측 마무리');
 });
