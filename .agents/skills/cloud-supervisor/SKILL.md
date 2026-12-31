@@ -24,6 +24,8 @@ description: Content Foundry의 착수 가능한 이슈를 확인해 필요한 �
 
 예약 보고는 발송 대상인 감독 권한 세대와 수락된 배정 기록을 확인한다. 이전에 보낸 배정을 다시 보고하지 않는다. 감독 인수 이후 보고가 필요하면 인수한 채팅에서 다시 켠다. 즉시 배정의 응답에도 같은 S1~S10 형식을 사용한다.
 
+작업명을 수동 입력하거나 고칠 때는 한 줄을 UTF-8 파일에 쓰고 `assignment-summary 이슈번호 --file 파일경로`로 등록한다. Windows에서도 파일 인자를 사용한다. 기존 장부에 깨진 작업명이 있으면 보고에서 정상 범위 설명이나 브랜치명으로 대체한다.
+
 ## 최초 작업 메시지의 권한
 
 첫 배정 메시지에 이슈 번호, 작업 브랜치, 기준 `main`, 소유 경로와 다음 권한을 함께 보낸다. 감독의 배정 준비와 원격 수신 확인은 기존 권한 검증과 요청 장부를 사용한다.
@@ -43,6 +45,7 @@ description: Content Foundry의 착수 가능한 이슈를 확인해 필요한 �
 | `new <슬롯 또는 개수>` / `start new <슬롯 또는 개수>` | 선택한 빈 슬롯마다 `provision`과 [신규 제목 설정](../../../docs/codex-cloud-supervisor.md#신규-제목-설정)을 실행한다. |
 | `resume` | 사용자 승인 범위에서 예약 배정을 재개한다. |
 | `assignment-report on` / `assignment-report off` | 현재 감독 채팅에 10분 배정 회차의 S1~S10 표를 보내는 알림을 켜거나 끈다. |
+| `assignment-summary 이슈번호 --file 파일경로` | UTF-8 파일에서 작업명 한 줄을 읽어 해당 배정에 저장한다. |
 | `pause` / `stop` | 요청된 예약 범위를 멈춘다. |
 | `config` / `plugins status` / `environment inspect` | `status` 또는 `environments`에서 현재 값과 검증 근거를 읽는다. |
 | `environment select` / `plugins verify` / `replace-idle` / `tick` | [운영 절차](../../../docs/codex-cloud-supervisor.md#운영-명령)에서 명령과 확인 근거를 찾는다. |

@@ -6,7 +6,8 @@ import subprocess
 import time
 
 from cloud_supervisor_remote import codex_cli
-from cloud_supervisor_state import NO_CONSOLE_WINDOW, SupervisorError, authorize, journal, outcome, recover, save, setting
+from cloud_supervisor_state import (NO_CONSOLE_WINDOW, SupervisorError, authorize, journal,
+                                    outcome, recover, save, setting, valid_assignment_summary)
 
 
 REPORT_SETTING = "assignment_reporting"
@@ -44,9 +45,10 @@ def report_table(db, receipts):
         if job:
             branch = job["branch"]
             scope = setting(db, "scope:" + branch, "")
-            first_sentence = re.split(r"(?<=[.!?])\s+", scope.strip(), maxsplit=1)[0]
-            summary = setting(db, "summary:" + branch) or first_sentence or branch.split("/", 2)[-1]
-            description = " ".join(summary.split())[:92].replace("|", r"\|").replace("<", "&lt;").replace(">", "&gt;")
+            first_sentence = re.split(r"(?<=[.!?])\s+", " ".join(scope.split()), maxsplit=1)[0]
+            descriptions = (setting(db, "summary:" + branch), first_sentence)
+            summary = next((value for value in descriptions if valid_assignment_summary(value)), branch.split("/", 2)[-1])
+            description = summary.strip()[:92].replace("|", r"\|").replace("<", "&lt;").replace(">", "&gt;")
             state = JOB_STATUS.get(job["state"], "상태 확인 중")
             if job["pr"] and job["state"] == "PR_OPEN":
                 state = f"PR #{job['pr']} 열림"

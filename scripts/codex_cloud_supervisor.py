@@ -175,6 +175,14 @@ class Supervisor:
                     latest = db.execute("SELECT COALESCE(MAX(id), 0) FROM effect WHERE kind='dispatch'").fetchone()[0]
                     save(db, REPORT_SETTING, {"thread": self.thread, "generation": registered["generation"],
                                               "after": latest})
+            elif action == "assignment-summary":
+                job = db.execute("SELECT branch FROM job WHERE issue=?", (args.issue,)).fetchone()
+                require(job, "ISSUE_UNTRACKED", "배정 장부에 등록된 이슈를 지정하세요.")
+                try:
+                    summary = args.file.read_text(encoding="utf-8-sig").strip()
+                except UnicodeDecodeError as error:
+                    raise SupervisorError("ASSIGNMENT_SUMMARY_ENCODING", "작업명 파일을 UTF-8로 저장하세요.") from error
+                save(db, "summary:" + job["branch"], summary)
             elif action == "environment":
                 before = setting(db, "environment", {})
                 revision = args.revision if args.revision is not None or before.get("id") != args.id else before["revision"]
@@ -620,6 +628,9 @@ def options(argv=None):
     pause.add_argument("roles", choices=CADENCE, nargs="+")
     report = commands.add_parser("assignment-report")
     report.add_argument("mode", choices=("on", "off"))
+    summary = commands.add_parser("assignment-summary")
+    summary.add_argument("issue", type=int)
+    summary.add_argument("--file", required=True, type=Path, help="작업명 한 줄을 담은 UTF-8 파일")
     tick = commands.add_parser("tick")
     tick.add_argument("role", choices=CADENCE)
     env = commands.add_parser("environment")
