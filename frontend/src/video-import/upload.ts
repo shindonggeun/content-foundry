@@ -21,16 +21,21 @@ export async function knownVideos(channelId: string, signal: AbortSignal) {
   return videos;
 }
 
+/** 서버는 같은 해시를 막지 않는다. 여러 탭이 같은 파일을 올리지 않게 채널마다 한 탭씩 조회하고 올린다. */
+async function inTurn<T>(channelId: string, signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+  return navigator.locks ? navigator.locks.request(`video-upload:${channelId}`, { signal }, run) : run();
+}
+
 /** 한 대본에서만 유지한다. 응답을 잃으면 같은 접수 키와 임시 파일 상태에서 이어간다. */
 export class VideoUploads {
   private slots = new Map<string, Slot>();
 
+  /** videos에 없으면 차례를 얻은 뒤 서버 목록을 다시 확인하고 올린다. */
   async prepare(
     file: File, durationMs: number, channelId: string, videos: Map<string, Asset>,
     csrf: () => string, signal: AbortSignal,
   ) {
     const hash = await sha256Hex(file, () => {}, signal);
-    const key = channelId + ':' + hash;
     const check = (asset: Asset) => {
       if (!UUID.test(asset.assetId) || asset.channelId !== channelId || asset.sha256 !== hash ||
           asset.sizeBytes !== file.size || asset.kind !== 'VIDEO' || asset.mediaType !== 'video/mp4') {
@@ -41,6 +46,19 @@ export class VideoUploads {
     const ready = videos.get(hash);
     if (ready) return check(ready);
 
+    return inTurn(channelId, signal, async () => {
+      const known = (await knownVideos(channelId, signal)).get(hash);
+      const asset = known ? check(known) : await this.send(file, hash, durationMs, channelId, check, csrf, signal);
+      videos.set(hash, asset);
+      return asset;
+    });
+  }
+
+  private async send(
+    file: File, hash: string, durationMs: number, channelId: string,
+    check: (asset: Asset) => Asset, csrf: () => string, signal: AbortSignal,
+  ) {
+    const key = channelId + ':' + hash;
     let slot = this.slots.get(key);
     let asset = slot?.assetId ? check(await getAsset(slot.assetId, signal)) : null;
     if (asset && asset.assetId !== slot?.assetId) throw new ApiError(404, null);
@@ -68,7 +86,6 @@ export class VideoUploads {
     if (asset.status !== 'READY' || asset.assetId !== slot.assetId) {
       throw new ApiError(409, null);
     }
-    videos.set(hash, asset);
     return asset;
   }
 }

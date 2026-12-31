@@ -1,13 +1,13 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { Scene } from '@/api/contents';
 import { fileSize } from '@/components/file-parts';
 import { button, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { FolderPicker } from './folder-picker';
 import { rejectedFile } from './folder-watch';
 import { suggestSceneMatches } from './matches';
-import { isEmpty, mediaProblem, useLinks, type Candidate, type Media } from './use-links';
+import { isEmpty, mediaProblem, useLinks, type Candidate, type Media, type Upload } from './use-links';
 
 type MatchScene = Pick<Scene, 'sceneId' | 'seq' | 'caption' | 'durationMs'>;
 
@@ -40,7 +40,8 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
   const focusCandidate = useRef<number | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [issues, setIssues] = useState<string[]>([]);
-  const { query, busy, confirm, errors, notice } = useLinks(userId, contentId, revisionId);
+  const { query, busy, confirm, errors, notice, upload, cancelUpload, uploaded, paused } =
+    useLinks(userId, contentId, revisionId);
   const status = query.data;
   const available = scenes.filter(scene => status && !query.error && isEmpty(status, scene));
   const matches = suggestSceneMatches(candidates, available);
@@ -48,8 +49,28 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
   const matched = pairs.length;
   const retries = pairs.filter(({ file }) => errors[file.id]);
   const blocked = busy || refreshFailed || query.isFetching || !!query.error;
+  const uploading = Object.values(uploaded).some(item => item?.state === 'sending');
+  const next = blocked || uploading || paused ? undefined : pairs.find(({ file, scene }) =>
+    file.auto && !uploaded[file.id] && !mediaProblem(file.media, scene))?.file;
+  const nextUploadId = next?.id;
   const ready = ({ file, scene }: typeof pairs[number]) =>
     !!file.tool && file.watermark !== undefined && !mediaProblem(file.media, scene);
+
+  const uploadNext = useEffectEvent(() => { if (next) void upload(next); });
+  useEffect(() => {
+    if (nextUploadId !== undefined) uploadNext();
+  }, [nextUploadId]);
+
+  function waitReason({ media, checked }: Candidate, scene: MatchScene | null) {
+    if (refreshFailed) return '최신 대본을 확인한 뒤 자동으로 올립니다.';
+    if (!status || query.error) return '장면 연결 상태를 확인한 뒤 자동으로 올립니다.';
+    if (!scene) return '비어 있는 장면이 없어 자동으로 올리지 않았습니다.';
+    if (!media) return checked || !canPreview() ? '영상 크기와 길이를 확인할 수 없어 자동으로 올리지 않았습니다.'
+      : '영상 크기와 길이가 확인되면 자동으로 올립니다.';
+    if (mediaProblem(media, scene)) return '장면 조건에 맞지 않아 자동으로 올리지 않았습니다.';
+    if (paused) return '자동 업로드를 멈췄습니다. 로그인과 채널 편집 권한을 확인한 뒤 다시 올리세요.';
+    return '자동 업로드 대기 중…';
+  }
 
   function update(id: number, patch: Partial<Candidate>) {
     setCandidates(items => items.map(item => item.id === id ? { ...item, ...patch } : item));
@@ -59,7 +80,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
     void confirm(targets, completed => setCandidates(items => items.filter(item => item.id !== completed.id)));
   }
 
-  function pick(files: File[], replaceId?: number) {
+  function pick(files: File[], replaceId?: number, auto?: boolean) {
     if (!files.length) return;
     const identities = new Set(candidates.filter(candidate => candidate.id !== replaceId).map(candidate => candidate.identity));
     const accepted: Candidate[] = [];
@@ -71,13 +92,16 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
       else if (identities.has(identity)) errors.push(`${file.name} · 같은 이름, 크기, 수정 시각의 파일이 이미 목록에 있습니다.`);
       else {
         identities.add(identity);
-        accepted.push({ id: ++nextId.current, file, identity });
+        accepted.push({ id: ++nextId.current, file, identity, auto });
       }
     }
     setIssues(errors);
     if (!accepted.length) return;
     const replacement = accepted[0];
-    if (replaceId !== undefined) focusCandidate.current = replacement.id;
+    if (replaceId !== undefined) {
+      focusCandidate.current = replacement.id;
+      cancelUpload(replaceId);
+    }
     setCandidates(items => replaceId === undefined ? [...items, ...accepted]
       : items.map(item => item.id === replaceId ? replacement : item));
   }
@@ -93,11 +117,17 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
   }
 
   function remove(id: number, index: number) {
+    cancelUpload(id);
     const neighbor = candidates[index + 1] ?? candidates[index - 1];
     focusCandidate.current = neighbor?.id ?? null;
     setCandidates(items => items.filter(item => item.id !== id));
     setIssues([]);
     if (!neighbor) picker.current?.focus();
+  }
+
+  function stopWatching() {
+    cancelUpload();
+    setCandidates(items => items.map(item => ({ ...item, auto: false })));
   }
 
   return <section className={section} aria-labelledby={`${scope}-heading`}>
@@ -115,7 +145,8 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
     <button className={button} type="button" disabled={busy || query.isFetching}
       onClick={() => void query.refetch()}>연결 상태 새로고침</button>
     {notice && <p role="status">{notice}</p>}
-    <FolderPicker onFiles={pick} />
+    <FolderPicker onFiles={files => pick(files, undefined, true)} onStop={stopWatching}
+      pending={candidates.some(item => item.auto && uploaded[item.id]?.state !== 'done')} />
     <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
       {refreshFailed && <p role="status" className="text-sm text-muted">최신 대본을 다시 확인하지 못했습니다. 마지막으로 읽은 버전의 제안입니다.</p>}
       <div className="flex min-w-0 flex-col gap-2">
@@ -133,6 +164,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
         <ol aria-label="영상 파일과 장면 제안" className="grid min-w-0 gap-4 sm:grid-cols-2">
           {matches.map(({ file: item, scene }, index) => {
             const { file, id, media } = item;
+            const failed = uploaded[id]?.state === 'failed';
             const problem = scene && media && mediaProblem(media, scene);
             return <li key={id} aria-label={file.name}
               tabIndex={-1} ref={element => {
@@ -148,9 +180,14 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
                 <p className="font-medium">{scene ? `장면 ${scene.seq}에 임시 배치 제안` : '배치할 장면 없음'}</p>
                 {scene && <p className="text-sm text-muted wrap-anywhere">{scene.durationMs / 1000}초 · {scene.caption}</p>}
               </div>
-              <VideoPreview file={file} measured={media => update(id, { media })} />
+              <VideoPreview file={file} measured={media => update(id, { media, checked: true })} />
               {media && <p className="text-sm">{media.width} × {media.height} · {media.durationMs / 1000}초</p>}
               {problem && <p className="text-danger">{problem}</p>}
+              {!(failed && errors[id]) &&
+                <UploadStatus upload={uploaded[id]} waiting={item.auto ? waitReason(item, scene) : undefined} />}
+              {(failed || (paused && item.auto && !uploaded[id])) && <button type="button" className={button} aria-label={`${file.name} 다시 올리기`}
+                disabled={blocked || uploading || !scene || !!mediaProblem(media, scene)}
+                onClick={() => { focusCandidate.current = id; void upload(item); }}>다시 올리기</button>}
               {errors[id] && <p role="alert" className="text-danger">{errors[id]}</p>}
               <label>제작 도구
                 <select className={input} aria-label={file.name + ' 제작 도구'} value={item.tool ?? ''}
@@ -184,26 +221,40 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
         </ol>
         {matched > 0 && <>
           <p>세로 9:16 영상으로 장면 길이 이상이어야 합니다. 제작 도구와 워터마크를 선택하세요.
-            확인하면 파일을 올리고 연결합니다. 기존 렌더와 최종 영상 승인은 무효가 됩니다.</p>
-          <button type="button" className={primaryButton} disabled={blocked || !pairs.some(ready)}
+            확인하면 아직 올리지 않은 파일을 올리고 장면에 연결합니다. 기존 렌더와 최종 영상 승인은 무효가 됩니다.</p>
+          <button type="button" className={primaryButton} disabled={blocked || uploading || !pairs.some(ready)}
+            aria-describedby={uploading ? `${scope}-uploading` : undefined}
             onClick={() => connect(pairs)}>확인하고 연결</button>
-          {retries.length > 0 && <button type="button" className={button} disabled={blocked || !retries.some(ready)}
+          {retries.length > 0 && <button type="button" className={button} disabled={blocked || uploading || !retries.some(ready)}
+            aria-describedby={uploading ? `${scope}-uploading` : undefined}
             onClick={() => connect(retries)}>실패한 항목만 재시도</button>}
+          {uploading && <p id={`${scope}-uploading`} className="text-sm text-muted">자동 업로드가 끝나면 연결할 수 있습니다.</p>}
         </>}
       </>}
     </fieldset>
-    {busy && <p role="status">파일 확인 및 장면 연결 중…</p>}
+    {busy && <p role="status">파일 확인 및 장면 연결 중… 다른 탭이 올리는 중이면 끝날 때까지 기다립니다.</p>}
   </section>;
+}
+
+const canPreview = () => typeof URL.createObjectURL === 'function';
+
+function UploadStatus({ upload, waiting }: { upload?: Upload; waiting?: string }) {
+  if (!upload && !waiting) return null;
+  const failed = upload?.state === 'failed';
+  return <p role="status" className={`text-sm ${failed ? 'text-danger' : 'text-muted'}`}>
+    {failed ? `올리지 못했습니다. ${upload.reason}`
+      : upload ? upload.state === 'done' ? '업로드 완료' : '올리는 중…' : waiting}
+  </p>;
 }
 
 function VideoPreview({ file, measured }: { file: File; measured: (media?: Media) => void }) {
   const media = useRef<HTMLVideoElement>(null);
-  const canPreview = typeof URL.createObjectURL === 'function';
+  const supported = canPreview();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const element = media.current;
-    if (!element || !canPreview) return;
+    if (!element || !supported) return;
     const url = URL.createObjectURL(file);
     element.src = url;
     return () => {
@@ -211,15 +262,15 @@ function VideoPreview({ file, measured }: { file: File; measured: (media?: Media
       element.load();
       URL.revokeObjectURL(url);
     };
-  }, [file, canPreview]);
+  }, [file, supported]);
 
   return <>
-    {canPreview && <video ref={media} controls playsInline preload="metadata" aria-label={`${file.name} 미리보기`}
+    {supported && <video ref={media} controls playsInline preload="metadata" aria-label={`${file.name} 미리보기`}
       className="aspect-video max-h-64 w-full min-w-0 rounded-md bg-black object-contain"
       onLoadedMetadata={({ currentTarget: video }) => measured({
         width: video.videoWidth, height: video.videoHeight, durationMs: Math.ceil(video.duration * 1000),
       })}
       onError={() => { setFailed(true); measured(); }} />}
-    {(!canPreview || failed) && <p role="status" className="text-sm text-muted">이 브라우저에서 영상 미리보기를 열지 못했습니다.</p>}
+    {(!supported || failed) && <p role="status" className="text-sm text-muted">이 브라우저에서 영상 미리보기를 열지 못했습니다.</p>}
   </>;
 }
