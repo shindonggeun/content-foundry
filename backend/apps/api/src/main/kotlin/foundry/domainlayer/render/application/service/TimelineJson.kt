@@ -5,7 +5,6 @@ import tools.jackson.databind.json.JsonMapper
 
 private const val WIDTH = 1080
 private const val HEIGHT = 1920
-private const val FPS = 30
 
 private val json = JsonMapper.builder().build()
 
@@ -14,7 +13,7 @@ fun FinalTimeline.toJson(): String = json.writeValueAsString(
     linkedMapOf(
         "schemaVersion" to 1,
         "captionPresetId" to captionPresetId,
-        "target" to linkedMapOf("width" to WIDTH, "height" to HEIGHT, "fps" to FPS, "durationMs" to durationMs),
+        "target" to linkedMapOf("width" to WIDTH, "height" to HEIGHT, "fps" to fps, "durationMs" to durationMs),
         "assets" to files.map {
             fields(
                 "id" to "${it.assetId}", "kind" to it.kind.name, "file" to "${it.assetId}.${it.extension}", "sha256" to it.sha256,

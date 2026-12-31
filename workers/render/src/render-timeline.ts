@@ -11,7 +11,7 @@ import {assertSceneVoices, assertVoicesAboveMusic} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
 import {resolveTimeline, type RenderSoundPlan} from './sound-plan.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
-import {prepareInputs} from './render-inputs.ts';
+import {assertVideosFillScenes, prepareInputs} from './render-inputs.ts';
 import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
 import {SCENE_EFFECTS_VERSION} from './scene-motion.ts';
 import type {SceneVideoProps} from './scene-video.tsx';
@@ -86,6 +86,7 @@ async function prepareTimeline(
     if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
     const style = resolveCaptionStyle(timeline);
     const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+    assertVideosFillScenes(timeline, inputs);
     await assertSceneVoices(timeline, publicDir);
     const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
     return {timeline, identity, style, inputs, voiceOverMusicLu};

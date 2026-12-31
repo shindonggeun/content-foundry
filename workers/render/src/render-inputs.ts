@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, isAbsolute, join, relative, sep} from 'node:path';
 import {probeFile} from './render-tools.ts';
-import {inputPath, type AssetKind, type TimelineAsset} from './timeline.ts';
+import {inputPath, type AssetKind, type CaptionTimeline, type TimelineAsset} from './timeline.ts';
 
 /** 결과 기록에 남기는 입력 파일. */
 export interface RenderInput {
@@ -11,7 +11,7 @@ export interface RenderInput {
   readonly file: string;
   readonly sha256: string;
   readonly bytes: number;
-  /** 파일에서 다시 잰 길이. IMAGE 는 null 이다. */
+  /** 파일에서 다시 잰 길이. VIDEO 는 소리를 뺀 화면의 길이고 IMAGE 는 null 이다. */
   readonly durationMs: number | null;
   readonly rightsStatus: TimelineAsset['rightsStatus'];
 }
@@ -97,11 +97,26 @@ async function measureInput(path: string, asset: TimelineAsset, label: string): 
   }
   if (asset.kind === 'IMAGE') return null;
 
-  const measured = Math.round(Number(stream.duration ?? probe.format.duration) * 1_000);
-  if (!(Math.abs(measured - asset.durationMs!) <= DURATION_TOLERANCE_MS)) {
+  const milliseconds = (seconds?: string) => Math.round(Number(seconds) * 1_000);
+  const measured = milliseconds(stream.duration ?? probe.format.duration);
+  const matches = (length: number) => Math.abs(length - asset.durationMs!) <= DURATION_TOLERANCE_MS;
+  // 가져올 때 브라우저가 적는 영상의 길이는 파일 전체의 길이다. 소리는 화면보다 조금 길게 끝나는 일이 많다.
+  if (!matches(measured) && !(asset.kind === 'VIDEO' && matches(milliseconds(probe.format.duration)))) {
     throw new Error(
       `${label} is ${measured}ms, but the timeline says ${asset.durationMs}ms (tolerance ${DURATION_TOLERANCE_MS}ms)`,
     );
   }
   return measured;
+}
+
+/** 적힌 길이에는 화면이 끝난 뒤의 소리가 들어 있을 수 있어, 잰 화면이 장면을 끝까지 채우는지 다시 본다. */
+export function assertVideosFillScenes({tracks: {scenes = []}}: CaptionTimeline, inputs: readonly RenderInput[]): void {
+  const problems = scenes.flatMap(({startMs, endMs, assetId}, index) => {
+    const input = inputs.find(({id}) => id === assetId);
+    if (input?.kind !== 'VIDEO') return [];
+    const neededMs = endMs - startMs + (scenes[index + 1]?.transition?.durationMs ?? 0);
+    return input.durationMs! + DURATION_TOLERANCE_MS >= neededMs ? [] :
+      [`Scene ${index + 1} at ${startMs}ms needs ${neededMs}ms of video, but the picture in "${assetId}" ends at ${input.durationMs}ms`];
+  });
+  if (problems.length) throw new Error(problems.join('\n'));
 }

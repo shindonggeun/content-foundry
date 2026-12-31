@@ -4,9 +4,9 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, t
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
-import {prepareInputs} from '../src/render-inputs.ts';
+import {assertVideosFillScenes, prepareInputs} from '../src/render-inputs.ts';
 import {callFf, probeFile} from '../src/render-tools.ts';
-import {inputPath, type AssetKind, type TimelineAsset} from '../src/timeline.ts';
+import {inputPath, type AssetKind, type CaptionTimeline, type TimelineAsset} from '../src/timeline.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'render-inputs-'));
 const inputDir = join(root, 'input');
@@ -24,6 +24,8 @@ before(async () => {
   await make(frames, width * height, '-frames:v', '1', '-update', '1', pathOf('picture.png'));
   await make(frames, width * height * 10, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', pathOf('clip.mp4'));
   await make(samples, 96_000, pathOf('voice.wav'));
+  await callFf('ffmpeg', ['-v', 'error', '-i', pathOf('clip.mp4'), '-f', 'lavfi', '-i', 'sine=duration=1.12', '-c:v', 'copy',
+    '-c:a', 'aac', pathOf('voiced.mp4')]);
   await make(samples, 96_000, '-c:a', 'aac', pathOf('sound-only.mp4'));
   await make(samples, 96_000, '-c:a', 'aac', '-f', 'mp4', pathOf('voice.m4a'));
   await make(samples, 96_000, '-c:a', 'libmp3lame', pathOf('voice.mp3'));
@@ -66,6 +68,23 @@ test('a length that differs from the timeline is rejected with both values', asy
   await assert.rejects(prepare(assetFor('AUDIO', 'voice.wav', {durationMs: 1_003})),
     /voice\.wav is 1000ms, but the timeline says 1003ms \(tolerance 2ms\)/);
   await assert.rejects(prepare(assetFor('VIDEO', 'clip.mp4', {durationMs: 997})), /clip\.mp4 is 1000ms, .* 997ms/);
+});
+
+test('a video whose sound outlasts the picture may state either length, and the picture must fill the scene', async () => {
+  const {format} = await probeFile(pathOf('voiced.mp4'), 'mov');
+  const wholeMs = Math.ceil(Number(format.duration) * 1_000);
+  assert(wholeMs >= 1_120);
+  const [inputs] = await Promise.all([wholeMs, 1_000].map((durationMs) => prepare(assetFor('VIDEO', 'voiced.mp4', {durationMs}))));
+  assert.equal(inputs[0].durationMs, 1_000);
+  await assert.rejects(prepare(assetFor('VIDEO', 'voiced.mp4', {durationMs: 1_060})), /is 1000ms, .* 1060ms/);
+
+  const timeline = (endMs: number, transitionMs = 0) => ({tracks: {captions: [], scenes: [
+    {startMs: 0, endMs, assetId: 'sample'},
+    {startMs: endMs, endMs: endMs + 500, assetId: 'sample', transition: {type: 'crossfade', durationMs: transitionMs}},
+  ]}}) as unknown as CaptionTimeline;
+  assertVideosFillScenes(timeline(1_000), inputs);
+  assert.throws(() => assertVideosFillScenes(timeline(1_100), inputs), /Scene 1 at 0ms needs 1100ms .* ends at 1000ms/);
+  assert.throws(() => assertVideosFillScenes(timeline(900, 200), inputs), /Scene 1 at 0ms needs 1100ms/);
 });
 
 test('the other accepted formats pass with the length read by ffprobe', async () => {
