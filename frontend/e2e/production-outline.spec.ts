@@ -132,6 +132,11 @@ for (const width of [360, 1280]) {
       await expectNoOverflow(page);
     }
     await expectScene(1);
+    const titles = page.getByRole('region', { name: '게시 준비 · 제목 후보', exact: true });
+    await expect(titles.getByRole('listitem')).toHaveCount(2);
+    await expect(titles.getByText('우주에서 바라본 지구', { exact: true })).toBeVisible();
+    await expect(titles.getByRole('button', { name: '제목 복사 · 우주에서 바라본 지구', exact: true })).toBeEnabled();
+    await expect(titles.getByText('대본 제목', { exact: true })).toHaveCount(0);
     await imported.getByText('공통 제작 지침', { exact: true }).click();
     await expect(imported.getByText('9:16 · 1080×1920 · 30fps')).toBeVisible();
     await expectNoOverflow(page);

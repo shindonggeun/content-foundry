@@ -13,7 +13,7 @@ type Handoff = {
 };
 
 export type LinkedScene = { outline: ProductionOutline['scenes']; split: boolean };
-export type LinkedOutline = { exact: boolean; guidance: string; scenes: LinkedScene[] };
+export type LinkedOutline = { exact: boolean; titles: string[]; guidance: string; scenes: LinkedScene[] };
 
 export const handoffKey = (contentId: string) => 'script-outline-handoff-' + contentId;
 
@@ -59,7 +59,8 @@ function link(handoff: Handoff, matches: number[], exact: boolean): LinkedOutlin
       split: handoff.scenes.some((other, at) => at !== match && other.outline.some(index => used.includes(index))),
     };
   });
-  return scenes.some(scene => scene.outline.length) ? { exact, guidance: outline.guidance, scenes } : null;
+  const titles = [...new Set(outline.titles.map(title => title.normalize()))];
+  return scenes.some(scene => scene.outline.length) ? { exact, titles, guidance: outline.guidance, scenes } : null;
 }
 
 /** 저장한 대본의 장면마다 제작안 장면을 찾는다. 대본이 바뀌었으면 내레이션이 하나뿐이고 같은 장면만 잇는다. */

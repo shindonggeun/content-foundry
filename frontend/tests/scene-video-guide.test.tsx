@@ -6,6 +6,7 @@ import type { components } from '@/api/schema.gen';
 import { scriptOf } from '@/contents/revisions';
 import { forgetDrafts, writeDraft } from '@/conversations/drafts';
 import { addHandoff, handoffKey } from '@/prompts/outline-handoff';
+import { voiceKey } from '@/video-tools/voice-length';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
@@ -266,8 +267,8 @@ const plan = [
   '공통 지침: 1080×1920 남색', 'SCENE 01 | 00:00~00:08 | 바다', '내레이션: 하나', '영상: 파도를 따라간다', '강조 자막: 파도',
   'SCENE 01 | 00:08~00:10', '내레이션: 둘', '영상: 산을 비춘다', '효과음: 바람',
 ].join('\n');
-function handoff(saved: typeof script.scenes = plain, links = [[0], [1]], owner = CONTENT_ID, userId = 'user-1') {
-  writeDraft(userId, handoffKey(owner), addHandoff('', plan, scriptOf({ ...script, scenes: saved }),
+function handoff(saved: typeof script.scenes = plain, links = [[0], [1]], owner = CONTENT_ID, userId = 'user-1', source = plan) {
+  writeDraft(userId, handoffKey(owner), addHandoff('', source, scriptOf({ ...script, scenes: saved }),
     links.map(outline => ({ label: '', outline }))));
 }
 const openPlain = (routes: Parameters<typeof stubApi>[0] = {}, saved: typeof script.scenes = plain) => openGuide({
@@ -366,4 +367,68 @@ it('다른 콘텐츠나 다른 사용자의 제작안은 보이지 않는다', a
   expect((await video()).value).toBe('');
   screen.getByText(missing);
   expect(screen.queryByRole('region', { name: '가져온 제작안' })).toBeNull();
+});
+
+const voice = () => screen.findByLabelText<HTMLInputElement>('실제 음성 길이(초)');
+
+it('실제 음성을 장면별로 보관해 합계를 계획과 비교하고 비우면 지운다', async () => {
+  const { user } = openGuide();
+  fireEvent.change(await voice(), { target: { value: '4.8' } });
+  expect(nav().getByText(/^실제 음성/).textContent)
+    .toBe('실제 음성 1/2개 입력 · 합계 4.8초입력한 장면의 계획 4.5초보다 0.3초 깁니다.');
+  await openSecond(user);
+  expect((await voice()).value).toBe('');
+  fireEvent.change(await voice(), { target: { value: '5.7' } });
+  expect(nav().getByText(/^실제 음성/).textContent).toBe('실제 음성 2/2개 입력 · 합계 10.5초전체 계획 10.5초와 같습니다.');
+  cleanup();
+  openGuide();
+  const requests = vi.spyOn(globalThis, 'fetch');
+  expect((await voice()).value).toBe('5.7');
+  fireEvent.change(await voice(), { target: { value: '56' } });
+  nav().getByText(/실제 음성 합계가 0\.8초 넘습니다/);
+  fireEvent.change(await voice(), { target: { value: '' } });
+  nav().getByText(/실제 음성 1\/2개/);
+  expect(nav().queryByText(/넘습니다/)).toBeNull();
+  expect(requests.mock.calls.filter(([, init]) => (init?.method ?? 'GET') !== 'GET')).toEqual([]);
+});
+
+it('다른 대본 버전, 콘텐츠나 사용자가 잰 음성 길이는 쓰지 않는다', async () => {
+  const saved = (revisionId: string) => JSON.stringify({ revisionId, lengths: { [scenes[0].sceneId]: 9000 } });
+  writeDraft('user-1', voiceKey(CONTENT_ID), saved('old'));
+  writeDraft('user-1', voiceKey('fd1f5283-3011-4587-9603-0ee5715d20a8'), saved(script.revisionId));
+  writeDraft('user-2', voiceKey(CONTENT_ID), saved(script.revisionId));
+  openGuide();
+  expect((await voice()).value).toBe('');
+  expect(nav().queryByText(/실제 음성/)).toBeNull();
+});
+
+it('이 장면의 도구를 바꿔도 잰 음성 길이가 남는다', async () => {
+  const { user, routes } = openGuide({ [put(0)]: () => prompt(0, 1) });
+  fireEvent.change(await voice(), { target: { value: '4.8' } });
+  await user.selectOptions(await picker(), 'GOOGLE_FLOW');
+  routes[get(0)] = () => prompt(0, 1);
+  await user.click(screen.getByRole('button', { name: '이 장면에 적용' }));
+  await screen.findByText(/현재 도구 · Google Flow/);
+  expect((await voice()).value).toBe('4.8');
+});
+
+it('대본이 바뀌어도 제목 후보를 한 번씩 보이고 대본 제목을 표시하며 복사한다', async () => {
+  const titles = `제목 후보:\n- 바다의 비밀\n- ${script.title}\n- 바다의 비밀\n`;
+  handoff(plain, [[0], [1]], CONTENT_ID, 'user-1', titles + plan);
+  const { user } = openPlain({}, [plain[0], { ...plain[1], narration: '새로 쓴 문장' }]);
+  const list = within(await screen.findByRole('region', { name: '게시 준비 · 제목 후보' }));
+  list.getByText('게시할 제목은 게시 단계에서 다시 정하세요. 복사해도 대본과 게시 정보는 바뀌지 않습니다.');
+  const items = list.getAllByRole('listitem');
+  expect(items).toHaveLength(2);
+  expect(within(items[0]).queryByText('대본 제목')).toBeNull();
+  within(items[1]).getByText('대본 제목');
+  await user.click(list.getByRole('button', { name: '제목 복사 · 바다의 비밀' }));
+  expect(await navigator.clipboard.readText()).toBe('바다의 비밀');
+});
+
+it('제목 후보가 없으면 게시 준비 영역을 보이지 않는다', async () => {
+  handoff();
+  openPlain();
+  await video();
+  expect(screen.queryByText('게시 준비 · 제목 후보')).toBeNull();
 });

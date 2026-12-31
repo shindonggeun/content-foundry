@@ -1,10 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { useState } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { SceneVideoPrompt, VideoToolInfo } from '@/api/video-tools';
 import { clipPlan, clipRange, promptDrafts, readingMs, safePrompt, sceneSplit } from '@/video-tools/clip-planning';
 import { ClipPlanPanel } from '@/video-tools/clip-plan-panel';
+import { MAX_RENDER_MS, RenderLimitNotice } from '@/video-tools/render-limit';
 import { ScenePrompt } from '@/video-tools/scene-panel';
+import { changeVoiceLength, readVoiceLengths } from '@/video-tools/voice-length';
 import { revision } from './content-helpers';
 
 const flow: VideoToolInfo = {
@@ -13,13 +17,14 @@ const flow: VideoToolInfo = {
 };
 const scene = { ...revision().scenes[0], durationMs: 8000, narration: '가 나 다 라 마 '.repeat(13),
   imagePrompt: '지구 위의 GPS 위성', videoPrompt: '위성 궤도를 따라간다' };
+const silent = { contentId: 'content-1', voiceMs: 0, onVoice: () => {} };
 const text = 'Google Flow · Vertical 9:16, 8000 ms, no audio. One continuous shot.\n위성 궤도를 따라간다\nNo text.';
 const prompt: SceneVideoPrompt = { text, aspectRatio: '9:16', audio: false, durationMs: scene.durationMs,
   selection: { sceneId: scene.sceneId, tool: flow.tool, version: 1, settingsVersion: 2 }, problem: null };
 
 it('장면, 낭독, 선택한 모드 길이를 별도로 계산하고 저장값을 바꾸지 않는다', () => {
   expect(readingMs(scene.narration)).toBe(13000);
-  render(<ClipPlanPanel scene={scene} tools={[flow]} selected={flow} />);
+  render(<ClipPlanPanel {...silent} scene={scene} tools={[flow]} selected={flow} />);
   screen.getByText(/한 클립으로는 5초 부족/);
   fireEvent.change(screen.getByLabelText('모델에서 확인한 클립 길이(초)'), { target: { value: '6' } });
   screen.getByText(/클립 3개/);
@@ -46,11 +51,11 @@ it('분할한 두 장면 모두 도구 최소 길이와 선택한 클립 길이�
 
 it('9초 장면의 보조 클립 안내는 모드와 장면에 맞춰 갱신하고 원본 길이를 유지한다', () => {
   const long = { ...scene, durationMs: 9000, narration: '지구 관측' };
-  const view = render(<ClipPlanPanel scene={long} tools={[flow]} selected={flow} />);
+  const view = render(<ClipPlanPanel {...silent} scene={long} tools={[flow]} selected={flow} />);
   screen.getByText(/1초 부족.*보조 클립은 1초만 남기고 7초.*4초와 5초/);
   fireEvent.change(screen.getByLabelText('모델에서 확인한 클립 길이(초)'), { target: { value: '6' } });
   screen.getByText(/3초 부족.*보조 클립은 3초만 남기고 3초/);
-  view.rerender(<ClipPlanPanel scene={{ ...long, sceneId: 'next', durationMs: 8000 }} tools={[flow]} selected={flow} />);
+  view.rerender(<ClipPlanPanel {...silent} scene={{ ...long, sceneId: 'next', durationMs: 8000 }} tools={[flow]} selected={flow} />);
   screen.getByText('클립 1개로 맞출 수 있습니다.');
   expect(screen.queryByText(/보조 클립/)).toBeNull();
   expect(long.durationMs).toBe(9000);
@@ -117,7 +122,7 @@ it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는�
 
 it('짧은 장면과 한 클립에 들어가는 예상 낭독의 편집 길이를 구분한다', () => {
   const short = { ...scene, durationMs: 5000, narration: '가'.repeat(30) };
-  render(<ClipPlanPanel scene={short} tools={[flow]} selected={flow} />);
+  render(<ClipPlanPanel {...silent} scene={short} tools={[flow]} selected={flow} />);
   screen.getByText(/5초만 남기고 3초/);
   screen.getByText(/6초만 남기고 2초/);
   const length = screen.getByLabelText('모델에서 확인한 클립 길이(초)');
@@ -130,7 +135,7 @@ it('짧은 장면과 한 클립에 들어가는 예상 낭독의 편집 길이�
 });
 
 it('범위 밖이거나 밀리초보다 세밀한 모드 입력은 이전 제안을 숨기고 비우면 상한으로 돌아간다', () => {
-  render(<ClipPlanPanel scene={scene} tools={[flow]} selected={flow} />);
+  render(<ClipPlanPanel {...silent} scene={scene} tools={[flow]} selected={flow} />);
   const length = screen.getByLabelText('모델에서 확인한 클립 길이(초)');
   for (const value of ['3.999', '8.001', '6.0001', 'NaN', '0']) {
     fireEvent.change(length, { target: { value } });
@@ -147,11 +152,84 @@ it('범위 밖이거나 밀리초보다 세밀한 모드 입력은 이전 제안
 
 it('앱 최소 길이 미만은 외부 편집 예시로 구분하고 비활성 도구는 비교하지 않는다', () => {
   const off: VideoToolInfo = { ...flow, name: 'Muse', tool: 'MUSE', enabled: false };
-  render(<ClipPlanPanel scene={{ ...scene, durationMs: 2000, narration: '가'.repeat(15) }} tools={[flow, off]} selected={flow} />);
+  render(<ClipPlanPanel {...silent} scene={{ ...scene, durationMs: 2000, narration: '가'.repeat(15) }} tools={[flow, off]} selected={flow} />);
   screen.getByText(/앱의 최소 길이보다 짧습니다/);
   screen.getByText(/외부 편집 예시 · 8초 클립/);
   screen.getByText(/낭독에 맞춰도 앱 최소 길이보다 짧습니다/);
   screen.getByText(/2초만 남기고 6초/);
   screen.getByText(/3초만 남기고 5초/);
   expect(screen.queryByRole('button', { name: 'Muse 길이 비교' })).toBeNull();
+});
+
+it.each([
+  [9600, '음성이 장면보다 0.6초 깁니다. 대본에서 장면 길이를 늘리거나 문장을 줄이세요.'],
+  [8700, '음성 뒤 0.3초 남습니다. 화면을 더 보여 주거나 장면 길이를 줄이세요.'],
+  [9000, '음성과 장면 길이가 같습니다.'],
+])('실제 음성 %dms를 장면과 비교하고 낭독 추정은 숨긴다', (voiceMs, message) => {
+  const { container } = render(<ClipPlanPanel {...silent} scene={{ ...scene, durationMs: 9000 }} tools={[flow]} selected={flow} voiceMs={voiceMs} />);
+  screen.getByText(message);
+  expect(container.textContent).toContain(`실제 음성 ${voiceMs / 1000}초 · 저장한 장면 9초`);
+  expect(screen.queryByText(/낭독/)).toBeNull();
+  expect(screen.queryByRole('group', { name: '예상 낭독 기준' })).toBeNull();
+  expect(screen.getByRole('group', { name: '저장한 장면 기준' }).textContent).toContain('1초 부족');
+  expect(screen.queryByRole('link', { name: '대본에서 장면 길이 고치기' })?.getAttribute('href'))
+    .toBe(voiceMs === 9000 ? undefined : '/contents/edit?id=content-1');
+  const plan = screen.queryByRole('group', { name: '실제 음성 기준' })?.textContent;
+  if (voiceMs > 9000) expect(plan).toMatch(/1\.6초 부족.*8초 클립 2개.*1\.6초만 남기고 6\.4초.*4초와 5\.6초/);
+  else expect(plan).toBeUndefined();
+});
+
+it('실제 음성은 쓰던 글자를 유지하고 형식이 틀리면 값을 지운다', () => {
+  const onVoice = vi.fn();
+  function Host() {
+    const [voiceMs, setVoiceMs] = useState(0);
+    return <ClipPlanPanel {...silent} scene={scene} tools={[flow]} selected={flow} voiceMs={voiceMs}
+      onVoice={ms => { onVoice(ms); setVoiceMs(ms); }} />;
+  }
+  render(<Host />);
+  const field = screen.getByLabelText<HTMLInputElement>('실제 음성 길이(초)');
+  expect(field.value).toBe('');
+  expect(field.getAttribute('aria-invalid')).toBe('false');
+  for (const [value, ms] of [['9.', 9000], ['9.60', 9600], ['0.001', 1], ['600', 600000]] as const) {
+    fireEvent.change(field, { target: { value } });
+    expect(onVoice).toHaveBeenLastCalledWith(ms);
+    expect(field.value).toBe(value);
+    expect(field.getAttribute('aria-invalid')).toBe('false');
+  }
+  for (const value of ['0', '600.001', '9.6001', '-1', '아홉']) {
+    fireEvent.change(field, { target: { value: '5' } });
+    fireEvent.change(field, { target: { value } });
+    expect(onVoice).toHaveBeenLastCalledWith(0);
+    expect(field.value).toBe(value);
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    screen.getByText(/600초 이하/);
+    screen.getByRole('group', { name: '예상 낭독 기준' });
+  }
+});
+
+it('음성 길이는 같은 대본 버전의 올바른 값만 읽고 장면별로 바꾸거나 지운다', () => {
+  let text = changeVoiceLength('', 'r1', 'a', 9600);
+  text = changeVoiceLength(text, 'r1', 'b', 5000);
+  expect(readVoiceLengths(text, 'r1')).toEqual({ a: 9600, b: 5000 });
+  expect(readVoiceLengths(text, 'r2')).toEqual({});
+  expect(readVoiceLengths(changeVoiceLength(text, 'r2', 'c', 1), 'r2')).toEqual({ c: 1 });
+  text = changeVoiceLength(text, 'r1', 'a', 0);
+  expect(readVoiceLengths(text, 'r1')).toEqual({ b: 5000 });
+  expect(changeVoiceLength(text, 'r1', 'b', 0)).toBe('');
+  for (const bad of ['', '{', 'null', '1', '{"revisionId":"r1"}', '{"revisionId":"r1","lengths":null}']) {
+    expect(readVoiceLengths(bad, 'r1')).toEqual({});
+  }
+  const lengths = { a: '9', b: 0, c: 1.5, d: 600001, e: 600000 };
+  expect(readVoiceLengths(JSON.stringify({ revisionId: 'r1', lengths }), 'r1')).toEqual({ e: 600000 });
+});
+
+it('렌더 상한은 계약과 같고 60초를 넘을 때만 알린다', () => {
+  const timeline = JSON.parse(readFileSync('../contracts/timeline.schema.json', 'utf8'));
+  expect(MAX_RENDER_MS).toBe(timeline.properties.target.properties.durationMs.maximum);
+  const view = render(<RenderLimitNotice plannedMs={60000} voiceMs={60000} />);
+  expect(view.container.textContent).toBe('');
+  view.rerender(<RenderLimitNotice plannedMs={60001} />);
+  expect(view.container.textContent).toBe('지금은 완성 영상 한 편을 60초까지 만들 수 있습니다. 전체 계획이 0.001초 넘습니다. 대본에서 장면을 줄이거나 나눠 다른 영상으로 만드세요.');
+  view.rerender(<RenderLimitNotice plannedMs={60000} voiceMs={60001} />);
+  expect(view.container.textContent).toContain('있습니다. 실제 음성 합계가 0.001초 넘습니다. 대본에서');
 });

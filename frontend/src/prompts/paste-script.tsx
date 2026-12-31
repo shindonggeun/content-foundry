@@ -8,12 +8,14 @@ import type { Content } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import { editContent, readScript, type Edit } from '@/api/revisions';
 import { ErrorNotice } from '@/components/error-notice';
+import { secondsToMs, useSecondsText } from '@/components/seconds-text';
 import { button, input, primaryButton, section, sectionHeading } from '@/components/styles';
 import { Changes } from '@/contents/revision-history';
 import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from '@/contents/revisions';
 import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
+import { RenderLimitNotice } from '@/video-tools/render-limit';
 import { addHandoff, handoffKey } from './outline-handoff';
 import { parseProductionOutline } from './production-outline';
 import { ProductionOutlinePreview } from './production-outline-preview';
@@ -297,25 +299,12 @@ function Fold({ summary, problem, children }: { summary: ReactNode; problem: boo
   </details>;
 }
 
-const secondsText = (ms: number) => ms ? String(ms / 1000) : '';
-
-function secondsToMs(text: string) {
-  const value = text.trim();
-  if (!/^(?:\d+\.?\d{0,3}|\.\d{1,3})$/.test(value)) return 0;
-  const ms = Math.round(Number(value) * 1000);
-  return Number.isSafeInteger(ms) ? ms : 0;
-}
-
-/** 입력 중인 글자는 그대로 두고, 바깥에서 길이가 바뀐 때만 다시 쓴다. */
 function SecondsInput({ value, repair, onChange }: { value: number; repair?: true; onChange: (ms: number) => void }) {
-  const [typed, setTyped] = useState({ text: secondsText(value), value });
-  if (typed.value !== value) {
-    setTyped({ text: secondsToMs(typed.text) === value ? typed.text : secondsText(value), value });
-  }
-  return <input className={input} type="text" inputMode="decimal" value={typed.text} data-repair={repair}
+  const [text, setText] = useSecondsText(value);
+  return <input className={input} type="text" inputMode="decimal" value={text} data-repair={repair}
     aria-invalid={!validLength(value)} onChange={event => {
       const next = secondsToMs(event.target.value);
-      setTyped({ text: event.target.value, value });
+      setText(event.target.value);
       if (next !== value) onChange(next);
     }} />;
 }
@@ -328,6 +317,8 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
   const { scenes, markers } = frame;
   const estimates = scenes.map(scene => readingTenths(scene.narration));
   const suggestions = scenes.map(scene => suggestedOffset(scene.narration));
+  const planned = scenes.reduce((sum, scene) => sum + scene.durationMs, 0);
+  const unset = scenes.filter(scene => !scene.durationMs).length;
   const undo = work.undo?.[0];
   const redo = work.redo?.[0];
 
@@ -391,7 +382,9 @@ function PasteScenes({ work, onEdit }: { work: PasteWork; onEdit: (next: PasteWo
 
   return <>
     <h3 ref={countHeading} tabIndex={-1} className={sectionHeading}>장면 {scenes.length}개</h3>
-    <p>예상 낭독 시간 합계 {estimates.reduce((sum, time) => sum + time, 0) / 10}초</p>
+    <p>예상 낭독 시간 합계 {estimates.reduce((sum, time) => sum + time, 0) / 10}초 · {
+      !unset ? `장면 길이 합계 ${planned / 1000}초` : planned ? `확인된 장면 길이 합계 ${planned / 1000}초 · 장면 ${unset}개 확인 필요` : '장면 길이 합계 확인 필요'}</p>
+    <RenderLimitNotice plannedMs={planned} planned="편집 중인 장면 길이가" />
     <p className="text-sm text-muted">공백을 빼고 초당 5자, 문장부호마다 0.3초 쉬는 기준입니다. 일반 글은 이 시간을 장면 길이로 제안하며, 내레이션을 고쳐도 장면 길이는 바뀌지 않습니다.
       내레이션에 커서를 놓고 나누면 같은 자막도 나뉩니다. 별도 자막과 프롬프트는 앞 장면에 남고, 뒤 장면은 내레이션으로 자막을 채웁니다.</p>
     {(undo || redo) && <div className="flex flex-wrap gap-2">

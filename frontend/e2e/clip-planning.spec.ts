@@ -97,6 +97,32 @@ for (const width of [360, 1280]) {
     await expect(plan).toContainText(/클립 1개로.*7초만 남기고 1초/);
     await expect(plan).not.toContainText('보조 클립');
     await expect(page.getByText('장면 11개 · 전체 계획 79초')).toBeVisible();
+    await expect(page.getByText(/60초까지 만들 수 있습니다\. 전체 계획이 19초 넘습니다/)).toBeVisible();
+
+    const voice = page.getByLabel('실제 음성 길이(초)');
+    const voicePlan = page.getByRole('group', { name: '실제 음성 기준' });
+    const longer = page.getByText('음성이 장면보다 0.6초 깁니다. 대본에서 장면 길이를 늘리거나 문장을 줄이세요.');
+    const total = page.getByText('실제 음성 1/11개 입력 · 합계 9.6초');
+    await select(7);
+    await expect(voice).toHaveValue('');
+    await page.getByRole('button', { name: 'Google Flow 길이 비교' }).click();
+    await length.fill('8');
+    await voice.fill('9.6');
+    await expect(longer).toBeVisible();
+    await expect(voicePlan).toContainText(/1\.6초 부족.*8초 클립 2개.*1\.6초만 남기고 6\.4초/);
+    await expect(plan).toContainText(/1초 부족/);
+    await expect(total).toBeVisible();
+    await expect(page.getByText('입력한 장면의 계획 9초보다 0.6초 깁니다.')).toBeVisible();
+    await expect(page.getByRole('link', { name: '대본에서 장면 길이 고치기' })).toHaveAttribute('href', new RegExp(`/contents/edit/?\\?id=${id}$`));
+    await expectNoOverflow(page);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: '장면 7 · 9초' })).toBeVisible();
+    await expect(voice).toHaveValue('9.6');
+    await expect(longer).toBeVisible();
+    await expect(total).toBeVisible();
+    await select(8);
+    await expect(voice).toHaveValue('');
+    await expect(total).toBeVisible();
     expect(writes).toEqual([]);
   });
 

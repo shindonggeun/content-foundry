@@ -74,9 +74,9 @@ type PromptProps = {
   hasUnappliedChoice: boolean;
 };
 
-type CopyProps = { value: string; label: string; disabled: boolean; url?: string };
+type CopyProps = { value: string; label: string; name?: string; disabled: boolean; url?: string };
 
-export function CopyButton({ value, label, disabled, url }: CopyProps) {
+export function CopyButton({ value, label, name, disabled, url }: CopyProps) {
   const [message, setMessage] = useState('');
   const buttonRef = useRef<HTMLButtonElement>(null);
   async function copy() {
@@ -92,7 +92,8 @@ export function CopyButton({ value, label, disabled, url }: CopyProps) {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   }
   return <>
-    <button ref={buttonRef} className={url ? primaryButton : button} type="button" disabled={disabled} onClick={copy}>
+    <button ref={buttonRef} className={url ? primaryButton : button} type="button" aria-label={name}
+      disabled={disabled} onClick={copy}>
       {label}
     </button>
     {message && !disabled && <p role="status">{message}</p>}
