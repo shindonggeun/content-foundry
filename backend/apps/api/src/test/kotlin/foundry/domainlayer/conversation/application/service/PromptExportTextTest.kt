@@ -2,6 +2,7 @@ package foundry.domainlayer.conversation.application.service
 
 import foundry.domainlayer.text.domain.model.TextMessage
 import foundry.domainlayer.text.domain.model.TextRole
+import foundry.domainlayer.text.domain.model.WebToolNames
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -66,6 +67,14 @@ class PromptExportTextTest {
         val asked = exportText(turns(*Array(19) { "가" to "나".repeat(1_577) }), "가".repeat(10_000), format, MARKER)
         assertTrue(full.length > asked.length)
         assertTrue(full.length in 40_000..limit, "${full.length}")
+    }
+
+    /** 다른 서비스에 붙여 넣는 글이다. 앱의 도구 이름을 적으면 없는 도구를 찾는다. */
+    @ParameterizedTest
+    @EnumSource
+    fun `export names no tool of this app`(format: AnswerFormat) {
+        val text = exportText(turns("질문" to "답"), "질문", format, MARKER)
+        listOf(WebToolNames.SEARCH_WEB, WebToolNames.READ_PAGE).forEach { assertFalse(it in text, it) }
     }
 
     private fun turns(vararg turns: Pair<String, String>) = turns.flatMap { (question, answer) ->

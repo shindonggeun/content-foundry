@@ -44,6 +44,19 @@ class JdbcTopicStore(private val jdbc: JdbcClient) : TopicStore {
         .query { rs, _ -> rs.toTopic() }
         .optional().getOrNull()
 
+    override fun lock(channelId: UUID, topicId: UUID): Topic? = jdbc
+        .sql(
+            """
+            SELECT id, channel_id, title, brief, status, created_at FROM topics
+            WHERE channel_id = :channelId AND id = :topicId
+            FOR UPDATE
+            """,
+        )
+        .param("channelId", channelId)
+        .param("topicId", topicId)
+        .query { rs, _ -> rs.toTopic() }
+        .optional().getOrNull()
+
     /** 콘텐츠 생성은 주제를 FOR SHARE 로 잠근다. 기다린 문장은 그 콘텐츠를 보지 못하므로 새 문장으로 확인한다. */
     override fun rejectUnused(topicId: UUID): Boolean {
         jdbc.sql("SELECT 1 FROM topics WHERE id = :topicId FOR UPDATE").param("topicId", topicId).query().singleRow()

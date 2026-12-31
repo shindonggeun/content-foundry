@@ -3,8 +3,8 @@ package foundry.domainlayer.content.domain.model
 import foundry.global.hash.stableHash
 import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.ONE_LINE_TEXT
+import foundry.global.validation.textProblem
 import foundry.global.validation.withoutHiddenText
-import java.text.Normalizer
 
 private val SCENES = 1..60
 private val DURATION_MS = 1..60_000
@@ -38,7 +38,7 @@ private val SCENE_TEXT = MULTI_LINE_TEXT.withoutHiddenText()
  * JSON 으로 초안을 받는 쪽은 한도를 다시 적지 않고 이 함수로 먼저 확인한다.
  */
 fun RevisionDraft.problems(): Map<String, String> = buildMap {
-    textProblem(title, 100, TITLE_TEXT)?.let { put("title", it) }
+    textProblem(title, 1..100, TITLE_TEXT)?.let { put("title", it) }
     sceneCountProblem(scenes.size)?.let { put("scenes", it) }
     scenes.forEachIndexed { index, scene ->
         scene.problems().forEach { (name, reason) -> put("scenes/$index/$name", reason) }
@@ -48,7 +48,7 @@ fun RevisionDraft.problems(): Map<String, String> = buildMap {
 /** 장면 하나를 저장할 수 없는 이유. 이름은 `narration` 처럼 장면 안의 위치다. */
 fun SceneDraft.problems(): Map<String, String> = buildMap {
     fun check(name: String, text: String?, maxLength: Int) {
-        textProblem(text ?: return, maxLength, SCENE_TEXT)?.let { put(name, it) }
+        textProblem(text ?: return, 1..maxLength, SCENE_TEXT)?.let { put(name, it) }
     }
     if (durationMs !in DURATION_MS) put("durationMs", "${DURATION_MS.first}~${DURATION_MS.last}ms 여야 합니다")
     check("narration", narration, 1000)
@@ -60,11 +60,3 @@ fun SceneDraft.problems(): Map<String, String> = buildMap {
 /** 장면 수가 틀린 이유. 맞으면 null. 장면마다 이유를 적기 전에 먼저 보면 이유가 본문만큼 늘지 않는다. */
 fun sceneCountProblem(count: Int): String? =
     if (count in SCENES) null else "장면은 ${SCENES.first}~${SCENES.last}개여야 합니다"
-
-private fun textProblem(text: String, maxLength: Int, allowed: Regex): String? = when {
-    text.codePointCount(0, text.length) !in 1..maxLength -> "1~${maxLength}자여야 합니다"
-    !allowed.matches(text) -> "공백만 있거나 쓸 수 없는 문자가 있습니다"
-    // 눈에 같은 글자가 다른 해시가 되지 않게 한다. 저장한 글자가 곧 해시한 글자라 조용히 고치지 않는다
-    !Normalizer.isNormalized(text, Normalizer.Form.NFC) -> "NFC 로 정규화한 글자여야 합니다"
-    else -> null
-}

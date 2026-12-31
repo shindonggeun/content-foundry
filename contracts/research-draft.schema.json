@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Content Foundry research draft v1",
+  "description": "GPT 답변에서 찾은 주장과 인용. 사람이 답변을 고르면 주제의 새 조사 회차로 저장한다. 모델이나 사람이 손으로 쓰는 형식이라 schemaVersion 필드가 없고, 호환되지 않게 바꿀 때 필수 필드로 더한다. 검증 상태, 검토 결과, 회차와 ID 는 받지 않는다. NFC 여부, 제어 문자(quote 의 줄바꿈은 예외), 보이지 않는 태그 문자와 방향 제어 문자, 한 줄이 아닌 statement 와 scope, 공백으로 채운 quote, 묶음 안의 중복, 읽은 원문과 인용의 대조는 코드가 거절한다(docs/contracts.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claims"],
+  "properties": {
+    "claims": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/claim" } }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "scope", "type", "evidence"],
+      "properties": {
+        "statement": { "type": "string", "minLength": 1, "maxLength": 2000, "pattern": "\\S" },
+        "scope": { "description": "주장이 성립하는 범위. 대상, 시기, 지역, 단위.", "type": "string", "minLength": 1, "maxLength": 1000, "pattern": "\\S" },
+        "type": { "enum": ["FACT", "QUESTION", "OPINION", "ASSUMPTION", "ANALOGY"] },
+        "evidence": {
+          "description": "찾지 못했으면 빈 배열이다.",
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/evidence" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "quote", "relation"],
+      "properties": {
+        "url": {
+          "description": "이 대화에서 원문을 읽은 주소. 한글이 든 경로도 받고 저장할 때 정규화한다. IP 주소, 기본이 아닌 포트, 정규화하면 2048자를 넘는 주소는 코드가 거절한다.",
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9._-]+(:[0-9]{1,5})?([/?#]\\S*)?$"
+        },
+        "quote": { "description": "그 원문에서 글자 그대로 옮긴 글.", "type": "string", "minLength": 10, "maxLength": 1000, "pattern": "\\S" },
+        "relation": { "enum": ["SUPPORTS", "REFUTES", "CONTEXT"] }
+      }
+    }
+  }
+}

@@ -95,18 +95,18 @@ foundry/
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |
-| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안으로 저장 | `conversations`, `conversation_messages` | auth, channel, connection, content, prompt, search, text |
+| conversation | 대화, 답변 스트림, 수동 답변, 답변을 초안이나 조사 회차로 저장 | `conversations`, `conversation_messages` | auth, channel, connection, content, discovery, prompt, search, text |
 | job | 작업 상태, lease, outbox/inbox, 이벤트 봉투 | `jobs`, `job_attempts`, `job_dependencies`, `outbox_events`, `inbox_events` | auth, channel, content |
 | notification | 알림, 읽음, 푸시 | `notifications`, `notification_*`, `push_*` | auth, job |
 | provider | 생성 공급사 포트와 능력 | 없음 | 없음 |
 | budget | 공급사 계정, 단가, 한도, 예약과 원장 | `provider_accounts`, `provider_price_versions`, `provider_requests`, `quota_*`, `budget_*` | auth, job, notification, provider |
-| discovery | 소재 출처, 후보, 예약 수집 | `discovery_*`, `topic_sources`, `topic_candidates` | auth, channel, connection, content, job, search, topic |
+| discovery | 소재 출처, 후보, 예약 수집, 조사 회차와 주장 검증 | `discovery_*`, `topic_sources`, `topic_candidates`, `claim_*` | auth, channel, connection, content, job, search, topic |
 | publishing | 게시 후보의 문구·출처와 검증된 주장 대조 | 없음 | discovery |
 
 **다른 도메인을 부르는 방법**
 
 - 표에 있는 도메인의 `application/service`와 `domain/model`을 쓴다. 표에 없는 도메인이 필요하면 표와 `ArchitectureTest`를 같은 PR에서 고치고 이유를 적는다. 순환은 허용하지 않는다.
-- storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다.
+- storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다. search의 `ReadPages`도 같다. discovery가 읽은 원문과 인용을 견주는 데 쓰고, 모델의 도구가 쓰는 `SearchLog`에 본문 읽기를 더하지 않으려고 나눴다.
 - 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 그대로 둔다.
 - 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 네 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP)이다.
 - 쓰기 SQL은 자기 테이블에만 쓴다. 다른 도메인 테이블의 조회, 조인, 행 잠금은 영속성 어댑터의 SQL 안에서만 하고, 새로 더하면 PR에 적는다. 예외는 알림 소비자가 자기 역할의 행을 넣는 `inbox_events`다. SQL은 `ArchitectureTest`가 볼 수 없어 검토에서 확인한다.

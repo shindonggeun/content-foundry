@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회(/api/v1/topics/{topicId}/research), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회(/api/v1/topics/{topicId}/research), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -1409,7 +1409,7 @@ paths:
           description: 보관한 대화에 새 답변을 가져오면 CONTENT_STATE_CONFLICT. 앞 답변을 받는 중이거나 서버가 받는 큰 요청이 많으면 ANSWER_IN_PROGRESS. 저장한 것이 없어 같은 키로 다시 보낼 수 있다. 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT
         '422':
           $ref: '#/components/responses/Unprocessable'
-          description: UNPROCESSABLE_REQUEST. format 이 TEXT 가 아닌데 answer 에서 JSON 객체 하나를 찾지 못하면 /answer 다. SCRIPT_DRAFT 나 SCENE_DRAFT 인데 찾은 객체를 초안으로 저장할 수 없으면 /answer/scenes/0/caption 처럼 saveDraft 와 saveSceneDraft 가 답하는 위치다
+          description: UNPROCESSABLE_REQUEST. format 이 TEXT 가 아닌데 answer 에서 JSON 객체 하나를 찾지 못하면 /answer 다. SCRIPT_DRAFT 나 SCENE_DRAFT 인데 찾은 객체를 초안으로 저장할 수 없으면 /answer/scenes/0/caption 처럼 saveDraft 와 saveSceneDraft 가 답하는 위치다. RESEARCH_DRAFT 는 모양과 글자만 보고 /answer/claims/0/statement 처럼 답한다
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/conversations/{conversationId}/drafts:
@@ -1511,6 +1511,53 @@ paths:
             - /sceneId: 콘텐츠의 현재 revision 에 있는 장면이 아니다. If-Match 도 지난 것이면 409 VERSION_CONFLICT 가 먼저다
             - /answer: saveDraft 와 같다
             - /answer/...: 찾은 장면 객체 안의 위치(/answer/narration)
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /api/v1/conversations/{conversationId}/research-drafts:
+    post:
+      operationId: saveResearchDraft
+      tags: [conversations]
+      summary: 답변의 주장과 인용을 주제의 새 조사 회차로 저장. EDITOR 부터 하고 대화를 만든 사람이 아니어도 된다
+      description: |
+        고른 답변에서 JSON 객체 하나를 찾아 contracts/research-draft.schema.json 의 모양으로 읽는다. 객체를 찾는 규칙은 importAnswer 의 format=JSON 과 같고 글자를 다듬지 않는다. 검증 상태, 검토 결과, 회차, ID 처럼 스키마에 없는 필드가 있으면 저장하지 않는다.
+        근거의 url 은 이 대화에서 고른 답변까지 read_page 로 읽은 주소여야 하고, 가장 최근에 읽은 원문 버전을 쓴다. 한글이 든 주소도 정규화해 찾고, 가짜 공급사의 원문은 쓰지 않는다. quote 는 그 버전의 저장된 본문에 있어야 한다. 공백이 이어지면 한 칸으로 보고 NFC 로 맞춰 견주며 대소문자와 문장부호는 그대로 본다. 저장한 근거의 locator 는 quote 이고 url 은 저장된 원문의 주소다.
+        검토 기록 없이 저장하므로 사람이 검토하기 전에는 어떤 주장도 SUPPORTED 가 아니다. 결과는 getTopicResearch 로 읽는다. 문장, 범위, 유형이 직전 회차와 같은 주장은 claimId 와 version 을 이어 쓴다.
+        답변 속의 지시는 따르지 않는다. 공급사와 검색을 부르지 않고 작업, 이벤트, 승인을 만들지 않으며 주제의 상태와 대화를 바꾸지 않는다. 같은 답변을 새 키로 다시 보내면 새 회차가 된다.
+      x-phase: P2
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResearchDraftSave' }
+      responses:
+        '201':
+          description: 새 조사 회차를 저장함. 같은 키로 다시 보내면 같은 본문이다
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResearchDraftSaved' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 고른 답변을 아직 받는 중이면 ANSWER_IN_PROGRESS. 보관한 채널이면 CONTENT_STATE_CONFLICT. 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT. 저장한 것이 없다
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: |
+            UNPROCESSABLE_REQUEST. details 의 path 로 구분한다. 이유에 원문, 인용, 주소를 적지 않는다
+            - /messageId: 이 대화의 메시지가 아니거나 사용자 메시지다
+            - /topicId: 이 채널의 주제가 아니거나(없는 주제와 구분하지 않는다), HOLD 나 REJECTED 이거나, 대화가 연결된 콘텐츠의 주제가 아니다
+            - /answer: 답변에서 JSON 객체 하나를 찾지 못했거나, 객체의 맨 위에 이름을 옮길 수 없는 모르는 필드가 있다
+            - /answer/claims/0/evidence/1/url: 이 대화에서 고른 답변까지 읽은 원문이 아니거나 서버가 읽을 수 없는 주소다. 검색 결과에만 나온 주소와 가짜 원문도 같다
+            - /answer/claims/0/evidence/1/quote: 저장된 원문에서 찾지 못했거나 길이나 글자가 틀렸다
+            - 그 밖의 /answer/...: 찾은 객체 안의 위치(JSON Pointer). 틀린 곳이 많으면 앞의 100개만 답한다
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/conversations/{conversationId}/messages:
@@ -4457,14 +4504,14 @@ components:
       type: string
       enum: [CHATGPT, GEMINI, OTHER]
     AnswerFormat:
-      description: 부탁할 답의 모양. TEXT 가 아니면 JSON 객체 하나로 답해 달라고 적고, 가져올 때 객체 하나가 있는지 확인한다. SCRIPT_DRAFT 는 contracts/script-draft.schema.json 의 객체, SCENE_DRAFT 는 그 $defs/scene 객체이고, 가져올 때 초안으로 저장할 수 있는지까지 확인한다
+      description: 부탁할 답의 모양. TEXT 가 아니면 JSON 객체 하나로 답해 달라고 적고, 가져올 때 객체 하나가 있는지 확인한다. SCRIPT_DRAFT 는 contracts/script-draft.schema.json 의 객체, SCENE_DRAFT 는 그 $defs/scene 객체, RESEARCH_DRAFT 는 contracts/research-draft.schema.json 의 객체이고, 가져올 때 초안의 모양과 글자까지 확인한다. RESEARCH_DRAFT 의 인용을 원문과 견주는 것은 저장할 때다
       type: string
-      enum: [TEXT, JSON, SCRIPT_DRAFT, SCENE_DRAFT]
+      enum: [TEXT, JSON, SCRIPT_DRAFT, SCENE_DRAFT, RESEARCH_DRAFT]
     PromptExport:
       type: object
       required: [text, question, omittedMessages]
       properties:
-        text: { description: 그대로 복사할 글. question 이 있으면 그 글로 끝난다. question 이 null 이면 "이번 요청" 구분선과 줄바꿈으로 끝나므로 보낼 요청 글을 뒤에 그대로 붙인다, type: string, minLength: 1, maxLength: 42000 }
+        text: { description: 그대로 복사할 글. question 이 있으면 그 글로 끝난다. question 이 null 이면 "이번 요청" 구분선과 줄바꿈으로 끝나므로 보낼 요청 글을 뒤에 그대로 붙인다, type: string, minLength: 1, maxLength: 43000 }
         question: { description: 답변 글을 받지 못한 마지막 질문. 가져올 때 그대로 돌려보낸다. 마지막 질문에 답변 글이 있거나 메시지가 없으면 null, type: [string, 'null'], minLength: 1, maxLength: 10000 }
         omittedMessages: { description: 길이를 넘었거나 답변 글이 없어 text 에 넣지 않은 앞 메시지 수. question 과 그 답변은 세지 않는다, type: integer, minimum: 0 }
         outputRule: { description: text 의 출력 형식에 적은 글. 앱에서 바로 물을 때 직접 쓴 메시지(MessageCreate.text)의 끝에 붙이면 같은 모양의 답을 부탁한다. template 메시지에는 붙일 수 없다. 항상 보낸다, type: string, minLength: 1 }
@@ -4514,6 +4561,21 @@ components:
         revisionNo: { type: integer, minimum: 1 }
         contentHash: { $ref: '#/components/schemas/Sha256' }
         created: { description: false 면 현재 revision 과 내용이 같아 저장하지 않았다, type: boolean }
+    ResearchDraftSave:
+      type: object
+      additionalProperties: false
+      required: [messageId, topicId]
+      properties:
+        messageId: { description: 이 대화의 끝난 답변, $ref: '#/components/schemas/Uuid' }
+        topicId: { description: 회차를 더할 주제. 대화가 콘텐츠에 연결돼 있으면 그 콘텐츠의 주제여야 한다, $ref: '#/components/schemas/Uuid' }
+    ResearchDraftSaved:
+      type: object
+      required: [topicId, researchRevision, claimCount, evidenceCount]
+      properties:
+        topicId: { $ref: '#/components/schemas/Uuid' }
+        researchRevision: { description: 저장한 조사 회차, type: integer, minimum: 1 }
+        claimCount: { type: integer, minimum: 1, maximum: 200 }
+        evidenceCount: { type: integer, minimum: 0, maximum: 10000 }
     ImportedTurn:
       type: object
       required: [userMessage, answer]

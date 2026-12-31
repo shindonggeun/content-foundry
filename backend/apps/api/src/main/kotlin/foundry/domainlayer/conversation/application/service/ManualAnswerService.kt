@@ -37,6 +37,9 @@ enum class AnswerFormat {
 
     /** 그 스키마의 `$defs/scene` 객체. */
     SCENE_DRAFT,
+
+    /** `research-draft.schema.json` 의 객체. */
+    RESEARCH_DRAFT,
 }
 
 /**
@@ -139,6 +142,8 @@ class ManualAnswerService(
             AnswerFormat.JSON -> jsonObjectIn(answer)
             AnswerFormat.SCRIPT_DRAFT -> draftIn(answer)
             AnswerFormat.SCENE_DRAFT -> sceneIn(answer)
+            // 읽은 원문은 이 대화에 있고 인용은 저장할 때 견준다
+            AnswerFormat.RESEARCH_DRAFT -> researchDraftIn(answer)
         }
     }
 

@@ -62,6 +62,30 @@ class DraftAnswerTest {
         limits.forEach { assertTrue(Regex("(?<![0-9])$it(?![0-9])").containsMatchIn(rule), "$it: $rule") }
     }
 
+    /** 예시는 그대로 읽히고, 스키마의 모든 필드와 한도와 유형을 알린다. */
+    @Test
+    fun `research rule shows claims that can be read`() {
+        val rule = outputRule(AnswerFormat.RESEARCH_DRAFT)
+        val evidence = researchDraftIn(rule).claims.single().evidence.single()
+        assertTrue(evidence.quote.isNotBlank() && evidence.address != null)
+        val schema = Contracts.read("research-draft.schema.json")
+        val written = (findJsonObject(rule) as JsonSearch.Found).json
+        assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema(schema), written))
+        val claim = schema.at("/\$defs/claim/properties")
+        val cited = schema.at("/\$defs/evidence/properties")
+        assertEquals(claim.propertyNames().toSet(), written["claims"][0].propertyNames().toSet())
+        assertEquals(cited.propertyNames().toSet(), written["claims"][0]["evidence"][0].propertyNames().toSet())
+        val limits = listOf(
+            schema.at("/properties/claims/maxItems"), claim.at("/evidence/maxItems"), claim.at("/statement/maxLength"),
+            claim.at("/scope/maxLength"), cited.at("/quote/minLength"), cited.at("/quote/maxLength"),
+        ).map { it.asInt() }
+        val names = (claim.at("/type/enum").values() + cited.at("/relation/enum").values()).map { it.asString() }
+        (limits + names + "원문을 열어 읽은 주소만").forEach { assertTrue(Regex("(?<![0-9A-Z])$it(?![0-9A-Z])").containsMatchIn(rule), "$it: $rule") }
+        // 모델이 스스로 확인했다고 적으면 읽지 않는다
+        val claimed = rule.replace("\"type\":\"FACT\"", "\"type\":\"FACT\",\"verificationStatus\":\"SUPPORTED\"")
+        assertEquals(setOf("answer/claims/0/verificationStatus"), problems { researchDraftIn(claimed) }.keys)
+    }
+
     private fun draft(vararg scenes: String) = """{"title":"제목","scenes":[${scenes.joinToString(",")}]}"""
 
     private fun problems(read: () -> Any): Map<String, String> =
