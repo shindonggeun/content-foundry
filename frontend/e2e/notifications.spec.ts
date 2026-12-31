@@ -218,7 +218,7 @@ for (const width of [360, 1280]) {
       );
       await page.goto(expected.url);
       await expect(page.getByText(message.body)).toBeVisible();
-      await expect(page.getByText('7d3c1a52-9b1e-4c6a-8f10-2b3c4d5e6f70')).toBeVisible();
+      await expect(page.getByRole('link', { name: '1차 확인 열기' })).toHaveAttribute('href', '/contents/first-review?id=7d3c1a52-9b1e-4c6a-8f10-2b3c4d5e6f70');
       await expectNoOverflow(page);
 
       await page.getByRole('button', { name: '로그아웃', exact: true }).click();

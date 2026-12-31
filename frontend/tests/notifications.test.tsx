@@ -203,9 +203,9 @@ describe('알림 하나', () => {
   };
 
   it('읽음을 한 번 보내고 내용과 대상 ID 를 보인다', async () => {
-    const { api } = openView({ [READ]: () => reply(200, notification()) });
-    await screen.findByText('1차 확인을 기다리는 콘텐츠가 있습니다');
-    screen.getByText('1차 확인 대기');
+    const { api } = openView({ [READ]: () => reply(200, notification({ kind: 'SECOND_REVIEW_READY', text: '2차 확인을 기다리는 콘텐츠가 있습니다' })) });
+    await screen.findByText('2차 확인을 기다리는 콘텐츠가 있습니다');
+    screen.getByText('2차 확인 대기');
     screen.getByText(/처음 읽은 시각/);
     screen.getByText(/확인 화면은 아직 없습니다/);
     screen.getByText(SUBJECT);
@@ -213,6 +213,13 @@ describe('알림 하나', () => {
     returnToTab();
     await settle();
     expect(api.callsTo(READ).map(({ init }) => init.headers)).toEqual([{ 'X-CSRF-Token': 'csrf-1' }]);
+  });
+
+  it('1차 확인 알림은 그 콘텐츠의 확인 화면으로 잇는다', async () => {
+    openView({ [READ]: () => reply(200, notification()) });
+    expect((await screen.findByRole('link', { name: '1차 확인 열기' })).getAttribute('href')).toBe(`/contents/first-review?id=${SUBJECT}`);
+    screen.getByText('1차 확인 대기');
+    expect(screen.queryByText(/확인 화면은 아직 없습니다/)).toBeNull();
   });
 
   it.each([[true, 1], [false, 0]])('재로그인 알림의 연결 링크는 관리자에게만 있다: %s', async (admin, count) => {
@@ -239,7 +246,7 @@ describe('알림 하나', () => {
     api.routes[SESSION] = () => reply(200, { ...session(), csrfToken: 'csrf-2' });
     api.routes[READ] = () => reply(200, notification());
     fireEvent.click(retry);
-    await screen.findByText(SUBJECT);
+    await screen.findByRole('link', { name: '1차 확인 열기' });
     expect(api.callsTo(READ).at(-1)!.init.headers).toEqual({ 'X-CSRF-Token': 'csrf-2' });
   });
 
@@ -248,6 +255,6 @@ describe('알림 하나', () => {
     const retry = await screen.findByRole('button', { name: '다시 시도' }, { timeout: 3000 });
     api.routes[READ] = () => reply(200, notification());
     fireEvent.click(retry);
-    await screen.findByText(SUBJECT);
+    await screen.findByRole('link', { name: '1차 확인 열기' });
   });
 });

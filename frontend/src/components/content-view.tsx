@@ -15,7 +15,7 @@ import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
 import { SentenceReview } from '@/contents/sentence-review';
 import { editPolicy } from '@/contents/revisions';
-import { GROUPS, STATES } from '@/contents/states';
+import { FIRST_REVIEW, GROUPS, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
@@ -186,6 +186,11 @@ function Details({ content, review, plan, again, ask, jobs }: {
       <Link href={`/topics/research?id=${content.topic.topicId}&content=${contentId}`} className={button}>
         근거 확인
       </Link>
+      {!readOnly && currentRevision && FIRST_REVIEW.includes(state) && (
+        <Link href={`/contents/first-review?id=${contentId}`} className={button}>
+          1차 확인 열기
+        </Link>
+      )}
       {currentRevision && (
         <ScriptReapproval
           content={content}
