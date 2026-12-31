@@ -25,7 +25,7 @@ const { revisionId } = revision();
 const hash = (letter: string) => letter.repeat(64);
 const blocked = { allowed: false, reasonCode: 'JOB_STATE_CONFLICT' as const };
 const jobOf = (status: Job['status'], lastErrorCode: string | null = null, values: Partial<Job> = {}): Job => ({
-  jobId: uuid(701), channelId: CHANNEL_ID, subjectType: 'REVISION', contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
+  jobId: uuid(701), channelId: CHANNEL_ID, subjectType: 'REVISION', topicId: null, contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
   actions: { retry: status === 'FAILED' ? { allowed: true, reasonCode: null } : blocked, cancel: blocked }, attempts: [], dispatchGeneration: 1,
   lastErrorCode, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:10:00Z', ...values,
 });

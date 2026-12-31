@@ -16,7 +16,7 @@ const allowed = { allowed: true, reasonCode: null };
 const wrongState = { allowed: false, reasonCode: 'JOB_STATE_CONFLICT' as const };
 
 const jobOf = (jobId: string, status: Job['status'], values: Partial<Job> = {}): Job => ({
-  jobId, channelId, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status,
+  jobId, channelId, topicId: null, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status,
   actions: { retry: status === 'FAILED' ? allowed : wrongState, cancel: wrongState }, attempts: [], dispatchGeneration: 1,
   lastErrorCode: null, nextRunAt: null, createdAt: at, updatedAt: at, ...values,
 });
