@@ -12,12 +12,13 @@ def run(Map config) {
         ]),
     ])
 
-    def causes = currentBuild.getBuildCauses()
-    String cause = causes.size() == 1 ? causes[0]._class : ''
-    boolean manual = cause == 'hudson.model.Cause$UserIdCause'
+    // 대기 중 들어온 push는 한 빌드로 합쳐지고 원인이 여러 개 남는다. 인덱싱이 함께 합쳐져도 push가 있으면 받는다.
+    def causes = currentBuild.getBuildCauses().collect { it._class }
+    String push = 'jenkins.branch.BranchEventCause'
+    boolean manual = causes == ['hudson.model.Cause$UserIdCause']
+    boolean pushed = push in causes && causes.every { it in [push, 'jenkins.branch.BranchIndexingCause'] }
     String wanted = params.DEPLOY_COMMIT ?: ''
-    if (!manual && (cause != 'jenkins.branch.BranchEventCause' || env.CF_AUTO_DEPLOY != 'true' ||
-                    wanted || params.ROLLBACK_DRILL)) {
+    if (!manual && (!pushed || env.CF_AUTO_DEPLOY != 'true' || wanted || params.ROLLBACK_DRILL)) {
         echo '자동 배포 비활성 또는 허용하지 않은 시작 조건'
         currentBuild.result = 'NOT_BUILT'
         return

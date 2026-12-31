@@ -9,6 +9,8 @@ def scripts = [:]
 }
 
 def push = 'jenkins.branch.BranchEventCause'
+def index = 'jenkins.branch.BranchIndexingCause'
+def timer = 'hudson.triggers.TimerTrigger$TimerTriggerCause'
 def human = 'hudson.model.Cause$UserIdCause'
 def origin = 'https://github.com/shindonggeun/content-foundry.git'
 def head = 'a' * 40
@@ -104,7 +106,7 @@ def rehearse = { String target, Map options = [:] ->
             assert agent == (target == 'api' ? 'deploy-backend-prod' : 'deploy-frontend-prod')
             assert env.TARGET == target && env.REVISION == sha
             assert env.CHECK_LATEST == (params.DEPLOY_COMMIT ? '0' : '1')
-            if (tool == 'plan') assert env.AUTO_DEPLOY == (causes[0]._class == push ? '1' : '0')
+            if (tool == 'plan') assert env.AUTO_DEPLOY == (causes.any { it._class == push } ? '1' : '0')
             if (tool == 'deploy') assert env.ROLLBACK_DRILL == (params.ROLLBACK_DRILL ? '1' : '0')
         }
         def key = tool == 'plan' ? 'plan' + calls.count('plan') : tool
@@ -135,7 +137,7 @@ def complete = ['resolve-commit', 'wait-ci', 'plan', 'backup', 'plan', 'deploy']
     skipped(env: [CF_AUTO_DEPLOY: 'TRUE'])
     skipped(env: enabled, params: [DEPLOY_COMMIT: previous])
     skipped(env: enabled, params: [ROLLBACK_DRILL: true])
-    [[], [push, human], ['jenkins.branch.BranchIndexingCause'], ['hudson.triggers.TimerTrigger$TimerTriggerCause']].each { causes ->
+    [[], [push, human], [human, human], [index], [index, index], [timer], [push, timer]].each { causes ->
         skipped(env: enabled, causes: causes)
     }
     [[BRANCH_NAME: 'feature'], [CHANGE_ID: '123'], [CHANGE_FORK: 'fork'], [TAG_NAME: 'v1']].each { extra ->
@@ -144,7 +146,8 @@ def complete = ['resolve-commit', 'wait-ci', 'plan', 'backup', 'plan', 'deploy']
     }
     skipped(env: enabled, remote: 'https://github.com/another-owner/content-foundry.git')
 
-    [[env: enabled], [causes: [human]], [causes: [human], params: [DEPLOY_COMMIT: previous]]].each { options ->
+    // 대기 중 들어온 push 여러 개와 인덱싱은 Jenkins가 한 빌드로 합친다.
+    [[env: enabled], [env: enabled, causes: [push, push, push]], [env: enabled, causes: [index, push]], [causes: [human]], [causes: [human], params: [DEPLOY_COMMIT: previous]]].each { options ->
         def result = rehearse(target, options)
         assert result.calls == complete && result.result in [null, 'SUCCESS']
         def deployAgent = target == 'api' ? 'deploy-backend-prod' : 'deploy-frontend-prod'
