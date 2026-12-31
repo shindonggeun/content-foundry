@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import type { Content } from '../src/api/conversations';
 import { expectNoOverflow, logIn, newSlug } from './support';
 
 async function openPaste(page: Page) {
@@ -166,6 +167,114 @@ for (const width of [360, 1280]) {
       await expectNoOverflow(page);
     }
     await expect(raw).toHaveValue(outline);
+    expect(unexpected).toEqual([]);
+  });
+}
+
+async function mockOutlineContents(page: Page) {
+  const channelId = randomUUID();
+  const at = '2026-12-30T00:00:00Z';
+  const channel = { channelId, slug: 'handoff', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: at };
+  const session = {
+    user: { userId: randomUUID(), loginId: 'writer', admin: false }, csrfToken: 'local',
+    expiresAt: new Date(Date.now() + 3600000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null },
+  };
+  const examples = [
+    { title: '새벽 항구', style: '남색 수채화로 통일한다.', first: '등대를 향해 전진한다.', next: '어선을 비춘다.' },
+    { title: '가을 숲', style: '금빛 종이 모형을 사용한다.', first: '단풍잎을 따라 내려간다.', next: '다람쥐를 비춘다.' },
+  ].map(({ title, style, first, next }) => ({
+    contentId: randomUUID(), title, style, first, next,
+    source: [
+      '## 공통 제작 지침', style,
+      '### SCENE 01 | 00:00~00:04', '내레이션: ' + title + '입니다.', '영상: ' + first,
+      '### SCENE 02 | 00:04~00:10', '내레이션: 가까이 봅니다.', '영상: ' + next,
+    ].join('\n'),
+  }));
+  const contents: Content[] = examples.map(({ contentId, title }) => ({
+    contentId, channelId, topic: { topicId: randomUUID(), title }, createdAt: at, updatedAt: at,
+    state: 'DRAFT', version: 1, currentRevision: null,
+  }));
+  const unexpected: string[] = [];
+  await page.route('**/api/v1/**', route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    const target = contents.find(item => path === '/api/v1/contents/' + item.contentId);
+    if (req.method() === 'GET') {
+      if (path === '/api/v1/auth/session') return json(session);
+      if (path === '/api/v1/channels') return json({ items: [channel], nextCursor: null });
+      if (path === `/api/v1/channels/${channelId}/contents`) return json({ items: contents, nextCursor: null });
+      if (target) return json(target);
+    }
+    if (req.method() === 'PATCH' && target && !target.currentRevision) {
+      expect(req.headers()['if-match']).toBe('"1"');
+      expect(req.headers()['x-csrf-token']).toBe(session.csrfToken);
+      const { title, scenes } = req.postDataJSON();
+      expect(title).toBe(target.topic.title);
+      expect(scenes).toMatchObject([
+        { narration: title + '입니다.', durationMs: 4000 },
+        { narration: '가까이 봅니다.', durationMs: 6000 },
+      ]);
+      target.version++;
+      target.state = 'SCRIPT_READY';
+      target.currentRevision = {
+        revisionId: randomUUID(), revisionNo: 1, title, sceneCount: scenes.length,
+        contentHash: 'a'.repeat(64), createdAt: at,
+      };
+      return json(target);
+    }
+    unexpected.push(req.method() + ' ' + path);
+    return route.abort();
+  });
+  return { channelId, examples, contents, unexpected };
+}
+
+for (const width of [360, 1280]) {
+  test(`저장한 제작안 ${width}px · 새로고침 후 소재별 첫 장면의 공통 설정과 연출을 복원한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { channelId, examples, contents, unexpected } = await mockOutlineContents(page);
+    await page.goto(`/scripts?channel=${channelId}&id=${examples[0].contentId}`);
+    const topic = page.getByRole('combobox', { name: '소재', exact: true });
+    const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    const saved = page.getByText('대본 버전 1 · 저장했습니다.', { exact: true });
+    for (const item of examples) {
+      await topic.selectOption(item.contentId);
+      await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+      await raw.fill(item.source);
+      await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
+      await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
+      await expect(saved).toBeVisible();
+    }
+    expect(contents.map(item => item.version)).toEqual([2, 2]);
+
+    for (const item of examples) {
+      await topic.selectOption(item.contentId);
+      await expect(page).toHaveURL(url => url.searchParams.get('id') === item.contentId);
+      await page.reload();
+      await expect(topic).toHaveValue(item.contentId);
+      await expect(saved).toBeVisible();
+      await expect(raw).toHaveValue(item.source);
+      const preview = page.getByRole('region', { name: '제작안 미리보기' });
+      const firstScene = preview.getByRole('listitem').filter({
+        has: page.getByRole('heading', { name: '장면 01', exact: true }),
+      });
+      await firstScene.getByText('연출 정보', { exact: true }).click();
+      for (const name of ['시작 이미지 프롬프트', '영상 프롬프트']) {
+        const field = firstScene.getByRole('textbox', { name, exact: true });
+        await expect(field).toBeVisible();
+        const text = await field.inputValue();
+        expect(text).toContain(item.style);
+        expect(text).toContain(item.first);
+        for (const other of examples) {
+          expect(text).not.toContain(other.next);
+          if (other !== item) {
+            expect(text).not.toContain(other.style);
+            expect(text).not.toContain(other.first);
+          }
+        }
+      }
+      await expectNoOverflow(page);
+    }
     expect(unexpected).toEqual([]);
   });
 }
