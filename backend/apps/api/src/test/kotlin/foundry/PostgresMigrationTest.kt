@@ -36,7 +36,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -719,6 +719,36 @@ class PostgresMigrationTest @Autowired constructor(
         )
         assertEquals(listOf(6, 12, 3), unrecorded.map { (table, isEmpty) -> jdbc.count("$schema.$table WHERE $isEmpty") })
         assertEquals(2, jdbc.count("$schema.approvals WHERE voice_id = 'fake-ko'"))
+    }
+
+    /** V37 은 approvals 의 CHECK 를 바꾼다. 음성 방식까지 적은 대본 승인, 반려, 근거 승인, 그 승인의 작업이 있어도 적용돼야 한다. */
+    @Test
+    fun `approvals written by the previous version still fit after V37`() = inSchema { schema, migrate ->
+        migrate("36")
+        fun writePrevious() = using(schema) {
+            val channel = channel()
+            insert(PRODUCTION_SETTINGS, mapOf("channel_id" to channel, "version" to 2, "voice_source" to "SCENE_VIDEO"))
+            val topic = topic(channel)
+            val revision = revision(channel, contentRow(channel, topic).let { insert("contents", it); it["id"] as UUID })
+            val approval = approvalRow(channel, revision, user()) + jdbc.approvedSettings(channel) + ("voice_source" to "SCENE_VIDEO")
+            insert("approvals", approval)
+            insert("approvals", approvalRow(channel, revision, user()) + mapOf("decision_no" to 2, "decision" to "REJECT"))
+            insertResearch(channel, topic, 1, UUID.randomUUID())
+            val evidence = mapOf("kind" to "EVIDENCE", "subject_id" to topic, "topic_id" to topic, "revision_id" to null)
+            insert("approvals", approvalRow(channel, topic, user()) + evidence)
+            insert(
+                "jobs",
+                job(channel) + mapOf(
+                    "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+                    "script_approval_id" to approval["id"],
+                ),
+            )
+        }
+        writePrevious()
+        migrate("37")
+        writePrevious()
+        assertEquals(6, jdbc.count("$schema.approvals WHERE approved_topic_id IS NULL"))
+        assertEquals(2, jdbc.count("$schema.jobs WHERE script_approval_id IS NOT NULL"))
     }
 
     /** P3-34. 방식을 모르는 이전 앱의 저장이 고른 방식을 지우면 다음 승인이 틀린 방식으로 고정된다. */

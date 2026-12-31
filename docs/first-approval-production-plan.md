@@ -35,6 +35,29 @@
 
 `first-production-batch-v1`은 채널·콘텐츠와 고정된 종류 순서의 승인 기록 ID·대상 ID·버전·해시로 묶음 키를 정한다. `production-step-v2`는 묶음 키, 단계, 장면 ID, `line_key`로 작업 키를 정한다. 없는 값의 자리에는 빈 문자열을 쓴다. 음성은 장면 ID가, 렌더와 QC는 둘 다 없다. 키를 저장하거나 실행에 쓰는 코드가 아직 없어 v1에서 옮길 자료는 없다. 같은 승인 기록을 재전송하거나 장면이 역순으로 끝나도 렌더 키는 같다. [작업 수락 규칙](workflow-design.md)에 따라 같은 내용이라도 다시 승인한 기록은 이전 완료 키와 분리한다.
 
+## 제작과 완성본의 저장
+
+V37이 표와 제약을 만든다([ADR-083](decisions.md)). 아직 이 행을 쓰는 코드는 없다. 접수와 합성 작업은 #53의 다음 PR이 더한다.
+
+- `approvals`에 `TOPIC`과 `PRODUCTION`을 더했다. 주제 승인은 `approved_topic_id`로 주제를 가리키고, 주제에는 버전이 없어 `subject_version`이 언제나 1이다. `topic_id`는 봉인한 조사 회차를 가리키는 근거 승인만 쓴다. 제작 승인은 대본 승인처럼 revision을 가리키고, 무엇을 확인했는지는 `subject_hash`가 묶는다.
+- `productions`는 1차 확인 한 번으로 묶은 승인 네 건이다. 콘텐츠에서 `production_no`가 가장 큰 것이 지금 제작이다.
+- `renders`는 제작의 완성본이고 제작마다 하나다. 성공한 것만 적는다. 실패는 `jobs`에 남는다. `asset_id`가 완성본 파일을 가리킨다.
+- `productions`와 `renders`는 추가만 할 수 있다.
+
+| 제약 | 막는 것 |
+| --- | --- |
+| `approvals_subject` | 대상의 종류와 다른 컬럼을 채우거나 비운 승인 |
+| `approvals_topic_fk` | 다른 채널의 주제에 한 승인 |
+| `productions_approvals_key` | 같은 승인 네 건으로 만든 두 번째 제작 |
+| `productions_follow_approvals` | 자리가 바뀐 승인, 반려한 결정, 다른 주제나 채널의 승인 |
+| `productions_script_approval_fk`, `productions_production_approval_fk` | 다른 revision의 승인 |
+| `renders_follow_production` | 합성 작업이 아니거나, 다른 대본 승인으로 만든 작업의 결과 |
+| `renders_asset_is_video` | 다른 채널의 파일, 확정하지 않은 파일, MP4가 아닌 파일 |
+
+보관한 채널과 콘텐츠의 제작은 V24의 `CF001`로 거절한다. **DB는 그 승인이 마지막 결정인지, 이 제작이 지금 제작인지 보지 않는다.** 접수와 합성 작업이 `contents`를 잠근 뒤 확인해야 한다. `jobs_script_approval_fk`도 종류를 보지 않아 제작 승인의 ID를 받는다. 작업을 수락할 때 유효한 대본 승인과 비교해 막는다.
+
+V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과하고, `approved_topic_id`를 모르는 이전 앱의 승인도 그대로 저장된다. `jobs`, `channels`, `topics`, `contents`, `content_revisions`, `assets`의 쓰기와 `approvals`의 읽기·쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 모두 되돌리고 앱이 뜨지 않으므로 다시 기동한다. 되돌릴 때는 이전 이미지만 배포하고 스키마는 남긴다.
+
 ## 검증과 후속 연결
 
 `backend`에서 `sh gradlew :apps:api:test --tests '*ApprovedProductionPlanTest'`로 검사한다. 고정 UUID와 시각을 쓰며 DB·Kafka·외부 공급사가 필요 없다.
