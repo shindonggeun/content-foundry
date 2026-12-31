@@ -13,6 +13,7 @@ import { useSearchParams } from 'next/navigation';
 import type { ApiError } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
+import { NarrationLines } from '@/contents/narration-lines';
 import { SentenceReview } from '@/contents/sentence-review';
 import { editPolicy } from '@/contents/revisions';
 import { FIRST_REVIEW, GROUPS, STATES } from '@/contents/states';
@@ -227,6 +228,7 @@ function Details({ content, review, plan, again, ask, jobs }: {
             content={content}
             ask={{ ...ask, refused: channel.archived ? null : ask.refused }}
             revisionNo={currentRevision.revisionNo}
+            version={content.version}
           />
         ) : (
           <p>아직 대본이 없습니다</p>
@@ -243,8 +245,8 @@ function Details({ content, review, plan, again, ask, jobs }: {
   );
 }
 
-function Script({ content, revisionNo, review, ask, canApprove, readOnly }: {
-  content: Content; revisionNo: number; review: ReviewProps; ask: AskProps; canApprove: boolean; readOnly: boolean;
+function Script({ content, revisionNo, version, review, ask, canApprove, readOnly }: {
+  content: Content; revisionNo: number; version: number; review: ReviewProps; ask: AskProps; canApprove: boolean; readOnly: boolean;
 }) {
   const { contentId, channelId } = content;
   const { user } = useSession();
@@ -291,6 +293,7 @@ function Script({ content, revisionNo, review, ask, canApprove, readOnly }: {
           <SceneItem key={scene.sceneId} scene={scene} />
         ))}
       </ol>
+      <NarrationLines revision={revision} channelId={channelId} version={version} onRefresh={() => review.onRefresh()} />
       {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
       <ScriptReviewRequest content={content} revision={revision} readOnly={readOnly} {...ask} />
       {!readOnly && (canApprove || review.compareFrom !== undefined) && (
