@@ -971,7 +971,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `TOPIC_RESEARCH_REQUESTED` | `job.research.v1` | `jobId` | `TOPIC`, `subjectVersion`은 접수할 때 가장 최근 조사 회차(없으면 0) | 빈 객체. 접수한 요청의 ID는 `jobs.input`에 있다 |
 | `NARRATION_LINE_REQUESTED` | `job.speech.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 트랙과 줄 번호, 계정, 같은 문구로 앞서 만든 작업의 수는 `jobs.input`에 있다 |
 | `RENDER_FINAL_REQUESTED` | `job.render.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작 ID와 그 제작의 몇 번째 작업인지는 `jobs.input`에 있다 |
-| `SCENE_ASSET_REQUESTED` | `job.asset.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작과 장면의 ID, 그림인지 영상인지, 몇 번째 작업인지, 계정은 `jobs.input`에 있다 |
+| `SCENE_ASSET_REQUESTED` | `job.asset.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작과 장면의 ID, 그림인지 영상인지, 몇 번째 작업인지, 계정, 음성이 정한 장면의 길이는 `jobs.input`에 있다 |
 | `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | 작업의 명령과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 

@@ -13,7 +13,8 @@ const val SCENE_HEIGHT = 1280
 /**
  * 제작의 장면 하나에서 [step] 하나를 만드는 작업의 입력. 멈춘 작업을 다시 접수하면 [round] 가 1씩 오른다.
  * [accountId] 는 접수할 때 정한 예산 계정이다. [sceneMs] 는 접수할 때 음성이 정한 장면의 길이다. 승인한 길이와 다를 수 있고,
- * 완성본이 이보다 짧은 영상을 거절한다.
+ * 완성본이 이보다 짧은 영상을 거절한다. 제작이 확인한 줄 계획으로 계산해 한 제작의 모든 차례가 같아야 한다. 파일 ID 에 들어가지
+ * 않아, 다르면 다음 차례가 앞의 짧은 파일을 찾는다.
  */
 data class SceneAssetJob(
     val productionId: UUID, val sceneId: UUID, val step: SceneStep, val round: Int, val accountId: UUID,

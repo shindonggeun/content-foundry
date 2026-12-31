@@ -128,7 +128,7 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 | `step` | `IMAGE`나 `VIDEO` |
 | `round` | 이 장면의 이 단계에서 몇 번째 작업인지 |
 | `accountId` | 값을 치를 공급사 계정 |
-| `sceneMs` | 접수할 때 음성이 정한 장면의 길이. 승인한 길이와 다를 수 있다 |
+| `sceneMs` | 접수할 때 음성이 정한 장면의 길이. 승인한 길이와 다를 수 있다. 제작이 확인한 줄 계획으로 계산해 한 제작의 모든 `round`가 같아야 한다. 다르면 다음 `round`가 앞의 짧은 파일을 찾아 끝낼 수 없다 |
 
 작업 ID는 `round`까지, 파일 ID는 `round`를 뺀 값으로 정한다. 그래서 다시 접수해도 앞에서 만든 파일을 찾는다. 규칙은 `SceneAssetJob`에 있다.
 
@@ -186,7 +186,7 @@ V40은 `scene_assets`와 `scene_regenerations`를 만들고 둘 다 추가만 �
 | 실패한 작업을 다시 접수한 뒤 그 앞 작업을 재시도함 | 다음 `round`의 작업이 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다. 한 제작을 둘이 합성하지 않는다 |
 | 접수나 사람이 작업을 취소하거나 lease를 잃음 | 아무것도 적지 않는다. 콘텐츠는 `RENDERING`에 남고, 다음 작업이 `RENDERING`에서도 시작한다 |
 | 실행기가 입력이나 결과를 거절 | `RENDER_INPUT_REJECTED`나 `RENDER_CHECK_FAILED`로 끝낸다. [이유 코드와 장면 번호](media-and-publication.md#거절-이유)는 그 worker의 로그에, 문장은 `last-failure.log`에만 있다 |
-| 이 장면으로는 배치를 만들 수 없음 | `TIMELINE_REJECTED`. 접수가 같은 계산으로 먼저 막는다. 로그에는 장면 번호만 남긴다 |
+| 이 장면으로는 배치를 만들 수 없음 | `TIMELINE_REJECTED`. 접수가 같은 계산으로 먼저 막는다. [앱이 만든 장면 영상](#앱이-만든-장면-영상)이 없거나 짧은 것만 합성에서 처음 안다. 로그에는 장면 번호만 남긴다 |
 
 적지 못한 파일은 저장소에 남는다. 행이 없어 화면과 삭제 대상에 나오지 않는다. 완성본의 파일과 제작이 있는 채널의 영상은 [수동 업로드 삭제](asset-retention-preflight.md)가 `RENDER_OUTPUT`, `RENDER_INPUT_UNVERIFIED`, `ACTIVE_RENDER`로 막는다. 화면이나 소리, 완성본 검사를 바꿔 배포할 때는 키의 `final-v2`를 올린다.
 

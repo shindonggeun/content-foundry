@@ -125,16 +125,27 @@ class ReviewedProduction(
         jdbc.sql("DELETE FROM scene_videos WHERE scene_id = ?").param(scene).update()
     }
 
-    /** [production] 의 장면 영상을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. */
-    fun generate(production: Production, scene: UUID, durationMs: Int = 8000): UUID {
-        val job = SceneAssetJob(production.id, scene, SceneStep.VIDEO, round = 1, accountId = UUID.randomUUID(), sceneMs = durationMs)
+    /** [production] 의 장면 영상이나 그림을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. */
+    fun generate(production: Production, scene: UUID, durationMs: Int = 8000, step: SceneStep = SceneStep.VIDEO): UUID {
+        val job = SceneAssetJob(production.id, scene, step, round = 1, accountId = UUID.randomUUID(), sceneMs = durationMs)
         val subject = JobRevision(content, revision.id, revision.revisionNo, production.approvals.script)
         transactions.executeWithoutResult {
             jobs.enqueue(actor.userId, NewJob(job.id, channel, JobType.SCENE_ASSET, job.toInput(), "trace", subject))
-            addVideo(job.assetId, durationMs, "MOCK", "NOT_PUBLISHABLE")
+            if (step == SceneStep.VIDEO) addVideo(job.assetId, durationMs, "MOCK", "NOT_PUBLISHABLE") else addImage(job.assetId)
             sceneAssets.insert(production, job, SCENE_WIDTH, SCENE_HEIGHT)
         }
         return job.assetId
+    }
+
+    private fun addImage(asset: UUID) {
+        jdbc.sql(
+            """
+            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, source_mode, rights_status, status,
+                                ready_at, expires_at)
+            VALUES (:id, :channel, 'IMAGE', 'image/png', 'channels/' || :channel || '/assets/' || :id || '/original.png',
+                    :sha256, 1, 'MOCK', 'NOT_PUBLISHABLE', 'READY', now(), now() + interval '1 day')
+            """,
+        ).param("id", asset).param("channel", channel).param("sha256", sha256Hex(CLIP)).update()
     }
 
     private fun addVideo(asset: UUID, durationMs: Int, source: String, rights: String) {

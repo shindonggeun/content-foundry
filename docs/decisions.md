@@ -160,10 +160,10 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **실제 공급사**: 연결하지 않는다. V40은 모의 파일만 받는다. 실제 공급사를 더할 때 권리와 비용, 자동으로 다시 만들지를 새로 정하고 새 migration으로 연다. 자동으로 다시 보내는 규칙은 비용이 생기므로 그대로 옮기지 않는다.
 - **보낸 뒤에 제작이 바뀌면**: 결과를 버리지 않고 앞 제작에 적는다. 이미 산 것이고, 새 제작의 완성본에는 들어가지 않는다.
 - **합성이 쓰는 조건**: 앱이 만든 음성을 쓰는 제작에서 연결한 영상이 없는 장면만 같은 제작의 결과를 쓴다. 결과는 접수한 뒤에 생겨 승인의 해시에 넣을 수 없으므로, 없거나 짧으면 합성을 시작할 때 끝낸다([P3-53](verification-plan.md)).
-- **영상 길이**: 요청한 길이나 공급사가 답한 길이가 아니라 MP4의 머리에 적힌 길이를 적는다. 렌더가 파일과 다른 길이를 거절한다.
+- **영상 길이**: 요청한 길이나 공급사가 답한 길이가 아니라 MP4의 머리에 적힌 길이를 적는다. 렌더가 파일과 다른 길이를 거절한다. 요청하고 검사하는 길이는 승인한 길이가 아니라 접수할 때 음성이 정한 길이다. 완성본의 장면이 음성을 따르고 `scene_assets`는 바꿀 수 없어, 짧은 영상이 적히면 그 제작을 끝낼 수 없다.
 - **영향**: 작업 종류가 넷이 되어 worker의 풀이 9에서 12가 된다. 저장소를 설정한 worker는 `job.asset.v1`을 읽을 권한이 필요하다. 이 작업을 만드는 코드가 아직 없어 작업은 생기지 않는다. 되돌릴 때는 이전 이미지를 배포하고 스키마는 남긴다.
 
-증거: `SceneAssetHandlerTest`, `SceneAssetKafkaTest`, `SceneAssetTablesPostgresTest`. [멈춘 지점마다의 동작](first-approval-production-plan.md#장면-작업) · [켜기와 끄기](infra-integration.md#장면-작업-켜기와-끄기) · [P3-48](verification-plan.md)
+증거: `SceneAssetHandlerTest`, `SceneAssetKafkaTest`, `SceneAssetTablesPostgresTest`, `FinalRenderHandlerTest`. [멈춘 지점마다의 동작](first-approval-production-plan.md#장면-작업) · [켜기와 끄기](infra-integration.md#장면-작업-켜기와-끄기) · [P3-48](verification-plan.md)
 
 ## ADR-089 · 주제의 조사 작업 접수 (#48)
 
