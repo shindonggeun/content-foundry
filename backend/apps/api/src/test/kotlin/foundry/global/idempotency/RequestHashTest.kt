@@ -62,6 +62,22 @@ class RequestHashTest {
         }
     }
 
+    /** 필드가 생기기 전에 저장한 요청은 그 필드를 보내지 않은 요청과 같아야 한다. */
+    @Test
+    fun `null is kept apart from a missing field when it means something`() {
+        fun parse(json: String) = parseTextFields(
+            json.toByteArray(), TextField("title", 1..9), TextField("brief", 1..9, required = false),
+            TextField("seen", 1..3, required = false, nullText = "none"),
+        )
+        val sent = mapOf("title" to "a")
+        assertEquals(sent, parse("""{"title":"a"}"""))
+        assertEquals(sent + ("seen" to "none"), parse("""{"title":"a","brief":null,"seen":null}"""))
+        assertEquals(sent + ("seen" to "b"), parse("""{"title":"a","seen":"b"}"""))
+        // null 을 적는 글자는 검사를 지나지 못하는 값이라 보낸 문자열과 섞이지 않는다
+        val failure = assertThrows(InvalidRequestException::class.java) { parse("""{"title":"a","seen":"none"}""") }
+        assertEquals(listOf("/seen"), failure.details.map { it.path })
+    }
+
     @Test
     fun `stored hashes stay valid`() {
         // 값이 바뀌면 이미 저장한 요청의 재시도가 409 가 된다. 규칙을 바꾸려면 idem-v2 로 올린다

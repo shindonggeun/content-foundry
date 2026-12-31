@@ -7,6 +7,7 @@ import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.NewScriptDecision
 import foundry.domainlayer.content.domain.model.ReapprovalReason
 import foundry.domainlayer.content.domain.model.ScriptApproval
+import foundry.domainlayer.content.domain.model.SeenDecision
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
@@ -14,6 +15,7 @@ import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.withoutHiddenText
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
+import foundry.global.web.UUID_TEXT
 import foundry.global.web.idempotencyKey
 import foundry.global.web.parseUuid
 import foundry.global.web.readTextFields
@@ -41,6 +43,10 @@ internal val SUBJECT_VERSION = IntegerField("subjectVersion", 0L..Int.MAX_VALUE)
 internal val SUBJECT_HASH = TextField("subjectHash", 64..64, Regex("[0-9a-f]{64}"))
 
 private val SETTINGS_VERSION = IntegerField("productionSettingsVersion", 1L..Int.MAX_VALUE, required = false)
+
+/** null 은 결정이 없는 것을 봤다는 뜻이라, 보내지 않은 것과 구별한다. */
+private const val NO_DECISION = "null"
+private val LAST_DECISION_ID = TextField("lastDecisionId", 36..36, UUID_TEXT, required = false, nullText = NO_DECISION)
 private val NOTES = TextField("notes", 1..2000, MULTI_LINE_TEXT.withoutHiddenText(), required = false)
 
 class ApprovalResponse(
@@ -87,13 +93,16 @@ class ScriptApprovalController(private val approvals: ScriptApprovals, private v
     ): ResponseEntity<String> {
         val revision = parseUuid("revisionId", revisionId)
         val key = request.idempotencyKey()
-        val body = request.readTextFields(DECISION, SUBJECT_VERSION, SUBJECT_HASH, SETTINGS_VERSION, NOTES)
+        val body = request.readTextFields(DECISION, SUBJECT_VERSION, SUBJECT_HASH, SETTINGS_VERSION, LAST_DECISION_ID, NOTES)
         val reviewed = NewScriptDecision(
             decision = ApprovalDecision.valueOf(body.getValue(DECISION.name)),
             revisionNo = body.getValue(SUBJECT_VERSION.name).toInt(),
             subjectHash = body.getValue(SUBJECT_HASH.name),
             notes = body[NOTES.name],
             productionSettingsVersion = body[SETTINGS_VERSION.name]?.toInt(),
+            lastDecision = body[LAST_DECISION_ID.name]?.let { id ->
+                SeenDecision(id.takeUnless { it == NO_DECISION }?.let(UUID::fromString))
+            },
         )
         // 보내지 않은 필드는 body 에 없어, 그 필드가 생기기 전에 저장한 요청의 해시와 같다
         val hash = requestHash("POST", "/api/v1/revisions/$revision/script-approvals", body)
