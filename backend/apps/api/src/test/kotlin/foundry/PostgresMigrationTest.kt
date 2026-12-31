@@ -579,6 +579,8 @@ class PostgresMigrationTest @Autowired constructor(
         rejected("subject", "revision_id" to revision)
         rejected("subject", "script_approval_id" to approval)
         rejected("subject", "revision_id" to revision, "script_approval_id" to approval)
+        // 조사 작업은 주제만 대상으로 한다
+        rejected("subject", "subject_type" to "CHANNEL", "subject_id" to channel, "topic_id" to null)
         rejected("topic_fk", "subject_id" to foreign, "topic_id" to foreign)
         rejected("topic_fk", "subject_id" to channel, "topic_id" to channel)
         rejected("subject_version", "subject_version" to -1)

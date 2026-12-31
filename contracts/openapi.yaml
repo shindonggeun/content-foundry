@@ -2212,6 +2212,8 @@ paths:
         | FAILED, 외부 효과가 있는 작업만 | 외부 상태를 확인했고 다시 보내도 됨. 새 명령을 내고 READY | 409. 이미 끝났다 |
 
         실행 중에 취소한 외부 작업(lastErrorCode 가 CANCEL_REQUESTED)은 앞의 실행이 아직 요청을 보낼 수 있어 취소하고 최대 60초 동안 REDISPATCH 도 409 다. 그 사이 접수될 수 있으므로 60초 뒤에 공급사 기록부터 다시 확인하고 보낸다. ABANDON 은 바로 받는다.
+
+        주제의 조사 작업은 같은 주제에 끝나지 않은 다른 조사 작업이 있으면 REDISPATCH 가 409 다. listJobs 의 topicId 로 찾는다.
       x-phase: P1
       security: [{ sessionCookie: [], csrfToken: [] }]
       parameters:

@@ -294,6 +294,16 @@ class ResearchJobApiPostgresTest @Autowired constructor(
         assertRecorded(1)
     }
 
+    /** 반대로 새 작업이 커밋되기 전에 앞의 실패를 다시 열어도 둘 중 하나만 열린다. */
+    @Test
+    fun `a reopening that meets an uncommitted job is refused`() {
+        val (failed, newer) = List(2) { start().jobId().also { move(it, "FAILED") } }
+        val before = state(failed)
+        val sql = "UPDATE jobs SET status = 'READY' WHERE id = '$newer'"
+        assertError(409, "JOB_STATE_CONFLICT", whileHolding(sql, { reconcile(failed, "REDISPATCH", "FAILED") }))
+        assertEquals(before, state(failed))
+    }
+
     /** 구독에 보낸 요청의 결과를 모를 수 있어, 다시 실행하는 것은 사람이 확인한 뒤다. */
     @Test
     fun `research is redone only by the owner`() {
@@ -327,6 +337,29 @@ class ResearchJobApiPostgresTest @Autowired constructor(
         assertEquals("NEEDS_RECONCILIATION", job(job)["status"].asString())
         assertError(409, "JOB_STATE_CONFLICT", start())
         reconcile(job, "ABANDON", "NEEDS_RECONCILIATION").json("JobAccepted", 202)
+        if (cancelled) {
+            // 앞의 실행은 lease 가 끝날 때까지 취소된 줄 모르고 요청을 보낼 수 있다
+            assertError(409, "JOB_STATE_CONFLICT", start())
+            jdbc.sql("UPDATE jobs SET next_run_at = now() - interval '1 second' WHERE id = ?").param(job).update()
+        }
+        start().json("JobAccepted", 202)
+    }
+
+    /** 재시도를 기다리다 취소한 작업은 실행 중이 아니므로 예정한 시각까지 기다리지 않는다. */
+    @Test
+    fun `a job cancelled while it waits does not hold the topic`() {
+        val job = start().jobId()
+        run(job)
+        jdbc.sql("UPDATE job_attempts SET ended_at = now(), outcome = 'RETRYABLE_ERROR' WHERE job_id = ?").param(job).update()
+        jdbc.sql(
+            """
+            UPDATE jobs SET status = 'RETRY_WAIT', lease_token = NULL, lease_until = NULL, worker_id = NULL,
+                next_run_at = now() + interval '1 hour'
+            WHERE id = ?
+            """,
+        ).param(job).update()
+        val headers = arrayOf(*session.headers, "Idempotency-Key", randomKey())
+        request(port, "POST", "/api/v1/jobs/$job/cancel", *headers).json("JobAccepted", 202)
         start().json("JobAccepted", 202)
     }
 
@@ -349,7 +382,6 @@ class ResearchJobApiPostgresTest @Autowired constructor(
         assertEquals(listOf(run, other, second, first), list())
         assertEquals(listOf(second, first), list("topicId=$topic", viewer))
         assertEquals(listOf(first), list("topicId=$topic&status=FAILED"))
-        // 콘텐츠의 작업은 주제가 대상이 아니다
         assertEquals(emptyList<UUID>(), list("topicId=$topic&contentId=${newContent(port, session, topic)}"))
         assertEquals(emptyList<UUID>(), list("topicId=${UUID.randomUUID()}"))
         val page = request(port, "GET", "/api/v1/channels/$channel/jobs?topicId=$topic&limit=1", *session.headers).json("JobPage")

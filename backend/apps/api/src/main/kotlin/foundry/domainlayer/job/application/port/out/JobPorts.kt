@@ -50,7 +50,10 @@ interface JobStore {
         channelId: UUID, status: JobStatus?, contentId: UUID?, topicId: UUID?, after: JobPosition?, limit: Int,
     ): List<Job>
 
-    /** 주제에 아직 끝나지 않은 [type] 작업이 있다. 사람을 기다리는 작업도 끝나지 않은 것이다. */
+    /**
+     * 주제에 아직 끝나지 않은 [type] 작업이 있다. 사람을 기다리는 작업도 끝나지 않은 것이다. 실행 중에 취소한 작업은 앞의 lease 가
+     * 끝날 때까지 끝나지 않은 것으로 본다. 그때까지 앞의 실행은 취소된 줄 모르고 요청을 보낼 수 있다.
+     */
     fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
