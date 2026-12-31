@@ -243,7 +243,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
 
     private fun decide(revision: RevisionSummary, no: Int, decision: String, settings: Map<String, Any?> = emptyMap()) =
         jdbc.insertDecision(
-            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no, decision, owner.id, settings,
+            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision, evidenceApprovalId = null), no, decision, owner.id, settings,
         )
 
     private fun assertStale(channel: UUID, revision: UUID) {

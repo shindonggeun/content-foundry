@@ -13,6 +13,10 @@ import foundry.domainlayer.budget.application.service.ProviderCalls
 import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimPlace
+import foundry.domainlayer.content.domain.model.ClaimTarget
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.SceneDraft
@@ -416,7 +420,7 @@ class NarrationLineGeneratorTest @Autowired constructor(
         useVoice("chirp3-hd-kore")
         // 화면에서 고를 수 없는 음색은 승인도 받지 않으므로 결정을 SQL 로 넣는다
         val plan = approve { revision ->
-            val hash = scriptSubjectHash(revision)
+            val hash = scriptSubjectHash(revision, evidenceApprovalId = null)
             jdbc.insertDecision(
                 channel, revision.id, revision.revisionNo, hash, no = 1, "APPROVE", actor.userId, jdbc.approvedSettings(channel),
             )
@@ -450,6 +454,21 @@ class NarrationLineGeneratorTest @Autowired constructor(
         val replacing = generator(provider, onOpen { script.decide(plan.revision) })
         assertEquals("FAILED/APPROVAL_STALE", work.run(replacing))
         assertEquals("FAILED/APPROVAL_STALE", Work(plan).run(generator(provider)))
+        assertEquals(emptyList<SpeechInput>() to emptyList<String>(), provider.sent to account.states())
+        assertNothingStored()
+    }
+
+    /** 처음 확인한 뒤 보내기 전에 근거의 승인만 끝났다. 대본의 결정은 그대로다. */
+    @Test
+    fun `a linked script whose evidence is no longer approved sends nothing`() {
+        val claim = script.research(1).first()
+        script.decideEvidence()
+        script.edit(draft)
+        val linked = script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), claim))
+        val plan = Plan(linked, script.decide(linked), plans.plan(channel, linked.id))
+        val provider = Counting()
+        val rejecting = generator(provider, onOpen { script.decideEvidence(ApprovalDecision.REJECT) })
+        assertEquals("FAILED/APPROVAL_STALE", Work(plan).run(rejecting))
         assertEquals(emptyList<SpeechInput>() to emptyList<String>(), provider.sent to account.states())
         assertNothingStored()
     }

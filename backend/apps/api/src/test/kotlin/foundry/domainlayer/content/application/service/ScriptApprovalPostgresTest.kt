@@ -299,6 +299,29 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         assertEquals(1, listResponse(member("VIEWER")).json("ScriptApprovalHistory")["items"].size())
     }
 
+    /** 첫 요청은 콘텐츠를, 같은 키의 둘째 요청은 첫 요청을 기다린다. 처음부터 권한이 없던 것과 같은 답이다. */
+    @ParameterizedTest
+    @CsvSource("APPROVE, EDITOR", "REJECT, EDITOR", "APPROVE,", "REJECT,")
+    fun `role lost while waiting decides nothing`(decision: String, role: String?) {
+        val reviewer = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "REVIEWER") }
+        val theirs = reviewer.openSession(port)
+        val key = randomKey()
+        fun send() = decide(revision.fields("decision" to decision), session = theirs, key = key)
+        val waited = jdbc.whileLocked(content) { waiting ->
+            val sent = List(2) { CompletableFuture.supplyAsync { send() } }
+            waiting(2)
+            jdbc.sql("DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?").params(channel, reviewer.id).update()
+            if (role != null) jdbc.addMember(channel, reviewer, role)
+            sent
+        }.map { it.get(20, TimeUnit.SECONDS) }
+        val refused = waited + send()
+        val (status, code) = if (role == null) 404 to "RESOURCE_NOT_FOUND" else 403 to "CHANNEL_ACCESS_DENIED"
+        refused.forEach { assertError(status, code, it) }
+        assertEquals(1, refused.map(::errorWithoutTraceId).toSet().size)
+        assertUndecided()
+        assertEquals(0, jdbc.count("idempotent_requests WHERE operation = 'approveScript' AND channel_id = ?", channel))
+    }
+
     @Test
     fun `decision on anything but the reviewed content is stale`() {
         listOf("subjectVersion" to 2, "subjectVersion" to 0, "subjectHash" to "0".repeat(64)).forEach {

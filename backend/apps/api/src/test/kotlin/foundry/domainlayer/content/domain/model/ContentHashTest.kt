@@ -32,17 +32,21 @@ class ContentHashTest {
     @Test
     fun `stored approvals stay valid`() {
         val id = UUID.fromString("3f2b9c1e-8a4d-4c5f-9b7a-1d2e3f405162")
-        fun subject(claims: ClaimSetDigest?, revision: UUID = id) =
-            scriptSubjectHash(RevisionSummary(revision, 1, sampleDraft.title, 2, base, Instant.EPOCH, claims))
+        val approved = UUID.fromString("7c9a1f04-52d3-4e8b-a6c0-91b27f3e5d18")
+        fun subject(claims: ClaimSetDigest?, revision: UUID = id, evidence: UUID? = approved) =
+            scriptSubjectHash(RevisionSummary(revision, 1, sampleDraft.title, 2, base, Instant.EPOCH, claims), evidence)
         assertEquals("f977f428a4e0dccf5390bfb1e1ff1d9fc3d60aed33f3aa5578fc5df64f69b0c9", subject(claims = null))
-        val links = ClaimSetDigest(2, "eb08c29a63eeeee1f13dd7d7990d323106626a9a30e9d00761f0e294e35469d0")
-        assertEquals("6d166a1a8b59650b74d00e8c6e029ae634e6c3fac3c2588355dcbba3b89e59e5", subject(links))
-        // 다른 revision, 앞의 연결로 되돌린 묶음, 다른 연결
+        // 연결 묶음이 없으면 근거 승인과 관계없다
+        assertEquals(subject(claims = null), subject(claims = null, evidence = null))
+        val links = ClaimSetDigest(2, "eb08c29a63eeeee1f13dd7d7990d323106626a9a30e9d00761f0e294e35469d0", id, researchRevision = 1)
+        assertEquals("09e35d01e95f68d7a3b1dbf4b46344704fd5e9912af1f2d6828e8457aee599be", subject(links))
+        assertEquals("e7a7652c7cdc27afb1865eca71f6fddbc1b38c26f258d8f9c013703649d9ad02", subject(links, evidence = null))
+        // 다른 revision, 앞의 연결로 되돌린 묶음, 다른 연결, 다시 승인한 근거
         val others = listOf(
             subject(claims = null, UUID.randomUUID()), subject(links, UUID.randomUUID()),
-            subject(links.copy(setNo = 3)), subject(links.copy(linksHash = base)),
+            subject(links.copy(setNo = 3)), subject(links.copy(linksHash = base)), subject(links, evidence = UUID.randomUUID()),
         )
-        assertEquals(6, (others + subject(claims = null) + subject(links)).toSet().size)
+        assertEquals(8, (others + subject(claims = null) + subject(links) + subject(links, evidence = null)).toSet().size)
     }
 
     @Test

@@ -3,6 +3,7 @@ package foundry.domainlayer.discovery.application.service
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
+import foundry.domainlayer.content.application.port.out.ApprovedEvidence
 import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.EvidenceDecision
@@ -45,7 +46,7 @@ class NewEvidenceDecision(
 
 /**
  * 조사 회차의 근거 승인(ADR-079). 작업, 이벤트를 만들지 않고 주제의 상태도 바꾸지 않는다.
- * 나중에 worker 도 같은 판정을 쓰므로 역할에 묶지 않는다.
+ * worker 도 대본 승인을 볼 때 같은 판정을 쓰므로 역할에 묶지 않는다.
  */
 @Service
 class EvidenceApprovals(
@@ -58,7 +59,7 @@ class EvidenceApprovals(
     private val pages: ReadPages,
     private val audit: AuditStore,
     private val clock: Clock = Clock.systemUTC(),
-) {
+) : ApprovedEvidence {
     /**
      * 주제의 가장 최근 회차에 내린 결정을 기록한다. [respond] 는 그 결정을 받는다. 이미 유효한 승인을 다시 승인하면 새로 쓰지
      * 않고 그 승인을 받는다. 반려는 승인을 거두는 길이라, 승인할 수 없는 회차나 보류하거나 반려한 주제에도 기록한다.
@@ -110,6 +111,9 @@ class EvidenceApprovals(
         val latest = findLatest(channelId, topicId, researchRevision, last.subjectHash) ?: return null
         return last.takeIf { it.isEffective(latest) }
     }
+
+    override fun findEffectiveId(channelId: UUID, topicId: UUID, researchRevision: Int): UUID? =
+        findEffective(channelId, topicId, researchRevision)?.id
 
     private fun approve(
         actor: Actor, topic: Topic, latest: SealedResearch, reviewed: NewEvidenceDecision, traceId: String,

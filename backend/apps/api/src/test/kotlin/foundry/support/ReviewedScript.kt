@@ -3,6 +3,7 @@ package foundry.support
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.application.service.ContentService
+import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.RevisionClaims
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ApprovalDecision
@@ -13,7 +14,10 @@ import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.NewScriptDecision
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
-import foundry.domainlayer.content.domain.model.scriptSubjectHash
+import foundry.domainlayer.discovery.application.service.EvidenceApprovals
+import foundry.domainlayer.discovery.application.service.NewEvidenceDecision
+import foundry.domainlayer.discovery.application.service.SealedResearchReader
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.service.appendCommand
@@ -34,7 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
 
 /**
- * 콘텐츠 하나와 그 대본의 주장 연결, 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
+ * 콘텐츠 하나와 그 대본의 주장 연결, 근거와 대본의 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
  * 운영에서 대본의 작업을 만드는 종류는 아직 없어(#46, #48) 발굴의 종류로 만든다. [actor] 는 채널의 OWNER 다.
  */
 class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val channel: UUID) {
@@ -42,6 +46,9 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
     private val service = beans.getBean<ContentService>()
     private val claims = beans.getBean<RevisionClaims>()
     private val approvals = beans.getBean<ScriptApprovals>()
+    private val evidence = beans.getBean<EvidenceApprovals>()
+    private val evidenceDecisions = beans.getBean<EvidenceDecisions>()
+    private val sealed = beans.getBean<SealedResearchReader>()
     private val jobs = beans.getBean<JobStore>()
     private val outbox = beans.getBean<OutboxStore>()
     private val transactions = beans.getBean<TransactionTemplate>()
@@ -77,7 +84,7 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         return checkNotNull(changed.currentRevision).also { current = it }
     }
 
-    /** 근거 없는 주장만 담아 봉인한 조사 회차. 연결은 주장의 판정을 보지 않는다. */
+    /** 의견만 담아 봉인한 조사 회차. 근거가 없어도 승인할 수 있다. 연결은 주장의 판정을 보지 않는다. */
     fun research(researchRevision: Int, claims: List<ClaimRef> = List(2) { ClaimRef(UUID.randomUUID(), 1) }): List<ClaimRef> {
         val pack = arrayOf<Any>(channel, topic, researchRevision)
         transactions.executeWithoutResult {
@@ -88,7 +95,7 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
                     INSERT INTO claim_pack_claims
                         (channel_id, topic_id, research_revision, claim_position, claim_id, claim_version, statement, scope,
                          claim_type)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, '범위', 'FACT')
+                    VALUES (?, ?, ?, ?, ?, ?, ?, '범위', 'OPINION')
                     """,
                 ).params(*pack, index + 1, claim.claimId, claim.version, "주장 $index").update()
             }
@@ -97,16 +104,29 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         return claims
     }
 
+    /** 주제의 가장 최근 조사 회차 [researchRevision] 에 결정한다. 근거 승인의 ID 를 돌려준다. */
+    fun decideEvidence(decision: ApprovalDecision = ApprovalDecision.APPROVE, researchRevision: Int = 1): UUID {
+        lateinit var decided: UUID
+        val hash = checkNotNull(sealed.find(ResearchRevision(channel, topic, researchRevision))).subjectHash
+        val seen = evidenceDecisions.findLatest(channel, topic)?.id
+        val request = IdempotentRequest("decideEvidence", randomKey(), stableHash("test"))
+        evidence.decide(actor, topic, NewEvidenceDecision(decision, researchRevision, hash, seen), request, "trace") {
+            decided = it.id
+            StoredResponse(201, "{}")
+        }
+        return decided
+    }
+
     /** 검수를 요청한 상태로 바꾸고 결정한다. 결정의 ID 를 돌려준다. */
     fun decide(revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID {
         jdbc.setContentState(content, ContentState.AWAITING_SCRIPT_REVIEW)
         return submit(revision, decision)
     }
 
-    /** 지금 상태에서 [revision] 을 본 대로 결정한다. */
+    /** 지금 상태에서 [revision] 을 본 대로 결정한다. 근거 승인은 지금 유효한 것을 본 것으로 한다. */
     fun submit(revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID {
         lateinit var decided: UUID
-        val reviewed = NewScriptDecision(decision, revision.revisionNo, scriptSubjectHash(revision))
+        val reviewed = NewScriptDecision(decision, revision.revisionNo, approvals.subjectHash(channel, revision))
         val request = IdempotentRequest("decideScript", randomKey(), stableHash("test"))
         approvals.decide(actor, revision.id, reviewed, request, "trace") {
             decided = it.id

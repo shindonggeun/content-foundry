@@ -4,6 +4,7 @@ import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.Revision
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.SceneTool
+import foundry.domainlayer.content.domain.model.approvableWith
 import foundry.domainlayer.content.domain.model.contentHash
 import foundry.domainlayer.content.domain.model.problems
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
@@ -52,12 +53,17 @@ internal data class SpokenLine(val sceneId: UUID, val lineKey: String) {
 /** 저장된 줄 계획(트랙). lines는 트랙의 줄 순서다. */
 internal data class NarrationLines(val trackId: UUID, val lines: List<SpokenLine>)
 
-/** 현재 채널에서 다시 읽은 대상들. generation은 #46에서 다시 확인한 계획의 버전과 해시다. */
+/**
+ * 현재 채널에서 다시 읽은 대상들. generation은 #46에서 다시 확인한 계획의 버전과 해시다.
+ * evidenceApprovalId는 대본의 연결이 고정한 조사 회차의 지금 유효한 근거 승인이고, 연결 묶음이 없는 대본이면 null이다.
+ * 연결 묶음이 있으면 근거 대상의 버전이 그 회차이고, 근거 결정이 그 승인이어야 한다.
+ */
 internal class ProductionReview(
     val channelId: UUID,
     revision: Revision,
     topic: SubjectVersion,
     evidence: SubjectVersion,
+    evidenceApprovalId: UUID?,
     generation: SubjectVersion,
     val expiresAt: Instant,
     choices: List<SceneProduction>,
@@ -68,6 +74,9 @@ internal class ProductionReview(
     val lineKeys: Map<UUID, List<String>>
     val targets: Map<FirstSubject, SubjectVersion>
 
+    /** 대본의 해시에 들어간 근거 승인. 연결 묶음이 없으면 null이다. */
+    val linkedEvidenceId = evidenceApprovalId.takeIf { revision.summary.claims != null }
+
     init {
         val summary = revision.summary
         val ordered = revision.scenes.sortedBy { it.seq }
@@ -75,6 +84,10 @@ internal class ProductionReview(
         require(ordered.map { it.id }.distinct().size == ordered.size)
         val draft = RevisionDraft(summary.title, ordered.map { it.content })
         require(draft.problems().isEmpty() && contentHash(draft) == summary.contentHash)
+        require(summary.approvableWith(evidenceApprovalId)) { "대본에 연결한 근거의 유효한 승인이 필요합니다" }
+        require(summary.claims == null || summary.claims.researchRevision == evidence.version) {
+            "검토한 근거가 대본에 연결한 조사 회차가 아닙니다"
+        }
 
         val byId = choices.associateBy { it.sceneId }
         require(byId.size == choices.size && choices.size == ordered.size)
@@ -94,7 +107,7 @@ internal class ProductionReview(
         targets = Collections.unmodifiableMap(mapOf(
             FirstSubject.TOPIC to topic,
             FirstSubject.EVIDENCE to evidence,
-            FirstSubject.SCRIPT to SubjectVersion(summary.id, summary.revisionNo, scriptSubjectHash(summary)),
+            FirstSubject.SCRIPT to SubjectVersion(summary.id, summary.revisionNo, scriptSubjectHash(summary, evidenceApprovalId)),
             FirstSubject.PRODUCTION to generation.copy(hash = productionHash),
         ))
     }
@@ -140,6 +153,11 @@ internal class ApprovedProductionPlan private constructor(val key: String, val t
                 it.decision == ApprovalDecision.APPROVE && it.channelId == current.channelId &&
                     it.contentId == current.contentId && it.target == current.targets.getValue(it.subject)
             }) { "현재 대상과 일치하는 네 가지 승인이 필요합니다" }
+            // 다시 승인한 근거의 앞 승인도 대상은 같다. 받으면 같은 제작의 작업 키가 둘이 된다.
+            val evidenceId = decisions.getValue(FirstSubject.EVIDENCE).approvalId
+            require(current.linkedEvidenceId == null || current.linkedEvidenceId == evidenceId) {
+                "대본을 승인할 때의 근거 승인이 아닙니다"
+            }
 
             val key = stableHash(
                 "first-production-batch-v1", current.channelId.toString(), current.contentId.toString(),

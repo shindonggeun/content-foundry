@@ -2,6 +2,7 @@ package foundry.domainlayer.content.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.content.application.service.ContentService
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
@@ -13,7 +14,6 @@ import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.Scene
 import foundry.domainlayer.content.domain.model.SceneChange
 import foundry.domainlayer.content.domain.model.SceneDiff
-import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
@@ -126,6 +126,7 @@ class SceneDiffResponse(
 @Profile("api")
 class ContentController(
     private val contents: ContentService,
+    private val approvals: ScriptApprovals,
     private val bodies: LargeBodies,
     private val json: JsonMapper,
 ) {
@@ -246,7 +247,7 @@ class ContentController(
         title = summary.title,
         sceneCount = summary.sceneCount,
         contentHash = summary.contentHash,
-        scriptSubjectHash = scriptSubjectHash(summary),
+        scriptSubjectHash = approvals.subjectHash(channelId, summary),
         createdAt = summary.createdAt,
         scenes = scenes.map { it.toResponse() },
         source = source?.toResponse(replacedSeq),

@@ -34,6 +34,7 @@ class RevisionSummary(
  * [replacedSeq] 는 그중 장면 하나만 바꿔 만든 revision 에만 있는 그 장면의 자리다.
  */
 class Revision(
+    val channelId: UUID,
     val contentId: UUID,
     val summary: RevisionSummary,
     val scenes: List<Scene>,
