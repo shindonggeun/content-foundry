@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.net.URLEncoder
+import java.text.Normalizer
 
 /** P2-26, P2-28. 접속하기 전에 주소의 모양으로 걸러지는 것. */
 class WebUrlTest {
@@ -129,6 +131,28 @@ class WebUrlTest {
     fun `other addresses on the same site are not found`() {
         val found = WebUrl.findIn("https://example.com/a/b?token=x1").map { it.value }
         assertEquals(listOf("https://example.com/a/b?token=x1"), found)
+    }
+
+    /** 거절할 주소를 고르는 쪽은 놓치지 않는 것이 먼저다. 같은 사이트의 다른 글은 막지 않는다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiterString = "->",
+        value = [
+            "http://example.com:80/a. -> true", "example.com/a#part -> true", "https://example.com/A?q=1 -> true",
+            "https://example.com/a/b -> true", "https://example.com/%61 -> true", "100% example.com/%zz/a example.com/a -> true",
+            "example.com -> false", "https://example.com/b -> false", "https://example.org/a -> false", "https://example.com:8080/a -> false",
+        ],
+    )
+    fun `a mention is looked for widely`(text: String, mentioned: Boolean) =
+        assertEquals(mentioned, WebUrl.parse("https://example.com/a?x=1")!!.isMentionedIn(text))
+
+    /** 자모를 나눠 적어도 같은 주소다. */
+    @Test
+    fun `a mention in decomposed korean is found`() {
+        val url = WebUrl.parse("https://example.com/한글")!!
+        val decomposed = Normalizer.normalize("한글", Normalizer.Form.NFD)
+        assertTrue(url.isMentionedIn("example.com/$decomposed"))
+        assertTrue(url.isMentionedIn("example.com/${URLEncoder.encode(decomposed, Charsets.UTF_8)}"))
     }
 
     @Test

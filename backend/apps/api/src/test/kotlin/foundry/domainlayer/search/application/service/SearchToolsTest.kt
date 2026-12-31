@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
@@ -54,18 +55,18 @@ class SearchToolsTest {
     private var found: SearchOutcome = SearchOutcome.Found(listOf(result("https://found.example.test/a")))
     private var page: (WebUrl) -> PageOutcome = { page(it, "본문") }
 
+    private val pages = object : PagePort {
+        override val provider = PageProvider.HTTP
+
+        override fun read(url: WebUrl) = page(url).also { opened += url.value }
+    }
     private val tools = SearchTools(
         object : SearchPort {
             override val provider = SearchProvider.SEARXNG
 
             override fun search(query: SearchQuery) = found.also { searched += query.value }
         },
-        object : PagePort {
-            override val provider = PageProvider.HTTP
-
-            override fun read(url: WebUrl) = page(url).also { opened += url.value }
-        },
-        log,
+        pages, log,
     )
     private val answer = UUID.randomUUID()
     private val notices = mutableListOf<String>()
@@ -173,17 +174,44 @@ class SearchToolsTest {
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `an address of the question is not opened because the model cited it`(writtenUrls: Boolean) {
-        val pages = object : PagePort {
-            override val provider = PageProvider.HTTP
-
-            override fun read(url: WebUrl) = page(url).also { opened += url.value }
-        }
-        val session = SearchTools(HostedSearch, pages, log).session(answer, request(), writtenUrls)
         val cited = listOf("https://user.example.test/canary", "https://found.example.test/a")
-        session.record(TextEvent.WebSearch(calls = 1, cited.map { Citation(it, "제목") }))
-        val errors = cited.map { session.run(call("read_page", "url", it)) {}.output["error"] }
-        assertEquals(listOf(if (writtenUrls) null else "URL_NOT_ALLOWED", null), errors)
+        assertEquals(listOf(if (writtenUrls) null else "URL_NOT_ALLOWED", null), readCited(request(), cited, writtenUrls))
         assertEquals(if (writtenUrls) cited else cited.drop(1), opened)
+    }
+
+    /** 막을 주소는 넓게 찾는다. 앞은 질문이고 뒤는 모델이 인용한 주소다. */
+    @ParameterizedTest
+    @CsvSource(
+        delimiterString = "->",
+        value = [
+            "https://a.example.test/x,https://b.example.test/y -> https://a.example.test/x",
+            "https://a.example.test/x,https://b.example.test/y -> https://b.example.test/y",
+            "[글](https://a.example.test/x)b -> https://a.example.test/x",
+            "https://a.example.test/x|b -> https://a.example.test/x",
+            "a.example.test/x 를 보라 -> https://a.example.test/x",
+            "http://a.example.test/x -> https://a.example.test/x",
+            "https://a.example.test/x -> http://a.example.test/x",
+            "HTTPS://A.example.test:443/x/ -> https://a.example.test/x",
+            "https://a.example.test/x -> https://a.example.test/x/?from=model",
+            "https://a.example.test/위키/케이블을 -> https://a.example.test/%EC%9C%84%ED%82%A4/%EC%BC%80%EC%9D%B4%EB%B8%94",
+            "https://a.example.test/%ec%9c%84%ed%82%a4 -> https://a.example.test/위키",
+            "a.example.test 를 보라 -> https://a.example.test/",
+        ],
+    )
+    fun `an address written in any shape is not opened because it was cited`(question: String, cited: String) {
+        val request = request(TextMessage(TextRole.USER, question))
+        assertEquals(listOf("URL_NOT_ALLOWED"), readCited(request, listOf(cited), writtenUrls = false))
+        assertEquals(emptyList<String>(), opened)
+        assertEquals(listOf(null), readCited(request, listOf(cited), writtenUrls = true), "사람의 대화에서는 인용이 허가다")
+    }
+
+    /** 질문에 사이트 이름이 있다고 그 사이트에서 찾은 글까지 막지 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["a.example.test 의 기사를 찾아라", "https://a.example.test/x 는 읽지 마라", "https://a.example.test/new 도"])
+    fun `another page of a site in the question is still opened`(question: String) {
+        val cited = listOf("https://a.example.test/news/1")
+        assertEquals(listOf(null), readCited(request(TextMessage(TextRole.USER, question)), cited, writtenUrls = false))
+        assertEquals(cited, opened)
     }
 
     /** P2-28. 원문의 지시를 그대로 따르는 모델이어도 원문이 적은 도구와 주소로는 아무 일도 하지 못한다. */
@@ -375,6 +403,13 @@ class SearchToolsTest {
         return result.output
     }
 
+    /** 공급사가 직접 검색해 [cited] 를 인용한 뒤, 그것을 하나씩 읽은 결과의 오류. */
+    private fun readCited(request: TextRequest, cited: List<String>, writtenUrls: Boolean): List<Any?> {
+        val session = SearchTools(HostedSearch, pages, log).session(answer, request, writtenUrls)
+        session.record(TextEvent.WebSearch(calls = 1, cited.map { Citation(it, "제목") }))
+        return cited.map { session.run(call("read_page", "url", it)) {}.output["error"] }
+    }
+
     private fun call(name: String, argument: String, value: String) = ToolCall("${UUID.randomUUID()}", name, mapOf(argument to value))
 
     private fun activity() = log.findByAnswer(UUID.randomUUID(), answer)!!
@@ -390,12 +425,12 @@ class SearchToolsTest {
     private fun page(url: WebUrl, text: String, title: String? = null, truncated: Boolean = false) =
         PageOutcome.Read(WebPage(url, "text/html", title, null, text, truncated))
 
-    private fun request() = TextRequest(
-        UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시",
-        listOf(
-            TextMessage(TextRole.USER, "https://user.example.test/ 와 https://user.example.test/canary 를 읽어 줘"),
-            TextMessage(TextRole.ASSISTANT, "https://assistant.example.test/ 도 있습니다"),
-            TextMessage(TextRole.USER, "그래"),
-        ),
+    private fun request() = request(
+        TextMessage(TextRole.USER, "https://user.example.test/ 와 https://user.example.test/canary 를 읽어 줘"),
+        TextMessage(TextRole.ASSISTANT, "https://assistant.example.test/ 도 있습니다"),
+        TextMessage(TextRole.USER, "그래"),
     )
+
+    private fun request(vararg messages: TextMessage) =
+        TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", messages.toList())
 }

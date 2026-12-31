@@ -104,14 +104,17 @@ class ResearchHandler(
                 throw RetryableJobException("RESEARCH_CONVERSATION_BUSY", BUSY_WAIT)
             }
         }
-        // 접수한 뒤 채널에서 빠졌거나 역할이 내려간 사람의 구독으로 보내지 않는다
-        if (!access.allows(run.requestedBy, channelId, ChannelAction.START_JOB)) {
-            throw PermanentJobException("RESEARCH_REQUESTER_NOT_ALLOWED")
-        }
-        if (paused) throw RetryableJobException("PRODUCTION_PAUSED")
+        refusal(run.requestedBy, channelId, paused)?.let { throw it }
         if (streamer.stopping) throw RetryableJobException("SERVER_STOPPING")
         limits.remainingPause(provider.provider)?.let { throw limitReached(it) }
         return send(existing ?: checkNotNull(conversations.insert(UUID.randomUUID(), channelId, null, null, run.requestedBy)))
+    }
+
+    /** 지금 보내면 안 되는 이유. 접수한 뒤 채널에서 빠졌거나 역할이 내려간 사람의 구독으로도 보내지 않는다. */
+    private fun refusal(requestedBy: UUID, channelId: UUID, paused: Boolean): RuntimeException? = when {
+        !access.allows(requestedBy, channelId, ChannelAction.START_JOB) -> PermanentJobException("RESEARCH_REQUESTER_NOT_ALLOWED")
+        paused -> RetryableJobException("PRODUCTION_PAUSED")
+        else -> null
     }
 
     private fun ResearchSteps.Step.send(conversation: Conversation): Next.Send {
@@ -134,31 +137,33 @@ class ResearchHandler(
     private fun receive(job: AcceptedJob, lease: Lease, sent: Next.Send) {
         if (lease.lost || Thread.currentThread().isInterrupted) throw ResearchLeaseLostException(job.id)
         val answerId = sent.turn.answer.id
-        var paused = false
+        var held: RuntimeException? = null
         // 질문은 서버가 만들었고 주제의 글은 외부에서 왔을 수 있다. 검색에 나온 주소만 읽게 한다
         streamer.stream(sent.turn, sent.request, NoClient, writtenUrls = false) {
-            gate.isPaused(job.channelId, provider.provider.name).also { paused = it }
+            held = refusal(sent.request.requestedBy, job.channelId, gate.isPaused(job.channelId, provider.provider.name))
+            held != null
         }
         val answer = checkNotNull(conversations.findMessage(sent.conversationId, answerId)?.answer)
         when (answer.state) {
             AnswerState.COMPLETED -> return
             AnswerState.STREAMING -> throw ResearchAnswerUnknownException(answerId, reason = null)
-            AnswerState.STOPPED -> giveUp(job, PermanentJobException("RESEARCH_ANSWER_STOPPED"))
-            // 정지라고 답하면 더 보내지 않으므로, 마지막으로 보낸 요청의 답까지 받았다
-            AnswerState.INTERRUPTED, AnswerState.FAILED ->
-                if (paused) giveUp(job, RetryableJobException("PRODUCTION_PAUSED"))
-                else undone(job, answerId, checkNotNull(answer.reason))
+            AnswerState.STOPPED -> giveUp(job, answer, PermanentJobException(ANSWER_STOPPED))
+            AnswerState.INTERRUPTED, AnswerState.FAILED -> {
+                // 막혔다고 답하면 더 보내지 않으므로, 마지막으로 보낸 요청의 답까지 받았다
+                val refused = held
+                if (refused != null) giveUp(job, answer, refused) else undone(job, answerId, answer)
+            }
         }
     }
 
-    private fun undone(job: AcceptedJob, answerId: UUID, reason: AnswerReason) = when (reason) {
+    private fun undone(job: AcceptedJob, answerId: UUID, answer: Answer) = when (val reason = checkNotNull(answer.reason)) {
         // 마지막 요청은 보내지 않았거나 한도로 거절됐다. 도구를 쓴 뒤였으면 앞의 요청은 되풀이하지만, 결과를 알고 시도 수로 막힌다
-        AnswerReason.LIMIT_REACHED -> giveUp(job, limitReached(limits.remainingPause(provider.provider)))
-        AnswerReason.TOKEN_UNAVAILABLE -> giveUp(job, RetryableJobException("TEXT_TOKEN_UNAVAILABLE", TOKEN_WAIT))
+        AnswerReason.LIMIT_REACHED -> giveUp(job, answer, limitReached(limits.remainingPause(provider.provider)))
+        AnswerReason.TOKEN_UNAVAILABLE -> giveUp(job, answer, RetryableJobException("TEXT_TOKEN_UNAVAILABLE", TOKEN_WAIT))
         // 공급사가 거절했거나 실패했다고 답했다. 고칠 사람이 필요하거나 다시 보낼지 사람이 정한다
         AnswerReason.NOT_CONNECTED, AnswerReason.RELOGIN_REQUIRED, AnswerReason.NOT_OWNER, AnswerReason.OWNER_INACTIVE,
         AnswerReason.CONSENT_REQUIRED, AnswerReason.NOT_ELIGIBLE, AnswerReason.REJECTED, AnswerReason.PROVIDER_ERROR,
-        -> giveUp(job, PermanentJobException("TEXT_${reason.name}"))
+        -> giveUp(job, answer, PermanentJobException("TEXT_${reason.name}"))
         // 답은 받았는데 쓸 수 없다. 같은 질문을 되풀이할 일이 아니라 사람이 볼 일이다
         AnswerReason.REFUSED, AnswerReason.INCOMPLETE, AnswerReason.TOO_LONG, AnswerReason.TOOL_LIMIT -> {
             steps.advance(job) { hold(ResearchHold.RESEARCH_INVALID) }
@@ -169,10 +174,12 @@ class ResearchHandler(
     }
 
     /**
-     * 결과가 정해진 답변을 비우고 [failure] 로 끝낸다. 비우지 못해도 그렇다. 더 받을 답이 없는 것이 확실하고, 다음 실행이 그
-     * 답변의 끝을 다시 확인한다. 그 사이 이어 갈 수 없게 됐으면 보류한 것이라 던지지 않는다.
+     * 결과가 정해진 [answer] 를 비우고 [reason] 으로 끝낸다. 비우지 못해도 그렇다. 더 받을 답이 없는 것이 확실하고, 다음 실행이
+     * 그 답변의 끝을 다시 확인한다. 그 사이 이어 갈 수 없게 됐으면 보류한 것이라 던지지 않는다.
      */
-    private fun giveUp(job: AcceptedJob, failure: RuntimeException) {
+    private fun giveUp(job: AcceptedJob, answer: Answer, reason: RuntimeException) {
+        // 중지를 누른 것과 다른 이유의 끝이 겹쳤다. 사람이 멈춘 질문을 저절로 되풀이하지 않는다
+        val failure = if (answer.stopRequested && reason is RetryableJobException) PermanentJobException(ANSWER_STOPPED) else reason
         val open = try {
             steps.advance(job) { forgetAnswer() } != null
         } catch (unsaved: RuntimeException) {
@@ -230,6 +237,8 @@ class ResearchHandler(
     }
 
     private companion object {
+        const val ANSWER_STOPPED = "RESEARCH_ANSWER_STOPPED"
+
         /** 갱신을 다시 해 볼 수 있게 된 뒤다. 기본 간격이면 시도 세 번이 그 전에 끝난다. */
         val TOKEN_WAIT: Duration = ChatGptAccess.RETRY_DELAY.plusSeconds(10)
 

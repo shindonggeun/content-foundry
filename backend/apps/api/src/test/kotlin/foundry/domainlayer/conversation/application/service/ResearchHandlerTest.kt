@@ -10,6 +10,7 @@ import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.Conversation
+import foundry.domainlayer.conversation.domain.model.KeepAlive
 import foundry.domainlayer.conversation.domain.model.Message
 import foundry.domainlayer.conversation.domain.model.Question
 import foundry.domainlayer.conversation.domain.model.Turn
@@ -431,12 +432,40 @@ class ResearchHandlerTest @Autowired constructor(
     @Test
     fun `an answer stopped by its owner is not asked again without a person`() {
         val work = Work()
-        text.answer = {
-            work.row().let { conversations.requestStop(it["conversation_id"] as UUID, it["open_message_id"] as UUID) }
-            emptyList()
-        }
+        text.answer = { work.askToStop().let { emptyList() } }
         assertEquals("FAILED/RESEARCH_ANSWER_STOPPED", work.run())
         assertEquals(null, work.row()["open_message_id"])
+    }
+
+    enum class EndedBy(val reason: AnswerReason) {
+        PAUSE(AnswerReason.SERVER_STOPPED), LIMIT(AnswerReason.LIMIT_REACHED), TOKEN(AnswerReason.TOKEN_UNAVAILABLE),
+        LOST(AnswerReason.RESPONSE_LOST),
+    }
+
+    /**
+     * 중지를 마지막으로 확인한 뒤에 누르면 답변은 먼저 온 다른 이유로 끝난다. 저절로 다시 묻지 않는 것은 같고, 결과를 모르는
+     * 답변은 그대로 사람이 확인한다.
+     */
+    @ParameterizedTest
+    @EnumSource(EndedBy::class)
+    fun `a stop that came with another ending is not asked again`(by: EndedBy) {
+        val work = Work()
+        var asked: UUID? = null
+        val stopping = object : ConversationStore by conversations {
+            override fun keepAlive(answerId: UUID, text: String?): KeepAlive = conversations.keepAlive(answerId, text).also {
+                if (by == EndedBy.PAUSE) asked = work.askToStop()
+            }
+        }
+        web.searching = { if (by == EndedBy.PAUSE) pause(PauseScope.CHANNEL) }
+        text.answer = {
+            asked = work.askToStop()
+            listOf(if (by == EndedBy.LOST) TextEvent.Lost else TextEvent.Failed(TextFailure.valueOf(by.reason.name)))
+        }
+        val unknown = by == EndedBy.LOST
+        assertEquals(if (unknown) UNRESOLVED else "FAILED/RESEARCH_ANSWER_STOPPED", work.run(handler(conversations = stopping)))
+        assertEquals(by.reason, answer(asked).second)
+        assertEquals(asked.takeIf { unknown }, work.row()["open_message_id"])
+        assertEquals(1, text.questions)
     }
 
     /** 근거로 확인되지 않는 주장이 있으면 회차를 만들지 않는다. 다시 쓰는 코드는 아직 없다. */
@@ -630,12 +659,8 @@ class ResearchHandlerTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
     fun `an answer whose end is not known waits for a person`(saved: Boolean) {
-        val broken = if (saved) onRead(1) { error("테스트 장애") } else object : ConversationStore by conversations {
-            override fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message? =
-                error("테스트 장애")
-        }
         val work = Work()
-        assertEquals(UNRESOLVED, work.run(handler(conversations = broken)))
+        assertEquals(UNRESOLVED, work.run(handler(conversations = if (saved) onRead(1) { error("테스트 장애") } else unfinished())))
         val open = work.row()["open_message_id"]
         assertEquals((if (saved) AnswerState.COMPLETED else AnswerState.STREAMING) to null, answer(open))
 
@@ -716,6 +741,34 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(2 to 1, text.questions to work.row()["research_revision"])
     }
 
+    /** 끝이 저장되지 않으면 그 답변을 다른 곳에서 아직 받는 것인지 가를 수 없다. */
+    @Test
+    fun `an answer cut off by a pause waits for a person when its end is not saved`() {
+        val work = Work()
+        web.searching = { pause(PauseScope.CHANNEL) }
+        assertEquals(UNRESOLVED, work.run(handler(conversations = unfinished())))
+        val run = work.row()
+        assertEquals(AnswerState.STREAMING to null, answer(run["open_message_id"]))
+        assertEquals(1 to 2, text.requests.size to jdbc.count("conversation_messages WHERE conversation_id = ?", run["conversation_id"]!!))
+    }
+
+    /** 정지는 다시 시도할 실패지만, 그 사이 취소됐거나 회수된 작업을 되살리지 않는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["CANCEL_REQUESTED", "LEASE_EXPIRED"])
+    fun `a job taken away as a pause cut its answer off stays as it is`(code: String) {
+        val work = Work()
+        web.searching = { pause(PauseScope.CHANNEL) }
+        var before: Map<String, Any?>? = null
+        val losing = afterFinish {
+            before = work.row()
+            work.takeAway(code)
+        }
+        assertEquals("NEEDS_RECONCILIATION/$code", work.run(handler(conversations = losing)))
+        assertEquals(before, work.row())
+        assertEquals(AnswerState.INTERRUPTED to AnswerReason.SERVER_STOPPED, answer(before!!["open_message_id"]))
+        assertEquals(1, text.requests.size)
+    }
+
     /** 마지막 요청까지 보냈으면 그 답을 쓴다. 보내지 않고 할 수 있는 일은 정지해도 한다. */
     @ParameterizedTest
     @ValueSource(booleans = [true, false])
@@ -764,8 +817,7 @@ class ResearchHandlerTest @Autowired constructor(
             text.answer = { listOf(asked) }
             assertEquals(if (left == Left.WHILE_LIMITED) LIMITED else UNRESOLVED, work.run())
         }
-        val change = if (left == Left.DEMOTED) "UPDATE channel_members SET role = 'VIEWER'" else "DELETE FROM channel_members"
-        assertEquals(1, jdbc.sql("$change WHERE channel_id = ? AND user_id <> ?").params(channel, owner.id).update())
+        dismiss(demoted = left == Left.DEMOTED)
         val before = jdbc.count("conversation_messages WHERE channel_id = ?", channel)
         if (asked != null) work.redispatch()
 
@@ -773,6 +825,17 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals(if (asked == null) 0 else 1, text.questions)
         assertEquals(before, jdbc.count("conversation_messages WHERE channel_id = ?", channel))
         assertEquals(asked != null, work.row()["conversation_id"] != null)
+    }
+
+    /** 답변 하나가 요청을 여덟 번까지 보낸다. 그 사이에 빠진 사람의 구독으로는 다음 요청을 보내지 않는다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `the next request is not sent for someone who left while receiving`(demoted: Boolean) {
+        val work = Work(by = member())
+        web.searching = { dismiss(demoted) }
+        assertEquals("FAILED/RESEARCH_REQUESTER_NOT_ALLOWED", work.run())
+        assertEquals(1, text.requests.size)
+        assertEquals(listOf("COLLECT", null, null), listOf("stage", "open_message_id", "outcome").map(work.row()::get))
     }
 
     /**
@@ -830,6 +893,12 @@ class ResearchHandlerTest @Autowired constructor(
         return user.openSession(port)
     }
 
+    /** [member] 를 채널에서 빼거나 조사를 시작할 수 없는 역할로 내린다. */
+    private fun dismiss(demoted: Boolean) {
+        val change = if (demoted) "UPDATE channel_members SET role = 'VIEWER'" else "DELETE FROM channel_members"
+        assertEquals(1, jdbc.sql("$change WHERE channel_id = ? AND user_id <> ?").params(channel, owner.id).update())
+    }
+
     private fun handler(
         conversations: ConversationStore = this.conversations, streamer: AnswerStreamer = streamer(conversations),
         steps: ResearchSteps = this.steps,
@@ -842,6 +911,12 @@ class ResearchHandlerTest @Autowired constructor(
     private fun afterFinish(action: () -> Unit) = object : ConversationStore by conversations {
         override fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message? =
             conversations.finish(answerId, state, reason, text).also { action() }
+    }
+
+    /** 답변의 끝을 저장하지 못한다. */
+    private fun unfinished() = object : ConversationStore by conversations {
+        override fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message? =
+            error("테스트 장애")
     }
 
     /** 답변을 [count] 번째로 읽은 뒤 [action] 을 부른다. */
@@ -933,8 +1008,14 @@ class ResearchHandlerTest @Autowired constructor(
             takeAway()
         }
 
-        fun takeAway() {
-            locked { jobs.stop(id, JobStatus.RUNNING, JobStatus.NEEDS_RECONCILIATION, "LEASE_EXPIRED") }
+        fun takeAway(code: String = "LEASE_EXPIRED") {
+            locked { jobs.stop(id, JobStatus.RUNNING, JobStatus.NEEDS_RECONCILIATION, code) }
+        }
+
+        /** 받고 있는 답변의 중지를 누른다. */
+        fun askToStop(): UUID {
+            val run = row()
+            return (run["open_message_id"] as UUID).also { conversations.requestStop(run["conversation_id"] as UUID, it) }
         }
 
         fun abandon() {
