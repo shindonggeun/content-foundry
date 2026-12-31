@@ -2,7 +2,8 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset } from '@/api/client';
 import { AssetView } from '@/components/asset-view';
-import { asset, ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
+import { CONTENT_ID, content, revision, withScript } from './content-helpers';
+import { asset, ASSET_ID, CHANNEL_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
 let search = '';
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(search) }));
@@ -113,4 +114,143 @@ it.each(['', 'id=', 'id=../channels', 'id=7d3c1a52'])('주소의 "%s" 로는 요
   const { api } = open();
   await screen.findByText(/파일을 찾을 수 없습니다/);
   expect(api.callsTo(ASSET)).toHaveLength(0);
+});
+
+describe('확정 영상 연결', () => {
+  const list = `GET /api/v1/channels/${CHANNEL_ID}/contents`;
+  const script = revision();
+  const scene = { ...script.scenes[0], sceneId: 'aaaabbbb-1111-4222-8333-444455556666' };
+  const revisionPath = `GET /api/v1/contents/${CONTENT_ID}/revisions/3`;
+  const status = `GET /api/v1/revisions/${script.revisionId}/scene-videos`;
+  const put = `PUT /api/v1/revisions/${script.revisionId}/scenes/${scene.sceneId}/video`;
+  const file: Partial<Asset> = { kind: 'VIDEO', mediaType: 'video/mp4', durationMs: 6000, channelId: CHANNEL_ID };
+  const dimensions = { width: 180, height: 320, durationMs: 5000 };
+  const input = { assetId: ASSET_ID, tool: 'MUSE', visibleWatermark: false, ...dimensions };
+  const action = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+  const select = (name: string) => screen.findByRole<HTMLSelectElement>('combobox', { name });
+
+  function snapshot(assetId: string | null, version = 3) {
+    const response = reply(200, {
+      revisionId: script.revisionId, remainingScenes: assetId ? 0 : 1,
+      scenes: [{ ...scene, ready: !!assetId, video: assetId ? { ...input, assetId, includeSourceAudio: false } : null }],
+    });
+    response.headers.set('ETag', '"' + version + '"');
+    return response;
+  }
+
+  async function choose(overrides: Parameters<typeof stubApi>[0] = {}, width = 180, duration = 5, registered = 6000) {
+    const { user, api } = open({ ...file, durationMs: registered }, {
+      [list]: () => reply(200, { items: [withScript('주제')], nextCursor: null }),
+      [revisionPath]: () => reply(200, { ...script, scenes: [scene] }),
+      [status]: () => snapshot(null),
+      [put]: () => snapshot(ASSET_ID, 4),
+      ...overrides,
+    });
+    const video = await screen.findByLabelText('미리보기');
+    Object.defineProperties(video, {
+      videoWidth: { value: width }, videoHeight: { value: 320 }, duration: { value: duration }, readyState: { value: 1 },
+    });
+    fireEvent.loadedMetadata(video);
+    await user.click(action('장면에 연결하기'));
+    await screen.findByRole('option', { name: /한글의 탄생/ });
+    await user.selectOptions(await select('콘텐츠'), CONTENT_ID);
+    await user.selectOptions(await select('장면'), scene.sceneId);
+    return { user, api };
+  }
+
+  it('현재 채널과 일치하고 저장한 대본이 있는 콘텐츠만 보여 준다', async () => {
+    const { api, user } = open(file, {
+      [list]: () => reply(200, { items: [
+        withScript('다른 채널', { channelId: ASSET_ID }), content('미저장'), withScript('보관됨', { archivedAt: '2026-01-01' }),
+      ], nextCursor: 'second' }),
+      [list + '?cursor=second']: () => reply(200, { items: [withScript('다음 쪽')], nextCursor: null }),
+    });
+    await user.click(await screen.findByRole('button', { name: '장면에 연결하기' }));
+    const more = await screen.findByRole('button', { name: '콘텐츠 더 보기' });
+    expect((await select('콘텐츠')).options).toHaveLength(1);
+    await user.click(more);
+    await screen.findByRole('option', { name: /한글의 탄생/ });
+    expect(api.callsTo(put)).toHaveLength(0);
+  });
+
+  it('별도로 확인한 도구와 워터마크, 실측값, 연결 버전을 보내고 같은 영상은 다시 연결하지 않는다', async () => {
+    const { user, api } = await choose();
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    expect(action('이 장면에 연결').disabled).toBe(true);
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByText('장면 1에 연결했습니다.');
+    expect(api.callsTo(put)).toHaveLength(1);
+    const { init } = api.callsTo(put)[0];
+    expect(init.headers).toMatchObject({ 'If-Match': '"3"', 'X-CSRF-Token': session().csrfToken });
+    expect(JSON.parse(String(init.body))).toEqual(input);
+    expect(screen.queryByRole('button', { name: '교체 검토' })).toBeNull();
+  });
+
+  it('기존 연결을 확인하고 교체를 취소하면 쓰지 않는다', async () => {
+    const { user, api } = await choose({ [status]: () => snapshot(CHANNEL_ID) });
+    expect(screen.getByLabelText('현재 연결 영상').getAttribute('src')).toBe('/api/v1/assets/' + CHANNEL_ID + '/content');
+    await user.selectOptions(await select('제작 도구'), 'GOOGLE_FLOW');
+    await user.selectOptions(await select('보이는 워터마크'), 'yes');
+    await user.click(action('교체 검토'));
+    expect(screen.getByText(/대본 승인은 유지.*최종 영상 승인/)).toBeTruthy();
+    await user.click(action('교체 취소'));
+    expect(api.callsTo(put)).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '교체 확정' })).toBeNull();
+  });
+
+  it('빈 장면에 먼저 영상이 들어오면 자동 교체하지 않고 선택을 유지한다', async () => {
+    let changed = false;
+    const { api, user } = await choose({
+      [status]: () => changed ? snapshot(CHANNEL_ID, 6) : snapshot(null),
+      [put]: () => { changed = true; return failure(409, 'VERSION_CONFLICT'); },
+    });
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByRole('button', { name: '교체 검토' });
+    expect((await select('장면')).value).toBe(scene.sceneId);
+    expect((await select('보이는 워터마크')).value).toBe('no');
+    expect(api.callsTo(put)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '교체 확정' })).toBeNull();
+  });
+
+  it.each([
+    [320, 5, 6000, '세로 9:16'], [180, 4, 6000, '짧습니다'], [180, 5, 4000, '짧습니다'],
+  ] as const)('가로 %i, 실측 %i초, 등록 %ims가 조건에 맞지 않으면 연결을 막는다', async (width, duration, registered, reason) => {
+    const { api, user } = await choose({}, width, duration, registered);
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    expect(screen.getByRole('alert').textContent).toContain(reason);
+    expect(action('이 장면에 연결').disabled).toBe(true);
+    expect(api.callsTo(put)).toHaveLength(0);
+  });
+
+  it('지난 대본이나 권한 상실로 연결이 거절되면 장면을 지우고 목록을 다시 읽는다', async () => {
+    const { user, api } = await choose({ [put]: () => failure(404, 'RESOURCE_NOT_FOUND') });
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByText(/최신 목록에서 다시 선택/);
+    expect(api.callsTo(list)).toHaveLength(2);
+    expect(screen.queryByRole('combobox', { name: '장면' })).toBeNull();
+    expect((await select('콘텐츠')).value).toBe('');
+  });
+
+  it('상태상 변경할 수 없는 콘텐츠는 버전 충돌로 처리하지 않는다', async () => {
+    const { user, api } = await choose({ [put]: () => failure(409, 'CONTENT_STATE_CONFLICT') });
+    await user.selectOptions(await select('제작 도구'), 'MUSE');
+    await user.selectOptions(await select('보이는 워터마크'), 'no');
+    await user.click(action('이 장면에 연결'));
+    await screen.findByText('지금은 콘텐츠를 바꿀 수 없습니다');
+    expect(api.callsTo(status)).toHaveLength(1);
+    expect(api.callsTo(put)).toHaveLength(1);
+  });
+
+  it('임시 영상에서는 장면 선택을 제공하지 않는다', async () => {
+    const { api } = open({ ...file, status: 'PENDING' });
+    await screen.findByText('확정한 파일만 볼 수 있습니다');
+    expect(screen.queryByRole('button', { name: '장면에 연결하기' })).toBeNull();
+    expect(api.callsTo(list)).toHaveLength(0);
+  });
 });
