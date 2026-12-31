@@ -2,9 +2,11 @@ package foundry.domainlayer.content.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.SceneVideoLinks
-import foundry.domainlayer.content.domain.model.RevisionSceneVideos
+import foundry.domainlayer.content.application.service.VoicedSceneVideos
 import foundry.domainlayer.content.domain.model.SceneVideo
+import foundry.domainlayer.content.domain.model.SceneVideoInput
 import foundry.global.web.BooleanField
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
@@ -32,6 +34,7 @@ private val POSITIVE_INT = 1L..Int.MAX_VALUE.toLong()
 class RevisionSceneVideosResponse(
     val revisionId: UUID,
     val remainingScenes: Int,
+    val voiceSource: VoiceSource,
     val scenes: List<SceneVideoStatusResponse>,
 )
 
@@ -50,6 +53,8 @@ class SceneVideoResponse(
     val width: Int,
     val height: Int,
     val durationMs: Int,
+    val hasAudio: Boolean,
+    val voiceChecked: Boolean,
     val includeSourceAudio: Boolean,
 )
 
@@ -82,11 +87,11 @@ class SceneVideoLinkController(private val links: SceneVideoLinks) {
         request: HttpServletRequest,
     ): ResponseEntity<RevisionSceneVideosResponse> = links.change(
         session.actor, parseUuid("revisionId", revisionId), parseUuid("sceneId", sceneId),
-        request.expectedVersion(), video = null, traceId = request.traceId,
+        request.expectedVersion(), input = null, traceId = request.traceId,
     ).toResponse()
 }
 
-private fun HttpServletRequest.readVideo(): SceneVideo {
+private fun HttpServletRequest.readVideo(): SceneVideoInput {
     val body = readTextFields(
         TextField("assetId", 36..36, UUID_TEXT),
         TextField("tool", 1..32, Regex("MUSE|GOOGLE_FLOW")),
@@ -94,23 +99,28 @@ private fun HttpServletRequest.readVideo(): SceneVideo {
         IntegerField("width", POSITIVE_INT),
         IntegerField("height", POSITIVE_INT),
         IntegerField("durationMs", POSITIVE_INT),
+        BooleanField("hasAudio", required = false),
+        BooleanField("voiceChecked", required = false),
     )
-    return SceneVideo(
+    return SceneVideoInput(
         UUID.fromString(body.getValue("assetId")),
         VideoTool.valueOf(body.getValue("tool")),
         body.getValue("visibleWatermark").toBooleanStrict(),
         body.getValue("width").toInt(),
         body.getValue("height").toInt(),
         body.getValue("durationMs").toInt(),
+        body["hasAudio"]?.toBooleanStrict(),
+        body["voiceChecked"]?.toBooleanStrict(),
     )
 }
 
-private fun RevisionSceneVideos.toResponse(): ResponseEntity<RevisionSceneVideosResponse> =
-    ResponseEntity.ok().eTag("\"$version\"").body(
-        RevisionSceneVideosResponse(revisionId, remainingScenes, scenes.map {
-            SceneVideoStatusResponse(it.sceneId, it.seq, it.durationMs, it.ready, it.video?.toResponse())
+private fun VoicedSceneVideos.toResponse(): ResponseEntity<RevisionSceneVideosResponse> =
+    ResponseEntity.ok().eTag("\"${videos.version}\"").body(
+        RevisionSceneVideosResponse(videos.revisionId, videos.remainingScenes, voiceSource, videos.scenes.map {
+            SceneVideoStatusResponse(it.sceneId, it.seq, it.durationMs, it.ready, it.video?.toResponse(voiceSource))
         }),
     )
 
-private fun SceneVideo.toResponse() =
-    SceneVideoResponse(assetId, tool, visibleWatermark, width, height, durationMs, includeSourceAudio)
+private fun SceneVideo.toResponse(source: VoiceSource) = SceneVideoResponse(
+    assetId, tool, visibleWatermark, width, height, durationMs, hasAudio, voiceChecked, includeSourceAudio(source),
+)

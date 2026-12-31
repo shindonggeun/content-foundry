@@ -6,7 +6,7 @@ import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.domainlayer.content.application.service.SceneVideoLinks
-import foundry.domainlayer.content.domain.model.SceneVideo
+import foundry.domainlayer.content.domain.model.SceneVideoInput
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.domain.model.Claim
@@ -314,7 +314,7 @@ class AssetRetentionPostgresTest @Autowired constructor(
             assertThrows(ResourceNotFoundException::class.java) {
                 links.change(
                     owner, revision.id, scene, script.version,
-                    SceneVideo(video, VideoTool.MUSE, false, 720, 1280, 10_000), "trace",
+                    SceneVideoInput(video, VideoTool.MUSE, false, 720, 1280, 10_000, hasAudio = null, voiceChecked = null), "trace",
                 )
             }
         }
