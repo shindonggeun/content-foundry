@@ -168,14 +168,19 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
     const writes: string[] = [];
     const uploads = [`POST ${upload}`, `PUT ${asset}/content`, `POST ${asset}/complete`];
     const visibleWatermark = width === 360;
-    const input = { assetId, tool: 'MUSE', visibleWatermark, width: 1080, height: 1920, durationMs: 6000 };
+    // 직접 고르는 대본은 영상의 목소리를, 폴더로 받는 대본은 앱 음성을 쓴다.
+    const voiced = !watch;
+    const input = {
+      assetId, tool: 'MUSE', visibleWatermark, width: 1080, height: 1920, durationMs: 6000,
+      ...(voiced && { hasAudio: true, voiceChecked: true }),
+    };
     const ready = { ...fields, assetId, status: 'READY', uploaded: true, contentUrl: `${asset}/content` };
     let stored = false;
     let linked = false;
     const status = () => ({
-      revisionId, remainingScenes: linked ? 0 : 1,
+      revisionId, remainingScenes: linked ? 0 : 1, voiceSource: voiced ? 'SCENE_VIDEO' : 'APP_SPEECH',
       scenes: [{ sceneId, seq: 1, durationMs: scene.durationMs, ready: linked,
-        video: linked ? { ...input, includeSourceAudio: false } : null }],
+        video: linked ? { hasAudio: false, voiceChecked: false, ...input, includeSourceAudio: voiced } : null }],
     });
 
     // 짧은 단색 샘플의 표시 크기와 길이만 대체한다. 파일 선택과 해시 계산은 브라우저가 수행한다.
@@ -203,7 +208,7 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
           headers: { ETag: '"1-0"' },
           json: {
             selection: { sceneId, tool: 'MUSE', version: 0, settingsVersion: 1 },
-            text: '북쪽 하늘', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
+            text: '북쪽 하늘', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: voiced,
           },
         });
         if (pathname === `${revision}/scene-videos`) return route.fulfill({
@@ -288,11 +293,20 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
     await page.getByLabel(`${file.name} 제작 도구`).selectOption('MUSE');
     await page.getByLabel(`${file.name} 워터마크`).selectOption(visibleWatermark ? 'yes' : 'no');
     const confirm = page.getByRole('button', { name: '확인하고 연결', exact: true });
+    const voice = page.getByLabel(`${file.name} 영상의 목소리`);
+    if (voiced) {
+      await expect(page.getByRole('listitem', { name: file.name, exact: true })).toContainText(scene.narration);
+      await expect(confirm).toBeDisabled();
+      await voice.selectOption({ label: '듣고 확인함 · 내레이션과 같음' });
+    } else {
+      await expect(voice).toHaveCount(0);
+    }
     await expect(confirm).toBeEnabled();
     await expectNoOverflow(page);
     expect(writes).toEqual(watch ? uploads : []);
     await confirm.click();
     await expect(page.getByText('장면 1 연결 완료')).toBeVisible();
+    await expect(page.getByText('목소리 확인함')).toHaveCount(voiced ? 2 : 0);
     if (watch) await moreScans();
     expect(writes).toEqual([...uploads, `PUT ${link}`]);
     await expectNoOverflow(page);

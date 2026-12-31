@@ -12,6 +12,7 @@ import { currentCsrfToken, currentUserId } from '@/session/session';
 import { KIND_NAMES } from '@/files/formats';
 import { useSession } from '@/session/auth-gate';
 import { AssetDelete, AssetGone, type Gone } from './asset-delete';
+import { sameVoice, savedVoice, usesClipVoice, voiceFields, VoiceField, type Voice } from '@/video-import/voice-check';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
 import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
@@ -304,6 +305,7 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
   const [sceneId, setSceneId] = useState('');
   const [tool, setTool] = useState<VideoInput['tool'] | ''>('');
   const [watermark, setWatermark] = useState('');
+  const [voice, setVoice] = useState<Voice | ''>('');
   const [review, setReview] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const { revisionId, revisionNo } = revision;
@@ -318,6 +320,7 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
     refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false, gcTime: 0,
   });
   const status = links.data;
+  const voiced = usesClipVoice(status);
   const scenes = script.data?.contentId === contentId && script.data.revisionId === revisionId ? script.data.scenes : [];
   const scene = scenes.find(item => item.sceneId === sceneId);
   const row = status?.scenes.find(item => item.sceneId === sceneId);
@@ -335,7 +338,7 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
       if (!updated?.ready || updated.video?.assetId !== asset.assetId ||
           updated.video.tool !== body.tool || updated.video.visibleWatermark !== body.visibleWatermark ||
           updated.video.durationMs !== body.durationMs || updated.video.width !== body.width ||
-          updated.video.height !== body.height) throw new ApiError(200, null);
+          updated.video.height !== body.height || !sameVoice(updated.video, body)) throw new ApiError(200, null);
       return next;
     },
     onSuccess: next => {
@@ -367,10 +370,11 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
     save.reset();
   }
   function submit() {
-    if (!media || !tool || !watermark || save.isPending) return;
+    if (!media || !tool || !watermark || (voiced && !voice) || save.isPending) return;
     setSaving(true);
     setMessage('');
-    save.mutate({ ...media, assetId: asset.assetId, tool, visibleWatermark: watermark === 'yes' });
+    save.mutate({ ...media, assetId: asset.assetId, tool, visibleWatermark: watermark === 'yes',
+      ...(voiced && voice && voiceFields(voice)) });
   }
 
   const error = script.error ?? links.error;
@@ -395,11 +399,11 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
     : scene && (!asset.durationMs || Math.min(asset.durationMs, media.durationMs) < scene.durationMs)
       ? '영상이 장면보다 짧습니다. 더 긴 영상을 선택하세요.' : null;
   const busy = save.isPending || links.isFetching || script.isFetching;
-  const disabled = busy || !tool || !watermark || !!problem;
+  const disabled = busy || !tool || !watermark || (voiced && !voice) || !!problem;
   return <>
     <fieldset className="grid min-w-0 gap-3" disabled={busy || reviewed}>
       <label className="grid min-w-0 gap-1">장면
-        <select className={input} value={sceneId} onChange={e => { resetReview(); setSceneId(e.target.value); }}>
+        <select className={input} value={sceneId} onChange={e => { resetReview(); setVoice(''); setSceneId(e.target.value); }}>
           <option value="">장면 선택</option>
           {scenes.map(item => <option key={item.sceneId} value={item.sceneId}>
             장면 {item.seq} · {item.durationMs / 1000}초 · {item.caption}
@@ -409,9 +413,9 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
       {scene && <p className="whitespace-pre-wrap break-words">장면 {scene.seq} · {scene.caption}</p>}
       {current && <figure className="grid min-w-0 gap-2">
         <figcaption>현재 연결 영상 · {current.tool === 'MUSE' ? 'Muse' : 'Google Flow'} · {current.durationMs / 1000}초
-          {' · '}워터마크 {current.visibleWatermark ? '있음' : '없음'}</figcaption>
+          {' · '}워터마크 {current.visibleWatermark ? '있음' : '없음'}{voiced && ` · ${savedVoice(current)}`}</figcaption>
         {!same && <video key={current.assetId} src={assetContentPath(current.assetId)} aria-label="현재 연결 영상"
-          className="max-h-64 w-full rounded-lg bg-black object-contain" controls playsInline muted preload="metadata" />}
+          className="max-h-64 w-full rounded-lg bg-black object-contain" controls playsInline muted={!voiced} preload="metadata" />}
       </figure>}
       {scene && !current && <p>아직 연결된 영상이 없습니다.</p>}
       {scene && !same && <>
@@ -425,11 +429,13 @@ function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTarge
             <option value="">여부 선택</option><option value="yes">있음</option><option value="no">없음</option>
           </select>
         </label>
+        {voiced && <VoiceField narration={scene.narration} value={voice} onChange={value => { resetReview(); setVoice(value); }} />}
       </>}
     </fieldset>
     {message && <p role="status">{message}</p>}
     {save.error && !message && <ErrorNotice error={save.error} />}
     {same && !message && <p>이 영상이 이미 연결되어 있습니다.</p>}
+    {same && voiced && !current.voiceChecked && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기에서 장면 {scene?.seq} 목소리 확인하기</Link>}
     {scene && !same && <>
       {problem && <p role="alert">{problem}</p>}
       <p>연결하면 대본 승인은 유지되지만 기존 합성 결과와 최종 영상 승인은 무효가 됩니다. 다시 합성하고 최종 검수와 승인을 받아야 합니다.</p>

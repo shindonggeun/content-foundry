@@ -104,7 +104,10 @@ for (const width of [360, 1280]) {
     const unlink = `${revision}/scenes/${scenes[1].sceneId}/video`;
     const assets = [randomUUID(), randomUUID()];
     const bytes = readFileSync(new URL('./portrait.mp4', import.meta.url));
+    const link = `${revision}/scenes/${scenes[0].sceneId}/video`;
     const linked = [true, false];
+    let heard = { hasAudio: false, voiceChecked: false };
+    let voiced = false;
     let version = 3;
     let failPreview = true;
     const writes: string[] = [];
@@ -116,11 +119,11 @@ for (const width of [360, 1280]) {
       const videos = () => route.fulfill({
         headers: { ETag: `"${version}"` },
         json: {
-          revisionId, remainingScenes: linked.filter(ready => !ready).length,
+          revisionId, remainingScenes: linked.filter(ready => !ready).length, voiceSource: voiced ? 'SCENE_VIDEO' : 'APP_SPEECH',
           scenes: scenes.map(({ sceneId, seq, durationMs }, index) => ({
             sceneId, seq, durationMs, ready: linked[index], video: linked[index] ? {
               assetId: assets[index], tool: 'MUSE', visibleWatermark: false,
-              width: 180, height: 320, durationMs: 45000, includeSourceAudio: false,
+              width: 180, height: 320, durationMs: 45000, ...heard, includeSourceAudio: voiced && heard.voiceChecked,
             } : null,
           })),
         },
@@ -128,8 +131,14 @@ for (const width of [360, 1280]) {
       if (request.method() !== 'GET') {
         const headers = request.headers();
         writes.push(`${request.method()} ${pathname} ${headers['if-match']} ${headers['x-csrf-token']}`);
-        if (request.method() !== 'DELETE' || pathname !== unlink) return route.abort();
-        linked[1] = false;
+        if (request.method() === 'PUT' && pathname === link) {
+          const { hasAudio, voiceChecked, ...video } = request.postDataJSON();
+          expect(video).toEqual({
+            assetId: assets[0], tool: 'MUSE', visibleWatermark: false, width: 180, height: 320, durationMs: 45000,
+          });
+          heard = { hasAudio, voiceChecked };
+        } else if (request.method() === 'DELETE' && pathname === unlink) linked[1] = false;
+        else return route.abort();
         version++;
         return videos();
       }
@@ -146,7 +155,7 @@ for (const width of [360, 1280]) {
         headers: { ETag: '"1-0"' },
         json: {
           selection: { sceneId: scene.sceneId, tool: 'MUSE', version: 0, settingsVersion: 1 },
-          text: '별이 빛나는 밤', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
+          text: '별이 빛나는 밤', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: voiced,
         },
       });
       if (pathname === `${revision}/scene-videos`) return videos();
@@ -223,5 +232,28 @@ for (const width of [360, 1280]) {
     await expect(button(2)).toContainText('만들 차례');
     await expect(preview(2)).toHaveCount(0);
     expect(writes).toEqual([`DELETE ${unlink} "4" fake-csrf`]);
+
+    // 음성 방식만 바뀌어 ETag 가 같아도 연결한 영상의 목소리를 확인하게 한다.
+    await button(1).click();
+    await expect(preview(1)).toHaveJSProperty('muted', true);
+    const voice = details.getByRole('group', { name: '목소리 확인', exact: true });
+    await expect(voice).toHaveCount(0);
+    voiced = true;
+    await page.getByRole('button', { name: '최신 상태 불러오기', exact: true }).click();
+    await expect(preview(1)).toHaveJSProperty('muted', false);
+    await expect(nav).toContainText('목소리를 확인할 장면 1개');
+    await expect(button(1)).toContainText('목소리 확인 전');
+    await expect(voice).toContainText(scenes[0].narration);
+    const save = voice.getByRole('button', { name: '목소리 확인 저장', exact: true });
+    await expect(save).toBeDisabled();
+    await voice.getByRole('combobox', { name: '영상의 목소리', exact: true }).selectOption({ label: '듣고 확인함 · 내레이션과 같음' });
+    await expectNoOverflow(page);
+    await save.click();
+    await expect(details.getByText(/^장면 1 · 목소리를 확인했습니다/)).toBeVisible();
+    await expect(details.getByRole('heading', { name: /^장면 1/ })).toBeFocused();
+    await expect(button(1)).not.toContainText('목소리 확인 전');
+    await expect(nav).not.toContainText('목소리를 확인할 장면');
+    await expectNoOverflow(page);
+    expect(writes).toEqual([`DELETE ${unlink} "4" fake-csrf`, `PUT ${link} "5" fake-csrf`]);
   });
 }

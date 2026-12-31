@@ -7,9 +7,10 @@ import { button, input, primaryButton, section, sectionHeading } from '@/compone
 import { FolderPicker } from './folder-picker';
 import { rejectedFile } from './folder-watch';
 import { suggestSceneMatches } from './matches';
-import { isEmpty, mediaProblem, useLinks, type Candidate, type Media, type Upload } from './use-links';
+import { isEmpty, mediaProblem, useLinks, voiceFor, type Candidate, type Media, type Upload } from './use-links';
+import { savedVoice, usesClipVoice, VoiceField } from './voice-check';
 
-type MatchScene = Pick<Scene, 'sceneId' | 'seq' | 'caption' | 'durationMs'>;
+type MatchScene = Pick<Scene, 'sceneId' | 'seq' | 'caption' | 'narration' | 'durationMs'>;
 
 type Props = {
   revisionNo: number;
@@ -43,6 +44,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
   const { query, busy, confirm, errors, notice, upload, cancelUpload, uploaded, paused } =
     useLinks(userId, contentId, revisionId);
   const status = query.data;
+  const voiced = usesClipVoice(status);
   const available = scenes.filter(scene => status && !query.error && isEmpty(status, scene));
   const matches = suggestSceneMatches(candidates, available);
   const pairs = matches.flatMap(({ file, scene }) => scene ? [{ file, scene }] : []);
@@ -54,7 +56,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
     file.auto && !uploaded[file.id] && !mediaProblem(file.media, scene))?.file;
   const nextUploadId = next?.id;
   const ready = ({ file, scene }: typeof pairs[number]) =>
-    !!file.tool && file.watermark !== undefined && !mediaProblem(file.media, scene);
+    !!file.tool && file.watermark !== undefined && (!voiced || !!voiceFor(file, scene)) && !mediaProblem(file.media, scene);
 
   const uploadNext = useEffectEvent(() => { if (next) void upload(next); });
   useEffect(() => {
@@ -139,7 +141,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
       <p>남은 장면 {status.remainingScenes}개</p>
       {status.scenes.map(row => row.ready && row.video && <p key={row.sceneId}>
         <strong>장면 {row.seq} 연결 완료</strong> · {row.video.tool === 'MUSE' ? 'Muse' : 'Google Flow'}
-        {' · '}워터마크 {row.video.visibleWatermark ? '있음' : '없음'}
+        {' · '}워터마크 {row.video.visibleWatermark ? '있음' : '없음'}{voiced && ` · ${savedVoice(row.video)}`}
       </p>)}
     </div>}
     <button className={button} type="button" disabled={busy || query.isFetching}
@@ -206,6 +208,9 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
               </label>
               {item.tool === 'GOOGLE_FLOW' && <p id={`${scope}-watermark-${id}`} className="text-sm text-muted">
                 한국에서 만든 Flow 영상에는 화면에 보이는 워터마크가 붙을 수 있습니다. 위 미리보기를 끝까지 재생해 확인하세요.</p>}
+              {voiced && scene && <VoiceField narration={scene.narration} value={voiceFor(item, scene) ?? ''}
+                label={file.name + ' 영상의 목소리'}
+                onChange={value => update(id, { voice: value ? { sceneId: scene.sceneId, value } : undefined })} />}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button} aria-label={`${file.name} 위로 이동`} disabled={index === 0}
                   onClick={() => move(index, -1)}>위로 이동</button>
@@ -224,7 +229,7 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
           })}
         </ol>
         {matched > 0 && <>
-          <p>세로 9:16 영상으로 장면 길이 이상이어야 합니다. 제작 도구와 워터마크를 선택하세요.
+          <p>세로 9:16 영상으로 장면 길이 이상이어야 합니다. 제작 도구와 워터마크{voiced && ', 목소리 확인 결과'}를 선택하세요.
             확인하면 아직 올리지 않은 파일을 올리고 장면에 연결합니다. 기존 렌더와 최종 영상 승인은 무효가 됩니다.</p>
           <button type="button" className={primaryButton} disabled={blocked || uploading || !pairs.some(ready)}
             aria-describedby={uploading ? `${scope}-uploading` : undefined}

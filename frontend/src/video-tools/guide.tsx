@@ -13,14 +13,15 @@ import { badge, button, heading, rows, section, sectionHeading } from '@/compone
 import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
 import { useSession } from '@/session/auth-gate';
+import { usesClipVoice } from '@/video-import/voice-check';
 import { ClipPlanPanel } from './clip-plan-panel';
 import { DescribeScenes } from './describe-scenes';
 import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
 import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
 import { RenderLimitNotice } from './render-limit';
-import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker } from './scene-panel';
-import { RemakeResult, useSceneRemake } from './scene-remake';
+import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker, VoiceReview } from './scene-panel';
+import { SceneVideoChangeResult, useSceneVideoChange } from './scene-remake';
 import { changeVoiceLength, readVoiceLengths, voiceKey, VoiceSummary, voiceTotals } from './voice-length';
 
 export function SceneVideoGuide() {
@@ -108,6 +109,9 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
     },
   });
   const progress = links.error ? null : links.data;
+  const voiced = usesClipVoice(progress?.status);
+  const unheard = voiced && progress ? progress.status.scenes.filter(row => row.video && !row.video.voiceChecked).length : 0;
+  const [unplayable, setUnplayable] = useState('');
   const search = useSearchParams();
   const scope = bytesToHex(sha256(new TextEncoder().encode(`${userId}:${revision.contentId}:${revision.revisionId}`))).slice(0, 24);
   const current = scenes.find(({ scene }) => search?.get('scene') === `${scope}.${scene.seq}`) ?? scenes[0];
@@ -137,7 +141,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
     },
   });
 
-  const remake = useSceneRemake({
+  const change = useSceneVideoChange({
     userId, revision,
     reread: async () => {
       const { data, error } = await links.refetch();
@@ -148,7 +152,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
 
   const [describing, setDescribing] = useState(false);
   if (!current) return <p>이 대본에 장면이 없습니다.</p>;
-  const busy = refreshing || apply.isPending || remake.isPending || describing;
+  const busy = refreshing || apply.isPending || change.isPending || describing;
   const issues = apply.data?.filter(result => 'message' in result) ?? [];
   const applied = (apply.data?.length ?? 0) - issues.length;
   const { scene, video } = current;
@@ -163,10 +167,11 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
   function remakeScene() {
     if (progress && window.confirm(
       `장면 ${scene.seq}의 영상을 다시 만들까요? 영상 연결이 풀리고 파일은 채널에 남습니다. 기존 렌더와 최종 영상 승인은 무효가 됩니다.`,
-    )) remake.mutate({ scene, status: progress.status });
+    )) change.mutate({ scene, status: progress.status });
   }
 
   function selectScene(seq: number) {
+    setUnplayable('');
     const params = new URLSearchParams(window.location.search);
     params.set('scene', `${scope}.${seq}`);
     window.history.replaceState(null, '', `?${params}`);
@@ -186,6 +191,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
         {progress ? <>남은 장면 <strong>{progress.remaining}개</strong></>
           : links.isPending ? '영상 연결 확인 중…' : '연결 상태를 확인할 수 없습니다. 최신 상태를 불러오세요.'}
       </p>
+      {unheard > 0 && <p className="basis-full">목소리를 확인할 장면 <strong>{unheard}개</strong></p>}
       {scenes.map(({ scene: item, video: snapshot }) => (
         <button key={item.sceneId} type="button"
           className={`${button} flex-col py-1 aria-[current=step]:bg-ink aria-[current=step]:text-page`}
@@ -199,6 +205,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
           <span className="text-sm font-semibold" id={`progress-${item.seq}`}>
             {progress ? progress.byId.get(item.sceneId)?.ready ? '가져옴' : '만들 차례'
               : links.isPending ? '확인 중' : '확인 불가'}
+            {voiced && progress?.byId.get(item.sceneId)?.video?.voiceChecked === false && <span className="block text-xs">목소리 확인 전</span>}
           </span>
         </button>
       ))}
@@ -225,16 +232,22 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
       disabled={busy || links.isFetching} onSaving={setDescribing} onChanged={onDescribed} />}
     <section className={section} aria-labelledby="scene-details">
       <h2 className={sectionHeading} id="scene-details" tabIndex={-1}>장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
-      <RemakeResult result={remake.isPending ? undefined : remake.data} sceneId={scene.sceneId} headingId="scene-details"
-        empty={progress?.byId.get(scene.sceneId)?.video === null} />
+      <SceneVideoChangeResult result={change.isPending ? undefined : change.data} sceneId={scene.sceneId} headingId="scene-details"
+        video={linked} voiced={voiced} />
       <div className={linked ? 'grid items-start gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
-        {linked && <LinkedVideo key={scene.sceneId + linked.assetId} seq={scene.seq} video={linked}
-          disabled={busy || links.isFetching} remaking={remake.isPending} onRemake={remakeScene} />}
+        {linked && <LinkedVideo key={scene.sceneId + linked.assetId} seq={scene.seq} video={linked} voiced={voiced}
+          failed={unplayable === linked.assetId} onFailed={failed => setUnplayable(failed ? linked.assetId : '')}
+          disabled={busy || links.isFetching} remaking={change.isPending && !change.variables.listened} onRemake={remakeScene} />}
         <dl className={linked ? 'grid min-w-0 gap-4' : 'grid gap-4 sm:grid-cols-2'}>
           <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
           <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
         </dl>
       </div>
+      {/* 다른 영상으로 바뀌거나 저장된 확인이 달라지면 고른 값을 버린다. */}
+      {linked && progress && voiced && <VoiceReview key={[scene.sceneId, linked.assetId, linked.hasAudio, linked.voiceChecked].join()}
+        narration={scene.narration} video={linked} unplayable={unplayable === linked.assetId} disabled={busy || links.isFetching}
+        saving={change.isPending && !!change.variables.listened}
+        onSave={voice => change.mutate({ scene, status: progress.status, listened: { video: linked, voice } })} />}
       <CopyButton key={scene.sceneId} label="저장한 내레이션 복사" value={scene.narration} disabled={busy} />
       <ClipPlanPanel key={`plan:${scene.sceneId}:${video?.etag}`} scene={scene} tools={tools}
         selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)}
