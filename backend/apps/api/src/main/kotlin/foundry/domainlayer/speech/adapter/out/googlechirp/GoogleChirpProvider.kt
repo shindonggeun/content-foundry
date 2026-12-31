@@ -19,6 +19,7 @@ import foundry.domainlayer.provider.domain.model.UsageReceipt
 import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.domainlayer.provider.domain.model.requireReadable
 import foundry.domainlayer.provider.domain.model.speechCharacters
+import foundry.domainlayer.speech.domain.model.CHIRP_VOICES
 import foundry.domainlayer.speech.domain.model.readWav
 import foundry.global.hash.stableHash
 import foundry.global.transaction.requireNoTransaction
@@ -63,7 +64,7 @@ internal class GoogleChirpProvider(
     override fun prepare(request: ProviderRequest): PreparedRequest {
         val input = request.input
         require(request.requestKey.isNotBlank() && input is SpeechInput) { "요청 키와 음성 입력이 필요합니다" }
-        require(input.voiceId in VOICES) { "등록되지 않은 음색입니다" }
+        require(input.voiceId in CHIRP_VOICES) { "등록되지 않은 음색입니다" }
         requireReadable(input.spokenText)
         val characters = speechCharacters(input.spokenText).toBigDecimal()
         return PreparedRequest(request, characters, UsageUnit.CHARACTERS, PROVIDER, SourceMode.OFFICIAL_API, MODEL)
@@ -119,7 +120,7 @@ internal class GoogleChirpProvider(
     private fun requestBody(input: SpeechInput): ByteArray = json.writeValueAsBytes(
         linkedMapOf(
             "input" to mapOf("text" to input.spokenText),
-            "voice" to linkedMapOf("languageCode" to LANGUAGE, "name" to "$LANGUAGE-Chirp3-HD-${VOICES.getValue(input.voiceId)}"),
+            "voice" to linkedMapOf("languageCode" to LANGUAGE, "name" to "$LANGUAGE-Chirp3-HD-${CHIRP_VOICES.getValue(input.voiceId)}"),
             "audioConfig" to mapOf("audioEncoding" to "LINEAR16"),
         ),
     )
@@ -164,14 +165,6 @@ internal class GoogleChirpProvider(
         /** 24kHz 로 8분이 넘는 음성까지 받는다. 1000자를 천천히 읽어도 남는다. */
         const val MAX_REPLY_BYTES = 32 * 1024 * 1024
         val REJECTED = setOf(400, 401, 403, 422, 429)
-
-        /** 우리 ID 에서 공급사의 음색 이름으로. */
-        val VOICES = listOf(
-            "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",
-            "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Pulcherrima",
-            "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr",
-            "Zubenelgenubi",
-        ).associateBy { "chirp3-hd-${it.lowercase()}" }
 
         val json: JsonMapper = JsonMapper.builder(
             JsonFactory.builder().streamReadConstraints(

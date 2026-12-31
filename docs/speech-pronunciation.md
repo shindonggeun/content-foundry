@@ -37,4 +37,4 @@ val cues = timing.preview(script, CaptionTarget(1200), dictionary = dictionary)
 
 사전은 채널마다 버전으로 저장한다. `PronunciationDictionaryService`가 위 규칙을 통과한 항목만 최대 500개까지 받고, 읽을 때도 같은 `PronunciationDictionary`로 돌려준다. 같은 표기가 두 번 있으면 거절한다. 저장할 때는 고치기 전에 읽은 버전을 함께 넘기며(없으면 0) 그 사이 다른 저장이 끝났으면 `VersionConflictException`이다. 테이블은 [내레이션 저장](speech-narration.md)에 있다.
 
-미리보기는 여전히 메모리에서 가짜 음성의 길이만 계산하며 저장한 사전을 스스로 읽지 않는다. 사전 조회·편집 API와 권한·감사, 승인한 대본으로 트랙을 만드는 단계, 실제 음성 합성과 렌더 연결은 후속이다.
+미리보기는 여전히 메모리에서 가짜 음성의 길이만 계산하며 저장한 사전을 스스로 읽지 않는다. 저장한 사전은 [줄 계획](speech-narration.md#줄-계획)이 승인한 대본에 적용한다. 사전 조회·편집 API와 권한·감사, 실제 음성 합성과 렌더 연결은 후속이다.

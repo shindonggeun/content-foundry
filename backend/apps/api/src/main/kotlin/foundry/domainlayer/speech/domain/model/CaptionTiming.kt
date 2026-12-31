@@ -8,21 +8,29 @@ import java.text.Normalizer
 private val captionLine = ONE_LINE_TEXT.withoutHiddenText()
 private val narration = MULTI_LINE_TEXT.withoutHiddenText()
 
+/** 자막 한 항목으로 쓸 수 없는 이유. 쓸 수 있으면 null. */
+internal fun displayProblem(text: String): String? {
+    val lines = text.split('\n', limit = 3)
+    return when {
+        !Normalizer.isNormalized(text, Normalizer.Form.NFC) -> "자막의 정규화 형식이 잘못됐습니다"
+        lines.size > 2 || !lines.all { it.codePointCount(0, it.length) <= 22 && captionLine.matches(it) } ->
+            "자막은 한 줄에 1~22자, 최대 두 줄입니다"
+        else -> null
+    }
+}
+
+/** 한 번에 읽을 수 없는 이유. 읽을 수 있으면 null. */
+internal fun readingProblem(text: String): String? = when {
+    text.codePointCount(0, text.length) !in 1..1000 -> "읽는 문구는 1~1000자입니다"
+    !narration.matches(text) || !Normalizer.isNormalized(text, Normalizer.Form.NFC) -> "읽는 문구가 잘못됐습니다"
+    else -> null
+}
+
 /** 승인한 표시 문구는 줄바꿈과 공백을 포함해 원본 그대로 둔다. */
 data class SpeechSegment(val seq: Int, val displayText: String, val spokenText: String = displayText) {
     init {
         require(seq > 0) { "구간 번호는 1부터 시작합니다" }
-        require(Normalizer.isNormalized(displayText, Normalizer.Form.NFC)) {
-            "구간 $seq 자막의 정규화 형식이 잘못됐습니다"
-        }
-        val lines = displayText.split('\n', limit = 3)
-        require(lines.size <= 2 && lines.all { it.codePointCount(0, it.length) <= 22 && captionLine.matches(it) }) {
-            "구간 $seq 자막은 한 줄에 1~22자, 최대 두 줄입니다"
-        }
-        require(
-            spokenText.codePointCount(0, spokenText.length) in 1..1000 &&
-                narration.matches(spokenText) && Normalizer.isNormalized(spokenText, Normalizer.Form.NFC),
-        ) { "구간 $seq 읽는 문구가 잘못됐습니다" }
+        (displayProblem(displayText) ?: readingProblem(spokenText))?.let { throw IllegalArgumentException("구간 $seq $it") }
     }
 }
 

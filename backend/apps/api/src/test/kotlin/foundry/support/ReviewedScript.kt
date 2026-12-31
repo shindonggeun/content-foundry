@@ -7,6 +7,7 @@ import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.NewScriptDecision
+import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.job.application.port.out.JobStore
@@ -47,9 +48,8 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         checkNotNull(beans.getBean<ContentStore>().insert(UUID.randomUUID(), topic, ContentState.DRAFT)).id
     }
 
-    /** 부를 때마다 내용이 다른 새 revision 을 저장한다. */
-    fun edit(): RevisionSummary {
-        val draft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}")
+    /** 새 revision 을 저장한다. [draft] 를 주지 않으면 부를 때마다 내용이 다르다. */
+    fun edit(draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}")): RevisionSummary {
         val edited = transactions.execute { service.addRevision(channel, content, version, draft, actor.userId, "trace") }
         version = checkNotNull(edited).version
         return checkNotNull(edited.currentRevision)
