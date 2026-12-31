@@ -1,0 +1,557 @@
+'use client';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
+import { ApiError, newKey } from '@/api/client';
+import { approveFirstReview, type AcceptedProduction, type FirstApproval, type FirstReview } from '@/api/first-review';
+import { denied, type Job } from '@/api/jobs';
+import type { Content } from '@/api/conversations';
+import { UUID } from '@/components/asset-view';
+import { ConfirmedAction } from '@/components/confirmed-action';
+import { useContentArchive } from '@/components/content-archive';
+import { ErrorNotice } from '@/components/error-notice';
+import { recoverFocus } from '@/components/focus';
+import { Meta } from '@/components/meta';
+import { VOICES } from '@/components/setup-readiness';
+import { Facts, openFile, seconds } from '@/components/sound-parts';
+import { alertBox, badge, button, dangerBadge, heading, section, sectionHeading } from '@/components/styles';
+import { FIRST_REVIEW, STATES } from '@/contents/states';
+import { useSession } from '@/session/auth-gate';
+import {
+  acceptedOf, changesOf, clipOf, EVIDENCE, readFirstReview, SCRIPT, seenOf, SETTINGS, TOPIC, withAccepted, type Read, type Seen,
+} from './first-review-data';
+import { clipKey, ReviewScenes, type Clips } from './first-review-scenes';
+import { statuses } from './progress';
+import { readNow, SettingsLink } from './script-review';
+
+export function FirstReviewView() {
+  const contentId = useSearchParams()?.get('id') ?? '';
+  const known = UUID.test(contentId);
+  return (
+    <>
+      <h1 className={heading}>1차 확인</h1>
+      {known ? <Loaded key={contentId} contentId={contentId} /> : <p>콘텐츠를 찾을 수 없습니다. 주소를 확인하세요</p>}
+      <Link href={known ? `/contents/view?id=${contentId}` : '/channels'} className={button}>{known ? '콘텐츠로 돌아가기' : '채널 목록'}</Link>
+    </>
+  );
+}
+
+function Loaded({ contentId }: { contentId: string }) {
+  const { user } = useSession();
+  const [sending, setSending] = useState(false);
+  const query = {
+    queryKey: ['first-review', user.userId, contentId],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readFirstReview(contentId, signal),
+  };
+  // 응답을 기다리는 동안은 읽지 않아 내 승인을 남의 변경으로 보이지 않는다
+  const { data, error, isFetchedAfterMount, refetch } = useQuery({
+    ...query,
+    enabled: ({ state }) => !sending && !denied(state.error),
+    gcTime: 0,
+    // 읽을 때마다 다른 객체여야 보낸 뒤에 읽은 것인지 안다
+    structuralSharing: false,
+  });
+  function onSending(next: boolean) {
+    setSending(next);
+    // 결과와 관계없이 지금 상태를 읽는다
+    if (!next) void refetch();
+  }
+  if (denied(error)) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
+  if (data && isFetchedAfterMount) {
+    return <Review read={data} query={query} failed={error !== null} sending={sending} onSending={onSending} refresh={() => void refetch()} />;
+  }
+  return error ? (
+    <ErrorNotice error={error}><button type="button" className={button} onClick={() => void refetch()}>다시 시도</button></ErrorNotice>
+  ) : <p role="status">확인할 내용을 불러오는 중입니다</p>;
+}
+
+/** 초점을 둔 것이 사라지면 그것을 담았던 구역 가운데 남은 가장 가까운 곳으로 옮긴다. */
+function useKeptFocus() {
+  const kept = useRef<HTMLElement[]>([]);
+  useEffect(() => {
+    const [focused, ...homes] = kept.current;
+    if (!focused || focused.isConnected) return;
+    kept.current = [];
+    recoverFocus(homes.find(({ isConnected }) => isConnected), null, { preventScroll: true });
+  });
+  return {
+    onFocus: ({ target }: FocusEvent<HTMLElement>) => {
+      kept.current = [target];
+      for (let at = target.parentElement; at; at = at.parentElement) if (at.tabIndex === -1 && at.hasAttribute('tabindex')) kept.current.push(at);
+    },
+    // 창만 떠난 것이면 초점은 그대로다
+    onBlur: ({ target }: FocusEvent<HTMLElement>) => {
+      if (document.activeElement !== target) kept.current = [];
+    },
+  };
+}
+
+/** 마지막으로 보낸 승인. read 는 보낼 때 알던 것이라, 화면의 것이 이와 다르면 그 뒤에 다시 읽었다는 뜻이다. */
+type Sent =
+  | { state: 'done'; read: Read; result: AcceptedProduction; settled: boolean }
+  /** before 는 보내기 전에 알던 가장 최근 합성 작업이다. 읽지 못했으면 undefined 다. */
+  | { state: 'lost'; read: Read; before: string | null | undefined };
+/** 확인한 뒤 보내지 않은 까닭. */
+type Unsent = 'CHANGED' | 'ACCEPTED' | 'BLOCKED';
+/** after 는 거절된 뒤 처음 다시 읽은 내용이다. 그 뒤에 또 바뀌면 지난 이유라 보이지 않는다. */
+type Refusal = { error: ApiError; read: Read; after: string | null };
+
+const bodyOf = ({ topic, evidence, script, production, productionSettingsVersion }: FirstReview): FirstApproval => ({
+  topicHash: topic.subjectHash,
+  researchRevision: evidence.subjectVersion,
+  evidenceHash: evidence.subjectHash,
+  revisionNo: script.subjectVersion,
+  scriptHash: script.subjectHash,
+  productionHash: production.subjectHash,
+  productionSettingsVersion,
+});
+
+const UNSENT: Record<Unsent, string> = {
+  CHANGED: '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다.',
+  ACCEPTED: '확인하는 사이 접수된 제작이 생겨 승인을 보내지 않았습니다.',
+  BLOCKED: '확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.',
+};
+
+/** 앞에서 보낸 승인이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
+function resultOf(sent: Sent | null, read: Read, failed: boolean) {
+  if (!sent) return null;
+  const { render } = read;
+  const reread = read !== sent.read;
+  if (sent.state === 'done') {
+    const { productionNo, finished, jobId } = sent.result;
+    if (reread && render && render.jobId !== jobId) return null;
+    return `${finished ? `제작 ${productionNo}번의 완성본이 이미 있어 새로 만들지 않았습니다.` : `제작 ${productionNo}번을 접수했습니다.`}` +
+      (reread ? '' : failed ? ' 지금 상태는 읽지 못했습니다.' : ' 지금 상태를 다시 읽고 있습니다.');
+  }
+  if (!reread && !failed) return '응답을 받지 못했습니다. 접수됐는지 다시 읽고 있습니다.';
+  if (!reread || render === undefined) return '응답을 받지 못했고 합성 작업도 읽지 못해, 접수됐는지 알 수 없습니다.';
+  if (render === null || render.jobId === sent.before) return '응답을 받지 못했습니다. 다시 읽어 보니 접수된 제작은 아직 보이지 않습니다.';
+  return sent.before === undefined
+    ? '응답을 받지 못했습니다. 합성 작업이 있지만, 보내기 전에 작업을 읽지 못해 이번에 접수된 것인지 알 수 없습니다.'
+    : '응답을 받지 못했지만 다시 읽어 보니 새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다.';
+}
+
+type Props = {
+  read: Read;
+  query: { queryKey: unknown[]; queryFn: (context: { signal: AbortSignal }) => Promise<Read> };
+  /** 마지막으로 다시 읽은 것이 실패했다. */
+  failed: boolean;
+  sending: boolean;
+  onSending: (sending: boolean) => void;
+  refresh: () => void;
+};
+
+function Review({ read, query, failed, sending, onSending, refresh }: Props) {
+  const client = useQueryClient();
+  const { content, target, refusal, render } = read;
+  const { contentId, state, topic } = content;
+  const { readOnly, archived, channel } = useContentArchive(content);
+  const [seen, setSeen] = useState<Seen | null>(null);
+  const [clips, setClips] = useState<Clips>({});
+  const [sent, setSent] = useState<Sent | null>(null);
+  const [unsent, setUnsent] = useState<Unsent | null>(null);
+  const [refused, setRefused] = useState<Refusal | null>(null);
+  // 응답이 역할을 주지 않아 거절된 뒤에야 안다
+  const [forbidden, setForbidden] = useState(false);
+  // 거절되면 확인 단계를 닫아, 지금 내용을 보고 처음부터 확인받는다
+  const [round, setRound] = useState(0);
+  /** 본문마다 쓴 멱등 키와 그때 알던 합성 작업. */
+  const keys = useRef(new Map<string, { key: string; before: string | null | undefined }>());
+
+  const now = target && seenOf(content, target);
+  const id = now ? JSON.stringify(now) : '';
+  const accepted = acceptedOf(read);
+  const mine = sent?.state === 'done' && !sent.settled && read !== sent.read;
+  if (now) {
+    const next = !seen ? now : accepted || mine ? withAccepted(seen, now) : seen;
+    if (JSON.stringify(next) !== JSON.stringify(seen)) setSeen(next);
+    if (mine) setSent({ ...sent, settled: true });
+  }
+  if (refused && refused.after === null && read !== refused.read) setRefused({ ...refused, after: id });
+
+  const review = target?.review;
+  const changes = now && seen ? changesOf(seen, now) : [];
+  // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
+  const behind = sent?.state === 'done' && read === sent.read;
+  const unplayable = review?.scenes.filter((scene) => clips[clipKey(scene)]?.broken && !clips[clipKey(scene)]?.vouched) ?? [];
+  const unwatched = review?.scenes.filter((scene) => {
+    const { played, vouched } = clips[clipKey(scene)] ?? {};
+    return scene.assetId && changes.includes(clipOf(scene.sceneNo)) && !played && !vouched;
+  }) ?? [];
+  const ready = !!review && !readOnly && !forbidden && !accepted && !behind && changes.length + review.problems.length + unplayable.length === 0;
+  const isReady = useRef(ready);
+  useEffect(() => void (isReady.current = ready));
+  const focus = useKeptFocus();
+
+  async function readTarget() {
+    const latest = await readNow(client, query);
+    const taken = acceptedOf(latest) !== null;
+    const same = latest.target && seen && changesOf(seen, seenOf(latest.content, latest.target)).length === 0;
+    if (!taken && same && isReady.current) return id;
+    setUnsent(taken ? 'ACCEPTED' : latest.target && !same ? 'CHANGED' : 'BLOCKED');
+    return '';
+  }
+
+  async function send(token: string) {
+    // 사람이 본 값을 보낸다. 보내기 직전에 읽은 것은 견주기만 했다
+    const body = bodyOf(review!);
+    const bodyId = JSON.stringify(body);
+    const latest = client.getQueryData<Read>(query.queryKey) ?? read;
+    const used = keys.current.get(bodyId);
+    // 그 뒤에 새 작업이 생겼으면 앞의 요청이 접수됐을 수 있다. 같은 키로 보내면 그때의 응답만 다시 받는다
+    const retried = used && (!latest.render || latest.render.jobId === used.before) ? used : null;
+    const attempt = retried ?? { key: newKey(), before: latest.render === undefined ? undefined : latest.render?.jobId ?? null };
+    keys.current.set(bodyId, attempt);
+    onSending(true);
+    setUnsent(null);
+    setRefused(null);
+    setSent((last) => (last?.state === 'lost' ? last : null));
+    try {
+      const result = await approveFirstReview(contentId, body, token, attempt.key);
+      keys.current.clear();
+      setSent({ state: 'done', read: latest, result, settled: false });
+    } catch (failure) {
+      const { outcomeUnknown, status, code } = failure as ApiError;
+      if (outcomeUnknown) setSent({ state: 'lost', read: latest, before: attempt.before });
+      else if (code === 'IDEMPOTENCY_CONFLICT') keys.current.clear();
+      // 같은 키를 지금 판정해 거절했으니 앞의 요청도 접수되지 않았다. 그 밖의 거절은 앞의 요청이 어떻게 됐는지 말해 주지 않는다
+      else if (retried && (status === 409 || status === 422)) setSent(null);
+      throw failure;
+    } finally {
+      onSending(false);
+    }
+  }
+
+  function onError(error: ApiError) {
+    if (error.code === 'CHANNEL_ACCESS_DENIED') setForbidden(true);
+    else if (error.status !== 409 && error.status !== 422) return;
+    setRefused({ error, read: client.getQueryData<Read>(query.queryKey) ?? read, after: null });
+    setRound((last) => last + 1);
+  }
+
+  const result = sending ? null : resultOf(sent, read, failed);
+  const jobId = sent?.state === 'done' && (behind || !render) ? sent.result.jobId : render?.jobId;
+  const mark = (name: string) => changes.includes(name) && <span className={dangerBadge}>바뀜</span>;
+  const moved = changes.length > 0 && !accepted && !behind;
+  const researchHref = `/topics/research?id=${topic.topicId}&content=${contentId}`;
+  return (
+    <div className="flex flex-col gap-5 wrap-anywhere" {...focus}>
+      <p className="text-sm text-muted">콘텐츠의 상태는 ‘{STATES[state]?.name ?? state}’입니다.</p>
+      {review && (
+        <p>
+          {accepted ? '이미 접수된 제작이 있습니다.' : review.problems.length > 0 ? '지금은 승인할 수 없습니다.' : moved ? '앞에서 본 것과 달라진 내용이 있습니다.' : '아래 내용을 모두 확인한 뒤 맨 아래에서 승인합니다.'}{' '}
+          <a href="#approval" className={openFile}>{accepted ? '접수된 제작으로 가기' : review.problems.length > 0 ? '이유 보기' : '승인으로 가기'}</a>
+        </p>
+      )}
+      <Part title="주제" approvalId={review?.topic.approvalId} changed={mark(TOPIC)}>
+        <p className="text-base font-semibold">{topic.title}</p>
+        {changes.includes(TOPIC) && <p>제목이 앞에서 본 것과 같으면 설명이 바뀐 것입니다.</p>}
+        <p className="text-sm text-muted">주제의 승인은 제목과 설명을 함께 묶습니다. 설명은 이 화면에서 볼 수 없습니다. 서버에 설명을 읽는 조회가 아직 없습니다.</p>
+      </Part>
+      {refusal && <NotReviewable content={content} error={refusal} researchHref={researchHref} />}
+      {!refusal && !target && (
+        <div role="alert" className={alertBox}>
+          <p className="font-semibold">지금은 승인할 수 있는지 알 수 없습니다.</p>
+          <p>서버의 응답에 승인할 때 쓰는 값이 없거나, 읽는 사이 대본이 바뀌었습니다. 조금 뒤 다시 읽으세요.</p>
+        </div>
+      )}
+      {target && review && (
+        <>
+          <Part title="근거" approvalId={review.evidence.approvalId} changed={mark(EVIDENCE)}>
+            <p>승인된 조사 회차 {review.evidence.subjectVersion}번</p>
+            <Link href={researchHref} className={button}>근거 확인하기</Link>
+          </Part>
+          <Part title="대본" approvalId={review.script.approvalId} changed={mark(SCRIPT)}>
+            <p className="font-semibold">{target.revision.title}</p>
+            <Meta items={[
+              `버전 ${review.script.subjectVersion}`, `장면 ${review.scenes.length}개`,
+              `목표 ${seconds(target.revision.scenes.reduce((sum, { durationMs }) => sum + durationMs, 0))}`,
+            ]} />
+          </Part>
+          <Part title="제작" approvalId={review.production.approvalId} changed={mark(SETTINGS)}>
+            <Facts facts={[
+              ['음성 방식', VOICES[review.voiceSource] ?? review.voiceSource],
+              ['자막 모양 ID', review.captionPresetId],
+              ['설정 버전', review.productionSettingsVersion],
+            ]} />
+            <p className="text-sm text-muted">
+              {review.script.approvalId ? '대본을 승인할 때 고정한 제작 설정입니다.' : '지금의 제작 설정입니다. 승인하면 대본과 함께 고정됩니다.'}
+            </p>
+            <ReviewScenes target={target} contentId={contentId} changes={changes} clips={clips}
+              onClip={(key, clip) => setClips((all) => ({ ...all, [key]: { ...all[key], ...clip } }))} />
+          </Part>
+          <section aria-labelledby="limits" className={section}>
+            <h2 id="limits" className={sectionHeading}>한도와 비용</h2>
+            <p>이 접수로 시작하는 합성은 연결한 영상만 쓰고 외부 공급사를 부르지 않습니다. 공급사의 한도와 비용을 쓰지 않습니다.</p>
+            {state === 'ASSETS_PENDING' && review.script.approvalId && (
+              <Link href={`/contents/view?id=${contentId}`} className={button}>콘텐츠 화면에서 제작 계획 미리보기</Link>
+            )}
+          </section>
+          <Hashes review={review} />
+        </>
+      )}
+
+      <section id="approval" tabIndex={-1} aria-labelledby="approval-title" aria-describedby="approval-result" className={`${section} scroll-mt-4`}>
+        <div>
+          <h2 id="approval-title" className={sectionHeading}>{accepted ? '접수된 제작' : '승인'}</h2>
+          {/* 글과 함께 나타나면 낭독되지 않을 수 있어 비어 있어도 둔다 */}
+          <div id="approval-result" role="status" className="*:mt-3">
+            {result && <p>{result}</p>}
+            {(unsent || moved) && (
+              <p className="rounded-lg bg-surface p-4">
+                {[unsent && UNSENT[unsent], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 위의 새 내용을 확인하세요.`].filter(Boolean).join(' ')}
+              </p>
+            )}
+          </div>
+        </div>
+        {refused && (refused.after === null || refused.after === id) && (
+          <Refused error={refused.error} reread={refused.after !== null} failed={failed} explained={!!review && review.problems.length > 0} />
+        )}
+        {(failed || (!target && !behind)) && (
+          <>
+            {failed && <p>지금 상태를 다시 읽지 못했습니다. 이 화면은 앞에서 읽은 내용입니다.</p>}
+            <button type="button" className={button} onClick={refresh}>다시 읽기</button>
+          </>
+        )}
+        {accepted && !behind && (
+          <p>{accepted === 'FINISHED' ? '완성본이 있고 2차 확인을 기다립니다. 지금 다시 접수할 것은 없습니다.' : '접수된 제작의 완성본을 만들고 있습니다. 끝나거나 멈출 때까지 다시 접수할 것은 없습니다.'}</p>
+        )}
+        {!accepted && !behind && target && <Previous render={render} />}
+        {accepted === 'FINISHED' && !render && <p>합성 작업은 {render === null ? '찾지 못했습니다.' : '읽지 못했습니다.'}</p>}
+        {jobId && <Link href={`/jobs/view?id=${jobId}`} className={button}>합성 작업 보기</Link>}
+        {review && !accepted && review.problems.length > 0 && <Problems content={content} review={review} researchHref={researchHref} />}
+        {review && !accepted && !behind && (
+          <>
+            {readOnly && (
+              <p role="status">
+                {channel.loading ? '채널 상태를 확인하고 있습니다.' : archived || channel.archived
+                  ? `보관한 ${channel.archived ? '채널' : '콘텐츠'}입니다. 복원하기 전에는 승인할 수 없습니다.` : '채널 상태를 확인할 수 없어 승인할 수 없습니다.'}
+              </p>
+            )}
+            {forbidden && (
+              <p>
+                1차 확인은 근거와 대본을 모두 승인할 수 있는 REVIEWER 이상만 접수할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을
+                새로 여세요.
+              </p>
+            )}
+            {unplayable.length > 0 && (
+              <p>
+                재생하지 못한 영상이 있어 승인할 수 없습니다. 다시 열거나, 다른 방법으로 확인했다고 그 장면에 표시하세요. <SceneLinks scenes={unplayable} />
+              </p>
+            )}
+            {moved && (
+              <div className="flex flex-col gap-2">
+                {unwatched.length > 0 && (
+                  <p id="unwatched">바뀐 영상을 재생해야 확인했다고 표시할 수 있습니다. <SceneLinks scenes={unwatched} /></p>
+                )}
+                <label className="flex min-h-11 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    className="size-5 shrink-0"
+                    checked={false}
+                    disabled={unwatched.length > 0}
+                    aria-describedby={unwatched.length > 0 ? 'unwatched' : undefined}
+                    onChange={() => {
+                      setSeen(now);
+                      setUnsent(null);
+                      setRefused(null);
+                    }}
+                  />
+                  바뀐 내용을 모두 확인했습니다. 표시해야 승인할 수 있습니다.
+                </label>
+              </div>
+            )}
+          </>
+        )}
+        {/* 막히면 없앤다. 감추기만 하면 풀릴 때 확인 단계가 저절로 다시 열린다 */}
+        {review && ready && (
+          <ConfirmedAction
+            key={round}
+            label="1차 확인 승인하고 제작 시작"
+            target={id}
+            alwaysRead
+            readTarget={readTarget}
+            send={send}
+            onOpen={() => setUnsent(null)}
+            onSuccess={() => undefined}
+            onError={onError}
+            hint={({ outcomeUnknown, status }) => (
+              <>
+                {outcomeUnknown && <p>자동으로 다시 보내지 않습니다. 같은 내용으로 다시 누르면 같은 요청으로 보내, 앞의 승인이 접수됐으면 그 결과를 받습니다.</p>}
+                {status === 404 && <p>저장된 것은 없습니다. 이 화면이 그대로 보이면 서버를 새 버전으로 바꾸는 중일 수 있습니다. 잠시 뒤 다시 누르세요.</p>}
+              </>
+            )}
+          >
+            <Confirmation review={review} render={render} />
+          </ConfirmedAction>
+        )}
+      </section>
+    </div>
+  );
+}
+
+type PartProps = { title: string; approvalId: string | null | undefined; changed: ReactNode; children: ReactNode };
+
+function Part({ title, approvalId, changed, children }: PartProps) {
+  return (
+    <section aria-label={title} className={section}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className={sectionHeading}>{title}</h2>
+        {approvalId !== undefined && <span className={badge}>{approvalId ? '이미 승인됨' : '이번에 함께 승인'}</span>}
+        {changed}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const SceneLinks = ({ scenes }: { scenes: FirstReview['scenes'] }) => (
+  <span className="flex flex-wrap gap-x-4">
+    {scenes.map(({ sceneNo }) => <a key={sceneNo} href={`#scene-${sceneNo}`} className={openFile}>장면 {sceneNo}</a>)}
+  </span>
+);
+
+const namesOf = ({ topic, evidence, script, production }: FirstReview, approved: boolean) =>
+  Object.entries({ 주제: topic, 근거: evidence, 대본: script, 제작: production })
+    .filter(([, { approvalId }]) => (approvalId !== null) === approved).map(([name]) => name).join(', ');
+
+function Confirmation({ review, render }: { review: FirstReview; render: Read['render'] }) {
+  const { script, productionSettingsVersion, voiceSource, captionPresetId, scenes } = review;
+  return (
+    <>
+      <p>위의 내용으로 완성본 합성을 시작합니다. 장면 {scenes.length}개의 영상을 이어 붙입니다.</p>
+      <Facts facts={[['이번에 승인', namesOf(review, false) || '없음'], ['이미 승인됨', namesOf(review, true)]]} />
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        {script.approvalId === null && (
+          <li>
+            대본에 제작 설정 버전 {productionSettingsVersion}번(음성 방식 {VOICES[voiceSource] ?? voiceSource}, 자막 모양 {captionPresetId})이 고정됩니다.
+            나중에 바꾼 제작 설정은 이 승인에 적용되지 않습니다.
+          </li>
+        )}
+        {render === undefined && <li>앞에서 접수한 작업을 읽지 못했습니다. 같은 내용의 제작이 이미 진행 중이면 서버가 새로 만들지 않고 그 제작을 알려 줍니다.</li>}
+        {render && <li>접수하면 새 합성 작업이 생깁니다. 끝나지 않은 앞의 작업은 취소됩니다.</li>}
+        <li>완성본은 2차 확인을 따로 받습니다. 이 승인으로 올리거나 공개하지 않습니다.</li>
+      </ul>
+    </>
+  );
+}
+
+/** 지금 내용으로 접수된 제작이 아닌 앞의 합성 작업. */
+function Previous({ render }: { render: Job | null | undefined }) {
+  if (render === null) return null;
+  return (
+    <p>
+      {render === undefined
+        ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
+        : `앞에서 접수한 합성 작업이 있습니다. 상태는 ‘${statuses[render.status] ?? render.status}’입니다. 다시 접수하면 새 작업이 생깁니다.`}
+    </p>
+  );
+}
+
+/** 확인할 대상을 받지 못한 까닭. 상태의 거절은 콘텐츠의 상태로 말한다. */
+function NotReviewable({ content: { state, currentRevision }, error, researchHref }: { content: Content; error: ApiError; researchHref: string }) {
+  const { name } = STATES[state] ?? { name: state };
+  const before = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY'].includes(state);
+  return (
+    <div role="alert" className={alertBox}>
+      <p className="font-semibold">지금은 1차 확인을 할 수 없습니다.</p>
+      {error.code === 'APPROVAL_STALE' ? (
+        <>
+          <p>
+            유효한 근거 승인이 없습니다. 아직 승인하지 않았거나, 새 조사 회차가 생겼거나, 사실 주장의 검토 기한이 지났거나, 검토한 원문이 바뀌었을 수 있습니다.
+            근거를 먼저 승인하세요.
+          </p>
+          <Link href={researchHref} className={button}>근거 승인하러 가기</Link>
+        </>
+      ) : error.code !== 'CONTENT_STATE_CONFLICT' ? <p>{error.message}</p>
+        : !currentRevision ? <p>아직 대본이 없습니다.</p>
+        : before ? <p>콘텐츠가 ‘{name}’ 상태라 대본이 검수를 기다리지 않습니다. 검수를 요청하는 기능은 아직 없습니다.</p>
+        : FIRST_REVIEW.includes(state) ? <p>읽는 사이 콘텐츠의 상태가 바뀌었습니다. 다시 읽으세요.</p>
+        : ['BLOCKED', 'CANCELLED', 'CORRECTION_REQUIRED'].includes(state) ? <p>콘텐츠가 ‘{name}’ 상태입니다.</p>
+        : <p>콘텐츠가 ‘{name}’ 상태입니다. 최종 승인을 지나 1차 확인을 다시 할 수 없습니다.</p>}
+    </div>
+  );
+}
+
+/** 이유의 글은 서버가 준 그대로다. 문장을 읽어 가르지 않고, 있을 수 있는 이유의 할 일을 함께 둔다. */
+function Problems({ content: { contentId, channelId }, review, researchHref }: { content: Content; review: FirstReview; researchHref: string }) {
+  const { problems, voiceSource, script } = review;
+  return (
+    <div className={alertBox}>
+      <p className="font-semibold text-danger">지금은 승인할 수 없습니다. 이유 {problems.length}개</p>
+      <ul className="w-full divide-y divide-line">
+        {problems.map(({ sceneNo, reason }, index) => (
+          <li key={index} className="py-2">
+            {sceneNo === null ? <span className="font-medium">제작 전체</span> : <a href={`#scene-${sceneNo}`} className={openFile}>장면 {sceneNo}</a>}
+            <p>{reason}</p>
+          </li>
+        ))}
+      </ul>
+      {problems.some(({ sceneNo }) => sceneNo !== null) && (
+        <>
+          <p>영상이 이유이면 장면 영상 만들기에서 연결하고 목소리를 확인하세요.</p>
+          <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>
+        </>
+      )}
+      {problems.some(({ sceneNo }) => sceneNo === null) && (
+        <>
+          {voiceSource === 'APP_SPEECH' && (
+            <>
+              <p>
+                음성 방식이 이유이면 제작 설정에서 ‘{VOICES.SCENE_VIDEO}’로 바꾸세요.
+                {script.approvalId && ' 이미 승인한 대본에는 앞의 설정이 고정돼 있어, 바꾼 뒤 콘텐츠 화면에서 대본을 다시 승인해야 합니다.'}
+              </p>
+              <SettingsLink channelId={channelId} />
+            </>
+          )}
+          <p>주제가 이유이면 근거 화면에서 주제를 확인하세요. 보류하거나 반려한 주제를 되돌리는 기능은 아직 없습니다.</p>
+          <Link href={researchHref} className={button}>주제와 근거 확인하기</Link>
+        </>
+      )}
+      <p>자막, 장면의 수나 길이가 이유이면 대본을 고쳐야 합니다. 고치면 새 버전이 되어 검수 전으로 돌아가고, 검수를 다시 요청하는 기능은 아직 없습니다.</p>
+      <a href={`/contents/edit?id=${contentId}`} className={button}>대본 고치기</a>
+    </div>
+  );
+}
+
+function Refused({ error, reread, failed, explained }: { error: ApiError; reread: boolean; failed: boolean; explained: boolean }) {
+  const { status, code, message, traceId, details } = error;
+  const next = reread ? '다시 읽은 내용을 확인하세요.' : failed ? '지금 상태는 읽지 못했습니다. 다시 읽은 뒤 확인하세요.' : '지금 상태를 다시 읽고 있습니다.';
+  return (
+    <ErrorNotice error={code && traceId ? new ApiError(status, { code, message, traceId, details: [] }) : error}>
+      <p>이번 승인으로 저장된 것은 없습니다.</p>
+      {code === 'APPROVAL_STALE' && <p>확인한 뒤 내용이 바뀌었거나 유효한 근거 승인이 없습니다. {next}</p>}
+      {code === 'CONTENT_STATE_CONFLICT' && <p>콘텐츠의 상태가 바뀌었거나, 콘텐츠나 채널을 보관했습니다. {next}</p>}
+      {code === 'JOB_STATE_CONFLICT' && (
+        <p>
+          지금은 접수할 수 없습니다. 제작을 멈췄거나, 이 환경이 아직 접수를 켜지 않았습니다. 응답만으로는 둘 가운데 어느 쪽인지 알 수 없습니다. 관리자에게
+          확인한 뒤 다시 승인하세요.
+        </p>
+      )}
+      {code === 'IDEMPOTENCY_CONFLICT' && <p>같은 요청 번호로 다른 내용을 보낸 기록이 있습니다. 다시 확인하고 누르면 새 요청으로 보냅니다.</p>}
+      {status === 422 && (explained ? <p>아래의 승인할 수 없는 이유를 확인하세요.</p> : (
+        <>
+          <p>이대로는 완성본을 만들 수 없습니다. {next}</p>
+          <ul className="list-disc pl-5">
+            {details.map(({ path, reason }) => {
+              const sceneNo = /^\/?scenes\/(\d+)$/.exec(path)?.[1];
+              return <li key={path}>{sceneNo ? `장면 ${sceneNo}` : '제작 전체'} · {reason}</li>;
+            })}
+          </ul>
+        </>
+      ))}
+    </ErrorNotice>
+  );
+}
+
+function Hashes({ review: { topic, evidence, script, production } }: { review: FirstReview }) {
+  return (
+    <details className="text-sm text-muted">
+      <summary className="min-h-11 cursor-pointer content-center underline">승인이 묶이는 해시 4개</summary>
+      <Facts facts={Object.entries({ 주제: topic, 근거: evidence, 대본: script, 제작: production }).map(([name, { subjectHash }]) => (
+        [name, <code key={name} className="break-all">{subjectHash}</code>]))} />
+    </details>
+  );
+}

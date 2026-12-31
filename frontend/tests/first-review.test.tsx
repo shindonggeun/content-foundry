@@ -1,0 +1,697 @@
+import { focusManager } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { ErrorCode } from '@/api/client';
+import type { ContentState } from '@/api/contents';
+import type { FirstApproval, FirstReview } from '@/api/first-review';
+import type { Job } from '@/api/jobs';
+import { FirstReviewView } from '@/jobs/first-review';
+import { CONTENT_ID, revision, TOPIC_ID, withScript } from './content-helpers';
+import { CHANNEL_ID, channel, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
+
+vi.mock('next/navigation', () => ({ usePathname: () => '/contents/first-review', useSearchParams: () => new URLSearchParams({ id: CONTENT_ID }) }));
+const load = vi.fn();
+beforeEach(() => vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(load));
+afterEach(() => {
+  cleanup();
+  load.mockReset();
+  vi.restoreAllMocks();
+  focusManager.setFocused(undefined);
+});
+
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const hash = (name: string) => name.repeat(64).slice(0, 64);
+const { revisionId } = revision();
+const CONTENT = `GET /api/v1/contents/${CONTENT_ID}`;
+const REVIEW = `${CONTENT}/first-review`;
+const REVISION = `${CONTENT}/revisions/3`;
+const JOBS = `GET /api/v1/channels/${CHANNEL_ID}/jobs?contentId=${CONTENT_ID}`;
+const APPROVE = `POST /api/v1/contents/${CONTENT_ID}/first-approvals`;
+const LABEL = '1차 확인 승인하고 제작 시작';
+const bytes = (assetId: string) => `GET /api/v1/assets/${assetId}/content`;
+
+const render = (n: number, status: Job['status'], values: Partial<Job> = {}): Job => ({
+  jobId: uuid(700 + n), channelId: CHANNEL_ID, subjectType: 'REVISION', contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
+  actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
+  lastErrorCode: null, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', ...values,
+});
+
+/** 접수를 서버처럼 한다. 승인 넷과 작업을 함께 적고, 만드는 중이면 그 제작을 다시 답한다. */
+function open(values: Partial<ReturnType<typeof start>> = {}) {
+  const server = { ...start(), ...values };
+  const review = () => {
+    const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved: boolean, n: number) => (
+      { subjectId, subjectVersion, subjectHash, approvalId: approved ? uuid(300 + n) : null });
+    const body: Record<string, unknown> = {
+      topic: target(TOPIC_ID, 1, server.topicHash, server.approved.topic, 1), evidence: target(TOPIC_ID, server.round, hash(`${server.round}`), true, 2),
+      script: target(revisionId, 3, server.scriptHash, server.approved.script, 3),
+      production: target(revisionId, 3, hash(`d${server.clips.map((clip) => clip?.slice(-2)).join('')}`), server.approved.production, 4),
+      productionSettingsVersion: server.settings, voiceSource: server.voiceSource, captionPresetId: 'caption-bold-01',
+      scenes: revision().scenes.map(({ sceneId, seq }, index) => {
+        const assetId = server.clips[index]!;
+        return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark };
+      }),
+      problems: server.problems,
+    };
+    for (const name of server.strip) delete body[name];
+    return reply(200, body);
+  };
+  const api = stubApi({
+    'GET /api/v1/auth/session': () => reply(200, session()),
+    'GET /api/v1/channels': () => reply(200, { items: [{ ...channel('history'), channelId: CHANNEL_ID }], nextCursor: null }),
+    [CONTENT]: () => reply(200, withScript(server.title, { state: server.state, ...(server.noScript && { currentRevision: null }) })),
+    [REVIEW]: () => (server.refusal ? failure(409, server.refusal) : review()),
+    [REVISION]: () => reply(200, { ...revision(), scriptSubjectHash: server.shownHash ?? server.scriptHash }),
+    [JOBS]: () => (server.jobsFail ? failure(500, 'INTERNAL_ERROR') : reply(200, { items: server.jobs, nextCursor: null })),
+    [APPROVE]: () => {
+      if (server.reject) return failure(server.reject[0], server.reject[1], server.reject[2]);
+      return server.accept();
+    },
+  });
+  server.accept = () => {
+    Object.assign(server.approved, { topic: true, script: true, production: true });
+    server.jobs = [render(server.jobs.length + 1, 'READY'), ...server.jobs];
+    server.state = 'RENDER_READY';
+    server.count += 1;
+    return reply(202, { productionId: uuid(600), productionNo: server.count, finished: false, jobId: server.jobs[0]!.jobId, jobStatus: 'READY' });
+  };
+  const app = renderApp(<FirstReviewView />);
+  return {
+    ...app, api, server,
+    sent: () => api.callsTo(APPROVE).map(({ init }) => ({
+      key: new Headers(init.headers).get('Idempotency-Key'), csrf: new Headers(init.headers).get('X-CSRF-Token'), body: JSON.parse(String(init.body)) as FirstApproval,
+    })),
+  };
+}
+const start = () => ({
+  title: '한글은 누가 만들었나', watermark: 0, state: 'AWAITING_SCRIPT_REVIEW' as ContentState, topicHash: hash('a'), round: 4, scriptHash: hash('c'), settings: 7,
+  shownHash: null as string | null, voiceSource: 'SCENE_VIDEO' as FirstReview['voiceSource'],
+  clips: [uuid(11), uuid(12)] as (string | null)[], approved: { topic: false, script: false, production: false }, problems: [] as FirstReview['problems'],
+  strip: [] as string[], refusal: null as ErrorCode | null, noScript: false, jobs: [] as Job[], jobsFail: false, count: 0,
+  reject: null as [number, ErrorCode, { path: string; reason: string }[]?] | null, accept: null as unknown as () => Response,
+});
+type View = ReturnType<typeof open>;
+
+const area = async () => within(await screen.findByRole('region', { name: /^(승인|접수된 제작)$/ }));
+const status = async () => (await area()).getAllByRole('status')[0]!.textContent;
+const opener = () => screen.findByRole('button', { name: LABEL });
+const canApprove = () => screen.queryByRole('button', { name: LABEL }) !== null;
+const group = () => screen.queryByRole('group', { name: `${LABEL} 확인` });
+const submit = () => within(group()!).getByRole('button', { name: new RegExp(`^(${LABEL}|보내는 중)$`) });
+async function approve(user: UserEvent) {
+  if (!group()) await user.click(await opener());
+  await user.click(submit());
+}
+const comeBack = () => act(async () => {
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+});
+const ack = () => screen.getByRole<HTMLInputElement>('checkbox', { name: /^바뀐 내용을 모두 확인했습니다/ });
+const video = (n: number) => screen.getByLabelText(`장면 ${n} 영상`);
+const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('4'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d1112'), productionSettingsVersion: 7 };
+/** 다음 응답을 붙잡아 둔다. 답은 놓아줄 때의 서버로 한다. */
+function hold(api: View['api'], route: string) {
+  const answer = api.routes[route]!;
+  const waiting: (() => void)[] = [];
+  api.routes[route] = (init) => new Promise((done) => waiting.push(() => void Promise.resolve(answer(init)).then(done, done)));
+  return () => act(async () => {
+    api.routes[route] = answer;
+    waiting.forEach((finish) => finish());
+  });
+}
+
+test('승인 전에 네 대상과 모든 장면을 보이고, 본 값을 그대로 보내 접수한다', async () => {
+  const { user, sent, api } = open();
+  await opener();
+  const part = (name: string) => within(screen.getByRole('region', { name }));
+  part('주제').getByText('한글은 누가 만들었나');
+  part('주제').getByText(/설명은 이 화면에서 볼 수 없습니다/);
+  part('근거').getByText('승인된 조사 회차 4번');
+  part('근거').getByText('이미 승인됨');
+  expect(part('근거').getByRole('link').getAttribute('href')).toBe(`/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`);
+  part('대본').getByText('버전 3');
+  part('대본').getByText('이번에 함께 승인');
+  for (const text of ['장면 영상에 든 목소리', 'caption-bold-01', '백성을 위해', '세종']) part('제작').getByText(text);
+  part('제작').getByText(/지금의 제작 설정입니다. 승인하면 대본과 함께 고정됩니다/);
+  expect([video(1), video(2)].map((media) => [media.getAttribute('src'), media.getAttribute('preload')]))
+    .toEqual([11, 12].map((n) => [`/api/v1/assets/${uuid(n)}/content`, 'metadata']));
+  expect(screen.getAllByRole('listitem').map((item) => item.querySelector('figcaption')?.textContent.trim()).filter(Boolean)).toEqual([
+    '도구 Google Flow 보이는 워터마크 있음 목소리 확인함', '도구 Google Flow 보이는 워터마크 없음 목소리 확인함',
+  ]);
+  screen.getByText(/외부 공급사를 부르지 않습니다/);
+  screen.getByText(BODY.productionHash);
+  expect(screen.queryByRole('link', { name: /제작 계획 미리보기/ })).toBeNull();
+  const button = await opener();
+  expect(video(2).compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  await user.click(button);
+  const confirm = within(group()!);
+  confirm.getByText('주제, 대본, 제작');
+  confirm.getByText(/대본에 제작 설정 버전 7번\(음성 방식 장면 영상에 든 목소리, 자막 모양 caption-bold-01\)이 고정됩니다/);
+  expect(sent()).toHaveLength(0);
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('제작 1번을 접수했습니다.'));
+  expect(sent()).toStrictEqual([{ key: expect.stringMatching(/^[0-9a-f]{32}$/), csrf: 'csrf-1', body: BODY }]);
+  expect(canApprove()).toBe(false);
+  const done = await screen.findByRole('region', { name: '접수된 제작' });
+  within(done).getByText(/완성본을 만들고 있습니다/);
+  expect(within(done).getByRole('link', { name: '합성 작업 보기' }).getAttribute('href')).toBe(`/jobs/view?id=${uuid(701)}`);
+  // 내 승인으로 바뀐 것을 남의 변경으로 보이지 않는다
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  expect(document.activeElement).toBe(done);
+  // 처음, 보내기 직전, 보낸 뒤
+  expect(api.callsTo(REVIEW)).toHaveLength(3);
+});
+
+test('이미 승인한 대본이면 고정된 설정과 이미 승인된 것을 알리고, 제작 계획은 콘텐츠 화면으로 잇는다', async () => {
+  const { user } = open({ state: 'ASSETS_PENDING', approved: { topic: true, script: true, production: false } });
+  await user.click(await opener());
+  const confirm = within(group()!);
+  confirm.getByText('주제, 근거, 대본');
+  confirm.getByText('제작');
+  expect(confirm.queryByText(/고정됩니다/)).toBeNull();
+  screen.getByText('대본을 승인할 때 고정한 제작 설정입니다.');
+  expect(screen.getByRole('link', { name: /제작 계획 미리보기/ }).getAttribute('href')).toBe(`/contents/view?id=${CONTENT_ID}`);
+});
+
+test('두 번 눌러도 요청은 하나다', async () => {
+  const { user, api, sent } = open();
+  const release = hold(api, APPROVE);
+  await user.click(await opener());
+  const button = submit();
+  act(() => {
+    button.click();
+    button.click();
+  });
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await user.click(submit());
+  await release();
+  await waitFor(async () => expect(await status()).toMatch(/제작 1번을 접수했습니다/));
+  expect(sent()).toHaveLength(1);
+});
+
+test('응답을 기다리는 동안 창으로 돌아와도 다시 읽지 않아, 내 승인을 바뀐 내용으로 보이지 않는다', async () => {
+  const { user, api, server } = open();
+  await user.click(await opener());
+  const answer = server.accept();
+  const release = hold(api, APPROVE);
+  Object.assign(server, { state: 'AWAITING_SCRIPT_REVIEW', jobs: [], approved: { topic: false, script: false, production: false } });
+  await user.click(submit());
+  await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
+  // 서버에는 저장됐지만 응답이 아직이다
+  server.accept();
+  server.accept = () => answer;
+  const reads = api.callsTo(REVIEW).length;
+  await comeBack();
+  expect(api.callsTo(REVIEW)).toHaveLength(reads);
+  expect(submit().textContent).toBe('보내는 중');
+  expect(await status()).toBe('');
+  await release();
+  await waitFor(async () => expect(await status()).toBe('제작 1번을 접수했습니다.'));
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+});
+
+test.each<[string, (server: View['server']) => void, string, Partial<FirstApproval>]>([
+  ['주제', (server) => Object.assign(server, { title: '새 제목', topicHash: hash('b') }), '주제', { topicHash: hash('b') }],
+  ['근거', (server) => Object.assign(server, { round: 5 }), '근거 회차', { researchRevision: 5, evidenceHash: hash('5') }],
+  ['대본', (server) => Object.assign(server, { scriptHash: hash('e') }), '대본', { scriptHash: hash('e') }],
+  ['설정', (server) => Object.assign(server, { settings: 8 }), '제작 설정', { productionSettingsVersion: 8 }],
+  ['승인', (server) => Object.assign(server.approved, { topic: true }), '이미 승인된 대상', {}],
+  ['워터마크', (server) => Object.assign(server, { watermark: 1 }), '장면 1의 도구, 워터마크나 목소리 확인, 장면 2의 도구, 워터마크나 목소리 확인', {}],
+  ['상태', (server) => Object.assign(server, { state: 'ASSETS_PENDING' }), '콘텐츠의 상태', {}],
+])('보내기 직전에 %s이 달라졌으면 보내지 않고, 확인했다고 표시한 뒤 새 값을 보낸다', async (_, change, name, values) => {
+  const { user, server, sent } = open();
+  await user.click(await opener());
+  change(server);
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe(
+    `확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: ${name}. 위의 새 내용을 확인하세요.`));
+  expect(sent()).toHaveLength(0);
+  expect(canApprove()).toBe(false);
+  expect(document.activeElement?.id).toBe('approval');
+  await user.click(ack());
+  // 저절로 열리지 않는다
+  await opener();
+  expect(group()).toBeNull();
+  expect(await status()).toBe('');
+  await approve(user);
+  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ ...BODY, ...values }]));
+});
+
+test('창으로 돌아와 장면 영상이 바뀐 것을 알면 바뀐 영상을 재생해야 확인했다고 표시할 수 있다', async () => {
+  const { user, server, sent } = open();
+  await user.click(await opener());
+  server.clips = [uuid(11), uuid(22)];
+  await comeBack();
+  await waitFor(async () => expect(await status()).toBe('앞에서 본 것과 다릅니다. 바뀐 것: 장면 2의 영상. 위의 새 내용을 확인하세요.'));
+  expect(group()).toBeNull();
+  expect(video(2).getAttribute('src')).toBe(`/api/v1/assets/${uuid(22)}/content`);
+  within(video(2).closest('li')!).getByText('바뀜');
+  expect(within(video(1).closest('li')!).queryByText('바뀜')).toBeNull();
+  expect(ack().disabled).toBe(true);
+  const why = document.getElementById(ack().getAttribute('aria-describedby')!)!;
+  expect(within(why).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['#scene-2']);
+  fireEvent.playing(video(1));
+  expect(ack().disabled).toBe(true);
+  fireEvent.playing(video(2));
+  await user.click(ack());
+  await approve(user);
+  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('d1122') }]));
+});
+
+test('두 장면의 영상을 서로 바꾸면 앞에서 재생한 영상이라도 그 장면에서 다시 재생하게 한다', async () => {
+  const { user, server } = open();
+  await opener();
+  fireEvent.playing(video(1));
+  fireEvent.playing(video(2));
+  server.clips.reverse();
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 장면 1의 영상, 장면 2의 영상\./));
+  expect(ack().disabled).toBe(true);
+  fireEvent.playing(video(1));
+  expect(ack().disabled).toBe(true);
+  fireEvent.playing(video(2));
+  await user.click(ack());
+  await opener();
+});
+
+test('바꿨다가 되돌리면 다시 확인받지 않고, 크기만 달라도 알린다', async () => {
+  const { server, api } = open();
+  await opener();
+  server.settings = 8;
+  await comeBack();
+  await screen.findByText(/바뀐 것: 제작 설정/);
+  server.settings = 7;
+  await comeBack();
+  await opener();
+  expect(await status()).toBe('');
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = async (init) => {
+    const body = await (await answer(init)).json();
+    return reply(200, { ...body, production: { ...body.production, subjectHash: hash('f') } });
+  };
+  await comeBack();
+  await screen.findByText(/바뀐 것: 연결한 영상의 크기나 길이\./);
+});
+
+test('보내기 직전에 읽지 못하면 보내지 않고, 앞에서 읽은 내용이라고 알린다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = networkError;
+  await user.click(submit());
+  await screen.findByText(/지금 상태를 읽지 못해 실행하지 않았습니다/);
+  screen.getByText(/지금 상태를 다시 읽지 못했습니다. 이 화면은 앞에서 읽은 내용입니다/);
+  expect(sent()).toHaveLength(0);
+  api.routes[REVIEW] = answer;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await waitFor(() => expect(screen.queryByText(/앞에서 읽은 내용입니다/)).toBeNull());
+});
+
+test('접수가 꺼졌거나 멈췄으면 어느 쪽인지 모른다고 하고, 같은 내용은 같은 키로 다시 보낸다', async () => {
+  const { user, server, sent } = open({ reject: [409, 'JOB_STATE_CONFLICT'] });
+  await approve(user);
+  const notice = await screen.findByText(/제작을 멈췄거나, 이 환경이 아직 접수를 켜지 않았습니다. 응답만으로는 둘 가운데 어느 쪽인지 알 수 없습니다/);
+  screen.getByText('이번 승인으로 저장된 것은 없습니다.');
+  expect(document.body.textContent).not.toMatch(/FIRST_REVIEW_ACCEPT/);
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  expect(group()).toBeNull();
+  await waitFor(() => expect(document.activeElement?.id).toBe('approval'));
+  server.reject = null;
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번을 접수했습니다.'));
+  expect(notice.isConnected).toBe(false);
+  const keys = sent().map(({ key }) => key);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBe(keys[1]);
+});
+
+test('거절된 뒤 내용이 또 바뀌면 앞의 거절 이유를 남기지 않는다', async () => {
+  const { user, server } = open({ reject: [409, 'JOB_STATE_CONFLICT'] });
+  await approve(user);
+  await screen.findByText('이번 승인으로 저장된 것은 없습니다.');
+  await waitFor(() => opener());
+  server.settings = 8;
+  await comeBack();
+  await screen.findByText(/바뀐 것: 제작 설정/);
+  expect(screen.queryByText('이번 승인으로 저장된 것은 없습니다.')).toBeNull();
+});
+
+test('보낸 사이 바뀌어 거절되면 저장된 것이 없다고 하고 달라진 것을 확인받는다', async () => {
+  const { user, server, api, sent } = open();
+  await user.click(await opener());
+  const stale = () => {
+    server.round = 5;
+    return failure(409, 'APPROVAL_STALE');
+  };
+  api.routes[APPROVE] = stale;
+  await user.click(submit());
+  await screen.findByText(/확인한 뒤 내용이 바뀌었거나 유효한 근거 승인이 없습니다. 다시 읽은 내용을 확인하세요/);
+  screen.getByText('이번 승인으로 저장된 것은 없습니다.');
+  expect(await status()).toMatch(/^앞에서 본 것과 다릅니다. 바뀐 것: 근거 회차/);
+  await user.click(ack());
+  expect(screen.queryByText('이번 승인으로 저장된 것은 없습니다.')).toBeNull();
+  api.routes[APPROVE] = () => server.accept();
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번을 접수했습니다.'));
+  const [first, second] = sent();
+  expect(second!.body.researchRevision).toBe(5);
+  expect(second!.key).not.toBe(first!.key);
+});
+
+test('거절된 뒤 다시 읽지 못했으면 다시 읽은 내용이라 하지 않는다', async () => {
+  const { user, api } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    api.routes[REVIEW] = () => failure(400, 'VALIDATION_FAILED');
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(submit());
+  await screen.findByText(/지금 상태는 읽지 못했습니다. 다시 읽은 뒤 확인하세요/);
+  expect(screen.queryByText(/다시 읽은 내용을 확인하세요/)).toBeNull();
+});
+
+test('422 는 장면별로 이유를 보인다', async () => {
+  const problem = { sceneNo: 2, reason: '영상이 1000ms로 장면 6000ms보다 짧습니다' };
+  const { user, server, api } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => failure(422, 'UNPROCESSABLE_REQUEST', [{ path: '/scenes/2', reason: problem.reason }, { path: 'contentId', reason: '전체 이유' }]);
+  await user.click(submit());
+  const items = within(await screen.findByText(/이대로는 완성본을 만들 수 없습니다/).then((text) => text.parentElement!)).getAllByRole('listitem');
+  expect(items.map(({ textContent }) => textContent)).toEqual([`장면 2 · ${problem.reason}`, '제작 전체 · 전체 이유']);
+  server.problems = [problem];
+  await approve(user);
+  // 보내기 직전에 알면 보내지 않는다
+  await screen.findByText(/바뀐 것: 승인할 수 없는 이유/);
+  expect(api.callsTo(APPROVE)).toHaveLength(1);
+});
+
+test('403 이면 필요한 역할과 저장된 것이 없음을 알리고 승인을 감춘다', async () => {
+  const { user } = open({ reject: [403, 'CHANNEL_ACCESS_DENIED'] });
+  await approve(user);
+  await screen.findByText(/근거와 대본을 모두 승인할 수 있는 REVIEWER 이상만 접수할 수 있습니다/);
+  screen.getByText('이번 승인으로 저장된 것은 없습니다.');
+  expect(canApprove()).toBe(false);
+});
+
+test('응답을 잃으면 저절로 다시 보내지 않고, 접수된 것이 보이지 않으면 같은 키로 사람이 다시 보낸다', async () => {
+  const { user, api, server, sent } = open({ jobs: [render(1, 'FAILED')], state: 'RENDERING', approved: { topic: true, script: true, production: true } });
+  await user.click(await opener());
+  api.routes[APPROVE] = networkError;
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('응답을 받지 못했습니다. 다시 읽어 보니 접수된 제작은 아직 보이지 않습니다.'));
+  screen.getByText(/자동으로 다시 보내지 않습니다/);
+  await comeBack();
+  expect(sent()).toHaveLength(1);
+  api.routes[APPROVE] = () => server.accept();
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번을 접수했습니다.'));
+  const [first, second] = sent();
+  expect(second).toEqual(first);
+});
+
+test('응답을 잃었지만 새 작업이 보이면 누구의 것인지 모른다고 하고, 그 작업이 실패한 뒤에는 새 키를 쓴다', async () => {
+  const { user, api, server, sent } = open();
+  await user.click(await opener());
+  const { accept } = server;
+  api.routes[APPROVE] = () => {
+    accept();
+    return networkError();
+  };
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toMatch(/새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다/));
+  await screen.findByRole('region', { name: '접수된 제작' });
+  expect(canApprove()).toBe(false);
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  server.jobs = [render(1, 'FAILED')];
+  api.routes[APPROVE] = () => accept();
+  await comeBack();
+  await approve(user);
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  const [first, second] = sent();
+  expect(second!.body).toEqual(first!.body);
+  expect(second!.key).not.toBe(first!.key);
+});
+
+test('응답을 잃은 뒤 같은 요청이 거절되면 앞의 것도 접수되지 않았으니 잃은 응답을 더 말하지 않는다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = networkError;
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toMatch(/접수된 제작은 아직 보이지 않습니다/));
+  api.routes[APPROVE] = () => failure(409, 'JOB_STATE_CONFLICT');
+  await approve(user);
+  await screen.findByText('이번 승인으로 저장된 것은 없습니다.');
+  expect(await status()).toBe('');
+  expect(new Set(sent().map(({ key }) => key)).size).toBe(1);
+});
+
+test('같은 번호로 다른 내용을 보낸 기록이 있으면 다음에는 새 키로 보낸다', async () => {
+  const { user, server, sent } = open({ reject: [409, 'IDEMPOTENCY_CONFLICT'] });
+  await approve(user);
+  await screen.findByText(/다시 확인하고 누르면 새 요청으로 보냅니다/);
+  server.reject = null;
+  await approve(user);
+  await waitFor(() => expect(new Set(sent().map(({ key }) => key)).size).toBe(2));
+});
+
+test('화면은 보이는데 접수 경로만 없으면 저장된 것이 없다고 알린다', async () => {
+  const { user } = open({ reject: [404, 'RESOURCE_NOT_FOUND'] });
+  await approve(user);
+  await screen.findByText(/^저장된 것은 없습니다. 이 화면이 그대로 보이면 서버를 새 버전으로 바꾸는 중일 수 있습니다/);
+});
+
+test('응답을 잃고 작업도 읽지 못하면 모른다고 적는다', async () => {
+  const { user, api, server } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    server.jobsFail = true;
+    return networkError();
+  };
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('응답을 받지 못했고 합성 작업도 읽지 못해, 접수됐는지 알 수 없습니다.'));
+  screen.getByText(/진행 중인 제작이 있는지 모릅니다/);
+});
+
+test('접수한 작업이 실패하면 남의 변경이라 하지 않고 새 작업이 생긴다고 알리며, 같은 본문도 새 키로 보낸다', async () => {
+  const { user, server, sent } = open();
+  await approve(user);
+  await screen.findByRole('region', { name: '접수된 제작' });
+  Object.assign(server, { state: 'RENDERING', jobs: [render(1, 'FAILED')] });
+  await comeBack();
+  await screen.findByText(/상태는 ‘실패’입니다. 다시 접수하면 새 작업이 생깁니다/);
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  await user.click(await opener());
+  within(group()!).getByText(/접수하면 새 합성 작업이 생깁니다/);
+  within(group()!).getByText('없음');
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('제작 2번을 접수했습니다.'));
+  const [first, second] = sent();
+  expect(second!.body).toEqual(first!.body);
+  expect(second!.key).not.toBe(first!.key);
+});
+
+test('접수한 뒤 작업을 읽지 못해도 다음에 보내는 것은 새 키다', async () => {
+  const { user, server, sent } = open();
+  await approve(user);
+  await screen.findByRole('region', { name: '접수된 제작' });
+  Object.assign(server, { state: 'RENDERING', jobsFail: true });
+  await comeBack();
+  await user.click(await screen.findByRole('button', { name: LABEL }, { timeout: 3000 }));
+  within(group()!).getByText(/서버가 새로 만들지 않고 그 제작을 알려 줍니다/);
+  await user.click(submit());
+  await waitFor(() => expect(new Set(sent().map(({ key }) => key)).size).toBe(2));
+});
+
+test('완성본이 이미 있다는 답이면 작업의 상태로 진행을 말하지 않는다', async () => {
+  const { user, server, api } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    server.accept();
+    Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'FAILED')] });
+    return reply(202, { productionId: uuid(600), productionNo: 3, finished: true, jobId: uuid(701), jobStatus: 'FAILED' });
+  };
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('제작 3번의 완성본이 이미 있어 새로 만들지 않았습니다.'));
+  const done = within(await screen.findByRole('region', { name: '접수된 제작' }));
+  done.getByText(/완성본이 있고 2차 확인을 기다립니다/);
+  expect(done.queryByText(/실패/)).toBeNull();
+});
+
+const ALL = { topic: true, script: true, production: true };
+test.each<[string, Partial<View['server']>, boolean]>([
+  ['완성본이 있다', { state: 'REVIEW_REQUIRED', approved: ALL }, true],
+  ['완성본이 있지만 주제가 바뀌었다', { state: 'REVIEW_REQUIRED', approved: { ...ALL, topic: false } }, false],
+  ['만드는 중이다', { state: 'RENDERING', approved: ALL, jobs: [render(1, 'RETRY_WAIT')] }, true],
+  ['만드는 중이지만 영상이 바뀌어 파일 준비로 돌아갔다', { state: 'ASSETS_PENDING', approved: ALL, jobs: [render(1, 'RUNNING')] }, false],
+  ['앞 버전의 작업이다', { state: 'RENDER_READY', approved: ALL, jobs: [render(1, 'RUNNING', { revisionId: uuid(1) })] }, false],
+  ['콘텐츠를 읽은 뒤 완성됐다', { state: 'RENDERING', approved: ALL, jobs: [render(1, 'SUCCEEDED')] }, true],
+  ['취소됐다', { state: 'RENDERING', approved: ALL, jobs: [render(2, 'CANCELLED'), render(1, 'RUNNING')] }, false],
+  ['차단됐다', { state: 'RENDER_READY', approved: ALL, jobs: [render(1, 'BLOCKED')] }, false],
+  ['다른 종류의 작업만 있다', { state: 'RENDER_READY', approved: ALL, jobs: [render(1, 'RUNNING', { type: 'NARRATION_LINE' })] }, false],
+  ['작업을 읽지 못했다', { state: 'RENDERING', approved: ALL, jobsFail: true }, false],
+])('이미 접수된 것인지 가른다: %s', async (_, values, accepted) => {
+  open(values);
+  await area();
+  await waitFor(() => expect(canApprove()).toBe(!accepted));
+  expect(screen.queryByRole('region', { name: '접수된 제작' }) !== null).toBe(accepted);
+  expect(screen.queryByText(/진행 중인 제작이 있는지 모릅니다/) !== null).toBe(!!values.jobsFail);
+});
+
+test('확인하는 사이 다른 사람이 접수했으면 보내지 않고 접수된 제작을 보인다', async () => {
+  const { user, server, sent } = open();
+  await user.click(await opener());
+  server.accept();
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('확인하는 사이 접수된 제작이 생겨 승인을 보내지 않았습니다.'));
+  await screen.findByRole('region', { name: '접수된 제작' });
+  expect(sent()).toHaveLength(0);
+});
+
+test('유효한 근거 승인이 없으면 근거 화면으로 안내한다', async () => {
+  open({ refusal: 'APPROVAL_STALE' });
+  await screen.findByText(/유효한 근거 승인이 없습니다/);
+  expect(screen.getByRole('link', { name: '근거 승인하러 가기' }).getAttribute('href')).toBe(`/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`);
+  expect(canApprove()).toBe(false);
+});
+
+test.each<[ContentState, boolean, RegExp]>([
+  ['DRAFT', true, /^아직 대본이 없습니다/],
+  ['SCRIPT_READY', false, /‘대본 준비됨’ 상태라 대본이 검수를 기다리지 않습니다/],
+  ['APPROVED', false, /최종 승인을 지나 1차 확인을 다시 할 수 없습니다/],
+  ['BLOCKED', false, /^콘텐츠가 ‘멈춤’ 상태입니다\.$/],
+  ['ASSETS_PENDING', false, /읽는 사이 콘텐츠의 상태가 바뀌었습니다/],
+])('상태의 거절은 콘텐츠의 상태로 이유를 말한다: %s', async (state, noScript, reason) => {
+  open({ refusal: 'CONTENT_STATE_CONFLICT', state, noScript });
+  await screen.findByText(reason);
+  expect(canApprove()).toBe(false);
+});
+
+test.each(['problems', 'scenes', 'production', 'captionPresetId'])('응답에 %s 가 없으면 승인할 수 있는지 모른다고 하고 다시 읽게 한다', async (name) => {
+  const { user, server } = open({ strip: [name] });
+  await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
+  expect(canApprove()).toBe(false);
+  server.strip = [];
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await opener();
+});
+
+test('근거 승인이 없다는 응답이면 함께 승인한다고 하지 않는다', async () => {
+  const { api } = open();
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = async (init) => {
+    const body = await (await answer(init)).json();
+    return reply(200, { ...body, evidence: { ...body.evidence, approvalId: null } });
+  };
+  await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
+  expect(canApprove()).toBe(false);
+});
+
+test('보이는 대본이 승인할 대본과 다르면 한 번 다시 읽고, 그래도 다르면 승인할 수 없다', async () => {
+  const { api, server } = open({ shownHash: hash('9') });
+  await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
+  expect(api.callsTo(REVISION)).toHaveLength(2);
+  expect(canApprove()).toBe(false);
+  server.shownHash = null;
+  await comeBack();
+  await opener();
+  expect(api.callsTo(REVISION)).toHaveLength(3);
+});
+
+test('문제가 하나라도 있으면 승인할 수 없고, 그 장면과 할 일로 잇는다', async () => {
+  open({
+    clips: [uuid(11), null], voiceSource: 'APP_SPEECH', approved: { ...ALL, topic: false },
+    problems: [{ sceneNo: null, reason: '앱이 만든 음성으로 하는 제작은 아직 지원하지 않습니다' }, { sceneNo: 2, reason: '장면에 연결한 영상이 없습니다' }],
+  });
+  const here = await area();
+  here.getByText(/지금은 승인할 수 없습니다. 이유 2개/);
+  expect(canApprove()).toBe(false);
+  const href = (name: string | RegExp) => here.getByRole('link', { name }).getAttribute('href');
+  expect([href('장면 2'), href('장면 영상 만들기'), href(/제작 설정 열기/), href('주제와 근거 확인하기')]).toEqual([
+    '#scene-2', `/scene-videos?id=${CONTENT_ID}`, `/channels/settings?id=${CHANNEL_ID}`, `/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`,
+  ]);
+  here.getByText(/바꾼 뒤 콘텐츠 화면에서 대본을 다시 승인해야 합니다/);
+  const scene = within(document.getElementById('scene-2')!);
+  scene.getByText('연결한 영상이 없습니다.');
+  scene.getByText('장면에 연결한 영상이 없습니다');
+  expect(within(document.getElementById('scene-1')!).queryByRole('link')).toBeNull();
+});
+
+test('재생하지 못한 영상은 이유와 함께 막고, 다른 방법으로 확인했다고 표시하거나 다시 열리면 푼다', async () => {
+  const { user, api } = open();
+  await user.click(await opener());
+  api.routes[bytes(uuid(12))] = () => new Response('x', { status: 206 });
+  fireEvent.error(video(2));
+  const scene = within(document.getElementById('scene-2')!);
+  await scene.findByText(/파일은 받을 수 있습니다. 이 브라우저가 재생하지 못하는 형식일 수 있습니다/);
+  expect(canApprove()).toBe(false);
+  expect(scene.getByRole('link', { name: '내려받기' }).getAttribute('href')).toBe(`/api/v1/assets/${uuid(12)}/content?download`);
+  const why = (await area()).getByText(/재생하지 못한 영상이 있어 승인할 수 없습니다/);
+  expect(within(why).getByRole('link').getAttribute('href')).toBe('#scene-2');
+  await user.click(scene.getByRole('checkbox', { name: /다른 방법으로 확인했습니다/ }));
+  await opener();
+  // 막혔다가 풀려도 확인 단계가 저절로 열리지 않는다
+  expect(group()).toBeNull();
+  await user.click(scene.getByRole('checkbox'));
+  expect(canApprove()).toBe(false);
+
+  api.routes[bytes(uuid(12))] = () => failure(503, 'STORAGE_UNAVAILABLE');
+  await user.click(scene.getByRole('button', { name: '다시 열기' }));
+  expect(load).toHaveBeenCalledTimes(1);
+  fireEvent.error(video(2));
+  await scene.findByText('파일 저장소를 쓸 수 없습니다', undefined, { timeout: 3000 });
+  expect(scene.queryByText(/파일은 받을 수 있습니다/)).toBeNull();
+  expect(canApprove()).toBe(false);
+  await user.click(scene.getByRole('button', { name: '다시 열기' }));
+  fireEvent.loadedMetadata(video(2));
+  await opener();
+  expect(document.activeElement?.id).toBe('scene-2');
+});
+
+test('다른 방법으로 확인했다는 표시는 바뀐 영상에 이어지지 않는다', async () => {
+  const { user, api, server } = open();
+  await opener();
+  api.routes[bytes(uuid(12))] = () => new Response('x', { status: 206 });
+  fireEvent.error(video(2));
+  await user.click(await screen.findByRole('checkbox', { name: /다른 방법으로 확인했습니다/ }));
+  server.clips = [uuid(11), uuid(22)];
+  await comeBack();
+  await screen.findByText(/바뀐 것: 장면 2의 영상/);
+  expect(ack().disabled).toBe(true);
+  api.routes[bytes(uuid(22))] = () => new Response('x', { status: 206 });
+  fireEvent.error(video(2));
+  await user.click(await screen.findByRole('checkbox', { name: /다른 방법으로 확인했습니다/ }));
+  expect(ack().disabled).toBe(false);
+});
+
+test('보내기 직전에 읽는 사이 영상이 재생되지 않으면 보내지 않고 까닭을 적는다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  const release = hold(api, REVIEW);
+  await user.click(submit());
+  api.routes[bytes(uuid(11))] = () => new Response('x', { status: 206 });
+  fireEvent.error(video(1));
+  await release();
+  await waitFor(async () => expect(await status()).toBe('확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.'));
+  expect(sent()).toHaveLength(0);
+});
+
+test('보관한 채널에서는 읽기만 한다', async () => {
+  const { api } = open();
+  api.routes['GET /api/v1/channels'] = () => reply(200, { items: [], nextCursor: null });
+  api.routes['GET /api/v1/channels?archived=true'] = () => reply(200, {
+    items: [{ ...channel('history'), channelId: CHANNEL_ID, archivedAt: '2026-12-01T00:00:00Z' }], nextCursor: null });
+  await screen.findByText('보관한 채널입니다. 복원하기 전에는 승인할 수 없습니다.');
+  expect(canApprove()).toBe(false);
+  video(1);
+});
+
+test('볼 수 없는 콘텐츠면 그렇게 알린다', async () => {
+  const { api } = open();
+  await opener();
+  api.routes[CONTENT] = api.routes[REVIEW] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await comeBack();
+  await screen.findByText('콘텐츠를 볼 수 없습니다');
+  expect(canApprove()).toBe(false);
+});

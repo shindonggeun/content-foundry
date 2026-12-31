@@ -31,6 +31,9 @@ export const STATES: Record<ContentState, { name: string; group: Group | null }>
   CORRECTION_REQUIRED: { name: '정정 필요', group: null },
 };
 
+/** 1차 확인을 할 수 있는 상태. 서버가 같은 상태에서만 확인할 대상을 준다. */
+export const FIRST_REVIEW: ContentState[] = ['AWAITING_SCRIPT_REVIEW', 'ASSETS_PENDING', 'RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
+
 /** 끝에 가까운 상태부터. */
 export const statesIn = (group: Group) =>
   (Object.keys(STATES) as ContentState[]).filter((state) => STATES[state].group === group).reverse();

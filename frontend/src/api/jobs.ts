@@ -5,9 +5,21 @@ type Schemas = components['schemas'];
 export type Job = Schemas['Job'];
 export type Snapshot = Schemas['ContentSnapshotEvent'];
 
-export function listJobs(channelId: string, cursor: string | null, signal: AbortSignal) {
-  const query = cursor === null ? '' : '?' + new URLSearchParams({ cursor });
-  return request<Schemas['JobPage']>(`/api/v1/channels/${channelId}/jobs${query}`, { signal });
+export function listJobs(channelId: string, cursor: string | null, signal: AbortSignal, contentId?: string) {
+  const query = new URLSearchParams({ ...(contentId && { contentId }), ...(cursor !== null && { cursor }) }).toString();
+  return request<Schemas['JobPage']>(`/api/v1/channels/${channelId}/jobs${query && `?${query}`}`, { signal });
+}
+
+/** 이 콘텐츠의 가장 최근 합성 작업. 최근에 만든 것부터 오므로 처음 나온 것이다. */
+export async function latestRender(channelId: string, contentId: string, signal: AbortSignal): Promise<Job | null> {
+  let cursor: string | null = null;
+  do {
+    const page: Schemas['JobPage'] = await listJobs(channelId, cursor, signal, contentId);
+    const found = page.items.find(({ type }) => type === 'RENDER_FINAL');
+    if (found) return found;
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return null;
 }
 
 export const getJob = (id: string, signal: AbortSignal) =>
