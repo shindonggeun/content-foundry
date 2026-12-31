@@ -47,8 +47,8 @@ enum class ContentState {
     /**
      * 대본 검수를 요청한 뒤의 상태. 요청할 수 없는 상태면 null. 검수를 지난 대본은 요청하지 않고 다시 결정한다([canReviewScriptAgain]).
      *
-     * 근거를 조사하지 않은 대본도 바로 온다. 중간 상태를 거치면 하지 않은 조사를 했다고 적게 된다. 근거가 필요한 대본인지는 승인할
-     * 때 근거 승인으로 판정한다.
+     * 근거를 조사하지 않은 대본도 바로 온다. 중간 상태를 거치면 하지 않은 조사를 했다고 적게 된다. 이 상태는 근거를 확인했다는
+     * 뜻이 아니다.
      */
     fun afterReviewRequest(): ContentState? = when (this) {
         DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW -> AWAITING_SCRIPT_REVIEW

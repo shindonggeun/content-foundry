@@ -112,6 +112,15 @@ class ScriptReviewRequestPostgresTest @Autowired constructor(
         assertEquals(4, requests())
     }
 
+    /** 주장 연결이 없는 대본은 승인도 근거를 보지 않는다. 사람이 읽고 정하고, 제작은 1차 확인이 막는다. ADR-091. */
+    @Test
+    fun `a script without research is approved but not produced`() {
+        ask().json("RequestedScriptReview")
+        decide(revision, "APPROVE").json("Approval", 201)
+        assertContent("ASSETS_PENDING", version = 4)
+        assertError(409, "APPROVAL_STALE", request(port, "GET", "/api/v1/contents/$content/first-review", *session.headers))
+    }
+
     @Test
     fun `asking again writes nothing`() {
         val key = randomKey()
@@ -130,11 +139,13 @@ class ScriptReviewRequestPostgresTest @Autowired constructor(
         assertEquals(1, requests())
     }
 
-    /** 둘 다 콘텐츠의 잠금을 기다리게 한 뒤 풀어 준다. */
-    @Test
-    fun `requests at once move the content once`() {
+    /** 둘 다 잠금을 기다리게 한 뒤 풀어 준다. 새 키면 콘텐츠를, 같은 키면 앞 요청을 기다린다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `requests at once move the content once`(sameKey: Boolean) {
+        val key = randomKey()
         val answers = jdbc.whileLocked(content) { waiting ->
-            List(2) { index -> CompletableFuture.supplyAsync { ask() }.also { waiting(index + 1) } }
+            List(2) { index -> CompletableFuture.supplyAsync { ask(key = if (sameKey) key else randomKey()) }.also { waiting(index + 1) } }
         }.map { it.get(20, TimeUnit.SECONDS).json("RequestedScriptReview") }
         assertEquals(1, answers.toSet().size)
         assertContent("AWAITING_SCRIPT_REVIEW", version = 3)

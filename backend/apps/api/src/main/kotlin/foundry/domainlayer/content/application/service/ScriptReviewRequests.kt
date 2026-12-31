@@ -23,7 +23,7 @@ class RequestedScriptReview(val contentId: UUID, val revisionId: UUID, val state
 
 /**
  * 대본 검수의 요청. 콘텐츠를 [ContentState.AWAITING_SCRIPT_REVIEW] 로 옮기기만 한다. 승인이 아니므로 근거 승인이나 음성 설정이
- * 갖춰졌는지는 보지 않는다. 그것은 [ScriptApprovals] 가 승인할 때 본다.
+ * 갖춰졌는지는 보지 않는다. [ScriptApprovals] 가 승인할 때 보지만, 근거 승인은 주장 연결이 있는 대본에서만 본다(ADR-091).
  */
 @Service
 class ScriptReviewRequests(
