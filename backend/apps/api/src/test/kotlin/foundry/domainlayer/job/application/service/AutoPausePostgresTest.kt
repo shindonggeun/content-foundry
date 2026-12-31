@@ -93,11 +93,12 @@ class AutoPausePostgresTest @Autowired constructor(
     }
 
     /** lease 회수는 실패를 적는 worker 를 거치지 않는다. */
-    @Test
-    fun `unresolved results pile up into a pause`() {
+    @ParameterizedTest
+    @EnumSource(names = ["NARRATION_LINE", "TOPIC_RESEARCH"])
+    fun `unresolved results pile up into a pause`(type: JobType) {
         val external = List(3) { workflow.startRun() }.onEach {
             accept(it)
-            workflow.change(it, "type = '${JobType.NARRATION_LINE}'")
+            workflow.change(it, become(type))
         }
         external.take(2).forEach(workflow::expireLease)
         recovery.reclaimExpired()
@@ -109,13 +110,13 @@ class AutoPausePostgresTest @Autowired constructor(
         assertEquals(listOf(mapOf("scope" to "CHANNEL", "reason" to "UNRESOLVED_RESULTS", "revision" to "1", "jobs" to "3")), autoPaused())
     }
 
-    /** 끝난 순서대로다. `성공` 을 뺀 값은 오류 코드이고(`모름` 은 코드가 없음), 앞의 `?` 는 결과 불명, `음성/` 은 다른 종류, `옛/` 은 오래전 접수, `대기/` 는 다시 시도할 작업이다. */
+    /** 끝난 순서대로다. `성공` 을 뺀 값은 오류 코드이고(`모름` 은 코드가 없음), 앞의 `?` 는 결과 불명, `음성/` 과 `조사/` 는 다른 종류, `옛/` 은 오래전 접수, `대기/` 는 다시 시도할 작업이다. */
     @ParameterizedTest
     @ValueSource(
         strings = [
             "A A", "A A 성공 A", "A A B", "A B A", "음성/A A A", "옛/A A A", "?A ?A", "?A ?A A A",
             "PRODUCTION_PAUSED PRODUCTION_PAUSED PRODUCTION_PAUSED", "APPROVAL_STALE APPROVAL_STALE APPROVAL_STALE",
-            "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A", "A A 모름", "A A 대기/A",
+            "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A", "A A 모름", "A A 대기/A", "조사/A A 조사/A",
             "BUDGET_EXHAUSTED BUDGET_EXHAUSTED BUDGET_EXHAUSTED",
         ],
     )
@@ -129,7 +130,7 @@ class AutoPausePostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "B 성공 A A A", "A PRODUCTION_SUPERSEDED A A", "A 음성/성공 A A", "A ?A A A", "옛/성공 A A A", "음성/A 음성/A A 음성/A",
+            "B 성공 A A A", "A PRODUCTION_SUPERSEDED A A", "A 음성/성공 A A", "A ?A A A", "옛/성공 A A A", "음성/A 음성/A A 음성/A", "조사/A 성공 조사/A 조사/A",
         ],
     )
     fun `failures are in a row when nothing of the same kind succeeds between them`(ends: String) {
@@ -282,10 +283,20 @@ class AutoPausePostgresTest @Autowired constructor(
         val sets = listOfNotNull(
             "status = '$status'", "updated_at = clock_timestamp()",
             "last_error_code = '$code'".takeIf { status != JobStatus.SUCCEEDED && code != "모름" },
-            "type = '${JobType.NARRATION_LINE}'".takeIf { how.startsWith("음성/") },
+            become(JobType.NARRATION_LINE).takeIf { how.startsWith("음성/") },
+            if (how.startsWith("조사/")) become(JobType.TOPIC_RESEARCH) else null,
             "created_at = now() - INTERVAL '8 days'".takeIf { how.startsWith("옛/") },
         )
         assertEquals(1, workflow.change(job, sets.joinToString()))
+    }
+
+    /** 작업의 종류를 바꾼다. 조사는 대상이 주제이고 주제마다 끝나지 않은 작업이 하나라 주제도 새로 만든다. */
+    private fun become(type: JobType): String {
+        if (type != JobType.TOPIC_RESEARCH) return "type = '$type'"
+        val topic = UUID.randomUUID()
+        jdbc.sql("INSERT INTO topics (id, channel_id, title, status) VALUES (?, ?, '통신', 'RESEARCHING')")
+            .params(topic, workflow.channel).update()
+        return "type = '$type', subject_type = 'TOPIC', subject_id = '$topic', topic_id = '$topic'"
     }
 
     /** 접수하는 사용자는 채널 하나에만 속한다. 다른 채널에는 끝난 작업만 넣는다. */
