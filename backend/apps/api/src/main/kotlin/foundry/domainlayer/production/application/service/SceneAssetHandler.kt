@@ -8,7 +8,6 @@ import foundry.domainlayer.budget.application.service.OpenRequest
 import foundry.domainlayer.budget.application.service.ProviderCall
 import foundry.domainlayer.budget.application.service.ProviderCalls
 import foundry.domainlayer.budget.application.service.ProviderRequestUnresolvedException
-import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.job.application.port.out.JobHandler
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.Lease
@@ -24,6 +23,7 @@ import foundry.domainlayer.production.domain.model.ProductionStop
 import foundry.domainlayer.production.domain.model.SCENE_HEIGHT
 import foundry.domainlayer.production.domain.model.SCENE_WIDTH
 import foundry.domainlayer.production.domain.model.SceneAssetJob
+import foundry.domainlayer.production.domain.model.SceneFailure
 import foundry.domainlayer.production.domain.model.SceneStep
 import foundry.domainlayer.production.domain.model.mp4DurationMs
 import foundry.domainlayer.production.domain.model.sceneAssetId
@@ -95,7 +95,7 @@ class SceneAssetHandler(
      */
     private fun withOpenRequest(job: AcceptedJob, failure: RuntimeException): RuntimeException {
         if (job.generation == 1 || (failure !is RetryableJobException && failure !is PermanentJobException)) return failure
-        val open = calls.unreleasedRequest(job.id)?.takeIf { it.state != RequestState.SETTLED } ?: return failure
+        val open = calls.unreleasedRequest(job.id)?.takeIf { it.open } ?: return failure
         // 작업에는 분류하지 않은 오류로만 남는다
         log.warn("앞에 낸 요청을 확인해야 해 작업을 멈춥니다 jobId={} requestId={} errorCode={}", job.id, open.id, failure.message)
         return ProviderRequestUnresolvedException(open.id, failure)
@@ -122,10 +122,10 @@ class SceneAssetHandler(
             artifact != null && artifact.mediaType == target.step.format.mediaType && isUsable(target, artifact.bytes) -> artifact.bytes
             // 요청이 열려 있다. FAILED 로 끝내면 사람이 대조할 기회가 없다
             result.receipt.outcome == UsageOutcome.UNKNOWN -> throw ProviderRequestUnresolvedException(open.requestId)
-            result.artifacts.isNotEmpty() -> stop("SCENE_RESULT_UNUSABLE")
-            scenes.isRegenerated(target.production, target.scene.id) -> stop("SCENE_GENERATION_FAILED")
+            result.artifacts.isNotEmpty() -> stop(SceneFailure.RESULT_UNUSABLE)
+            scenes.isRegenerated(target.production, target.scene.id) -> stop(SceneFailure.GENERATION_FAILED)
             else -> throw RetryableJobException(
-                "SCENE_GENERATION_FAILED", onRetry = { scenes.insertRegeneration(target.production, target.job) },
+                SceneFailure.GENERATION_FAILED, onRetry = { scenes.insertRegeneration(target.production, target.job) },
             )
         }
     }
@@ -214,7 +214,7 @@ class SceneAssetHandler(
     /** lease 확인이 작업 행을 커밋까지 잠그므로, 그 사이 회수되거나 취소된 작업의 결과가 남지 않는다. */
     private fun save(job: AcceptedJob, target: Target, stored: StoredFile) {
         // 앞 실행이 둔 파일일 수 있다. 같은 자리에 다시 저장할 수 없어 사람이 확인해야 한다
-        if (!isUsable(target, stored.bytes)) stop("SCENE_FILE_UNREADABLE")
+        if (!isUsable(target, stored.bytes)) stop(SceneFailure.FILE_UNREADABLE)
         val durationMs = if (target.step == SceneStep.VIDEO) mp4DurationMs(stored.bytes) else null
         // 실행기가 버릴 결과다. 파일은 남아 있어 다음 실행이 행을 쓴다
         if (Thread.currentThread().isInterrupted) throw SceneLeaseLostException(job.id)
@@ -231,7 +231,7 @@ class SceneAssetHandler(
         } catch (failure: RuntimeException) {
             // 커밋하고 응답만 잃었을 수 있다. 적히지 않았으면 다음 실행이 저장한 파일을 쓴다
             if (retryable { scenes.exists(target.production, target.scene.id, target.step) }) return
-            throw RetryableJobException("SCENE_NOT_SAVED", cause = failure)
+            throw RetryableJobException(SceneFailure.NOT_SAVED, cause = failure)
         }
         if (held != true) throw SceneLeaseLostException(job.id)
     }

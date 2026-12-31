@@ -25,6 +25,7 @@ private val EXTENSIONS = mapOf(AssetKind.IMAGE to setOf("png", "jpg"), AssetKind
 /**
  * 승인한 장면과 화면에 쓸 파일. [visual] 이 null 이면 아직 없다.
  * @param voiceChecked 운영자가 [visual] 의 목소리를 듣고 [narration] 과 같다고 확인했다
+ * @param maxGeneratedMs [visual] 이 null 인 까닭이 앞으로 만들 것이기 때문이면 만들 수 있는 가장 긴 영상. 접수의 판정에만 쓴다
  */
 class FinalScene(
     val id: UUID,
@@ -33,7 +34,10 @@ class FinalScene(
     val narration: String,
     val visual: RenderInput?,
     val voiceChecked: Boolean = false,
-)
+    val maxGeneratedMs: Int? = null,
+) {
+    val pending: Boolean get() = visual == null && maxGeneratedMs != null
+}
 
 /** 타임라인에 적는 파일 하나. [rightsStatus] 는 파일의 권리보다 나쁠 수 있다. */
 data class TimelineFile(
@@ -121,23 +125,30 @@ private fun build(
     if (scenes.size !in 1..MAX_SCENES) problems += TimelineProblem(null, "장면은 1~${MAX_SCENES}개여야 합니다. 지금 ${scenes.size}개입니다")
     if (durationMs > MAX_VIDEO_MS) problems += TimelineProblem(null, "영상이 ${durationMs}ms로 ${MAX_VIDEO_MS}ms를 넘습니다")
     scenes.zip(spans).forEachIndexed { index, (scene, span) ->
-        visualProblem(scene.visual, span.endMs - span.startMs)?.let { problems += TimelineProblem(index + 1, it) }
+        visualProblem(scene, span.endMs - span.startMs)?.let { problems += TimelineProblem(index + 1, it) }
     }
     // 같은 파일을 두 장면이 쓰면 한 번만 적는다. 렌더는 겹친 ID 를 거절한다
     val visuals = scenes.mapNotNull { it.visual }
     val files = (visuals.map(::TimelineFile) + voices).distinctBy { it.assetId }
-    if (files.size > MAX_FILES) problems += TimelineProblem(null, "파일은 ${MAX_FILES}개까지입니다. 지금 ${files.size}개입니다")
+    val fileCount = files.size + scenes.count { it.pending }
+    if (fileCount > MAX_FILES) problems += TimelineProblem(null, "파일은 ${MAX_FILES}개까지입니다. 지금 ${fileCount}개입니다")
     if (problems.isNotEmpty()) throw TimelineRejectedException(problems.sortedBy { it.sceneNo ?: 0 })
 
     return FinalTimeline(
         captionPresetId, durationMs, files,
-        visuals.zip(spans) { visual, span -> PlacedScene(span.startMs, span.endMs, visual.assetId, usesClipVoice) },
+        scenes.zip(spans).mapNotNull { (scene, span) ->
+            scene.visual?.let { PlacedScene(span.startMs, span.endMs, it.assetId, usesClipVoice) }
+        },
         captions,
     )
 }
 
-private fun visualProblem(visual: RenderInput?, sceneMs: Int): String? {
-    if (visual == null) return "장면에 쓸 그림이나 영상이 없습니다"
+private fun visualProblem(scene: FinalScene, sceneMs: Int): String? {
+    val visual = scene.visual ?: return when {
+        scene.maxGeneratedMs == null -> "장면에 쓸 그림이나 영상이 없습니다"
+        sceneMs > scene.maxGeneratedMs -> "장면 ${sceneMs}ms가 앱이 만들 수 있는 영상 ${scene.maxGeneratedMs}ms보다 깁니다. 영상을 연결해야 합니다"
+        else -> null
+    }
     if (visual.extension !in EXTENSIONS[visual.kind].orEmpty()) return "렌더가 받지 않는 파일입니다: ${visual.kind} ${visual.extension}"
     if (visual.kind != AssetKind.VIDEO) return null
     val videoMs = visual.durationMs ?: return "영상의 길이를 알 수 없습니다"

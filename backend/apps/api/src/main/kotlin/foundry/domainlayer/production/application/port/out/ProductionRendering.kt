@@ -7,9 +7,13 @@ import java.util.UUID
 
 /** 접수가 render 에 묻는 것. render 가 production 을 참조하므로 거꾸로 부르지 않고 render 가 구현한다. */
 interface ProductionRendering {
-    /** 이 장면으로 완성본을 합성할 수 없는 이유. 합성할 때와 같은 계산이다. 모든 장면에 영상이 연결된 제작만 묻는다. */
+    /**
+     * 이 장면으로 완성본을 합성할 수 없는 이유. 합성할 때와 같은 계산이다.
+     * @param maxGeneratedMs 영상을 연결하지 않은 장면을 접수한 뒤에 만들면 그 영상의 최대 길이. 그 장면은 영상이 있는 것으로 보고 길이만
+     *   따진다. null 이면 영상이 없는 것이 문제다
+     */
     fun findProblems(
-        channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?,
+        channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?, maxGeneratedMs: Int?,
     ): List<ProductionProblem>
 
     /** 이 제작의 완성본을 이미 적었는지. 잠그지 않는다. */

@@ -99,6 +99,21 @@ class ProductionReviewTest {
         )
     }
 
+    /** 만들 장면에는 두 문구가 있어야 한다. 연결한 영상이 있으면 문구를 보지 않는다. */
+    @Test
+    fun `a scene the app makes needs both prompts`() {
+        fun problems(imagePrompt: String?, videoPrompt: String?, clip: SceneClip? = null) = productionProblems(
+            ReviewedTopic(id, "주제", null, TopicStatus.VERIFIED_FOR_SCRIPT), VoiceSource.APP_SPEECH,
+            listOf(scenes[0].copy(clip = clip, imagePrompt = imagePrompt, videoPrompt = videoPrompt)), generates = true,
+        ).map { it.sceneNo to it.reason }
+        val none = "장면에 연결한 영상이 없고, 만들 그림과 영상 문구도 없습니다"
+        assertEquals(emptyList<Any>(), problems("바다", "파도"))
+        assertEquals(listOf(1 to "장면에 연결한 영상이 없고, 만들 그림 문구도 없습니다"), problems(" ", "파도"))
+        assertEquals(listOf(1 to "장면에 연결한 영상이 없고, 만들 영상 문구도 없습니다"), problems("바다", null))
+        assertEquals(listOf(1 to none), problems(null, ""))
+        assertEquals(emptyList<Any>(), problems(null, null, clip))
+    }
+
     @Test
     fun `a decision approves only what it saw`() {
         val target = ApprovalTarget(id, 1, stableHash("a"))

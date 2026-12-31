@@ -33,6 +33,7 @@ import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.production.application.port.out.GenerationSwitch
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
@@ -361,6 +362,21 @@ class RoleStartupTest {
         start("worker", "--PROVIDER_MODE=fake", "--NARRATION_JOBS_ENABLED=ture").use {
             assertEquals(0, it.count<NarrationJobSettings>())
         }
+    }
+
+    /** 장면을 만들지는 접수하는 API 만 정한다. worker 는 접수한 작업을 이 값과 상관없이 실행한다(P3-54). */
+    @Test
+    fun `scenes are generated only when api is told to`() {
+        fun generates(vararg args: String) = start("api", "--spring.flyway.enabled=false", *args).use { context ->
+            val written = context.environment.propertySources.mapNotNull { it.getProperty("foundry.first-review.generate") }
+            assertTrue("\${FIRST_REVIEW_GENERATE:false}" in written.map { "$it" }, "$written")
+            context.getBean(GenerationSwitch::class.java).isOn()
+        }
+        assertEquals(false, generates())
+        assertEquals(true, generates("--FIRST_REVIEW_GENERATE=true"))
+        val failure = assertThrows(Exception::class.java) { generates("--FIRST_REVIEW_GENERATE=ture") }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.first-review" in it.message.orEmpty() }, "$failure")
+        start("worker", "--PROVIDER_MODE=fake", "--FIRST_REVIEW_GENERATE=ture").use { assertEquals(0, it.count<GenerationSwitch>()) }
     }
 
     /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */

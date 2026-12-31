@@ -60,6 +60,9 @@ interface JobStore {
     /** 대본 승인 [target] 으로 만든 [type] 의 작업과 그 상태. 잠그지 않는다. */
     fun findStatuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus>
 
+    /** revision 의 대본 승인 [approvalId] 로 만든 [type] 의 작업. 순서는 정하지 않고 시도 이력은 읽지 않는다. 잠그지 않는다. */
+    fun findByApproval(channelId: UUID, type: JobType, revisionId: UUID, approvalId: UUID): List<Job>
+
     /**
      * 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. 콘텐츠나 주제도 잠그는 트랜잭션만 `contents`,
      * `topics` 를 먼저 잠근다. 접수가 그 순서로 잠그므로 거꾸로 잠그면 교착한다.

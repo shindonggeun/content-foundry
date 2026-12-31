@@ -9,6 +9,9 @@ import java.util.UUID
 interface SceneAssetStore {
     fun exists(production: Production, sceneId: UUID, step: SceneStep): Boolean
 
+    /** 이 제작에서 결과가 있는 단계를 장면 ID 로 찾는다. 하나도 없는 장면은 없다. */
+    fun findSteps(production: Production): Map<UUID, Set<SceneStep>>
+
     /** 이 제작에서 만든 영상의 파일 ID 를 장면 ID 로 찾는다. 만들지 않은 장면은 없다. */
     fun findVideos(production: Production): Map<UUID, UUID>
 

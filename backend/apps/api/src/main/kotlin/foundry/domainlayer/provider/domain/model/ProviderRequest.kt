@@ -27,6 +27,9 @@ data class ImageInput(val prompt: String, val width: Int, val height: Int) : Pro
     override val inputHash get() = stableHash(capability.name, prompt, width.toString(), height.toString())
 }
 
+/** 시험용 공급사가 한 번에 만드는 가장 긴 영상. 어댑터가 거절하는 값이고, 접수도 이 값으로 그림을 사기 전에 거른다. */
+const val FAKE_MAX_VIDEO_MS = 15_000
+
 /** [image] 에서 시작하는 소리 없는 영상. 해시에는 그림의 바이트 대신 SHA-256 을 넣는다. */
 data class VideoInput(val prompt: String, val image: Artifact, val width: Int, val height: Int, val durationMs: Int) :
     ProviderInput {

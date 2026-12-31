@@ -119,7 +119,7 @@ class ProviderCalls(
                 if (command.replaces != null) throw ProviderRequestUnresolvedException(paid.id)
                 if (paid.accountId == command.accountId) {
                     findPaid(paid)?.let { return it }
-                } else if (paid.costSomething()) {
+                } else if (paid.costSomething) {
                     throw ProviderRequestUnresolvedException(paid.id)
                 }
                 // 앞 결과를 쓸 수 없을 때의 대체 예약도 정지 판정부터 다시 한다.
@@ -204,5 +204,3 @@ class ProviderCalls(
         return if (status == ProviderStatus.FAILED) null else OpenRequest(request.id, ref)
     }
 }
-
-private fun BudgetRequest.costSomething() = listOfNotNull(actual, cashAmount).any { it.signum() > 0 }

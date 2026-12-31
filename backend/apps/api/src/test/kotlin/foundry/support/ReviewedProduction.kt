@@ -125,12 +125,16 @@ class ReviewedProduction(
         jdbc.sql("DELETE FROM scene_videos WHERE scene_id = ?").param(scene).update()
     }
 
-    /** [production] 의 장면 영상이나 그림을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. */
+    /**
+     * [production] 의 장면 영상이나 그림을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. 접수한 첫 작업이 있으면
+     * 그 작업의 결과이고 작업의 상태는 바꾸지 않는다.
+     */
     fun generate(production: Production, scene: UUID, durationMs: Int = 8000, step: SceneStep = SceneStep.VIDEO): UUID {
         val job = SceneAssetJob(production.id, scene, step, round = 1, accountId = UUID.randomUUID(), sceneMs = durationMs)
         val subject = JobRevision(content, revision.id, revision.revisionNo, production.approvals.script)
         transactions.executeWithoutResult {
-            jobs.enqueue(actor.userId, NewJob(job.id, channel, JobType.SCENE_ASSET, job.toInput(), "trace", subject))
+            jobs.find(channel, job.id)
+                ?: jobs.enqueue(actor.userId, NewJob(job.id, channel, JobType.SCENE_ASSET, job.toInput(), "trace", subject))
             if (step == SceneStep.VIDEO) addVideo(job.assetId, durationMs, "MOCK", "NOT_PUBLISHABLE") else addImage(job.assetId)
             sceneAssets.insert(production, job, SCENE_WIDTH, SCENE_HEIGHT)
         }

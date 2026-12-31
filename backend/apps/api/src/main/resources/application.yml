@@ -133,6 +133,8 @@ foundry:
   first-review:
     # 완성본을 합성할 worker 를 올린 뒤에 켠다. 꺼져 있으면 조회만 되고 접수는 409 다. 켜 두고 worker 가 없으면 작업이 쌓인다
     accept: ${FIRST_REVIEW_ACCEPT:false}
+    # 영상을 연결하지 않은 장면도 받아 앱이 만든다. 장면을 만들 worker 를 올린 뒤에 켠다. 꺼져 있으면 그런 장면은 422 다
+    generate: ${FIRST_REVIEW_GENERATE:false}
   research:
     # 주제의 조사 작업 접수. API 만 읽는다. 조사할 worker 를 올린 뒤에 켠다. 지금 handler 는 조사 회차를 저장하는 데까지만
     # 하고 작업을 실패로 끝내므로 아직 켜지 않는다. 꺼져 있으면 접수는 409 다

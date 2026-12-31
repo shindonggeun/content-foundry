@@ -55,10 +55,10 @@ class ReviewTopicResponse(
     val subjectId: UUID, val subjectVersion: Int, val subjectHash: String, val approvalId: UUID?, val title: String, val brief: String?,
 )
 
-/** 제작의 해시에 든 장면. 연결한 영상이 없으면 [assetId], [tool], [visibleWatermark] 가 null 이다. */
+/** 제작의 해시에 든 장면. 연결한 영상이 없으면 [assetId], [tool], [visibleWatermark] 가 null 이다. [willGenerate] 는 해시에 없다. */
 class ReviewSceneResponse(
     val sceneId: UUID, val sceneNo: Int, val assetId: UUID?, val voiceChecked: Boolean, val tool: VideoTool?,
-    val visibleWatermark: Boolean?,
+    val visibleWatermark: Boolean?, val willGenerate: Boolean,
 )
 
 /** [sceneNo] 가 없으면 제작 전체의 문제다. */
@@ -141,6 +141,7 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         scenes = review.scenes.map {
             ReviewSceneResponse(
                 it.id, it.seq, it.clip?.assetId, it.clip?.voiceChecked == true, it.clip?.tool, it.clip?.visibleWatermark,
+                willGenerate = it in review.generatedScenes,
             )
         },
         problems = review.problems.map { ReviewProblemResponse(it.sceneNo, it.reason) },

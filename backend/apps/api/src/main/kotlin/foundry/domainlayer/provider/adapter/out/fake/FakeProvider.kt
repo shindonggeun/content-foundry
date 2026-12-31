@@ -3,6 +3,7 @@ package foundry.domainlayer.provider.adapter.out.fake
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.provider.domain.model.Artifact
 import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.FAKE_MAX_VIDEO_MS
 import foundry.domainlayer.provider.domain.model.ImageInput
 import foundry.domainlayer.provider.domain.model.PreparedRequest
 import foundry.domainlayer.provider.domain.model.ProviderRejectedException
@@ -86,8 +87,8 @@ class FakeProvider(
             prepared(request, BigDecimal(1), UsageUnit.IMAGES)
         }
         is VideoInput -> {
-            require(input.width == VIDEO_WIDTH && input.height == VIDEO_HEIGHT && input.durationMs in 1..MAX_VIDEO_MS) {
-                "가짜 공급사의 영상은 ${VIDEO_WIDTH}x$VIDEO_HEIGHT, 최대 ${MAX_VIDEO_MS}ms 입니다"
+            require(input.width == VIDEO_WIDTH && input.height == VIDEO_HEIGHT && input.durationMs in 1..FAKE_MAX_VIDEO_MS) {
+                "가짜 공급사의 영상은 ${VIDEO_WIDTH}x$VIDEO_HEIGHT, 최대 ${FAKE_MAX_VIDEO_MS}ms 입니다"
             }
             val seconds = input.durationMs.toBigDecimal().movePointLeft(3).setScale(0, RoundingMode.CEILING)
             prepared(request, seconds, UsageUnit.SECONDS)
@@ -185,7 +186,7 @@ class FakeProvider(
     private fun video(seed: String): Artifact {
         val mark = seed.toByteArray()
         val free = ByteBuffer.allocate(8 + mark.size).putInt(8 + mark.size).put("free".toByteArray()).put(mark)
-        return Artifact("video/mp4", scene + free.array(), MAX_VIDEO_MS)
+        return Artifact("video/mp4", scene + free.array(), FAKE_MAX_VIDEO_MS)
     }
 
     /** 48kHz 16비트 모노 무음. 길이는 speech 의 FakeSpeech 와 같게 200ms 에 글자마다 100ms 를 더한다. */
@@ -223,7 +224,6 @@ class FakeProvider(
         const val MAX_IMAGE_SIDE = 4_096
         const val VIDEO_WIDTH = 720
         const val VIDEO_HEIGHT = 1280
-        const val MAX_VIDEO_MS = 15_000
 
         /** 720x1280, 30fps, 15초, H.264, 소리 없음. */
         val scene: ByteArray by lazy {
