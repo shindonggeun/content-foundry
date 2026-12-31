@@ -14,6 +14,7 @@ import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
 import foundry.domainlayer.content.domain.model.NewScriptDecision
+import foundry.domainlayer.content.domain.model.SeenDecision
 import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.Job
@@ -47,7 +48,10 @@ import java.util.UUID
 /** 접수를 거절할 때 한 번에 알리는 이유의 수. */
 private const val MAX_PROBLEMS = 20
 
-/** 사람이 확인한 네 대상의 버전과 해시, 그때의 제작 설정. 주제는 버전이 없다. 형식은 부르는 쪽이 검증한다. */
+/**
+ * 사람이 확인한 네 대상의 버전과 해시, 그때의 제작 설정. 주제는 버전이 없다. 형식은 부르는 쪽이 검증한다.
+ * [lastScriptDecision] 이 null 이면 무엇을 봤는지 보내지 않은 것이라 비교하지 않는다.
+ */
 class ReviewedTargets(
     val topicHash: String,
     val researchRevision: Int,
@@ -56,6 +60,7 @@ class ReviewedTargets(
     val scriptHash: String,
     val productionHash: String,
     val productionSettingsVersion: Int,
+    val lastScriptDecision: SeenDecision? = null,
 )
 
 /** [finished] 면 완성본이 있다. 완성본을 적고 작업을 끝내기 전에 멈추면 [job] 은 실패로 남을 수 있다. */
@@ -63,9 +68,12 @@ class AcceptedProduction(val production: Production, val job: Job, val finished:
 
 /**
  * 지금 확인하면 승인할 것과 지금 제작.
+ * @param lastScriptDecisionId 현재 대본의 마지막 결정. 승인도 반려도 무효가 된 승인도 된다
  * @param acceptanceOn 이 환경이 접수를 받는지. 받는 환경에서도 제작을 정지했으면 접수하지 않는다
  */
-class FirstReviewView(val review: ProductionReview, val current: CurrentProduction?, val acceptanceOn: Boolean)
+class FirstReviewView(
+    val review: ProductionReview, val lastScriptDecisionId: UUID?, val current: CurrentProduction?, val acceptanceOn: Boolean,
+)
 
 /** 콘텐츠의 지금 제작. [valid] 가 아니면 확인한 뒤 내용이나 승인이 바뀌어 더 진행하지 않는다. [job] 은 마지막 합성 작업이다. */
 class CurrentProduction(val production: Production, val valid: Boolean, val finished: Boolean, val job: Job)
@@ -102,7 +110,8 @@ class FirstReviews(
             // 제작과 첫 작업은 한 트랜잭션에 적는다
             CurrentProduction(it, productions.peekStop(it) == null, rendering.isFinished(it), jobsOf(it).last())
         }
-        return FirstReviewView(review, current, acceptance.isOn())
+        val lastScriptDecision = scripts.list(actor, review.targets.script.id).items.firstOrNull()
+        return FirstReviewView(review, lastScriptDecision?.id, current, acceptance.isOn())
     }
 
     /**
@@ -112,7 +121,8 @@ class FirstReviews(
      * 중이거나 만들었으면 그 제작을 돌려준다. 유효하지 않으면 그 제작의 작업을 취소하고 새 제작을 만든다.
      * @throws foundry.global.error.ResourceNotFoundException 콘텐츠가 없거나 채널의 멤버가 아니다
      * @throws foundry.global.error.ActionNotAllowedException 승인할 수 있는 역할이 아니다
-     * @throws ApprovalStaleException 확인한 뒤 네 대상이나 제작 설정이 바뀌었거나, 유효한 근거 승인이 없다
+     * @throws ApprovalStaleException 확인한 뒤 네 대상이나 제작 설정이 바뀌었거나, 유효한 근거 승인이 없다. 대본을 함께 승인하는데
+     *   본 뒤에 내린 대본 결정이 있는 것도 같다
      * @throws ContentStateConflictException 대본 검수를 요청하지 않았거나 최종 승인을 지났다. 보관했으면 DB 가 거절한다
      * @throws UnprocessableRequestException 이대로는 완성본을 만들 수 없다
      * @throws JobStateConflictException 제작을 정지했거나 이 환경이 아직 합성을 받지 않는다
@@ -184,11 +194,14 @@ class FirstReviews(
         return review.copy(problems = rendering.findProblems(content.channelId, review.scenes, review.captionPresetId))
     }
 
-    /** 콘텐츠가 `ASSETS_PENDING` 이 된다. 사람이 본 설정 버전을 넘겨, 그 사이 바뀐 설정을 고정하지 않는다. */
+    /**
+     * 콘텐츠가 `ASSETS_PENDING` 이 된다. 사람이 본 설정 버전과 마지막 결정을 넘겨, 그 사이 바뀐 설정을 고정하거나 못 본 반려를
+     * 덮지 않는다.
+     */
     private fun approveScript(actor: Actor, content: Content, reviewed: ReviewedTargets, traceId: String): UUID {
         val decision = NewScriptDecision(
             ApprovalDecision.APPROVE, reviewed.revisionNo, reviewed.scriptHash, notes = null,
-            productionSettingsVersion = reviewed.productionSettingsVersion,
+            productionSettingsVersion = reviewed.productionSettingsVersion, lastDecision = reviewed.lastScriptDecision,
         )
         val revision = checkNotNull(content.currentRevision).id
         return scripts.record(actor, content.channelId, content.id, revision, decision, traceId).id

@@ -3033,7 +3033,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
           $ref: '#/components/responses/Conflict'
-          description: 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT, 보관했거나 대본이 없거나 검수를 요청하지 않았거나 최종 승인을 지났으면 CONTENT_STATE_CONFLICT, 보낸 값이 지금과 다르거나 유효한 근거 승인이 없으면 APPROVAL_STALE, 제작을 정지했거나 이 환경이 아직 합성을 받지 않으면 JOB_STATE_CONFLICT. 이 순서로 본다
+          description: 같은 요청 키를 다른 요청에 쓰면 IDEMPOTENCY_CONFLICT, 보관했거나 대본이 없거나 검수를 요청하지 않았거나 최종 승인을 지났으면 CONTENT_STATE_CONFLICT, 보낸 값이 지금과 다르거나 유효한 근거 승인이 없으면 APPROVAL_STALE, 제작을 정지했거나 이 환경이 아직 합성을 받지 않으면 JOB_STATE_CONFLICT. 이 순서로 본다. lastScriptDecisionId 만 대본을 승인할 때 비교하므로 422 와 JOB_STATE_CONFLICT 보다 뒤다
         '422':
           $ref: '#/components/responses/Unprocessable'
           description: problems 가 있어 완성본을 만들 수 없음. UNPROCESSABLE_REQUEST 이고 details 의 path 는 장면의 문제면 /scenes/장면 번호(1 부터), 제작 전체의 문제면 contentId 다. 고친 뒤 같은 요청 키로 다시 보낼 수 있다
@@ -6177,7 +6177,7 @@ components:
     FirstReview:
       type: object
       additionalProperties: false
-      required: [topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, currentProduction, acceptanceEnabled]
+      required: [topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, lastScriptDecisionId, currentProduction, acceptanceEnabled]
       properties:
         topic: { $ref: '#/components/schemas/FirstReviewTopic' }
         evidence:
@@ -6218,6 +6218,9 @@ components:
             properties:
               sceneNo: { description: 1 부터 센 장면 번호. 제작 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
               reason: { type: string }
+        lastScriptDecisionId:
+          description: 현재 revision 의 대본에 마지막으로 내린 결정. 반려나 무효가 된 승인일 수 있다. 결정이 없으면 null. script.approvalId 가 없는데 이 값이 있으면 listScriptApprovals 로 그 결정을 보여 준 뒤 접수에 그대로 보낸다
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
         currentProduction:
           description: 이 콘텐츠의 가장 새 제작. 접수한 적이 없으면 null
           oneOf:
@@ -6278,6 +6281,9 @@ components:
         scriptHash: { description: script.subjectHash, $ref: '#/components/schemas/Sha256' }
         productionHash: { description: production.subjectHash, $ref: '#/components/schemas/Sha256' }
         productionSettingsVersion: { type: integer, minimum: 1 }
+        lastScriptDecisionId:
+          description: 확인하면서 본 lastScriptDecisionId. 접수가 대본도 승인할 때 지금의 마지막 결정과 다르면 409 APPROVAL_STALE. null 은 결정이 없는 것을 봤다는 뜻이고 보내지 않은 것과 다르다. 보내지 않으면 비교하지 않으므로 화면은 null 도 빼지 않고 보낸다
+          oneOf: [{ $ref: '#/components/schemas/Uuid' }, { type: 'null' }]
     AcceptedProduction:
       type: object
       additionalProperties: false

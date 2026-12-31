@@ -8,6 +8,7 @@ import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ContentState
+import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.support.Contracts
@@ -193,10 +194,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
     /** 검수를 기다리는 대본은 접수가 함께 승인한다. */
     @Test
     fun `a script waiting for review is approved together`() {
-        val revision = mine.script.edit()
-        jdbc.sql("SELECT id FROM scenes WHERE revision_id = ?").param(revision.id).query(UUID::class.java).list()
-            .forEach { mine.link(checkNotNull(it)) }
-        jdbc.setContentState(mine.content, ContentState.AWAITING_SCRIPT_REVIEW)
+        val revision = waitForReview()
         val review = review()
         assertEquals(true, review["script"]["approvalId"].isNull)
 
@@ -210,6 +208,48 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         assertEquals(ContentState.RENDER_READY, state())
         assertEquals(1, jdbc.count("approvals WHERE kind = 'SCRIPT' AND subject_id = ? AND decision = 'APPROVE'", revision.id))
         assertEquals(false, review()["script"]["approvalId"].isNull)
+    }
+
+    /** 고치지 않고 다시 요청하면 revision 과 해시가 같다. 반려하기 전에 화면을 연 사람의 접수는 본 결정이 달라 막힌다. */
+    @Test
+    fun `an acceptance that did not see the rejection records nothing`() {
+        val revision = waitForReview()
+        assertEquals(true, review()["lastScriptDecisionId"].isNull)
+        val rejected = mine.script.decide(revision, ApprovalDecision.REJECT)
+        jdbc.setContentState(mine.content, ContentState.AWAITING_SCRIPT_REVIEW)
+        assertEquals("$rejected" to true, review().let { it["lastScriptDecisionId"].asString() to it["script"]["approvalId"].isNull })
+
+        val key = randomKey()
+        fun acceptAfter(last: Any?, key: String = randomKey()) = approve(seen() + ("lastScriptDecisionId" to last), key)
+        listOf(null, "${UUID.randomUUID()}").forEach { assertError(409, "APPROVAL_STALE", acceptAfter(it, key)) }
+        assertError(400, "VALIDATION_FAILED", acceptAfter("1-1-1-1-1"), "/lastScriptDecisionId")
+        assertEquals(ContentState.AWAITING_SCRIPT_REVIEW, state())
+        assertEquals(1, jdbc.count("approvals WHERE subject_id = ?", revision.id))
+        assertStarted(productions = 0, jobs = 0)
+
+        val accepted = acceptAfter("$rejected", key).accepted()
+        assertEquals(ContentState.RENDER_READY, state())
+        review().let { assertEquals(it["script"]["approvalId"], it["lastScriptDecisionId"]) }
+        // 접수한 제작을 답할 때는 대본을 승인하지 않으므로 비교하지 않는다
+        assertEquals(accepted, acceptAfter(null).accepted())
+        assertStarted(productions = 1, jobs = 1)
+    }
+
+    /** 유효한 승인은 그대로 묶는다. 그사이 다른 사람이 승인했어도 덮을 결정이 없다. */
+    @Test
+    fun `an approved script is accepted whatever decision was seen`() {
+        assertEquals(false, review()["script"]["approvalId"].isNull)
+        approve(seen() + ("lastScriptDecisionId" to null)).accepted()
+        assertStarted(productions = 1, jobs = 1)
+    }
+
+    /** 이 값을 모르는 화면의 접수는 전과 같다. */
+    @Test
+    fun `an acceptance that does not say what it saw is not compared`() {
+        mine.script.decide(waitForReview(), ApprovalDecision.REJECT)
+        jdbc.setContentState(mine.content, ContentState.AWAITING_SCRIPT_REVIEW)
+        accept()
+        assertStarted(productions = 1, jobs = 1)
     }
 
     /** P3-51. 상태를 SQL 로 바꾸지 않고, 손으로 쓴 대본이 검수 요청을 거쳐 합성까지 접수된다. */
@@ -431,7 +471,14 @@ class FirstReviewApiPostgresTest @Autowired constructor(
 
     private fun review(path: String = this.path): JsonNode = request(port, "GET", "$path/first-review", *session.headers).json(200, "FirstReview")
 
-    /** 지금 화면에 보이는 값. */
+    /** 새 대본을 써서 장면마다 영상을 연결하고 검수를 기다리게 한다. */
+    private fun waitForReview(): RevisionSummary = mine.script.edit().also { revision ->
+        jdbc.sql("SELECT id FROM scenes WHERE revision_id = ?").param(revision.id).query(UUID::class.java).list()
+            .forEach { mine.link(checkNotNull(it)) }
+        jdbc.setContentState(mine.content, ContentState.AWAITING_SCRIPT_REVIEW)
+    }
+
+    /** 지금 화면이 보내는 값. */
     private fun seen(path: String = this.path): Map<String, Any> = review(path).let {
         assertEquals(VoiceSource.SCENE_VIDEO.name, it["voiceSource"].asString())
         mapOf(
@@ -446,7 +493,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
     }
 
     private fun approve(
-        body: Map<String, Any>, key: String = randomKey(), session: TestSession = this.session, path: String = this.path,
+        body: Map<String, Any?>, key: String = randomKey(), session: TestSession = this.session, path: String = this.path,
     ) = request(
         port, "POST", "$path/first-approvals", *session.headers, "Idempotency-Key", key, body = Contracts.json.writeValueAsString(body),
     )
