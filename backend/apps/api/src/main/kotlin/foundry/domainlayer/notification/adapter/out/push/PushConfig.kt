@@ -6,6 +6,7 @@ import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.port.out.PushStore
 import foundry.domainlayer.notification.application.service.NotificationRetention
 import foundry.domainlayer.notification.application.service.PushDispatcher
+import foundry.domainlayer.notification.application.service.StopNotices
 import foundry.global.metrics.ExternalCallMetrics
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
@@ -53,6 +54,7 @@ class PushConfig {
     @Bean
     fun pushLoop(
         push: PushStore,
+        stops: StopNotices,
         retention: NotificationRetention,
         vapid: VapidProperties,
         settings: PushSettings,
@@ -63,7 +65,7 @@ class PushConfig {
             val gateway = MeteredPushGateway(webPushGateway(signer, settings.requestTimeout), calls)
             PushDispatcher(push, gateway, signer.keyId, settings.claimTtl)
         }
-        return PushLoop(dispatcher, settings.pollInterval, retention::purge)
+        return PushLoop(dispatcher, settings.pollInterval, stops::scan, retention::purge)
     }
 }
 

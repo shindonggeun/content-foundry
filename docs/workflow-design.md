@@ -1,6 +1,6 @@
 # Kafka 기반 비동기 워크플로 설계
 
-전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구, 잃은 결합 복구, 예약 소재 수집의 접수, 푸시 전송, 오래된 알림 정리로 한정한다.
+전달은 at-least-once다. 작업의 논리적 유일성은 PostgreSQL에 기록하고, 재전달·중복·완료 순서 변경을 정상 입력으로 처리한다. 일반 작업은 Kafka로 배정하며, DB 스케줄러의 범위는 outbox relay, due retry, 만료 lease 복구, 잃은 결합 복구, 예약 소재 수집의 접수, 푸시 전송, 멈춘 제작의 알림, 오래된 알림 정리로 한정한다.
 
 ## 토픽과 병렬 실행
 
@@ -233,7 +233,19 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 
 DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다음 레코드로 간다. 중복은 inbox와 `notifications.event_id`의 유일 제약이 막는다. 계정 단위 알림은 Kafka와 inbox를 거치지 않고 알림은 90일 뒤 지우므로, 그보다 오래된 `eventId`로 다시 요청하면 알림이 새로 생긴다.
 
-푸시는 스레드 하나가 2초마다 보낼 행을 한 건씩 claim해 트랜잭션 밖에서 보낸다. claim은 60초 뒤 만료되고, 결과는 claim이 그대로일 때만 적는다. 푸시가 실패해도 알림함과 작업은 영향을 받지 않는다.
+멈춘 제작(`PRODUCTION_STOPPED`)은 요청을 받지 않는다. `orchestrator`가 10초마다 커밋된 상태를 읽어 알림과 전송 행을 직접 적는다([ADR-101](decisions.md)). 잠그지 않고 읽고, 알림 하나를 한 트랜잭션에 적는다. 적지 못한 것은 다음 주기에 다시 찾고 나머지는 이어 간다.
+
+| 알리는 것 | 기준 | 대상 |
+| --- | --- | --- |
+| 콘텐츠의 멈춤 | revision이 대상인 작업이 `FAILED`나 `NEEDS_RECONCILIATION`. 접수한 지 7일, 멈춘 지 24시간 안 | `CONTENT` |
+| 채널의 자동 정지 | [스스로 정지한](production-pause-policy.md#스스로-정지하는-기준) 채널이 아직 정지 중. 정지한 지 24시간 안 | `NONE` |
+
+- **묶기**: 콘텐츠마다 앞 알림 뒤에 멈춘 것을 모아 한 건을 적는다. 마지막으로 멈춘 지 60초가 지났거나, 처음 멈춘 지 5분이 지났을 때다.
+- **알리지 않는 것**: 사람이 한 일의 결과(`AutoPauseRule.HUMAN_CAUSED_ERRORS`의 다섯 코드), 멈춘 뒤 같은 콘텐츠에 revision 작업을 새로 접수한 것, 완성본(`renders`)을 적고 끝내지 못한 합성, 사람이 한 정지. `BUDGET_*`로 실패한 작업은 사람이 다시 내야 해서 알린다. `BLOCKED`, `CANCELLED`, `RETRY_WAIT`은 멈춤으로 보지 않는다.
+- **한 번만**: `eventId`를 콘텐츠와 앞 알림의 ID, 또는 정지 상태의 ID와 revision에서 만든다. 스캔이 겹쳐도 `notifications.event_id`가 한 건만 받는다. 앞 알림을 적는 동안 커밋된 멈춤은 그 알림에 든 것으로 보고 다시 알리지 않는다.
+- **시각**: `occurredAt`은 묶은 것 가운데 마지막으로 멈춘 시각이나 정지한 시각이다. 그래서 `orchestrator`가 꺼져 있다가 늦게 알려도 푸시는 멈춘 지 24시간까지만 나간다.
+
+푸시는 스레드 하나가 2초마다 보낼 행을 한 건씩 claim해 트랜잭션 밖에서 보낸다. 멈춘 제작의 스캔과 오래된 알림의 정리도 이 스레드가 따로 예약해 돌고, 하나가 실패해도 나머지는 이어진다. 밀린 푸시를 보내는 동안에는 스캔이 늦어진다. claim은 60초 뒤 만료되고, 결과는 claim이 그대로일 때만 적는다. 푸시가 실패해도 알림함과 작업은 영향을 받지 않는다.
 
 | 상태 | 뜻 |
 | --- | --- |
@@ -308,7 +320,7 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 ### 지금 구현된 범위
 
-- 알림을 요청하는 코드는 예산의 `QUOTA_OR_CREDIT`과 완성본 저장의 `SECOND_REVIEW_READY` 둘이다. 다른 종류의 요청은 각 기능의 이슈가 넣는다.
+- 알림을 만드는 코드는 예산의 `QUOTA_OR_CREDIT`, 완성본 저장의 `SECOND_REVIEW_READY`, `orchestrator`가 직접 적는 [`PRODUCTION_STOPPED`](#알림-요청) 셋이다. Kafka로 요청하는 것은 `SECOND_REVIEW_READY`뿐이다. 다른 종류는 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET`, `TOPIC_RESEARCH` 다섯이다. `NARRATION_LINE`([줄 음성](speech-narration.md#작업))과 `SCENE_ASSET`([장면 작업](first-approval-production-plan.md#장면-작업))은 저장소를 설정한 worker만 받는다. `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `TOPIC_RESEARCH`는 `RESEARCH_RUN_ON=worker`이고 검색이 켜진 worker만 받는다. API는 [접수를 켰을 때만](speech-narration.md#접수-켜기와-끄기) `NARRATION_LINE`을 만들고, [장면을 만드는 환경](first-approval-production-plan.md#장면-작업의-접수)에서만 `SCENE_ASSET`을 만든다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
 - 외부 효과가 있는 작업 종류는 `NARRATION_LINE`, `SCENE_ASSET`, `TOPIC_RESEARCH`다. `NARRATION_LINE`과 `SCENE_ASSET`의 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.

@@ -30,7 +30,7 @@ class NotificationIntake(private val notifications: NotificationStore, private v
     }
 
     /**
-     * Kafka 를 거치지 않는 요청. 다른 기능은 [NotificationRequests.requestAccountWide] 를 부른다.
+     * Kafka 를 거치지 않는 요청. 다른 기능은 [NotificationRequests.requestAccountWide] 를, 멈춘 제작은 [StopNotices] 를 거친다.
      * 같은 `eventId` 의 알림이 이미 있으면 false.
      */
     @Transactional(propagation = Propagation.MANDATORY)

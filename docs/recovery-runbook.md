@@ -74,7 +74,7 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 
 | 증상 | 확인 및 조치 |
 | --- | --- |
-| 알림함에도 없음 | 요청이 `outbox_events`에서 `SENT`인지, `notification-v1` 그룹의 lag가 줄어드는지, `orchestrator`가 떠 있는지 확인한다. 토픽이나 그룹 권한이 없으면 Infra 레포에서 더한다. relay를 작업 명령과 함께 쓰므로 이 상태로 요청이 쌓이면 작업 명령까지 멈출 수 있다 |
+| 알림함에도 없음 | [멈춘 제작](#멈춘-제작의-알림-미리-보기)의 알림이면 따로 본다. 아니면 요청이 `outbox_events`에서 `SENT`인지, `notification-v1` 그룹의 lag가 줄어드는지, `orchestrator`가 떠 있는지 확인한다. 토픽이나 그룹 권한이 없으면 Infra 레포에서 더한다. relay를 작업 명령과 함께 쓰므로 이 상태로 요청이 쌓이면 작업 명령까지 멈출 수 있다 |
 | lag는 없는데 알림이 없음 | `SELECT reason, count(*) FROM inbox_events WHERE consumer_role = 'notification-v1' AND outcome = 'IGNORED' GROUP BY reason`으로 이유를 본다. 뜻은 [알림 요청](workflow-design.md#알림-요청)에 있다. 넘긴 요청은 다시 처리하지 않으므로 원인을 고친 뒤 새 `eventId`로 요청한다 |
 | lag가 줄지 않음 | `알림 요청을 처리하지 못해 다시 시도합니다` 로그의 원인을 고친다. 보통 DB 연결이다. offset은 옮기지 않는다 |
 | 알림함에는 있는데 푸시가 없음 | `SELECT status, last_error, count(*) FROM push_deliveries GROUP BY status, last_error`로 본다. 행이 없으면 등록된 기기가 없거나 알림 뒤에 등록한 것이다 |
@@ -87,6 +87,26 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 `push_subscriptions`의 `endpoint`, `p256dh`, `auth`는 그 기기로 푸시를 보낼 수 있는 값이라 기록이나 이슈에 붙이지 않는다. 기기는 구독 ID로 가리킨다.
 
 알림을 보내는 기능은 Infra 레포에서 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 만든 뒤에 배포한다. 완성본을 합성하는 worker가 `SECOND_REVIEW_READY`를 이 토픽으로 보낸다. 토픽이나 orchestrator의 `Write`가 없으면 알림이 `outbox_events`에 `PENDING`으로 남는다. 토픽이 없으면 다른 명령의 발행도 묶음마다 5초 늦어지고, 그런 행이 240개쯤 쌓이면 [멈춘다](workflow-design.md#relay).
+
+### 멈춘 제작의 알림 미리 보기
+
+`PRODUCTION_STOPPED`는 Kafka를 거치지 않으므로 위 표의 outbox와 lag에는 나타나지 않는다. 오지 않으면 `orchestrator`가 떠 있는지, `push` 스레드의 WARN이 있는지, [기준](workflow-design.md#알림-요청)에 드는 멈춤인지 본다.
+
+이 기능을 넣은 `orchestrator`를 처음 띄우면 지난 24시간에 멈춘 콘텐츠마다, 그 사이 스스로 정지해 아직 정지 중인 채널마다 알림이 한 건씩 나간다. 배포하기 전에 아래로 본다. 읽기만 한다. 줄 수가 콘텐츠의 알림 수다.
+
+```sql
+SELECT j.channel_id, r.content_id, count(*), min(j.updated_at), max(j.updated_at),
+       array_agg(DISTINCT j.type || ' ' || j.status || ' ' || COALESCE(j.last_error_code, '-')) AS stops
+FROM jobs j JOIN content_revisions r ON r.id = j.revision_id
+WHERE j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
+  AND j.created_at > CURRENT_TIMESTAMP - INTERVAL '7 days' AND j.updated_at > CURRENT_TIMESTAMP - INTERVAL '24 hours'
+  AND COALESCE(j.last_error_code, '') NOT IN
+      ('PRODUCTION_PAUSED', 'APPROVAL_STALE', 'PRODUCTION_SUPERSEDED', 'NARRATION_PLAN_OUTDATED', 'CANCEL_REQUESTED')
+  AND NOT EXISTS (SELECT 1 FROM renders f WHERE f.job_id = j.id)
+  AND NOT EXISTS (SELECT 1 FROM content_revisions o JOIN jobs later ON later.revision_id = o.id
+                  WHERE o.content_id = r.content_id AND later.created_at > j.updated_at)
+GROUP BY j.channel_id, r.content_id ORDER BY max(j.updated_at) DESC;
+```
 
 ### VAPID 키 만들기와 교체
 
