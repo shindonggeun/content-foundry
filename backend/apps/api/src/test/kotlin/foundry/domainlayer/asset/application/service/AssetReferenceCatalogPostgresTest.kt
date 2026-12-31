@@ -22,6 +22,7 @@ class AssetReferenceCatalogPostgresTest @Autowired constructor(private val jdbc:
         "narration_lines.asset_id",
         "claim_evidence_assets.asset_id",
         "renders.asset_id",
+        "scene_assets.asset_id",
     )
 
     /** 외래 키가 없어 파일을 붙잡지 않는 열과 그 이유. */

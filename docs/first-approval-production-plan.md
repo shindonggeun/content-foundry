@@ -94,6 +94,49 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 
 접수부터 완성본까지는 `FirstReviewToVideoTest`가 세 역할을 따로 띄워 잇는다. 시험의 실행기는 가짜이고, 실제 Remotion으로 확인한 결과는 그 PR에 적는다([P3-46](verification-plan.md)).
 
+## 장면 작업
+
+앱이 만든 음성으로 하는 제작에서 장면의 그림이나 영상 하나를 만든다([ADR-088](decisions.md)). 작업 종류는 `SCENE_ASSET`이고 대상은 revision이다. **이 작업을 만드는 접수와 결과를 읽는 합성은 아직 없다.** 가짜 공급사만 쓴다.
+
+| 입력 | 값 |
+| --- | --- |
+| `productionId`, `sceneId` | 제작과 그 대본의 장면 |
+| `step` | `IMAGE`나 `VIDEO` |
+| `round` | 이 장면의 이 단계에서 몇 번째 작업인지 |
+| `accountId` | 값을 치를 공급사 계정 |
+
+작업 ID는 `round`까지, 파일 ID는 `round`를 뺀 값으로 정한다. 그래서 다시 접수해도 앞에서 만든 파일을 찾는다. 규칙은 `SceneAssetJob`에 있다.
+
+1. 작업의 제작과 장면을 읽는다. `scene_assets`에 이 장면의 이 단계가 있으면 성공으로 끝낸다.
+2. 정한 자리에 파일이 있으면 앞 실행이 만든 것이다. 형식과 길이를 보고 5로 간다.
+3. 그림은 장면의 `image_prompt`를, 영상은 `video_prompt`와 이 제작에서 만든 그림을 720x1280으로 준비한다. 영상 길이는 승인한 장면 길이다. 모의 공급사인지 보고, `contents`, `topics`, 작업 순서로 잠가 `findStop`과 lease, 다음 `round`를 확인한다.
+4. `ProviderCalls`로 보내고 2초마다 5분까지 묻는다.
+5. 트랜잭션 밖에서 파일을 저장한 뒤, 한 트랜잭션에서 lease를 확인하고 `assets`와 `scene_assets`를 적는다. `assets.duration_ms`는 요청한 값이 아니라 파일의 실제 길이다. 렌더가 둘이 다르면 거절한다.
+
+| 멈추거나 바뀐 때 | 결과 |
+| --- | --- |
+| 보내기 전에 worker가 죽음 | lease 만료 뒤 `NEEDS_RECONCILIATION`. 보낸 것이 없어 OWNER가 다시 내면 처음부터 한다 |
+| 보내기 전의 DB·저장소 오류 | `SCENE_UNAVAILABLE`로 재시도한다. 예산을 예약하는 중의 DB 오류나 없는 계정은 보낸 것이 없어도 `NEEDS_RECONCILIATION`이다 |
+| 저장하는 도중 회수나 종료의 interrupt | 한 번 더 저장한다. 행은 적지 않고 다음 실행이 그 파일을 쓴다 |
+| 쓸 수 있는 결과인데 사용량을 모름 | 결과를 적고 성공한다. 요청과 예약은 대조할 때까지 열려 있다 |
+| 제출 표시를 커밋한 뒤 죽음, 응답 유실, 5분 안에 끝나지 않음 | `NEEDS_RECONCILIATION`. 스스로 다시 보내지 않는다. 다시 내면 공급사가 요청 키로 찾아 줄 때만 이어 받고, 못 찾으면 다시 사람을 기다린다. 가짜 공급사는 접수 기록을 메모리에만 둬 worker가 재시작하면 찾지 못한다 |
+| 정산한 뒤 파일을 저장하지 못함, 저장소의 응답 유실 | `NEEDS_RECONCILIATION`. 다시 내면 저장된 파일을 먼저 찾는다. 파일도 없고 공급사도 결과를 잊었으면 한 번 더 산다. 그 실행이 보내기 전에 일시 오류로 끝나면 자동 재시도가 산다. 사람이 한 번 다시 낼 때 많아야 한 번이다 |
+| 파일을 저장하고 행을 적기 전에 죽음 | `NEEDS_RECONCILIATION`. 다시 내면 저장한 파일을 쓰고 다시 사지 않는다. 죽지 않고 DB만 실패했으면 `SCENE_NOT_SAVED`로 스스로 재시도한다 |
+| 행을 커밋하고 작업을 끝내기 전에 죽음 | `NEEDS_RECONCILIATION`이지만 결과는 있다. 다시 내면 1번에서 끝난다 |
+| 공급사가 접수한 뒤 실패로 끝내고 정산까지 됨 | `SCENE_GENERATION_FAILED`. 이 제작의 이 장면에서 처음이면 `scene_regenerations`와 `RETRY_WAIT`를 함께 적고 한 번 더 보낸다. 그림과 영상을 합쳐 한 번이다. 이미 썼거나 시도를 다 썼으면 `FAILED`다 |
+| 공급사의 거절, 제작 정지, 예산 부족 | 거절과 정지는 재시도하고 예산 부족은 `FAILED`다. 접수된 요청이 없어 다시 만든 것으로 세지 않는다 |
+| 형식이 다르거나, 길이가 없거나 장면보다 짧은 결과 | `SCENE_RESULT_UNUSABLE`로 끝내고 파일을 저장하지 않는다. 같은 요청이라 스스로 다시 사지 않는다. 사용량까지 모르면 `NEEDS_RECONCILIATION`이다 |
+| 자리에 있는 파일이 쓸 수 없음 | `SCENE_FILE_UNREADABLE`. 같은 자리에 다시 저장할 수 없어 사람이 확인한다 |
+| 보내기 전에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 끝내고 보내지 않는다 |
+| 보낸 뒤에 바뀜 | 만든 것은 그 제작의 결과로 적고 성공한다. 새 제작은 그것을 쓰지 않고 새로 만든다 |
+| 실패한 작업을 다시 접수한 뒤 그 앞 작업을 재시도함 | 다음 `round`가 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다 |
+| 실행 중에 lease를 잃거나 취소됨 | 행을 적지 않는다. 이미 저장한 파일은 다음 실행이 쓴다 |
+| 문구가 비었거나, 그림이 없거나, 모의 공급사가 아니거나, 공급사가 받지 않는 입력 | `SCENE_PROMPT_MISSING`, `SCENE_IMAGE_MISSING`, `SCENE_PROVIDER_MISMATCH`. 보내지 않는다. 가짜 공급사는 15초가 넘는 장면을 받지 않는다 |
+
+사람이 다시 낸 작업의 앞 요청이 아직 열려 있으면 위의 실패와 재시도 대신 `NEEDS_RECONCILIATION`으로 남긴다. 저장소를 설정하지 않은 worker는 구독하지 않고 작업은 `READY`로 남는다. 만든 파일은 앞 제작의 것이 돼도 삭제 확인에서 `SCENE_ASSET`으로 막힌다.
+
+V40은 `scene_assets`와 `scene_regenerations`를 만들고 둘 다 추가만 할 수 있다. 다른 제작·장면·단계의 작업이 만든 결과, 확정하지 않았거나 모의가 아닌 파일은 `scene_assets_follow_production`과 `scene_assets_asset_is_generated`가 거절한다.
+
 ## 합성 작업
 
 `RENDER_FINAL`의 입력은 `productionId`와 몇 번째 작업인지다. `FinalRenderHandler`가 제작 하나를 완성본 하나로 만든다. 렌더는 트랜잭션 밖에서 하고 앞뒤의 짧은 트랜잭션이 유효한지 확인한다.

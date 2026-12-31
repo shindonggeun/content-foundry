@@ -2,6 +2,7 @@ package foundry.support
 
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.SceneDraft
+import java.util.UUID
 
 /** 장면 둘짜리 내용. 첫 장면은 이미지, 둘째 장면은 영상 프롬프트만 있다. */
 val sampleDraft = RevisionDraft(
@@ -25,3 +26,11 @@ val sampleDraft = RevisionDraft(
 /** [index] 번째 장면만 바꾼 내용. */
 fun RevisionDraft.withScene(index: Int, change: SceneDraft.() -> SceneDraft): RevisionDraft =
     copy(scenes = scenes.mapIndexed { i, scene -> if (i == index) scene.change() else scene })
+
+/** 장면마다 그림과 영상의 문구가 모두 있는 [sampleDraft]. */
+fun scenePromptDraft(): RevisionDraft = sampleDraft.copy(
+    title = "제목 ${UUID.randomUUID()}",
+    scenes = sampleDraft.scenes.mapIndexed { index, scene ->
+        scene.copy(imagePrompt = "picture ${index + 1}", videoPrompt = "motion ${index + 1}")
+    },
+)

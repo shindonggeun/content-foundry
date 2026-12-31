@@ -16,7 +16,7 @@
 - `AssetReferenceCatalogPostgresTest`가 DB 카탈로그의 외래 키를 조회 범위와 비교한다. 새 표가 파일을 가리키는데 조회에 넣지 않았거나, `CASCADE`·`SET NULL`·`DEFERRABLE`로 걸면 실패한다.
 - 외래 키 없이 파일을 적는 열은 이름을 `asset_id`나 `asset_ids`로 끝내고, 붙잡지 않는 이유를 같은 시험에 적는다. JSON 안의 파일 ID는 붙잡지 않는다.
 
-## PostgreSQL 조회 범위 (V38 기준)
+## PostgreSQL 조회 범위 (V40 기준)
 
 | 종류 | 확인 경로와 반환 ID |
 | --- | --- |
@@ -26,6 +26,7 @@
 | SOUND_PLAN | 해당 트랙을 sound_plan_items에서 사용한 계획 ID. 반복 재생은 한 계획으로 센다. |
 | CLAIM_EVIDENCE | claim_evidence_assets(V31)에서 봉인된 조사 회차의 근거와 파일을 잇는 행 ID |
 | NARRATION_LINE | narration_lines.asset_id로 연결된 줄 음성 ID. 줄 음성은 지우지 않고 다음 대본이 다시 쓰므로 지금 쓰는 트랙이 없어도 포함한다. |
+| SCENE_ASSET | `scene_assets.asset_id`가 가리키는, 앱이 만든 장면의 그림이나 영상의 ID. 앞 제작의 것도 포함한다. |
 | RENDER_OUTPUT | `renders.asset_id`가 가리키는 완성본의 ID |
 | ACTIVE_RENDER | 아직 끝나지 않은 같은 채널의 최종 렌더 작업 ID |
 | RENDER_INPUT_UNVERIFIED | 업로드 뒤 이 채널에서 저장한 완성본의 ID. 과거 입력의 파일 목록을 확인할 수 없으면 삭제를 보류한다. |

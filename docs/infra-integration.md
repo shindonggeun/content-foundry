@@ -168,7 +168,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 [담당 경로와 선행 조건](infra-ownership.md#배포와-공유-자원)을 기준으로 기존 설정과 필요한 차이만 요청한다.
 
-- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API 4개, worker 9개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 28개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
+- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API 4개, worker 12개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 31개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
 - API와 화면만 신뢰 프록시 대역을 공유한다. API는 호스트에 공개하지 않고, 화면 포트는 nginx에서만 닿아야 한다. 같은 서버의 다른 컨테이너에서도 차단을 확인한다. 우회 접속은 로그인 시도 제한에 쓰는 주소를 위조할 수 있다. 내부 구간을 신뢰할 수 없으면 VPN이나 TLS가 필요하다. 토큰 볼륨은 UID 10001로 제한하고 백업에서 제외한다.
 - 구독 웹 검색은 V26으로 `web_searches_provider` 제약을 확장하고 모든 API를 새 버전으로 교체한 뒤 운영자 승인으로 켠다. 기존 API는 새 제공자 값을 읽지 못한다. 중단할 때는 새 버전에서 `SEARCH_PROVIDER=off`로 재기동하고 기록과 제약을 유지한다. [모델 정책과 호출 한도](chatgpt-connection.md#웹-검색-선택)를 확인한다.
 - `searxng`를 켜려면 내부 SearXNG의 JSON 응답과 API 접근이 필요하다. 원문 읽기는 DNS와 외부 HTTP·HTTPS만 허용하고 내부망과 자기 공인 주소를 차단한다. DB, 저장소와 검색 등 필요한 내부 목적지만 예외로 요청한다.
@@ -311,7 +311,7 @@ DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 줄 음성을 만드는 API는 아직 없다. **합성은 `FIRST_REVIEW_ACCEPT`를 켠 API만 접수하고, 켠 뒤에 실행기를 갖춘 worker가 없으면 `READY`로 남는다.** 명령은 7일 뒤 토픽에서 사라지므로, 그 뒤에 worker를 올리면 작업마다 다시 보내거나 취소하고 다시 접수한다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 장면의 그림과 영상(`SCENE_ASSET`, #53), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성과 장면은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 줄 음성과 장면 작업을 만드는 API는 아직 없다. **합성은 `FIRST_REVIEW_ACCEPT`를 켠 API만 접수하고, 켠 뒤에 실행기를 갖춘 worker가 없으면 `READY`로 남는다.** 명령은 7일 뒤 토픽에서 사라지므로, 그 뒤에 worker를 올리면 작업마다 다시 보내거나 취소하고 다시 접수한다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -354,8 +354,8 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. 운영은 `prod`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
-| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성과 합성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
-| `WORKER_TYPES` | | | 선택 | 받을 작업 종류를 쉼표로 잇는다(예: `DISCOVERY_RUN`). 비우면 이 버전이 실행할 수 있는 모든 종류를 받는다. 모르는 종류이거나 실행할 코드가 없는 종류를 적으면 기동하지 않는다. 지금은 비워 둔다. 저장소를 비운 worker에 `NARRATION_LINE`을 적어도 기동하지 않는다. 권한은 [받는 종류의 토픽과 그룹](#필요한-권한)에만 준다 |
+| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성, 장면, 합성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
+| `WORKER_TYPES` | | | 선택 | 받을 작업 종류를 쉼표로 잇는다(예: `DISCOVERY_RUN`). 비우면 이 버전이 실행할 수 있는 모든 종류를 받는다. 모르는 종류이거나 실행할 코드가 없는 종류를 적으면 기동하지 않는다. 지금은 비워 둔다. 저장소를 비운 worker에 `NARRATION_LINE`이나 `SCENE_ASSET`을 적어도 기동하지 않는다. 권한은 [받는 종류의 토픽과 그룹](#필요한-권한)에만 준다 |
 | `RENDER_WORKER_DIR`, `RENDER_WORK_ROOT`, `REMOTION_BROWSER_EXECUTABLE` | | | | 완성본 합성에 쓴다. 지금 배포하는 이미지에는 렌더 실행기가 없고 compose도 넘기지 않아 이 구성으로는 합성을 켤 수 없다. 조건은 [렌더 이미지](#렌더-이미지)에 있다 |
 
 두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
@@ -364,12 +364,12 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 
 | 항목 | orchestrator | worker | 근거와 확인 방법 |
 | --- | --- | --- | --- |
-| 메모리 | 512MiB, heap은 그 절반 | 512MiB, heap은 그 절반 | **가정.** 샌드박스에서 이벤트 3,020건을 발행하고 3,000건을 소비할 때 orchestrator의 최댓값은 226MiB였다. worker는 할 일 없이 149MiB였으므로 작업을 붙일 때마다 다시 잰다. 줄 음성은 파일을 통째로 메모리에 올린다. 60초 WAV(48kHz 모노)가 5.8MB이고, 그 줄의 자리에 이미 있는 파일은 64MiB까지 읽으며, 읽고 다듬는 동안 사본이 더 생긴다. **이 작업을 붙인 뒤의 최댓값은 아직 재지 않았다.** 최댓값이 한도의 70%를 넘으면 늘린다 |
+| 메모리 | 512MiB, heap은 그 절반 | 512MiB, heap은 그 절반 | **가정.** 샌드박스에서 이벤트 3,020건을 발행하고 3,000건을 소비할 때 orchestrator의 최댓값은 226MiB였다. worker는 할 일 없이 149MiB였으므로 작업을 붙일 때마다 다시 잰다. 줄 음성은 파일을 통째로 메모리에 올린다. 60초 WAV(48kHz 모노)가 5.8MB이고, 그 줄의 자리에 이미 있는 파일은 64MiB까지 읽으며, 읽고 다듬는 동안 사본이 더 생긴다. 장면 작업도 그림과 영상을 통째로 올린다. **이 작업들을 붙인 뒤의 최댓값은 아직 재지 않았다.** 최댓값이 한도의 70%를 넘으면 늘린다 |
 | CPU | 0.5 | 1.0 | **가정.** x86_64에서 기동에 12초와 5초가 걸렸다 |
 | 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 여기에 파일을 만들지 않는다. 줄 음성은 메모리에서 바로 MinIO로 보낸다. 큰 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
 | 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 7 | 9 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 3 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 20이다 |
+| DB 연결 | 7 | 12 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 4 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 23이다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -393,7 +393,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | --- | --- | --- |
 | orchestrator | 토픽 `Write` | `topics.txt`의 13개 토픽. 다른 역할이 남긴 이벤트도 orchestrator만 발행한다. 아직 쓰지 않는 토픽까지 미리 주는 것은, 하나라도 빠지면 다른 명령의 발행까지 늦어지기 때문이다 |
 | orchestrator | 토픽 `Read`, 그룹 `Read` | `workflow.events.v1`은 그룹 `orchestrator-v1`, `workflow.notifications.v1`은 그룹 `notification-v1` |
-| worker | 토픽 `Read`, 그룹 `Read` | `job.discovery.v1`과 `discovery-v1`, `job.speech.v1`과 `speech-v1`. 렌더 실행기를 켠 worker는 `job.render.v1`과 `render-v1`도. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
+| worker | 토픽 `Read`, 그룹 `Read` | `job.discovery.v1`과 `discovery-v1`, `job.speech.v1`과 `speech-v1`, `job.asset.v1`과 `asset-v1`. 렌더 실행기를 켠 worker는 `job.render.v1`과 `render-v1`도. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
 | API, 화면 서버, 렌더 | 없음 | Kafka에 접속하지 않는다 |
 
 | 작업 토픽 | 그룹 | 작업 토픽 | 그룹 |
@@ -414,10 +414,10 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | 자원 | orchestrator | worker |
 | --- | --- | --- |
 | PostgreSQL | 지금은 API와 같은 앱 계정(`content_foundry_app`)이다. 로그인과 승인 테이블까지 쓸 수 있으므로, 외부 자료를 다루는 첫 작업 전에 역할별 계정으로 나눈다([남은 조건](#남은-조건)). 테이블을 만들지 않는다. `pg_hba`는 앱 서버에서 오는 접속만 받는다 | 같음 |
-| MinIO | 쓰지 않는다 | 줄 음성을 켤 때만 쓴다. API와 계정을 나누고 같은 버킷의 `channels/*`에 `GetObject`와 `PutObject`, 버킷에 `ListBucket`만 준다. worker는 지우지 않으므로 `DeleteObject`는 주지 않는다. `ListBucket`이 없으면 [없는 파일이 403으로 와](#환경별-자원-경계) 작업이 `NARRATION_UNAVAILABLE`로 끝난다. 렌더 컨테이너에는 주지 않는다 |
+| MinIO | 쓰지 않는다 | 줄 음성과 장면 작업을 켤 때만 쓴다. API와 계정을 나누고 같은 버킷의 `channels/*`에 `GetObject`와 `PutObject`, 버킷에 `ListBucket`만 준다. worker는 지우지 않으므로 `DeleteObject`는 주지 않는다. `ListBucket`이 없으면 [없는 파일이 403으로 와](#환경별-자원-경계) 작업이 `NARRATION_UNAVAILABLE`이나 `SCENE_UNAVAILABLE`로 끝난다. 렌더 컨테이너에는 주지 않는다 |
 | Vault | `kv/content-foundry/orchestrator/prod/env` 후보. 위 표에서 이 역할의 변수만 두고, 이 경로만 읽는 AppRole을 따로 만든다 | `kv/content-foundry/worker/prod/env` 후보. AppRole도 따로 만든다 |
 | Docker 볼륨 | 없음 | 없음. 토큰을 쓰는 작업이 생기면 `content-foundry-chatgpt` |
-| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, MinIO(줄 음성을 켤 때), DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
+| 나가는 접속 | PostgreSQL, Kafka, 푸시 서비스의 443 | PostgreSQL, Kafka, MinIO(줄 음성과 장면 작업을 켤 때), DNS, 등록한 피드를 읽을 공인 주소의 443. 그 밖의 내부 대역은 막는다. 공급사는 연결을 승인할 때 더한다 |
 | 들어오는 접속 | 없음. 포트를 열지 않는다 | 없음 |
 
 ### 올리는 순서
@@ -460,9 +460,20 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 
 저장소가 약 40초 넘게 답하지 않으면 그동안 받은 작업은 세 번의 시도를 다 쓰고 `FAILED`가 된다. 음성을 사기 전이라 비용은 없다. 저장소를 복구한 뒤 OWNER가 작업마다 `REDISPATCH`한다.
 
-줄 음성만 끄려면 실행 중인 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 소재 수집은 계속된다. 새 작업은 `READY`로 쌓인다.
+줄 음성을 끄려면 실행 중인 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 장면과 합성 작업도 함께 꺼지고 소재 수집은 계속된다. 새 작업은 `READY`로 쌓인다.
 
 이전 버전으로 되돌릴 때는 아래 순서를 따르되, 먼저 `RUNNING`, `RETRY_WAIT`, `NEEDS_RECONCILIATION`인 `NARRATION_LINE` 작업이 없는지 본다. 이전 orchestrator는 이 종류를 건드리지 않아 그대로 멈추고, 이전 API는 이 종류를 몰라 작업 조회와 취소, 대조가 500으로 끝난다. `READY` 작업도 실행되지 않고 남으며, 새 버전을 다시 올리면 이어진다. 만든 줄 음성과 파일은 지우지 않는다.
+
+### 장면 작업 켜기와 끄기
+
+저장소를 설정한 worker는 새 버전이 뜨면 바로 `job.asset.v1`을 구독한다. 켜는 설정이 따로 없다. 이 작업을 만드는 API는 아직 없어 명령은 오지 않는다.
+
+1. 새 버전의 API가 V40을 적용한다. `jobs`, `productions`, `scenes`, `assets`의 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
+2. worker를 올리기 전에 Infra에서 `job.asset.v1`과 `job.asset.v1.dlt`, 그룹 `asset-v1`의 [권한](#필요한-권한)을 만들고 worker의 DB 연결을 12개까지 허용한다. 권한이 없어도 다른 작업은 계속되지만 30초마다 구독을 다시 시도한다.
+3. orchestrator, worker 순서로 새 버전으로 바꾼다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
+4. 그룹 `asset-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 장면 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
+
+끄거나 되돌릴 때는 [줄 음성](#줄-음성-작업-켜기와-끄기)과 같다. 이전 이미지로 되돌려도 V40의 표와 만든 파일은 지우지 않는다.
 
 ### 합성 작업 켜기와 끄기
 

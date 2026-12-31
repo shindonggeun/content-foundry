@@ -54,6 +54,9 @@ class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceRea
                 SELECT 'CLAIM_EVIDENCE', e.id
                 FROM target a JOIN claim_evidence_assets e ON e.channel_id = a.channel_id AND e.asset_id = a.id
                 UNION ALL
+                SELECT 'SCENE_ASSET', s.id
+                FROM target a JOIN scene_assets s ON s.channel_id = a.channel_id AND s.asset_id = a.id
+                UNION ALL
                 SELECT 'RENDER_OUTPUT', r.id
                 FROM target a JOIN renders r ON r.channel_id = a.channel_id AND r.asset_id = a.id
                 UNION ALL

@@ -6,6 +6,7 @@ import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.AttemptEnd
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.job.domain.model.attemptEnd
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
@@ -34,6 +35,7 @@ class JobCompletion(
 
     /**
      * [failure] 를 분류해 상태와 시도에 적고, 더 시도하지 않으면 결과 이벤트도 함께 커밋한다.
+     * 다시 시도하면 [RetryableJobException.onRetry] 도 함께 커밋한다.
      *
      * 적은 상태를 돌려준다. null 이면 lease 를 잃어 아무것도 쓰지 않았다.
      */
@@ -41,6 +43,7 @@ class JobCompletion(
         val end = attemptEnd(failure, externalEffect(job.type), job.attempt, job.maxAttempts)
         val ended = jobs.finish(job, end) ?: return null
         if (ended.status == JobStatus.FAILED) outbox.appendResult(ended, causationId = job.commandEventId)
+        if (ended.status == JobStatus.RETRY_WAIT) (failure as? RetryableJobException)?.onRetry?.invoke()
         return ended.status
     }
 }

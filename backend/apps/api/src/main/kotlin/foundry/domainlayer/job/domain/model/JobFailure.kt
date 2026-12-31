@@ -13,9 +13,12 @@ private val MAX_RETRY_AFTER = Duration.ofHours(24)
  *
  * @param errorCode `jobs.last_error_code`. 화면에 보이므로 받은 값을 넣지 않는다
  * @param retryAfter 공급사가 알려 준 대기 시간. 기본 간격보다 길 때만 쓰고, 24시간이 넘으면 24시간으로 본다
+ * @param onRetry RETRY_WAIT 를 적는 트랜잭션에서 함께 할 쓰기. 던지면 둘 다 되돌아간다. 시도를 다 쓰면 부르지 않는다.
+ *   작업 행을 잠근 채 부르므로 콘텐츠나 주제를 잠그지 않는다. 접수는 반대 순서로 잠가 교착한다
  */
-class RetryableJobException(val errorCode: String, val retryAfter: Duration? = null, cause: Throwable? = null) :
-    RuntimeException(errorCode, cause) {
+class RetryableJobException(
+    val errorCode: String, val retryAfter: Duration? = null, cause: Throwable? = null, val onRetry: (() -> Unit)? = null,
+) : RuntimeException(errorCode, cause) {
     init {
         require(ERROR_CODE.matches(errorCode)) { "errorCode 의 형식이 올바르지 않습니다" }
     }

@@ -12,6 +12,9 @@ data class ProductionScene(
     val caption: String,
     val narration: String,
     val clip: SceneClip?,
+    /** 앱이 그림과 영상을 만들 때 공급사에 보내는 문구. 대본에 없으면 null. */
+    val imagePrompt: String?,
+    val videoPrompt: String?,
 )
 
 /** 장면에 연결한 영상. 크기와 길이는 파일에서 잰 것이 아니라 운영자가 확인한 값이다. */

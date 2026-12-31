@@ -20,6 +20,7 @@ import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.job.domain.model.WorkflowEvents
+import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.global.hash.stableHash
@@ -85,7 +86,7 @@ class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationCo
  * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다. 시험이 넣은 handler 는 남기려고 클래스를 적는다.
  */
 private fun ConfigurableApplicationContext.withoutOwnHandlers() = addBeanFactoryPostProcessor { factory ->
-    listOf(DiscoveryHandler::class.java, NarrationLineHandler::class.java)
+    listOf(DiscoveryHandler::class.java, NarrationLineHandler::class.java, SceneAssetHandler::class.java)
         .flatMap { factory.getBeanNamesForType(it, false, false).toList() }
         .forEach((factory as BeanDefinitionRegistry)::removeBeanDefinition)
 }
@@ -112,12 +113,13 @@ class Workflow(
     fun reset() {
         // discovery_runs 가 jobs 를 가리켜 TRUNCATE 는 비어 있어도 거절된다
         val tables = listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
+        val results = listOf("renders", "scene_assets", "scene_regenerations")
         transactions.executeWithoutResult {
             // 앞 시험이 늦게 커밋하는 행까지 기다렸다가 지운다
-            jdbc.sql("LOCK TABLE renders, ${tables.joinToString()} IN ACCESS EXCLUSIVE MODE").update()
-            // 완성본은 지울 수 없는 기록이라 트리거를 끈 동안에만 지운다. 남기면 가리키는 작업을 지우지 못한다
+            jdbc.sql("LOCK TABLE ${(results + tables).joinToString()} IN ACCESS EXCLUSIVE MODE").update()
+            // 만든 결과는 지울 수 없는 기록이라 트리거를 끈 동안에만 지운다. 남기면 가리키는 작업을 지우지 못한다
             jdbc.sql("SET LOCAL session_replication_role = replica").update()
-            jdbc.sql("DELETE FROM renders").update()
+            results.forEach { jdbc.sql("DELETE FROM $it").update() }
             jdbc.sql("SET LOCAL session_replication_role = origin").update()
             tables.forEach { jdbc.sql("DELETE FROM $it").update() }
         }

@@ -92,7 +92,7 @@ foundry/
 | content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 근거 승인의 기록, 주제·제작 승인의 기록, 대본 문구와 주장의 연결, 장면 영상의 도구와 연결, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `scene_video_tools`, `scene_videos`, `approvals`, `revision_claim_sets`, `revision_claims` | auth, channel, topic |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
 | speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터, 발음 사전 버전, 승인한 대본의 줄 계획과 트랙, 줄 음성 생성, 음성의 상업 이용 판정 | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines` | asset, auth, budget, channel, content, job, provider |
-| production | 1차 확인의 승인 대상 넷과 해시, 접수와 제작의 저장, 접수한 제작이 지금도 유효한지의 판정 | `productions` | auth, channel, content, discovery, job, topic |
+| production | 1차 확인의 승인 대상 넷과 해시, 접수와 제작의 저장, 접수한 제작이 지금도 유효한지의 판정, 장면마다 그림과 영상을 만드는 작업 | `productions`, `scene_assets`, `scene_regenerations` | asset, auth, budget, channel, content, discovery, job, provider, topic |
 | render | 타임라인 구성과 입력 확인, 렌더 실행기 호출과 자원 한도, 합성 작업의 실행, 완성본 저장 | `renders` | asset, content, job, production, provider, speech, storage |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |

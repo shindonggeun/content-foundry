@@ -7,6 +7,7 @@ import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.FirstReviewDecisions
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
+import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.application.service.EvidenceApprovals
 import foundry.domainlayer.discovery.application.service.NewEvidenceDecision
@@ -36,7 +37,10 @@ import java.util.UUID
  * 1차 확인을 받을 수 있는 콘텐츠 하나. 근거와 대본을 승인했고 장면마다 목소리를 확인한 영상을 연결했다.
  * API 가 없는 역할에서도 쓰게 유스케이스를 직접 부르고, 영상의 연결과 목소리 확인은 SQL 로 적는다. [actor] 는 채널의 OWNER 다.
  */
-class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val channel: UUID) {
+class ReviewedProduction(
+    beans: BeanFactory, private val actor: Actor, val channel: UUID,
+    draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}"),
+) {
     private val jdbc = beans.getBean<JdbcClient>()
     private val productions = beans.getBean<Productions>()
     private val contents = beans.getBean<ContentService>()
@@ -52,7 +56,7 @@ class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val chann
     val script = ReviewedScript(beans, actor, channel)
     val topic = script.topic
     val content = script.content
-    val revision = script.edit()
+    val revision = script.edit(draft)
     val scriptApproval = script.decide(revision)
 
     /** 장면 순서다. */

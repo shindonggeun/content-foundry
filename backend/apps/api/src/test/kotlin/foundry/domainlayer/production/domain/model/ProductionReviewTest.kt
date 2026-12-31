@@ -18,8 +18,8 @@ class ProductionReviewTest {
     private val id = UUID.fromString("3f2b9c1e-8a4d-4c5f-9b7a-1d2e3f405162")
     private val clip = SceneClip(id(3), voiceChecked = true, VideoTool.MUSE, visibleWatermark = false, 720, 1280, 5500)
     private val scenes = listOf(
-        ProductionScene(id(1), 1, 5000, "첫 자막", "첫 내레이션", clip),
-        ProductionScene(id(2), 2, 7000, "둘째 자막", "둘째 내레이션", clip = null),
+        ProductionScene(id(1), 1, 5000, "첫 자막", "첫 내레이션", clip, "첫 그림", "첫 영상"),
+        ProductionScene(id(2), 2, 7000, "둘째 자막", "둘째 내레이션", clip = null, imagePrompt = null, videoPrompt = null),
     )
 
     /** 기준값은 이 코드가 아니라 규칙만 보고 따로 계산했다. 저장된 승인이 이 값으로 유효한지 정해지므로 규칙을 바꾸면 접두어를 올린다. */

@@ -218,6 +218,7 @@ class ProductionsPostgresTest @Autowired constructor(
             ProductionScene(
                 mine.scenes[index], index + 1, scene.durationMs, scene.caption, scene.narration,
                 SceneClip(mine.clips[index], voiceChecked = true, VideoTool.MUSE, visibleWatermark = false, 720, 1280, 8000),
+                scene.imagePrompt, scene.videoPrompt,
             )
         }
         assertEquals(expected, productions.findScenes(production))
