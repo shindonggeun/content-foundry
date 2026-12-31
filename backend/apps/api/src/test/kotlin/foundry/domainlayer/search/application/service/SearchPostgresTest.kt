@@ -212,6 +212,26 @@ class SearchPostgresTest @Autowired constructor(
         assertEquals(emptyMap<WebUrl, Set<UUID>>(), pages.findSeenSince(channel, emptySet(), since))
     }
 
+    /** V39. 시각을 적지 않는 이전 앱의 읽기에도 트랜잭션을 시작한 때가 아니라 적은 때가 남는다. */
+    @Test
+    fun `reads saved without a time keep when they were saved`() {
+        read("본문")
+        val late = transactions.execute {
+            repeat(2) {
+                jdbc.sql(
+                    """
+                    INSERT INTO web_page_reads (id, channel_id, message_id, provider, url, url_hash, outcome, version_id, final_url)
+                    SELECT gen_random_uuid(), channel_id, message_id, provider, url, url_hash, outcome, version_id, final_url
+                    FROM web_page_reads WHERE channel_id = ? LIMIT 1
+                    """,
+                ).param(channel).update()
+            }
+            jdbc.sql("SELECT count(DISTINCT created_at) FROM web_page_reads WHERE channel_id = ? AND created_at > transaction_timestamp()")
+                .param(channel).query(Int::class.java).single()
+        }
+        assertEquals(2, late)
+    }
+
     /** 채널의 읽기 기록이 쌓여도 찾는 주소의 행만 읽는다. 채운 행은 되돌린다. */
     @Test
     fun `versions seen since a moment use the latest read index`() {

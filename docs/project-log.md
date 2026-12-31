@@ -1055,6 +1055,16 @@ P2-55. 주장 연결이 있는 대본은 연결한 조사 회차의 근거 승�
 | ContentHashTest | `approval-script-v3`의 기준값을 코드와 따로 계산해 맞췄다. 연결이 없는 대본은 v1 그대로다 |
 | 미실행 | 운영 DB의 `revision_claim_sets` 건수 확인 |
 
+## 2026-12-31 · 원문 읽기 시각의 기본값 (#48)
+
+V39. `web_page_reads.created_at`의 기본값을 저장하는 시각으로 바꿨다. 시각을 적지 않는 이전 이미지가 섞이거나 그 이미지로 되돌려도 근거 승인이 보는 읽기의 순서가 맞는다. 기준 main `21d3d9f`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 4,198건 통과(API 모듈 4,120건), 실패와 건너뜀 0건. 이 뒤에 SQL과 문서의 설명만 고치고 SearchPostgresTest와 PostgresMigrationTest를 다시 돌려 84건이 통과했다 |
+| SearchPostgresTest | 시각을 적지 않은 읽기 둘이 트랜잭션을 시작한 때보다 뒤의 서로 다른 시각으로 남는다 |
+| 미실행 | 운영 DB의 `web_page_reads` 건수와 잠금 대기 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

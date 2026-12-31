@@ -80,8 +80,8 @@ class JdbcSearchLog(private val jdbc: JdbcClient, private val json: JsonMapper) 
         val page = (outcome as? PageOutcome.Read)?.page
         val versionId = page?.let { saveVersion(channelId, provider, url, it) }
         val failure = outcome as? PageOutcome.Failed
-        // 기본값은 트랜잭션을 시작한 시각이라, 주소의 잠금을 기다리는 사이 커밋된 읽기나 근거 승인보다 앞설 수 있다.
-        // 성공한 읽기는 saveVersion 이 주소를 잠근 뒤의 시각을 적어, 같은 주소의 시각이 저장하고 커밋한 순서를 따른다.
+        // 트랜잭션을 시작한 시각을 적으면, 주소의 잠금을 기다리는 사이 커밋된 읽기나 근거 승인보다 앞설 수 있다.
+        // 컬럼의 기본값도 같은 함수지만(V39) 순서가 이 시각에 달려 있어 여기서 적는다. 성공한 읽기는 saveVersion 이 주소를 잠근 뒤의 시각을 적어, 같은 주소의 시각이 저장하고 커밋한 순서를 따른다.
         // 본문을 가져온 순서는 아니다. ReadPages.findSeenSince 가 이 순서에 기댄다. 실패한 읽기는 잠그지 않는다
         jdbc.sql(
             """
