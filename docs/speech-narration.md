@@ -9,7 +9,7 @@
 
 | 테이블 | 한 행 | 쓰는 코드 |
 | --- | --- | --- |
-| `pronunciation_dictionaries` | 채널의 발음 사전 한 버전. 항목 전체를 담는다 | `PronunciationDictionaryService` |
+| `pronunciation_dictionaries` | 채널의 발음 사전 한 버전. 항목 전체를 담는다. [편집 API](contracts.md#채널-발음-사전)로 저장한다 | `PronunciationDictionaryService` |
 | `narration_lines` | 한 번 만든 줄 음성. 파일, 길이, 글자 수, 상업 이용 판정 | `NarrationLineGenerator` |
 | `narration_tracks` | 대본 승인 하나와 음색, 사전 버전으로 고정한 줄 계획 | `NarrationPlanService` |
 | `narration_track_lines` | 계획의 한 줄. 화면 문구, 승인한 읽기 원문, 사전을 적용해 읽을 문구 | `NarrationPlanService` |
@@ -256,7 +256,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 - 60초를 넘은 줄은 이 작업만 멈춘다. DB에 남지 않아 같은 줄로 새 작업을 만들면 다시 산다. 가짜 음성은 599자부터 넘고 계획이 거절하지만, 실제 음성은 더 짧은 문구도 넘을 수 있다.
 - `line_key`가 문구와 맞는지는 DB가 보지 않는다. 줄 음성을 찾는 다른 코드도 `voice_id`와 `spoken_text`가 같은지 확인한다.
 - 줄 음성의 권리를 사람이 확인하는 길. 지금은 음원으로 등록해야만 권리를 바꿀 수 있다. 줄 음성 파일은 음원 등록에서 뺀다.
-- 사전 조회·편집 API. 지금 서비스는 채널 권한과 감사 기록을 다루지 않으므로 HTTP에 바로 연결하지 않는다.
+- 발음 사전을 고치는 화면. API는 [채널 발음 사전](contracts.md#채널-발음-사전)에 있다.
 
 ## 검증 (`backend`에서, Docker 필요)
 

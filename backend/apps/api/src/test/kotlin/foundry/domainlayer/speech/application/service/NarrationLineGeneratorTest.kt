@@ -56,7 +56,7 @@ import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.domain.model.NarrationLine
 import foundry.domainlayer.speech.domain.model.NarrationRecording
 import foundry.domainlayer.speech.domain.model.NarrationTrack
-import foundry.domainlayer.speech.domain.model.PronunciationEntry
+import foundry.domainlayer.speech.domain.model.PronunciationDictionary
 import foundry.domainlayer.speech.domain.model.SpeechVoice
 import foundry.domainlayer.speech.domain.model.narrationAssetId
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
@@ -393,7 +393,7 @@ class NarrationLineGeneratorTest @Autowired constructor(
         assertEquals(listOf("첫 줄입니다", "둘째 줄입니다", "끝입니다"), provider.sent.map { it.spokenText })
 
         generateAll(approve(draft.withScene(0) { copy(narration = "첫 줄입니다\n바꾼 줄입니다") }))
-        dictionaries.save(channel, 0, listOf(PronunciationEntry("끝입니다", "여기까지입니다")), actor.userId, "trace")
+        dictionaries.save(actor, channel, 0, PronunciationDictionary(mapOf("끝입니다" to "여기까지입니다")), "trace")
         generateAll(approve())
         assertEquals(listOf("바꾼 줄입니다", "여기까지입니다"), provider.sent.drop(3).map { it.spokenText })
         assertEquals(5 to 5, jdbc.count("narration_lines WHERE channel_id = ?", channel) to objects().size)

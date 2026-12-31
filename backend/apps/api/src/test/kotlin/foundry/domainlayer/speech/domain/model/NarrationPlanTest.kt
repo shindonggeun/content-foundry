@@ -84,6 +84,18 @@ class NarrationPlanTest {
         assertEquals("별", plan(listOf(scene(1, "★", "★"))).single().spokenText)
     }
 
+    /** 한 글자를 천 글자로 읽는 사전이면 편마다 수백 MB 가 된다. 넘은 것을 안 뒤에는 더 바꾸지 않는다. */
+    @Test
+    fun `a dictionary that grows the text is stopped early`() {
+        val grows = PronunciationDictionary(mapOf("!" to "\uD83D\uDE00".repeat(1000)))
+        // 598자를 UTF-16 으로 잰 1196 을 넘긴 첫 치환에서 멈춘다
+        assertEquals(2000, grows.applyTo("!".repeat(1000), enough = 1196).length)
+        assertEquals(2000, grows.applyTo("!", enough = 2000).length)
+        val scenes = List(60) { scene(it + 1, "하나", "가" + "!".repeat(999)) }
+        val rejected = assertThrows(NarrationPlanRejectedException::class.java) { plan(scenes, grows) }
+        assertEquals(List(60) { NarrationProblem(it + 1, 1, TOO_LONG) }, rejected.problems)
+    }
+
     @Test
     fun `a script has at most two hundred lines`() {
         fun scenes(last: Int) = List(5) { index ->

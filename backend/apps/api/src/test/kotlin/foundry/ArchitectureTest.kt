@@ -130,7 +130,7 @@ class ArchitectureTest {
             "publishing" to setOf("discovery"),
             "render" to setOf("asset", "content", "job", "production", "provider", "speech", "storage"),
             "search" to setOf("connection", "text"),
-            "speech" to setOf("asset", "budget", "channel", "content", "job", "provider"),
+            "speech" to setOf("asset", "auth", "budget", "channel", "content", "job", "provider"),
             "text" to setOf("connection"),
             "topic" to setOf("auth", "channel"),
         )
