@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ScriptsPage from '@/app/scripts/page';
-import { forgetDrafts } from '@/conversations/drafts';
+import { forgetDrafts, readDraft } from '@/conversations/drafts';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { answer, CONVERSATION_ID, conversation, detailReply, question } from './conversation-helpers';
 import { CHANNEL_ID, channel, failure, renderApp, reply, session, stubApi } from './helpers';
@@ -244,6 +244,87 @@ it('한도 거절 뒤 직접 쓴 요청과 기존 붙여넣기 원문을 각각 
   expect(api.callsTo(create)).toHaveLength(1);
   expect(api.callsTo(send)).toHaveLength(1);
   expect(api.callsTo(savePath)).toHaveLength(0);
+});
+
+it('형식을 읽지 못하거나 서버가 거절한 답변을 붙여넣기 편집으로 옮기고 있던 원문은 확인받아 바꾼다', async () => {
+  const own = conversation({ contentId: CONTENT_ID });
+  const bring = 'POST ' + detailsPath + '/imports';
+  const api = fakeApi({
+    ['POST ' + channelPath + '/conversations']: () => reply(201, own),
+    ['GET ' + detailsPath]: () => detailReply([], own),
+    ['GET ' + detailsPath + '/prompt-export?format=SCRIPT_DRAFT']: () =>
+      reply(200, { text: '', outputRule: '대본으로 답하세요', question: null, omittedMessages: 0 }),
+    [bring]: () => failure(503, 'INTERNAL_ERROR'),
+  });
+  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  renderApp(<ScriptsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: '대본 붙여넣기' }));
+  change(await screen.findByLabelText('대본 원문'), '먼저 쓰던 원문');
+  fireEvent.click(screen.getByRole('button', { name: 'ChatGPT에서' }));
+  const field = () => screen.findByLabelText<HTMLTextAreaElement>('외부 답변 붙여넣기');
+  const edit = () => screen.queryByRole('button', { name: '붙여넣은 글을 편집해서 저장' });
+
+  change(await field(), JSON.stringify({ title: '달', scenes: [{ narration: '달을 봅니다.', caption: '달', durationMs: 5000 }] }));
+  expect(edit()).toBeNull();
+  change(screen.getByLabelText('직접 쓴 요청'), '달 대본');
+  const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: '대화에 가져오기' });
+  await waitFor(() => expect(submit().disabled).toBe(false));
+  fireEvent.click(submit());
+  await screen.findByText(/붙여넣은 답변은 그대로 있습니다. 처리됐는지 확인하지 못했습니다/);
+  expect(edit()).toBeNull();
+  api.routes[bring] = () => failure(422, 'UNPROCESSABLE_REQUEST');
+  await waitFor(() => expect(submit().disabled).toBe(false));
+  fireEvent.click(submit());
+  await screen.findByText('쓸 수 없는 값이 있습니다');
+  expect(edit()).toBeTruthy();
+  const keys = api.callsTo(bring).map(call => new Headers(call.init.headers).get('Idempotency-Key'));
+  expect(keys[1]).toBe(keys[0]);
+
+  change(await field(), '달 이야기\n\n형식 없이 받은 산문입니다.');
+  expect(screen.getByText(/JSON 형식을 확인하세요/)).toBeTruthy();
+  fireEvent.click(edit()!);
+  expect(ask).toHaveBeenCalledTimes(1);
+  const stored = () => readDraft('user-1', 'script-paste-source-' + CONTENT_ID).text;
+  expect(stored()).toBe('먼저 쓰던 원문');
+  expect((await field()).value).toContain('형식 없이 받은 산문');
+  ask.mockReturnValue(true);
+  fireEvent.click(edit()!);
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('대본 원문')).value).toBe('달 이야기\n\n형식 없이 받은 산문입니다.');
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '3. 대본 붙여넣고 편집' })));
+  fireEvent.click(screen.getByRole('button', { name: 'ChatGPT에서' }));
+  expect((await field()).value).toContain('형식 없이 받은 산문');
+  expect(api.callsTo(bring)).toHaveLength(2);
+
+  // 편집 중인 장면은 원문을 바꿔도 남고, 남는다고 먼저 알린다.
+  fireEvent.click(screen.getByRole('button', { name: '대본 붙여넣기' }));
+  fireEvent.click(await screen.findByRole('button', { name: '다음 · 장면 검토하기' }));
+  change(await screen.findByLabelText('내레이션'), '손으로 고친 장면');
+  change(screen.getByLabelText('대본 원문'), '');
+  fireEvent.click(screen.getByRole('button', { name: 'ChatGPT에서' }));
+  change(await field(), '새로 받은 산문');
+  fireEvent.click(edit()!);
+  expect(ask.mock.lastCall?.[0]).toMatch(/편집 중인 장면은 이전 원문의 것으로 남습니다/);
+  expect((await screen.findByLabelText<HTMLTextAreaElement>('대본 원문')).value).toBe('새로 받은 산문');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('내레이션').value).toBe('손으로 고친 장면');
+  ask.mockRestore();
+});
+
+it.each([
+  [422, 'UNPROCESSABLE_REQUEST', '쓸 수 없는 값이 있습니다', /내용을 고친 뒤 다시 저장하세요/],
+  [403, 'CHANNEL_ACCESS_DENIED', '권한이 없습니다', /채널 편집 권한을 확인하세요/],
+  [409, 'CONTENT_STATE_CONFLICT', '지금은 콘텐츠를 바꿀 수 없습니다', /콘텐츠 화면에서 현재 상태를 확인하세요/],
+] as const)('저장을 %i로 거절하면 편집값을 두고 다음에 할 일을 오류보다 먼저 알린다', async (status, code, heading, step) => {
+  fakeApi({ [savePath]: () => failure(status, code) });
+  renderApp(<ScriptsPage />);
+  await chooseOlder();
+  change(title(), '남을 제목');
+  fireEvent.click(saveButton());
+  const alert = (await screen.findByText(heading)).closest('[role=alert]')!;
+  const next = screen.getByText(/편집한 내용과 답변 출처는 그대로 있습니다/);
+  expect(next.textContent).toMatch(step);
+  expect(next.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(title().value).toBe('남을 제목');
+  expect(saveButton().disabled).toBe(false);
 });
 
 it('전송 결과가 불명확하면 다시 열어 같은 요청을 보낼 때만 같은 키를 쓴다', async () => {

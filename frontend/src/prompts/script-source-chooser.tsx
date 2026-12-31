@@ -16,6 +16,7 @@ import { blankScene, editPolicy, fields, normalized, scriptOf, validation } from
 import { draftKey, readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
+import { nextStep } from './next-step';
 import { readPasteWork, scriptFingerprint, seedPaste, splitScene, type PasteWork } from './paste-script-draft';
 import { readScript, ScenePreview } from './scene-preview';
 
@@ -461,7 +462,8 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
       {readonly && <p>현재 상태에서는 대본을 저장할 수 없습니다.</p>}
       {!readonly && <p>저장한 제목과 장면으로 초안을 만들고, 선택한 답변을 출처로 기록합니다.</p>}
       {errors.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
-      {save.error && <ErrorNotice error={save.error} />}
+      {save.error && !unknown && !stale &&
+        <p role="status">편집한 내용과 답변 출처는 그대로 있습니다. {nextStep(save.error, '저장하세요')}</p>}
       {unknown && !save.isPending && <p role="status">저장 결과를 확인하지 못했습니다. 입력한 내용과 답변 출처를 유지했습니다.</p>}
       {stale && <div className={section}>
         <p role="status">최신 대본을 확인한 뒤 같은 답변의 편집을 계속하세요.</p>
@@ -476,6 +478,7 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
             <button type="button" className={button} onClick={rebase}>최신 버전을 기준으로 편집 계속</button>}
         </>}
       </div>}
+      {save.error && <ErrorNotice error={save.error} />}
       {saved ? <>
         <p role="status">대본 버전 {saved.revisionNo} · {saved.created ? '초안 저장 완료' : '내용이 같아 기존 버전을 유지했습니다.'}</p>
         <Link className={primaryButton} href={`/contents/view?id=${contentId}#script`}>저장한 대본 검수하기</Link>

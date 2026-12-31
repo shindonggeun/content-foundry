@@ -16,6 +16,7 @@ import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken, currentUserId } from '@/session/session';
 import { RenderLimitNotice } from '@/video-tools/render-limit';
+import { nextStep } from './next-step';
 import { addHandoff, handoffKey } from './outline-handoff';
 import { parseProductionOutline } from './production-outline';
 import { ProductionOutlinePreview } from './production-outline-preview';
@@ -29,12 +30,16 @@ import {
 
 type SaveAttempt = Pick<PasteReceipt, 'version' | 'fingerprint'> & { sent: Edit; previousHandoffs?: string };
 
+export const pasteHeadingId = 'paste-script';
+export const pasteSourceKey = (contentId: string) => 'script-paste-source-' + contentId;
+export const pasteWorkKey = (contentId: string) => 'script-paste-work-' + contentId;
+
 export function PasteScript({ target }: { target: Content }) {
   const client = useQueryClient();
   const { user } = useSession();
   const { channelId, contentId } = target;
-  const sourceKey = 'script-paste-source-' + contentId;
-  const workKey = 'script-paste-work-' + contentId;
+  const sourceKey = pasteSourceKey(contentId);
+  const workKey = pasteWorkKey(contentId);
   const titleKey = 'script-paste-title-' + contentId;
   const receiptKey = 'script-paste-receipt-' + contentId;
   const source = useDraft(user.userId, sourceKey).text;
@@ -186,7 +191,7 @@ export function PasteScript({ target }: { target: Content }) {
   const reviewHref = `/contents/view?id=${contentId}`;
 
   return <section className={section}>
-    <h2 className={sectionHeading}>3. 대본 붙여넣고 편집</h2>
+    <h2 id={pasteHeadingId} tabIndex={-1} className={sectionHeading}>3. 대본 붙여넣고 편집</h2>
     <p>글이나 대본 JSON을 붙여넣으세요. 입력한 내용은 이 기기에 보관됩니다.</p>
     {!work && <label className="flex flex-col gap-2">대본 제목
       <input className={input} value={title} onChange={event => changeTitle(event.target.value)} />
@@ -242,7 +247,8 @@ export function PasteScript({ target }: { target: Content }) {
         {policy === 'review' && <p>변경한 대본과 장면을 다시 승인해야 합니다.</p>}
         {policy === 'readonly' && <p role="status">현재 상태에서는 대본을 저장할 수 없습니다. 이 기기의 초안은 유지됩니다.</p>}
         {errors.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger">{errors.map(error => <li key={error}>{error}</li>)}</ul>}
-        {save.error && <ErrorNotice error={save.error} />}
+        {save.error && !needsReview &&
+          <p role="status">원문과 편집한 내용은 그대로 있습니다. {nextStep(save.error, '저장하세요')}</p>}
         {needsReview && !save.isPending && <div className={section}>
           <p role="status">{receipt?.kind === 'unknown' ? '저장 결과를 확인하지 못했습니다.' : '편집 기준이 최신 콘텐츠와 다릅니다.'}
             {' '}원문과 편집 내용은 유지했습니다.</p>
@@ -260,6 +266,7 @@ export function PasteScript({ target }: { target: Content }) {
             {foundSaved && <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>}
           </>}
         </div>}
+        {save.error && <ErrorNotice error={save.error} />}
         {saved ? <>
           <p role="status">{saved.revisionNo !== undefined && `대본 버전 ${saved.revisionNo} · `}저장했습니다.</p>
           <Link href={reviewHref} className={primaryButton}>저장한 대본 검수하기</Link>

@@ -117,7 +117,9 @@ export function preparePaste(source: string, fallbackTitle: string) {
   const scenes = parts.map(({ narration }) => ({
     ...blankScene(), durationMs: suggestedDurationMs(narration), narration, caption: narration,
   }));
-  return { edit: { title, scenes }, markers: parts.map(({ label }) => ({ label, autoCaption: true })) };
+  // 설명과 섞인 JSON은 떼어 내지 않는다. 장면으로 나누지 못한 이유만 알린다.
+  const problem = /"scenes"\s*:/.test(text) ? '글에 대본 JSON이 섞여 있습니다. JSON만 남기면 장면을 자동으로 나눕니다.' : undefined;
+  return { problem, edit: { title, scenes }, markers: parts.map(({ label }) => ({ label, autoCaption: true })) };
 }
 
 /** 대화 답변 검토의 초안. 응답을 잃은 저장을 같은 내용으로 다시 확인하므로 일반 글의 길이는 기본값 그대로 둔다. */

@@ -97,7 +97,7 @@ test.describe('등록 응답을 잃음', () => {
   });
 });
 
-test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모든 화면이 360px 안에 들어간다', async ({ page }) => {
+test('이미 쓰는 영문 주소 이름의 이유를 보이고 traceId 를 펼쳐 확인하며, 모든 화면이 360px 안에 들어간다', async ({ page }) => {
   const expectFits = () => expectNoOverflow(page);
   await page.goto('/channels');
   await expect(loginHeading(page)).toBeVisible();
@@ -110,7 +110,9 @@ test('이미 쓰는 영문 주소 이름의 이유와 traceId 를 보이고, 모
 
   await page.goto('/channels/new');
   await submitChannel(page, slug);
-  await expect(notice(page)).toContainText('HTTP 422 · UNPROCESSABLE_REQUEST');
+  await expect(notice(page).getByText('HTTP 422 · UNPROCESSABLE_REQUEST')).toBeHidden();
+  await notice(page).getByText('오류 정보', { exact: true }).click();
+  await expect(notice(page).getByText('HTTP 422 · UNPROCESSABLE_REQUEST')).toBeVisible();
   await expect(notice(page)).toContainText(/traceId [0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/);
   await expect(page.getByLabel('영문 주소 이름')).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByLabel('영문 주소 이름')).toHaveAccessibleDescription(/이미 사용/);

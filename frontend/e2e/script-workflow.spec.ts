@@ -216,6 +216,44 @@ for (const width of [360, 1280]) {
   });
 }
 
+for (const width of [360, 1280]) {
+  test(`형식 없는 답변 ${width}px · 붙여넣기 편집으로 옮기고, 저장이 거절되면 글을 둔 채 오류 정보를 펼쳐 본다`, async ({ page }) => {
+    const { writes, unexpected } = await mockApi(page);
+    const patches: unknown[] = [];
+    await page.route('**' + contentApi, route => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      patches.push(route.request().postDataJSON());
+      return route.fulfill({ status: 422, json: {
+        code: 'UNPROCESSABLE_REQUEST', message: '저장할 수 없는 대본입니다.', traceId: 'local-test', details: [],
+      } });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await openScript(page);
+    const prose = '도서관 이야기\n\n책을 빌리는 곳을 소개합니다.';
+    await pasteField(page).fill(prose);
+    await expect(page.getByRole('button', { name: '대화에 가져오기', exact: true })).toBeDisabled();
+    await expectNoOverflow(page);
+    await page.getByRole('button', { name: '붙여넣은 글을 편집해서 저장', exact: true }).click();
+    const original = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await expect(original).toHaveValue(prose);
+    await page.reload();
+    await expect(original).toHaveValue(prose);
+    await page.getByRole('button', { name: '다음 · 장면 검토하기', exact: true }).click();
+    await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
+    await expect(page.getByText(/원문과 편집한 내용은 그대로 있습니다/)).toBeVisible();
+    const notice = page.getByRole('alert').filter({ hasText: '쓸 수 없는 값이 있습니다' });
+    await expect(notice).toContainText('저장할 수 없는 대본입니다.');
+    await expect(notice.getByText('HTTP 422 · UNPROCESSABLE_REQUEST')).toBeHidden();
+    await notice.getByText('오류 정보', { exact: true }).click();
+    await expect(notice.getByText('HTTP 422 · UNPROCESSABLE_REQUEST')).toBeVisible();
+    await expect(notice.getByText('local-test')).toBeVisible();
+    await expectNoOverflow(page);
+    expect(patches).toHaveLength(1);
+    expect(writes).toHaveLength(1);
+    expect(unexpected).toEqual([]);
+  });
+}
+
 test('클립보드 접근이 거절되어도 프롬프트를 직접 복사할 수 있다', async ({ page }) => {
   const { writes, unexpected } = await mockApi(page, true);
   await mockClipboard(page, true);
