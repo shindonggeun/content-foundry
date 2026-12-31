@@ -34,7 +34,6 @@ CREATE TABLE research_runs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     ended_at TIMESTAMPTZ,
-    CONSTRAINT research_runs_channel_id_id_key UNIQUE (channel_id, id),
     CONSTRAINT research_runs_job_fk FOREIGN KEY (channel_id, id) REFERENCES jobs (channel_id, id),
     CONSTRAINT research_runs_topic_fk FOREIGN KEY (channel_id, topic_id) REFERENCES topics (channel_id, id),
     CONSTRAINT research_runs_conversation_fk FOREIGN KEY (channel_id, conversation_id) REFERENCES conversations (channel_id, id),
@@ -66,11 +65,23 @@ CREATE TABLE research_runs (
     CONSTRAINT research_runs_held_claims CHECK (
         CASE WHEN jsonb_typeof(held_claims) = 'array' THEN jsonb_array_length(held_claims) BETWEEN 1 AND 100
             ELSE held_claims IS NULL END
-        AND (hold_reason IS DISTINCT FROM 'UNSUPPORTED_CLAIMS' OR held_claims IS NOT NULL))
+        AND (hold_reason IS DISTINCT FROM 'UNSUPPORTED_CLAIMS' OR held_claims IS NOT NULL)),
+    -- 끝난 행은 고칠 수 없다. 읽지 못하는 항목이 하나라도 들어가면 주제의 목록이 계속 실패한다. 더해진 필드는 받는다
+    CONSTRAINT research_runs_held_claims_shape CHECK (
+        CASE WHEN jsonb_typeof(held_claims) = 'array' THEN char_length(held_claims::text) <= 20000
+            AND jsonb_array_length(jsonb_path_query_array(held_claims, 'strict $[*] ? (
+                @.claim.type() == "number" && @.claim >= 0 && @.claim <= 2147483647 && @.claim % 1 == 0
+                && (@.evidence == null
+                    || @.evidence.type() == "number" && @.evidence >= 0 && @.evidence <= 2147483647 && @.evidence % 1 == 0)
+                && @.reason.type() == "string" && @.reason like_regex "^[A-Z][A-Z0-9_]+$"
+                && @.statement.type() == "string")', '{}', true)) = jsonb_array_length(held_claims) END)
 );
 -- 주제의 실행 목록: 최근에 만든 것부터, 같은 시각은 id 로 가른다
 CREATE INDEX research_runs_topic_created_idx ON research_runs (channel_id, topic_id, created_at DESC, id DESC);
 CREATE UNIQUE INDEX research_runs_conversation_key ON research_runs (conversation_id) WHERE conversation_id IS NOT NULL;
+-- 회차 하나를 두 실행이 저장했다고 적지 못한다
+CREATE UNIQUE INDEX research_runs_revision_key ON research_runs (channel_id, topic_id, research_revision)
+    WHERE research_revision IS NOT NULL;
 
 -- 끝난 실행은 고치지 못한다. 진행 중에도 무엇을 누가 시작했는지는 그대로다
 CREATE TRIGGER research_runs_fixed BEFORE UPDATE ON research_runs
@@ -80,3 +91,7 @@ CREATE TRIGGER research_runs_fixed BEFORE UPDATE ON research_runs
            IS DISTINCT FROM
            (NEW.id, NEW.channel_id, NEW.topic_id, NEW.base_research_revision, NEW.started_by, NEW.requested_by, NEW.created_at))
     EXECUTE FUNCTION reject_row_change();
+CREATE TRIGGER research_runs_no_delete BEFORE DELETE ON research_runs
+    FOR EACH ROW WHEN (OLD.outcome IS NOT NULL) EXECUTE FUNCTION reject_row_change();
+CREATE TRIGGER research_runs_no_truncate BEFORE TRUNCATE ON research_runs
+    FOR EACH STATEMENT EXECUTE FUNCTION reject_row_change();

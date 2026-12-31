@@ -719,6 +719,27 @@ class PostgresMigrationTest @Autowired constructor(
             run.rejected("held_claims", *run.held("RESEARCH_CHANGED"), "held_claims" to Json(it))
         }
         listOf(run.held("UNSUPPORTED_CLAIMS", HELD_CLAIMS), run.held("RESEARCH_CHANGED"), run.completed()).forEach { run.insert(*it) }
+        // 회차 하나는 실행 하나가 저장한다
+        run.rejected("revision_key", "research_revision" to 1)
+    }
+
+    /** 끝난 실행은 고칠 수 없으므로 읽지 못하는 항목은 넣을 때 막는다. */
+    @Test
+    fun `held claims keep a readable shape`() {
+        val run = Research()
+        fun claims(vararg changes: Pair<String, String?>): Json {
+            val fields = mapOf("claim" to "0", "evidence" to "1", "reason" to "\"QUOTE_NOT_FOUND\"", "statement" to "\"주장\"") + changes
+            return Json(fields.filterValues { it != null }.entries.joinToString(",", "[{", "}]") { (name, value) -> "\"$name\":$value" })
+        }
+        val wrong = listOf("claim", "evidence", "reason", "statement").flatMap { listOf(claims(it to null), claims(it to "[null]")) } +
+            listOf("claim", "reason", "statement").map { claims(it to "null") } +
+            listOf("claim", "evidence").flatMap { name -> listOf("-1", "0.5", "2147483648", "\"0\"").map { claims(name to it) } } +
+            listOf("\"\"", "\"검색 중\"", "1").map { claims("reason" to it) } +
+            listOf(Json("[1]"), Json("[${HELD_CLAIMS.text}]"), Json(HELD_CLAIMS.text.dropLast(1) + ",{}]")) +
+            claims("statement" to "\"${"가".repeat(20_000)}\"")
+        wrong.forEach { run.rejected("held_claims_shape", *run.held("UNSUPPORTED_CLAIMS", it)) }
+        listOf(claims("evidence" to "null"), claims("statement" to "\"${"가".repeat(2000)}\"", "later" to "{}"))
+            .forEach { run.insert(*run.held("UNSUPPORTED_CLAIMS", it)) }
     }
 
     /** 요청을 보내고 받고, 한 번 다시 쓰고, 회차를 저장하고, 초안까지 마친다. 끝난 뒤에는 아무것도 바뀌지 않는다. */
@@ -750,6 +771,10 @@ class PostgresMigrationTest @Autowired constructor(
 
         listOf("updated_at = now()", "stage = 'DRAFT', outcome = NULL, ended_at = NULL", "stage = stage")
             .forEach { assertRejected(fixed) { update(it) } }
+        fun delete(run: UUID) = jdbc.sql("DELETE FROM research_runs WHERE id = ?").param(run).update()
+        assertRejected(fixed) { delete(id) }
+        assertRejected(fixed) { jdbc.sql("TRUNCATE research_runs").update() }
+        assertEquals(1, delete(other.insert()))
     }
 
     /** V42 는 새 테이블만 더한다. 이전 앱은 실행 행 없이 조사 작업을 만들고, 대화와 회차도 그대로 쓴다. */

@@ -117,10 +117,20 @@ class ResearchRunApiPostgresTest @Autowired constructor(
         )
     }
 
+    /** 실행을 끝낸 커밋과 작업의 완료는 다른 트랜잭션이다. 그 사이 멈췄거나 취소된 작업에도 실행의 결과가 남는다. */
+    @Test
+    fun `a run keeps its outcome when its job did not succeed`() {
+        val stopped = listOf("CANCELLED", "NEEDS_RECONCILIATION").onEach {
+            change(add(status = it), "outcome = 'HELD', hold_reason = 'TOPIC_CLOSED', ended_at = '2026-06-01T01:00:00Z'")
+        }
+        assertEquals(stopped.toSet(), runs().map { it["status"].asString() }.toSet())
+        runs().forEach { assertFields(it, "outcome" to "HELD", "endedAt" to "2026-06-01T01:00:00Z") }
+    }
+
     /** 뒤의 버전이 더한 단계와 이유는 그대로 답하고, 모르는 필드는 내보내지 않는다. */
     @Test
     fun `values of a later version do not break the list`() {
-        val claims = """[{"claim":1,"reason":"FUTURE_PROBLEM","statement":"주장","url":"https://news.example/1"}]"""
+        val claims = """[{"claim":1,"evidence":null,"reason":"FUTURE_PROBLEM","statement":"주장","url":"https://news.example/1"}]"""
         change(
             add(), "stage = 'FUTURE_STAGE', outcome = 'HELD', hold_reason = 'FUTURE_REASON', held_claims = '$claims', ended_at = now()",
         )
