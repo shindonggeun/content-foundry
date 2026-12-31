@@ -2051,8 +2051,8 @@ paths:
       description: |
         채널의 모든 멤버가 볼 수 있다. 조사 작업을 접수하면 실행이 하나씩 생긴다. 실행의 행이 없는 작업은 빠진다.
         조사를 실행하는 worker 는 아직 없어 지금은 모든 실행이 접수한 그대로다. stage 는 COLLECT 이고 결과는 null 이다.
-        보류(HELD)는 실행에만 있다. 작업은 SUCCEEDED 이고 주제의 상태는 그대로다. 작업이 FAILED 로 끝나거나 실행 중에 취소되면 outcome 은 null 로 남는다.
-        실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 outcome 이 있는 채 RUNNING, NEEDS_RECONCILIATION, CANCELLED 일 수 있다.
+        보류(HELD)는 실행에만 있다. 작업은 SUCCEEDED 이고 주제의 상태는 그대로다. 실행을 끝내지 못한 작업은 FAILED 나 CANCELLED 로 끝나도 outcome 이 null 로 남는다.
+        실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 outcome 이 있어도 status 가 SUCCEEDED 가 아닐 수 있다.
       x-phase: P2
       parameters:
         - $ref: '#/components/parameters/TopicId'

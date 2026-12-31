@@ -900,7 +900,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `heldClaims` | 보류한 실행에 남은 주장 `{claim, evidence, reason, statement}`. 앞에서부터 100개, 모두 합해 약 2만 자까지. 순서는 답변 속의 위치이고 0부터다. 주장 전체의 문제면 `evidence`가 null |
 | `createdAt`, `updatedAt` | 접수한 시각과 실행을 마지막으로 고친 시각. 작업의 상태만 바뀌면 `updatedAt`은 그대로다 |
 
-- `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 작업이 `FAILED`로 끝나거나 실행 중에 취소되면 `outcome`은 null로 남는다. 실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 `outcome`이 있는 채 `RUNNING`, `NEEDS_RECONCILIATION`, `CANCELLED`일 수 있다.
+- `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 실행을 끝내지 못한 작업은 `FAILED`나 `CANCELLED`로 끝나도 `outcome`이 null로 남는다. 반대로 실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 `outcome`이 있어도 `status`가 `SUCCEEDED`가 아닐 수 있다.
 - 지금 도는 실행은 순서가 아니라 `status`로 찾는다. 앞서 실패한 작업을 다시 열면 아래쪽 실행이 돈다.
 - `stage`, `holdReason`, `heldClaims`의 `reason`은 닫힌 목록이 아니다. 새 버전을 배포하는 동안 이전 서버가 모르는 값도 적힌 그대로 답한다.
 - 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
