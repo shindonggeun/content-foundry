@@ -34,6 +34,36 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
+/**
+ * 한 회차의 검토와 그 근거, 원문. `OFFSET 0` 은 서브쿼리가 펼쳐지지 않게 막아 검토 한 행마다 유일 인덱스로 한 행만 찾게 한다.
+ * 펼쳐지면 회차 조건이 모든 테이블에 퍼진다. 통계에 없는 채널은 테이블마다 1행으로 추정돼 회차 전체를 행마다 다시 읽고, 원문이
+ * 수십 개면 몇 초가 걸린다. 원문을 `id` 로만 찾는 것도 같은 이유다. 채널이 같은지는 FK 가 지킨다.
+ */
+internal const val REVIEWS_SQL = """
+    SELECT r.claim_position, e.locator, r.source_version_id,
+           p.provider, p.url, s.origin_id, s.superseded, r.locator_confirmed, r.rights_confirmed, r.expires_at, r.finding
+    FROM (
+        SELECT r.* FROM claim_evidence_reviews r
+        JOIN claim_pack_seals USING (channel_id, topic_id, research_revision)
+        WHERE (r.channel_id, r.topic_id, r.research_revision) = (:channelId, :topicId, :researchRevision)
+          AND r.claim_position IN (:positions)
+        OFFSET 0) r
+    CROSS JOIN LATERAL (
+        SELECT locator FROM claim_pack_evidence
+        WHERE (channel_id, topic_id, research_revision, claim_position, evidence_position, source_version_id)
+            = (r.channel_id, r.topic_id, r.research_revision, r.claim_position, r.evidence_position, r.source_version_id)
+        OFFSET 0) e
+    CROSS JOIN LATERAL (
+        SELECT origin_id, superseded FROM claim_pack_sources
+        WHERE (channel_id, topic_id, research_revision, source_version_id)
+            = (r.channel_id, r.topic_id, r.research_revision, r.source_version_id)
+        OFFSET 0) s
+    CROSS JOIN LATERAL (
+        SELECT provider, url FROM web_page_versions WHERE id = r.source_version_id
+        OFFSET 0) p
+    WHERE p.provider = 'HTTP'
+"""
+
 @Repository
 class JdbcClaimEvidenceStore(
     private val jdbc: JdbcClient,
@@ -241,19 +271,7 @@ class JdbcClaimEvidenceStore(
         val requested = keys.mapTo(mutableSetOf()) { it.subject }
         val claims = subjects(revision).filterValues { it in requested }
         if (claims.isEmpty()) return emptyList()
-        return jdbc.sql(
-            """
-            SELECT r.claim_position, e.locator, e.source_version_id,
-                   p.provider, p.url, s.origin_id, s.superseded, r.locator_confirmed, r.rights_confirmed, r.expires_at, r.finding
-            FROM claim_evidence_reviews r
-            JOIN claim_pack_seals USING (channel_id, topic_id, research_revision)
-            JOIN claim_pack_evidence e USING (channel_id, topic_id, research_revision, claim_position, evidence_position, source_version_id)
-            JOIN claim_pack_sources s USING (channel_id, topic_id, research_revision, source_version_id)
-            JOIN web_page_versions p ON (p.channel_id, p.id) = (r.channel_id, r.source_version_id)
-            WHERE (r.channel_id, r.topic_id, r.research_revision) = (:channelId, :topicId, :researchRevision)
-              AND r.claim_position IN (:positions) AND p.provider = 'HTTP'
-            """,
-        ).paramSource(revision.parameters().addValue("positions", claims.keys))
+        return jdbc.sql(REVIEWS_SQL).paramSource(revision.parameters().addValue("positions", claims.keys))
             .query { row, _ ->
                 val subject = claims.getValue(row.getInt("claim_position"))
                 val key = EvidenceKey(subject, row.uuid("source_version_id"), row.getString("locator"))

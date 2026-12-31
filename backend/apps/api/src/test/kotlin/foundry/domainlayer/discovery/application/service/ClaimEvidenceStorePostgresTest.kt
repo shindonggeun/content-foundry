@@ -1,5 +1,7 @@
 package foundry.domainlayer.discovery.application.service
 
+import foundry.domainlayer.discovery.adapter.out.persistence.OMITTED_REFUTATIONS_SQL
+import foundry.domainlayer.discovery.adapter.out.persistence.REVIEWS_SQL
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAssetReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackReader
@@ -21,12 +23,14 @@ import foundry.domainlayer.search.domain.model.PageProvider
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.global.hash.sha256Hex
 import foundry.support.PostgresApiTest
+import foundry.support.TestPostgres
 import foundry.support.addAsset
 import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.whileFailing
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -35,6 +39,7 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataAccessException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DriverManagerDataSource
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.Instant
 import java.util.UUID
@@ -256,6 +261,23 @@ class ClaimEvidenceStorePostgresTest @Autowired constructor(
             }
         } finally {
             jdbc.sql("DROP SCHEMA IF EXISTS $schema CASCADE").update()
+        }
+    }
+
+    @Test
+    fun `reviews are found by their position before the tables have statistics`() {
+        val (url, user, password) = TestPostgres.migratedDatabase("evidence_plan").map { it.substringAfter("=") }
+        val fresh = JdbcClient.create(DriverManagerDataSource(url, user, password))
+        val values = mapOf(
+            "channelId" to UUID.randomUUID(), "topicId" to UUID.randomUUID(), "researchRevision" to 2,
+            "positions" to (1..200).toList(), "limit" to 200,
+        )
+        listOf(REVIEWS_SQL, OMITTED_REFUTATIONS_SQL).forEach { sql ->
+            val plan = fresh.sql("EXPLAIN $sql").params(values).query { row, _ -> row.getString(1) }.list()
+            val text = plan.joinToString("\n")
+            assertFalse("Join Filter" in text, text)
+            val evidence = plan.zipWithNext().single { (line, _) -> "on claim_pack_evidence" in line }.second
+            assertTrue("Index Cond" in evidence && "claim_position" in evidence, text)
         }
     }
 
