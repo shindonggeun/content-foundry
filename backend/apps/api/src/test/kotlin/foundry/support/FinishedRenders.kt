@@ -38,9 +38,9 @@ fun JdbcClient.addRender(
     reviewed: ReviewedProduction, production: Production, mock: Boolean = false, record: String = renderRecord(reviewed.clips),
 ): AddedRender {
     val render = AddedRender(UUID.randomUUID(), UUID.randomUUID())
-    val job = reviewed.script.start(
-        reviewed.revision, production.approvals.script, RenderJob(production.id, 1).toInput(), JobType.RENDER_FINAL,
-    )
+    // 접수한 작업과 같은 ID 다. 1차 확인의 조회가 이 ID 로 찾는다
+    val first = RenderJob(production.id, 1)
+    val job = reviewed.script.start(reviewed.revision, production.approvals.script, first.toInput(), JobType.RENDER_FINAL, first.id)
     sql(
         """
         INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,

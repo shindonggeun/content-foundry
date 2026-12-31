@@ -9,6 +9,7 @@ import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.support.AppNarration
 import foundry.support.Contracts
 import foundry.support.FakeRenderer
+import foundry.support.FinalVideoScreen
 import foundry.support.KafkaEnv
 import foundry.support.NARRATION_WAV
 import foundry.support.ReviewedProduction
@@ -23,13 +24,17 @@ import foundry.support.addUser
 import foundry.support.apiPort
 import foundry.support.count
 import foundry.support.eventually
+import foundry.support.json
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.scenePromptDraft
+import foundry.support.setRights
 import foundry.support.startRole
 import foundry.support.startWorkflowApi
 import foundry.support.toFirstApproval
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -45,7 +50,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
 /**
- * P3-46. API, orchestrator, worker 를 따로 띄워 1차 확인의 접수부터 완성본까지 잇는다. 실행기는 `scripts/render-job.mjs` 를 부르는 자리에
+ * P3-46. API, orchestrator, worker 를 따로 띄워 1차 확인의 접수부터 완성본과 2차 확인까지 잇는다. 실행기는 `scripts/render-job.mjs` 를 부르는 자리에
  * [FakeRenderer] 를 둔다. 멈춘 지점마다의 동작은 FinalRenderHandlerTest 가 본다.
  */
 @WorkflowTest
@@ -94,6 +99,18 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals(2, workflow.jdbc.count("job_attempts WHERE job_id = ?", job))
         // 채널에 음원이 없어 목소리만으로 만들고 이유를 남긴다
         assertEquals(1, workflow.jdbc.count("renders WHERE asset_id = ? AND check_record ->> 'music' = 'NO_USABLE_TRACK'", video))
+        approve(api, session, video)
+    }
+
+    /** P3-56. 합성이 남긴 기록 그대로 2차 확인까지 간다. 장면 영상의 권리를 확인하는 API 는 아직 없어 SQL 로 적는다. */
+    private fun approve(api: ConfigurableApplicationContext, session: TestSession, video: UUID) {
+        val screen = FinalVideoScreen(api.apiPort, workflow.jdbc, reviewed, session)
+        val review = screen.read()
+        assertEquals("$video", review["video"]["assetId"].asString())
+        assertEquals(listOf(1, 2), review["problems"].values().map { it["sceneNo"].asInt() })
+        reviewed.clips.forEach { workflow.jdbc.setRights(it, "CLEARED") }
+        screen.decide().json("Approval", 201)
+        assertEquals("APPROVED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
     }
 
     /** 앱이 만든 음성. 접수한 뒤에 발음 사전을 고치고 음성을 새로 만들어도 확인한 음성이 들어간다(P3-57). */
@@ -114,6 +131,12 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         }
         assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
         assertEquals((reviewed.clips + voices).toSet(), inputs(job))
+
+        // 2차 확인도 새 음성이 아니라 확인한 음성을 찾아 시험용이라고 막는다(P3-56)
+        reviewed.clips.forEach { workflow.jdbc.setRights(it, "CLEARED") }
+        val problems = FinalVideoScreen(api.apiPort, workflow.jdbc, reviewed, session).problems()
+        assertEquals(listOf(null, 1, 2), problems.map { problem -> problem["sceneNo"].takeUnless { it.isNull }?.asInt() })
+        assertEquals(2, problems.count { "앱이 시험용으로 만든 음성" in it["reason"].asString() })
     }
 
     /**
@@ -156,11 +179,22 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals((voices + linked + made).toSet(), inputs(job))
         assertEquals(listOf("SETTLED", "SETTLED"), account.states())
         assertEquals(3, workflow.jdbc.count("job_attempts a JOIN jobs j ON j.id = a.job_id WHERE j.channel_id = ?", workflow.channel))
+
+        // 2차 확인은 만든 영상을 그 장면의 것으로 찾는다. 반려하면 새 제작이 그 장면을 다시 만든다(P3-56)
+        val screen = FinalVideoScreen(api.apiPort, workflow.jdbc, reviewed, session)
+        val problem = screen.problems().single { "앱이 시험용으로 만든 장면 영상" in it["reason"].asString() }
+        assertEquals(2, problem["sceneNo"].asInt())
+        assertTrue(screen.problems().none { "바뀌었습니다" in it["reason"].asString() })
+        screen.decide(screen.see("REJECT")).json("Approval", 201)
+        val again = accept(api, session)
+        assertNotEquals(job, again)
+        assertEquals("WAITING_DEPENDENCY", status(api, session, again))
+        assertEquals(4, workflow.jdbc.count("jobs WHERE channel_id = ? AND type = 'SCENE_ASSET'", workflow.channel))
     }
 
     /** 완성본에 넣은 파일. */
     private fun inputs(job: UUID): Set<UUID> = workflow.jdbc.sql(
-        "SELECT split_part(input, '.', 1)::uuid FROM renders r, jsonb_array_elements_text(r.check_record -> 'inputs') input WHERE r.job_id = ?",
+        "SELECT (input ->> 'id')::uuid FROM renders r, jsonb_array_elements(r.check_record -> 'inputs') input WHERE r.job_id = ?",
     ).param(job).query(UUID::class.java).list().filterNotNull().toSet()
 
     private fun upload(asset: UUID, extension: String, mediaType: String, bytes: ByteArray) = storage.putIfAbsent(

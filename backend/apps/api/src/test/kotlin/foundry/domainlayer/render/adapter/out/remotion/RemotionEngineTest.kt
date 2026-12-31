@@ -86,7 +86,7 @@ class RemotionEngineTest {
             val video = workspace.render(timeline(Scenario.SUCCEED), null)
             val bytes = workspace.open().use(InputStream::readAllBytes)
             assertEquals(listOf(sha256Hex(bytes), bytes.size.toLong(), 1_235), listOf(video.sha256, video.sizeBytes, video.durationMs))
-            assertEquals("voice-1.wav:${sha256Hex(voice)}", record(video)["inputs"].single().stringValue())
+            assertEquals(listOf("voice-1.wav:${sha256Hex(voice)}"), FakeRenderer.inputFiles(record(video)["inputs"]))
             assertEquals("--tabs 2", record(video)["options"].stringValue())
         }
     }

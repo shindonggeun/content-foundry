@@ -64,6 +64,7 @@ import foundry.support.addMember
 import foundry.support.addNarrationVoice
 import foundry.support.addUser
 import foundry.support.blocksAnother
+import foundry.support.channelRows
 import foundry.support.count
 import foundry.support.eventually
 import foundry.support.sampleDraft
@@ -426,6 +427,20 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(2, alerts())
     }
 
+    /** 작업을 끝내기 전에 사람이 완성본을 승인하거나 반려했다. 다시 실행한 작업이 그 결정을 되돌리지 않는다. */
+    @ParameterizedTest
+    @EnumSource(ContentState::class, names = ["APPROVED", "ASSETS_PENDING"])
+    fun `a restart after the video was decided leaves the decision alone`(decided: ContentState) {
+        val job = accepted()
+        run(job)
+        move(decided)
+        val again = restarted(job)
+        val before = jdbc.channelRows(channel)
+        run(again)
+        assertEquals(before, jdbc.channelRows(channel))
+        assertEquals(1 to decided, rendered to state())
+    }
+
     /** 커밋됐지만 응답을 잃은 것은 실패가 아니다. */
     @Test
     fun `a lost answer to the commit is not a failure`() {
@@ -778,7 +793,7 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     /** 이 제작의 완성본에 들어간 파일. */
     private fun usedFiles(): Set<UUID> = jdbc.sql(
-        "SELECT split_part(input, '.', 1)::uuid FROM renders, jsonb_array_elements_text(check_record -> 'inputs') input WHERE production_id = ?",
+        "SELECT (input ->> 'id')::uuid FROM renders, jsonb_array_elements(check_record -> 'inputs') input WHERE production_id = ?",
     ).param(production.id).query(UUID::class.java).list().filterNotNull().toSet()
 
     private fun plans() = jdbc.count("sound_plans WHERE content_id = ?", reviewed.content)

@@ -96,4 +96,23 @@ enum class ContentState {
         again == ReapprovalReason.VOICE_CHANGED -> null
         else -> SCRIPT_READY
     }
+
+    /**
+     * 완성본을 승인하거나 반려한 뒤의 상태. 완성본의 확인을 기다리는 상태가 아니면 null.
+     * 반려하면 1차 확인을 다시 접수해 새 완성본을 만들 수 있는 자리로 간다. 여기 남기면 접수가 앞의 완성본을 그대로 답해 나갈 길이 없다.
+     */
+    fun afterFinalVideoDecision(decision: ApprovalDecision): ContentState? = when {
+        this != REVIEW_REQUIRED -> null
+        decision == ApprovalDecision.APPROVE -> APPROVED
+        else -> ASSETS_PENDING
+    }
+
+    /** 최종 영상을 승인한 뒤인지. 앞 상태로 돌아갔거나 멈춘 콘텐츠의 승인은 남아 있어도 쓰지 않는다. */
+    fun isFinalVideoApproved(): Boolean = when (this) {
+        APPROVED, UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED -> true
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW,
+        ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> false
+    }
 }

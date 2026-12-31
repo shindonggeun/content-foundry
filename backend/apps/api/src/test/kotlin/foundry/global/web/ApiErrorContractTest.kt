@@ -282,7 +282,7 @@ class ApiErrorContractTest @Autowired constructor(
         }
         val revision = "revisions/${UUID.randomUUID()}"
         listOf(
-            "jobs/${UUID.randomUUID()}/reconcile", "$revision/script-approvals", "$revision/script-review-requests",
+            "jobs/${UUID.randomUUID()}/reconcile", "$revision/script-approvals", "$revision/script-review-requests", "renders/${UUID.randomUUID()}/approvals",
             "topics/${UUID.randomUUID()}/research-jobs",
         ).forEach {
             val decision = request(port, "POST", "/api/v1/$it", *admin.headers, body = "{}")

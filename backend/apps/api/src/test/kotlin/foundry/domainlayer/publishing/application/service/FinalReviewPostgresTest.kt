@@ -12,16 +12,19 @@ import foundry.support.AddedRender
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedProduction
 import foundry.support.TestSession
+import foundry.support.addAsset
 import foundry.support.addChannel
 import foundry.support.addMember
 import foundry.support.addRender
 import foundry.support.addUser
 import foundry.support.assertError
+import foundry.support.channelRows
 import foundry.support.errorWithoutTraceId
 import foundry.support.json
 import foundry.support.renderRecord
 import foundry.support.request
 import foundry.support.setContentState
+import foundry.support.setRights
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,7 +69,7 @@ class FinalReviewPostgresTest @Autowired constructor(
         jdbc.setContentState(mine.content, ContentState.REVIEW_REQUIRED)
         val review = review()
         assertEquals("${mine.content}" to "REVIEW_REQUIRED", review["contentId"].asString() to review["state"].asString())
-        assertEquals(0, review["problems"].size())
+        assertEquals(true to 0, review["lastDecision"].isNull to review["problems"].size())
         val expected = mapOf(
             "renderId" to render.id, "productionId" to production.id, "productionNo" to 2, "revisionId" to mine.revision.id,
             "revisionNo" to mine.revision.revisionNo, "assetId" to render.assetId, "sha256" to render.sha256, "sizeBytes" to 12345,
@@ -83,7 +86,7 @@ class FinalReviewPostgresTest @Autowired constructor(
         assertEquals(listOf(1, 2), problems().map { it["sceneNo"].asInt() })
         clearInputs()
         assertEquals(emptyList<JsonNode>(), problems())
-        setRights(mine.clips[1], "NOT_PUBLISHABLE")
+        jdbc.setRights(mine.clips[1], "NOT_PUBLISHABLE")
         assertEquals(listOf(2), problems().map { it["sceneNo"].asInt() })
         assertEquals(hash(production.id, render), review()["video"]["subjectHash"].asString())
     }
@@ -95,14 +98,28 @@ class FinalReviewPostgresTest @Autowired constructor(
         clearInputs()
         val used = mine.clips[1]
         val linked = mine.link(mine.scenes[1])
-        assertWhole("장면 영상이 바뀌었습니다")
+        assertWhole(ENDED, "장면 영상이 바뀌었습니다")
 
-        setRights(linked, "CLEARED")
-        setRights(used, "NOT_PUBLISHABLE")
-        assertWhole("장면 영상이 바뀌었습니다", "공개할 수 없는 파일")
+        // 뺀 영상의 권리를 확인하거나 바꿔도 이 완성본을 승인할 수 있게 되지 않는다. 바뀌었다는 이유 하나로 막는다
+        jdbc.setRights(linked, "CLEARED")
+        jdbc.setRights(used, "NOT_PUBLISHABLE")
+        assertWhole(ENDED, "장면 영상이 바뀌었습니다")
         // 장면에서 뺀 파일은 지울 수 있다
         jdbc.sql("DELETE FROM assets WHERE id = ?").param(used).update()
-        assertWhole("장면 영상이 바뀌었습니다", "찾을 수 없습니다")
+        assertWhole(ENDED, "장면 영상이 바뀌었습니다")
+    }
+
+    /** 기록에 적힌 ID 를 그대로 믿으면 다른 채널의 파일이나 아직 확정하지 않은 파일의 권리로 통과한다. */
+    @Test
+    fun `a file of another channel or one that is not ready blocks`() {
+        clearInputs()
+        val foreign = jdbc.addAsset(jdbc.addChannel())
+        val pending = jdbc.addAsset(channel, status = "PENDING")
+        for (file in listOf(foreign, pending)) {
+            jdbc.setRights(file, "CLEARED")
+            val reason = reasons(renderRecord(mine.clips + file)).single()
+            assertTrue("찾을 수 없습니다" in reason, reason)
+        }
     }
 
     /** 기록은 실행기가 적은 것이라 모양을 믿지 않는다. */
@@ -129,25 +146,17 @@ class FinalReviewPostgresTest @Autowired constructor(
         assertWhole("시험용 파일로 만든 완성본")
     }
 
-    /** 음원의 권리를 확인하기 전까지 소리 계획의 이름만 있어도 막는다. */
+    /** 이름만 있어도 소리가 들었을 수 있다. 계획을 찾지 못하면 무엇이 들었는지 모른다. */
     @ParameterizedTest
     @ValueSource(strings = [""""0e9c8b7a-6f5d-4c3b-a291-8071605f4e3d"""", "null", "{}", """"""""])
-    fun `a video with added sound is blocked whatever its record says`(plan: String) {
+    fun `a video whose sound plan is unknown is blocked as a whole`(plan: String) {
         val production = mine.start()
         val record = renderRecord(mine.clips, soundPlanId = "plan").replace(""""plan"""", plan)
         val render = jdbc.addRender(mine, production, record = record)
         clearInputs()
-        assertWhole("소리 계획")
+        assertWhole("어떤 소리를 썼는지")
         val bound = arrayOf("soundPlanId", plan.removeSurrounding("\""))
         assertEquals(hash(production.id, render, *bound), review()["video"]["subjectHash"].asString())
-    }
-
-    @Test
-    fun `a video with a voice made by the app is blocked as a whole`() {
-        mine.script.reapproveWithOtherVoice(mine.revision)
-        jdbc.addRender(mine, mine.start())
-        clearInputs()
-        assertWhole("앱이 만든 음성")
     }
 
     /** 제작이 묶은 대본 승인이 아니면 그 승인이 장면 영상의 목소리를 쓰더라도 이 완성본의 음성은 알 수 없다. */
@@ -174,6 +183,28 @@ class FinalReviewPostgresTest @Autowired constructor(
         clearInputs()
         assertEquals(emptyList<JsonNode>(), problems())
         mine.script.decideEvidence(ApprovalDecision.REJECT, researchRevision = 2)
+        assertWhole("대본 승인이 지금은 유효하지 않아")
+    }
+
+    /** 대본 승인은 그대로인데 제작이 묶은 다른 승인이 끝났다. 접수가 이유 없이 거절하기 전에 여기서 알린다. */
+    @Test
+    fun `a video whose production is no longer valid says what to approve again`() {
+        jdbc.addRender(mine, mine.start())
+        clearInputs()
+        mine.decideEvidence(ApprovalDecision.REJECT)
+        assertWhole(ENDED)
+        jdbc.setContentState(mine.content, ContentState.APPROVED)
+        assertTrue("장면 영상을 풀었다가 다시 연결한 뒤" in problems().single()["reason"].asString())
+        // 다시 승인해도 제작이 묶은 승인은 아니다
+        mine.decideEvidence()
+        assertWhole(ENDED)
+
+        jdbc.addRender(mine, mine.start())
+        assertEquals(emptyList<JsonNode>(), problems())
+        jdbc.sql("UPDATE topics SET status = 'HOLD' WHERE id = ?").param(mine.topic).update()
+        assertWhole(ENDED)
+        // 대본 승인까지 끝나면 어떤 음성인지 모른다는 이유 하나로 알린다
+        mine.script.decide(mine.revision, ApprovalDecision.REJECT)
         assertWhole("대본 승인이 지금은 유효하지 않아")
     }
 
@@ -207,10 +238,10 @@ class FinalReviewPostgresTest @Autowired constructor(
     @Test
     fun `reading changes no row of the channel`() {
         jdbc.addRender(mine, mine.start())
-        val before = rows()
+        val before = jdbc.channelRows(channel)
         assertTrue(before.getValue("renders").isNotEmpty() && before.getValue("contents").isNotEmpty())
         review()
-        assertEquals(before, rows())
+        assertEquals(before, jdbc.channelRows(channel))
     }
 
     private fun get(content: String, session: TestSession) =
@@ -245,22 +276,10 @@ class FinalReviewPostgresTest @Autowired constructor(
     )
 
     /** 장면 영상의 권리를 확인하는 API 는 아직 없다. */
-    private fun clearInputs() = mine.clips.forEach { setRights(it, "CLEARED") }
+    private fun clearInputs() = mine.clips.forEach { jdbc.setRights(it, "CLEARED") }
 
-    private fun setRights(asset: UUID, status: String) =
-        jdbc.sql("UPDATE assets SET rights_status = ? WHERE id = ?").params(status, asset).update()
-
-    /** 채널에 속한 모든 표의 행. 행을 바꾼 트랜잭션도 넣어, 같은 값으로 다시 쓴 것도 찾는다. */
-    private fun rows(): Map<String, List<String>> = jdbc
-        .sql(
-            """
-            SELECT c.table_name FROM information_schema.columns c
-            JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-            WHERE c.table_schema = 'public' AND c.column_name = 'channel_id' AND t.table_type = 'BASE TABLE'
-            """,
-        )
-        .query(String::class.java).list().filterNotNull().associateWith { table ->
-            jdbc.sql("SELECT r.xmin || ' ' || r::text FROM $table r WHERE channel_id = ? ORDER BY 1").param(channel)
-                .query(String::class.java).list().filterNotNull()
-        }
+    private companion object {
+        /** 제작이 더 유효하지 않을 때의 이유. */
+        const val ENDED = "승인이 끝났습니다"
+    }
 }

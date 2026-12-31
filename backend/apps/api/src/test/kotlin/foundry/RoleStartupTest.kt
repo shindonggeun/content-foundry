@@ -41,6 +41,8 @@ import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.publishing.application.service.FinalReviews
+import foundry.domainlayer.publishing.application.service.FinalVideos
 import foundry.domainlayer.render.application.service.FinalRenderHandler
 import foundry.domainlayer.search.application.port.out.SearchPort
 import foundry.domainlayer.search.domain.model.SearchProvider
@@ -158,6 +160,7 @@ class RoleStartupTest {
         )
         assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
         assertEquals(1, context.count<Productions>(), "worker 도 제작이 유효한지 판정할 수 있어야 한다")
+        assertEquals(1 to 0, context.count<FinalVideos>() to context.count<FinalReviews>(), "worker 도 최종 영상 승인이 유효한지 보고, 결정은 API 만 받는다")
         assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(
             listOf(FakeProvider::class),
