@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -2749,6 +2749,37 @@ paths:
           description: 관리자가 아님. CHANNEL_ACCESS_DENIED. CSRF 토큰이 없거나 틀리면 CSRF_TOKEN_INVALID
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/revisions/{revisionId}/generation-plans:
+    post:
+      operationId: previewGenerationPlans
+      tags: [budgets]
+      summary: 승인한 현재 대본의 제작 계획 두 안과 예상 한도 사용량 비교
+      description: |
+        EDITOR 이상이 본문 없이 요청한다. If-Match는 대본 승인 후 콘텐츠 버전이다.
+        승인 당시 제작 우선순위에 포함된 충족안 중 첫 안만 선택한다. 한도 거절도 200으로 사유를 반환한다.
+        같은 키는 권한과 현재 버전·승인을 확인한 뒤 기존 결과를 재생한다. 최신 잔액을 보려면 새 키를 쓴다.
+        이 응답은 제작 승인이나 한도 예약이 아니다. 계정·가격·잔액은 서버에서만 읽는다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+        - $ref: '#/components/parameters/ContentIfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: 계정이나 잔액 원문을 노출하지 않는 제작 구성별 추정과 거절 사유
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenerationPlanPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: VERSION_CONFLICT, APPROVAL_STALE, CONTENT_STATE_CONFLICT 또는 IDEMPOTENCY_CONFLICT
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/budgets:
     get:
       operationId: getBudgets
@@ -5174,6 +5205,56 @@ components:
       description: MOCK 은 밖으로 나가지 않는 가짜 공급사, MANUAL_IMPORT 는 사람이 공급사 화면에서 받아 온 것, LOCAL 은 이 서버의 실행, OFFICIAL_API 는 공급사 API
       type: string
       enum: [MOCK, MANUAL_IMPORT, LOCAL, OFFICIAL_API]
+    GenerationPlanPreview:
+      type: object
+      additionalProperties: false
+      required: [revisionId, contentVersion, scriptApprovalId, selectedMode, plans]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        contentVersion: { type: integer, minimum: 1 }
+        scriptApprovalId: { $ref: '#/components/schemas/Uuid' }
+        selectedMode:
+          description: 승인 당시 우선순위에 맞는 충족안이 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/ProductionMode'
+            - type: 'null'
+        plans:
+          description: AI_VIDEO_INCLUDED, IMAGE_CENTRIC 순서로 독립적으로 계산한 대안
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { $ref: '#/components/schemas/GenerationPlanOption' }
+    GenerationPlanOption:
+      type: object
+      additionalProperties: false
+      required: [mode, videoSeconds, imageCount, speechCharacters, videoCreditsUsd, imageCreditsUsd, refusal, planHash, expiresAt]
+      properties:
+        mode: { $ref: '#/components/schemas/ProductionMode' }
+        videoSeconds: { type: integer, minimum: 0, maximum: 900 }
+        imageCount: { type: integer, minimum: 0, maximum: 60 }
+        speechCharacters: { type: integer, minimum: 1 }
+        videoCreditsUsd:
+          description: Google 영상 크레딧 예상 최대 차감량
+          oneOf:
+            - $ref: '#/components/schemas/DecimalTotal'
+            - type: 'null'
+        imageCreditsUsd:
+          description: OpenAI 이미지 크레딧 예상 최대 차감량
+          oneOf:
+            - $ref: '#/components/schemas/DecimalTotal'
+            - type: 'null'
+        refusal:
+          type: [string, 'null']
+          enum: [CONFIGURATION_MISSING, PRICE_UNAVAILABLE, INVALID_DEMAND, ACCOUNT_MISMATCH, ACCOUNT_DISABLED, POOL_MISMATCH, POOL_INACTIVE, POOL_BLOCKED, OBSERVATION_MISSING, OBSERVATION_STALE, OBSERVATION_FUTURE, EXHAUSTED, null]
+        planHash:
+          description: 충족안의 generation-plan-v1 해시. 거절 시 null
+          oneOf:
+            - $ref: '#/components/schemas/Sha256'
+            - type: 'null'
+        expiresAt:
+          description: 한도 종료와 잔액 관측 후 24시간 중 가장 이른 시각. 거절 시 null
+          type: [string, 'null']
+          format: date-time
     Budgets:
       type: object
       additionalProperties: false

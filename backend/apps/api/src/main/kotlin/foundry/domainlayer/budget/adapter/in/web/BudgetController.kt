@@ -3,6 +3,8 @@ package foundry.domainlayer.budget.adapter.`in`.web
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.budget.application.service.AccountBudget
 import foundry.domainlayer.budget.application.service.BudgetAdmin
+import foundry.domainlayer.budget.application.service.GenerationPlanQueries
+import foundry.domainlayer.budget.application.service.PreviewSources
 import foundry.domainlayer.budget.application.service.PoolBudget
 import foundry.domainlayer.budget.application.service.PricedAccount
 import foundry.domainlayer.budget.application.service.plainText
@@ -23,6 +25,7 @@ import foundry.global.web.UTC_INSTANT
 import foundry.global.web.UUID_TEXT
 import foundry.global.web.expectedVersion
 import foundry.global.web.idempotencyKey
+import foundry.global.web.invalid
 import foundry.global.web.parseInstant
 import foundry.global.web.parseUuid
 import foundry.global.web.readJsonObject
@@ -30,6 +33,8 @@ import foundry.global.web.readTextFields
 import foundry.global.web.toResponseEntity
 import foundry.global.web.traceId
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -41,6 +46,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 
@@ -139,6 +145,50 @@ class RecordedObservationResponse(
 )
 
 class ReconciledRequestResponse(val requestId: UUID, val state: UsageOutcome, val applied: Boolean)
+
+/** 클라이언트가 계정이나 가격을 바꿔 한도 판정을 우회하지 못하도록 서버에서만 지정한다. */
+@ConfigurationProperties("foundry.generation-preview")
+internal class GenerationPreviewProperties(
+    val videoPoolId: UUID?,
+    val imagePoolId: UUID?,
+    val speechPoolId: UUID?,
+    val videoPriceId: UUID?,
+    val imagePriceId: UUID?,
+    val speechPriceId: UUID?,
+    val usdPerVideoSecond: BigDecimal?,
+    val usdPerImage: BigDecimal?,
+) {
+    fun sources() = PreviewSources(
+        videoPoolId, imagePoolId, speechPoolId, videoPriceId, imagePriceId, speechPriceId,
+        usdPerVideoSecond, usdPerImage,
+    )
+}
+
+@RestController
+@Profile("api")
+@EnableConfigurationProperties(GenerationPreviewProperties::class)
+internal class GenerationPlanController(
+    private val plans: GenerationPlanQueries,
+    private val properties: GenerationPreviewProperties,
+    private val json: JsonMapper,
+) {
+    @PostMapping("/api/v1/revisions/{revisionId}/generation-plans")
+    fun preview(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable revisionId: String,
+        request: HttpServletRequest,
+    ): ResponseEntity<String> {
+        val id = parseUuid("revisionId", revisionId)
+        val version = request.expectedVersion()
+        val key = request.idempotencyKey()
+        if (request.inputStream.read() != -1) invalid("", "본문 없이 요청하세요")
+        val hash = requestHash("POST", "/api/v1/revisions/$id/generation-plans", mapOf("If-Match" to version.toString()))
+        val input = IdempotentRequest("previewGenerationPlans", key, hash)
+        return plans.preview(session.actor, id, version, input, properties.sources()) {
+            StoredResponse(HttpStatus.OK.value(), json.writeValueAsString(it))
+        }.toResponseEntity()
+    }
+}
 
 /** 관리자와 최근 2단계 인증 확인은 [BudgetAdmin] 이 한다. */
 @RestController
