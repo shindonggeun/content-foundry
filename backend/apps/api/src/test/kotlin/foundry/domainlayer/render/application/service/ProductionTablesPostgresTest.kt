@@ -62,12 +62,13 @@ class ProductionTablesPostgresTest @Autowired constructor(
             "production_approval_id" to approve("PRODUCTION", "decision_no" to no),
         )
 
-        fun job(vararg changes: Pair<String, Any?>): UUID {
+        fun job(production: Any?, vararg changes: Pair<String, Any?>): UUID {
             val id = UUID.randomUUID()
             val row = mapOf(
                 "id" to id, "channel_id" to channel, "subject_type" to "REVISION", "subject_id" to revision.id,
                 "subject_version" to 1, "revision_id" to revision.id, "script_approval_id" to scriptApproval,
                 "type" to "RENDER_FINAL", "parameter_hash" to stableHash("$id"), "status" to "READY", "trace_id" to "trace",
+                "input" to """{"productionId":"$production"}""",
             )
             insert("jobs", row + changes)
             return id
@@ -87,7 +88,7 @@ class ProductionTablesPostgresTest @Autowired constructor(
         }
 
         fun render(production: Map<String, Any?>): Map<String, Any?> = mapOf(
-            "id" to UUID.randomUUID(), "channel_id" to channel, "production_id" to production["id"], "job_id" to job(),
+            "id" to UUID.randomUUID(), "channel_id" to channel, "production_id" to production["id"], "job_id" to job(production["id"]),
             "asset_id" to video(), "timeline_sha256" to "b".repeat(64), "check_record" to "{}",
         )
     }
@@ -149,15 +150,24 @@ class ProductionTablesPostgresTest @Autowired constructor(
             val rejected = mine.approve(kind, "decision_no" to 9, "decision" to "REJECT")
             refused("follow_approvals", "${column}_approval_id" to rejected)
         }
-        refused("no", "production_no" to 0)
-        // 다른 콘텐츠의 revision. 주제가 달라 트리거가 먼저 거절한다
+        listOf(0, 2).forEach { refused("in_order", "production_no" to it) }
         refused("follow_approvals", "content_id" to sibling.script.content)
         assertEquals(0, jdbc.count("productions WHERE channel_id = '${mine.channel}'"))
 
         insert("productions", production)
         refused("approvals_key", "id" to UUID.randomUUID(), "production_no" to 2)
-        assertRejected("productions_content_no_key") { insert("productions", mine.production(2) + ("production_no" to 1)) }
-        insert("productions", mine.production(3) + ("production_no" to 2))
+        val next = mine.production(2)
+        listOf(1, 3).forEach { no -> assertRejected("productions_in_order") { insert("productions", next + ("production_no" to no)) } }
+        insert("productions", next)
+        // 같은 내용이라도 새로 확인하면 앞 번호와 겹치지 않는 제작이 된다
+        assertEquals(2, jdbc.count("productions WHERE content_id = '${mine.script.content}'"))
+    }
+
+    @Test
+    fun `a production is made only for the current revision`() {
+        val production = mine.production()
+        mine.script.edit()
+        assertRejected("productions_follow_approvals") { insert("productions", production) }
     }
 
     /** 대본 승인은 V20 의 FK 로 revision 까지 묶이지만, 반려한 결정과 다른 채널은 여기서 막는다. */
@@ -189,30 +199,34 @@ class ProductionTablesPostgresTest @Autowired constructor(
     @Test
     fun `a production has one render made by its own job`() {
         val production = mine.production().also { insert("productions", it) }
+        val id = production["id"]
         val render = mine.render(production)
         val other = Review()
         fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
             assertRejected("renders_$constraint") { insert("renders", render + changes) }
 
-        refused("follow_production", "job_id" to mine.job("type" to "DISCOVERY_RUN"))
-        refused("follow_production", "job_id" to other.job())
-        refused("follow_production", "job_id" to Review(mine.channel).job())
+        refused("follow_production", "job_id" to mine.job(id, "type" to "DISCOVERY_RUN"))
+        refused("follow_production", "job_id" to other.job(id))
+        refused("follow_production", "job_id" to Review(mine.channel).job(id))
         // 같은 revision 을 다시 승인한 뒤의 작업
-        refused("follow_production", "job_id" to mine.job("script_approval_id" to mine.approvedAgain()))
+        refused("follow_production", "job_id" to mine.job(id, "script_approval_id" to mine.approvedAgain()))
+        // 같은 대본 승인의 다른 제작과, 제작을 적지 않은 작업
+        refused("follow_production", "job_id" to mine.job(UUID.randomUUID()))
+        refused("follow_production", "job_id" to mine.job(id, "input" to "{}"))
         refused("follow_production", "production_id" to UUID.randomUUID())
         refused("asset_is_video", "asset_id" to other.video())
         refused("asset_is_video", "asset_id" to mine.video("status" to "PENDING", "ready_at" to null))
         refused("asset_is_video", "asset_id" to mine.video("kind" to "AUDIO", "media_type" to "audio/wav"))
+        refused("asset_is_video", "asset_id" to mine.video("source_mode" to "MANUAL_IMPORT"))
         refused("timeline_sha256_format", "timeline_sha256" to "B".repeat(64))
         refused("check_record", "check_record" to "[]")
         assertEquals(0, jdbc.count("renders WHERE channel_id = '${mine.channel}'"))
 
         insert("renders", render)
-        refused("production_key", "id" to UUID.randomUUID(), "job_id" to mine.job(), "asset_id" to mine.video())
+        refused("production_key", "id" to UUID.randomUUID(), "job_id" to mine.job(id), "asset_id" to mine.video())
         val next = mine.production(2).also { insert("productions", it) }
-        listOf("job_key" to "job_id", "asset_key" to "asset_id").forEach { (constraint, column) ->
-            assertRejected("renders_$constraint") { insert("renders", mine.render(next) + (column to render[column])) }
-        }
+        assertRejected("renders_asset_key") { insert("renders", mine.render(next) + ("asset_id" to render["asset_id"])) }
+        assertRejected("renders_follow_production") { insert("renders", mine.render(next) + ("job_id" to render["job_id"])) }
         insert("renders", mine.render(next))
     }
 
@@ -240,7 +254,7 @@ class ProductionTablesPostgresTest @Autowired constructor(
     }
 
     private fun insert(table: String, row: Map<String, Any?>) {
-        val values = row.keys.joinToString { if (it == "check_record") "CAST(? AS jsonb)" else "?" }
+        val values = row.keys.joinToString { if (it == "check_record" || it == "input") "CAST(? AS jsonb)" else "?" }
         jdbc.sql("INSERT INTO $table (${row.keys.joinToString()}) VALUES ($values)").params(row.values.toList()).update()
     }
 
