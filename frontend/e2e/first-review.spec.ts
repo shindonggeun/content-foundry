@@ -38,6 +38,7 @@ async function open(page: Page) {
     if (path === '/channels') return route.fulfill({ json: { nextCursor: null, items: [
       { channelId, slug: 'history', name: '역사 채널', language: 'ko', timezone: 'Asia/Seoul', platform: 'YOUTUBE', mode: 'SEMI_AUTO', archivedAt: null, version: 1 }] } });
     if (path === `/channels/${channelId}/jobs`) return route.fulfill({ json: { items: server.jobs, nextCursor: null } });
+    if (path.startsWith('/jobs/')) return route.fulfill({ json: server.jobs[0] });
     if (path === `/contents/${contentId}`) return route.fulfill({ headers: { ETag: '"3"' }, json: {
       contentId, channelId, state: server.state, version: 3, createdAt: at, updatedAt: at, archivedAt: null,
       topic: { topicId, title: `한글은 누가 만들었나 ${long}`, status: 'TRIAGED' },
@@ -73,6 +74,8 @@ async function open(page: Page) {
 
 const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('b'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d'), productionSettingsVersion: 7 };
 const area = (page: Page) => page.locator('#approval');
+/** 보낸 결과. 합성 작업의 상태도 status 라 자리로 고른다. */
+const result = (page: Page) => page.locator('#approval-result');
 const approve = (page: Page) => area(page).getByRole('button', { name: LABEL });
 /** 재생 버튼 대신 재생한다. 브라우저의 조작 막대는 접근성 이름으로 누를 수 없다. */
 const play = (page: Page, sceneNo: number) => page.getByLabel(`장면 ${sceneNo} 영상`).evaluate((video: HTMLVideoElement) => {
@@ -109,7 +112,7 @@ for (const width of [360, 1280]) {
     await expect(confirmation).toContainText('설명은 이 화면에서 보지 못한 채 승인됩니다');
     await fits(page);
     await approve(page).dblclick();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
+    await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
     await expect(area(page)).toBeFocused();
     await expect(area(page).getByRole('link', { name: '합성 작업 보기' })).toBeVisible();
     await expect(approve(page)).toHaveCount(0);
@@ -117,7 +120,7 @@ for (const width of [360, 1280]) {
     expect(sent).toEqual([{ key: expect.stringMatching(/^[0-9a-f]{32}$/), body: BODY }]);
 
     await page.reload();
-    await expect(area(page)).toContainText('접수된 제작의 완성본을 만들고 있습니다');
+    await expect(area(page)).toContainText('합성 작업 · 실행 대기');
     await expect(approve(page)).toHaveCount(0);
 
     server.evidenceAt = '2026-11-02T00:00:00Z';
@@ -135,7 +138,7 @@ for (const width of [360, 1280]) {
     await approve(page).click();
     Object.assign(server, { clips: [ids[0], ids[5], ids[2]], production: hash('e') });
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toHaveText(
+    await expect(result(page)).toHaveText(
       '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 장면 2의 영상. 위의 새 내용을 확인하세요.');
     await expect(area(page)).toBeFocused();
     expect(sent).toHaveLength(0);
@@ -151,7 +154,7 @@ for (const width of [360, 1280]) {
     await expect(seen).toHaveCount(0);
     await approve(page).click();
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
+    await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
     expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e') }]);
   });
 
@@ -170,7 +173,7 @@ for (const width of [360, 1280]) {
     server.off = false;
     await approve(page).click();
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toHaveText('제작 1번이 접수돼 있습니다.');
+    await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
     await expect(area(page)).not.toContainText('저장된 것은 없습니다');
     expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
     expect(sent).toHaveLength(2);
@@ -183,7 +186,7 @@ for (const width of [360, 1280]) {
     await page.goto(`/contents/first-review?id=${contentId}`);
     await approve(page).click();
     await approve(page).click();
-    await expect(area(page).getByRole('status')).toContainText('새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다.');
+    await expect(result(page)).toContainText('새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다.');
     await expect(area(page).getByRole('link', { name: '합성 작업 보기' })).toBeVisible();
     await expect(approve(page)).toHaveCount(0);
     await expect(area(page)).toBeFocused();

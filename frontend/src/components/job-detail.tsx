@@ -6,7 +6,9 @@ import { useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { newKey } from '@/api/client';
 import { actionLabels, blockReason, denied, getJob, jobActions, submitJob, type Job, type JobAction } from '@/api/jobs';
+import { readFirstReview } from '@/jobs/first-review-data';
 import { jobName, statuses, useProgress } from '@/jobs/progress';
+import { RenderProgress } from '@/jobs/render-progress';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ConfirmedAction } from './confirmed-action';
@@ -53,12 +55,16 @@ function Loaded({ id }: { id: string }) {
         ['상태', statuses[status]], ['접수', localTime(job.createdAt)], ['마지막 변경', localTime(job.updatedAt)],
         ['실행 명령', dispatchGeneration], ['작업 ID', id],
       ]} />
-      {lastErrorCode && lastErrorCode !== 'PRODUCTION_HELD' && <p className="break-all text-danger">오류 · {lastErrorCode}</p>}
-      {lastErrorCode === 'APPROVAL_STALE' && <p>승인이 유효하지 않습니다. 현재 대본을 다시 검수하세요.</p>}
-      {nextRunAt && (lastErrorCode === 'PRODUCTION_HELD'
-        // 정지한 동안은 이 시각이 지나도 실행하지 않는다
-        ? <p>자동 제작을 정지해 기다리는 작업입니다. 정지를 풀면 1분쯤 안에 이어서 실행합니다.</p>
-        : <p>자동 재시도 예정 · {localTime(nextRunAt)}</p>)}
+      {job.type === 'RENDER_FINAL' && contentId ? <Render job={job} contentId={contentId} stale={error !== null} /> : (
+        <>
+          {lastErrorCode && lastErrorCode !== 'PRODUCTION_HELD' && <p className="break-all text-danger">오류 · {lastErrorCode}</p>}
+          {lastErrorCode === 'APPROVAL_STALE' && <p>승인이 유효하지 않습니다. 현재 대본을 다시 검수하세요.</p>}
+          {nextRunAt && (lastErrorCode === 'PRODUCTION_HELD'
+            // 정지한 동안은 이 시각이 지나도 실행하지 않는다
+            ? <p>자동 제작을 정지해 기다리는 작업입니다. 정지를 풀면 1분쯤 안에 이어서 실행합니다.</p>
+            : <p>자동 재시도 예정 · {localTime(nextRunAt)}</p>)}
+        </>
+      )}
       {notSent && <p role="alert">실행 조건을 다시 확인하지 못했거나 조건이 바뀌어 요청을 보내지 않았습니다.</p>}
       {before && <p role="alert">요청 당시 {statuses[before.status]} (명령 {before.dispatchGeneration}) → 현재 {statuses[status]} (명령 {dispatchGeneration})</p>}
       {jobActions.map(action => {
@@ -112,4 +118,16 @@ function Loaded({ id }: { id: string }) {
       <Link href={`/channels/jobs?id=${job.channelId}`} className={button}>이 채널의 작업</Link>
     </>
   );
+}
+
+/** 완성본이 있는지, 뒤에 새 작업이 있는지는 작업의 응답에 없다. 여러 번 묻지 않게 작업의 상태가 바뀔 때만 읽는다. */
+function Render({ job, contentId, stale }: { job: Job; contentId: string; stale: boolean }) {
+  const { user } = useSession();
+  const { data, isPending } = useQuery({
+    queryKey: ['render-fit', user.userId, job.jobId, job.status, job.dispatchGeneration],
+    queryFn: ({ signal }) => readFirstReview(contentId, signal),
+    enabled: ({ state }) => !denied(state.error),
+    gcTime: 0,
+  });
+  return <RenderProgress job={job} read={isPending ? undefined : data ?? null} stale={stale} onJobPage />;
 }

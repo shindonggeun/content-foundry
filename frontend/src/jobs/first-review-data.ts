@@ -77,8 +77,8 @@ export const sceneChanged = (changes: string[], sceneNo: number) => changes.some
 export function seenOf({ state, archivedAt, topic: { title } }: Content, { review }: Target): Seen {
   const { topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems } = review;
   return {
-    // 합성을 시작한 것은 사람이 다시 볼 변경이 아니다
-    [STATE]: [state === 'RENDERING' ? 'RENDER_READY' : state, !!archivedAt],
+    // 합성이 시작되고 끝나는 것은 사람이 다시 볼 변경이 아니다
+    [STATE]: [ACCEPTED.includes(state) ? 'RENDER_READY' : state, !!archivedAt],
     [TOPIC]: [title, topic.subjectHash],
     [EVIDENCE]: [evidence.subjectVersion, evidence.subjectHash],
     [SCRIPT]: [script.subjectId, script.subjectVersion, script.subjectHash],
@@ -103,7 +103,8 @@ export function changesOf(seen: Seen, now: Seen) {
 export const withAccepted = (seen: Seen, now: Seen): Seen => ({ ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED] });
 
 const ACCEPTED: ContentState[] = ['RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
-const MOVING: Job['status'][] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT'];
+/** 끝까지 갈 수 있는 작업의 상태. 서버도 이때만 앞의 작업을 잇는다. */
+export const MOVING: Job['status'][] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT'];
 
 /**
  * 앞에서 접수한 제작이 지금 내용의 것인지. FINISHED 와 MOVING 이면 다시 접수할 것이 없다. STALE 은 접수한 뒤 근거를 다시 승인해

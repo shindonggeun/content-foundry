@@ -18,6 +18,7 @@ afterEach(() => {
   load.mockReset();
   vi.restoreAllMocks();
   focusManager.setFocused(undefined);
+  vi.useRealTimers();
 });
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -73,6 +74,12 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
       : reply(200, { topicId: TOPIC_ID, latestRevision: server.round, research: null, lastDecision: server.decision === undefined ? server.evidence : server.decision })),
     [APPROVE]: (init) => server.answers.get(keyOf(init))?.() ?? (server.reject ? failure(...server.reject) : server.accept(init)),
   });
+  for (const n of [1, 2, 3]) {
+    api.routes[`GET /api/v1/jobs/${uuid(700 + n)}`] = () => {
+      const job = server.jobs.find(({ jobId }) => jobId === uuid(700 + n));
+      return job ? reply(200, job) : failure(404, 'RESOURCE_NOT_FOUND');
+    };
+  }
   const production = { no: 1, evidence: server.evidence.approvalId };
   if (server.jobs.length > 0) server.production = production;
   server.accept = (init) => {
@@ -178,7 +185,7 @@ test('승인 전에 네 대상과 모든 장면을 보이고, 본 값을 그대�
   expect(sent()).toStrictEqual([{ key: expect.stringMatching(/^[0-9a-f]{32}$/), csrf: 'csrf-1', body: BODY }]);
   expect(canApprove()).toBe(false);
   const done = await screen.findByRole('region', { name: '접수된 제작' });
-  within(done).getByText(/완성본을 만들고 있습니다/);
+  within(done).getByText('합성 작업 · 실행 대기');
   expect(within(done).getByRole('link', { name: '합성 작업 보기' }).getAttribute('href')).toBe(`/jobs/view?id=${uuid(701)}`);
   // 내 승인으로 바뀐 것을 남의 변경으로 보이지 않는다
   expect(screen.queryByText(/바뀐 것/)).toBeNull();
@@ -460,7 +467,7 @@ test('접수된 것을 모르고 같은 키로 다시 보내 앞의 답을 받�
   // 그 뒤에 만든 다른 작업이 보여도 방금 누른 결과라 지우지 않는다
   Object.assign(server, { jobsFail: false, jobs: [render(3, 'FAILED'), ...server.jobs] });
   await comeBack();
-  await screen.findByText(/상태는 ‘실패’입니다/);
+  await screen.findByText('합성 작업 · 실패');
   expect(await status()).toBe(`제작 1번이 접수돼 있습니다.${REPLAYED}`);
   // 답은 받았으니 다음은 새 요청이고, 실패한 작업 대신 새 작업이 생긴다
   await approve(user);
@@ -611,7 +618,8 @@ test('접수한 작업이 실패하면 남의 변경이라 하지 않고 새 작
   await screen.findByRole('region', { name: '접수된 제작' });
   Object.assign(server, { state: 'RENDERING', jobs: [render(1, 'FAILED')] });
   await comeBack();
-  await screen.findByText(/상태는 ‘실패’입니다. 다시 접수하면 새 작업이 생깁니다/);
+  await screen.findByText('합성 작업 · 실패');
+  screen.getByText('다시 접수하면 새 작업이 생깁니다.');
   expect(screen.queryByText(/바뀐 것/)).toBeNull();
   await user.click(await opener());
   within(group()!).getByText('없음');
@@ -766,7 +774,7 @@ test('접수된 뒤 승인할 수 없는 이유가 생기면 접수된 것으로
   await comeBack();
   await screen.findByText('보류하거나 반려한 주제입니다');
   const here = await area();
-  here.getByText('앞에서 접수한 합성 작업이 있습니다. 상태는 ‘실행 중’입니다.');
+  here.getByText('합성 작업 · 실행 중');
   here.getByRole('link', { name: '합성 작업 보기' });
   expect(canApprove()).toBe(false);
 });
@@ -992,4 +1000,184 @@ test('볼 수 없는 콘텐츠면 그렇게 알린다', async () => {
   await comeBack();
   await screen.findByText('콘텐츠를 볼 수 없습니다');
   expect(canApprove()).toBe(false);
+});
+
+const JOB = `GET /api/v1/jobs/${uuid(701)}`;
+const line = () => screen.getByText(/^(합성 작업 · |완성본이 있습니다$|앞의 제작을 쓸 수 없습니다$)/).textContent;
+/** 진행 중인 작업을 다시 읽는 주기만큼 보내고, 답이 화면에 닿게 한다. */
+const tick = () => act(async () => {
+  await vi.advanceTimersByTimeAsync(5000);
+  await new Promise((done) => setTimeout(done, 20));
+});
+async function follow(values: Partial<View['server']> = RUNNING) {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const view = open(values);
+  await screen.findByText(/^(합성 작업 · |앞의 제작을)/);
+  return view;
+}
+const attempt = (attemptNo: number, errorCode: string | null = null): Job['attempts'][number] => (
+  { attemptNo, startedAt: '2026-12-01T01:00:00Z', endedAt: errorCode && '2026-12-01T01:05:00Z', outcome: errorCode && 'RETRYABLE_ERROR', errorCode });
+
+test('진행 중이면 작업 하나만 다시 읽어 바뀐 상태를 보이고, 끝나면 전체를 한 번만 읽는다', async () => {
+  const { api, server } = await follow({ ...RUNNING, state: 'RENDER_READY', jobs: [render(1, 'READY')] });
+  expect(line()).toBe('합성 작업 · 실행 대기');
+  const spoken = screen.getByText('합성 작업 · 실행 대기');
+  expect(spoken.getAttribute('role')).toBe('status');
+  const written = vi.fn();
+  const watch = new MutationObserver(written);
+  watch.observe(spoken, { childList: true, characterData: true, subtree: true });
+  await tick();
+  await tick();
+  expect(written).not.toHaveBeenCalled();
+
+  Object.assign(server, { state: 'RENDERING', jobs: [render(1, 'RUNNING', { attempts: [attempt(1)] })] });
+  await tick();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 중'));
+  screen.getByText('1번째 시도');
+  await tick();
+  // 같은 자리에서 한 번 바뀐다
+  expect([spoken.isConnected, written.mock.calls.length]).toEqual([true, 1]);
+  expect(api.callsTo(REVIEW)).toHaveLength(1);
+
+  Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'SUCCEEDED')] });
+  await tick();
+  await waitFor(() => expect(line()).toBe('완성본이 있습니다'));
+  screen.getByText('완성본이 있고 2차 확인을 기다립니다. 완성본을 보는 화면은 아직 없습니다.');
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  const asked = api.callsTo(JOB).length;
+  await tick();
+  await tick();
+  expect([api.callsTo(REVIEW).length, api.callsTo(JOB).length, written.mock.calls.length]).toEqual([2, asked, 2]);
+  watch.disconnect();
+});
+
+test('지켜보던 작업이 실패하면 이유와 할 일을 보이고 다시 접수할 수 있다', async () => {
+  const { user, server, sent } = await follow();
+  expect(canApprove()).toBe(false);
+  server.jobs = [render(1, 'FAILED', { lastErrorCode: 'RENDER_DISK_FULL', attempts: [attempt(3, 'RENDER_DISK_FULL')] })];
+  await tick();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실패'));
+  screen.getByText(/디스크 공간이 모자라거나/);
+  screen.getByText(/서버 관리자에게 합성하는 서버의 디스크를 확인해 달라고 한 뒤 합성 작업 화면에서 재시도하세요/);
+  screen.getByText('다시 접수하면 새 작업이 생깁니다.');
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  await approve(user);
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+  expect(sent()).toHaveLength(1);
+});
+
+test('근거를 견주지 못한 채 완성돼도 달라진 내용이라 하지 않는다', async () => {
+  const { server } = await follow({ ...RUNNING, researchFail: true });
+  screen.getByText(/지금 내용으로 접수한 것인지 확인하지 못했습니다/);
+  Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'SUCCEEDED')] });
+  await tick();
+  await waitFor(() => expect(line()).toBe('완성본이 있습니다'));
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  expect(canApprove()).toBe(true);
+});
+
+test('작업을 다시 읽지 못하면 앞에서 읽은 상태라고 하고, 읽히면 지운다', async () => {
+  const { api } = await follow();
+  const answer = api.routes[JOB]!;
+  api.routes[JOB] = () => failure(400, 'VALIDATION_FAILED');
+  await tick();
+  await screen.findByText('작업의 지금 상태를 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.');
+  expect([line(), api.callsTo(REVIEW).length]).toEqual(['합성 작업 · 실행 중', 1]);
+  api.routes[JOB] = answer;
+  await tick();
+  await waitFor(() => expect(screen.queryByText(/앞에서 읽은 상태입니다/)).toBeNull());
+});
+
+test('작업은 끝났는데 전체를 읽지 못하면 결과를 모른다고 한다', async () => {
+  const { api, server, user } = await follow();
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = () => failure(400, 'VALIDATION_FAILED');
+  Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'SUCCEEDED')] });
+  await tick();
+  await screen.findByText('작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. 아래는 그 전의 상태입니다.');
+  expect(line()).toBe('합성 작업 · 실행 중');
+  await tick();
+  expect(api.callsTo(REVIEW)).toHaveLength(2);
+  api.routes[REVIEW] = answer;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await waitFor(() => expect(line()).toBe('완성본이 있습니다'));
+});
+
+test.each([[404, 'RESOURCE_NOT_FOUND'], [403, 'CHANNEL_ACCESS_DENIED']] as const)('작업이 %i 이면 그만 묻고 전체를 읽어 볼 수 있는지 확인한다', async (code, name) => {
+  const { api } = await follow();
+  api.routes[JOB] = api.routes[CONTENT] = () => failure(code, name);
+  await tick();
+  await screen.findByText('콘텐츠를 볼 수 없습니다');
+  const asked = api.callsTo(JOB).length;
+  await tick();
+  expect(api.callsTo(JOB)).toHaveLength(asked);
+});
+
+test('작업을 묻다 세션이 끝났으면 로그인으로 돌아간다', async () => {
+  const { api } = await follow();
+  api.routes[JOB] = api.routes['GET /api/v1/auth/session'] = () => failure(401, 'AUTHENTICATION_REQUIRED');
+  await tick();
+  await screen.findByRole('heading', { name: /로그인/ });
+});
+
+test('화면이 감춰졌거나 승인을 보내는 동안은 작업을 묻지 않는다', async () => {
+  const { api, server, user } = await follow();
+  act(() => focusManager.setFocused(false));
+  const asked = api.callsTo(JOB).length;
+  await tick();
+  expect(api.callsTo(JOB)).toHaveLength(asked);
+
+  reapprove(server);
+  await comeBack();
+  await waitFor(() => expect(line()).toBe('앞의 제작을 쓸 수 없습니다'));
+  const release = hold(api, APPROVE);
+  await approve(user);
+  await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
+  const before = [api.callsTo(JOB).length, api.callsTo(REVIEW).length];
+  await tick();
+  expect([api.callsTo(JOB).length, api.callsTo(REVIEW).length]).toEqual(before);
+  await release();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+});
+
+test('작업이 보내는 사이 끝났어도 승인의 응답을 받은 뒤에 읽는다', async () => {
+  const { api, server, user } = await follow();
+  reapprove(server);
+  await comeBack();
+  await waitFor(() => expect(line()).toBe('앞의 제작을 쓸 수 없습니다'));
+  const release = hold(api, APPROVE);
+  await user.click(await opener());
+  const job = hold(api, JOB);
+  await tick();
+  await user.click(submit());
+  await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
+  const before = api.callsTo(REVIEW).length;
+  server.jobs = [render(1, 'FAILED', { lastErrorCode: 'PRODUCTION_SUPERSEDED' })];
+  await job();
+  expect(api.callsTo(REVIEW)).toHaveLength(before);
+  await release();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+});
+
+test('근거를 다시 승인했으면 진행 중이어도 곧 멈춘다고 먼저 말한다', async () => {
+  const { server } = await follow();
+  reapprove(server);
+  await comeBack();
+  await waitFor(() => expect(line()).toBe('앞의 제작을 쓸 수 없습니다'));
+  screen.getByText('작업 상태 실행 중');
+  screen.getByText('작업이 진행 중으로 보여도 완성본을 저장하지 않고 곧 멈춥니다.');
+  expect(screen.queryByText(/얼마나 남았는지는/)).toBeNull();
+  expect(canApprove()).toBe(true);
+});
+
+test('다른 사람이 다시 접수해 지켜보던 작업이 취소되면 새 작업을 이어서 본다', async () => {
+  const { api, server } = await follow();
+  server.jobs = [render(2, 'READY', { createdAt: server.now() }), render(1, 'CANCELLED')];
+  await tick();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+  server.jobs = [render(2, 'RUNNING', { createdAt: server.now() }), render(1, 'CANCELLED')];
+  await tick();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 중'));
+  expect(api.callsTo(`GET /api/v1/jobs/${uuid(702)}`).length).toBeGreaterThan(0);
 });
