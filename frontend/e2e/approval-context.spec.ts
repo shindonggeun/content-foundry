@@ -67,6 +67,9 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
   await expect(context.getByText(topic.title)).toBeVisible();
   await expect(context.getByText('대본 전체 · 가져온 답변 연결')).toBeVisible();
   await expect(context.getByText('AI 영상 포함 → 이미지 중심')).toBeVisible();
+  await expect(context.getByText(/승인한 뒤 대본 위의 ‘제작 계획 미리보기’에서/)).toBeVisible();
+  await expect(context.getByText(/대본 승인만으로 제작이나 공개가 시작되지 않습니다/)).toBeVisible();
+  await expect(page.getByRole('region', { name: '제작 계획 미리보기' })).toHaveCount(0);
   await context.getByText(/장면 1개 · 목표 3.5초/).click();
   await expect(context.getByText('내레이션 · 문장 1')).toBeVisible();
   await expectNoOverflow(page);
@@ -86,6 +89,10 @@ test('360px 승인 전 요약은 동시 변경 뒤 새 버전과 출처 누락�
   expect(keys).toHaveLength(1);
   await approve.click();
   await expect(page.getByText('파일 준비 중')).toBeVisible();
+  await expect(page.getByRole('region', { name: '제작 계획 미리보기' })).toBeVisible();
+  const guide = page.getByRole('region', { name: '영상 제작 안내' });
+  await expect(guide.getByRole('heading', { name: '영상 제작 준비' })).toBeVisible();
+  await expect(guide.getByText('완료', { exact: true })).toHaveCount(2);
   expect(keys).toHaveLength(2);
 });
 

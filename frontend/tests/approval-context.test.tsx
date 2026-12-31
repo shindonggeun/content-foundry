@@ -25,8 +25,10 @@ test('현재 버전의 소재와 장면 출처를 연결하고 채널 기본값�
   screen.getByText(script.title);
   screen.getByText('장면 2 · 가져온 답변 연결');
   screen.getByText(/검증된 근거는/);
-  screen.getByText(/확정 제작 방식은 제공되지/);
-  screen.getByText(/잔여 한도는 제공되지/);
+  screen.getByText(/승인하면 위의 제작 우선순위가 이 대본에 고정됩니다/);
+  screen.getByText(/승인한 뒤 대본 위의 ‘제작 계획 미리보기’에서/);
+  screen.getByText(/대본 승인만으로 제작이나 공개가 시작되지 않습니다/);
+  expect(screen.queryByText(/제공되지 않습니다/)).toBeNull();
   await user.click(screen.getByText(/장면 2개 · 목표 10.5초/));
   expect(screen.getByText(/첫 줄/).textContent).toContain('첫 줄\n둘째 줄');
   screen.getByText('자막 · <b>1443년</b>');
