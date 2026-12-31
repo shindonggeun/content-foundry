@@ -180,17 +180,18 @@ for (const width of [360, 1280]) {
         contentId: id, channelId: channel, state, topic: { title: TITLE }, currentRevision: null, version: 1,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
       } }));
-      for (const [value, reason] of [
-        ['RENDERING', '한 편의 영상으로 합치고'],
-        ['BLOCKED', '차단 사유와 오류 코드'],
-        ['CORRECTION_REQUIRED', '관리자에게 수정할 부분'],
-        ['REVIEW_REQUIRED', '영상 검수 화면은 아직 제공되지 않습니다'],
+      const jobs = `/channels/jobs?id=${channel}`;
+      for (const [value, reason, href] of [
+        ['RENDERING', '한 편의 영상으로 합치는 단계', `/contents/first-review?id=${id}#approval`],
+        ['BLOCKED', '차단 사유와 오류 코드', jobs],
+        ['CORRECTION_REQUIRED', '관리자에게 수정할 부분', jobs],
+        ['REVIEW_REQUIRED', '영상 검수 화면은 아직 제공되지 않습니다', jobs],
       ]) {
         state = value;
         await page.goto(`/contents/view?id=${id}`);
         const guide = page.getByRole('region', { name: '영상 제작 안내' });
         await expect(guide).toContainText(reason);
-        await expect(guide.getByRole('link')).toHaveAttribute('href', `/channels/jobs?id=${channel}`);
+        await expect(guide.getByRole('link')).toHaveAttribute('href', href);
         await expectNoOverflow(page);
       }
     });
