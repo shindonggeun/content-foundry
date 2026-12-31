@@ -9,6 +9,9 @@ import java.util.UUID
 interface SceneAssetStore {
     fun exists(production: Production, sceneId: UUID, step: SceneStep): Boolean
 
+    /** 이 제작에서 만든 영상의 파일 ID 를 장면 ID 로 찾는다. 만들지 않은 장면은 없다. */
+    fun findVideos(production: Production): Map<UUID, UUID>
+
     /**
      * [job] 의 작업이 만든 결과를 적는다. 파일은 [SceneAssetJob.assetId] 이고 `assets` 행을 먼저 넣어야 한다.
      * 이미 결과가 있거나 이 제작과 장면의 작업이 아니면 제약 위반이다.

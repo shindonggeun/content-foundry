@@ -15,6 +15,7 @@ import foundry.domainlayer.discovery.application.service.EvidenceApprovals
 import foundry.domainlayer.production.application.port.out.ProductionSources
 import foundry.domainlayer.production.application.port.out.ProductionStore
 import foundry.domainlayer.production.application.port.out.ReviewedContent
+import foundry.domainlayer.production.application.port.out.SceneAssetStore
 import foundry.domainlayer.production.domain.model.ApprovalTarget
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionProblem
@@ -43,6 +44,7 @@ import java.util.UUID
 class Productions(
     private val productions: ProductionStore,
     private val sources: ProductionSources,
+    private val sceneAssets: SceneAssetStore,
     private val topics: TopicReader,
     private val scripts: ScriptApprovals,
     private val evidence: EvidenceApprovals,
@@ -68,6 +70,9 @@ class Productions(
      */
     fun findScenes(production: Production): List<ProductionScene> =
         sources.findScenes(production.channelId, production.revisionId)
+
+    /** 이 제작에서 앱이 만든 장면 영상의 파일 ID 를 장면 ID 로 찾는다. 접수한 뒤에 생겨 승인의 해시와 [findStop] 은 보지 않는다. */
+    fun findGeneratedVideos(production: Production): Map<UUID, UUID> = sceneAssets.findVideos(production)
 
     /**
      * 제작이 묶은 대본 승인에 고정한 자막 모양. 그 승인이 지금 유효하지 않으면 null 이다. 근거의 만료는 잠금이 막지 못해

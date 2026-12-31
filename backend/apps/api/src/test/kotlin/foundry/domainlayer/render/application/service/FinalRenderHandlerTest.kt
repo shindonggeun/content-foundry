@@ -41,6 +41,8 @@ import foundry.domainlayer.render.domain.model.RenderProblem
 import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderedVideo
+import foundry.domainlayer.render.domain.model.TimelineProblem
+import foundry.domainlayer.render.domain.model.TimelineRejectedException
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.global.hash.sha256Hex
@@ -54,6 +56,7 @@ import foundry.support.addAsset
 import foundry.support.addChannel
 import foundry.support.addClearedUntil
 import foundry.support.addMember
+import foundry.support.addNarrationVoice
 import foundry.support.addUser
 import foundry.support.blocksAnother
 import foundry.support.count
@@ -515,8 +518,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(ContentState.REVIEW_REQUIRED, state())
         assertEquals((reviewed.clips + voices).toSet(), usedFiles())
         // 가짜 음성이 들어간 완성본은 공개할 수 없다
-        val file = "assets a JOIN renders r ON r.asset_id = a.id WHERE r.production_id = ?"
-        assertEquals(1, jdbc.count("$file AND a.source_mode = 'MOCK' AND a.rights_status = 'NOT_PUBLISHABLE'", production.id))
+        assertEquals("MOCK" to "NOT_PUBLISHABLE", videoRights())
     }
 
     @Test
@@ -551,6 +553,62 @@ class FinalRenderHandlerTest @Autowired constructor(
         // 음성이 빠진 줄 계획은 확인한 것이 될 수 없다
         assertStops("PRODUCTION_SUPERSEDED", accepted())
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
+    }
+
+    /** P3-53. 모든 장면에 만든 영상이 있어도 연결한 장면은 연결한 것을 쓴다. 음성은 공개할 수 있어 완성본의 권리는 장면 영상이 정한다. */
+    @ParameterizedTest
+    @CsvSource("0, MOCK, NOT_PUBLISHABLE", "1, MOCK, NOT_PUBLISHABLE", "2, LOCAL, REVIEW_REQUIRED")
+    fun `scenes without a linked video use the silent ones made for the production`(linked: Int, source: String, rights: String) {
+        val narration = narrated()
+        val track = narration.plan(reviewed.revision.id)
+        val voices = track.lines.map {
+            jdbc.addNarrationVoice(channel, it, track.voiceId, source = "OFFICIAL_API", commercial = true, rights = "CLEARED")
+        }
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+        reviewed.scenes.drop(linked).forEach { reviewed.unlink(it) }
+        production = reviewed.start()
+        val made = reviewed.scenes.map { reviewed.generate(production, it) }.onEach { upload(it) }
+        run(accepted())
+        assertEquals(ContentState.REVIEW_REQUIRED, state())
+        assertEquals((reviewed.clips.take(linked) + made.drop(linked) + voices).toSet(), usedFiles())
+        assertEquals(false, "sourceAudio" in timelineJsons.single())
+        assertEquals(source to rights, videoRights())
+    }
+
+    @Test
+    fun `a scene without a video of this production is not rendered`() {
+        narrated().let { it.speak(it.plan(reviewed.revision.id)) }
+        reviewed.unlink(reviewed.scenes[1])
+        production = reviewed.start()
+        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+        reviewed.generate(production, reviewed.scenes[1])
+        production = reviewed.start()
+        assertUnusable(2, "장면에 쓸 그림이나 영상이 없습니다")
+    }
+
+    /** 승인한 5초는 덮지만 음성이 늘린 장면보다 짧다. 연결한 것이 짧으면 긴 영상을 만들어 두었어도 바꾸지 않는다. */
+    @Test
+    fun `a video shorter than the voice of its scene is not rendered`() {
+        narrated().let { it.speak(it.plan(reviewed.revision.id), durationMs = 6_000) }
+        reviewed.unlink(reviewed.scenes[0])
+        production = reviewed.start()
+        reviewed.generate(production, reviewed.scenes[0], durationMs = 6_033)
+        assertUnusable(1, "영상이 6033ms로 장면 6034ms보다 짧습니다")
+
+        val linked = reviewed.link(reviewed.scenes[0])
+        jdbc.sql("UPDATE assets SET duration_ms = 6000 WHERE id = ?").param(linked).update()
+        production = reviewed.start()
+        reviewed.generate(production, reviewed.scenes[0])
+        assertUnusable(1, "영상이 6000ms로 장면 6034ms보다 짧습니다")
+    }
+
+    /** 만든 영상에는 사람이 확인한 목소리가 없다. */
+    @Test
+    fun `a production that uses the voices of its videos never takes a made one`() {
+        reviewed.unlink(reviewed.scenes[0])
+        production = reviewed.start()
+        reviewed.generate(production, reviewed.scenes[0])
+        assertUnusable(1, "장면에 쓸 그림이나 영상이 없습니다")
     }
 
     /** V38 의 삭제가 쓰는 확인이다. 완성본과, 완성본에 들어간 영상은 연결을 풀어도 지울 수 없다. */
@@ -620,6 +678,14 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     private fun assertStops(code: String, job: AcceptedJob, during: (Int?) -> Unit = {}) =
         assertEquals(code, assertThrows(PermanentJobException::class.java) { run(job, during) }.errorCode)
+
+    private fun assertUnusable(sceneNo: Int, reason: String) {
+        val failure = assertThrows(PermanentJobException::class.java) { run(accepted()) }
+        val problems = (failure.cause as? TimelineRejectedException)?.problems
+        assertEquals("TIMELINE_REJECTED" to listOf(TimelineProblem(sceneNo, reason)), failure.errorCode to problems)
+        assertEquals(0 to ContentState.RENDER_READY, rendered to state())
+        assertNothingSaved()
+    }
 
     /** 접수하고 worker 가 수락한 이 제작의 다음 작업. */
     private fun accepted(): AcceptedJob = RenderJob(production.id, ++rounds).let { accepted(it.toInput(), it.id) }
@@ -699,6 +765,10 @@ class FinalRenderHandlerTest @Autowired constructor(
         rights?.let { jdbc.addClearedUntil(track, jdbc.addAsset(channel, kind = "IMAGE"), owner, it) }
         return asset
     }
+
+    private fun videoRights(): Pair<String, String> = jdbc.sql(
+        "SELECT a.source_mode, a.rights_status FROM assets a JOIN renders r ON r.asset_id = a.id WHERE r.production_id = ?",
+    ).param(production.id).query { rs, _ -> rs.getString(1) to rs.getString(2) }.single()
 
     private fun move(state: ContentState) =
         jdbc.sql("UPDATE contents SET state = ? WHERE id = ?").params(state.name, reviewed.content).update()

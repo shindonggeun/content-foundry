@@ -17,12 +17,21 @@ import foundry.domainlayer.discovery.domain.model.ClaimPack
 import foundry.domainlayer.discovery.domain.model.ClaimSubject
 import foundry.domainlayer.discovery.domain.model.ClaimType
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
+import foundry.domainlayer.job.application.service.JobIntake
+import foundry.domainlayer.job.domain.model.JobRevision
+import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.production.application.port.out.ProductionStore
+import foundry.domainlayer.production.application.port.out.SceneAssetStore
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionApprovals
 import foundry.domainlayer.production.domain.model.ProductionReview
 import foundry.domainlayer.production.domain.model.ProductionStop
+import foundry.domainlayer.production.domain.model.SCENE_HEIGHT
+import foundry.domainlayer.production.domain.model.SCENE_WIDTH
+import foundry.domainlayer.production.domain.model.SceneAssetJob
+import foundry.domainlayer.production.domain.model.SceneStep
 import foundry.global.hash.sha256Hex
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
@@ -54,6 +63,10 @@ class ReviewedProduction(
     private val packs = beans.getBean<ClaimPackWriter>()
     private val sealed = beans.getBean<SealedResearchReader>()
     private val transactions = beans.getBean<TransactionTemplate>()
+    private val sceneAssets = beans.getBean<SceneAssetStore>()
+
+    /** API 가 없는 역할에는 없다. */
+    private val jobs by lazy { beans.getBean<JobIntake>() }
 
     val script = ReviewedScript(beans, actor, channel)
     val topic = script.topic
@@ -93,16 +106,7 @@ class ReviewedProduction(
 
     /** 장면의 영상을 새 파일로 바꾸고 그 파일의 ID 를 돌려준다. 행만 넣는다. 저장소가 필요하면 [CLIP] 을 그 자리에 둔다. */
     fun link(scene: UUID, voiceChecked: Boolean = true): UUID {
-        val asset = UUID.randomUUID()
-        jdbc.sql(
-            """
-            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
-                                rights_status, status, ready_at, expires_at)
-            VALUES (:id, :channel, 'VIDEO', 'video/mp4', 'channels/' || :channel || '/assets/' || :id || '/original.mp4',
-                    :sha256, :size, 8000, 'MANUAL_IMPORT', 'REVIEW_REQUIRED', 'READY', now(), now() + interval '1 day')
-            """,
-        ).param("id", asset).param("channel", channel).param("sha256", sha256Hex(CLIP)).param("size", CLIP.size)
-            .update()
+        val asset = UUID.randomUUID().also { addVideo(it, 8000, "MANUAL_IMPORT", "REVIEW_REQUIRED") }
         jdbc.sql(
             """
             INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms,
@@ -114,6 +118,35 @@ class ReviewedProduction(
         ).param("scene", scene).param("channel", channel).param("asset", asset)
             .param("voiceChecked", asset.takeIf { voiceChecked }).update()
         return asset
+    }
+
+    /** 장면의 영상 연결을 푼다. */
+    fun unlink(scene: UUID) {
+        jdbc.sql("DELETE FROM scene_videos WHERE scene_id = ?").param(scene).update()
+    }
+
+    /** [production] 의 장면 영상을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. */
+    fun generate(production: Production, scene: UUID, durationMs: Int = 8000): UUID {
+        val job = SceneAssetJob(production.id, scene, SceneStep.VIDEO, round = 1, accountId = UUID.randomUUID())
+        val subject = JobRevision(content, revision.id, revision.revisionNo, production.approvals.script)
+        transactions.executeWithoutResult {
+            jobs.enqueue(actor.userId, NewJob(job.id, channel, JobType.SCENE_ASSET, job.toInput(), "trace", subject))
+            addVideo(job.assetId, durationMs, "MOCK", "NOT_PUBLISHABLE")
+            sceneAssets.insert(production, job, SCENE_WIDTH, SCENE_HEIGHT)
+        }
+        return job.assetId
+    }
+
+    private fun addVideo(asset: UUID, durationMs: Int, source: String, rights: String) {
+        jdbc.sql(
+            """
+            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
+                                rights_status, status, ready_at, expires_at)
+            VALUES (:id, :channel, 'VIDEO', 'video/mp4', 'channels/' || :channel || '/assets/' || :id || '/original.mp4',
+                    :sha256, :size, :durationMs, :source, :rights, 'READY', now(), now() + interval '1 day')
+            """,
+        ).param("id", asset).param("channel", channel).param("sha256", sha256Hex(CLIP)).param("size", CLIP.size)
+            .param("durationMs", durationMs).param("source", source).param("rights", rights).update()
     }
 
     /** 지금 확인할 것. [from] 은 다른 채널로 읽어 볼 때만 준다. */
@@ -160,7 +193,7 @@ class ReviewedProduction(
     }
 
     companion object {
-        /** 연결한 모든 영상의 내용. */
+        /** 연결하거나 만든 모든 영상의 내용. */
         val CLIP = "\u0000\u0000\u0000\u0018ftypisom장면 영상".toByteArray()
     }
 }
