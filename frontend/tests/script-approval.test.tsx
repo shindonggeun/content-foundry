@@ -440,3 +440,84 @@ test('보내기 직전에 설정을 다시 읽는 동안에는 확인한 음성�
   await act(async () => finish());
   await screen.findByText('파일 준비 중');
 });
+
+const decision = (approvalId: string, notes: string | null, values = {}) =>
+  ({ approvalId, decision: 'REJECT', notes, decidedAt: '2026-10-04T03:04:05Z', ...values });
+const history = (...items: object[]) => () => reply(200, { items, effectiveApprovalId: null, reapproval: null });
+
+test('다시 요청된 대본은 승인하기 전에 마지막 반려와 메모를 보인다', async () => {
+  const { api } = open();
+  api.routes[DECISIONS] = history(decision('a-2', '도입이 깁니다'), decision('a-1', '지난 메모'));
+  await screen.findByText('반려 메모: 도입이 깁니다');
+  screen.getByText(/에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다/);
+  expect(screen.queryByText(/지난 메모|다시 요청할 수도 있습니다|승인할 대상이 바뀌었습니다/)).toBeNull();
+  await opener();
+});
+
+test('확인을 연 뒤 반려되고 다시 요청됐으면 보내지 않고, 새 메모를 보이고 새로 확인받는다', async () => {
+  const { user, api, sent } = open();
+  await user.click(await opener());
+  api.routes[DECISIONS] = history(decision('a-1', '연도를 확인하세요'));
+  await user.click(submit());
+  await screen.findByText(/바뀌어 실행하지 않았습니다/);
+  await screen.findByText('반려 메모: 연도를 확인하세요');
+  screen.getByText(/승인할 대상이 바뀌었습니다.*다른 결정이 있었을 수 있으니/);
+  expect(confirmation()).toBeNull();
+  expect(sent()).toHaveLength(0);
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toHaveLength(1);
+});
+
+test('결정이 달라졌으면 응답을 잃은 승인의 키를 다시 쓰지 않는다', async () => {
+  const { user, api, sent } = open();
+  const approve = api.routes[APPROVE];
+  api.routes[APPROVE] = networkError;
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  api.routes[APPROVE] = approve;
+  api.routes[DECISIONS] = history(decision('a-1', null));
+  await user.click(submit());
+  await screen.findByText('반려 메모: 없음');
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  const [first, second] = sent();
+  expect(second.key).not.toBe(first.key);
+});
+
+test('승인 이력을 처음 읽기 전에는 승인할 수 없고, 읽은 것을 바뀐 것으로 알리지 않는다', async () => {
+  const { api } = open();
+  let finish: (response: Response) => void = () => {};
+  api.routes[DECISIONS] = () => new Promise((resolve) => (finish = resolve));
+  await screen.findByText('이 버전이 앞서 반려됐는지 확인하고 있습니다');
+  await waitFor(() => expect(api.callsTo(SETTINGS)).not.toHaveLength(0));
+  await screen.findByText(/첫 버전입니다|버전 2 이후 변경 사항/);
+  expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
+  finish(history(decision('a-1', '메모'))());
+  await opener();
+  screen.getByText('반려 메모: 메모');
+  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+});
+
+test('승인 이력을 읽지 못하면 알리고 승인하지 못하게 하며, 다시 읽으면 승인할 수 있다', async () => {
+  const { user, api, sent } = open();
+  const read = api.routes[DECISIONS];
+  api.routes[DECISIONS] = () => failure(400, 'VALIDATION_FAILED');
+  await screen.findByText(/앞서 반려됐는지 확인하지 못해 승인할 수 없습니다/);
+  expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
+  api.routes[DECISIONS] = read;
+  await user.click(screen.getByRole('button', { name: '승인 이력 다시 읽기' }));
+  await user.click(await opener());
+  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+
+  // 한 번 읽은 뒤에도 보내기 직전에 읽지 못하면 보내지 않는다
+  api.routes[DECISIONS] = () => failure(400, 'VALIDATION_FAILED');
+  await user.click(submit());
+  await screen.findByText(/읽지 못해 실행하지 않았습니다/);
+  await screen.findByText(/앞서 반려됐는지 확인하지 못해 승인할 수 없습니다/);
+  expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
+  expect(sent()).toHaveLength(0);
+});

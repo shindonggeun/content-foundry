@@ -81,6 +81,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('button', { name: '대본과 장면 승인' })).toBeVisible();
     await expect(region.getByRole('status')).toContainText('대본 검수를 요청했습니다. 아직 승인되지 않았습니다.');
     await expect(region.getByRole('alert')).toHaveCount(0);
+    await expect(page.getByText('반려 메모: 도입의 연도를 다시 확인해 주세요')).toBeVisible();
     await expect(region).toBeFocused();
     await expectNoOverflow(page);
     expect(sent.map(({ body }) => body)).toEqual(Array(2).fill({ subjectVersion: 1, subjectHash: hash }));

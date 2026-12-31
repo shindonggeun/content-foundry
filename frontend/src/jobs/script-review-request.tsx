@@ -4,22 +4,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { newKey, postJson, request, type ApiError } from '@/api/client';
 import { getRevision, type ContentState, type Revision } from '@/api/contents';
-import { getContent, getScriptDecisions, type Content } from '@/api/conversations';
+import { getContent, type Content } from '@/api/conversations';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
-import { localTime } from '@/components/file-parts';
 import { recoverFocus } from '@/components/focus';
 import { section, sectionHeading } from '@/components/styles';
 import { STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { UNLINKED_NOTICE } from './approval-context';
-import { readNow } from './script-review';
+import { LastRejection, readNow, scriptDecisions } from './script-review';
 
 /** 콘텐츠를 다시 읽는 사이 구역이 새로 생겨도 이을 것. 위 화면이 갖는다. */
 export type RequestMemory = {
-  /** 확인을 열었거나 보낸 것. from 은 그때의 대상이고 seen 은 바뀐 뒤 처음 본 대상이다. 또 바뀌면 지난 일이라 알리지 않는다. */
-  last: { step: 'opened' | 'lost' | 'done'; from: string; seen: string | null } | null;
+  /**
+   * 확인을 열었거나 보낸 것. from 과 at 은 그때의 대상과 콘텐츠다. seen 은 콘텐츠가 바뀐 뒤 처음 본 것이고, 또 바뀌면 보낸 결과는
+   * 지난 일이라 알리지 않는다. 보내지 않았다는 것은 확인을 다시 열거나 취소할 때까지 알린다.
+   */
+  last: { step: 'opened' | 'lost' | 'done'; from: string; at: string; seen: string | null } | null;
   /** 같은 대상을 다시 보낼 때 쓰는 키. */
   sent: { target: string; key: string } | null;
   /** 응답이 역할을 주지 않아 거절된 뒤에야 안다. */
@@ -34,16 +36,22 @@ const REQUESTABLE: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED
 const targetOf = ({ version, state, archivedAt, currentRevision }: Content, hash: string) =>
   JSON.stringify([version, state, archivedAt ?? null, currentRevision?.revisionId, hash]);
 
+/** 보관은 버전을 올리지 않는다. */
+const contentOf = ({ version, archivedAt }: Content) => `${version}/${archivedAt ?? ''}`;
+
 /** 앞에서 한 일이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
-function resultOf({ last }: RequestMemory, target: string, { state, archivedAt }: Content) {
-  if (!last || (last.seen && last.seen !== target)) return null;
-  const { step } = last;
-  if (last.from === target) return step === 'done' ? '대본 검수를 요청했습니다. 콘텐츠를 다시 읽고 있습니다.' : null;
+function resultOf({ last }: RequestMemory, target: string, content: Content) {
+  if (!last) return null;
+  const { step, from, at, seen } = last;
+  const { state, archivedAt } = content;
+  if (step !== 'opened' && seen && seen !== contentOf(content)) return null;
+  if (step === 'done' && at === contentOf(content)) return '대본 검수를 요청했습니다. 콘텐츠를 다시 읽고 있습니다.';
+  if (from === target) return null;
   const waiting = state === 'AWAITING_SCRIPT_REVIEW' && !archivedAt;
   const now = `지금 상태는 ‘${archivedAt ? '보관됨' : STATES[state].name}’입니다.`;
   if (step === 'done') {
     return waiting
-      ? '대본 검수를 요청했습니다. 아직 승인되지 않았습니다. 검수하는 사람이 대본을 확인하고 승인하거나 반려합니다.'
+      ? '대본 검수를 요청했습니다. 아직 승인되지 않았습니다. 검수하는 사람이 대본을 확인하고 승인해야 다음 단계로 넘어갑니다.'
       : `대본 검수를 요청했지만 그 뒤 콘텐츠가 바뀌었습니다. ${now}`;
   }
   if (step === 'lost') {
@@ -77,15 +85,16 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
   const id = useId();
   const { contentId, revisionId, revisionNo, scriptSubjectHash } = revision;
   const target = targetOf(content, scriptSubjectHash);
+  const at = contentOf(content);
   const requestable = !readOnly && REQUESTABLE.includes(content.state);
   const result = resultOf(memory, target, content);
   // 보낸 뒤 아직 앞의 조회면 다시 누르게 하지 않는다
-  const behind = memory.last?.step === 'done' && memory.last.from === target;
+  const behind = memory.last?.step === 'done' && memory.last.at === at;
   const remember = (next: Partial<RequestMemory>) => onMemory((now) => ({ ...now, ...next }));
 
   useEffect(() => {
-    onMemory((now) => (now.last && !now.last.seen && now.last.from !== target ? { ...now, last: { ...now.last, seen: target } } : now));
-  }, [target, onMemory]);
+    onMemory((now) => (now.last && !now.last.seen && now.last.at !== at ? { ...now, last: { ...now.last, seen: at } } : now));
+  }, [at, onMemory]);
 
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -115,7 +124,8 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
     // 대상에 콘텐츠의 버전이 들어 있다. 저장된 뒤에는 버전이 올라, 다음 요청이 지난 응답만 받지 않는다
     const key = memory.sent?.target === target ? memory.sent.key : newKey();
     onRefused(null);
-    remember({ last: null, sent: { target, key } });
+    // 응답을 잃은 요청은 같은 키로 다시 보내도 답을 받을 때까지 결과를 모른다
+    onMemory((now) => ({ ...now, last: now.last?.step === 'lost' ? now.last : null, sent: { target, key } }));
     const body = { subjectVersion: revisionNo, subjectHash: scriptSubjectHash } satisfies components['schemas']['ScriptReviewRequest'];
     await request<components['schemas']['RequestedScriptReview']>(
       `/api/v1/revisions/${revisionId}/script-review-requests`,
@@ -127,11 +137,13 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
     if (error.status === 409) {
       setRound((now) => now + 1);
       onRefused(error);
+      // 이미 다른 요청에 쓴 키는 다시 보내도 늘 거절된다
+      remember({ last: null, ...(error.code === 'IDEMPOTENCY_CONFLICT' && { sent: null }) });
       void client.invalidateQueries({ queryKey: latest.queryKey });
     } else if (error.code === 'CHANNEL_ACCESS_DENIED') {
       remember({ forbidden: true });
     } else if (error.outcomeUnknown) {
-      remember({ last: { step: 'lost', from: target, seen: null } });
+      remember({ last: { step: 'lost', from: target, at, seen: null } });
       onRefresh();
     } else if (error.status === 404) {
       // 이 경로만 없을 수도 있다. 콘텐츠를 볼 수 있는지는 다시 읽어서 정한다
@@ -165,7 +177,7 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
       )}
       {requestable && (
         <>
-          {content.state === 'SCRIPT_READY' && <LastRejection revisionId={revisionId} version={content.version} />}
+          {content.state === 'SCRIPT_READY' && <RejectedBefore key={at} revisionId={revisionId} />}
           <p id={`${id}-notice`} className="rounded-lg bg-surface p-4">{UNLINKED_NOTICE}</p>
           {memory.forbidden && (
             <p>대본 검수 요청은 이 채널의 EDITOR 이상만 할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을 새로 여세요.</p>
@@ -178,10 +190,16 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
             target={target}
             alwaysRead
             readTarget={readTarget}
-            onOpen={() => remember({ last: { step: 'opened', from: target, seen: null } })}
+            onOpen={() =>
+              // 결과를 모르는 요청이 있으면 보내지 않았다고 할 수 없다
+              onMemory((now) =>
+                now.last?.step === 'lost' && now.last.from === target ? now : { ...now, last: { step: 'opened', from: target, at, seen: null } },
+              )
+            }
+            onCancel={() => onMemory((now) => (now.last?.step === 'opened' ? { ...now, last: null } : now))}
             send={send}
             onSuccess={() => {
-              remember({ last: { step: 'done', from: target, seen: null } });
+              remember({ last: { step: 'done', from: target, at, seen: null } });
               onRefresh();
             }}
             onError={onError}
@@ -197,7 +215,7 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
               버전 {revisionNo}의 대본과 장면 {revision.sceneCount}개의 검수를 요청합니다. 콘텐츠가 대본 검수를 기다리는
               ‘{STATES.AWAITING_SCRIPT_REVIEW.name}’ 상태로 바뀝니다.
             </p>
-            <p>요청은 승인이 아닙니다. 검수하는 사람이 승인하거나 반려합니다.</p>
+            <p>요청은 승인이 아닙니다. 검수하는 사람이 대본을 확인하고 승인해야 다음 단계로 넘어갑니다.</p>
           </ConfirmedAction>
         </>
       )}
@@ -206,19 +224,9 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
 }
 
 /** 고치지 않고 다시 요청하기 전에 앞에서 왜 반려됐는지 보인다. 막지는 않는다. */
-function LastRejection({ revisionId, version }: { revisionId: string; version: number }) {
+function RejectedBefore({ revisionId }: { revisionId: string }) {
   const { user } = useSession();
-  const { data, error } = useQuery({
-    queryKey: ['script-decisions', user.userId, revisionId, version],
-    queryFn: ({ signal }) => getScriptDecisions(revisionId, signal),
-  });
+  const { data, error } = useQuery(scriptDecisions(user.userId, revisionId));
   if (error) return <p className="text-sm text-muted">이 버전이 반려된 적이 있는지 확인하지 못했습니다.</p>;
-  const last = data?.items[0];
-  if (last?.decision !== 'REJECT') return null;
-  return (
-    <div className="wrap-anywhere">
-      <p>이 버전은 {localTime(last.decidedAt)}에 반려됐습니다. 고치지 않고 다시 요청할 수도 있습니다.</p>
-      <p className="whitespace-pre-wrap">반려 메모: {last.notes ?? '없음'}</p>
-    </div>
-  );
+  return <LastRejection last={data?.items[0]}>고치지 않고 다시 요청할 수도 있습니다.</LastRejection>;
 }

@@ -2,14 +2,15 @@
 
 import { useQuery, useQueryClient, type QueryClient, type QueryFunction, type QueryKey } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { newKey, postJson, request, type ProductionSettings } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
-import { getContent } from '@/api/conversations';
+import { getContent, getScriptDecisions } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
+import { localTime } from '@/components/file-parts';
 import { useSettings, voiceName } from '@/components/setup-readiness';
 import { button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
@@ -32,7 +33,26 @@ export async function readNow<T>(client: QueryClient, { queryKey, queryFn }: { q
 
 /** 고정될 음성을 아는 설정의 버전. 모르면 버전도 보내지 않는다. */
 const versionOf = (settings?: ProductionSettings) => (settings?.settings?.voiceSource ? settings.version : undefined);
-const targetOf = (hash: string, settingsVersion?: number) => `${hash}/${settingsVersion ?? ''}`;
+type Decision = components['schemas']['ScriptDecision'];
+/** last 는 이 버전의 마지막 결정이다. 확인하는 동안 반려되고 다시 요청됐으면 상태와 해시가 같아도 다른 검수다. */
+const targetOf = (hash: string, settingsVersion?: number, last?: Decision) => `${hash}/${settingsVersion ?? ''}/${last?.approvalId ?? ''}`;
+
+/** 이 버전에 내린 결정. 최근 것부터 온다. */
+export const scriptDecisions = (userId: string, revisionId: string) => ({
+  queryKey: ['script-decisions', userId, revisionId],
+  queryFn: ({ signal }: { signal: AbortSignal }) => getScriptDecisions(revisionId, signal),
+});
+
+/** 마지막 결정이 반려면 언제 왜 반려됐는지 보인다. */
+export function LastRejection({ last, children }: { last?: Decision; children: ReactNode }) {
+  if (last?.decision !== 'REJECT') return null;
+  return (
+    <div className="wrap-anywhere">
+      <p>이 버전은 {localTime(last.decidedAt)}에 반려됐습니다. {children}</p>
+      <p className="whitespace-pre-wrap">반려 메모: {last.notes ?? '없음'}</p>
+    </div>
+  );
+}
 
 const newAttempt = (hash: string, target: string, loading: boolean, changed: boolean) =>
   ({ hash, target, loading, changed, key: newKey(), finished: false, rejected: false });
@@ -61,27 +81,31 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
   const settings = useSettings(channelId, true, canApprove);
   const [sending, setSending] = useState(false);
   const settingsVersion = settings.error ? undefined : versionOf(settings.data);
-  const target = targetOf(scriptSubjectHash, settingsVersion);
+  const decisionsQuery = scriptDecisions(user.userId, revisionId);
+  const decisions = useQuery({ ...decisionsQuery, enabled: canApprove });
+  const last = decisions.data?.items[0];
+  const target = targetOf(scriptSubjectHash, settingsVersion, last);
 
   async function readTarget() {
     // 콘텐츠는 위 화면이 읽는 것을 취소하거나 바꾸지 않게 캐시를 거치지 않고 읽는다
-    const [content, now, voice] = await Promise.all([
+    const [content, now, voice, { items }] = await Promise.all([
       getContent(contentId, new AbortController().signal), readNow(client, latest), readNow(client, settings).catch(() => undefined),
+      readNow(client, decisionsQuery),
     ]);
     // 이미 승인된 대본이면 서버가 설정의 버전을 보고 다시 승인하는 것으로 받는다. 첫 검수에서는 그렇게 보내지 않는다
     if (content.state !== 'AWAITING_SCRIPT_REVIEW' || content.currentRevision?.revisionId !== revisionId) {
       onRefresh({ code: '보내지 않음', revisionNo, message: '승인을 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저 결정했거나 새 버전을 저장했을 수 있습니다.' });
       return '';
     }
-    return targetOf(now.scriptSubjectHash, versionOf(voice));
+    return targetOf(now.scriptSubjectHash, versionOf(voice), items[0]);
   }
 
   // 멱등 키와 끝났는지는 승인할 대상마다 따로다. 해시나 설정이 바뀌면 다른 승인이므로 새 키로 다시 확인받는다.
   // 거절된 뒤에는 대상이 그대로여도 새로 읽어야 다시 승인할 수 있다.
-  const loading = settings.isPending;
+  const loading = settings.isPending || !decisions.data;
   const [attempt, setAttempt] = useState(() => newAttempt(scriptSubjectHash, target, loading, false));
   if (attempt.target !== target || attempt.loading !== loading) {
-    // 설정을 처음 읽은 것은 바뀐 것이 아니다. 그전에는 승인 버튼이 없다
+    // 설정과 이력을 처음 읽은 것은 바뀐 것이 아니다. 그전에는 승인 버튼이 없다
     const changed = attempt.changed || attempt.hash !== scriptSubjectHash || !attempt.loading;
     setAttempt(newAttempt(scriptSubjectHash, target, loading, changed));
   }
@@ -93,8 +117,8 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
   }
 
   useEffect(() => {
-    if (denied(previous.error)) onDenied();
-  }, [previous.error, onDenied]);
+    if (denied(previous.error) || denied(decisions.error)) onDenied();
+  }, [previous.error, decisions.error, onDenied]);
 
   const body = {
     decision: 'APPROVE',
@@ -119,11 +143,23 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
       ) : (
         <p role="status">이전 버전과 비교하고 있습니다</p>
       )}
+      {canApprove && (decisions.error ? (
+        <ErrorNotice error={decisions.error}>
+          <p>이 버전이 앞서 반려됐는지 확인하지 못해 승인할 수 없습니다.</p>
+          <button type="button" className={button} onClick={() => void decisions.refetch()}>
+            승인 이력 다시 읽기
+          </button>
+        </ErrorNotice>
+      ) : decisions.data ? (
+        <LastRejection last={last}>그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인한 뒤 결정하세요.</LastRejection>
+      ) : (
+        <p role="status">이 버전이 앞서 반려됐는지 확인하고 있습니다</p>
+      ))}
       <ApprovalContext revision={revision} />
       <p className="text-sm break-all text-muted">승인 해시 <code>{scriptSubjectHash}</code></p>
       {changed && canApprove && (
         <p role="status" className="rounded-lg bg-surface p-4">
-          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌을 수 있으니 다시 확인한 뒤 승인하세요.
+          대본의 글은 그대로지만 승인할 대상이 바뀌었습니다. 주장 연결이나 제작 설정이 달라졌거나 그사이 다른 결정이 있었을 수 있으니 다시 확인한 뒤 승인하세요.
         </p>
       )}
       <ConfirmedAction
@@ -133,7 +169,7 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
         readTarget={readTarget}
         ready={!settings.isFetching}
         onBusyChange={setSending}
-        available={canApprove && !loading && !finished && !rejected && !previous.error && (revisionNo === 1 || !!previous.data)}
+        available={canApprove && !loading && !finished && !rejected && !previous.error && !decisions.error && (revisionNo === 1 || !!previous.data)}
         send={(token) =>
           request<components['schemas']['Approval']>(
             `/api/v1/revisions/${revisionId}/script-approvals`,

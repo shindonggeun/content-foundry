@@ -75,11 +75,10 @@ function findLost({ decision, subjectHash, notes, before }: Lost, items: Read['i
 
 /** 앞에서 한 결정이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
 function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, state: ContentState) {
-  // 반려한 뒤 검수를 다시 요청했으면 반려의 결과는 지난 일이다
-  const asked = state === 'AWAITING_SCRIPT_REVIEW';
-  if (asked && sent?.state === 'done') return null;
   if (sent?.state === 'done') {
     const { done, next } = RESULTS[sent.decision];
+    // 반려는 검수 전으로 돌아간 동안만 알린다. 그 밖의 상태에서 목록을 아직 못 읽었으면 지난 반려일 수 있다
+    if (sent.decision === 'REJECT' && state !== 'SCRIPT_READY' && !data) return null;
     // 아직 앞의 조회이면 목록에 없다. 그 뒤에 다른 결정이 있으면 지난 결과다
     return data && data.items.findIndex(({ approvalId }) => approvalId === sent.approvalId) > 0 ? null : `${done} ${next}`;
   }
@@ -89,7 +88,7 @@ function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, stat
     if (at !== null && at >= 0) {
       return (
         `응답을 받지 못했지만 다시 읽어 보니 같은 결정(${same})이 저장돼 있습니다. 다른 사람이 한 결정인지는 알 수 없습니다. ` +
-        (at > 0 ? '그 뒤에 다른 결정이 더 있습니다.' : asked ? '' : next)
+        (at > 0 ? '그 뒤에 다른 결정이 더 있습니다.' : next)
       );
     }
     // 아직 결정할 것이 남아 있으면 버튼 옆의 안내가 알린다
@@ -141,7 +140,12 @@ export function ScriptReapproval(props: Props) {
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent?.state === 'done' && !data?.items.some(({ approvalId }) => approvalId === sent.approvalId);
   const again = eligible && !behind ? data?.again : null;
-  const result = resultOf(memory, data, state);
+  // 검수를 다시 기다리면 앞의 결정은 지난 일이다. 지우지 않으면 승인된 뒤 다시 나온다. 마지막 반려는 검수 화면이 보인다
+  const past = state === 'AWAITING_SCRIPT_REVIEW' && !!sent;
+  useEffect(() => {
+    if (past) onMemory((now) => ({ ...now, sent: null, notes: '' }));
+  }, [past, onMemory]);
+  const result = past ? null : resultOf(memory, data, state);
   const failed = (eligible || sent?.state === 'lost') && !data && error && !denied ? error : null;
 
   // 버전이 바뀌면 구역이 새로 생겨 열어 둔 확인이 닫힌다. 말없이 닫히지 않게 앞에서 보인 것과 견준다
