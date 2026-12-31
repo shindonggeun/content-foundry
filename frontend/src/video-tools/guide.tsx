@@ -228,7 +228,9 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
       {current.error && <p role="alert">{videoError(current.error)}</p>}
       {video && <ToolPicker key={`picker:${scene.sceneId}:${video.etag}`} tools={tools} targets={[current]} busy={busy}
         onApply={tool => apply.mutate({ tool, targets: [current] })}>
-        {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}`} scene={scene} prompt={video.prompt}
+        {/* 음성 방식이 바뀌면 ETag 가 같아도 문구가 달라진다. 이전 문구를 남기지 않는다. */}
+        {hasUnappliedChoice => <ScenePrompt key={`prompt:${scene.sceneId}:${video.etag}:${video.prompt.audio}:${!!video.prompt.text}`}
+          contentId={revision.contentId} scene={scene} prompt={video.prompt}
           imported={outline && from && linkedGuidance(outline.guidance, from, scene.durationMs).prompts}
           tools={tools} busy={busy} hasUnappliedChoice={hasUnappliedChoice} />}
       </ToolPicker>}

@@ -65,6 +65,7 @@ export function ToolPicker({ tools, targets, all, busy, onApply, children }: Pic
 }
 
 type PromptProps = {
+  contentId: string;
   scene: Scene;
   prompt: SceneVideoPrompt;
   /** 가져온 제작안으로 만든 초안. 저장한 설명이 없는 장면에만 쓴다. */
@@ -100,23 +101,27 @@ export function CopyButton({ value, label, name, disabled, url }: CopyProps) {
   </>;
 }
 
-export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnappliedChoice }: PromptProps) {
-  const { durationMs, aspectRatio, text, selection } = prompt;
+export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, hasUnappliedChoice }: PromptProps) {
+  const { durationMs, aspectRatio, audio, text, selection } = prompt;
   const info = tools.find(tool => tool.tool === selection.tool);
   const known = manualTool(selection.tool);
   const name = known?.name;
   const safeUrl = known && info?.openUrl === known.url ? known.url : null;
   const [first, setFirst] = useState(false);
   const undescribed = !scene.imagePrompt && !scene.videoPrompt && !text;
+  // 직접 쓴 초안에는 읽을 내레이션이 없다. 목소리를 넣을 장면은 설명을 저장해 서버의 문구를 받게 한다.
+  const drafting = undescribed && !audio;
   // 편집 중에 다른 탭이 기록을 바꿔도 채운 초안과 안내를 그대로 둔다.
-  const [filled] = useState(() => undescribed && imported ? { ...imported, motion: imported.fromImage } : null);
+  const [filled] = useState(() => drafting && imported ? { ...imported, motion: imported.fromImage } : null);
   const [drafts, setDrafts] = useState(() => filled ?? promptDrafts(scene, text ?? ''));
   const mode = first ? 'motion' : 'direct';
   const video = drafts[mode];
   const canCopy = filled ? canCopyOutlinePrompt : safePrompt;
-  const valid = canCopy(video);
+  // 서버가 준 문구는 서버가 검사했다. 내레이션의 % 나 따옴표가 있어도 고치지 않았으면 그대로 복사한다.
+  const received = !filled && text ? promptDrafts(scene, text)[mode] : null;
+  const valid = video === received || canCopy(video);
   // 서버가 거절한 설명을 원문으로 대체하지 않는다. 설명 자체가 없는 장면만 빈 편집기를 연다.
-  const blank = undescribed && info && !toolProblem(info, durationMs);
+  const blank = drafting && info && !toolProblem(info, durationMs);
   const serverProblem = blank && filled && prompt.problem === MISSING_VISUAL ? null : prompt.problem;
   const problem = serverProblem ?? (info ? toolProblem(info, durationMs) : '현재 도구 정보를 불러올 수 없습니다.');
   const ready = !!text && !problem && !hasUnappliedChoice;
@@ -126,6 +131,11 @@ export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnapplied
     <h3 className="font-semibold">{name ? `${name}에서 영상 만들기` : '수동 영상 만들기'}</h3>
     {hasUnappliedChoice && <p>고른 도구를 적용하면 해당 도구의 프롬프트를 복사할 수 있습니다.</p>}
     {problem && <p>{problem}</p>}
+    {undescribed && audio && <>
+      <p>목소리를 넣어 만들 장면입니다. 대본에 이 장면의 영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를 받을 수 있습니다.</p>
+      {/* 별도 문서로 열어 뒤로 가기에서도 저장 전 beforeunload 확인을 받는다. */}
+      <a href={`/contents/edit?id=${contentId}`} className={button}>대본에서 영상 설명 저장하기</a>
+    </>}
     {!problem && !safeUrl && <p>이 도구의 주소를 확인할 수 없습니다.</p>}
     {blank && <p>{filled ? '가져온 제작안의 공통 지침과 이 장면의 영상 지시로 채웠습니다.'
       : '자막과 내레이션에서 대상과 배경을 골라 직접 입력하세요. 도구로 열려면 대본 짜기에서 설명을 저장하세요.'}</p>}
@@ -160,6 +170,8 @@ export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnapplied
           onChange={event => setDrafts({ ...drafts, [mode]: event.target.value })} />
       </label>
       {!valid && <p>주소나 인증 정보 없이 한글, 영문, 숫자와 기본 문장 부호로 장면 설명을 입력하세요.</p>}
+      {!valid && received && <button type="button" className={button}
+        onClick={() => setDrafts({ ...drafts, [mode]: received })}>받은 문구로 되돌리기</button>}
       <CopyButton key={mode + video} value={video} label="영상 프롬프트 복사" disabled={busy || !valid} />
       {!blank && <details>
         <summary className="min-h-11 cursor-pointer py-2">저장한 원문 확인 및 복사</summary>
@@ -181,7 +193,9 @@ export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnapplied
       <li>{selection.tool === 'GOOGLE_FLOW'
         ? 'Flow에서 영상 만들기를 열고 프롬프트를 붙여넣으세요.'
         : 'Meta AI에서 Muse 영상 만들기가 보이면 프롬프트를 붙여넣으세요. 메뉴가 없으면 다른 도구를 선택하세요.'}</li>
-      <li>세로 {aspectRatio}, 무음으로 만드세요. 편집 후 장면 전체의 목표 길이는 {seconds(durationMs)}입니다. 설정할 수 없는 항목은 내려받은 뒤 편집기에서 조정하세요.</li>
+      <li>세로 {aspectRatio}, {audio
+        ? '내레이션을 읽는 목소리를 넣어 만드세요. 배경 음악과 효과음은 빼고, 내려받은 뒤 목소리가 내레이션과 같은지 들어 보세요.'
+        : '무음으로 만드세요.'} 편집 후 장면 전체의 목표 길이는 {seconds(durationMs)}입니다. 설정할 수 없는 항목은 내려받은 뒤 편집기에서 조정하세요.</li>
       <li>MP4로 내려받고 길이와 비율을 확인하세요. 아이폰에서 MOV로 저장되면 파일 앱에 원본 MP4를 저장하거나 편집기에서 MP4로 내보내세요.</li>
     </ol>}
     {selection.tool === 'GOOGLE_FLOW' &&

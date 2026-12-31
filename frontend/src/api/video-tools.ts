@@ -4,7 +4,8 @@ import type { components } from './schema.gen';
 type Schemas = components['schemas'];
 export type VideoToolInfo = Schemas['VideoToolInfo'];
 export type VideoTool = VideoToolInfo['tool'];
-export type SceneVideoPrompt = Schemas['SceneVideoPrompt'];
+/** audio 가 true 면 목소리까지 든 영상을 요청하는 문구다. 계약이 아직 false 로 고정한 동안에도 boolean 으로 읽는다. */
+export type SceneVideoPrompt = Omit<Schemas['SceneVideoPrompt'], 'audio'> & { audio: boolean };
 export type SceneVideoSnapshot = { prompt: SceneVideoPrompt; etag: string };
 
 export const listVideoTools = (signal: AbortSignal) =>
