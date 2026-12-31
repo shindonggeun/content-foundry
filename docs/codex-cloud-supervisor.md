@@ -43,6 +43,8 @@ Content Foundry를 연 로컬 Codex 채팅에서 `$cloud-supervisor`를 단독 �
 
 스케줄러는 5분마다 PR을 점검하고 10분마다 배정을 확인한다. 작업별 마지막 시작 시각과 잠금으로 중복 실행을 막는다. 감독 역할을 잃은 채팅은 `STALE_OWNER`로 거절된다.
 
+기존 감독 채팅에서 `assignment-report on`을 실행하면 새 배정을 수락한 회차의 S1~S10 전체 표를 그 채팅으로 보낸다. 표에는 이번 배정, 진행 중인 작업과 이슈 번호, 미배정 상태가 표시된다. 방금 켰을 때의 이전 배정과 새 배정이 없는 회차는 알림을 보내지 않는다. `status`에서 알림 설정과 마지막 전송 결과를 확인하고, 알림만 끄려면 `assignment-report off`를 실행한다. 감독이 바뀌면 새 감독 채팅에서 다시 켠다.
+
 ### Windows 연속 운영
 
 사용자가 전체 자동 머지와 재배정을 승인한 경우 `resume --continuous --evidence 근거`로 시작한다. 기본 예약은 개별 이슈의 머지 승인을 사용한다. `stop`은 현재 모드를 보존한다. 모드 전환은 정지 후 `status`에서 runner 종료를 확인하고 `resume --no-continuous --evidence 근거` 또는 `resume --continuous --evidence 근거`를 사용한다.
