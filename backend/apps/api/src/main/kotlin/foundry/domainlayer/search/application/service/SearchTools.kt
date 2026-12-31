@@ -57,7 +57,7 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
     /**
      * 답변 하나의 실행과 한도. [writtenUrls] 면 사용자가 적은 주소와 이 대화의 검색에 나온 주소를 읽는다. false 면 이 답변의
      * 검색에 나온 주소만 읽는다. 사람이 쓰지 않은 질문에 쓴다. 공급사가 직접 검색하면 질문에 적힌 주소를 모델이 그대로 인용할
-     * 수 있어, 그 주소는 인용에 나와도 읽지 않는다.
+     * 수 있어, 질문에 적힌 것으로 보이는 주소([WebUrl.isMentionedIn])는 인용에 나와도 읽지 않는다.
      */
     fun session(answerId: UUID, request: TextRequest, writtenUrls: Boolean = true): ToolSession =
         Session(answerId, request.messages, writtenUrls)
@@ -65,9 +65,8 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
     private inner class Session(
         private val answerId: UUID, messages: List<TextMessage>, private val writtenUrls: Boolean,
     ) : ToolSession {
-        private val written by lazy {
-            messages.filter { it.role == TextRole.USER }.flatMap { WebUrl.findIn(it.text) }.toSet()
-        }
+        private val questions = messages.filter { it.role == TextRole.USER }.map { it.text }
+        private val written by lazy { questions.flatMap(WebUrl::findIn).toSet() }
         private var searchesLeft = MAX_SEARCHES
         private var readsLeft = MAX_READS
 
@@ -132,8 +131,8 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
 
         /** 기록을 읽지 못하면 null. */
         private fun mayRead(url: WebUrl): Boolean? = when {
-            url in written && writtenUrls -> true
-            url in written && this@SearchTools.search is HostedSearch -> false
+            writtenUrls && url in written -> true
+            !writtenUrls && this@SearchTools.search is HostedSearch && questions.any(url::isMentionedIn) -> false
             else -> records { log.wasFound(answerId, url, wholeConversation = writtenUrls) }
         }
 

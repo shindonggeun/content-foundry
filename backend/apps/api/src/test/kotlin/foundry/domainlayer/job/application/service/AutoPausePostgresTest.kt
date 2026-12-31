@@ -2,6 +2,7 @@ package foundry.domainlayer.job.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.budget.application.service.BudgetRefusal
+import foundry.domainlayer.connection.application.service.AccessRefusal
 import foundry.domainlayer.job.adapter.out.persistence.autoPauseSql
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
@@ -118,6 +119,7 @@ class AutoPausePostgresTest @Autowired constructor(
             "PRODUCTION_PAUSED PRODUCTION_PAUSED PRODUCTION_PAUSED", "APPROVAL_STALE APPROVAL_STALE APPROVAL_STALE",
             "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A", "A A 모름", "A A 대기/A", "조사/A A 조사/A",
             "BUDGET_EXHAUSTED BUDGET_EXHAUSTED BUDGET_EXHAUSTED", "TEXT_LIMIT_REACHED TEXT_LIMIT_REACHED TEXT_LIMIT_REACHED",
+            "TEXT_NOT_OWNER TEXT_NOT_OWNER TEXT_NOT_OWNER",
         ],
     )
     fun `fewer or interrupted failures do not pause`(ends: String) {
@@ -149,8 +151,10 @@ class AutoPausePostgresTest @Autowired constructor(
     fun `what a person or a limit stopped is not a fault`() {
         val research = listOf("ANSWER_STOPPED", "CONVERSATION_ARCHIVED", "CONVERSATION_BUSY", "REQUESTER_NOT_ALLOWED")
         val expected = ProductionStop.entries.map { it.name } + BudgetRefusal.entries.map { "BUDGET_$it" } +
-            research.map { "RESEARCH_$it" } + "TEXT_LIMIT_REACHED"
+            research.map { "RESEARCH_$it" } + "TEXT_LIMIT_REACHED" + (AccessRefusal.entries - AccessRefusal.TRY_LATER).map { "TEXT_$it" }
         assertEquals(emptySet<String>(), expected.toSet() - AutoPauseRule.IGNORED_ERRORS)
+        val refusedByProvider = setOf("TEXT_NOT_ELIGIBLE", "TEXT_REJECTED", "TEXT_PROVIDER_ERROR")
+        assertEquals(emptySet<String>(), refusedByProvider intersect AutoPauseRule.IGNORED_ERRORS)
     }
 
     /** 채널을 재개해도, 전체를 재개해도 그 전의 실패는 사람이 이미 본 것이다. */

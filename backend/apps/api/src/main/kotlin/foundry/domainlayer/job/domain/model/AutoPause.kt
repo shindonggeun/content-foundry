@@ -31,8 +31,9 @@ object AutoPauseRule {
     val WINDOW: Duration = Duration.ofDays(7)
 
     /**
-     * 사람이 정지하거나 고치거나 취소했거나, 예산이나 공급사 한도가 막은 결과. 장애가 아니므로 세지 않고, 이어진 오류를 끊지도 않는다.
-     * 예산과 한도는 돌아오면 저절로 풀리는데 채널을 정지하면 비용이 들지 않는 작업까지 사람이 재개할 때까지 멈춘다.
+     * 사람이 정지하거나 고치거나 취소했거나, 예산이나 공급사 한도가 막았거나, 작업을 시작한 사람의 구독을 쓸 수 없는 결과.
+     * 장애가 아니므로 세지 않고, 이어진 오류를 끊지도 않는다. 예산과 한도는 돌아오면 저절로 풀리고 구독은 그 사람만의 일인데,
+     * 채널을 정지하면 다른 사람의 작업과 비용이 들지 않는 작업까지 사람이 재개할 때까지 멈춘다.
      */
     val IGNORED_ERRORS = setOf(
         "PRODUCTION_PAUSED", "APPROVAL_STALE", "PRODUCTION_SUPERSEDED", "NARRATION_PLAN_OUTDATED", "CANCEL_REQUESTED",
@@ -40,5 +41,6 @@ object AutoPauseRule {
         "BUDGET_POOL_BLOCKED", "BUDGET_OBSERVATION_MISSING", "BUDGET_OBSERVATION_STALE", "BUDGET_EXHAUSTED",
         "RESEARCH_ANSWER_STOPPED", "RESEARCH_CONVERSATION_ARCHIVED", "RESEARCH_CONVERSATION_BUSY",
         "RESEARCH_REQUESTER_NOT_ALLOWED", "TEXT_LIMIT_REACHED",
+        "TEXT_NOT_CONNECTED", "TEXT_RELOGIN_REQUIRED", "TEXT_NOT_OWNER", "TEXT_OWNER_INACTIVE", "TEXT_CONSENT_REQUIRED",
     )
 }

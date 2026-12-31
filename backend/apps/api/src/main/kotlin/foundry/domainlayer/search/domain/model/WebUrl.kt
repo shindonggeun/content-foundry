@@ -4,6 +4,8 @@ import foundry.global.hash.sha256Hex
 import foundry.global.validation.ONE_LINE_TEXT
 import java.net.URI
 import java.net.URISyntaxException
+import java.text.Normalizer
+import java.util.HexFormat
 
 /** `web_*` 의 주소 컬럼, claim-pack 의 `evidence.url` 과 같다. */
 private const val MAX_URL_LENGTH = 2048
@@ -20,6 +22,9 @@ private const val MAX_TRAILING_MARKS = 5
 
 /** 한글 주소 바로 뒤에 붙은 조사("을", "에서", "까지는")의 길이. */
 private const val MAX_TRAILING_HANGUL = 3
+
+private val ESCAPED = Regex("(?:%[0-9a-fA-F]{2})+")
+private val DEFAULT_PORT = Regex(":(?:80|443)\\b")
 
 /**
  * 서버가 읽어도 되는 모양의 웹 주소. http 나 https 의 기본 포트와 DNS 이름만 있고 사용자 정보와 fragment 는 없다.
@@ -38,6 +43,13 @@ class WebUrl private constructor(val secure: Boolean, val host: String, val targ
     } catch (_: URISyntaxException) {
         null
     }
+
+    /**
+     * 이 문서의 주소가 [text] 에 있는지 넓게 본다. [findIn] 은 읽어도 되는 주소를 고르느라 좁게 찾지만, 이것은 읽지 않을 주소를
+     * 고르므로 놓치는 쪽이 더 나쁘다. 스킴과 매개변수, 끝의 `/`, 대소문자와 인코딩의 차이는 보지 않는다. [text] 의 더 긴 주소의
+     * 앞부분이어도 true 다. 이름만 적힌 사이트는 첫 화면만 true 다.
+     */
+    fun isMentionedIn(text: String): Boolean = comparable(host + target.substringBefore('?').removeSuffix("/")) in comparable(text)
 
     override fun equals(other: Any?) = other is WebUrl && other.value == value
 
@@ -78,6 +90,11 @@ class WebUrl private constructor(val secure: Boolean, val host: String, val targ
             // "(…/위키)를." 처럼 부호와 조사가 번갈아 붙는다
             listOf(match.value, ascii).flatMap(::withoutMarks).flatMap(::withoutHangul).flatMap(::withoutMarks)
         }.mapNotNull(::parse).toSet()
+
+        private fun comparable(text: String): String {
+            val decoded = ESCAPED.replace(text) { HexFormat.of().parseHex(it.value.replace("%", "")).toString(Charsets.UTF_8) }
+            return Normalizer.normalize(decoded, Normalizer.Form.NFC).lowercase().replace(DEFAULT_PORT, "")
+        }
 
         private fun withoutMarks(text: String) = cutFromEnd(text, MAX_TRAILING_MARKS) { !it.isLetterOrDigit() }
 

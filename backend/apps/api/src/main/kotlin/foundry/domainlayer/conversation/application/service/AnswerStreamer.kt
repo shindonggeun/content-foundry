@@ -70,8 +70,9 @@ class AnswerStreamer(
     /**
      * 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. [writtenUrls] 는 [SearchTools.session] 과 같다.
      *
-     * 도구를 쓴 뒤의 요청마다 직전에 [isHeld] 를 묻는다. true 면 그 요청을 보내지 않고 서버 중단으로 끝낸다. 앞 요청의 답은
-     * 모두 받았다. 끝난 이유로는 가를 수 없으므로 부르는 쪽이 자기가 답한 값을 기억한다.
+     * 도구를 쓴 뒤의 요청마다 직전에 [isHeld] 를 묻는다. 작업은 여기서 정지와 시작한 사람의 권한을 본다. true 면 그 요청을
+     * 보내지 않고 서버 중단으로 끝낸다. 앞 요청의 답은 모두 받았다. 끝난 이유로는 가를 수 없으므로 왜 막았는지는 부르는 쪽이
+     * 기억한다.
      */
     fun stream(
         turn: Turn, request: TextRequest, client: AnswerClient, writtenUrls: Boolean = true, isHeld: () -> Boolean = { false },
