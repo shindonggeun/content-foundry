@@ -99,6 +99,17 @@ describe('미리보기', () => {
   });
 });
 
+it.each<[Asset['sourceMode'], number]>([
+  ['MANUAL_IMPORT', 1],
+  ['MOCK', 0],
+  ['LOCAL', 0],
+  ['OFFICIAL_API', 0],
+])('출처가 %s 인 음성의 등록 링크는 %i개다', async (sourceMode, count) => {
+  open({ kind: 'AUDIO', sourceMode });
+  await screen.findByLabelText('미리듣기');
+  expect(screen.queryAllByRole('link', { name: '음악·효과음으로 등록' })).toHaveLength(count);
+});
+
 it('확정하지 않은 파일은 내용을 요청하지 않는다', async () => {
   const { api } = open({ status: 'PENDING', readyAt: null, contentUrl: null });
   await screen.findByText('확정한 파일만 볼 수 있습니다');

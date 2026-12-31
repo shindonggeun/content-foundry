@@ -104,7 +104,8 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
         </p>
       )}
       {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}
-      {status === 'READY' && asset.kind === 'AUDIO' && (
+      {/* 앱이 만든 줄 음성은 서버가 등록을 거절한다 */}
+      {status === 'READY' && asset.kind === 'AUDIO' && asset.sourceMode === 'MANUAL_IMPORT' && (
         <Link href={`/sounds/new?asset=${assetId}`} className={button}>
           음악·효과음으로 등록
         </Link>
