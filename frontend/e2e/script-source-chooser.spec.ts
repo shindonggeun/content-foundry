@@ -280,3 +280,119 @@ for (const width of [360, 1280]) {
     expect(sent).toEqual([]);
   });
 }
+
+for (const width of [360, 1280]) {
+  test(`붙여넣기 참고 ${width}px · 원문과 장면 편집은 복원하고 다른 소재로 참고 선택을 넘기지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const at = '2026-12-01T00:00:00Z';
+    const user = { userId: randomUUID(), loginId: 'writer-test', admin: false };
+    const channelId = randomUUID();
+    const channel = { channelId, slug: 'paste-test', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: at };
+    const contents = ['달', '별'].map(title => ({
+      contentId: randomUUID(), channelId, topic: { topicId: randomUUID(), title },
+      state: 'DRAFT', version: 1, currentRevision: null, createdAt: at, updatedAt: at,
+    }));
+    const threads = contents.map(item => ({
+      conversationId: randomUUID(), channelId, contentId: item.contentId, createdBy: user.userId,
+      title: item.topic.title + ' 대화', messageCount: 1, createdAt: at, lastMessageAt: at,
+    }));
+    const requests = contents.map(item => ({
+      messageId: randomUUID(), role: 'USER', seq: 1, text: item.topic.title + ' 관측 요청', createdAt: at,
+      answer: null, template: null,
+    }));
+    const template = {
+      templateId: randomUUID(), channelId, version: 1, name: '관측 양식', archivedAt: null, body: '{{대상}}의 움직임을 설명하세요.',
+    };
+    const channelApi = '/api/v1/channels/' + channelId;
+    const responses = new Map<string, unknown>([
+      ['/api/v1/auth/session', {
+        user, csrfToken: 'local', expiresAt: new Date(Date.now() + 3600000).toISOString(),
+        mfa: { enrolled: false, pending: false, verifiedAt: null },
+      }],
+      ['/api/v1/channels', { items: [channel], nextCursor: null }],
+      [channelApi + '/contents', { items: contents, nextCursor: null }],
+      [channelApi + '/prompt-templates', { items: [template], nextCursor: null }],
+      ['/api/v1/prompt-templates/' + template.templateId, template],
+    ]);
+    contents.forEach((item, index) => {
+      responses.set('/api/v1/contents/' + item.contentId, item);
+      responses.set(channelApi + '/conversations?contentId=' + item.contentId, { items: threads, nextCursor: null });
+      responses.set('/api/v1/conversations/' + threads[index].conversationId, {
+        conversation: threads[index], messages: [requests[index]], nextCursor: null,
+      });
+    });
+    const unexpected: string[] = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname + url.search;
+      if (request.method() === 'GET' && responses.has(path)) return route.fulfill({ json: responses.get(path) });
+      unexpected.push(request.method() + ' ' + path);
+      return route.abort();
+    });
+
+    await page.goto(`/scripts?channel=${channelId}&id=${contents[0].contentId}`);
+    const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    const title = page.getByRole('textbox', { name: '대본 제목', exact: true });
+    const narration = page.getByRole('textbox', { name: '내레이션', exact: true });
+    const caption = page.getByRole('textbox', { name: '자막', exact: true });
+    const toggle = page.getByRole('button', { name: '이전 요청과 양식 참고' });
+    const conversation = page.getByRole('combobox', { name: '참고할 대화' });
+    const request = page.getByRole('combobox', { name: '이전 요청' });
+    const form = page.getByRole('combobox', { name: '참고할 양식' });
+    const picker = page.getByRole('combobox', { name: '소재', exact: true });
+    const paste = page.getByRole('button', { name: '대본 붙여넣기', exact: true });
+    const original = JSON.stringify({
+      title: '달 관측', scenes: [{ narration: '하늘을 봅니다.', caption: '하늘', durationMs: 5000 }],
+    }, null, 2);
+    await paste.click();
+    await raw.fill(original);
+    await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
+    await title.fill('고친 제목');
+    await narration.fill('고친 문장');
+    await caption.fill('고친 자막');
+    const expectDraft = async () => {
+      await expect(raw).toHaveValue(original);
+      await expect(title).toHaveValue('고친 제목');
+      await expect(narration).toHaveValue('고친 문장');
+      await expect(caption).toHaveValue('고친 자막');
+    };
+    await toggle.click();
+    await conversation.selectOption(threads[0].conversationId);
+    await expect(conversation).not.toContainText(threads[1].title);
+    await request.selectOption(requests[0].messageId);
+    await form.selectOption(template.templateId);
+    await expect(page.getByText(template.body, { exact: true })).toBeVisible();
+    await expect(page.getByText(requests[0].text, { exact: true })).toBeVisible();
+    await expectNoOverflow(page);
+    await toggle.click();
+    await expect(form).toHaveCount(0);
+    await expectDraft();
+
+    await toggle.click();
+    await conversation.selectOption(threads[0].conversationId);
+    await request.selectOption(requests[0].messageId);
+    await form.selectOption(template.templateId);
+    await picker.selectOption(contents[1].contentId);
+    await paste.click();
+    await expect(raw).toHaveValue('');
+    await raw.fill('별을 봅니다.');
+    await page.getByRole('button', { name: '편집 초안 만들기' }).click();
+    await toggle.click();
+    await expect(conversation).toContainText(threads[1].title);
+    await expect(conversation).not.toContainText(threads[0].title);
+    await expect(conversation).toHaveValue('');
+    await expect(form).toHaveValue('');
+    await expect(page.getByText(template.body, { exact: true })).toHaveCount(0);
+    await conversation.selectOption(threads[1].conversationId);
+    await expect(request).toHaveValue('');
+    await expect(request).toContainText(requests[1].text);
+    await expect(request).not.toContainText(requests[0].text);
+    await expect(narration).toHaveValue('별을 봅니다.');
+    await expectNoOverflow(page);
+    await picker.selectOption(contents[0].contentId);
+    await expectDraft();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(unexpected).toEqual([]);
+  });
+}

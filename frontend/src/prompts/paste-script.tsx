@@ -18,6 +18,7 @@ import { missingOutlineFields, parseProductionOutline } from './production-outli
 import { ProductionOutlinePreview } from './production-outline-preview';
 import { readingTenths, spliceFrame, suggestedOffset, type Marker } from './scene-splitting';
 import { ScenePreview } from './scene-preview';
+import { ScriptReferences } from './script-source-chooser';
 import {
   changeFrame, frameOf, keepSourceNewlines, mergeScenes, preparePaste, readPasteReceipt, readPasteWork, replaceSource, scriptFingerprint,
   sourceForDisplay, splitScene, type PasteReceipt, type PasteWork,
@@ -193,6 +194,7 @@ export function PasteScript({ target }: { target: Content }) {
         <h2 ref={reviewHeading} tabIndex={-1} className={sectionHeading}>답변 검토</h2>
         <ScenePreview result={work.edit} />
       </>}
+      <ScriptReferences target={target} />
       <form ref={editor} className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
         <p>초안에서 제목과 장면을 확인하세요. 저장하면 이 제목과 장면이 콘텐츠에 반영됩니다.</p>
         <fieldset className="flex min-w-0 flex-col gap-4" disabled={save.isPending || !!saved}>

@@ -373,3 +373,70 @@ it('다른 소재로 전환하면 참고 선택을 비우고 돌아오면 기존
   change(screen.getByLabelText('소재'), CONTENT_ID);
   await screen.findByDisplayValue('보존할 제목');
 });
+
+it('붙여넣기 검토에서 이전 요청과 양식을 참고해도 원문과 편집값만 유지하고 대화를 연결하지 않는다', async () => {
+  const patch = 'PATCH ' + contentPath;
+  const api = fakeApi({
+    [forms]: () => reply(200, { items: [form], nextCursor: null }),
+    [formDetail]: () => reply(200, form),
+    [patch]: () => reply(200, latest),
+  });
+  renderApp(<ScriptsPage />);
+  fireEvent.click(await screen.findByText('대본 붙여넣기'));
+  const raw = screen.getByLabelText('대본 원문');
+  change(raw, recent.text);
+  fireEvent.click(screen.getByText('다음 · 장면 검토하기'));
+  change(title(), '붙여넣은 초안');
+  change(screen.getByLabelText('내레이션'), '바꾼 문장');
+  change(screen.getByLabelText('자막'), '바꾼 자막');
+  expect(api.callsTo('GET ' + listPath)).toHaveLength(0);
+  expect(api.callsTo(forms)).toHaveLength(0);
+
+  const toggle = screen.getByText('이전 요청과 양식 참고');
+  fireEvent.click(toggle);
+  fireEvent.click(await screen.findByText('참고 대화 더 보기'));
+  await screen.findByRole('option', { name: /공동 편집 대화/ });
+  expect(screen.queryByRole('option', { name: /다른 소재의 대화/ })).toBeNull();
+  expect(api.callsTo('GET ' + detailsPath)).toHaveLength(0);
+  change(screen.getByLabelText('참고할 대화'), CONVERSATION_ID);
+  fireEvent.click(await screen.findByText('이전 요청 더 보기'));
+  await screen.findByRole('option', { name: /요청 1/ });
+  change(screen.getByLabelText('이전 요청'), question(1).messageId);
+  expect(screen.getByText('질문 1')).toBeTruthy();
+  change(screen.getByLabelText('참고할 양식'), form.templateId);
+  await screen.findByText(form.body);
+  fireEvent.click(toggle);
+  expect(screen.queryByText(form.body)).toBeNull();
+  expect(raw).toHaveProperty('value', recent.text);
+  expect(title().value).toBe('붙여넣은 초안');
+  expect(screen.getByLabelText('내레이션')).toHaveProperty('value', '바꾼 문장');
+  expect(screen.getByLabelText('자막')).toHaveProperty('value', '바꾼 자막');
+  expect(api.callsTo(patch)).toHaveLength(0);
+  fireEvent.click(saveButton());
+  await screen.findByText('저장한 대본 검수하기');
+  expect(JSON.parse(String(api.callsTo(patch)[0].init.body))).toEqual({
+    title: '붙여넣은 초안', scenes: [{
+      narration: '바꾼 문장', caption: '바꾼 자막', durationMs: 5000, imagePrompt: null, videoPrompt: null,
+    }],
+  });
+  expect(api.callsTo(savePath)).toHaveLength(0);
+  expect(api.callsTo('POST ' + channelPath + '/conversations')).toHaveLength(0);
+});
+
+it('연결된 대화가 없어도 일반 글의 편집 초안에서 채널 양식을 참고할 수 있다', async () => {
+  fakeApi({
+    ['GET ' + listPath]: () => reply(200, { items: [], nextCursor: null }),
+    [forms]: () => reply(200, { items: [form], nextCursor: null }),
+    [formDetail]: () => reply(200, form),
+  });
+  renderApp(<ScriptsPage />);
+  fireEvent.click(await screen.findByText('대본 붙여넣기'));
+  change(screen.getByLabelText('대본 원문'), '일반 글 초안');
+  fireEvent.click(screen.getByText('편집 초안 만들기'));
+  fireEvent.click(screen.getByText('이전 요청과 양식 참고'));
+  await screen.findByText('이 콘텐츠에 연결된 대화가 없습니다.');
+  await screen.findByRole('option', { name: /인터뷰 양식/ });
+  change(screen.getByLabelText('참고할 양식'), form.templateId);
+  await screen.findByText(form.body);
+  expect(screen.getByLabelText('내레이션')).toHaveProperty('value', '일반 글 초안');
+});
