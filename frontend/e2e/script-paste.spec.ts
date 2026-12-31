@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
 import type { Revision } from '../src/api/contents';
-import { expectNoOverflow, logIn, newSlug } from './support';
+import { expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 async function createScriptTarget(page: Page, csrf: string, title: string) {
   const headers = () => ({ 'X-CSRF-Token': csrf, 'Idempotency-Key': randomUUID() });
@@ -40,7 +40,7 @@ async function unfold(scene: Locator, summary = details) {
 for (const width of [360, 1280]) {
   test(`대본 붙여넣기 ${width}px · 원문과 편집값을 이어 쓰고 직접 저장한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page, '/scripts');
+    await openLoggedIn(page, '/scripts');
     const session = await page.request.get('/api/v1/auth/session');
     expect(session.status()).toBe(200);
     const { csrfToken } = await session.json() as { csrfToken: string };
@@ -168,7 +168,7 @@ for (const width of [360, 1280]) {
 
   test(`GPS 대본 ${width}px · 제안 길이로 시작해 나누고 합친 장면을 제안대로 다시 나눠 저장한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page, '/scripts');
+    await openLoggedIn(page, '/scripts');
     const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
     const target = await createScriptTarget(page, csrfToken, '위치 찾기');
     const path = `/api/v1/contents/${target.contentId}`;
@@ -272,7 +272,7 @@ for (const width of [360, 1280]) {
 
   test(`제작안 ${width}px · 빠진 장면을 보완하고 원문을 복원해 저장한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page, '/scripts');
+    await openLoggedIn(page, '/scripts');
     const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
     const title = '해안 산책';
     const target = await createScriptTarget(page, csrfToken, title);
@@ -336,7 +336,7 @@ for (const width of [360, 1280]) {
 
 test('360px · Markdown과 평문 번호 표제를 뺀 미리보기 그대로 저장한다', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
-  await logIn(page, '/scripts');
+  await openLoggedIn(page, '/scripts');
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const target = await createScriptTarget(page, csrfToken, '밤하늘 관측');
   const path = `/api/v1/contents/${target.contentId}`;

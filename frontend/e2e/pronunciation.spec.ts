@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createChannel, expectNoOverflow, logIn, newSlug, notice } from './support';
+import { createChannel, expectNoOverflow, newSlug, notice, openLoggedIn } from './support';
 
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
 const cell = (page: Page, name: string) => page.getByLabel(name, { exact: true });
@@ -32,7 +32,7 @@ for (const width of [360, 1280]) {
     test.use({ viewport: { width, height: 740 } });
 
     test('설정에서 열어 더하고 고치고 지운 항목이 새로 고친 뒤에도 남는다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       const dictionary = await openDictionary(page);
       // 새 창은 화면 크기를 따라오지 않을 수 있다
       await dictionary.setViewportSize({ width, height: 740 });
@@ -66,7 +66,7 @@ for (const width of [360, 1280]) {
     });
 
     test('두 창이 충돌하면 입력을 남기고 합쳐 저장한다', async ({ page, context }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       const mine = await openDictionary(page);
       await mine.setViewportSize({ width, height: 740 });
       await add(mine, 1, 'API', '에이피아이');
@@ -95,7 +95,7 @@ for (const width of [360, 1280]) {
     });
 
     test('서버가 거절한 항목과 이유, 권한 없음을 보이고 입력을 남긴다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       const dictionary = await openDictionary(page);
       await dictionary.setViewportSize({ width, height: 740 });
       // 빈 항목은 보내지 않는다

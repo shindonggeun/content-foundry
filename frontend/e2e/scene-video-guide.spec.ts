@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { chooseVoiceSource, expectNoOverflow, logIn, newSlug } from './support';
+import { chooseVoiceSource, expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 async function savedScript(page: Page, voiceSource?: 'APP_SPEECH') {
-  await logIn(page);
+  await openLoggedIn(page);
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const post = async (path: string, data?: object) => {
     const result = await page.request.post(path, {

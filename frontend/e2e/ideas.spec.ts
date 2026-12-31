@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { expectNoOverflow, logIn, newSlug } from './support';
+import { expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 const channelId = randomUUID();
 const otherId = randomUUID();
@@ -111,7 +111,7 @@ for (const width of [360, 1280]) {
     test.use({ viewport: { width, height: 800 } });
 
     test('공용 메뉴에서 아이디어 노트를 열고 현재 위치를 표시한다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       const menu = page.getByRole('navigation');
       const ideas = menu.getByRole('link', { name: '아이디어', exact: true });
       const current = menu.locator('a[aria-current="page"]');
@@ -224,7 +224,7 @@ for (const width of [360, 1280]) {
 
 async function openNewChannel(page: Page, width: number) {
   await page.setViewportSize({ width, height: 800 });
-  await logIn(page);
+  await openLoggedIn(page);
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const response = await page.request.post('/api/v1/channels', {
     headers: { 'X-CSRF-Token': csrfToken, 'Idempotency-Key': randomUUID() },

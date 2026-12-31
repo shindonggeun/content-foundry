@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
-import { expectNoOverflow, logIn, newSlug } from './support';
+import { expectNoOverflow, fakeClock, newSlug, openLoggedIn } from './support';
 
 // ffmpeg의 16×24 단색 영상 1프레임. 외부 파일이나 음원 없이 브라우저 디코딩을 확인한다.
 const samples = [
@@ -19,7 +19,7 @@ const scenes = [
 ];
 
 async function prepareScript(page: Page) {
-  await logIn(page);
+  await openLoggedIn(page);
   const session = await page.request.get('/api/v1/auth/session');
   expect(session.status()).toBe(200);
   const { csrfToken } = await session.json() as { csrfToken: string };
@@ -259,19 +259,23 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
         }) });
       }, { name: file.name, base64: file.buffer.toString('base64') });
     }
-    const moreScans = async () => {
+    const forward = watch ? await fakeClock(page) : null;
+    /** 화면은 폴더를 2초마다 읽는다. */
+    const scanAgain = async (times: number) => {
       const scans = () => page.evaluate(() => (window as Window & { folderScans?: number }).folderScans ?? 0);
-      const before = await scans();
-      await expect.poll(scans, { timeout: 12000 }).toBeGreaterThan(before + 1);
+      for (const last = await scans() + times; await scans() < last;) await forward!(2000);
     };
     await page.goto(`/scene-videos?id=${contentId}`);
     if (watch) {
       await page.getByRole('button', { name: '영상 폴더 선택' }).click();
+      await expect(page.getByText('새 MP4 영상 확인 중')).toBeVisible();
+      await scanAgain(1);
       await expect(page.getByText('다운로드가 끝났는지 확인 중…')).toBeVisible();
-      await expect(page.getByLabel(`${file.name} 제작 도구`)).toBeVisible({ timeout: 12000 });
+      await scanAgain(2);
+      await expect(page.getByLabel(`${file.name} 제작 도구`)).toBeVisible();
       await expect(page.getByText('복사본.mp4')).toHaveCount(0);
       await expect(page.getByText('업로드 완료')).toBeVisible();
-      await moreScans();
+      await scanAgain(2);
     } else {
       const field = page.getByLabel('영상 파일 선택', { exact: true });
       await field.setInputFiles({ name: '아이폰.MOV', mimeType: 'video/quicktime', buffer: file.buffer });
@@ -307,7 +311,7 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
     await confirm.click();
     await expect(page.getByText('장면 1 연결 완료')).toBeVisible();
     await expect(page.getByText('목소리 확인함')).toHaveCount(voiced ? 2 : 0);
-    if (watch) await moreScans();
+    if (watch) await scanAgain(2);
     expect(writes).toEqual([...uploads, `PUT ${link}`]);
     await expectNoOverflow(page);
   });

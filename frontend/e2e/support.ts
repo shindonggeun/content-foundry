@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 
 export const loginId = required('E2E_LOGIN_ID');
 export const password = required('E2E_PASSWORD');
@@ -23,6 +23,37 @@ export async function logIn(page: Page, path = '/channels') {
   await page.getByLabel('비밀번호').fill(password);
   await page.getByRole('button', { name: '로그인' }).click();
   await expect(page.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible();
+}
+
+let cookies: Awaited<ReturnType<BrowserContext['cookies']>> | undefined;
+
+/** 로그인한 채로 연다. 로그인 화면은 처음 한 번만 거치고 그 세션을 이어 쓴다. 로그인, 로그아웃이나 세션을 확인하는 시험은 logIn 을 쓴다. */
+export async function openLoggedIn(page: Page, path = '/channels') {
+  if (!cookies) {
+    await logIn(page, path);
+    cookies = await page.context().cookies();
+    return;
+  }
+  await page.context().addCookies(cookies);
+  await page.goto(path);
+  await expect(page.getByRole('button', { name: '로그아웃', exact: true })).toBeVisible();
+}
+
+/**
+ * 화면이 몇 초마다 하는 일을 기다리지 않고 앞당기는 함수를 준다. 화면을 열기 전에 부른다. 앞의 조회가 끝나지 않았으면 화면은 그 회차를
+ * 건너뛰어 실제로 그만큼 더 기다리므로, 끝난 뒤에 앞당긴다.
+ */
+export async function fakeClock(page: Page) {
+  const reading = new Set<Request>();
+  page.on('request', (request) => request.resourceType() === 'fetch' && reading.add(request));
+  page.on('requestfinished', (request) => reading.delete(request));
+  page.on('requestfailed', (request) => reading.delete(request));
+  await page.clock.install();
+  return async (ms: number) => {
+    await expect.poll(() => reading.size).toBe(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.clock.fastForward(ms);
+  };
 }
 
 export async function submitChannel(page: Page, slug: string) {

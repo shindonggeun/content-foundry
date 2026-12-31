@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createChannel, expectNoOverflow, logIn, loginId, newSlug, notice, password } from './support';
+import { createChannel, expectNoOverflow, logIn, loginId, newSlug, notice, openLoggedIn, password } from './support';
 
 const save = (page: Page) => page.getByRole('button', { name: '저장', exact: true }).click();
 const conflict = (page: Page) => page.getByRole('region', { name: '저장 충돌' });
@@ -110,7 +110,7 @@ for (const width of [360, 1280]) {
     });
 
     test('목록에서 열어 바꾼 설정이 새로 고친 뒤에도 남는다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       await openSettings(page, newSlug().padEnd(80, 'x'));
       await expectNoOverflow(page);
 
@@ -128,7 +128,7 @@ for (const width of [360, 1280]) {
     });
 
     test('다른 창이 먼저 저장했으면 덮지 않고 고르게 한다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       await openSettings(page, newSlug());
       await page.getByLabel('하루 소재 수').fill('2');
       await saveElsewhere(page, { targetDurationSeconds: 60, dailyTopicCount: 3 });
@@ -154,7 +154,7 @@ for (const width of [360, 1280]) {
     });
 
     test('등록되지 않은 자막 프리셋은 그 입력에 이유를 보인다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       await openSettings(page, newSlug());
       await page.getByLabel('자막 프리셋 ID').fill('x'.repeat(64));
       await save(page);
@@ -200,7 +200,7 @@ test('2단계 인증 미등록 관리자가 예약 작업 동의를 켜고 시�
     return route.fulfill({ json: connection() });
   });
 
-  await logIn(page, '/connections');
+  await openLoggedIn(page, '/connections');
   const response = await page.request.get('/api/v1/auth/session');
   expect(response.ok()).toBe(true);
   const { user, mfa, csrfToken } = await response.json();

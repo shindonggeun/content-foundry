@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
-import { chooseVoiceSource, expectNoOverflow, logIn, newSlug } from './support';
+import { chooseVoiceSource, expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 async function openPaste(page: Page, voiceSource: 'APP_SPEECH' | 'SCENE_VIDEO' = 'APP_SPEECH') {
-  await logIn(page, '/scripts');
+  await openLoggedIn(page, '/scripts');
   const session = await page.request.get('/api/v1/auth/session');
   const { csrfToken } = await session.json();
   async function create(path: string, data?: object) {

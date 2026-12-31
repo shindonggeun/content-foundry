@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Content, Conversation, ConversationDetail, DraftSave, Message } from '../src/api/conversations';
 import type { Revision } from '../src/api/contents';
-import { expectNoOverflow, logIn, newSlug } from './support';
+import { expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 async function fixtureApi(page: Page) {
   const session = await page.request.get('/api/v1/auth/session');
@@ -51,7 +51,7 @@ async function fixtures(page: Page) {
 for (const width of [360, 1280]) {
   test(`대본 출처 선택 ${width}px · 이전 답변을 편집해 원래 출처와 함께 저장한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const { csrfToken, target, other, unrelated, thread, older, newer } = await fixtures(page);
     const contentApi = `/api/v1/contents/${target.contentId}`;
     const threadApi = `/api/v1/conversations/${thread.conversationId}`;
@@ -195,7 +195,7 @@ for (const width of [360, 1280]) {
   const failure = width === 360 ? '저장 응답을 잃어도' : '저장이 충돌해도';
   test(`앱 답변 ${width}px · ${failure} 편집값과 가짜 공급사 출처를 지켜 저장하고 검수로 안내한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const api = await fixtureApi(page);
     const channelId = await api.channel('앱 답변 검증 채널');
     const target = await api.content(channelId, '앱에서 대본 쓰기');
@@ -282,7 +282,7 @@ for (const width of [360, 1280]) {
 for (const width of [360, 1280]) {
   test(`요청 복원 ${width}px · 새로고침, 앱 전환과 뒤로 가기에서 소재별로 분리한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const api = await fixtureApi(page);
     const channel = await api.channel('요청 복원');
     const first = await api.content(channel, '첫 소재');

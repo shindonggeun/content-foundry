@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { ContentState } from '@/api/contents';
 import type { Job } from '@/api/jobs';
-import { expectNoOverflow } from './support';
+import { expectNoOverflow, fakeClock } from './support';
 
 const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
 const [contentId, channelId, topicId, userId, revisionId, evidenceId, productionId, clip, first, second] = Array.from({ length: 10 }, () => randomUUID()) as
@@ -28,17 +28,9 @@ async function open(page: Page) {
   const reviews: string[] = [];
   const target = (subjectId: string, subjectVersion: number, letter: string, approved = server.approved) => (
     { subjectId, subjectVersion, subjectHash: hash(letter), approvalId: approved ? evidenceId : null });
-  // 응답을 다 받지 않은 작업 조회
-  const reading = new Set<Request>();
-  page.on('requestfinished', (request) => reading.delete(request));
-  page.on('requestfailed', (request) => reading.delete(request));
-  /** 5초마다 읽는 조회를 앞당긴다. 앞의 조회가 끝나지 않았으면 그 회차를 건너뛰어 실제로 5초를 더 기다리므로, 끝난 뒤에 앞당긴다. */
-  const tick = async () => {
-    await expect.poll(() => reading.size).toBe(0);
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-    await page.clock.fastForward(5000);
-  };
-  await page.clock.install();
+  const forward = await fakeClock(page);
+  /** 5초마다 읽는 조회를 앞당긴다. */
+  const tick = () => forward(5000);
   await page.route('**/api/v1/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice('/api/v1'.length);
@@ -52,7 +44,6 @@ async function open(page: Page) {
       { channelId, slug: 'history', name: '역사 채널', language: 'ko', timezone: 'Asia/Seoul', platform: 'YOUTUBE', mode: 'SEMI_AUTO', archivedAt: null, version: 1 }] } });
     if (path === `/channels/${channelId}/jobs`) return route.fulfill({ json: { items: server.jobs, nextCursor: null } });
     const job = server.jobs.find(({ jobId }) => path === `/jobs/${jobId}`);
-    if (job) reading.add(request);
     if (job) return server.down ? fail(400, 'VALIDATION_FAILED') : route.fulfill({ json: job });
     // 끊긴 것으로 보고 다시 붙는다. 이 시험은 조회로 바뀌는 것을 본다
     if (path === `/contents/${contentId}/events`) return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' });

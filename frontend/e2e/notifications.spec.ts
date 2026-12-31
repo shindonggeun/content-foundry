@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Worker } from '@playwright/test';
 import type { NotificationSettings, PushSubscriptionList } from '../src/api/notifications';
 import messages from '../../contracts/fixtures/push-message-v1.valid.json' with { type: 'json' };
-import { expectNoOverflow, logIn } from './support';
+import { expectNoOverflow, logIn, openLoggedIn } from './support';
 
 // 기본값인 headless shell 은 알림을 언제나 차단된 것으로 본다
 test.use({ channel: 'chromium' });
@@ -101,7 +101,7 @@ for (const width of [360, 1280]) {
     test.use({ viewport: { width, height: 740 } });
 
     test('종류와 조용한 시간을 저장하고, 푸시가 꺼진 서버임을 알린다', async ({ page }) => {
-      await logIn(page, SETTINGS);
+      await openLoggedIn(page, SETTINGS);
       const original = await readSettings(page);
       try {
         await expect(page.getByText('서버의 푸시가 꺼져 있습니다')).toBeVisible();
@@ -138,7 +138,7 @@ for (const width of [360, 1280]) {
 
     test('없는 알림은 이유를 말하고, 새로 고쳐도 같은 주소에 있다', async ({ page }) => {
       const path = `/notifications/${randomUUID()}`;
-      await logIn(page, path);
+      await openLoggedIn(page, path);
       await expect(page.getByText(/없거나 지금 볼 수 없는 알림/)).toBeVisible();
       await expectNoOverflow(page);
       await page.reload();

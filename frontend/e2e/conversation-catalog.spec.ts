@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { createChannel, expectNoOverflow, logIn, newSlug } from './support';
+import { createChannel, expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 for (const width of [360, 1280]) {
   test(`${width}px에서 대화 제목 검색, 보관과 복원은 현재 채널에만 적용된다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const openChannel = async () => {
       const name = await createChannel(page, newSlug());
