@@ -6,6 +6,7 @@ import foundry.domainlayer.asset.application.service.AssetRetentionCheck
 import foundry.domainlayer.asset.application.service.GeneratedAssets
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.content.application.service.ContentService
 import foundry.domainlayer.content.application.service.RenderingContent
 import foundry.domainlayer.content.domain.model.ApprovalDecision
@@ -33,8 +34,10 @@ import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderProblem
 import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
+import foundry.domainlayer.render.domain.model.RenderedVideo
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.support.Contracts
 import foundry.support.FakeRenderer
 import foundry.support.ReviewedProduction
 import foundry.support.StorageApiTest
@@ -85,6 +88,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     private val jobs: JobStore,
     private val retention: AssetRetentionCheck,
     private val editing: ContentService,
+    private val settings: ProductionSettingsService,
     private val dataSource: DataSource,
     outbox: OutboxStore,
     passwords: PasswordHasher,
@@ -110,6 +114,7 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     private val owner = jdbc.addUser(passwords)
     private val actor = Actor(owner.id, owner.loginId, admin = false)
+    private val admin = actor.copy(admin = true)
     private val channel = addChannel()
     private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60))
     private lateinit var reviewed: ReviewedProduction
@@ -118,6 +123,9 @@ class FinalRenderHandlerTest @Autowired constructor(
     /** 렌더하러 들어온 횟수. */
     private var rendered = 0
     private var rounds = 0
+
+    /** 렌더 실행기가 받은 타임라인. */
+    private val timelineJsons = mutableListOf<String>()
 
     @BeforeEach
     fun accept() {
@@ -143,6 +151,21 @@ class FinalRenderHandlerTest @Autowired constructor(
         val video = storage.open(FinalKey(channel, render["asset_id"] as UUID, "mp4")).use { it.readAllBytes() }
         assertEquals(asset["size_bytes"], video.size.toLong())
         assertEquals(true, transactions.execute { completion.succeed(job) })
+    }
+
+    /** 승인한 뒤 채널의 자막 모양을 바꿔도 이 제작은 승인한 모양으로 끝난다. 새 모양은 대본을 다시 승인한 제작부터 쓴다. */
+    @Test
+    fun `the caption style comes from the approval and not from the settings of now`() {
+        val approved = settings.get(actor, channel)
+        val changed = approved.values.copy(captionPresetId = "test-outline")
+        assertNotEquals(changed, approved.values)
+        settings.save(admin, channel, approved.version, changed, "trace")
+        run(accepted())
+        assertEquals(ContentState.REVIEW_REQUIRED, state())
+
+        accept()
+        run(accepted())
+        assertEquals(listOf(approved.values, changed).map { it.captionPresetId }, timelineJsons.map(::captionPreset))
     }
 
     /** 파일은 저장했지만 행을 적지 못하고 죽었다. 다시 실행한 작업이 그 파일을 쓴다. */
@@ -321,12 +344,21 @@ class FinalRenderHandlerTest @Autowired constructor(
             override fun <T> use(inputBytes: Long, work: (RenderWorkspace) -> T): T {
                 rendered++
                 during()
-                return remotion.use(inputBytes, work)
+                return remotion.use(inputBytes) { workspace ->
+                    work(object : RenderWorkspace by workspace {
+                        override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
+                            timelineJsons += timelineJson
+                            return workspace.render(timelineJson, soundPlanJson)
+                        }
+                    })
+                }
             }
         }
         val videos = VideoRenders(inputs, engine, storage, GeneratedAssets(assets, storage))
         return FinalRenderHandler(productions, timelines, videos, renders, contents, jobs, completion, transactions)
     }
+
+    private fun captionPreset(timelineJson: String) = Contracts.json.readTree(timelineJson)["captionPresetId"].asString()
 
     private fun run(job: AcceptedJob, during: () -> Unit = {}) = handler(during = during).run(job, Lease())
 

@@ -96,13 +96,11 @@ class GenerationPlanApiPostgresTest @Autowired constructor(
 
     @Test
     fun `preview checks current limits returns expiring hashes and never reserves`() {
+        val approved = listOf(ProductionMode.AI_VIDEO_INCLUDED, ProductionMode.IMAGE_CENTRIC)
+        prefer(approved)
         val approval = script.decide(revision)
-        // 승인 뒤 현재 설정을 바꿔도 이번 대본의 선택 순서는 바뀌지 않는다.
-        val previous = settings.get(actor, channel)
-        settings.save(
-            actor, channel, previous.version,
-            previous.values.copy(productionModePriority = listOf(ProductionMode.AI_VIDEO_INCLUDED)), "trace",
-        )
+        // 승인 뒤 현재 설정을 바꿔도 이번 대본의 선택 순서는 바뀌지 않는다. 두 안을 모두 쓸 수 있어 순서가 고른다.
+        prefer(approved.reversed())
         val month = checkNotNull(periodAt(PeriodUnit.MONTH, 1, UTC, Instant.now()))
         for (rate in rates.sortedBy { it.capability == "VIDEO" }) {
             if (rate.capability == "VIDEO") {
@@ -162,7 +160,7 @@ class GenerationPlanApiPostgresTest @Autowired constructor(
         assertEquals("${revision.id}", result["revisionId"].asString())
         assertEquals(3, result["contentVersion"].asInt())
         assertEquals("$approval", result["scriptApprovalId"].asString())
-        assertEquals("IMAGE_CENTRIC", result["selectedMode"].asString())
+        assertEquals("AI_VIDEO_INCLUDED", result["selectedMode"].asString())
         val plans = result["plans"].values().toList()
         assertEquals(listOf("AI_VIDEO_INCLUDED", "IMAGE_CENTRIC"), plans.map { it["mode"].asString() })
         assertEquals(listOf(7, 0), plans.map { it["videoSeconds"].asInt() })
@@ -201,6 +199,11 @@ class GenerationPlanApiPostgresTest @Autowired constructor(
             assertEquals(0, jdbc.count("budget_reservations WHERE pool_id = ?", rate.pool))
             assertEquals(0, jdbc.count("budget_ledger WHERE pool_id = ?", rate.pool))
         }
+    }
+
+    private fun prefer(modes: List<ProductionMode>) {
+        val current = settings.get(actor, channel)
+        settings.save(actor, channel, current.version, current.values.copy(productionModePriority = modes), "trace")
     }
 
     private class Rate(val provider: String, val capability: String, val unit: String) {
