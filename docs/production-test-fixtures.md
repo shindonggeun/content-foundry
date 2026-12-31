@@ -54,7 +54,7 @@ python3 -B -m unittest discover -s scripts/fixtures -p test_render_preview.py
 
 ## 1차 확인부터 완성본까지
 
-API, orchestrator, worker를 실제 프로세스로 따로 띄우고, 1차 확인을 접수해 완성본 MP4가 저장될 때까지 확인한다([P3-61](verification-plan.md)).
+API, orchestrator, worker를 실제 프로세스로 따로 띄우고, 1차 확인을 접수해 완성본 MP4가 저장될 때까지 확인한다([P3-62](verification-plan.md)).
 PostgreSQL, Kafka, MinIO는 이 실행만 쓰는 임시 컨테이너다. 공유 서버에 접속하지 않고 외부 공급사를 부르지 않는다. 렌더는 실제 `workers/render`가 한다.
 
 Linux의 로컬 Docker 소켓, Python 3.10 이상, JDK 21, Node.js 22.18 이상, FFmpeg와 FFprobe, Chromium을 준비한다. `/var/tmp`에 4GiB 이상 비어 있어야 한다.
