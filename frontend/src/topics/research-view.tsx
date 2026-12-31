@@ -1,9 +1,9 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ApiError } from '@/api/client';
 import { getContent } from '@/api/conversations';
 import { denied } from '@/api/jobs';
@@ -16,6 +16,7 @@ import { openFile } from '@/components/sound-parts';
 import { badge, button, heading, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { Claims } from './claims';
+import { createWork, Held, Reviewing, type Work } from './reviewing';
 
 const MAX_REVISION = 2 ** 31 - 1;
 type HrefOf = (revision: number | null) => string;
@@ -77,9 +78,46 @@ function Loaded({ topicId, revision, contentId, candidateId, hrefOf }: LoadedPro
     recoverFocus(title.current, null);
   }, [revision, readable]);
 
+  const { user } = useSession();
+  const client = useQueryClient();
+  const router = useRouter();
+  const [saved, setSaved] = useState<number | null>(null);
+  const savedNotice = useRef<HTMLParagraphElement>(null);
+  // 저장을 누른 버튼은 사라졌다. 그사이 다른 곳을 쓰고 있으면 초점을 빼앗지 않는다
+  useEffect(() => recoverFocus(savedNotice.current, null), [saved]);
+  const [work] = useState(createWork);
+  // 담지 않은 입력과 보낸 요청은 새로고침하면 이어 갈 수 없다
+  useEffect(() => {
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      const { forms, sending } = work.get();
+      if (forms.size > 0 || sending !== null) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', confirmLeave);
+    return () => window.removeEventListener('beforeunload', confirmLeave);
+  }, [work]);
+  /** 화면을 떠났으면 undefined 다. */
+  const showing = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    showing.current = revision;
+    return () => void (showing.current = undefined);
+  }, [revision]);
+  const refresh = useCallback(() => void client.invalidateQueries({ queryKey: ['topic-research', user.userId, topicId] }),
+    [client, user.userId, topicId]);
+  function onSaved(no: number) {
+    setSaved(no);
+    refresh();
+    // 기다리는 사이 다른 회차나 화면으로 갔으면 끌고 오지 않는다
+    if (revision !== null && showing.current === revision) router.push(hrefOf(null));
+  }
+
   return (
     <>
       <h1 className={heading}>근거 확인</h1>
+      {saved !== null && (
+        <p ref={savedNotice} tabIndex={-1} role="status" className="rounded-lg bg-surface p-4 font-semibold">
+          조사 회차 {saved}에 검토를 저장했습니다. 승인한 것은 아닙니다.
+        </p>
+      )}
       {missing ? (
         <Missing topicId={topicId} revision={revision} origin={origin} hrefOf={hrefOf} />
       ) : (
@@ -89,7 +127,7 @@ function Loaded({ topicId, revision, contentId, candidateId, hrefOf }: LoadedPro
           {!data && !error && <p role="status">조사 결과를 불러오는 중입니다</p>}
           {!denied(error) && data && (
             <Result data={data} topicId={topicId} revision={revision} hrefOf={hrefOf} title={title}
-              refreshing={research.isFetching} refresh={() => void research.refetch()} />
+              refreshing={research.isFetching} refresh={() => void research.refetch()} saved={saved} onSaved={onSaved} work={work} />
           )}
         </>
       )}
@@ -195,13 +233,15 @@ const Mismatch = () => <p role="alert">요청한 주제나 회차의 조사 결�
 type ResultProps = {
   data: Research; topicId: string; revision: number | null; hrefOf: HrefOf;
   title: RefObject<HTMLHeadingElement | null>; refreshing: boolean; refresh: () => void;
+  onSaved: (revision: number) => void; saved: number | null; work: Work;
 };
 
-function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh }: ResultProps) {
+function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh, saved, onSaved, work }: ResultProps) {
   if (!matches(data, topicId, revision)) return <Mismatch />;
   const { latestRevision, research } = data;
   if (!research || latestRevision === null) return <p>아직 이 주제를 조사한 적이 없습니다.</p>;
   const { researchRevision: no, checkedAt } = research;
+  const claims = <Claims key={no} research={research} hrefOf={hrefOf} />;
   return (
     <>
       <div className="flex flex-col gap-2">
@@ -210,7 +250,7 @@ function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh }:
         </h2>
         {no !== latestRevision && (
           <p>
-            앞선 회차입니다. 최근 회차는 {latestRevision}번입니다.{' '}
+            앞선 회차입니다. 최근 회차는 {latestRevision}번입니다. 검토는 최근 회차에서만 할 수 있습니다.{' '}
             <Link href={hrefOf(null)} className={openFile}>최근 회차 보기</Link>
           </p>
         )}
@@ -229,9 +269,11 @@ function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh }:
         {/* disabled 로 두면 누른 버튼이 초점을 잃는다 */}
         <button type="button" className={`${button} aria-disabled:opacity-50`} aria-disabled={refreshing}
           onClick={() => { if (!refreshing) refresh(); }}>상태 다시 확인</button>
-        <p className="rounded-lg bg-surface p-3">근거를 읽는 화면입니다. 모든 주장이 뒷받침됐어도 근거나 대본을 승인한 것이 아닙니다.</p>
+        <p className="rounded-lg bg-surface p-3">근거를 읽고 검토하는 화면입니다. 모든 주장이 뒷받침됐어도 근거나 대본을 승인한 것이 아닙니다.</p>
       </div>
-      <Claims key={no} research={research} hrefOf={hrefOf} />
+      {no === latestRevision
+        ? <Reviewing topicId={topicId} research={research} work={work} saved={saved} onSaved={onSaved} refresh={refresh}>{claims}</Reviewing>
+        : <><Held topicId={topicId} research={research} work={work} />{claims}</>}
     </>
   );
 }

@@ -13,7 +13,7 @@ vi.mock('next/navigation', async () => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  return { usePathname: () => '/topics/research', useSearchParams: () => new URLSearchParams(useSyncExternalStore(watch, () => params)) };
+  return { usePathname: () => '/topics/research', useRouter: () => ({ push: () => {} }), useSearchParams: () => new URLSearchParams(useSyncExternalStore(watch, () => params)) };
 });
 const go = (next: Record<string, string>) => act(() => {
   params = next;
