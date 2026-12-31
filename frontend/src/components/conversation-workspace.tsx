@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { createConversation, getContent, getConversation, listContents, listConversations, type Content, type Conversation } from '@/api/conversations';
 import { threadQuery, useAnswers } from '@/conversations/answers';
+import { SaveResearch } from '@/conversations/save-research';
 import { merge, toThread, isStreaming } from '@/conversations/thread';
 import { PromptExchange } from '@/prompts/exchange';
 import { DraftEditor } from '@/prompts/draft-editor';
@@ -201,6 +202,8 @@ function Work({ id, target }: { id: string; target?: Content }) {
         setRewrite(text);
         if (text) document.getElementById('exchange')?.scrollIntoView();
       }} />
+      <SaveResearch conversation={conversation} answer={selected} busy={busy}
+        picked={!!selected && selected.messageId === chosen} />
     </>
   );
 }
