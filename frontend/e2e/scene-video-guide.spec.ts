@@ -106,6 +106,7 @@ for (const width of [360, 1280]) {
     const bytes = readFileSync(new URL('./portrait.mp4', import.meta.url));
     const link = `${revision}/scenes/${scenes[0].sceneId}/video`;
     const linked = [true, false];
+    const unlinked = [false, false];
     let heard = { hasAudio: false, voiceChecked: false };
     let voiced = false;
     let version = 3;
@@ -121,7 +122,7 @@ for (const width of [360, 1280]) {
         json: {
           revisionId, remainingScenes: linked.filter(ready => !ready).length, voiceSource: voiced ? 'SCENE_VIDEO' : 'APP_SPEECH',
           scenes: scenes.map(({ sceneId, seq, durationMs }, index) => ({
-            sceneId, seq, durationMs, ready: linked[index], video: linked[index] ? {
+            sceneId, seq, durationMs, ready: linked[index], remake: unlinked[index] && !linked[index], video: linked[index] ? {
               assetId: assets[index], tool: 'MUSE', visibleWatermark: false,
               width: 180, height: 320, durationMs: 45000, ...heard, includeSourceAudio: voiced && heard.voiceChecked,
             } : null,
@@ -137,8 +138,10 @@ for (const width of [360, 1280]) {
             assetId: assets[0], tool: 'MUSE', visibleWatermark: false, width: 180, height: 320, durationMs: 45000,
           });
           heard = { hasAudio, voiceChecked };
-        } else if (request.method() === 'DELETE' && pathname === unlink) linked[1] = false;
-        else return route.abort();
+        } else if (request.method() === 'DELETE' && pathname === unlink) {
+          linked[1] = false;
+          unlinked[1] = true;
+        } else return route.abort();
         version++;
         return videos();
       }
@@ -180,6 +183,7 @@ for (const width of [360, 1280]) {
     await expect(nav).toContainText('남은 장면 1개');
     await expect(button(1)).toContainText('가져옴');
     await expect(button(2)).toContainText('만들 차례');
+    await expect(nav.getByText(/다시 만들 장면/)).toHaveCount(0);
     await expect(details.getByText(scenes[0].caption, { exact: true })).toBeVisible();
     await expect(details.getByText(scenes[0].narration, { exact: true })).toBeVisible();
     await expect(preview(1)).toBeVisible();
@@ -223,13 +227,14 @@ for (const width of [360, 1280]) {
     await expect(details.getByText(/^장면 2의 영상 연결을 풀어/)).toBeVisible();
     await expect(details.getByRole('heading', { name: /^장면 2/ })).toBeFocused();
     await expect(nav).toContainText('남은 장면 1개');
-    await expect(button(2)).toContainText('만들 차례');
+    await expect(button(2)).toContainText('다시 만들기');
+    await expect(nav.getByText(/^이 가운데 다시 만들 장면 1개\(장면 2\) · 영상 연결을 푼 뒤/)).toBeVisible();
     await expect(remake).toHaveCount(0);
     await expectNoOverflow(page);
     await page.reload();
     await expect(nav).toContainText('남은 장면 1개');
     await expect(button(1)).toContainText('가져옴');
-    await expect(button(2)).toContainText('만들 차례');
+    await expect(button(2)).toContainText('다시 만들기');
     await expect(preview(2)).toHaveCount(0);
     expect(writes).toEqual([`DELETE ${unlink} "4" fake-csrf`]);
 

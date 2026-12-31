@@ -16,7 +16,7 @@ import { useSession } from '@/session/auth-gate';
 import { usesClipVoice } from '@/video-import/voice-check';
 import { ClipPlanPanel } from './clip-plan-panel';
 import { DescribeScenes } from './describe-scenes';
-import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
+import { applyTool, linksKey, loadGuide, sceneProgress, sceneState, type GuideData, type GuideScene } from './guide-data';
 import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
 import { RenderLimitNotice } from './render-limit';
@@ -111,6 +111,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
   const progress = links.error ? null : links.data;
   const voiced = usesClipVoice(progress?.status);
   const unheard = voiced && progress ? progress.status.scenes.filter(row => row.video && !row.video.voiceChecked).length : 0;
+  const remakes = scenes.filter(({ scene }) => sceneState(progress?.byId.get(scene.sceneId)) === '다시 만들기');
   const [unplayable, setUnplayable] = useState('');
   const search = useSearchParams();
   const scope = bytesToHex(sha256(new TextEncoder().encode(`${userId}:${revision.contentId}:${revision.revisionId}`))).slice(0, 24);
@@ -191,6 +192,10 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
         {progress ? <>남은 장면 <strong>{progress.remaining}개</strong></>
           : links.isPending ? '영상 연결 확인 중…' : '연결 상태를 확인할 수 없습니다. 최신 상태를 불러오세요.'}
       </p>
+      {remakes.length > 0 && <p className="basis-full">
+        이 가운데 다시 만들 장면 <strong>{remakes.length}개</strong>(장면 {remakes.map(({ scene }) => scene.seq).join(', ')}) ·
+        {' '}영상 연결을 푼 뒤 새 영상을 연결하지 않았습니다.
+      </p>}
       {unheard > 0 && <p className="basis-full">목소리를 확인할 장면 <strong>{unheard}개</strong></p>}
       {scenes.map(({ scene: item, video: snapshot }) => (
         <button key={item.sceneId} type="button"
@@ -203,7 +208,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
             {tools.find(tool => tool.tool === snapshot?.prompt.selection.tool)?.name ?? '조회 실패'}
           </span>
           <span className="text-sm font-semibold" id={`progress-${item.seq}`}>
-            {progress ? progress.byId.get(item.sceneId)?.ready ? '가져옴' : '만들 차례'
+            {progress ? sceneState(progress.byId.get(item.sceneId))
               : links.isPending ? '확인 중' : '확인 불가'}
             {voiced && progress?.byId.get(item.sceneId)?.video?.voiceChecked === false && <span className="block text-xs">목소리 확인 전</span>}
           </span>
