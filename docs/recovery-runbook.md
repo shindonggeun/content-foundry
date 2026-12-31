@@ -98,7 +98,8 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 SELECT j.channel_id, r.content_id, count(*), min(j.updated_at), max(j.updated_at),
        array_agg(DISTINCT j.type || ' ' || j.status || ' ' || COALESCE(j.last_error_code, '-')) AS stops
 FROM jobs j JOIN content_revisions r ON r.id = j.revision_id
-WHERE j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
+     JOIN contents t ON t.id = r.content_id JOIN channels c ON c.id = j.channel_id
+WHERE c.archived_at IS NULL AND t.archived_at IS NULL AND j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
   AND j.created_at > CURRENT_TIMESTAMP - INTERVAL '7 days' AND j.updated_at > CURRENT_TIMESTAMP - INTERVAL '24 hours'
   AND COALESCE(j.last_error_code, '') NOT IN
       ('PRODUCTION_PAUSED', 'APPROVAL_STALE', 'PRODUCTION_SUPERSEDED', 'NARRATION_PLAN_OUTDATED', 'CANCEL_REQUESTED')

@@ -264,6 +264,29 @@ class StopNoticesPostgresTest @Autowired constructor(
         assertEquals(if (old) 0 else 1, scan())
     }
 
+    /** 보관을 풀면 다시 볼 일이 된다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["channels", "contents"])
+    fun `what a person archived is not told`(table: String) {
+        val content = approve()
+        content.stop()
+        pass(61)
+        fun archive(at: String) = jdbc.sql("UPDATE $table SET archived_at = $at WHERE id = ?")
+            .param(if (table == "channels") workflow.channel else content.id).update()
+        archive("now()")
+        assertEquals(0, scan())
+        archive("NULL")
+        assertEquals(1, scan())
+    }
+
+    @Test
+    fun `an archived channel is not told that it was paused`() {
+        stopChannelJobs()
+        assertNotNull(autoPause.pause(workflow.channel))
+        jdbc.sql("UPDATE channels SET archived_at = now() WHERE id = ?").param(workflow.channel).update()
+        assertEquals(0, scan())
+    }
+
     @Test
     fun `a content that cannot be saved holds back nothing and is told by the next scan`() {
         val (broken, other) = List(2) { approve().also { it.stop() } }
