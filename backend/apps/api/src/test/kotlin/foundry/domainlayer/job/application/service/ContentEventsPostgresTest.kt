@@ -2,7 +2,7 @@ package foundry.domainlayer.job.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
-import foundry.global.web.StreamShutdown
+import foundry.global.role.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.EventReader
 import foundry.support.PostgresApiTest

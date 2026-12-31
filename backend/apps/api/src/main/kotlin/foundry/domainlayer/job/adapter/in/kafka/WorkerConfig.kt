@@ -26,6 +26,8 @@ import org.springframework.kafka.listener.MessageListenerContainer
 import tools.jackson.databind.json.JsonMapper
 import java.lang.management.ManagementFactory
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** [slots] 는 작업 종류마다 동시에 실행할 수 있는 수다. [types] 가 비어 있으면 handler 가 있는 모든 종류를 받는다. */
 @ConfigurationProperties("foundry.worker")
@@ -118,9 +120,19 @@ class WorkerConfig {
 class JobCommandContainers(val containers: List<MessageListenerContainer>) : SmartLifecycle {
     override fun start() = containers.forEach { it.start() }
 
-    override fun stop() = containers.forEach { it.stop() }
+    /** 함께 멈춘다. 차례로 멈추면 종류가 늘 때마다 종료가 10초씩 길어져 배포의 종료 유예를 넘는다. */
+    override fun stop() {
+        val stopping = CountDownLatch(containers.size)
+        containers.forEach { it.stop(stopping::countDown) }
+        stopping.await(STOP_WAIT.toSeconds(), TimeUnit.SECONDS)
+    }
 
     override fun isRunning() = containers.any { it.isRunning }
+
+    private companion object {
+        /** 컨테이너 하나를 멈출 때의 기본값과 같다. */
+        val STOP_WAIT: Duration = Duration.ofSeconds(10)
+    }
 }
 
 internal fun jobCommandContainer(
