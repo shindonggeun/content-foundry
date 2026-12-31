@@ -13,7 +13,7 @@ import { useSearchParams } from 'next/navigation';
 import type { ApiError } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
-import { NarrationLines } from '@/contents/narration-lines';
+import { NarrationLines, type LinesView } from '@/contents/narration-lines';
 import { SentenceReview } from '@/contents/sentence-review';
 import { editPolicy } from '@/contents/revisions';
 import { FIRST_REVIEW, GROUPS, STATES } from '@/contents/states';
@@ -91,6 +91,7 @@ function Loaded({ contentId }: { contentId: string }) {
   const [memory, setMemory] = useState(NOTHING_SENT);
   const askedRef = useRef<Element>(null);
   const [asked, setAsked] = useState(NOT_REQUESTED);
+  const [linesOpen, setLinesOpen] = useState(false);
   const { data, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['content', user.userId, contentId],
     queryFn: ({ signal }) => getContent(contentId, signal),
@@ -104,10 +105,11 @@ function Loaded({ contentId }: { contentId: string }) {
   const content = denied(error) || blocked ? undefined : data;
   // 보관은 버전을 올리지 않는다
   const seen = content && `${content.version}/${content.archivedAt ?? ''}`;
-  // 근거의 승인이 끝나거나 제작 설정이 바뀌어도 콘텐츠의 버전은 그대로라, 다시 승인할 것이 있는지도 함께 읽는다
+  // 근거의 승인이 끝나거나 제작 설정이 바뀌어도 콘텐츠의 버전은 그대로라, 그에 따라 달라지는 것도 함께 읽는다
   const reread = () => {
     void refetch();
     void client.invalidateQueries({ queryKey: ['script-reapproval', user.userId] });
+    void client.invalidateQueries({ queryKey: ['narration-plan', user.userId] });
   };
   const planRefused = useRefused(seen, dataUpdatedAt, reread);
   const againRefused = useRefused(seen, dataUpdatedAt, reread);
@@ -133,6 +135,7 @@ function Loaded({ contentId }: { contentId: string }) {
   const again = { ...againRefused, onRefresh: reread, memory, onMemory: setMemory, focusedRef };
   // 승인 충돌의 기록은 지우지 않는다. 지우면 검수하는 사람이 보지 못한 버전의 변경이 비교에서 빠진다
   const ask = { ...askRefused, onRefresh: () => void refetch(), memory: asked, onMemory: setAsked, focusedRef: askedRef };
+  const lines = { open: linesOpen, onOpen: setLinesOpen, onRefresh: reread };
 
   if (blocked) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   return (
@@ -157,15 +160,15 @@ function Loaded({ contentId }: { contentId: string }) {
               <span key={state}> · {statuses[state as keyof typeof statuses]} {count}건</span>
             ))}
           </p>
-          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} plan={plan} again={again} ask={ask} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
+          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} plan={plan} again={again} ask={ask} lines={lines} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
         </>
       )}
     </>
   );
 }
 
-function Details({ content, review, plan, again, ask, jobs }: {
-  content: Content; review: ReviewProps; plan: PlanProps; again: AgainProps; ask: AskProps; jobs?: Snapshot['jobs'];
+function Details({ content, review, plan, again, ask, lines, jobs }: {
+  content: Content; review: ReviewProps; plan: PlanProps; again: AgainProps; ask: AskProps; lines: LinesView; jobs?: Snapshot['jobs'];
 }) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
   const archive = useContentArchive(content);
@@ -229,6 +232,7 @@ function Details({ content, review, plan, again, ask, jobs }: {
             ask={{ ...ask, refused: channel.archived ? null : ask.refused }}
             revisionNo={currentRevision.revisionNo}
             version={content.version}
+            lines={lines}
           />
         ) : (
           <p>아직 대본이 없습니다</p>
@@ -245,8 +249,8 @@ function Details({ content, review, plan, again, ask, jobs }: {
   );
 }
 
-function Script({ content, revisionNo, version, review, ask, canApprove, readOnly }: {
-  content: Content; revisionNo: number; version: number; review: ReviewProps; ask: AskProps; canApprove: boolean; readOnly: boolean;
+function Script({ content, revisionNo, version, lines, review, ask, canApprove, readOnly }: {
+  content: Content; revisionNo: number; version: number; lines: LinesView; review: ReviewProps; ask: AskProps; canApprove: boolean; readOnly: boolean;
 }) {
   const { contentId, channelId } = content;
   const { user } = useSession();
@@ -293,7 +297,7 @@ function Script({ content, revisionNo, version, review, ask, canApprove, readOnl
           <SceneItem key={scene.sceneId} scene={scene} />
         ))}
       </ol>
-      <NarrationLines revision={revision} channelId={channelId} version={version} onRefresh={() => review.onRefresh()} />
+      <NarrationLines revision={revision} channelId={channelId} version={version} {...lines} />
       {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
       <ScriptReviewRequest content={content} revision={revision} readOnly={readOnly} {...ask} />
       {!readOnly && (canApprove || review.compareFrom !== undefined) && (

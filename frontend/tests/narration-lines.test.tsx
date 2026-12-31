@@ -7,7 +7,10 @@ import { CONTENT_ID, revision, withScript } from './content-helpers';
 import { ASSET_ID, channel, CHANNEL_ID, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/', useSearchParams: () => new URLSearchParams(`id=${CONTENT_ID}`) }));
-afterEach(() => focusManager.setFocused(undefined));
+afterEach(() => {
+  focusManager.setFocused(undefined);
+  vi.unstubAllGlobals();
+});
 
 const REVISION_ID = revision().revisionId;
 const VIEW = `GET /api/v1/contents/${CONTENT_ID}`;
@@ -77,7 +80,7 @@ test('열 때만 읽고, 장면마다 줄의 자막과 읽는 문구를 보인�
 test('보관한 콘텐츠에서도 승인한 음성으로 보인다', async () => {
   const { user } = open(() => reply(200, plan({ approved: true })), '2026-10-04T03:04:05Z');
   await user.click(await toggle());
-  await screen.findByText('승인한 음성: 앱이 만드는 음성 · 음색 fake-ko');
+  await screen.findByText(/^승인한 음성: 앱이 만드는 음성 · 음색 fake-ko\. 읽는 문구는 승인한 뒤에도/);
 });
 
 test('장면 영상의 목소리를 쓰면 해당 없음만 알린다', async () => {
@@ -102,12 +105,16 @@ test('만들 수 없는 이유를 장면과 줄 번호로 모두 보인다', asy
   await screen.findByRole('heading', { name: '앱 음성으로 만들 수 없는 이유' });
   const items = () => region().getAllByRole('listitem').map(({ textContent }) => textContent);
   expect(items()).toEqual(['장면 1 · 2번째 줄: 자막에 빈 줄이 있습니다', '장면 2: 짝지을 수 없습니다', '대본 전체는 200줄까지입니다']);
-  expect(region().queryByText(/더 있을 수 있습니다/)).toBeNull();
+  expect(region().queryByText(/더 있을 수 있습니다|다른 이유가 나올/)).toBeNull();
 
   problems = Array.from({ length: 100 }, (_, index) => ({ sceneSeq: 1, lineNo: index + 1, reason: '빈 줄' }));
   await user.click(region().getByRole('button', { name: '문구 다시 읽기' }));
   await region().findByText(/더 있을 수 있습니다/);
   expect(items()).toHaveLength(100);
+
+  problems = [{ sceneSeq: null, lineNo: null, reason: '음색을 고르지 않았습니다' }];
+  await user.click(region().getByRole('button', { name: '문구 다시 읽기' }));
+  await region().findByText('고친 뒤 다시 읽으면 다른 이유가 나올 수 있습니다.');
 });
 
 test('창으로 돌아오면 앞 내용을 둔 채 다시 읽고, 실패하면 앞 내용이라고 알린다', async () => {
@@ -133,16 +140,41 @@ test('창으로 돌아오면 앞 내용을 둔 채 다시 읽고, 실패하면 �
   region().getByText('일사사삼 년');
 });
 
-test('콘텐츠의 버전이 바뀌면 열어 둔 채 다시 읽는다', async () => {
+test('진행 알림이 새 버전을 먼저 알려 화면이 다시 그려져도 연 채로 새로 읽는다', async () => {
+  const sources: EventTarget[] = [];
+  vi.stubGlobal('EventSource', class extends EventTarget {
+    static CLOSED = 2;
+    readyState = 1;
+    constructor() { super(); sources.push(this); }
+    close() {}
+  });
   let approved = false;
-  const { user, client, server, reads } = open(() => reply(200, plan({ approved })));
+  const { user, api, server } = open(() => reply(200, plan({ approved })));
   await user.click(await toggle());
   await screen.findByText(/^지금 제작 설정의 음성/);
   approved = true;
+  let finish = () => {};
+  api.routes[VIEW] = () => new Promise((resolve) => { finish = () => resolve(reply(200, server.content)); });
   server.content = { ...server.content, version: 5, state: 'ASSETS_PENDING' };
+  await act(async () => void sources.at(-1)!.dispatchEvent(
+    new MessageEvent('snapshot', { data: JSON.stringify({ contentId: CONTENT_ID, version: 5, jobs: {} }) })));
+  await screen.findByText('최신 콘텐츠를 불러오는 중입니다');
+  expect(screen.queryByRole('region', { name: NAME })).toBeNull();
+  await act(async () => finish());
+  await screen.findByText(/^승인한 음성/);
+  expect(screen.queryByText(/^지금 제작 설정의 음성/)).toBeNull();
+});
+
+test('버전이 바뀐 뒤 읽지 못하면 앞 버전의 내용을 남기지 않는다', async () => {
+  let failed = false;
+  const { user, client, server } = open(() => failed ? failure(422, 'UNPROCESSABLE_REQUEST') : reply(200, plan()));
+  await user.click(await toggle());
+  await screen.findByText('천사백사십삼 년');
+  failed = true;
+  server.content = { ...server.content, version: 5 };
   await act(() => client.invalidateQueries({ queryKey: ['content'] }));
-  await region().findByText(/^승인한 음성/);
-  expect(reads()).toBe(2);
+  await region().findByRole('alert');
+  expect(region().queryByText('천사백사십삼 년')).toBeNull();
 });
 
 test('읽지 못하면 이유를 보이고 다시 시도한다', async () => {
@@ -153,20 +185,26 @@ test('읽지 못하면 이유를 보이고 다시 시도한다', async () => {
   expect(reads()).toBe(1);
   failed = false;
   await user.click(region().getByRole('button', { name: '문구 다시 시도' }));
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: NAME }));
   await region().findByText('천사백사십삼 년');
   expect(region().queryByRole('alert')).toBeNull();
 });
 
 test('404 면 저절로 되풀이하지 않고, 새로 고침하면 콘텐츠를 다시 읽는다', async () => {
-  const { user, api, reads } = open(() => failure(404, 'RESOURCE_NOT_FOUND'));
+  let missing = false;
+  const { user, api, reads } = open(() => missing ? failure(404, 'RESOURCE_NOT_FOUND') : reply(200, plan()));
   await user.click(await toggle());
+  await screen.findByText('천사백사십삼 년');
+  missing = true;
+  await user.click(region().getByRole('button', { name: '문구 다시 읽기' }));
   await region().findByText(/대본이 바뀌었거나.*권한이 없어졌을 수/);
   expect(region().queryByRole('link', { name: /발음 사전/ })).toBeNull();
+  expect(region().queryByText('천사백사십삼 년')).toBeNull();
   const before = api.callsTo(VIEW).length;
-  expect(reads()).toBe(1);
+  expect(reads()).toBe(2);
   api.routes[VIEW] = () => failure(404, 'RESOURCE_NOT_FOUND');
   await user.click(region().getByRole('button', { name: '콘텐츠 새로 고침' }));
   await waitFor(() => expect(screen.queryByRole('region', { name: NAME })).toBeNull());
   expect(api.callsTo(VIEW)).toHaveLength(before + 1);
-  expect(reads()).toBeLessThanOrEqual(2);
+  expect(reads()).toBeLessThanOrEqual(3);
 });
