@@ -251,11 +251,15 @@ class JdbcTopicCandidateStore(private val jdbc: JdbcClient, private val json: Js
         .query { rs, _ -> rs.toCandidate() }
         .single()
 
-    /** 콘텐츠가 있는지 후보마다 묻지 않고 한 문장으로 센다. 나눠 세면 그 사이 생긴 콘텐츠가 두 번 세이거나 빠진다. */
+    /**
+     * 콘텐츠가 있는지 후보마다 묻지 않고 한 문장으로 센다. 나눠 세면 그 사이 생긴 콘텐츠가 두 번 세이거나 빠진다.
+     * 후보 쪽은 보관한 콘텐츠도 있는 것으로 본다. 빼면 보관한 만큼 후보로 다시 세인다.
+     */
     override fun countWaiting(channelId: UUID, contentStates: Set<ContentState>): Int = jdbc
         .sql(
             """
-            SELECT (SELECT count(*) FROM contents WHERE channel_id = :channelId AND state IN (:states))
+            SELECT (SELECT count(*) FROM contents
+                    WHERE channel_id = :channelId AND state IN (:states) AND archived_at IS NULL)
                 + (SELECT count(*) FROM topic_candidates c
                    WHERE c.channel_id = :channelId AND c.status = 'SELECTED'
                      AND NOT EXISTS (SELECT 1 FROM contents WHERE topic_id = c.topic_id))

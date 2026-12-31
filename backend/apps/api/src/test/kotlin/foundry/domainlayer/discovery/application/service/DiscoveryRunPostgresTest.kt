@@ -380,13 +380,41 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         waitFor(contents = 1, chosen = 1)
         val started = record("이미 만드는 중")
         choose(started)
-        val topic = jdbc.sql("SELECT topic_id FROM topic_candidates WHERE id = ?").param(started).query(UUID::class.java).single()
-        newContent(port, session, topic)
+        newContent(port, session, topicOf(started))
         val rejected = record("고르고 제외함").also(::choose)
         assertEquals(200, act(rejected, "reject"))
         record("후보 하나", "후보 둘", "후보 셋")
 
         settings.insert(channel, 3, defaultSettings.copy(discoveryTime = LocalTime.of(7, 0), dailyTopicCount = 3), owner.id)
+        val job = startScheduled()
+        handler().run(job, Lease())
+        assertEquals("PICKED" to 2, outcome(job))
+        assertEquals(1, jdbc.count("topic_candidates WHERE selected_run_id = ?", job.id))
+    }
+
+    /** P2-24. 보관한 콘텐츠는 기다리지 않는다. 되돌리면 다시 기다린다. 섞여 있으면 보관하지 않은 것만 센다. */
+    @ParameterizedTest
+    @CsvSource("0, PICKED, 0", "1, PICKED, 1", "2, PICKED, 2", "3, WAITING_LIMIT, 3")
+    fun `archived contents do not wait for a person until they are restored`(restored: Int, outcome: String, waiting: Int) {
+        val contents = waitFor(contents = 3, chosen = 0)
+        contents.forEach { archive(it) }
+        contents.take(restored).forEach { archive(it, "DELETE") }
+        record("오늘의 후보")
+        val job = startScheduled()
+        handler().run(job, Lease())
+        assertEquals(outcome to waiting, outcome(job))
+        assertEquals(if (outcome == "PICKED") 1 else 0, selected())
+    }
+
+    /** 고른 소재의 콘텐츠를 보관해도 아직 만들지 않은 소재로 돌아가지 않는다. 남은 콘텐츠가 있으면 그것만 센다. */
+    @Test
+    fun `a chosen candidate does not wait again when its content is archived`() {
+        val (archived, both) = List(2) { index -> record("만든 소재 $index").also(::choose) }.map(::topicOf)
+        archive(reviewing(archived))
+        archive(reviewing(both))
+        reviewing(both)
+        record("아직 만들지 않은 소재").also(::choose)
+        record("오늘의 후보")
         val job = startScheduled()
         handler().run(job, Lease())
         assertEquals("PICKED" to 2, outcome(job))
@@ -537,13 +565,25 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         )
     }.last()
 
-    private fun waitFor(contents: Int, chosen: Int) {
-        listOf("AWAITING_SCRIPT_REVIEW", "REVIEW_REQUIRED", "PUBLISH_APPROVAL_REQUIRED").take(contents).forEach {
-            val content = newContent(port, session, newTopic(port, session, channel))
-            jdbc.sql("UPDATE contents SET state = ? WHERE id = ?").params(it, content).update()
-        }
+    /** 기다리는 콘텐츠의 ID. */
+    private fun waitFor(contents: Int, chosen: Int): List<UUID> {
         repeat(chosen) { choose(record("고른 소재 $it")) }
+        return listOf("AWAITING_SCRIPT_REVIEW", "REVIEW_REQUIRED", "PUBLISH_APPROVAL_REQUIRED").take(contents)
+            .map { reviewing(newTopic(port, session, channel), it) }
     }
+
+    private fun reviewing(topic: UUID, state: String = "AWAITING_SCRIPT_REVIEW"): UUID = newContent(port, session, topic).also {
+        jdbc.sql("UPDATE contents SET state = ? WHERE id = ?").params(state, it).update()
+    }
+
+    /** `DELETE` 는 보관을 되돌린다. */
+    private fun archive(content: UUID, method: String = "PUT") = assertEquals(
+        204,
+        request(port, method, "/api/v1/contents/$content/archive", *session.headers, "Idempotency-Key", randomKey()).statusCode(),
+    )
+
+    private fun topicOf(candidate: UUID): UUID =
+        jdbc.sql("SELECT topic_id FROM topic_candidates WHERE id = ?").param(candidate).query(UUID::class.java).single()
 
     private fun choose(candidate: UUID) = assertEquals(200, act(candidate, "select"))
 
