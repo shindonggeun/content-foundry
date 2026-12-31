@@ -19,6 +19,7 @@ import foundry.domainlayer.production.domain.model.ProductionStop
 import foundry.domainlayer.production.domain.model.ProductionStop.APPROVAL_STALE
 import foundry.domainlayer.production.domain.model.ProductionStop.PRODUCTION_SUPERSEDED
 import foundry.domainlayer.production.domain.model.SceneClip
+import foundry.domainlayer.production.domain.model.productionSubjectHash
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
 import foundry.support.PostgresApiTest
@@ -103,8 +104,11 @@ class ProductionsPostgresTest @Autowired constructor(
         val approved = "approvals WHERE id = ? AND kind = ? AND subject_hash = ?"
         assertEquals(1, jdbc.count(approved, review.evidenceApprovalId, "EVIDENCE", targets.evidence.hash))
         assertEquals(1, jdbc.count(approved, checkNotNull(review.scriptApprovalId), "SCRIPT", targets.script.hash))
+        // 앱 음성의 줄 계획을 넣기 전과 같은 해시다. 저장된 제작이 그대로 유효하다
+        val withoutTrack = productionSubjectHash(mine.revision.id, VoiceSource.SCENE_VIDEO, "default", review.scenes, narrationTrackId = null)
+        assertEquals(null to withoutTrack, review.narrationTrackId to targets.production.hash)
         // 읽거나 접수해도 대상은 그대로다
-        mine.start()
+        assertNull(productions.findNarrationTrack(mine.start()))
         assertEquals(targets, mine.review().targets)
         assertNotEquals(targets, reviewed(channel).review().targets)
     }

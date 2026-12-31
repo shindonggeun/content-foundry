@@ -83,8 +83,8 @@ data class NarrationTiming(val captions: List<TimedCaption>, val scenes: List<Ti
     }
 }
 
-/** 렌더에 넘길 시각을 만들 수 없다. */
-class NarrationTimingRejectedException(val problems: List<CaptionProblem>) :
+/** 렌더에 넘길 시각을 만들 수 없다. [problems] 의 번호는 [track] 의 줄 번호다. */
+class NarrationTimingRejectedException(val track: NarrationTrack, val problems: List<CaptionProblem>) :
     RuntimeException("음성에 자막 시간을 맞출 수 없습니다. 문제 ${problems.size}개")
 
 /**
@@ -98,7 +98,7 @@ fun timeNarration(track: NarrationTrack, approvedScenes: Map<UUID, Int>, audios:
     val missing = track.lines.filter { track.voiceOf(it, audios) == null }.map {
         CaptionProblem(it.lineNo, if (it.lineKey in audios) "저장된 음성의 음색이나 읽은 문구가 계획과 다릅니다" else "음성이 없습니다")
     }
-    if (missing.isNotEmpty()) throw NarrationTimingRejectedException(missing)
+    if (missing.isNotEmpty()) throw NarrationTimingRejectedException(track, missing)
 
     var startMs = 0
     val captions = track.lines.map { line ->
@@ -112,7 +112,7 @@ fun timeNarration(track: NarrationTrack, approvedScenes: Map<UUID, Int>, audios:
     }
     val timing = NarrationTiming(captions, scenes)
     val problems = timing.problems(track.lines.map { SpeechSegment(it.lineNo, it.displayText, it.spokenText) })
-    if (problems.isNotEmpty()) throw NarrationTimingRejectedException(problems)
+    if (problems.isNotEmpty()) throw NarrationTimingRejectedException(track, problems)
     return timing
 }
 

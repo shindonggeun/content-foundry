@@ -74,7 +74,9 @@ class FinalRenderHandler(
         if (!contents.start(production.channelId, production.contentId)) superseded()
         val captionPreset = productions.findCaptionPreset(production) ?: throw PermanentJobException(ProductionStop.APPROVAL_STALE.name)
         try {
-            timelines.build(production.channelId, productions.findScenes(production), captionPreset)
+            timelines.build(
+                production.channelId, productions.findScenes(production), captionPreset, productions.findNarrationTrack(production),
+            )
         } catch (rejected: TimelineRejectedException) {
             // 이유에는 대본의 문구가 섞일 수 있다
             log.warn("완성본을 합성할 수 없는 제작입니다 productionId={} scenes={}", production.id, rejected.problems.map { it.sceneNo })

@@ -49,6 +49,10 @@ class JdbcNarrationTrackStore(private val jdbc: JdbcClient) : NarrationTrackStor
         .sql("SELECT id FROM narration_tracks WHERE channel_id = ? AND input_hash = ?")
         .params(channelId, inputHash).query(UUID::class.java).optional().getOrNull()
 
+    override fun findIds(channelId: UUID, revisionId: UUID, scriptApprovalId: UUID): List<UUID> = jdbc
+        .sql("SELECT id FROM narration_tracks WHERE channel_id = ? AND revision_id = ? AND script_approval_id = ?")
+        .params(channelId, revisionId, scriptApprovalId).query { rs, _ -> rs.uuid("id") }.list()
+
     private fun insertLines(channelId: UUID, track: NarrationTrack) {
         val values = track.lines.flatMap {
             listOf(track.id, it.lineNo, channelId, it.sceneId, it.displayText, it.narrationText, it.spokenText, it.lineKey)

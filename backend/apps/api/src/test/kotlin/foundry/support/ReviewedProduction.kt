@@ -31,15 +31,17 @@ import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.getBean
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
- * 1차 확인을 받을 수 있는 콘텐츠 하나. 근거와 대본을 승인했고 장면마다 목소리를 확인한 영상을 연결했다.
+ * 1차 확인을 받을 수 있는 콘텐츠 하나. 근거와 대본을 승인했고 장면마다 목소리를 확인한 영상을 연결했다. 앱이 음성을 만드는 채널이면
+ * [voiceChecked] 를 false 로 준다.
  * API 가 없는 역할에서도 쓰게 유스케이스를 직접 부르고, 영상의 연결과 목소리 확인은 SQL 로 적는다. [actor] 는 채널의 OWNER 다.
  */
 class ReviewedProduction(
     beans: BeanFactory, private val actor: Actor, val channel: UUID,
-    draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}"),
+    draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}"), voiceChecked: Boolean = true,
 ) {
     private val jdbc = beans.getBean<JdbcClient>()
     private val productions = beans.getBean<Productions>()
@@ -62,7 +64,7 @@ class ReviewedProduction(
     /** 장면 순서다. */
     val scenes: List<UUID> = jdbc.sql("SELECT id FROM scenes WHERE revision_id = ? ORDER BY seq").param(revision.id)
         .query(UUID::class.java).list().filterNotNull()
-    val clips: List<UUID> = scenes.map { link(it) }
+    val clips: List<UUID> = scenes.map { link(it, voiceChecked) }
 
     init {
         research(1)
@@ -162,3 +164,14 @@ class ReviewedProduction(
         val CLIP = "\u0000\u0000\u0000\u0018ftypisom장면 영상".toByteArray()
     }
 }
+
+/** 1차 확인의 조회가 준 값으로 만든 접수의 본문. 화면이 보여 준 값을 그대로 보낸다. */
+fun JsonNode.toFirstApproval(): Map<String, Any> = mapOf(
+    "topicHash" to this["topic"]["subjectHash"].asString(),
+    "researchRevision" to this["evidence"]["subjectVersion"].asInt(),
+    "evidenceHash" to this["evidence"]["subjectHash"].asString(),
+    "revisionNo" to this["script"]["subjectVersion"].asInt(),
+    "scriptHash" to this["script"]["subjectHash"].asString(),
+    "productionHash" to this["production"]["subjectHash"].asString(),
+    "productionSettingsVersion" to this["productionSettingsVersion"].asInt(),
+)

@@ -29,7 +29,18 @@ class ProductionReviewTest {
         assertEquals("0648f7776701b8b78cfb73b0075920b83e4c07cbe2dbd2637361704ae8909ccb", topicHash("해저 케이블", brief = "수리선이 잇는다"))
         assertEquals(
             "a579f9c53aeb166841f24097c8f2ecd8f7128524f0ef8dfb58cf5c7bc6b00a17",
-            productionSubjectHash(id, VoiceSource.SCENE_VIDEO, "default", scenes),
+            productionSubjectHash(id, VoiceSource.SCENE_VIDEO, "default", scenes, narrationTrackId = null),
+        )
+        val second = SceneClip(id(5), voiceChecked = false, VideoTool.GOOGLE_FLOW, visibleWatermark = true, 1080, 1920, 7200)
+        val linked = listOf(scenes[0], scenes[1].copy(clip = second))
+        assertEquals(
+            // 줄 계획을 해시에 넣기 전의 코드도 이 값을 냈다
+            "51d2a8a76d3bee37d0679a90765d9c87653904e03962709f5aa113f5ffe8dff7",
+            productionSubjectHash(id, VoiceSource.SCENE_VIDEO, "test-outline", linked, narrationTrackId = null),
+        )
+        assertEquals(
+            "c262220dd803b65c9b6262ac144791a05e09a493f6f37e39c4cb572ef49deff7",
+            productionSubjectHash(id, VoiceSource.APP_SPEECH, "default", scenes, id(6)),
         )
     }
 
@@ -45,15 +56,16 @@ class ProductionReviewTest {
     }
 
     @Test
-    fun `any change to the linked videos changes the production hash`() {
+    fun `any change to the linked videos or the narration changes the production hash`() {
         fun hash(
             scenes: List<ProductionScene> = this.scenes, revision: UUID = id, voiceSource: VoiceSource = VoiceSource.SCENE_VIDEO,
-            captionPreset: String = "default",
-        ) = productionSubjectHash(revision, voiceSource, captionPreset, scenes)
+            captionPreset: String = "default", track: UUID? = null,
+        ) = productionSubjectHash(revision, voiceSource, captionPreset, scenes, track)
         fun linked(first: SceneClip? = clip, second: SceneClip? = null) =
             hash(listOf(scenes[0].copy(clip = first), scenes[1].copy(clip = second)))
         val hashes = listOf(
             hash(), hash(revision = id(1)), hash(voiceSource = VoiceSource.APP_SPEECH), hash(captionPreset = "other"), hash(scenes.reversed()), hash(scenes.take(1)),
+            hash(voiceSource = VoiceSource.APP_SPEECH, track = id(6)), hash(voiceSource = VoiceSource.APP_SPEECH, track = id(7)),
             hash(listOf(scenes[0].copy(id = id(4)), scenes[1])),
             linked(first = null), linked(second = clip), linked(first = null, second = clip),
             linked(clip.copy(assetId = id(4))), linked(clip.copy(voiceChecked = false)), linked(clip.copy(tool = VideoTool.GOOGLE_FLOW)),
@@ -82,7 +94,7 @@ class ProductionReviewTest {
         )
         // 앱이 음성을 만들면 영상의 목소리를 쓰지 않는다
         assertEquals(
-            listOf(null to "앱이 만든 음성으로 하는 제작은 아직 지원하지 않습니다", 2 to "장면에 연결한 영상이 없습니다"),
+            listOf(2 to "장면에 연결한 영상이 없습니다"),
             problems(TopicStatus.VERIFIED_FOR_SCRIPT, VoiceSource.APP_SPEECH, unheard, null),
         )
     }

@@ -76,6 +76,7 @@ class FirstReviewResponse(
     val productionSettingsVersion: Int,
     val voiceSource: VoiceSource,
     val captionPresetId: String,
+    val narrationTrackId: UUID?,
     val scenes: List<ReviewSceneResponse>,
     val problems: List<ReviewProblemResponse>,
     val lastScriptDecisionId: UUID?,
@@ -136,6 +137,7 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         productionSettingsVersion = review.settingsVersion,
         voiceSource = review.voiceSource,
         captionPresetId = review.captionPresetId,
+        narrationTrackId = review.narrationTrackId,
         scenes = review.scenes.map {
             ReviewSceneResponse(
                 it.id, it.seq, it.clip?.assetId, it.clip?.voiceChecked == true, it.clip?.tool, it.clip?.visibleWatermark,

@@ -3,6 +3,7 @@ package foundry.domainlayer.speech.application.service
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.content.domain.model.ScriptApproval
 import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.application.port.out.PronunciationDictionaryStore
 import foundry.domainlayer.speech.domain.model.NarrationLine
@@ -38,13 +39,30 @@ class NarrationPlanService(
     @Transactional
     fun plan(channelId: UUID, revisionId: UUID): NarrationTrack {
         val approval = approvals.findEffective(channelId, revisionId) ?: throw ApprovalStaleException()
-        val settings = approval.productionSettings?.values ?: throw ApprovalStaleException()
-        val dictionary = dictionaries.findLatest(channelId)
-        val lines = split(channelId, revisionId, settings, dictionary)
-        val track = NarrationTrack(
-            UUID.randomUUID(), revisionId, approval.id, checkNotNull(settings.voiceId), dictionary?.version, lines,
-        )
+        val track = draft(channelId, approval, dictionaries.findLatest(channelId))
         return checkNotNull(tracks.find(channelId, tracks.insertOrFind(channelId, track)))
+    }
+
+    /**
+     * 유효한 승인 [approval] 을 지금 [plan] 하면 돌려줄 트랙의 ID. 저장하지 않으므로, 그런 트랙을 저장한 적이 없으면 null 이다.
+     *
+     * @throws ApprovalStaleException 승인에 제작 설정이 없다
+     * @throws NarrationPlanRejectedException [plan] 과 같다
+     */
+    fun findTrackId(channelId: UUID, approval: ScriptApproval): UUID? =
+        tracks.findId(channelId, draft(channelId, approval, dictionaries.findLatest(channelId)).inputHash)
+
+    /** [approval] 로 저장한 트랙의 ID 모두. 사전을 고치고 다시 계획할 때마다 늘 수 있다. 지금 사전의 계획인지는 보지 않는다. */
+    fun findTrackIds(channelId: UUID, approval: ScriptApproval): List<UUID> =
+        tracks.findIds(channelId, approval.revision.id, approval.id)
+
+    /** [approval] 과 [dictionary] 로 계획한 새 트랙. 저장하지 않는다. */
+    internal fun draft(channelId: UUID, approval: ScriptApproval, dictionary: PronunciationDictionaryVersion?): NarrationTrack {
+        val settings = approval.productionSettings?.values ?: throw ApprovalStaleException()
+        val lines = split(channelId, approval.revision.id, settings, dictionary)
+        return NarrationTrack(
+            UUID.randomUUID(), approval.revision.id, approval.id, checkNotNull(settings.voiceId), dictionary?.version, lines,
+        )
     }
 
     /**
