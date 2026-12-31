@@ -70,7 +70,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-/** P3-54, P3-55. 영상을 연결하지 않은 장면을 앱이 만드는 접수와 그 진행의 조회. 접수한 작업의 실행과 완성본은 FirstReviewToVideoTest 가 본다. */
+/** P3-58, P3-55. 영상을 연결하지 않은 장면을 앱이 만드는 접수와 그 진행의 조회. 접수한 작업의 실행과 완성본은 FirstReviewToVideoTest 가 본다. */
 @PostgresApiTest
 @TestPropertySource(properties = ["foundry.first-review.generate=true"])
 class SceneIntakePostgresTest @Autowired constructor(
@@ -259,6 +259,8 @@ class SceneIntakePostgresTest @Autowired constructor(
         PICTURE_PAID_AND_LOST("FAILED/SCENE_UNAVAILABLE", WAITING, WAITING, SAME, paying = IMAGE to Paying.PAID),
         CLIP_UNKNOWN("SUCCEEDED", "NEEDS_RECONCILIATION", WAITING, SAME, made = setOf(IMAGE)),
         ALL_MADE("SUCCEEDED", "SUCCEEDED", WAITING, SAME, made = setOf(IMAGE, VIDEO)),
+        // 결과를 적고 작업을 끝내기 전에 멈췄다. OWNER 가 다시 내면 사지 않고 끝난다
+        CLIP_MADE_STILL_UNKNOWN("SUCCEEDED", "NEEDS_RECONCILIATION", WAITING, SAME, paying = VIDEO to Paying.PAID, made = setOf(IMAGE, VIDEO)),
 
         // 그림을 새로 만들면 영상과 합성도 새로 만든다
         PICTURE_CANCELLED("CANCELLED", WAITING, WAITING, ALL_NEW, "VIDEO1 RENDER1"),
@@ -323,6 +325,10 @@ class SceneIntakePostgresTest @Autowired constructor(
             "SUCCEEDED", "CANCELLED/SCENE_FILE_UNREADABLE", WAITING, "$REFUSED 앱이 만든 파일을 쓸 수 없고", made = setOf(IMAGE),
         ),
         PICTURE_FILE_GONE("SUCCEEDED", "FAILED/SCENE_IMAGE_MISSING", WAITING, "$REFUSED 앱이 만든 그림의 파일이 없어", made = setOf(IMAGE)),
+        PICTURE_FILE_GONE_CLIP_PAID(
+            "SUCCEEDED", "FAILED/SCENE_IMAGE_MISSING", WAITING, "$REFUSED 앱이 만든 그림의 파일이 없어", paying = VIDEO to Paying.PAID,
+            made = setOf(IMAGE),
+        ),
     }
 
     /** 작업이 보낸 요청의 지금 상태. FREE 는 정산했지만 쓴 것이 없는 요청이다. */

@@ -364,7 +364,7 @@ class RoleStartupTest {
         }
     }
 
-    /** 장면을 만들지는 접수하는 API 만 정한다. worker 는 접수한 작업을 이 값과 상관없이 실행한다(P3-54). */
+    /** 장면을 만들지는 접수하는 API 만 정한다. worker 는 접수한 작업을 이 값과 상관없이 실행한다(P3-58). */
     @Test
     fun `scenes are generated only when api is told to`() {
         fun generates(vararg args: String) = start("api", "--spring.flyway.enabled=false", *args).use { context ->

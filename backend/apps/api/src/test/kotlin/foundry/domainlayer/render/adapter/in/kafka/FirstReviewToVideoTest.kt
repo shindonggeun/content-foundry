@@ -114,7 +114,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
     }
 
     /**
-     * 연결한 영상이 없는 장면은 앱이 그림과 영상을 만들어 넣는다(P3-54). 그림, 영상, 합성은 앞의 것이 끝나야 시작하고, 장면을 만드는
+     * 연결한 영상이 없는 장면은 앱이 그림과 영상을 만들어 넣는다(P3-58). 그림, 영상, 합성은 앞의 것이 끝나야 시작하고, 장면을 만드는
      * worker 와 합성하는 worker 가 따로 있어도 된다.
      */
     @Test
