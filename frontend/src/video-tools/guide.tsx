@@ -9,15 +9,17 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { getSceneVideos } from '@/api/scene-video-links';
 import type { VideoToolInfo } from '@/api/video-tools';
 import { UUID } from '@/components/asset-view';
-import { button, heading, section, sectionHeading } from '@/components/styles';
-import { useDraft } from '@/conversations/drafts';
+import { badge, button, heading, rows, section, sectionHeading } from '@/components/styles';
+import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
 import { useSession } from '@/session/auth-gate';
 import { ClipPlanPanel } from './clip-plan-panel';
 import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
 import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
+import { RenderLimitNotice } from './render-limit';
 import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker } from './scene-panel';
+import { changeVoiceLength, readVoiceLengths, voiceKey, VoiceSummary, voiceTotals } from './voice-length';
 
 export function SceneVideoGuide() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -96,6 +98,8 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const current = scenes.find(({ scene }) => search?.get('scene') === `${scope}.${scene.seq}`) ?? scenes[0];
   const handoff = useDraft(userId, handoffKey(revision.contentId)).text;
   const outline = useMemo(() => outlineForRevision(readHandoffs(handoff), revision), [handoff, revision]);
+  const voiceDraft = voiceKey(revision.contentId);
+  const voices = readVoiceLengths(useDraft(userId, voiceDraft).text, revision.revisionId);
   const queryKey = guideKey(userId, revision.contentId);
   const apply = useMutation({
     mutationFn: ({ tool, targets }: { tool: VideoToolInfo; targets: GuideScene[] }) =>
@@ -126,6 +130,9 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
   const from = outline?.scenes[scenes.indexOf(current)];
   const linked = progress?.byId.get(scene.sceneId)?.video;
 
+  const plannedMs = scenes.reduce((sum, item) => sum + item.scene.durationMs, 0);
+  const totals = voiceTotals(scenes.map(item => item.scene), voices);
+
   function selectScene(seq: number) {
     const params = new URLSearchParams(window.location.search);
     params.set('scene', `${scope}.${seq}`);
@@ -139,7 +146,9 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
     </div>
     <p className="text-sm text-muted">클립은 장면 번호와 순서가 보이도록 이름을 붙여 기기에 보관하세요.</p>
     <nav aria-label="장면 목록" className="flex flex-wrap gap-2">
-      <p className="basis-full text-sm text-muted">장면 {scenes.length}개 · 전체 계획 {seconds(scenes.reduce((sum, item) => sum + item.scene.durationMs, 0))}</p>
+      <p className="basis-full text-sm text-muted">장면 {scenes.length}개 · 전체 계획 {seconds(plannedMs)}</p>
+      <VoiceSummary {...totals} all={scenes.length} />
+      <RenderLimitNotice plannedMs={plannedMs} voiceMs={totals.count === scenes.length ? totals.voiceMs : 0} />
       <p role="status" className="basis-full font-medium">
         {progress ? <>남은 장면 <strong>{progress.remaining}개</strong></>
           : links.isPending ? '영상 연결 확인 중…' : '연결 상태를 확인할 수 없습니다. 최신 상태를 불러오세요.'}
@@ -189,7 +198,10 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
       </div>
       <CopyButton key={scene.sceneId} label="저장한 내레이션 복사" value={scene.narration} disabled={busy} />
       <ClipPlanPanel key={`plan:${scene.sceneId}:${video?.etag}`} scene={scene} tools={tools}
-        selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)} />
+        selected={tools.find(tool => tool.tool === video?.prompt.selection.tool)}
+        contentId={revision.contentId} voiceMs={voices[scene.sceneId] ?? 0}
+        onVoice={ms => writeDraft(userId, voiceDraft,
+          changeVoiceLength(readDraft(userId, voiceDraft).text, revision.revisionId, scene.sceneId, ms))} />
       {outline && from && <ImportedOutline key={`outline:${scene.sceneId}`} linked={outline} from={from} scene={scene} />}
       {current.error && <p role="alert">{videoError(current.error)}</p>}
       {video && <ToolPicker key={`picker:${scene.sceneId}:${video.etag}`} tools={tools} targets={[current]} busy={busy}
@@ -199,5 +211,16 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
           tools={tools} busy={busy} hasUnappliedChoice={hasUnappliedChoice} />}
       </ToolPicker>}
     </section>
+    {!!outline?.titles.length && <section className={section} aria-labelledby="title-candidates">
+      <h2 className={sectionHeading} id="title-candidates">게시 준비 · 제목 후보</h2>
+      <p className="text-sm text-muted">게시할 제목은 게시 단계에서 다시 정하세요. 복사해도 대본과 게시 정보는 바뀌지 않습니다.</p>
+      <ul className={rows}>{outline.titles.map(title => (
+        <li key={title} className="flex min-w-0 flex-col items-start gap-2 py-3 [overflow-wrap:anywhere]">
+          <span className="min-w-0">{title}</span>
+          {title === revision.title.normalize() && <span className={badge}>대본 제목</span>}
+          <CopyButton value={title} label="제목 복사" name={`제목 복사 · ${title}`} disabled={false} />
+        </li>
+      ))}</ul>
+    </section>}
   </>;
 }

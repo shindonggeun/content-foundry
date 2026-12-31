@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { choiceButton, input, primaryButton, rows, sectionHeading } from '@/components/styles';
 import { canCopyOutlinePrompt, outlineSceneGuidance } from '@/video-tools/outline-scene-guidance';
+import { RenderLimitNotice } from '@/video-tools/render-limit';
 import { CopyButton } from '@/video-tools/scene-panel';
 import { missingOutlineFields, type ProductionOutline } from './production-outline';
 
@@ -36,6 +37,7 @@ export function ProductionOutlinePreview({ outline, disabled, onReview, resume, 
         <dd className="text-xl font-semibold tabular-nums">{reading ? seconds(reading) : '확인 필요'}</dd>
       </div>
     </dl>
+    <RenderLimitNotice plannedMs={planned} planned="원문의 전체 계획이" />
     <p className="text-sm text-muted">계획 시간은 장면 구간의 합입니다. 낭독 시간은 공백을 제외하고 초당 5자,
       쉼표나 마침표 등 문장부호마다 0.3초씩 쉬는 것으로 추정합니다.</p>
     {warnings.length > 0 && <p role="status" className="font-medium text-danger">

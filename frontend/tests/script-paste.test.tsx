@@ -982,3 +982,27 @@ it('제작안이 아닌 글을 저장하면 연결 기록을 남기지 않는다
   await screen.findByRole('link', { name: '저장한 대본 검수하기' });
   expect(handoffs()).toEqual([]);
 });
+
+it('장면 길이 합계가 렌더 상한을 넘으면 미리보기와 편집에 알리고 저장은 막지 않는다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  seed('SCENE 01 | 00:00~00:30\n내레이션: 하나\nSCENE 02 | 00:30~01:00\n내레이션: 둘');
+  screen.getByText(/장면 길이 합계 60초$/);
+  expect(screen.queryByText(/60초까지 만들 수 있습니다/)).toBeNull();
+  change(field(2, lengthLabel), '30.5');
+  screen.getByText(/장면 길이 합계 60.5초$/);
+  screen.getByText(/편집 중인 장면 길이가 0.5초 넘습니다/);
+  change(source(), source().value.replace('01:00', '01:01'));
+  screen.getByText(/원문의 전체 계획이 1초 넘습니다/);
+  change(field(1, lengthLabel), '');
+  screen.getByText(/ · 확인된 장면 길이 합계 30.5초 · 장면 1개 확인 필요$/);
+  expect(screen.queryByText(/편집 중인 장면 길이가/)).toBeNull();
+  change(field(2, lengthLabel), '');
+  screen.getByText(/ · 장면 길이 합계 확인 필요$/);
+  change(field(1, lengthLabel), '30');
+  change(field(2, lengthLabel), '30.5');
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(api.callsTo(patch)).toHaveLength(1);
+});
