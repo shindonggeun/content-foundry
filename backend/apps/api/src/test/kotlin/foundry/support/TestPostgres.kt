@@ -118,7 +118,7 @@ fun <T> startApi(vararg settings: String, check: (ConfigurableApplicationContext
 fun JdbcClient.addUser(passwords: PasswordHasher, admin: Boolean = false, enabled: Boolean = true): TestUser {
     val user = TestUser.random()
     sql("INSERT INTO users (id, login_id, password_hash, is_admin, enabled) VALUES (?, ?, ?, ?, ?)")
-        .params(user.id, user.loginId, passwords.hash(user.password), admin, enabled).update()
+        .params(user.id, user.loginId, passwords.fastHash(user.password), admin, enabled).update()
     return user
 }
 

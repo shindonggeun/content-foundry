@@ -66,7 +66,7 @@ class FakeAuthStore : UserStore, SessionStore, MfaStore, ThrottleStore {
 
     fun addUser(passwords: PasswordHasher, admin: Boolean = false, enabled: Boolean = true): TestUser {
         val user = TestUser.random()
-        users[user.loginId] = User(user.id, user.loginId, passwords.hash(user.password), admin, enabled)
+        users[user.loginId] = User(user.id, user.loginId, passwords.fastHash(user.password), admin, enabled)
         return user
     }
 
