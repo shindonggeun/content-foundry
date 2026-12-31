@@ -30,6 +30,8 @@ type Props<T> = {
   onSuccess: (result: T) => void;
   onError: (error: ApiError) => void;
   hint?: (error: ApiError) => ReactNode;
+  /** 보내는 중이거나 인증 코드를 기다린다. 그동안 바깥에서 대상을 고치지 못하게 할 때 쓴다. */
+  onBusyChange?: (busy: boolean) => void;
 };
 
 /**
@@ -37,7 +39,7 @@ type Props<T> = {
  * 아무것도 바꾸지 않음) 그 자리에서 코드를 받아, 이미 확인받은 이 동작만 한 번 이어서 보낸다
  */
 export function ConfirmedAction<T>(props: Props<T>) {
-  const { label, describedBy, children, available = true, target = '', readTarget, alwaysRead, send, onSuccess, onError, hint } = props;
+  const { label, describedBy, children, available = true, target = '', readTarget, alwaysRead, send, onSuccess, onError, hint, onBusyChange } = props;
   const client = useQueryClient();
   const { csrfToken, mfa } = useSession();
   const [opened, setOpened] = useState<{ step: 'confirm' | 'code'; target: string } | null>(null);
@@ -60,6 +62,9 @@ export function ConfirmedAction<T>(props: Props<T>) {
     mounted.current = true;
     return () => void (mounted.current = false);
   }, []);
+
+  const busy = pending || step === 'code';
+  useEffect(() => onBusyChange?.(busy), [busy, onBusyChange]);
 
   function clear() {
     setError(null);

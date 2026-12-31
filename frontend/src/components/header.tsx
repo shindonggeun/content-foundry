@@ -78,7 +78,10 @@ function Header() {
             <NavLink href="/scripts">대본 짜기</NavLink>
             <NavLink href="/files">파일</NavLink>
             {user.admin && (
-              <NavLink href="/connections">연결</NavLink>
+              <>
+                <NavLink href="/connections">연결</NavLink>
+                <NavLink href="/quotas">한도</NavLink>
+              </>
             )}
             <NavLink href="/notifications/settings">알림</NavLink>
             <NavLink href="/security">보안</NavLink>
