@@ -216,7 +216,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         val job = accepted()
         lateinit var run: CompletableFuture<Void>
         transactions.executeWithoutResult {
-            productions.lockReview(channel, reviewed.content)
+            productions.lock(channel, reviewed.content)
             run = CompletableFuture.runAsync { run(job) }
             val holder = DataSourceUtils.getConnection(dataSource)
             eventually { holder.blocksAnother() }

@@ -1,6 +1,8 @@
 package foundry.support
 
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
+import foundry.domainlayer.content.application.service.ContentService
 import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.FirstReviewDecisions
 import foundry.domainlayer.content.domain.model.ApprovalDecision
@@ -37,6 +39,8 @@ import java.util.UUID
 class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val channel: UUID) {
     private val jdbc = beans.getBean<JdbcClient>()
     private val productions = beans.getBean<Productions>()
+    private val contents = beans.getBean<ContentService>()
+    private val settings = beans.getBean<ProductionSettingsService>()
     private val store = beans.getBean<ProductionStore>()
     private val decisions = beans.getBean<FirstReviewDecisions>()
     private val evidence = beans.getBean<EvidenceApprovals>()
@@ -106,22 +110,31 @@ class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val chann
         return asset
     }
 
-    fun review(): ProductionReview = productions.review(channel, content)
+    /** 지금 확인할 것. [from] 은 다른 채널로 읽어 볼 때만 준다. */
+    fun review(from: UUID = channel): ProductionReview = productions.review(
+        from, content, checkNotNull(contents.get(actor, content).currentRevision), settings.get(actor, channel),
+    )
 
     /** 주제나 제작을 지금 본 대로 결정하고 ID 를 돌려준다. */
     fun decide(subject: FirstReviewSubject, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID =
-        checkNotNull(transactions.execute { append(subject, decision, productions.lockReview(channel, content)) })
+        checkNotNull(
+            transactions.execute {
+                productions.lock(channel, content)
+                append(subject, decision, review())
+            },
+        )
 
     /** 제작을 새로 승인하고 넣는다. 주제는 유효한 승인이 없을 때만 새로 승인한다. */
     fun start(): Production = checkNotNull(
         transactions.execute {
-            val review = productions.lockReview(channel, content)
+            productions.lock(channel, content)
+            val review = review()
             store.append(
                 channel, content, review.targets.script.id,
                 ProductionApprovals(
                     topic = review.topicApprovalId ?: append(FirstReviewSubject.TOPIC, ApprovalDecision.APPROVE, review),
                     evidence = review.evidenceApprovalId,
-                    script = review.scriptApprovalId,
+                    script = checkNotNull(review.scriptApprovalId),
                     production = append(FirstReviewSubject.PRODUCTION, ApprovalDecision.APPROVE, review),
                 ),
             )
