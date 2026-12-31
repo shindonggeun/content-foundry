@@ -26,14 +26,16 @@ async function openPaste(page: Page) {
 const durations = [8, 5, 5, 6, 8, 6, 9, 9, 9, 7, 7];
 const time = (n: number) => new Date(n * 1000).toISOString().slice(14, 19);
 const narration = (n: number) => `관측 지점 ${n}에서 지구를 봅니다.\n바다가 보입니다.`;
+const common = '9:16 · 1080×1920 · 30fps · 목표 79초\n남색과 금빛을 사용하고 위성 디자인을 동일하게 유지한다.';
+const visual = (n: number) => `푸른 바다 위의 위성 ${n}호를 따라 카메라가 이동한다.`;
 const outline = [
-  '## 제목 후보', '- 우주에서 바라본 지구', '## 공통 제작 지침', '9:16 · 1080×1920 · 30fps',
+  '## 제목 후보', '- 우주에서 바라본 지구', '## 공통 제작 지침', common,
   ...durations.map((seconds, index) => {
     const start = durations.slice(0, index).reduce((a, b) => a + b, 0);
     return [
       `### SCENE ${String(index + 1).padStart(2, '0')} | ${time(start)}~${time(start + seconds)}`,
-      `**나레이션:** ${narration(index + 1)}`, '**영상:** 푸른 바다', '**강조 자막:** 지구',
-      '**효과음 및 전환:** 바람 소리',
+      `**나레이션:** ${narration(index + 1)}`, `**영상:** ${visual(index + 1)}`, `**강조 자막:** 관측점 ${index + 1}번`,
+      `**효과음 및 전환:** 바람 소리 ${index + 1}번 · 전환 ${index + 1}번`,
     ].join('\n');
   }),
 ].join('\n\n');
@@ -91,5 +93,79 @@ for (const width of [360, 1280]) {
     })));
     await expect(raw).toHaveValue(outline);
     await expectNoOverflow(page);
+  });
+}
+
+for (const width of [360, 1280]) {
+  test(`장면별 연출 ${width}px · 공통 스타일을 유지하고 선택한 장면의 지시만 복사한다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const channelId = randomUUID();
+    const contentId = randomUUID();
+    const at = '2026-12-30T00:00:00Z';
+    const channel = { channelId, slug: 'outline', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: at };
+    const content = {
+      contentId, channelId, topic: { topicId: randomUUID(), title: '지구 관측' },
+      state: 'DRAFT', version: 1, currentRevision: null, createdAt: at, updatedAt: at,
+    };
+    const responses = new Map<string, unknown>([
+      ['/api/v1/auth/session', {
+        user: { userId: randomUUID(), loginId: 'local', admin: false }, csrfToken: 'local',
+        expiresAt: new Date(Date.now() + 3600000).toISOString(), mfa: { enrolled: false, pending: false, verifiedAt: null },
+      }],
+      ['/api/v1/channels', { items: [channel], nextCursor: null }],
+      [`/api/v1/channels/${channelId}/contents`, { items: [content], nextCursor: null }],
+      [`/api/v1/contents/${contentId}`, content],
+    ]);
+    const unexpected: string[] = [];
+    await page.route('**/api/v1/**', route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'GET' && responses.has(path)) return route.fulfill({ json: responses.get(path) });
+      unexpected.push(request.method() + ' ' + path);
+      return route.abort();
+    });
+    await page.addInitScript(() => {
+      let copied = '';
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async (value: string) => { copied = value; },
+        readText: async () => copied,
+      } });
+    });
+    await page.goto(`/scripts?channel=${channelId}&id=${contentId}`);
+    await page.getByRole('button', { name: '대본 붙여넣기', exact: true }).click();
+    const raw = page.getByRole('textbox', { name: '대본 원문', exact: true });
+    await raw.fill(outline);
+    const preview = page.getByRole('region', { name: '제작안 미리보기' });
+    await expect(preview.getByText('79초', { exact: true })).toBeVisible();
+    const directions = preview.getByText('연출 정보', { exact: true });
+    await expect(directions).toHaveCount(11);
+
+    async function copy(label: string, n: number) {
+      const field = preview.getByRole('textbox', { name: label + ' 프롬프트', exact: true });
+      const text = await field.inputValue();
+      await preview.getByRole('button', { name: label + ' 프롬프트 복사', exact: true }).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+      expect(text).toContain(common);
+      expect(text).toContain(visual(n));
+      if (label === '영상') expect(text).toContain(`이 장면의 계획 시간은 ${durations[n - 1]}초다.`);
+      for (let i = 1; i <= 11; i++) if (i !== n) expect(text).not.toContain(visual(i));
+      expect(text).not.toMatch(/관측점|바람 소리|전환|관측 지점|우주에서 바라본 지구/);
+      return text;
+    }
+
+    for (const n of [1, 7, 11]) {
+      await directions.nth(n - 1).click();
+      await expect(preview.getByText(`관측점 ${n}번`, { exact: true })).toBeVisible();
+      await expect(preview.getByText(`바람 소리 ${n}번 · 전환 ${n}번`)).toBeVisible();
+      await expect(preview.getByRole('heading', { name: '후반 작업' })).toHaveCount(1);
+      expect(await copy('시작 이미지', n)).toContain('참조 이미지');
+      expect(await copy('영상', n)).toContain('시작 프레임');
+      await expectNoOverflow(page);
+      await preview.getByRole('button', { name: '텍스트로 영상 만들기' }).click();
+      expect(await copy('영상', n)).not.toContain('시작 프레임');
+      await expectNoOverflow(page);
+    }
+    await expect(raw).toHaveValue(outline);
+    expect(unexpected).toEqual([]);
   });
 }
