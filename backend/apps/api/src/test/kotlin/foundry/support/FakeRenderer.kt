@@ -2,12 +2,14 @@ package foundry.support
 
 import foundry.domainlayer.render.adapter.out.remotion.RemotionSettings
 import foundry.global.hash.sha256Hex
+import tools.jackson.databind.JsonNode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.time.Duration
 import java.util.UUID
 import kotlin.io.path.exists
+import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -47,6 +49,9 @@ object FakeRenderer {
         browserExecutable = browser, timeout = timeout, memoryLimitBytes = memoryLimitBytes, tabs = 2,
         minFreeBytes = minFreeBytes,
     )
+
+    /** 기록의 [inputs] 를 `이름:해시` 로 적은 것. */
+    fun inputFiles(inputs: JsonNode): List<String> = inputs.values().map { "${it["file"].stringValue()}:${it["sha256"].stringValue()}" }
 
     /** 띄운 자손의 pid. 작업 폴더는 지워지므로 그 밖에 적는다. */
     fun childPid(workRoot: Path): Long? = pidIn(workRoot.resolve("child-pid"))
@@ -156,7 +161,10 @@ object FakeRenderer {
         val soundPlan = job.resolve("sound-plan.json").takeIf { it.exists() }?.readBytes()
         val soundPlanId = soundPlan?.let { Regex("\"id\":\"([^\"]+)\"").find(it.decodeToString())?.groupValues?.get(1) }
         val inputs = Files.list(job.resolve("input")).use { files ->
-            files.sorted().map { "\"${it.fileName}:${sha256Hex(it.readBytes())}\"" }.toList()
+            // 실제 실행기는 타임라인의 ID 를 적는다. 앱은 파일의 이름을 그 ID 로 짓는다
+            files.sorted().map {
+                """{"id":"${it.nameWithoutExtension}","file":"${it.fileName}","sha256":"${sha256Hex(it.readBytes())}"}"""
+            }.toList()
         }
         val record = """
             {

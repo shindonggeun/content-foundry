@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import java.time.OffsetDateTime
 import java.util.UUID
 
-/** P3-41: V37 의 주제 승인, 제작 승인, 제작과 완성본. 앱이 만들지 않는 행도 DB 가 거절하는지 SQL 로 확인한다. */
+/** P3-41: V37 의 주제 승인, 제작 승인, 제작과 완성본. P3-56: V43 의 최종 영상 승인. 앱이 만들지 않는 행도 DB 가 거절하는지 SQL 로 확인한다. */
 @PostgresApiTest
 class ProductionTablesPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -91,6 +91,12 @@ class ProductionTablesPostgresTest @Autowired constructor(
             "id" to UUID.randomUUID(), "channel_id" to channel, "production_id" to production["id"], "job_id" to job(production["id"]),
             "asset_id" to video(), "timeline_sha256" to "b".repeat(64), "check_record" to "{}",
         )
+
+        /** 제작 하나를 완성하고 완성본의 ID 를 돌려준다. */
+        fun finish(): UUID = render(production().also { insert("productions", it) }).also { insert("renders", it) }["id"] as UUID
+
+        fun finalVideo(render: UUID): Map<String, Any?> =
+            approval("TOPIC", "kind" to "FINAL_VIDEO", "subject_id" to render, "render_id" to render) - "approved_topic_id"
     }
 
     @Test
@@ -228,6 +234,49 @@ class ProductionTablesPostgresTest @Autowired constructor(
         assertRejected("renders_asset_key") { insert("renders", mine.render(next) + ("asset_id" to render["asset_id"])) }
         assertRejected("renders_follow_production") { insert("renders", mine.render(next) + ("job_id" to render["job_id"])) }
         insert("renders", mine.render(next))
+    }
+
+    /** V43. 앱은 지금 제작의 완성본인지와 해시를 본다. DB 는 다른 완성본이나 다른 종류의 승인으로 읽힐 행을 막는다. */
+    @Test
+    fun `a final video approval names only its render`() {
+        val render = mine.finish()
+        fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("approvals_$constraint") { insert("approvals", mine.finalVideo(render) + changes) }
+        refused("subject", "subject_id" to UUID.randomUUID())
+        refused("subject", "topic_id" to mine.topic)
+        refused("subject", "approved_topic_id" to mine.topic)
+        refused("subject", "revision_id" to mine.revision.id)
+        refused("subject", "kind" to "SCRIPT")
+        for (kind in listOf("PRODUCTION", "TOPIC", "EVIDENCE")) {
+            assertRejected("approvals_subject") { mine.approve(kind, "decision_no" to 5, "render_id" to render) }
+        }
+        // 다른 채널의 완성본, 없는 완성본, 그 제작이 아닌 번호
+        listOf(Review().finish(), UUID.randomUUID(), null).forEach { refused("follow_render", "render_id" to it, "subject_id" to it) }
+        refused("follow_render", "subject_version" to 2)
+        refused("production_settings_complete", *jdbc.approvedSettings(mine.channel).toList().toTypedArray())
+
+        val approval = mine.finalVideo(render).also { insert("approvals", it) }
+        refused("subject_decision_no_key")
+        insert("approvals", mine.finalVideo(render) + mapOf("decision_no" to 2, "decision" to "REJECT"))
+        // 이 승인을 대본이나 제작의 승인으로 쓰지 못한다
+        assertRejected("jobs_script_approval_fk") { mine.job(null, "script_approval_id" to approval["id"]) }
+        val next = mine.production(2)
+        listOf("topic", "evidence", "script", "production").forEach {
+            assertRejected("productions_follow_approvals") { insert("productions", next + ("${it}_approval_id" to approval["id"])) }
+        }
+    }
+
+    @Test
+    fun `an archived content or channel takes no final video approval`() {
+        val render = mine.finish()
+        for ((table, id) in listOf("contents" to mine.script.content, "channels" to mine.channel)) {
+            val archive = "UPDATE $table SET archived_at = %s WHERE id = '$id'"
+            jdbc.sql(archive.format("now()")).update()
+            val failure = assertThrows(RuntimeException::class.java) { insert("approvals", mine.finalVideo(render)) }
+            assertTrue(archives.isArchivedWrite(failure), "$failure")
+            jdbc.sql(archive.format("NULL")).update()
+        }
+        insert("approvals", mine.finalVideo(render))
     }
 
     @Test

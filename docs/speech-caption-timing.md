@@ -9,7 +9,7 @@
 
 ## 저장된 음성으로 맞추기
 
-`NarrationTimingService.time(channelId, trackId)`는 트랙의 줄 음성을 차례로 이어 자막과 장면의 시각을 정한다. 서버 안에서만 부르며 아직 부르는 곳이 없다.
+`NarrationTimingService.time(channelId, trackId)`는 트랙의 줄 음성을 차례로 이어 자막과 장면의 시각을 정한다. 서버 안에서만 부른다. 합성이 타임라인을 만들 때와 최종 영상 승인이 완성본에 든 음성을 찾을 때 쓴다.
 
 1. 트랙의 승인이 지금 유효한 승인과 같은지 본다. 다르면 `ApprovalStaleException`이다. 이 채널에 없는 트랙은 `ResourceNotFoundException`이다.
 2. 줄마다 `line_key`로 음성을 찾는다. 음색과 읽은 문구도 같아야 한다. 없거나 다른 줄이 있으면 번호를 모두 적어 거절한다.
@@ -57,7 +57,7 @@
 
 ## 상업 이용 판정
 
-`NarrationCommercialUse.findBlocks(channelId, trackId)`는 최종 영상에 쓸 수 없는 줄의 번호와 사유를 모두 돌려준다. 비어 있어야 통과다. **아직 어디에도 연결하지 않았다.** 최종 영상 승인의 종류가 없어서이고, 그 승인을 만들 때 부르지 않으면 가짜 음성이나 상업 불가 음성을 막지 못한다.
+`NarrationCommercialUse.findBlocks(channelId, trackId)`는 최종 영상에 쓸 수 없는 줄의 번호와 사유를 모두 돌려준다. 비어 있어야 통과다. [최종 영상 승인](contracts.md#2차-확인의-접수)의 `FinalVideos`가 조회, 접수, 유효 판정에서 부르고, 제작을 확인할 때의 트랙을 준다. 줄의 까닭은 장면마다 한 번으로 묶어 보인다.
 
 | 사유 | 조건 | 푸는 방법 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@
 - 한 줄에는 표의 앞쪽 사유 하나만 적는다. 앞의 셋은 권리를 확인해도 풀리지 않는다. 줄 음성 파일의 권리가 `CLEARED`가 되어도 상업 불가 줄은 계속 막힌다.
 - 권리는 바뀔 수 있으므로 판정을 저장해 두지 않고 승인하는 순간에 부른다. 대본 승인이 유효한지는 보지 않으므로 부르는 쪽이 함께 확인한다.
 - 권리의 기한은 보지 않는다. 줄 음성 파일은 음악이나 효과음으로 등록할 수 없어 지금은 기한이 있는 권리 기록이 생기지 않는다. 줄 음성의 권리를 확인하는 길을 만들 때 기한도 정한다.
-- 부르는 자리는 렌더나 publishing 쪽이다. speech는 content, asset, channel, job, budget을 참조하므로, 이 도메인들이 판정을 부르면 순환이 된다.
+- 부르는 자리는 publishing이다. speech는 content, asset, channel, job, budget을 참조하므로, 이 도메인들이 판정을 부르면 순환이 된다.
 
 ## 가짜 음성으로 미리 보기
 
@@ -101,7 +101,6 @@ val cues = timing.preview(
 ## 후속 범위
 
 - 줄 음성을 만드는 작업은 [줄 계획과 줄 음성](speech-narration.md)에, 후보 비교는 [음성 후보](voice-options.md)에 적는다. Google Chirp 3 HD의 유료 시험은 별도 승인 후 진행한다.
-- 최종 영상 승인: `NarrationCommercialUse`가 막는 줄이 하나라도 있으면 거절한다.
 
 ## 검증 (`backend`에서, Docker 필요)
 

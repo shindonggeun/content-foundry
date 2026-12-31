@@ -9,8 +9,8 @@ import org.springframework.stereotype.Service
 import java.util.UUID
 
 /**
- * 트랙의 음성을 최종 영상에 쓸 수 있는지. 최종 영상 승인이 아직 없어 부르는 곳이 없다(#51).
- * speech 가 참조하는 도메인(content, asset, channel 등)에서 부르면 순환이 된다. 렌더나 publishing 쪽에서 부른다.
+ * 트랙의 음성을 최종 영상에 쓸 수 있는지(#51). 최종 영상 승인의 판정(publishing)이 부른다.
+ * speech 가 참조하는 도메인(content, asset, channel 등)에서 부르면 순환이 된다.
  */
 @Service
 class NarrationCommercialUse(private val tracks: NarrationTrackStore, private val audios: NarrationAudioReader) {

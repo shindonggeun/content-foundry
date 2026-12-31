@@ -15,7 +15,7 @@
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
 | 업무 실행 | `idempotent_requests`, `jobs`, `job_dependencies`, `job_attempts`, `outbox_events`, `inbox_events`. 요청 멱등 범위, 업무 키, consumer role + event ID, job + attempt 번호 유일성 |
-| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을, 근거 승인은 같은 채널의 주제와 봉인한 조사 회차를 가리킴 |
+| 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을, 근거 승인은 같은 채널의 주제와 봉인한 조사 회차를, 최종 영상 승인은 같은 채널의 완성본을 가리킴 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
 | 음성·자막·렌더 검수 (P3) | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines`(V32, [ADR-073](decisions.md)). 네 테이블 모두 추가만 허용하고 트랙은 입력 해시로 하나. 음색은 테이블이 아니라 코드의 음색 표에 있고, 자막 시각은 저장하지 않고 줄 음성의 길이로 계산한다. `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`는 뒤의 단계에서 만들고 recipe는 불변이며 입력 해시로 연결 |
@@ -236,31 +236,77 @@
 
 ### 2차 확인의 조회
 
-`GET /api/v1/contents/{contentId}/final-review`가 지금 제작의 완성본(`video`), 최종 영상 승인이 묶을 해시, 승인할 수 없는 이유(`problems`)를 준다. 채널의 멤버면 보관한 콘텐츠도 볼 수 있다. 아무것도 쓰지 않는다. **승인과 반려를 받는 API는 아직 없다.** 묶는 값과 막는 조건을 이렇게 정한 까닭은 [ADR-095](decisions.md)에 있다.
+`GET /api/v1/contents/{contentId}/final-review`가 지금 제작의 완성본(`video`), 최종 영상 승인이 묶을 해시, 승인할 수 없는 이유(`problems`)를 준다. 채널의 멤버면 보관한 콘텐츠도 볼 수 있다. `lastDecision`은 그 완성본에 마지막으로 내린 결정이고 없으면 null이다. 아무것도 쓰지 않는다. 승인과 반려는 [2차 확인의 접수](#2차-확인의-접수)가 받는다. 묶는 값과 막는 조건을 이렇게 정한 까닭은 [ADR-095](decisions.md)에 있다.
 
-- `video`는 가장 최근 제작의 완성본이다. 아직 완성하지 않았거나 그 뒤에 대본을 고쳤으면 null이다. 이때 `problems`도 비어 있다.
+- `video`는 가장 최근 제작의 완성본이다. 아직 완성하지 않았거나 그 뒤에 대본을 고쳤으면 null이다. 이때 `lastDecision`도 null이고 `problems`도 비어 있다.
 - `state`가 `REVIEW_REQUIRED`가 아니면 `problems`가 비어 있어도 승인할 수 없다. 완성한 뒤 장면 영상을 바꾸거나 대본을 다시 결정하면 앞 상태로 돌아가 있다.
 - 화면은 `/api/v1/assets/{assetId}/content`로 재생한다. 재생해 준 파일이 `video.assetId`와 다르면 다시 보여 준다.
-- 제작이 묶은 승인 가운데 대본만 지금도 유효한지 본다. 주제, 근거, 제작의 승인이 바뀌었는지는 이 조회로 알 수 없다.
+- 제작이 묶은 네 승인이 지금도 유효한지 함께 본다. 하나라도 끝났으면 `problems`에 이유가 있고, 이때 승인은 422가 아니라 409 `APPROVAL_STALE`이다.
+- `reason`에는 사람이 할 일이 있고, 같은 문제라도 할 일은 `state`에 따라 다르다. 화면은 문장을 바꾸지 않고 보인다.
 
 `subjectHash`는 요청 해시와 같은 `길이:값` 모양의 SHA-256이고, 아래 값을 이 순서로 넣는다. 값이 있을 때만 뒤에 더하는 것 말고 규칙을 바꾸면 `approval-final-video-v2`로 올린다.
 
 1. `approval-final-video-v1`, `renderId`, 완성본 ID, `productionId`, 제작 ID, `revisionId`, revision ID, `contentHash`, 내용 해시
 2. `outputSha256`, 완성본 파일의 SHA-256, `timelineSha256`, 렌더에 넣은 타임라인의 SHA-256
-3. 합성에 소리 계획을 썼을 때만 `soundPlanId`와 그 값
+3. 합성에 소리 계획을 썼을 때만 `soundPlanId`와 렌더 기록에 적힌 그 값
+4. 그 계획을 지금 공개해도 될 때만 `rightsRecordIds`, 기록의 수, 권리 기록의 ID. 음원마다 마지막 기록 하나이고, 음악 다음에 효과음을 시작하는 순서로 넣으며 같은 음원은 처음 것만 넣는다. 계획에 든 음원이 없으면 수가 0이다
 
-`problems`의 `reason`은 화면에 그대로 보이는 문장이다. 지금 장면에 연결한 영상이 아니라 렌더 기록의 `inputs`에 적힌 파일, 곧 완성본에 실제로 든 파일을 본다. 읽을 때마다 그 파일의 지금 값으로 다시 판정하므로 저장해 두고 쓰지 않는다.
+그래서 소리의 권리를 다시 확인하면 해시가 바뀌고 앞의 승인은 끝난다. 계획을 공개할 수 없는 동안의 해시는 3번까지다. 그 화면을 보고 보낸 결정은 권리가 풀린 뒤에는 해시가 달라 받지 않으므로 다시 조회한다. 장면 영상과 앱 음성의 권리는 해시에 없다. 앱 음성의 줄 계획은 제작의 승인이, 음성 파일은 타임라인의 SHA-256이 묶는다.
+
+`problems`의 `reason`은 화면에 그대로 보이는 문장이다. 지금 장면에 쓸 영상이 아니라 렌더 기록의 `inputs`에 적힌 파일, 곧 완성본에 실제로 든 파일을 본다. 읽을 때마다 그 파일의 지금 값으로 다시 판정하므로 저장해 두고 쓰지 않는다.
 
 | 막는 것 | `sceneNo` |
 | --- | --- |
-| 완성본에 든 파일을 읽을 수 없거나, 모의 파일이거나, `rightsStatus`가 `CLEARED`가 아님 | 그 파일을 연결한 장면마다 하나. 지금 어느 장면에도 없으면 null |
-| 완성본에 든 영상과 지금 장면에 연결한 영상이 다름. 영상이 없는 장면이 있어도 같다 | null |
+| 완성본에 든 파일을 읽을 수 없거나, 모의 파일이거나, `rightsStatus`가 `CLEARED`가 아님 | 그 파일을 쓰는 장면마다 하나. 지금 어느 장면에도 없으면 null |
+| 완성본에 든 영상과 지금 장면에 쓸 영상이 다름. 영상이 없는 장면이 있어도 같다 | null |
 | 렌더 기록의 `inputs`가 없거나 비었거나, 파일의 ID로 읽을 수 없는 것이 하나라도 있음 | null |
 | 모의 파일이 들어간 완성본 | null |
-| 렌더 기록에 `soundPlanId`가 있음. 값이 null이거나 ID의 모양이 아니어도 같다 | null |
-| 제작이 묶은 대본 승인의 음성 방식이 `SCENE_VIDEO`가 아니거나, 그 승인이 지금 유효하지 않아 확인할 수 없음 | null |
+| 소리 계획에 든 음악이나 효과음의 권리를 확인하지 않았거나, 기한이 지났거나, 공개할 수 없다고 적혀 있음. 음원마다 하나이고 문장에 음원의 이름이 있다 | null |
+| 렌더 기록의 `soundPlanId`로 이 revision의 소리 계획을 찾을 수 없음. 값이 null이거나 ID의 모양이 아니거나 다른 채널, 다른 콘텐츠의 계획이어도 같다. 확인한 앱 음성도 그 계획의 음원도 아닌 소리 파일이 든 것도 같다 | null |
+| 제작이 묶은 대본 승인이 지금 유효하지 않아 어떤 음성을 썼는지 확인할 수 없음 | null |
+| `APP_SPEECH` 제작의 줄 음성이 [상업 이용 판정](speech-caption-timing.md#상업-이용-판정)을 통과하지 못함. 가짜 음성, 상업 이용이 안 되는 요금제, 권리 미확인 가운데 하나다 | 그 줄의 장면. 장면마다 같은 까닭은 한 번 |
+| 1차 확인에서 확인한 줄 음성이 완성본에 빠져 있음 | null |
+| 대본 승인은 유효한데 제작이 묶은 주제, 근거, 제작의 승인이 유효하지 않음. 주제를 보류하거나 반려한 것도 같다 | null |
 
-가져온 장면 영상은 `REVIEW_REQUIRED`로 시작하고 `CLEARED`로 적는 기능이 아직 없다. 그래서 지금은 실제 영상으로 만든 완성본에도 언제나 `problems`가 있다.
+장면에 쓸 영상은 합성과 똑같이 정한다. 연결한 영상이 먼저고, 앱 음성을 쓰는 제작의 연결하지 않은 장면은 [앱이 만든 영상](first-approval-production-plan.md#앱이-만든-장면-영상)이다. 만든 영상도 모의와 권리를 똑같이 본다. 지금은 모의 영상만 만들 수 있어 그 장면에 실제 영상을 연결하라고 알린다. 영상이 바뀌었다는 이유가 나오면 지금 어느 장면에도 없는 파일의 이유는 따로 나오지 않는다. 어차피 다시 만들어야 하기 때문이다. 앱 음성은 제작을 확인할 때의 줄 계획으로 본다. 완성한 뒤 발음 사전을 고쳐도 바뀌지 않는다([ADR-094](decisions.md)). 앞의 표에서 이유가 나온 음성과 소리는 파일의 권리로 한 번 더 알리지 않는다. 음악과 효과음의 권리는 `assets.rights_status`가 아니라 소리의 권리 기록이 정본이다. 소리의 기한은 지금을 기준으로 본다. 예약한 공개 시각까지 유효한지는 공개하는 단계가 그 시각으로 다시 본다.
+
+가져온 장면 영상은 `REVIEW_REQUIRED`로 시작하고 `CLEARED`로 적는 기능이 아직 없다. 그래서 지금은 실제 영상으로 만든 완성본에 언제나 `problems`가 있고 승인할 수 없다. 반려는 할 수 있다. 앱 음성도 고를 수 있는 음색이 가짜뿐이고 권리를 확인하는 기능이 없다. 그래서 이유는 장면 영상의 목소리로 바꾸라고만 안내한다.
+
+### 2차 확인의 접수
+
+`POST /api/v1/renders/{renderId}/approvals`가 완성본 하나의 승인이나 반려를 받는다. `REVIEWER` 이상만 할 수 있다. 화면은 조회가 준 `video.renderId`를 경로에, `video.productionNo`를 `subjectVersion`에, `video.subjectHash`와 `lastDecision.approvalId`(결정이 없으면 null)를 그대로 본문에 넣는다. 보내기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. `lastDecisionId`는 언제나 보낸다. 대본 승인과 달리 빠뜨리면 400이고, 승인과 반려를 모두 비교한다. `Idempotency-Key`가 필요하고 답은 201과 저장한 결정이다.
+
+| 결정 | 콘텐츠의 상태 | 다음에 할 일 |
+| --- | --- | --- |
+| `APPROVE` | `REVIEW_REQUIRED` → `APPROVED` | 비공개 업로드(아직 없음) |
+| `REJECT` | `REVIEW_REQUIRED` → `ASSETS_PENDING` | 장면 영상이나 대본을 고치고 1차 확인부터 다시 한다 |
+
+1. 완성본의 채널에서 역할을 본다. 없는 완성본과 비회원은 404, `REVIEWER` 미만은 403이다. 멱등 기록은 채널과 호출자마다 따로다.
+2. 멱등 기록, 콘텐츠, 주제 순서로 잠근 뒤 역할을 다시 보고 아래를 모두 다시 읽어 판정한다. 같은 키의 재전송은 역할만 다시 보고 처음 답을 준다.
+3. 보관했거나 `REVIEW_REQUIRED`가 아니면 409 `CONTENT_STATE_CONFLICT`다.
+4. 지금 제작의 완성본이 아니거나, `subjectVersion`, `subjectHash`, `lastDecisionId`가 지금과 다르면 409 `APPROVAL_STALE`이다.
+5. 승인일 때만, 제작이 묶은 네 승인 가운데 하나라도 유효하지 않으면 409 `APPROVAL_STALE`이다. 다시 조회하면 `problems`에 이유가 있다.
+6. 승인일 때만, 조회의 `problems`가 하나라도 있으면 422다. 조회와 같은 함수로 판정하고 `details`의 `reason`이 같은 문장이다. `path`는 `/scenes/{번호}`이고 장면을 알 수 없으면 `renderId`다. 같은 자리의 이유는 ` · `로 잇고 20개까지 준다.
+
+결정, 콘텐츠의 상태와 `version`, 감사(`FINAL_VIDEO_APPROVED`, `FINAL_VIDEO_REJECTED`), 멱등 기록은 한 트랜잭션이다. 거절하면 아무것도 남지 않아 고친 뒤 같은 키로 다시 보낼 수 있다. 작업과 이벤트를 만들지 않고 밖으로 보내는 것도 없다. 메모(`notes`)는 결정에만 남고 감사에는 넣지 않는다.
+
+- **반려는 5와 6을 보지 않는다.** 승인할 수 없는 완성본도 돌려보내야 다시 만들 수 있다. 완성본이 유효한 동안 1차 확인을 다시 접수하면 새로 만들지 않고 그 완성본을 답하므로, 소리를 바꾸려면 반려가 먼저다. 반려한 뒤 1차 확인을 접수하면 새 제작이 생기고 앞의 완성본은 다시 승인할 수 없다. 영상을 연결하지 않은 장면은 새 제작이 처음부터 다시 만들므로 한도도 다시 쓴다. 새로 합성할 때는 지금 쓸 수 있는 소리만 고른다.
+- **유효한 승인**은 지금 제작의 완성본에 내린 마지막 결정이 승인이고, 콘텐츠가 `APPROVED`나 업로드 이후의 상태이고, 해시가 지금과 같고, 제작이 묶은 승인이 모두 유효하고, `problems`가 없을 때다(`FinalVideos.findEffective`). 업로드와 공개는 접수할 때와 밖으로 보내기 직전에 `READ COMMITTED` 트랜잭션에서 이것을 부른다. 장면 영상을 풀었다가 같은 파일을 다시 연결하면 해시와 제작은 승인할 때와 같아지지만, 상태가 `ASSETS_PENDING`이라 앞의 승인은 살아나지 않는다. 판정한 뒤 커밋하기 전에 소리의 권리를 거두면 승인이 저장될 수 있다. 그 승인에는 앞의 권리 기록이 묶여 있어 쓸 때 무효가 된다.
+- **승인이 끝나도 상태는 그대로다.** 새 revision이나 주장 연결을 저장하면 `SCRIPT_READY`로, 장면 영상을 바꾸면 `ASSETS_PENDING`으로 돌아간다. 근거의 만료나 권리의 철회는 콘텐츠를 옮기지 않아 `APPROVED`인데 유효한 승인이 없는 콘텐츠가 생긴다. 이 상태에서는 반려도 1차 확인도 409이고 바로 다시 결정하는 길은 없다. 아래처럼 `ASSETS_PENDING`으로 돌린 뒤 1차 확인부터 한다.
+
+| 끝난 것 | `ASSETS_PENDING`으로 돌리는 길 |
+| --- | --- |
+| 주장을 연결한 대본의 근거 승인. 대본 승인도 함께 끝난다 | 같은 회차를 다시 승인했으면 대본도 [다시 승인](#고치지-않은-대본의-재승인). 검토의 만료나 새 회차처럼 다른 회차로 다시 연결해야 하면 `SCRIPT_READY`로 가서 [대본 검수부터](claim-evidence-store.md#근거-승인이-끝난-뒤) 한다 |
+| 주장을 연결하지 않은 대본의 근거 승인이나 주제의 승인. 대본 승인은 유효해 다시 승인하면 409다 | 필요한 승인을 다시 한 뒤, 장면 영상을 풀었다가 다시 연결 |
+| 소리의 권리. 다시 확인해도 해시가 달라 앞의 승인은 살아나지 않는다 | 장면 영상을 풀었다가 다시 연결 |
+| 장면 영상의 권리. 다시 확인하면 앞의 승인을 그대로 쓴다 | 그 장면에 다른 영상을 연결 |
+| 앱 음성의 권리. 다시 확인하면 앞의 승인을 그대로 쓴다 | 제작 설정에서 음성 방식을 바꾸고 대본을 다시 승인 |
+
+화면이 할 일은 아직 하지 않았다.
+
+- `state`가 `REVIEW_REQUIRED`일 때만 승인과 반려를 보인다. 승인이 409 `APPROVAL_STALE`이면 다시 조회해 `problems`를 보인다.
+- `APPROVED`인데 `problems`가 있거나 `lastDecision.subjectHash`가 `video.subjectHash`와 다르면 승인이 끝났다고 보인다. 뒤의 것은 소리의 권리를 다시 확인했을 때라 이유가 없으므로 위 표의 길을 안내한다.
+- 제작 기록의 종류 `FINAL_VIDEO_APPROVED`와 `FINAL_VIDEO_REJECTED`의 이름을 더한다.
 
 ### 줄 음성 작업 접수
 
@@ -303,7 +349,7 @@
 | `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `RENDER_READY` | `RENDERING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `RENDERING` | `REVIEW_REQUIRED`, `RENDER_READY`(다시 접수) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
-| `REVIEW_REQUIRED` | `APPROVED`, `RENDER_READY`(새 제작) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `REVIEW_REQUIRED` | `APPROVED`(최종 영상 승인), `ASSETS_PENDING`(최종 영상 반려), `RENDER_READY`(새 제작) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 | 할 수 없음 |
 | `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 | 할 수 없음 |
@@ -311,7 +357,7 @@
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [주장 연결](#주장-연결) 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`)이다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [주장 연결](#주장-연결) 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`), [2차 확인의 접수](#2차-확인의-접수)(`APPROVED`, `ASSETS_PENDING`)다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -330,8 +376,8 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. revision의 제목과 장면은 저장한 뒤 바뀌지 않음 |
 | 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
-| 2차 확인 | `GET /api/v1/contents/{id}/final-review` | 완성본, 승인이 묶을 해시, 승인할 수 없는 이유. 승인과 반려는 아직 받지 않음. [2차 확인의 조회](#2차-확인의-조회) |
-| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
+| 2차 확인 | `GET /api/v1/contents/{id}/final-review`, `POST /api/v1/renders/{renderId}/approvals` | 완성본, 승인이 묶을 해시, 마지막 결정, 승인할 수 없는 이유의 [조회](#2차-확인의-조회)와 승인·반려의 [접수](#2차-확인의-접수). 접수는 201이고 작업을 만들지 않음 |
+| 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려, 최종 영상의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
@@ -360,7 +406,7 @@
 | 주장 연결 | `GET/PUT /api/v1/revisions/{id}/claim-links` | 문구마다 이은 주장과 지금의 검증 상태. 저장은 전체 교체이고 `If-Match` 필수. 바뀌면 대본 승인이 무효가 됨. 운영자가 켜기 전에는 저장이 409. 규칙은 위 [주장 연결](#주장-연결) |
 | 대본 검수 요청 | `POST /api/v1/revisions/{id}/script-review-requests` | 현재 revision의 검수를 요청해 콘텐츠를 `AWAITING_SCRIPT_REVIEW`로 옮김. 200. 이미 기다리면 바꾸지 않음. 승인이 아님. 규칙은 위 [대본 검수 요청](#대본-검수-요청) |
 | 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
-| 그 밖의 승인 | render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
+| 공개 승인 | publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 미사용 파일 삭제 | `DELETE /api/v1/assets/{assetId}` | 채널 OWNER의 미사용 확정 수동 업로드. DB 삭제 기록부터 처리 |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
@@ -384,11 +430,11 @@
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
 | `VERSION_CONFLICT` | 409 | `If-Match`나 조사 작업의 본문(`subjectVersion`)으로 보낸 버전이 지금과 다름. 주장을 이으려는 revision이 현재 revision이 아님 |
-| `APPROVAL_STALE` | 409 | 승인하거나 검수를 요청하려는 대상이 현재 revision이나 최근 조사 회차가 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정이나, 보낸 `lastDecisionId`나 `lastScriptDecisionId` 뒤에 내린 대본 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
+| `APPROVAL_STALE` | 409 | 승인하거나 검수를 요청하려는 대상이 현재 revision, 최근 조사 회차, 지금 제작의 완성본이 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정이나, 보낸 `lastDecisionId`나 `lastScriptDecisionId` 뒤에 내린 대본이나 최종 영상의 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 이 환경이 받지 않는 작업의 접수([줄 음성 작업](#줄-음성-작업-접수)의 접수를 켜지 않은 서버 포함). 끝나지 않은 조사 작업이 있는 주제의 접수와 `REDISPATCH`. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
-| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 주장 연결, 초안 저장, 대본 검수 요청, 대본 승인. 주장 연결의 저장을 켜지 않음. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
+| `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 주장 연결, 초안 저장, 대본 검수 요청, 대본 승인, 최종 영상 승인과 반려. 주장 연결의 저장을 켜지 않음. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
 | `MFA_STATE_CONFLICT` | 409 | TOTP가 이미 켜져 있거나, 켜져 있지 않거나, 등록을 시작한 지 10분이 지났거나, 서버에 암호화 키가 없어 등록할 수 없음 |
@@ -399,7 +445,7 @@
 
 멤버가 아닌 채널의 자원은 있든 없든 같은 본문의 404로 답한다. 목록에서는 빼고, 객체 URL과 SSE 재접속에도 같은 규칙을 적용한다([ADR-020](decisions.md)).
 
-승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 revision과 내용 해시를 묶고, 주장 연결 묶음이 있으면 연결과 근거 승인도 묶는다. 근거는 조사 회차의 주장, 근거, 검토, 빠진 반박을 묶는다. 최종 영상은 완성본·제작·revision과 내용 해시·출력 파일·타임라인·소리 계획을([2차 확인의 조회](#2차-확인의-조회)), 공개는 최종 영상 승인·대상 채널·제목과 설명·AI 공개 표시·공개 범위·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
+승인 요청의 `subjectHash`는 [검수 문서](editorial-review.md)의 "결합하는 대상" 전체를 묶은 해시다. 대본은 revision과 내용 해시를 묶고, 주장 연결 묶음이 있으면 연결과 근거 승인도 묶는다. 근거는 조사 회차의 주장, 근거, 검토, 빠진 반박을 묶는다. 최종 영상은 완성본·제작·revision과 내용 해시·출력 파일·타임라인·소리 계획과 그 권리 기록을([2차 확인의 조회](#2차-확인의-조회)), 공개는 최종 영상 승인·대상 채널·제목과 설명·AI 공개 표시·공개 범위·일정을 묶는다. 출력 파일 해시만으로는 승인할 수 없다.
 
 ### 파일 저장
 
@@ -434,7 +480,7 @@
 2. **권리 확인** `REVIEWER` 이상이 기록한다. `CLEARED`에는 라이선스 이름, 출처, 증빙 이미지가 필요하고(시험용 `MOCK` 이미지는 받지 않는다) 만료 시각과 표시 문구는 선택이다. 기록은 추가만 하며 마지막 기록이 유효하다. 되돌리려면 `NOT_PUBLISHABLE`을 기록한다.
 3. **유효한 권리** 마지막 기록이 `CLEARED`이고 만료 시각이 없거나 아직 오지 않은 것이다. 만료 시각과 같아지는 순간부터 만료다. 응답의 `rightsStatus`는 이 기준이라 만료되면 `REVIEW_REQUIRED`로 보인다.
 4. **소리 계획** 분위기, 영상 길이, 내레이션 음량, 전환과 강조 시각을 받아 음악 하나와 효과음을 고르고 revision에 기록한다(`SoundPlanService.plan`). REST는 없고 [합성 작업](first-approval-production-plan.md#합성-작업)이 부른다. 분위기를 비우면 가리지 않고, 내레이션 음량을 비우거나 고를 음악이 없으면 음악 없는 계획을 남긴다.
-5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 바로 공개하면 시각을 비운다. 이미 지난 시각이면 지금을 기준으로 본다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구와 최종 영상 승인 해시에 넣을 권리 기록 ID도 여기서 받는다.
+5. **공개 전 검사** `SoundPlanService.checkPublishable`에 영상을 만들 때 쓴 계획 ID와 공개할 시각을 넘긴다. 바로 공개하면 시각을 비운다. 이미 지난 시각이면 지금을 기준으로 본다. 막는 이유가 하나라도 있으면 공개하지 않는다. 설명란에 넣을 출처 문구와 최종 영상 승인 해시에 넣을 권리 기록 ID도 여기서 받는다. [최종 영상 승인](#2차-확인의-접수)도 완성본의 계획과 지금 시각으로 이 검사를 부른다.
 
 - `assets.rights_status`에는 마지막 판정만 옮겨 적고 만료는 반영하지 않는다. 음악과 효과음은 이 컬럼이나 파일 API의 `rightsStatus`만 보고 공개해도 된다고 판단하지 않는다. 파일 목록의 `rightsStatus=CLEARED`에도 기한이 지난 소리가 나올 수 있다.
 - 음악은 분위기가 같고(받았을 때만) 영상보다 짧지 않은 것 중에서 고른다. 그 콘텐츠가 마지막으로 쓴 음악이 아직 유효하면 유지하고, 아니면 채널의 다른 콘텐츠가 쓴 적 없는 것, 쓴 지 오래된 것, 등록 ID 순서로 고른다. 사용 이력은 콘텐츠마다 마지막 계획만 센다.
@@ -561,7 +607,7 @@
 
 콘텐츠 행을 잠근 뒤 연결 변경, 버전 증가, 상태 변경과 감사 기록을 함께 커밋한다. 같은 값의 재저장과 빈 장면 해제는 버전을 유지한다. 실제 변경은 워터마크 표시나 소리의 기록만 고쳐도 합성 준비·합성 중·최종 검수·승인 상태를 `ASSETS_PENDING`으로 되돌린다. 그 이전 상태와 대본 승인은 유지한다. 비공개 업로드 대기 이후, 차단·취소·정정 상태에서는 409로 거절한다.
 
-지금 승인을 저장하는 API는 대본과 근거뿐이다. 후속 합성 결과 수락과 공개 직전에는 콘텐츠를 잠그고 현재 revision과 장면별 연결 입력이 작업 및 최종 승인에 고정한 값과 일치하는지 다시 확인해야 한다. 변경 후 예전 작업이 완료돼도 그 결과로 승인을 복구하거나 공개할 수 없다.
+승인을 저장하는 API는 대본, 근거, 1차 확인, 최종 영상에 있고 공개 승인은 아직 없다. 합성 결과를 받을 때와 최종 영상을 승인할 때 콘텐츠를 잠그고 현재 revision과 장면별 연결 입력이 제작에 고정한 값과 일치하는지 다시 확인한다. 공개 직전에도 같은 확인을 해야 한다. 변경 후 예전 작업이 완료돼도 그 결과로 승인을 복구하거나 공개할 수 없다.
 
 ### 채널 제작 설정
 
@@ -588,7 +634,7 @@
 - `productionModePriority`는 제작 계획이 앞에서부터 시도하는 순서다. 한도에 맞는 첫 방식을 고르고, 목록에 없는 방식이나 다른 공급사로 넘어가지 않는다. 맞는 방식이 없으면 멈춘다.
 - 시각은 `channels.zone_id`의 벽시계 시각이고 응답의 `zoneId`로 함께 준다. 시간대는 설정에서 바꾸지 않는다. 그날 없는 시각은 건너뛴 만큼 뒤로, 두 번 있는 시각은 앞의 것으로 읽는다(`ZonedDateTime.of`와 같다). 하루 실행은 그 시간대의 날짜로 한 번만 센다.
 - `discoveryTime`이 `null`이면 예약 수집을 하지 않는다. 값이 있어도 예약 작업에 동의하지 않았으면 실행하지 않는다(ADR-028). `voiceId`가 `null`이어도 다른 음색으로 대신하지 않는다. `voiceSource`가 `APP_SPEECH`인데 `voiceId`가 `null`인 설정도 저장하며, 음색을 고를 때까지 [대본 승인](#대본-승인)이 422로 막는다.
-- 상업 이용 가능 여부는 음색이 아니라 음성을 만든 요금제가 정한다. 설정에서는 막지 않고 음성 파일의 `rightsStatus`와 줄 음성의 상업 이용 판정으로 최종 영상 승인에서 막는다. 승인을 만드는 쪽은 `NarrationCommercialUse`도 함께 부르고, 막힌 줄이 하나라도 있으면 승인하지 않는다.
+- 상업 이용 가능 여부는 음색이 아니라 음성을 만든 요금제가 정한다. 설정에서는 막지 않고 음성 파일의 `rightsStatus`와 줄 음성의 상업 이용 판정으로 최종 영상 승인에서 막는다. 최종 영상 승인은 `NarrationCommercialUse`도 함께 부르고, 막힌 줄이 하나라도 있으면 받지 않는다.
 - 제작을 기록하는 테이블은 `(channel_id, version)` 복합 FK로 승인할 때의 설정을 가리키고, 그 제작의 작업은 현재 값이 아니라 그 버전을 읽는다. 이 기록은 제작을 시작하는 기능(#53)이 더한다.
 - 기본값은 V8의 컬럼 `DEFAULT`에만 있다. 바꿀 때는 migration으로 `DEFAULT`를 바꾸며, 이미 있는 채널은 그대로다.
 
@@ -616,6 +662,7 @@
 | 1차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 1차 확인 접수 | 404 | 403 | 403 | 가능 | 가능 |
 | 2차 확인 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 최종 영상 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |
 | 대본 검수 요청 | 404 | 403 | 가능 | 가능 | 가능 |
 | 주제 등록, 콘텐츠 생성 | 404 | 403 | 가능 | 가능 | 가능 |
 | 작업 접수 | 404 | 403 | 가능 | 가능 | 가능 |
@@ -1097,7 +1144,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. 합성 작업은 0.4초 이상인 음성의 통합 음량 중 가장 작은 값을 내림해 계획의 `narrationLufs`로 넘긴다. 장면 영상의 목소리를 쓰면 재생하는 구간의 음량에 `sourceAudio.gainDb`를 더한 값도 함께 비교한다. 렌더가 음성마다 비교하므로 평균을 넘기면 작은 음성에서 거절될 수 있다.
 
-`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과의 `inputs`에 파일마다 ID와 그때의 `rightsStatus`, SHA-256이 남는다. 최종 영상 승인은 여기 적힌 파일을 찾아 남은 값이 아니라 지금 권리로 판정하고, `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 지금은 [2차 확인의 조회](#2차-확인의-조회)가 그 이유를 보여 준다. 줄 음성은 상업 이용 판정(`NarrationCommercialUse`)도 함께 통과해야 하고, 그 판정을 연결하기 전까지는 앱이 만든 음성을 쓴 완성본을 모두 막는다.
+`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과의 `inputs`에 파일마다 ID와 그때의 `rightsStatus`, SHA-256이 남는다. 최종 영상 승인은 여기 적힌 파일을 찾아 남은 값이 아니라 지금 권리로 판정하고, `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. [2차 확인의 조회](#2차-확인의-조회)가 그 이유를 보여 준다. 음악과 효과음은 소리의 권리 기록으로 판정한다. 줄 음성은 상업 이용 판정(`NarrationCommercialUse`)도 함께 통과해야 한다.
 
 렌더가 끝나면 아래를 검사하고, 하나라도 어긋나면 이유를 모두 적고 결과를 내보내지 않는다.
 
