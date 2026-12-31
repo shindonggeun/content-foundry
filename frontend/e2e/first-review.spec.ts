@@ -51,7 +51,7 @@ async function open(page: Page) {
       production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
       scenes: scenes.map(({ sceneId, seq }, index) => ({
         sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0 })),
-      problems: server.problems, acceptanceEnabled: !server.off,
+      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: !server.off,
       currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status } : null,
     } });
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {

@@ -69,7 +69,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
         const assetId = server.clips[index]!;
         return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark };
       }),
-      problems: server.problems, currentProduction: current(), acceptanceEnabled: server.enabled,
+      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, currentProduction: current(), acceptanceEnabled: server.enabled,
     };
     for (const name of server.strip) delete body[name];
     return reply(200, body);
