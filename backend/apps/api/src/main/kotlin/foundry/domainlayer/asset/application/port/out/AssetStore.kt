@@ -18,6 +18,9 @@ interface AssetStore {
     /** 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(assetId: UUID, userId: UUID): Asset?
 
+    /** 트랜잭션이 끝날 때까지 다른 변경과 삭제를 막고 읽는다. 이 채널의 파일이 아니면 null. */
+    fun lock(channelId: UUID, assetId: UUID): Asset?
+
     /** READY 를 최근에 확정한 것부터 [after] 다음 자리에서 [limit] 개까지. */
     fun findReady(
         channelId: UUID,

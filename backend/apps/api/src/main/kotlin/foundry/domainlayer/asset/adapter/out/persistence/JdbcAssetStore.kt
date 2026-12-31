@@ -96,6 +96,13 @@ class JdbcAssetStore(private val jdbc: JdbcClient) : AssetStore {
         .query { rs, _ -> rs.toAsset() }
         .optional().getOrNull()
 
+    /** 연결은 막지 않는다. 앞 트랜잭션을 기다렸으면 PostgreSQL 이 바뀐 행을 다시 읽어 준다. */
+    override fun lock(channelId: UUID, assetId: UUID): Asset? = jdbc
+        .sql("SELECT $ASSET_COLUMNS FROM assets a WHERE a.channel_id = ? AND a.id = ? FOR NO KEY UPDATE")
+        .params(channelId, assetId)
+        .query { rs, _ -> rs.toAsset() }
+        .optional().getOrNull()
+
     override fun findReady(
         channelId: UUID,
         kind: AssetKind?,

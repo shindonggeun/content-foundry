@@ -6,6 +6,12 @@ import java.util.UUID
 enum class AssetReferenceKind {
     SCENE_VIDEO, MUSIC, EFFECT, RIGHTS_EVIDENCE, SOUND_PLAN,
 
+    /** 이 영상의 마지막 권리 기록이다. 앞 기록은 따로 세지 않는다. 거둔 뒤에도 센다. */
+    ASSET_RIGHTS,
+
+    /** 이 파일을 증빙으로 쓴 영상 권리 기록이다. 앞 기록도 센다. */
+    ASSET_RIGHTS_EVIDENCE,
+
     /** 줄 음성의 ID다. 다시 쓰는 트랙은 여럿일 수 있고 지금 쓰는 트랙이 없어도 센다. */
     NARRATION_LINE,
 
