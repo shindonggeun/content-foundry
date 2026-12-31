@@ -87,7 +87,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 | --- | --- | --- |
 | `SCENE_VISUAL_MISSING` | 배치 | 장면에 쓸 그림이나 영상이 없거나, 앱이 만들 수 있는 길이보다 긴 장면이다 |
 | `SCENE_VOICE_UNCHECKED` | 배치 | 장면 영상의 목소리를 쓰는 제작인데 목소리를 듣고 확인한 영상이 아니다 |
-| `NARRATION_UNUSABLE` | 배치 | 앱이 만든 음성으로 시각을 정할 수 없다. 음성이 없거나 계획과 다른 줄이 있거나, 음성을 이은 길이가 60초를 넘는다. 넘는 것은 장면 번호가 없다 |
+| `NARRATION_UNUSABLE` | 배치 | 앱이 만든 음성으로 시각을 정할 수 없다. 음성이 없거나 계획과 다른 줄이 있거나, 음성을 이은 길이가 60초를 넘는다. 넘으면 번호 없는 것과 넘긴 장면이 함께 나온다 |
 | `CAPTION_INVALID` | 배치 | 자막의 글자 수나 줄 수가 규칙과 다르거나 보이는 시간이 한 프레임보다 짧다 |
 | `SCENE_COUNT_INVALID` | 배치 | 장면이 없거나 60개를 넘는다 |
 | `VIDEO_TOO_LONG` | 배치 | 승인한 장면 길이의 합이 60초를 넘는다 |
