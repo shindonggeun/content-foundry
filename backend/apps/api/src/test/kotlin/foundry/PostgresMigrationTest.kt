@@ -10,12 +10,15 @@ import foundry.global.hash.sha256Hex
 import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
+import foundry.support.TestPostgres
 import foundry.support.TestUser
 import foundry.support.approvedSettings
+import foundry.support.blocksAnother
 import foundry.support.count
 import foundry.support.randomKey
 import foundry.support.randomSlug
 import foundry.support.readTopicManifest
+import org.awaitility.Awaitility.await
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.FlywayException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -30,14 +33,16 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.PlatformTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.node.ObjectNode
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -987,6 +992,89 @@ class PostgresMigrationTest @Autowired constructor(
         writePrevious()
         assertEquals(6, jdbc.count("$schema.approvals WHERE approved_topic_id IS NULL"))
         assertEquals(2, jdbc.count("$schema.jobs WHERE script_approval_id IS NOT NULL"))
+    }
+
+    /** V43 은 approvals 의 CHECK 를 바꾸고 renders 를 가리키는 FK 를 더한다. 네 종류의 승인과 제작, 완성본이 있어도 적용돼야 한다. */
+    @Test
+    fun `approvals and renders written by the previous version still fit after V43`() = inSchema { schema, migrate ->
+        migrate("42")
+        lateinit var channel: UUID
+        lateinit var render: UUID
+        fun writePrevious() = using(schema) {
+            channel = channel()
+            val topic = topic(channel)
+            val content = contentRow(channel, topic).also { insert("contents", it) }["id"] as UUID
+            val revision = revision(channel, content)
+            jdbc.sql("UPDATE contents SET current_revision_id = ? WHERE id = ?").params(revision, content).update()
+            insertResearch(channel, topic, 1, UUID.randomUUID())
+            fun approve(kind: String, no: Int = 1, decision: String = "APPROVE"): UUID {
+                val column = mapOf("TOPIC" to "approved_topic_id", "EVIDENCE" to "topic_id").getOrDefault(kind, "revision_id")
+                val subject = if (column == "revision_id") revision else topic
+                val row = approvalRow(channel, subject, user()) - "revision_id" +
+                    mapOf("kind" to kind, column to subject, "decision_no" to no, "decision" to decision)
+                insert("approvals", row)
+                return row["id"] as UUID
+            }
+            val approvals = listOf("TOPIC", "EVIDENCE", "SCRIPT", "PRODUCTION").associateWith { approve(it) }
+            val production = UUID.randomUUID()
+            insert(
+                "productions",
+                mapOf("id" to production, "channel_id" to channel, "content_id" to content, "revision_id" to revision, "production_no" to 1) +
+                    approvals.mapKeys { "${it.key.lowercase()}_approval_id" },
+            )
+            val job = job(channel) + mapOf(
+                "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+                "script_approval_id" to approvals["SCRIPT"], "type" to "RENDER_FINAL", "input" to Json("""{"productionId":"$production"}"""),
+            )
+            insert("jobs", job)
+            render = UUID.randomUUID()
+            val now = OffsetDateTime.now()
+            insert(
+                "assets",
+                mapOf(
+                    "id" to render, "channel_id" to channel, "kind" to "VIDEO", "media_type" to "video/mp4",
+                    "object_key" to "channels/$channel/assets/$render/original.mp4", "sha256" to "a".repeat(64), "size_bytes" to 1L,
+                    "duration_ms" to 5000, "source_mode" to "LOCAL", "rights_status" to "REVIEW_REQUIRED", "status" to "READY",
+                    "ready_at" to now, "expires_at" to now.plusDays(1),
+                ),
+            )
+            insert(
+                "renders",
+                mapOf(
+                    "id" to render, "channel_id" to channel, "production_id" to production, "job_id" to job["id"], "asset_id" to render,
+                    "timeline_sha256" to "b".repeat(64), "check_record" to Json("{}"),
+                ),
+            )
+            approvals.keys.forEach { approve(it, no = 2, decision = "REJECT") }
+        }
+        writePrevious()
+        val before = channel to render
+        migrate("43")
+        writePrevious()
+        assertEquals(16, jdbc.count("$schema.approvals WHERE render_id IS NULL"))
+        // 앞 버전이 만든 완성본도 승인할 수 있다
+        listOf(before, channel to render).forEach { (channel, render) ->
+            using(schema) {
+                insert("approvals", approvalRow(channel, render, user()) + mapOf("kind" to "FINAL_VIDEO", "revision_id" to null, "render_id" to render))
+            }
+        }
+    }
+
+    /** 완성본을 적는 worker 는 승인을 읽은 뒤 완성본을 넣는다. V43 이 renders 를 먼저 잠그면 서로를 기다린다. */
+    @Test
+    fun `V43 does not hold the renders while it waits for the approvals`() = inSchema { schema, migrate ->
+        migrate("42")
+        TestPostgres.connect().use { worker ->
+            worker.autoCommit = false
+            worker.createStatement().execute("SELECT 1 FROM $schema.approvals")
+            val migration = CompletableFuture.runAsync { migrate("43") }
+            await().atMost(Duration.ofSeconds(10)).until { worker.blocksAnother() }
+            // 완성본을 넣을 때 잡는 잠금이다. migration 이 쥐고 있으면 기다리지 않고 실패한다
+            worker.createStatement().execute("LOCK TABLE $schema.renders IN ROW EXCLUSIVE MODE NOWAIT")
+            worker.commit()
+            migration.join()
+        }
+        assertEquals(0, jdbc.count("$schema.approvals WHERE render_id IS NOT NULL"))
     }
 
     /** P3-34. 방식을 모르는 이전 앱의 저장이 고른 방식을 지우면 다음 승인이 틀린 방식으로 고정된다. */

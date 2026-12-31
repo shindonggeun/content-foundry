@@ -139,7 +139,7 @@ class VideoRendersTest @Autowired constructor(
         assertEquals(request.assetId, stored.assetId)
         assertEquals(
             setOf("scene-1.png:${image.sha256}", "voice-1.wav:${voice.sha256}"),
-            record(stored)["inputs"].values().map { it.stringValue() }.toSet(),
+            FakeRenderer.inputFiles(record(stored)["inputs"]).toSet(),
         )
         assertEquals("plan-1", record(stored)["soundPlanId"].stringValue())
         assertEquals(stored.video.sha256, sha256Hex(stored.bytes()))
@@ -299,7 +299,7 @@ class VideoRendersTest @Autowired constructor(
         }
         assertEquals(1, opened.count { it == song.file.key })
         assertEquals(planned.assetId to false, stored.assetId to record(stored)["encoded"].booleanValue())
-        assertEquals("${song.file.assetId}.mp3:${song.sha256}", record(stored)["inputs"].values().map { it.stringValue() }.single { ".mp3" in it })
+        assertEquals("${song.file.assetId}.mp3:${song.sha256}", FakeRenderer.inputFiles(record(stored)["inputs"]).single { ".mp3" in it })
         assertEquals(RightsStatus.CLEARED, stored.rightsStatus)
 
         jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(song.file.assetId).update()

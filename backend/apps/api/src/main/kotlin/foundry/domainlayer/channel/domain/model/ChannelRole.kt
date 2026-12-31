@@ -40,4 +40,7 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
 
     /** 대본과 장면의 승인과 반려 */
     APPROVE_SCRIPT(ChannelRole.REVIEWER),
+
+    /** 완성본의 승인과 반려 */
+    APPROVE_FINAL_VIDEO(ChannelRole.REVIEWER),
 }

@@ -105,6 +105,25 @@ class ContentStateTest {
         }
     }
 
+    /** P3-56. 반려하면 1차 확인을 다시 받을 수 있는 자리로 간다. 앞으로 가는 것이 아니라 전이 표에는 없다. */
+    @Test
+    fun `the final video is decided only while it waits for the review`() {
+        val decided = ContentState.entries.associateWith { state -> ApprovalDecision.entries.map(state::afterFinalVideoDecision) }
+        assertEquals(
+            mapOf(ContentState.REVIEW_REQUIRED to listOf(ContentState.APPROVED, ContentState.ASSETS_PENDING)),
+            decided.filterValues { it != listOf(null, null) },
+        )
+        assertTrue(ContentState.REVIEW_REQUIRED.canMoveTo(ContentState.APPROVED))
+        assertEquals(ContentState.RENDER_READY, ContentState.ASSETS_PENDING.afterFirstReview())
+    }
+
+    /** P3-56. 이 밖의 상태에 남은 최종 영상 승인은 거둔 것이다. */
+    @Test
+    fun `the final video stays approved from its approval to the publication`() {
+        val approved = listOf("APPROVED", "UPLOAD_PRIVATE_PENDING", "PRIVATE_UPLOADED", "PUBLISH_APPROVAL_REQUIRED", "SCHEDULED", "PUBLISHED")
+        assertEquals(approved, ContentState.entries.filter { it.isFinalVideoApproved() }.map { it.name })
+    }
+
     private val revision = RevisionSummary(UUID.randomUUID(), 1, "제목", 1, "0".repeat(64), Instant.EPOCH, claims = null)
 
     private fun content(state: ContentState, archivedAt: Instant? = null) = Content(

@@ -8,6 +8,7 @@ import foundry.domainlayer.render.domain.model.FinalTimeline
 import foundry.domainlayer.render.domain.model.RenderInput
 import foundry.domainlayer.render.domain.model.TimelineProblem
 import foundry.domainlayer.render.domain.model.TimelineRejectedException
+import foundry.domainlayer.render.domain.model.sceneVideos
 import foundry.domainlayer.render.domain.model.timelineWithClipVoices
 import foundry.domainlayer.render.domain.model.timelineWithNarration
 import foundry.domainlayer.speech.application.service.NarrationTimingService
@@ -33,14 +34,14 @@ class ProductionTimelines(private val inputs: RenderInputReader, private val tim
         channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?,
         generated: Map<UUID, UUID> = emptyMap(), maxGeneratedMs: Int? = null,
     ): FinalTimeline {
-        fun videoOf(scene: ProductionScene) = scene.clip?.assetId ?: generated[scene.id]?.takeIf { narrationTrackId != null }
-        val videos = scenes.mapNotNull(::videoOf).distinct()
-        val files = if (videos.isEmpty()) emptyMap() else inputs.find(channelId, videos).associateBy { it.assetId }
-        val placed = scenes.map {
+        val videos = sceneVideos(scenes, generated, narrated = narrationTrackId != null)
+        val used = videos.mapNotNull { it.assetId }.distinct()
+        val files = if (used.isEmpty()) emptyMap() else inputs.find(channelId, used).associateBy { it.assetId }
+        val placed = scenes.zip(videos) { scene, video ->
             FinalScene(
-                it.id, it.approvedMs, it.caption, it.narration,
-                visual = files[videoOf(it)], voiceChecked = it.clip?.voiceChecked == true,
-                maxGeneratedMs = maxGeneratedMs.takeIf { _ -> it.clip == null && narrationTrackId != null },
+                scene.id, scene.approvedMs, scene.caption, scene.narration,
+                visual = files[video.assetId], voiceChecked = scene.clip?.voiceChecked == true,
+                maxGeneratedMs = maxGeneratedMs.takeIf { scene.clip == null && narrationTrackId != null },
             )
         }
         if (narrationTrackId == null) return timelineWithClipVoices(placed, captionPresetId)
