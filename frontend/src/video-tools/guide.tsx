@@ -5,7 +5,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getSceneVideos } from '@/api/scene-video-links';
 import type { VideoToolInfo } from '@/api/video-tools';
 import { UUID } from '@/components/asset-view';
@@ -14,6 +14,7 @@ import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
 import { useSession } from '@/session/auth-gate';
 import { ClipPlanPanel } from './clip-plan-panel';
+import { DescribeScenes } from './describe-scenes';
 import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
 import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
@@ -37,6 +38,9 @@ export function SceneVideoGuide() {
 
 const guideKey = (userId: string, contentId: string) => ['scene-video-guide', userId, contentId] as const;
 
+/** 저장한 뒤 화면이 새 대본으로 바뀌며 잃은 포커스를 결과 안내로 옮긴다. */
+const focusOnMount = (element: HTMLElement | null) => element?.focus();
+
 function Guide({ contentId, userId }: { contentId: string; userId: string }) {
   const client = useQueryClient();
   const { data, error, isPending, isFetching, refetch } = useQuery({
@@ -45,6 +49,7 @@ function Guide({ contentId, userId }: { contentId: string; userId: string }) {
     refetchOnWindowFocus: false,
   });
 
+  const [described, setDescribed] = useState<{ revisionId: string; count: number }>();
   const revisionId = data?.revision.revisionId;
   const refreshGuide = useCallback(() => {
     void refetch({ cancelRefetch: false });
@@ -71,8 +76,13 @@ function Guide({ contentId, userId }: { contentId: string; userId: string }) {
     {error && <p role="alert">{videoError(error)}</p>}
     {isPending && <p role="status">현재 대본과 영상 도구를 불러오는 중입니다.</p>}
     {data === null && !error && <p>저장한 대본이 없습니다. 대본을 먼저 저장하세요.</p>}
+    {described && described.revisionId === revisionId && <p key={revisionId} role="status" tabIndex={-1} ref={focusOnMount}>
+      장면 {described.count}개의 설명을 새 대본 버전으로 저장했습니다. 장면을 골라 프롬프트를 복사하세요.</p>}
     {data && !error && <Workspace key={data.revision.revisionId} guide={data} userId={userId} refreshing={isFetching}
-      refresh={refreshGuide} />}
+      refresh={refreshGuide} onDescribed={async saved => {
+        setDescribed(saved);
+        await refetch();
+      }} />}
     {error && <button className={button} type="button" disabled={isFetching} onClick={refreshGuide}>다시 불러오기</button>}
   </>;
 }
@@ -82,9 +92,10 @@ type WorkspaceProps = {
   userId: string;
   refreshing: boolean;
   refresh: () => void;
+  onDescribed: (saved?: { revisionId: string; count: number }) => Promise<unknown>;
 };
 
-function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
+function Workspace({ guide, userId, refreshing, refresh, onDescribed }: WorkspaceProps) {
   const { revision, tools, scenes } = guide;
   const client = useQueryClient();
   const links = useQuery({
@@ -135,14 +146,17 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
     reloadGuide: () => void client.invalidateQueries({ queryKey, exact: true }),
   });
 
+  const [describing, setDescribing] = useState(false);
   if (!current) return <p>이 대본에 장면이 없습니다.</p>;
-  const busy = refreshing || apply.isPending || remake.isPending;
+  const busy = refreshing || apply.isPending || remake.isPending || describing;
   const issues = apply.data?.filter(result => 'message' in result) ?? [];
   const applied = (apply.data?.length ?? 0) - issues.length;
   const { scene, video } = current;
   const from = outline?.scenes[scenes.indexOf(current)];
   const linked = progress?.byId.get(scene.sceneId)?.video;
 
+  // 목소리를 넣을 장면은 저장한 설명이 있어야 서버가 프롬프트를 만든다. 앱 음성은 제작안으로 초안을 바로 채운다.
+  const speaks = scenes.some(item => item.video?.prompt.audio);
   const plannedMs = scenes.reduce((sum, item) => sum + item.scene.durationMs, 0);
   const totals = voiceTotals(scenes.map(item => item.scene), voices);
 
@@ -206,6 +220,9 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
         </div>
       )}
     </>}
+    {outline && speaks && <DescribeScenes userId={userId} guide={guide} outline={outline}
+      links={progress ? { count: scenes.length - progress.remaining, etag: progress.status.etag } : undefined}
+      disabled={busy || links.isFetching} onSaving={setDescribing} onChanged={onDescribed} />}
     <section className={section} aria-labelledby="scene-details">
       <h2 className={sectionHeading} id="scene-details" tabIndex={-1}>장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
       <RemakeResult result={remake.isPending ? undefined : remake.data} sceneId={scene.sceneId} headingId="scene-details"
