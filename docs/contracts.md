@@ -340,7 +340,7 @@
 | 줄 음성 작업 | `POST /api/v1/revisions/{id}/narration-jobs` | 승인한 대본의 서로 다른 읽는 문구마다 작업 하나. DB 커밋 후 202와 작업 목록. 규칙은 위 [줄 음성 작업 접수](#줄-음성-작업-접수) |
 | 줄 계획 | `GET /api/v1/revisions/{id}/narration-plan` | 현재 대본의 자막 줄과 읽는 문구, 이미 있는 음성, 만들 수 없는 까닭. 저장하지 않음. 규칙은 위 [줄 계획 조회](#줄-계획-조회) |
 | 소재 수집 작업 | `POST /api/v1/channels/{id}/discovery-runs` | DB 커밋 후 202, job ID 및 상태 조회 경로 |
-| 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행할 worker는 아직 없음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
+| 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행은 조사 회차를 저장하는 데까지만 있음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
 | 조사 실행 | `GET /api/v1/topics/{id}/research-runs` | 조사 작업마다 단계와 결과, 보류한 이유와 남은 주장. 최근에 접수한 순서. 규칙은 아래 [조사 실행의 조회](#조사-실행의-조회) |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 근거를 승인할 때 보낼 값과 승인할 수 없는 이유. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
@@ -941,7 +941,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `POST /api/v1/topics/{id}/research-jobs`는 주제의 조사 작업(`TOPIC_RESEARCH`)을 접수한다([ADR-089](decisions.md)). `EDITOR`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 `{"subjectVersion": 0}`이고 요청할 때 본 가장 최근 조사 회차다. [조사 결과 조회](#조사-결과-조회)의 `latestRevision`이고 조사한 적이 없으면 0이다. 응답은 202 `{jobId, status, statusUrl}`이고 `Location`은 `statusUrl`과 같다.
 
-**지금은 접수까지만 있다.** 이 작업을 실행할 handler가 없어 접수한 작업은 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
+**아직 켜지 않는다.** 실행은 조사 회차를 저장하는 데까지만 있고 그 뒤 작업은 `FAILED`(`RESEARCH_STAGE_UNSUPPORTED`)로 끝난다. 조사를 켠 worker가 없으면 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
 
 1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
 2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
@@ -961,7 +961,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `GET /api/v1/topics/{id}/research-runs`는 주제의 조사 실행을 최근에 접수한 것부터 준다([ADR-092](decisions.md)). 채널 멤버면 볼 수 있고 쪽을 넘기는 방법은 다른 목록과 같다. 주제가 없거나 멤버가 아니면 같은 본문의 404다.
 
-**단계를 실행하는 worker는 아직 없다.** 지금 생기는 실행은 모두 `stage`가 `COLLECT`이고 결과가 null이다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
+**지금 실행은 `DRAFT`나 `REWRITE` 앞에서 멈춘다.** 그때 작업은 `FAILED`이고 결과는 null이며, 저장한 회차는 `researchRevision`에 남는다. 이어 갈 수 없거나 쓸 수 없는 답을 받으면 `HELD`로 끝난다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
 
 | 필드 | 값 |
 | --- | --- |
