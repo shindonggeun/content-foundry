@@ -84,6 +84,8 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         val stored = storage.open(FinalKey(workflow.channel, video, "mp4")).use { it.readAllBytes() }
         assertEquals("ftyp", stored.decodeToString(4, 8))
         assertEquals(2, workflow.jdbc.count("job_attempts WHERE job_id = ?", job))
+        // 채널에 음원이 없어 목소리만으로 만들고 이유를 남긴다
+        assertEquals(1, workflow.jdbc.count("renders WHERE asset_id = ? AND check_record ->> 'music' = 'NO_USABLE_TRACK'", video))
     }
 
     /** 화면이 보여 준 값을 그대로 보낸다. */

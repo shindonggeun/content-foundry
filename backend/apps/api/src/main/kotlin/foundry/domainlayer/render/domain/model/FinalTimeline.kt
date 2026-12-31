@@ -38,13 +38,18 @@ class FinalScene(
 /** 타임라인에 적는 파일 하나. [rightsStatus] 는 파일의 권리보다 나쁠 수 있다. */
 data class TimelineFile(
     val assetId: UUID, val kind: AssetKind, val extension: String, val sha256: String, val durationMs: Int?, val rightsStatus: RightsStatus,
-)
+) {
+    constructor(input: RenderInput) :
+        this(input.assetId, input.kind, input.extension, input.sha256, input.durationMs, input.rightsStatus)
+
+    val fileName: String get() = renderFileName(assetId, extension)
+}
 
 data class PlacedScene(val startMs: Int, val endMs: Int, val assetId: UUID, val usesClipVoice: Boolean)
 
 data class PlacedCaption(val startMs: Int, val endMs: Int, val text: String, val voiceAssetId: UUID? = null)
 
-/** 완성본 한 편의 배치. 배경 음악과 효과음은 소리 계획이 따로 더한다. */
+/** 완성본 한 편의 배치. 배경 음악과 효과음의 자리는 소리 계획에 따로 있고, 여기에는 그 파일만 더한다. */
 data class FinalTimeline(
     val captionPresetId: String,
     val durationMs: Int,
@@ -53,6 +58,10 @@ data class FinalTimeline(
     val captions: List<PlacedCaption>,
 ) {
     val fps: Int get() = FPS
+
+    /** 소리 계획이 쓰는 파일을 더한다. 파일마다 한 번만 적는다. */
+    fun withSounds(sounds: List<RenderInput>): FinalTimeline =
+        copy(files = (files + sounds.map(::TimelineFile)).distinctBy { it.assetId })
 }
 
 /** [sceneNo] 는 1부터 센 장면 번호다. null 이면 영상 전체의 문제다. */
@@ -116,8 +125,7 @@ private fun build(
     }
     // 같은 파일을 두 장면이 쓰면 한 번만 적는다. 렌더는 겹친 ID 를 거절한다
     val visuals = scenes.mapNotNull { it.visual }
-    val files = (visuals.map { TimelineFile(it.assetId, it.kind, it.extension, it.sha256, it.durationMs, it.rightsStatus) } + voices)
-        .distinctBy { it.assetId }
+    val files = (visuals.map(::TimelineFile) + voices).distinctBy { it.assetId }
     if (files.size > MAX_FILES) problems += TimelineProblem(null, "파일은 ${MAX_FILES}개까지입니다. 지금 ${files.size}개입니다")
     if (problems.isNotEmpty()) throw TimelineRejectedException(problems.sortedBy { it.sceneNo ?: 0 })
 

@@ -7,10 +7,10 @@ import {performance} from 'node:perf_hooks';
 import {bundle} from '@remotion/bundler';
 import {openBrowser, renderMedia, renderStill, selectComposition} from '@remotion/renderer';
 import {VERSION} from 'remotion/version';
-import {assertSceneVoices, assertVoicesAboveMusic} from './audio-levels.ts';
+import {assertSceneVoices, assertVoicesAboveMusic, quietestVoiceLufs} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
 import {resolveTimeline, type RenderSoundPlan} from './sound-plan.ts';
-import {problemsOf, type Problem} from './problems.ts';
+import {isEnvironmentFailure, problemsOf, type Problem} from './problems.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
 import {assertVideosFillScenes, prepareInputs} from './render-inputs.ts';
 import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
@@ -30,13 +30,6 @@ export class RenderRejectedError extends Error {
   }
 }
 
-/** 디스크가 찼거나 FFmpeg 이 강제로 끝났으면 입력의 문제가 아니다. */
-export function isEnvironmentFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const {errno, signal, cause} = error as NodeJS.ErrnoException & {signal?: string};
-  return typeof errno === 'number' || Boolean(signal) || isEnvironmentFailure(cause);
-}
-
 /** 입력을 검사하다 난 오류를 거절로 바꾼다. 다시 하면 될 수 있는 오류는 그대로 둔다. */
 export async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
   try {
@@ -44,6 +37,23 @@ export async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
   } catch (cause) {
     if (isEnvironmentFailure(cause)) throw cause;
     throw new RenderRejectedError('INPUT', cause instanceof Error ? cause.message : String(cause), problemsOf(cause), {cause});
+  }
+}
+
+/** 소리 계획의 narrationLufs 를 잰다. 파일은 렌더와 같은 검사를 거친다. 번들과 브라우저는 띄우지 않는다. */
+export async function measureVoices(
+  outputDir: string, {timelineJson, inputDir}: Pick<RenderRequest, 'timelineJson' | 'inputDir'>,
+): Promise<{narrationLufs: number | null}> {
+  const stage = await createStage(outputDir);
+  try {
+    return await rejecting(async () => {
+      const {timeline} = resolveTimeline(timelineJson);
+      if (!timeline.assets) throw new Error('Timeline has no scenes to measure');
+      await prepareInputs(timeline.assets, inputDir, stage, timeline.tracks);
+      return {narrationLufs: await quietestVoiceLufs(timeline, stage)};
+    });
+  } finally {
+    await removeStage(stage, outputDir);
   }
 }
 

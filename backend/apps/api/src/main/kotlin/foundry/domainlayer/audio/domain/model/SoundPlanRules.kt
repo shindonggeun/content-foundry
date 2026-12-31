@@ -3,6 +3,7 @@ package foundry.domainlayer.audio.domain.model
 import foundry.global.hash.stableHash
 import java.time.Instant
 import java.util.UUID
+import kotlin.math.ceil
 
 /** 내레이션이 음악보다 이만큼 크게 들리게 한다. 렌더는 12 LU 보다 작으면 거절한다(ADR-044). */
 const val TARGET_VOICE_OVER_MUSIC_LU = 15
@@ -19,11 +20,11 @@ private const val MAX_EMPHASES = 60
 
 /** 계획할 수 없는 이유. 이름은 `transitionStartsMs/0` 처럼 앞의 `/` 를 뺀 JSON Pointer 다. 문제가 없으면 비어 있다. */
 fun SoundPlanRequest.problems(): Map<String, String> = buildMap {
-    if (mood.length > MOOD_MAX_LENGTH || !MOOD.matches(mood)) put("mood", "형식이 올바르지 않습니다")
+    if (mood != null && (mood.length > MOOD_MAX_LENGTH || !MOOD.matches(mood))) put("mood", "형식이 올바르지 않습니다")
     if (durationMs !in PLAN_DURATION_MS) {
         put("durationMs", "${PLAN_DURATION_MS.first}~${PLAN_DURATION_MS.last}ms 여야 합니다")
     }
-    if (narrationLufs !in NARRATION_LUFS) {
+    if (narrationLufs != null && narrationLufs !in NARRATION_LUFS) {
         put("narrationLufs", "${NARRATION_LUFS.first}~${NARRATION_LUFS.last} LUFS 여야 합니다")
     }
     fun check(name: String, starts: List<Int>, maxCount: Int, first: Int) {
@@ -37,12 +38,12 @@ fun SoundPlanRequest.problems(): Map<String, String> = buildMap {
     check("emphasisStartsMs", emphasisStartsMs, MAX_EMPHASES, first = 0)
 }
 
-/** 입력 해시 `sound-plan-v1`. 고르는 규칙이나 음량을 바꾸면 접두어를 올려 저장된 계획을 다시 쓰지 않게 한다. */
+/** 입력 해시 `sound-plan-v1`. 고르는 규칙이나 음량을 바꾸면 접두어를 올려 저장된 계획을 다시 쓰지 않게 한다. 비운 값은 빈 글자로 적는다. */
 fun soundPlanInputHash(request: SoundPlanRequest): String {
     val parts = buildList {
         add("sound-plan-v1")
-        addAll(listOf("mood", request.mood, "durationMs", "${request.durationMs}"))
-        addAll(listOf("narrationLufs", "${request.narrationLufs}"))
+        addAll(listOf("mood", request.mood.orEmpty(), "durationMs", "${request.durationMs}"))
+        addAll(listOf("narrationLufs", request.narrationLufs?.toString().orEmpty()))
         addAll(listOf("transitionStartsMs", "${request.transitionStartsMs.size}"))
         addAll(request.transitionStartsMs.map { "$it" })
         addAll(listOf("emphasisStartsMs", "${request.emphasisStartsMs.size}"))
@@ -53,6 +54,15 @@ fun soundPlanInputHash(request: SoundPlanRequest): String {
 
 fun musicGainDb(narrationLufs: Int, musicLufs: Int): Int =
     (narrationLufs - TARGET_VOICE_OVER_MUSIC_LU - musicLufs).coerceIn(GAIN_DB)
+
+/**
+ * 렌더가 [music] 이 목소리를 가린다고 거절했을 때 다시 계획할 입력. 모자란 크기 [shortLu] 를 올림해 그만큼 낮춘다.
+ * 크기를 모르거나 그만큼 낮출 수 없으면 음악 없이 계획한다.
+ */
+fun SoundPlanRequest.quieter(music: PlannedSound, shortLu: Double?): SoundPlanRequest {
+    val cut = shortLu?.let { ceil(it).toInt() }?.takeIf { music.gainDb - it in GAIN_DB }
+    return copy(narrationLufs = cut?.let { narrationLufs?.minus(it) }?.takeIf { it in NARRATION_LUFS })
+}
 
 /**
  * 이 콘텐츠가 쓰던 [previous] 를 유지하고, 없으면 쓴 지 가장 오래된 것을 고른다. 쓴 적이 없는 것이 가장 앞이다.

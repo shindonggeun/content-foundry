@@ -27,6 +27,13 @@ export class ProblemsError extends Error {
   }
 }
 
+/** 디스크가 찼거나 FFmpeg 이 강제로 끝났으면 입력의 문제가 아니다. */
+export function isEnvironmentFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const {errno, signal, cause} = error as NodeJS.ErrnoException & {signal?: string};
+  return typeof errno === 'number' || Boolean(signal) || isEnvironmentFailure(cause);
+}
+
 /** 원인을 남겨야 디스크 부족이나 강제로 끝난 FFmpeg 을 거절과 구별한다. */
 export function unusableFile(cause: unknown, sceneNo?: number): ProblemsError {
   const message = cause instanceof Error ? cause.message : String(cause);

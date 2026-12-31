@@ -13,11 +13,13 @@ import foundry.global.hash.sha256Hex
 import foundry.support.Contracts
 import foundry.support.FakeRenderer
 import foundry.support.FakeRenderer.Scenario
+import foundry.support.ReviewedProduction
 import foundry.support.eventually
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -64,6 +66,8 @@ class RemotionEngineTest {
             it.render(timeline(scenario), soundPlan)
         }
 
+    private fun results() = jobs.listDirectoryEntries("render-*").single().resolve("out").listDirectoryEntries().map { it.name }.toSet()
+
     private fun record(video: RenderedVideo) = Contracts.json.readTree(video.recordJson)
 
     @AfterEach
@@ -87,12 +91,16 @@ class RemotionEngineTest {
         }
     }
 
-    /** 적용한 뒤의 타임라인 해시는 알 수 없으므로 계획의 ID 만 비교한다. */
+    /** 적용한 뒤의 타임라인 해시는 알 수 없으므로 계획의 ID 를 비교하고, 해시는 실행기가 적은 것을 돌려준다. */
     @Test
     fun `소리 계획을 주면 그 계획으로 만든 결과만 받는다`() {
-        val plan = """{"id":"plan-1","music":null,"effects":[]}"""
-        assertEquals("plan-1", record(engine().render(Scenario.SUCCEED, plan))["soundPlanId"].stringValue())
-        assertThrows(RenderFailedException::class.java) { engine().render(Scenario.WRONG_SOUND_PLAN, plan) }
+        val video = engine().render(Scenario.SUCCEED, PLAN)
+        assertEquals("plan-1", record(video)["soundPlanId"].stringValue())
+        assertEquals(record(video)["timelineSha256"].stringValue(), video.timelineSha256)
+        assertNotEquals(sha256Hex(timeline(Scenario.SUCCEED).toByteArray()), video.timelineSha256)
+        listOf(Scenario.WRONG_SOUND_PLAN, Scenario.WRONG_TIMELINE).forEach {
+            assertThrows(RenderFailedException::class.java) { engine().render(it, PLAN) }
+        }
         val rejected = assertThrows(RenderRejectedException::class.java) { engine().render(Scenario.SUCCEED, "{}") }
         assertEquals(RejectedStage.INPUT, rejected.stage)
     }
@@ -107,6 +115,46 @@ class RemotionEngineTest {
         assertEquals(sha256Hex(existing) to false, video.sha256 to record(video)["encoded"].booleanValue())
         assertThrows(RenderFailedException::class.java) {
             engine().render(Scenario.REENCODE_EXISTING) { it.addExisting(existing.inputStream()) }
+        }
+    }
+
+    @Test
+    fun `목소리를 잰 폴더에서 이어서 렌더한다`() {
+        engine().use(0) { workspace ->
+            workspace.addInput("voice-1.wav", "음성".byteInputStream())
+            assertEquals(FakeRenderer.VOICE_LUFS, workspace.measureVoices(timeline(Scenario.SUCCEED)))
+            val video = workspace.render(timeline(Scenario.SUCCEED), PLAN)
+            assertEquals(1, record(video)["inputs"].size())
+            assertEquals(setOf("video.json", "video.mp4"), results())
+        }
+        assertEquals(null, engine().use(0) { it.measureVoices(timeline(Scenario.NO_VOICE)) })
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["LOUD_VOICE", "FRACTIONAL_VOICE", "TEXT_VOICE"])
+    fun `믿을 수 없는 음량은 받지 않는다`(scenario: Scenario) {
+        val failed = assertThrows(RenderFailedException::class.java) { engine().use(0) { it.measureVoices(timeline(scenario)) } }
+        assertTrue(failed.message!!.contains("목소리의 음량"), failed.message)
+    }
+
+    @Test
+    fun `재다가 거절되거나 죽으면 렌더와 같이 알린다`() {
+        val rejected = assertThrows(RenderRejectedException::class.java) {
+            engine().use(0) { it.measureVoices(timeline(Scenario.REJECT_INPUT)) }
+        }
+        assertEquals(RejectedStage.INPUT, rejected.stage)
+        assertThrows(RenderFailedException::class.java) { engine().use(0) { it.measureVoices(timeline(Scenario.CRASH)) } }
+    }
+
+    /** 앞의 거절이나 계획, 저장한 완성본이 남으면 다른 입력의 결과를 이 입력의 것으로 받는다. */
+    @Test
+    fun `거절된 뒤에 다시 렌더하면 앞의 것을 이어 쓰지 않는다`() {
+        engine().use(0) { workspace ->
+            workspace.addExisting(ReviewedProduction.CLIP.inputStream())
+            assertThrows(RenderRejectedException::class.java) { workspace.render(timeline(Scenario.REJECT_INPUT), PLAN) }
+            val video = workspace.render(timeline(Scenario.SUCCEED), null)
+            assertEquals(true to false, record(video)["encoded"].booleanValue() to record(video).has("soundPlanId"))
+            assertEquals(setOf("video.json", "video.mp4"), results())
         }
     }
 
@@ -304,5 +352,9 @@ class RemotionEngineTest {
         assertEquals(setOf("render-new", "other"), jobs.listDirectoryEntries().map { it.name }.toSet())
         assertTrue(outside.exists())
         fresh.toFile().deleteRecursively()
+    }
+
+    private companion object {
+        const val PLAN = """{"id":"plan-1","music":null,"effects":[]}"""
     }
 }

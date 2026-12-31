@@ -4,6 +4,10 @@ import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
 import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.application.service.AssetRetentionCheck
 import foundry.domainlayer.asset.application.service.GeneratedAssets
+import foundry.domainlayer.asset.application.service.GeneratedFile
+import foundry.domainlayer.asset.domain.model.ImportFormat
+import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.audio.application.service.SoundPlanService
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ProductionSettingsService
@@ -25,11 +29,13 @@ import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.RenderJob
+import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.render.adapter.out.remotion.RemotionEngine
 import foundry.domainlayer.render.application.port.out.RenderEngine
 import foundry.domainlayer.render.application.port.out.RenderInputReader
 import foundry.domainlayer.render.application.port.out.RenderStore
 import foundry.domainlayer.render.application.port.out.RenderWorkspace
+import foundry.domainlayer.render.domain.model.MusicUse
 import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderProblem
 import foundry.domainlayer.render.domain.model.RenderProblemCode
@@ -37,11 +43,14 @@ import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderedVideo
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.global.hash.sha256Hex
 import foundry.support.Contracts
 import foundry.support.FakeRenderer
 import foundry.support.ReviewedProduction
 import foundry.support.StorageApiTest
+import foundry.support.addAsset
 import foundry.support.addChannel
+import foundry.support.addClearedUntil
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.blocksAnother
@@ -55,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.BeanFactory
@@ -71,7 +81,10 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
-/** P3-44: 접수한 제작 하나가 어디에서 멈추거나 무엇이 바뀌어도 완성본은 하나이고, 확인한 것과 다른 완성본은 남지 않는다. */
+/**
+ * P3-44: 접수한 제작 하나가 어디에서 멈추거나 무엇이 바뀌어도 완성본은 하나이고, 확인한 것과 다른 완성본은 남지 않는다.
+ * P3-49: 권리가 유효한 음악과 효과음을 넣고, 넣을 수 없으면 음악 없이 완성하며 이유를 남긴다.
+ */
 @StorageApiTest
 class FinalRenderHandlerTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -79,6 +92,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     private val transactions: TransactionTemplate,
     private val productions: Productions,
     private val timelines: ProductionTimelines,
+    private val sounds: SoundPlanService,
     private val contents: RenderingContent,
     private val renders: RenderStore,
     private val inputs: RenderInputReader,
@@ -93,7 +107,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     outbox: OutboxStore,
     passwords: PasswordHasher,
 ) {
-    /** 렌더하는 동안 생기는 변화와 작업에 남는 이유. */
+    /** 작업하는 동안 생기는 변화와 작업에 남는 이유. */
     enum class Change(val code: String, val apply: FinalRenderHandlerTest.() -> Unit) {
         VIDEO_REPLACED("PRODUCTION_SUPERSEDED", { reviewed.link(reviewed.scenes[0]) }),
         EVIDENCE_REJECTED("PRODUCTION_SUPERSEDED", { reviewed.decideEvidence(ApprovalDecision.REJECT) }),
@@ -120,7 +134,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     private lateinit var reviewed: ReviewedProduction
     private lateinit var production: Production
 
-    /** 렌더하러 들어온 횟수. */
+    /** 렌더한 횟수. */
     private var rendered = 0
     private var rounds = 0
 
@@ -168,13 +182,144 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(listOf(approved.values, changed).map { it.captionPresetId }, timelineJsons.map(::captionPreset))
     }
 
+    /** 목소리는 -18 LUFS 이고 음악은 -17 LUFS 다. 15 LU 아래로 낮추면 -16 dB 다. */
+    @Test
+    fun `music and a sound at each scene change join the voices`() {
+        val music = track()
+        val transition = track("TRANSITION", durationMs = 800)
+        track("EMPHASIS", durationMs = 300)
+        val job = accepted()
+        run(job)
+        assertEquals("INCLUDED", record("music"))
+        assertEquals(listOf(Sound("MUSIC", music, 0, -16), Sound("EFFECT", transition, 5000, -12)), lastPlan())
+        assertEquals(1, plans())
+        val plan = jdbc.sql("SELECT id FROM sound_plans WHERE content_id = ?").param(reviewed.content).query(UUID::class.java).single()
+        assertEquals("$plan", record("soundPlanId"))
+        assertEquals(4, jdbc.count("renders r, jsonb_array_elements(r.check_record -> 'inputs') WHERE r.production_id = ?", production.id))
+        // 승인 대상에 넣을 해시는 소리까지 더한 것이다
+        val sha256 = jdbc.sql("SELECT timeline_sha256 FROM renders WHERE production_id = ?").param(production.id).query(String::class.java).single()
+        assertEquals(record("timelineSha256"), sha256)
+        assertEquals(1, jdbc.count("assets WHERE channel_id = ? AND source_note = ?", channel, "완성본 타임라인 $sha256"))
+        val audit = "audit_log WHERE action = 'SOUND_PLAN_RECORDED' AND entity_id = ? AND actor_id = ? AND trace_id = ?"
+        assertEquals(1, jdbc.count(audit, plan, owner.id, job.traceId))
+        assertEquals(true, AssetReferenceKind.SOUND_PLAN in references(music))
+        assertEquals(true, AssetReferenceKind.SOUND_PLAN in references(transition))
+    }
+
+    @Test
+    fun `sounds that cannot be used leave the voices alone`() {
+        track(rights = null)
+        listOf("MUSIC", "TRANSITION").forEach { track(it, rights = "now() - interval '1 hour'") }
+        track(durationMs = 11_999)
+        run(accepted())
+        assertEquals("NO_USABLE_TRACK", record("music"))
+        assertEquals(emptyList<Sound>(), lastPlan())
+        assertEquals(1 to ContentState.REVIEW_REQUIRED, rendered to state())
+    }
+
+    /** 음량을 재지 못하면 음악을 맞출 수 없다. 효과음은 크기가 정해져 있어 넣는다. */
+    @Test
+    fun `voices that cannot be measured get no music`() {
+        track()
+        val transition = track("TRANSITION", durationMs = 800)
+        handler(measured = { null }).run(accepted(), Lease())
+        assertEquals("VOICE_NOT_MEASURED", record("music"))
+        assertEquals(listOf(Sound("EFFECT", transition, 5000, -12)), lastPlan())
+    }
+
+    /** 모자란 크기를 올림해 낮춘다. 내리면 렌더가 다시 거절한다. */
+    @Test
+    fun `music that buries a voice is lowered once`() {
+        val music = track()
+        run(accepted()) { if (it == -16) throw buried(0.1, 2.2) }
+        assertEquals("INCLUDED" to listOf(Sound("MUSIC", music, 0, -19)), record("music") to lastPlan())
+        assertEquals(listOf(2, 2), listOf(rendered, plans()))
+    }
+
+    @ParameterizedTest
+    @CsvSource("1.0, 3, 두 번 다 가린다", ", 2, 크기를 재지 못했다", "24.1, 2, 더 낮출 수 없다")
+    fun `music that still buries a voice is left out`(shortLu: Double?, tries: Int, reason: String) {
+        track()
+        val transition = track("TRANSITION", durationMs = 800)
+        run(accepted()) { if (it != null) throw buried(0.5, shortLu) }
+        assertEquals("UNDER_VOICE", record("music"), reason)
+        assertEquals(listOf(Sound("EFFECT", transition, 5000, -12)), lastPlan())
+        assertEquals(listOf(tries, tries), listOf(rendered, plans()))
+        assertEquals(1, jdbc.count("assets WHERE channel_id = ? AND source_mode = 'LOCAL'", channel))
+    }
+
+    /** 음원을 고른 뒤 파일을 읽기 전에 철회됐다. 다시 고르면 그 음원은 빠진다. */
+    @Test
+    fun `rights revoked while planning undo the plan`() {
+        jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(track()).update()
+        val failure = assertThrows(RetryableJobException::class.java) { run(accepted()) }
+        assertEquals("SOUND_RIGHTS_CHANGED" to 0, failure.errorCode to plans())
+        assertNothingSaved()
+    }
+
+    /** 음악을 빼도 고쳐지지 않는 문제다. */
+    @Test
+    fun `another problem beside the buried voice is not retried`() {
+        track()
+        assertStops("RENDER_INPUT_REJECTED", accepted()) {
+            throw RenderRejectedException(
+                RejectedStage.INPUT, "자막이 화면을 벗어납니다",
+                listOf(RenderProblem(RenderProblemCode.VOICE_UNDER_MUSIC, 1, 1.0), RenderProblem(RenderProblemCode.CAPTION_OVERFLOW, 2)),
+            )
+        }
+        assertEquals(1, rendered)
+        assertNothingSaved()
+    }
+
+    /** 계획만 적고 렌더하다 죽었다. 같은 목소리와 음원이면 같은 계획이다. */
+    @Test
+    fun `a restart after planning keeps the plan`() {
+        track()
+        track("TRANSITION", durationMs = 800)
+        val job = accepted()
+        assertThrows(RetryableJobException::class.java) { run(job) { error("렌더하다 죽었다") } }
+        val planned = lastPlan()
+        track()
+        run(restarted(job))
+        assertEquals(planned to 1, lastPlan() to plans())
+        assertEquals(1, jdbc.count("renders WHERE production_id = ?", production.id))
+    }
+
+    @ParameterizedTest
+    @EnumSource(Change::class)
+    fun `a change while measuring leaves no plan`(change: Change) {
+        track()
+        val failure = assertThrows(PermanentJobException::class.java) {
+            handler(measured = { it.also { change.apply(this) } }).run(accepted(), Lease())
+        }
+        assertEquals(change.code to 0, failure.errorCode to rendered)
+        assertEquals(0, plans())
+        assertNothingSaved()
+    }
+
+    @Test
+    fun `a job that lost its lease or is stopping writes no plan`() {
+        track()
+        val job = accepted()
+        handler(measured = { lufs ->
+            lufs.also { jdbc.sql("UPDATE jobs SET lease_until = now() - interval '1 second' WHERE id = ?").param(job.id).update() }
+        }).run(job, Lease())
+        handler(measured = { it.also { Thread.currentThread().interrupt() } }).run(restarted(job), Lease())
+        assertEquals(true, Thread.interrupted())
+        assertEquals(listOf(0, 0), listOf(rendered, plans()))
+        assertNothingSaved()
+    }
+
     /** 파일은 저장했지만 행을 적지 못하고 죽었다. 다시 실행한 작업이 그 파일을 쓴다. */
     @Test
     fun `a restart after the file was stored does not encode again`() {
         val broken = object : RenderStore by renders {
-            override fun insert(production: Production, jobId: UUID, assetId: UUID, timelineSha256: String, recordJson: String) =
-                error("커밋하기 전에 연결이 끊겼다")
+            override fun insert(
+                production: Production, jobId: UUID, assetId: UUID, timelineSha256: String, recordJson: String, music: MusicUse,
+            ) = error("커밋하기 전에 연결이 끊겼다")
         }
+        track()
+        track("TRANSITION", durationMs = 800)
         val job = accepted()
         val failure = assertThrows(RetryableJobException::class.java) { handler(renders = broken).run(job, Lease()) }
         assertEquals("RENDER_NOT_SAVED", failure.errorCode)
@@ -184,6 +329,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         run(restarted(job))
         assertEquals(ContentState.REVIEW_REQUIRED, state())
         assertEquals(1, jdbc.count("renders WHERE production_id = ? AND check_record -> 'encoded' = 'false'", production.id))
+        assertEquals("INCLUDED" to 1, record("music") to plans())
         assertEquals(1, jdbc.count("assets WHERE channel_id = ? AND source_mode = 'LOCAL'", channel))
     }
 
@@ -204,7 +350,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         val lost = object : TransactionOperations {
             override fun <T> execute(action: TransactionCallback<T>): T {
                 val result = transactions.execute(action)
-                if (rendered > 0) error("커밋 응답 유실")
+                if (renders.exists(production)) error("커밋 응답 유실")
                 @Suppress("UNCHECKED_CAST")
                 return result as T
             }
@@ -256,7 +402,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     @Test
     fun `a job cancelled while rendering saves nothing and the next one finishes`() {
         val job = accepted()
-        run(job) { transactions.execute { intake.cancelUnfinished(actor.userId, channel, listOf(job.id), "trace") } }
+        run(job) { transactions.executeWithoutResult { intake.cancelUnfinished(actor.userId, channel, listOf(job.id), "trace") } }
         assertEquals(1, rendered)
         assertNothingSaved()
         assertEquals(ContentState.RENDERING, state())
@@ -337,32 +483,42 @@ class FinalRenderHandlerTest @Autowired constructor(
         .also { assertEquals(false, it.eligibleForDeletion) }.references.map { it.kind }
 
     private fun handler(
-        renders: RenderStore = this.renders, transactions: TransactionOperations = this.transactions, during: () -> Unit = {},
+        renders: RenderStore = this.renders, transactions: TransactionOperations = this.transactions,
+        measured: (Int?) -> Int? = { it }, during: (Int?) -> Unit = {},
     ): FinalRenderHandler {
         val remotion = RemotionEngine(FakeRenderer.settings(root), pollInterval = Duration.ofMillis(50))
         val engine = object : RenderEngine {
-            override fun <T> use(inputBytes: Long, work: (RenderWorkspace) -> T): T {
-                rendered++
-                during()
-                return remotion.use(inputBytes) { workspace ->
-                    work(object : RenderWorkspace by workspace {
-                        override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
-                            timelineJsons += timelineJson
-                            return workspace.render(timelineJson, soundPlanJson)
-                        }
-                    })
-                }
-            }
+            override fun <T> use(inputBytes: Long, work: (RenderWorkspace) -> T): T =
+                remotion.use(inputBytes) { work(Watched(it, measured, during)) }
         }
         val videos = VideoRenders(inputs, engine, storage, GeneratedAssets(assets, storage))
-        return FinalRenderHandler(productions, timelines, videos, renders, contents, jobs, completion, transactions)
+        return FinalRenderHandler(productions, timelines, sounds, videos, renders, contents, jobs, completion, transactions)
     }
 
     private fun captionPreset(timelineJson: String) = Contracts.json.readTree(timelineJson)["captionPresetId"].asString()
 
-    private fun run(job: AcceptedJob, during: () -> Unit = {}) = handler(during = during).run(job, Lease())
+    /** 목소리를 잰 뒤와 렌더하기 전에 끼어든다. [during] 은 계획한 음악의 크기를 받는다. */
+    private inner class Watched(
+        private val workspace: RenderWorkspace, private val measured: (Int?) -> Int?, private val during: (Int?) -> Unit,
+    ) : RenderWorkspace by workspace {
+        override fun measureVoices(timelineJson: String): Int? = measured(workspace.measureVoices(timelineJson))
 
-    private fun assertStops(code: String, job: AcceptedJob, during: () -> Unit = {}) =
+        override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
+            rendered++
+            timelineJsons += timelineJson
+            during(Contracts.json.readTree(soundPlanJson)["music"].path("gainDb").takeIf { it.isNumber }?.intValue())
+            return workspace.render(timelineJson, soundPlanJson)
+        }
+    }
+
+    private fun buried(vararg shortLu: Double?) = RenderRejectedException(
+        RejectedStage.INPUT, "음악이 목소리를 가립니다",
+        shortLu.mapIndexed { index, short -> RenderProblem(RenderProblemCode.VOICE_UNDER_MUSIC, index + 1, short) },
+    )
+
+    private fun run(job: AcceptedJob, during: (Int?) -> Unit = {}) = handler(during = during).run(job, Lease())
+
+    private fun assertStops(code: String, job: AcceptedJob, during: (Int?) -> Unit = {}) =
         assertEquals(code, assertThrows(PermanentJobException::class.java) { run(job, during) }.errorCode)
 
     /** 접수하고 worker 가 수락한 이 제작의 다음 작업. */
@@ -393,6 +549,48 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     private fun upload(asset: UUID) = ReviewedProduction.CLIP.let {
         storage.putIfAbsent(FinalKey(channel, asset, "mp4"), it.inputStream(), it.size.toLong(), "video/mp4", Duration.ofSeconds(10))
+    }
+
+    private data class Sound(val role: String, val asset: UUID, val startMs: Int, val gainDb: Int)
+
+    /** 이 콘텐츠의 마지막 계획. */
+    private fun lastPlan(): List<Sound> = jdbc.sql(
+        """
+        SELECT i.role, t.asset_id, i.start_ms, i.gain_db FROM sound_plan_items i JOIN audio_tracks t ON t.id = i.track_id
+        WHERE i.plan_id = (SELECT id FROM sound_plans WHERE content_id = ? ORDER BY plan_no DESC LIMIT 1) ORDER BY i.seq
+        """,
+    ).param(reviewed.content).query { rs, _ ->
+        Sound(rs.getString("role"), rs.getObject("asset_id", UUID::class.java), rs.getInt("start_ms"), rs.getInt("gain_db"))
+    }.list()
+
+    private fun plans() = jdbc.count("sound_plans WHERE content_id = ?", reviewed.content)
+
+    private fun record(field: String): String? =
+        jdbc.sql("SELECT check_record ->> ? FROM renders WHERE production_id = ?").params(field, production.id).query(String::class.java).single()
+
+    /** 파일까지 둔 음원. [rights] 는 권리가 끝나는 시각의 SQL 이고, null 이면 권리를 확인하지 않았다. 파일의 ID 를 돌려준다. */
+    private fun track(use: String = "MUSIC", durationMs: Int = 60_000, rights: String? = "now() + interval '1 day'"): UUID {
+        val bytes = "소리 ${UUID.randomUUID()}".toByteArray()
+        val asset = UUID.randomUUID()
+        val file = GeneratedFile(channel, asset, ImportFormat.MP3)
+        val files = GeneratedAssets(assets, storage)
+        files.put(file, bytes)
+        transactions.executeWithoutResult {
+            val status = if (rights == null) RightsStatus.REVIEW_REQUIRED else RightsStatus.CLEARED
+            files.record(file, sha256Hex(bytes), bytes.size.toLong(), durationMs, SourceMode.MANUAL_IMPORT, status, "시험")
+        }
+        val track = UUID.randomUUID()
+        val music = use == "MUSIC"
+        jdbc.sql(
+            """
+            INSERT INTO audio_tracks (id, channel_id, asset_id, kind, title, mood, loudness_lufs, effect_purpose)
+            VALUES (?, ?, ?, ?, '소리', ?, ?, ?)
+            """,
+        ).params(
+            listOf(track, channel, asset, if (music) "MUSIC" else "EFFECT", "calm".takeIf { music }, (-17).takeIf { music }, use.takeUnless { music }),
+        ).update()
+        rights?.let { jdbc.addClearedUntil(track, jdbc.addAsset(channel, kind = "IMAGE"), owner, it) }
+        return asset
     }
 
     private fun move(state: ContentState) =

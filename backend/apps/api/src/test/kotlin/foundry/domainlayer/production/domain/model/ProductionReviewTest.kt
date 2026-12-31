@@ -91,7 +91,7 @@ class ProductionReviewTest {
     fun `a decision approves only what it saw`() {
         val target = ApprovalTarget(id, 1, stableHash("a"))
         fun decision(decision: ApprovalDecision, target: ApprovalTarget) =
-            FirstReviewDecision(id(9), target.id, target.version, target.hash, decision, null, Instant.EPOCH)
+            FirstReviewDecision(id(9), target.id, target.version, target.hash, decision, null, id(8), Instant.EPOCH)
         val others = listOf(target.copy(id = id(1)), target.copy(version = 2), target.copy(hash = stableHash("b")))
         assertTrue(decision(ApprovalDecision.APPROVE, target).approves(target))
         others.forEach { assertFalse(decision(ApprovalDecision.APPROVE, it).approves(target), "$it") }

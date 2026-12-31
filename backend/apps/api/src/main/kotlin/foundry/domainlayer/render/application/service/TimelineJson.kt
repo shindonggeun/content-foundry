@@ -1,5 +1,7 @@
 package foundry.domainlayer.render.application.service
 
+import foundry.domainlayer.audio.domain.model.PlannedSound
+import foundry.domainlayer.audio.domain.model.SoundPlan
 import foundry.domainlayer.render.domain.model.FinalTimeline
 import tools.jackson.databind.json.JsonMapper
 
@@ -16,7 +18,7 @@ fun FinalTimeline.toJson(): String = json.writeValueAsString(
         "target" to linkedMapOf("width" to WIDTH, "height" to HEIGHT, "fps" to fps, "durationMs" to durationMs),
         "assets" to files.map {
             fields(
-                "id" to "${it.assetId}", "kind" to it.kind.name, "file" to "${it.assetId}.${it.extension}", "sha256" to it.sha256,
+                "id" to "${it.assetId}", "kind" to it.kind.name, "file" to it.fileName, "sha256" to it.sha256,
                 "durationMs" to it.durationMs, "rightsStatus" to it.rightsStatus.name,
             )
         },
@@ -34,6 +36,14 @@ fun FinalTimeline.toJson(): String = json.writeValueAsString(
         ),
     ),
 )
+
+/** `workers/render/src/sound-plan.ts` 의 `RenderSoundPlan`. 음악이 없어도 필드는 둔다. */
+fun SoundPlan.toJson(): String = json.writeValueAsString(
+    linkedMapOf("id" to "$id", "music" to music?.toFields(), "effects" to effects.map { it.toFields() }),
+)
+
+private fun PlannedSound.toFields() =
+    linkedMapOf("assetId" to "$assetId", "startMs" to startMs, "durationMs" to durationMs, "gainDb" to gainDb)
 
 /** 값이 없는 필드는 적지 않는다. 형식이 null 을 받지 않는다. */
 private fun fields(vararg entries: Pair<String, Any?>): Map<String, Any?> = linkedMapOf(*entries).filterValues { it != null }

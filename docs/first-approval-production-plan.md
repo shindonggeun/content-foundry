@@ -139,25 +139,30 @@ V40은 `scene_assets`와 `scene_regenerations`를 만들고 둘 다 추가만 �
 
 ## 합성 작업
 
-`RENDER_FINAL`의 입력은 `productionId`와 몇 번째 작업인지다. `FinalRenderHandler`가 제작 하나를 완성본 하나로 만든다. 렌더는 트랜잭션 밖에서 하고 앞뒤의 짧은 트랜잭션이 유효한지 확인한다.
+`RENDER_FINAL`의 입력은 `productionId`와 몇 번째 작업인지다. `FinalRenderHandler`가 제작 하나를 완성본 하나로 만든다. 렌더는 트랜잭션 밖에서 하고 앞뒤와 소리를 계획할 때의 짧은 트랜잭션이 유효한지 확인한다.
 
 1. `renders`에 이 제작이 있으면 만든 것이 있으므로 성공으로 끝낸다.
 2. `contents`, `topics`를 잠그고 `findStop`과 lease를 확인한다. `RENDER_READY`를 `RENDERING`으로 옮기고, 확인한 그 영상으로 타임라인을 만든다.
-3. 렌더하고 저장소에 올린다. 합성 키가 `final-v1:<제작 ID>`라 다시 실행해도 같은 파일 자리를 쓴다.
-4. 2번과 같은 잠금과 확인을 다시 하고 `REVIEW_REQUIRED`로 옮기면서 `assets`와 `renders`를 함께 적는다.
+3. 작업 폴더에 영상을 받고 목소리의 음량을 잰다. 2번과 같은 잠금과 확인을 다시 하고 [소리 계획](audio-workflow.md)을 적는다. 감사 기록의 행위자는 이 제작을 확인한 사람이다.
+4. 계획한 음악과 효과음을 더해 렌더하고 저장소에 올린다. 합성 키 `final-v2:<제작 ID>`와 타임라인, 계획이 파일의 자리를 정하므로, 다시 실행해 같은 계획이 나오면 같은 자리를 쓴다.
+5. 2번과 같은 잠금과 확인을 다시 하고 `REVIEW_REQUIRED`로 옮기면서 `assets`와 `renders`를 함께 적는다.
+
+쓸 수 있는 음악이 없거나 목소리의 음량을 재지 못하면 음악 없이 만든다. 음악이 목소리를 가려 거절되면 모자란 크기를 올림해 한 번 낮추고, 그래도 가리거나 더 낮출 수 없으면 음악을 뺀다. 거절은 인코딩하기 전에 난다. 넣었는지와 넣지 않은 이유는 `renders.check_record`의 [`music`](media-and-publication.md#kotlin-과-렌더-실행기)에 남는다. 효과음은 어느 경우에도 그대로 넣는다.
 
 | 멈추거나 바뀐 때 | 결과 |
 | --- | --- |
 | 렌더 도중 worker가 죽음 | lease 만료 뒤 다시 실행한다. 올린 파일이 없으면 처음부터 렌더한다 |
-| 파일을 올리고 4번을 커밋하기 전에 죽거나 DB가 실패 | 다시 실행해 올린 파일을 검사하고 쓴다. 다시 인코딩하지 않는다. DB 실패는 `RENDER_NOT_SAVED`로 재시도한다 |
-| 4번을 커밋하고 작업을 끝내기 전에 죽음 | 다시 실행하면 1번에서 끝난다. 시도를 다 썼으면 작업은 `FAILED`, 그 사이 대본 승인이 바뀌었으면 수락에서 `BLOCKED`로 남지만 완성본은 그대로다. 그래서 완성됐는지는 작업의 상태가 아니라 `renders`로 본다 |
-| 렌더 전이나 도중에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 실패하고 완성본을 적지 않는다. 다시 실행하지 않는다 |
+| 계획을 적고 렌더하기 전이나 도중에 죽음 | 다시 재서 같은 입력이면 적은 계획을 그대로 쓴다. 음악을 낮추거나 뺀 뒤에 죽었으면 처음부터 다시 계획하므로, 올린 파일이 있어도 새 계획으로 다시 인코딩할 수 있다. 완성본은 그래도 하나다 |
+| 계획하거나 렌더하는 동안 음원의 권리가 철회됨 | 고르는 사이면 `SOUND_RIGHTS_CHANGED`로 재시도해 다시 고른다. 그 뒤면 완성본의 권리가 `NOT_PUBLISHABLE`이 되고, 공개 직전의 검사도 막는다 |
+| 파일을 올리고 5번을 커밋하기 전에 죽거나 DB가 실패 | 다시 실행해 올린 파일을 검사하고 쓴다. 다시 인코딩하지 않는다. DB 실패는 `RENDER_NOT_SAVED`로 재시도한다 |
+| 5번을 커밋하고 작업을 끝내기 전에 죽음 | 다시 실행하면 1번에서 끝난다. 시도를 다 썼으면 작업은 `FAILED`, 그 사이 대본 승인이 바뀌었으면 수락에서 `BLOCKED`로 남지만 완성본은 그대로다. 그래서 완성됐는지는 작업의 상태가 아니라 `renders`로 본다 |
+| 렌더 전이나 도중에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 실패하고 완성본을 적지 않는다. 목소리를 재는 동안이면 계획도 적지 않는다. 다시 실행하지 않는다 |
 | 실패한 작업을 다시 접수한 뒤 그 앞 작업을 재시도함 | 다음 `round`의 작업이 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다. 한 제작을 둘이 합성하지 않는다 |
 | 접수나 사람이 작업을 취소하거나 lease를 잃음 | 아무것도 적지 않는다. 콘텐츠는 `RENDERING`에 남고, 다음 작업이 `RENDERING`에서도 시작한다 |
 | 실행기가 입력이나 결과를 거절 | `RENDER_INPUT_REJECTED`나 `RENDER_CHECK_FAILED`로 끝낸다. [이유 코드와 장면 번호](media-and-publication.md#거절-이유)는 그 worker의 로그에, 문장은 `last-failure.log`에만 있다 |
 | 이 장면으로는 배치를 만들 수 없음 | `TIMELINE_REJECTED`. 접수가 같은 계산으로 먼저 막는다. 로그에는 장면 번호만 남긴다 |
 
-적지 못한 파일은 저장소에 남는다. 행이 없어 화면과 삭제 대상에 나오지 않는다. 완성본의 파일과 제작이 있는 채널의 영상은 [수동 업로드 삭제](asset-retention-preflight.md)가 `RENDER_OUTPUT`, `RENDER_INPUT_UNVERIFIED`, `ACTIVE_RENDER`로 막는다. 화면이나 완성본 검사를 바꿔 배포할 때는 키의 `final-v1`을 올린다.
+적지 못한 파일은 저장소에 남는다. 행이 없어 화면과 삭제 대상에 나오지 않는다. 완성본의 파일과 제작이 있는 채널의 영상은 [수동 업로드 삭제](asset-retention-preflight.md)가 `RENDER_OUTPUT`, `RENDER_INPUT_UNVERIFIED`, `ACTIVE_RENDER`로 막는다. 화면이나 소리, 완성본 검사를 바꿔 배포할 때는 키의 `final-v2`를 올린다.
 
 `RENDER_WORKER_DIR`(`workers/render`의 절대 경로)가 비어 있거나 저장소가 꺼진 worker는 합성을 구독하지 않는다. `RENDER_WORK_ROOT`와 `REMOTION_BROWSER_EXECUTABLE`은 선택이다. 운영에 켜는 조건은 [렌더 이미지](infra-integration.md#렌더-이미지)에 있다.
 

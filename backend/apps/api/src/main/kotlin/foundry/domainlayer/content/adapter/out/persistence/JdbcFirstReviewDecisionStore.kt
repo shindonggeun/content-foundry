@@ -12,7 +12,7 @@ import java.sql.ResultSet
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
-private const val COLUMNS = "id, subject_id, subject_version, subject_hash, decision, notes, decided_at"
+private const val COLUMNS = "id, subject_id, subject_version, subject_hash, decision, notes, actor_id, decided_at"
 
 /** `approvals` 의 주제 승인과 제작 승인. 채널의 대상인지와 버전은 V20, V37 의 FK 와 CHECK 가 본다. */
 @Repository
@@ -81,6 +81,7 @@ class JdbcFirstReviewDecisionStore(private val jdbc: JdbcClient) : FirstReviewDe
         subjectHash = getString("subject_hash"),
         decision = ApprovalDecision.valueOf(getString("decision")),
         notes = getString("notes"),
+        decidedBy = uuid("actor_id"),
         decidedAt = instant("decided_at"),
     )
 }

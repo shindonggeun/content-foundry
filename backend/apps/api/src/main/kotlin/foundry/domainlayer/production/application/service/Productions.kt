@@ -137,6 +137,13 @@ class Productions(
         return if (valid) null else ProductionStop.PRODUCTION_SUPERSEDED
     }
 
+    /** 이 제작을 확인한 사람. [findStop] 이 null 을 준 트랜잭션에서 부른다. 그때는 이 제작의 승인이 마지막 결정이다. */
+    fun findConfirmer(production: Production): UUID =
+        checkNotNull(
+            decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
+                ?.takeIf { it.id == production.approvals.production },
+        ) { "제작의 승인이 마지막 결정이 아닙니다" }.decidedBy
+
     /** 대본이 고정한 조사 회차의 유효한 근거 승인. 고정하지 않은 대본이면 마지막으로 결정한 회차를 본다. */
     private fun findEvidence(channelId: UUID, content: ReviewedContent): EvidenceDecision? {
         val topicId = content.topic.id
