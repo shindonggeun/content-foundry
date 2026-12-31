@@ -188,6 +188,93 @@ test.each([[false], [true]])('반려한 뒤 검수를 다시 요청했으면 다
   expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
 });
 
+test.each([[true], [false]])('보내지 않았다는 안내는 검수를 거쳐 승인된 뒤에 남지 않는다(검수 대기를 봄 %s)', async (seen) => {
+  const { user, client, server, save } = open(noApproval());
+  const reload = () => act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await user.click(await press(APPROVE));
+  save('REJECT', '남의 반려');
+  await user.click(submit(APPROVE));
+  await screen.findByText('대본 준비됨');
+  await screen.findByText(/^보내지 않았습니다/);
+  server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
+  if (seen) {
+    reload();
+    await screen.findByText('1차 확인 대기');
+    await waitFor(() => expect(screen.queryByText(/^보내지 않았습니다/)).toBeNull());
+  }
+  save('APPROVE');
+  reload();
+  await screen.findByText('파일 준비 중');
+  await act(() => client.refetchQueries({ queryKey: ['script-reapproval'] }));
+  expect(screen.queryByText(/^보내지 않았습니다/)).toBeNull();
+});
+
+test('보내기 직전에 이미 검수를 다시 기다리면 보내지 않았다는 안내를 승인된 뒤까지 남기지 않는다', async () => {
+  const { user, client, server, save } = open(noApproval());
+  await user.click(await press(APPROVE));
+  save('REJECT', '남의 반려');
+  server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
+  await user.click(submit(APPROVE));
+  await screen.findByText('1차 확인 대기');
+  await screen.findByText('반려 메모: 남의 반려');
+  await waitFor(() => expect(screen.queryByRole('region', { name: APPROVE })).toBeNull());
+  save('APPROVE');
+  act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await screen.findByText('파일 준비 중');
+  await act(() => client.refetchQueries({ queryKey: ['script-reapproval'] }));
+  expect(screen.queryByText(/^보내지 않았습니다/)).toBeNull();
+});
+
+test('응답을 잃은 결정을 확인하지 못한 채 검수를 새로 기다리면 알리고, 콘텐츠가 또 바뀌면 지운다. 반려 메모는 남긴다', async () => {
+  const { user, api, client, server, save } = open(noApproval());
+  const [view, read] = [api.routes[VIEW]!, api.routes[READ]!];
+  const reload = () => act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  api.routes[DECIDE] = () => {
+    api.routes[VIEW] = api.routes[READ] = () => failure(400, 'VALIDATION_FAILED');
+    return networkError();
+  };
+  await user.click(await press(REJECT));
+  await user.type(screen.getByLabelText('반려 메모 (선택)'), '도입이 깁니다');
+  await user.click(submit(REJECT));
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  save('REJECT', '남의 반려');
+  server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
+  Object.assign(api.routes, { [VIEW]: view, [READ]: read });
+  reload();
+  await screen.findByText('1차 확인 대기');
+  within(await region()).getByText(/^앞에서 보낸 결정의 결과는 확인하지 못했습니다. 지금은 콘텐츠가 대본 검수를 새로 기다리고 있습니다/);
+
+  save('APPROVE');
+  server.again = noApproval();
+  reload();
+  await screen.findByText('파일 준비 중');
+  await waitFor(() => expect(screen.queryByText(/결과는 확인하지 못했습니다/)).toBeNull());
+  await user.click(await press(REJECT));
+  expect(screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)').value).toBe('도입이 깁니다');
+});
+
+test('응답을 잃은 반려가 저장된 것을 확인했으면 메모를 지우고, 검수를 다시 기다려도 확인하지 못했다고 하지 않는다', async () => {
+  const { user, api, client, server, save } = open(noApproval());
+  api.routes[DECIDE] = () => {
+    save('REJECT', '도입이 깁니다');
+    return networkError();
+  };
+  const reload = () => act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await user.click(await press(REJECT));
+  await user.type(screen.getByLabelText('반려 메모 (선택)'), '도입이 깁니다');
+  await user.click(submit(REJECT));
+  await screen.findByText(/같은 결정\(반려\)이 저장돼 있습니다/);
+  server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
+  reload();
+  await screen.findByText('1차 확인 대기');
+  await waitFor(() => expect(screen.queryByRole('region', { name: APPROVE })).toBeNull());
+  save('APPROVE');
+  server.again = noApproval();
+  reload();
+  await user.click(await press(REJECT));
+  expect(screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)').value).toBe('');
+});
+
 test('검수를 기다리는 것을 보지 못한 채 승인됐으면, 결정 목록을 읽는 동안 지난 반려를 알리지 않는다', async () => {
   const { user, api, client, save } = open(noApproval());
   await user.click(await press(REJECT));

@@ -94,7 +94,7 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
 
   useEffect(() => {
     onMemory((now) => (now.last && !now.last.seen && now.last.at !== at ? { ...now, last: { ...now.last, seen: at } } : now));
-  }, [at, onMemory]);
+  }, [at, memory.last, onMemory]);
 
   const root = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -191,9 +191,9 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
             alwaysRead
             readTarget={readTarget}
             onOpen={() =>
-              // 결과를 모르는 요청이 있으면 보내지 않았다고 할 수 없다
+              // 결과를 모르는 요청이 있으면 보내지 않았다고 할 수 없다. 콘텐츠를 다시 읽지 못한 채 해시만 바뀌었어도 그렇다
               onMemory((now) =>
-                now.last?.step === 'lost' && now.last.from === target ? now : { ...now, last: { step: 'opened', from: target, at, seen: null } },
+                now.last?.step === 'lost' && now.last.at === at ? now : { ...now, last: { step: 'opened', from: target, at, seen: null } },
               )
             }
             onCancel={() => onMemory((now) => (now.last?.step === 'opened' ? { ...now, last: null } : now))}

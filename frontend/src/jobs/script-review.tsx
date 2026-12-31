@@ -151,7 +151,12 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
           </button>
         </ErrorNotice>
       ) : decisions.data ? (
-        <LastRejection last={last}>그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인한 뒤 결정하세요.</LastRejection>
+        <LastRejection last={last}>
+          {last?.subjectHash === scriptSubjectHash
+            ? '그 뒤 고치지 않고 다시 검수를 요청했습니다.'
+            : '그 뒤 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다.'}{' '}
+          메모를 확인한 뒤 결정하세요.
+        </LastRejection>
       ) : (
         <p role="status">이 버전이 앞서 반려됐는지 확인하고 있습니다</p>
       ))}

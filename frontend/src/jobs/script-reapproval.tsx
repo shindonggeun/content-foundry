@@ -19,14 +19,16 @@ import { readNow, SettingsLink } from './script-review';
 type Decision = components['schemas']['ScriptApprovalRequest']['decision'];
 type Read = Awaited<ReturnType<typeof readReapproval>>;
 
-/** 응답을 잃은 결정. before 는 보내기 전의 마지막 결정이다. 같은 내용(id)을 다시 누르면 같은 키를 쓴다. */
-type Lost = { state: 'lost'; decision: Decision; subjectHash: string; notes: string | null; before: string | null; id: string; key: string };
+/** 응답을 잃은 결정. before 는 보내기 전의 마지막 결정이고 found 는 목록에서 같은 결정을 본 것이다. 같은 내용(id)을 다시 누르면 같은 키를 쓴다. */
+type Lost = { state: 'lost'; found?: boolean; decision: Decision; subjectHash: string; notes: string | null; before: string | null; id: string; key: string };
 /** 구역이 사라졌다 다시 생겨도 이을 것. 위 화면이 갖는다. */
 export type ReapprovalMemory = {
   revisionId: string | null;
   sent: { state: 'done'; decision: Decision; approvalId: string } | Lost | null;
-  /** 보내기 직전에 다시 승인할 것이 없어졌다. */
-  gone: boolean;
+  /** 보내기 직전에 다시 승인할 것이 없어졌다. at 은 그때의 콘텐츠 버전, seen 은 바뀐 뒤 처음 본 버전이다. 또 바뀌면 지난 일이다. */
+  gone: { at: number; seen: number | null } | null;
+  /** 응답을 잃은 결정을 확인하지 못한 채 검수를 새로 기다리게 된 콘텐츠의 버전. */
+  unresolved: number | null;
   notes: string;
   /** 응답이 역할을 주지 않아 거절된 뒤에야 안다. */
   forbidden: boolean;
@@ -35,7 +37,7 @@ export type ReapprovalMemory = {
   changed: boolean;
 };
 export const NOTHING_SENT: ReapprovalMemory = {
-  revisionId: null, sent: null, gone: false, notes: '', forbidden: false, seen: null, changed: false,
+  revisionId: null, sent: null, gone: null, unresolved: null, notes: '', forbidden: false, seen: null, changed: false,
 };
 
 /** 대본 검수를 지났고 업로드는 시작하지 않은 상태. 다시 승인할 수 있는지는 서버의 reapproval 이 정한다. */
@@ -74,7 +76,7 @@ function findLost({ decision, subjectHash, notes, before }: Lost, items: Read['i
 }
 
 /** 앞에서 한 결정이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
-function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, state: ContentState) {
+function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, state: ContentState, version: number) {
   if (sent?.state === 'done') {
     const { done, next } = RESULTS[sent.decision];
     // 반려는 검수 전으로 돌아간 동안만 알린다. 그 밖의 상태에서 목록을 아직 못 읽었으면 지난 반려일 수 있다
@@ -97,7 +99,7 @@ function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, stat
       ? '응답을 받지 못했습니다. 그 뒤의 결정이 많아 보낸 결정이 저장됐는지 확인할 수 없습니다. 지금은 이 대본을 다시 승인할 것이 없습니다.'
       : '응답을 받지 못했습니다. 다시 읽어 보니 보낸 결정은 저장돼 있지 않고, 지금은 이 대본을 다시 승인할 것이 없습니다.';
   }
-  return gone && !data?.again
+  return gone && (gone.seen ?? version) === version && !data?.again
     ? '보내지 않았습니다. 지금은 이 대본을 다시 승인할 것이 없습니다. 다른 사람이 먼저 결정했거나 제작 설정이 되돌려졌을 수 있습니다.'
     : null;
 }
@@ -130,8 +132,9 @@ export function ScriptReapproval(props: Props) {
     queryFn: ({ signal }: { signal: AbortSignal }) => readReapproval(contentId, revisionId, revisionNo, signal),
   };
   const eligible = !readOnly && REVIEWED.includes(state);
+  const waiting = state === 'AWAITING_SCRIPT_REVIEW';
   // 반려가 저장됐으면 상태가 바뀌어 있다. 보낸 것이 있으면 그래도 읽어 결과를 확인한다
-  const { data, error, isLoading, refetch } = useQuery({ ...query, enabled: eligible || !!sent });
+  const { data, error, isLoading, refetch } = useQuery({ ...query, enabled: eligible || (!!sent && !waiting) });
   const denied = error?.status === 404;
   useEffect(() => {
     if (denied) onDenied();
@@ -140,12 +143,31 @@ export function ScriptReapproval(props: Props) {
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent?.state === 'done' && !data?.items.some(({ approvalId }) => approvalId === sent.approvalId);
   const again = eligible && !behind ? data?.again : null;
-  // 검수를 다시 기다리면 앞의 결정은 지난 일이다. 지우지 않으면 승인된 뒤 다시 나온다. 마지막 반려는 검수 화면이 보인다
-  const past = state === 'AWAITING_SCRIPT_REVIEW' && !!sent;
+  const { gone } = memory;
+  const lost = sent?.state === 'lost' ? sent : null;
+  const found = !!lost && !!data && (findLost(lost, data.items) ?? -1) >= 0;
   useEffect(() => {
-    if (past) onMemory((now) => ({ ...now, sent: null, notes: '' }));
-  }, [past, onMemory]);
-  const result = past ? null : resultOf(memory, data, state);
+    if (!found) return;
+    // 저장된 메모만 지운다. 그 뒤에 고쳐 쓴 메모는 남긴다
+    onMemory((now) => now.sent?.state !== 'lost' || now.sent.found ? now : {
+      ...now, sent: { ...now.sent, found: true }, notes: (now.notes.trim().normalize('NFC') || null) === now.sent.notes ? '' : now.notes,
+    });
+  }, [found, onMemory]);
+
+  // 검수를 다시 기다리면 앞의 결정은 지난 일이다. 지우지 않으면 승인된 뒤 다시 나온다. 마지막 반려는 검수 화면이 보인다
+  const past = waiting && !!sent;
+  const unresolved = memory.unresolved === version || (waiting && !!lost && !lost.found);
+  useEffect(() => {
+    if (past) onMemory((now) => ({ ...now, sent: null, ...(unresolved && { unresolved: version }) }));
+  }, [past, unresolved, version, onMemory]);
+  useEffect(() => {
+    if (gone?.seen === null && gone.at !== version) onMemory((now) => ({ ...now, gone: { ...gone, seen: version } }));
+  }, [gone, version, onMemory]);
+
+  const result = unresolved
+    ? '앞에서 보낸 결정의 결과는 확인하지 못했습니다. 지금은 콘텐츠가 대본 검수를 새로 기다리고 있습니다.'
+    // gone 은 버전에 묶여 있어 여기서 감추면 승인된 뒤에도 다시 나오지 않는다
+    : waiting ? null : resultOf(memory, data, state, version);
   const failed = (eligible || sent?.state === 'lost') && !data && error && !denied ? error : null;
 
   // 버전이 바뀌면 구역이 새로 생겨 열어 둔 확인이 닫힌다. 말없이 닫히지 않게 앞에서 보인 것과 견준다
@@ -155,7 +177,7 @@ export function ScriptReapproval(props: Props) {
     onMemory((now) => {
       const last = now.revisionId === revisionId ? now : { ...NOTHING_SENT, revisionId };
       if (last.seen === shown && !last.gone) return now;
-      return { ...last, seen: shown, changed: last.changed || (last.seen !== null && last.seen !== shown), gone: false };
+      return { ...last, seen: shown, changed: last.changed || (last.seen !== null && last.seen !== shown), gone: null };
     });
   }, [shown, revisionId, onMemory]);
 
@@ -246,7 +268,7 @@ function Decisions({
     const now = await readNow(client, query);
     if (!now.again) {
       // 응답을 잃은 결정이 있으면 그 결과를 보인다
-      if (memory.sent?.state !== 'lost') remember({ sent: null, gone: true });
+      if (memory.sent?.state !== 'lost') remember({ sent: null, gone: { at: content.version, seen: null } });
       onRefresh();
     }
     return targetOf(now);
@@ -274,7 +296,7 @@ function Decisions({
         `/api/v1/revisions/${revisionId}/script-approvals`,
         postJson(body, { 'X-CSRF-Token': token, 'Idempotency-Key': key }),
       );
-      remember({ sent: { state: 'done', decision, approvalId }, gone: false, notes: '' });
+      remember({ sent: { state: 'done', decision, approvalId }, gone: null, notes: '' });
     } catch (failure) {
       const { outcomeUnknown, status } = failure as ApiError;
       if (outcomeUnknown) {
