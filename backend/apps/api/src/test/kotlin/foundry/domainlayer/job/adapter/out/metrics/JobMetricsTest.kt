@@ -168,7 +168,9 @@ class JobMetricsTest {
         val ready = recovered(JobStatus.READY)
         val changed = listOf(ready, ready, recovered(JobStatus.FAILED), recovered(JobStatus.NEEDS_RECONCILIATION))
         assertEquals(changed, metrics.reclaiming { changed }())
-        assertEquals(listOf(ready, ready), metrics.retrying { listOf(ready, ready) }())
+        // 재개하면 미룬 작업이 한꺼번에 나온다. 재시도로 세면 장애 경보가 울린다
+        val resumed = ready.copy(lastErrorCode = "PRODUCTION_PAUSED")
+        assertEquals(listOf(ready, resumed, ready), metrics.retrying { listOf(ready, resumed, ready) }())
         assertEquals(
             mapOf("ready null" to 2.0, "failed null" to 1.0, "needs_reconciliation null" to 1.0, "null null" to 2.0), counted(),
         )
