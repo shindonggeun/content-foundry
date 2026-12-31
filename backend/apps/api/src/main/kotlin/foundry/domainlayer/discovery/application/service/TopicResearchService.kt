@@ -12,7 +12,7 @@ import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.discovery.domain.model.verify
-import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.global.error.ResourceNotFoundException
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -33,7 +33,7 @@ class CheckedEvidence(val item: ClaimEvidence, val page: SourcePage, val review:
 /** 조회와 판정만 한다. 승인이나 제작 상태를 바꾸지 않는다. */
 @Service
 class TopicResearchService(
-    private val topics: TopicStore,
+    private val topics: TopicReader,
     private val research: ResearchReader,
     private val packs: ClaimPackReader,
     private val reviews: EvidenceReviewReader,
@@ -41,7 +41,7 @@ class TopicResearchService(
 ) {
     /** [revisionNo] 가 null 이면 가장 최근 회차. 봉인된 회차는 바뀌지 않으므로 나눠 읽어도 섞이지 않는다. */
     fun get(actor: Actor, topicId: UUID, revisionNo: Int?): TopicResearch {
-        val topic = topics.findByMember(topicId, actor.userId) ?: throw ResourceNotFoundException()
+        val topic = topics.get(actor, topicId)
         val latest = research.latestRevision(topic.channelId, topicId)
         val number = revisionNo ?: latest ?: return TopicResearch(topicId, latestRevision = null, research = null)
         // 최근 번호를 읽은 뒤에 봉인된 회차는 다음 조회부터 보인다
