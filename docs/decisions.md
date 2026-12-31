@@ -231,7 +231,7 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 
 증거: `FinalRenderHandlerTest`, `RemotionEngineTest`, `workers/render/scripts/render-job-check.mjs`. [순서와 멈춘 지점](first-approval-production-plan.md#합성-작업) · [기록의 뜻](media-and-publication.md#kotlin-과-렌더-실행기) · [P3-50](verification-plan.md)
 
-## ADR-093 · 정지한 채널의 명령을 보류하고 확정 (#66)
+## ADR-095 · 정지한 채널의 명령을 보류하고 확정 (#66)
 
 2026-12-31. 채택. 정지한 채널의 명령을 확정하지 않고 다시 받으면 같은 파티션의 다른 채널까지 재개를 기다린다. 채널이 [스스로 정지하면](#adr-090--채널을-스스로-정지하는-기준-66) 아무도 보지 않는 때에도 생긴다.
 
