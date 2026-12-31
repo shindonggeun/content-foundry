@@ -61,6 +61,14 @@ export const saveDraft = (id: string, body: DraftSave, version: number, csrf: st
   request<Schemas['DraftSaved']>(`/api/v1/conversations/${id}/${body.sceneId ? 'scene-drafts' : 'drafts'}`,
     postJson(body, { 'X-CSRF-Token': csrf, 'Idempotency-Key': key, 'If-Match': `"${version}"` }));
 
+export type ResearchDraftSave = Schemas['ResearchDraftSave'];
+export type ResearchDraftSaved = Schemas['ResearchDraftSaved'];
+
+/** 같은 답변도 새 키로 보내면 새 회차가 된다. */
+export const saveResearchDraft = (id: string, body: ResearchDraftSave, csrf: string, key: string) =>
+  request<ResearchDraftSaved>(`/api/v1/conversations/${id}/research-drafts`,
+    postJson(body, { 'X-CSRF-Token': csrf, 'Idempotency-Key': key }));
+
 export const compareRevisions = (id: string, from: number, to: number, signal: AbortSignal) =>
   request<Schemas['RevisionDiff']>(`/api/v1/contents/${id}/revisions/${to}/diff?from=${from}`, { signal });
 

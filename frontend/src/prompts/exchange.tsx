@@ -75,7 +75,7 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
   const external = prompt ? prompt.text + (prompt.question === null ? text : '') : '';
   const direct = preview && !rewrite ? text : [text, prompt?.outputRule].filter(Boolean).join('\n\n');
   const imported = useMutation({
-    mutationFn: () => {
+    mutationFn: (format: AnswerFormat) => {
       const body = { question, answer, importedFrom: externalOnly ? ('CHATGPT' as const) : source, format };
       const key = externalOnly ? draftKey(user.userId, 'script-import-' + id, JSON.stringify(body)) : importKey(body);
       return importAnswer(id, body, currentCsrfToken(client), key);
@@ -118,6 +118,7 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
             <select className={input} value={kind} onChange={e => setKind(e.target.value as AnswerFormat)}>
               <option value="SCRIPT_DRAFT">대본 초안</option>
               <option value="SCENE_DRAFT">장면 초안</option>
+              <option value="RESEARCH_DRAFT">조사한 주장과 근거</option>
               <option value="JSON">JSON</option>
               <option value="TEXT">일반 글</option>
             </select>
@@ -159,6 +160,7 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
       </section>
       {method !== 'direct' && <section className={section}>
         <h2 className={sectionHeading}>외부 답변 가져오기</h2>
+        {!method && format === 'RESEARCH_DRAFT' && <p>다른 서비스가 찾은 원문은 이 대화에서 GPT가 먼저 읽은 것만 조사 회차에 저장됩니다.</p>}
         {exported.error && <ErrorNotice error={exported.error} />}
         {prompt && <>
           <p>앞 대화가 포함됩니다. 제외한 메시지 {prompt.omittedMessages}개</p>
@@ -191,9 +193,10 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
         </label>
         {result && <ScenePreview result={result} />}
         <button className={button} disabled={alreadyImported || typeof result === 'string' || disabled || !prompt || exported.isFetching || !question.trim() || !answer.trim() || imported.isSuccess}
-          onClick={() => imported.mutate()}>대화에 가져오기</button>
+          onClick={() => imported.mutate(format)}>대화에 가져오기</button>
         {imported.error && <ErrorNotice error={imported.error} />}
-        {(alreadyImported || imported.isSuccess) && <p role="status">대화에 가져왔습니다. 아래에서 초안으로 저장하세요.</p>}
+        {(alreadyImported || imported.isSuccess) && <p role="status">대화에 가져왔습니다. 아래에서 {imported.variables === 'RESEARCH_DRAFT'
+          ? '조사 회차로 저장하세요. 이 대화에서 GPT가 먼저 읽은 원문의 인용만 저장됩니다.' : '초안으로 저장하세요.'}</p>}
       </section>}
     </>
   );
