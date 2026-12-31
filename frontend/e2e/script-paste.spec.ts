@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Content } from '../src/api/conversations';
 import type { Revision } from '../src/api/contents';
 import { expectNoOverflow, logIn, newSlug } from './support';
@@ -25,6 +25,16 @@ async function createScriptTarget(page: Page, csrf: string, title: string) {
 async function selectTarget(page: Page, content: Content) {
   await page.getByRole('combobox', { name: '채널', exact: true }).selectOption(content.channelId);
   await page.getByRole('combobox', { name: '소재', exact: true }).selectOption(content.contentId);
+}
+
+const details = '자막·길이 조정';
+const prompts = '이미지·영상 프롬프트 (선택)';
+/** 접힌 칸은 사용자처럼 제목을 눌러 연다. */
+async function unfold(scene: Locator, summary = details) {
+  const fold = scene.locator('details').filter({ hasText: summary });
+  await expect(fold).toHaveJSProperty('open', false);
+  await fold.getByText(summary).click();
+  await expect(fold).toHaveJSProperty('open', true);
 }
 
 for (const width of [360, 1280]) {
@@ -64,6 +74,10 @@ for (const width of [360, 1280]) {
     if (width === 360) {
       await expect(raw).toHaveValue(original);
       for (const [index, text] of bodies.entries()) {
+        const scene = page.getByRole('group', { name: `장면 ${index + 1}`, exact: true });
+        await expect(scene.getByText('예상 낭독 1.9초 · 장면 길이 1.9초', { exact: true })).toBeVisible();
+        await expect(scene.getByRole('textbox')).toHaveCount(1);
+        await unfold(scene);
         for (const name of ['내레이션', '자막']) {
           await expect(page.getByRole('textbox', { name, exact: true }).nth(index)).toHaveValue(text);
         }
@@ -77,7 +91,7 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('article').first().getByText(updatedNarration, { exact: true })).toBeVisible();
     if (width === 360) {
       await expect(page.getByRole('article').nth(1).locator('p')).toHaveText([bodies[1], '자막 · ' + bodies[1]]);
-      await expect(page.getByRole('article').first().locator('p')).toHaveText([updatedNarration, '자막 · ' + bodies[0]]);
+      await expect(page.getByRole('article').first().locator('p')).toHaveText([updatedNarration, '자막 · ' + updatedNarration]);
     }
     await expectNoOverflow(page);
 
@@ -130,8 +144,8 @@ for (const width of [360, 1280]) {
     const response = await saved;
     expect(response.status()).toBe(200);
     const expected = [
-      { narration: updatedNarration, caption: bodies[0] },
-      { narration: bodies[1], caption: bodies[1] },
+      { narration: updatedNarration, caption: updatedNarration, durationMs: 1900 },
+      { narration: bodies[1], caption: bodies[1], durationMs: 1900 },
     ];
     if (width === 360) expect(response.request().postDataJSON().scenes).toMatchObject(expected);
     const review = page.getByRole('link', { name: '저장한 대본 검수하기', exact: true });
@@ -152,7 +166,7 @@ for (const width of [360, 1280]) {
     expect(unrelated).toEqual([]);
   });
 
-  test(`GPS 대본 ${width}px · 커서로 나눈 장면을 새로고침 후 합쳐 저장한다`, async ({ page }) => {
+  test(`GPS 대본 ${width}px · 제안 길이로 시작해 나누고 합친 장면을 제안대로 다시 나눠 저장한다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await logIn(page, '/scripts');
     const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
@@ -165,7 +179,9 @@ for (const width of [360, 1280]) {
     const title = 'GPS는 어떻게 위치를 찾을까요?';
     const opening = '휴대전화는 어떻게 위치를 알까요?';
     const continuation = ' GPS 위성이 그 단서를 줍니다.';
-    const explanation = '여러 위성의 신호가 도착하는 시간을 비교합니다.';
+    const arrival = '여러 위성의 신호가 도착하는 시간을 비교합니다. ';
+    const distance = '신호가 늦게 올수록 그 위성은 더 멀리 있습니다. 위성마다 잰 거리가 겹치는 곳을 찾습니다.';
+    const explanation = arrival + distance;
     const closing = '그 차이로 지도 위의 내 위치를 찾습니다.';
     const original = [
       `# ${title}`, `**[도입]**\n${opening}${continuation}`, `**[설명]**\n${explanation}`, `**[마무리]**\n${closing}`,
@@ -179,11 +195,15 @@ for (const width of [360, 1280]) {
     const field = (number: number, name: string) => scene(number).getByRole('textbox', { name, exact: true });
     for (const [index, label] of ['도입', '설명', '마무리'].entries()) {
       await expect(scene(index + 1).getByText(label, { exact: true })).toBeVisible();
+      await expect(scene(index + 1).getByText(`장면 길이 ${[6.4, 12.7, 3.7][index]}초`)).toBeVisible();
     }
+    await expect(page.getByRole('button', { name: '제안대로 모두 나누기', exact: true })).toHaveCount(0);
 
     const caption = 'GPS로 위치 찾기';
     const imagePrompt = '지구 주위의 GPS 위성 그림';
     const videoPrompt = '위성에서 휴대전화로 이어지는 신호';
+    await unfold(scene(1));
+    await unfold(scene(1), prompts);
     await field(1, '자막').fill(caption);
     await field(1, '이미지 프롬프트').fill(imagePrompt);
     await field(1, '영상 프롬프트').fill(videoPrompt);
@@ -200,6 +220,12 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('textbox', { name: '내레이션', exact: true })).toHaveCount(4);
     await expect(field(1, '내레이션')).toHaveValue(opening);
     await expect(field(2, '내레이션')).toHaveValue(continuation);
+    for (const number of [1, 2]) {
+      await unfold(scene(number));
+      await unfold(scene(number), prompts);
+    }
+    await expect(field(1, '장면 길이(초)')).toHaveValue('3.3');
+    await expect(field(2, '장면 길이(초)')).toHaveValue('3.1');
     for (const [name, value] of [['자막', caption], ['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]]) {
       await expect(field(1, name)).toHaveValue(value);
       await expect(field(2, name)).toHaveValue(name === '자막' ? continuation : '');
@@ -209,12 +235,27 @@ for (const width of [360, 1280]) {
     await expect(scene(2).getByText('도입 · 설명', { exact: true })).toBeVisible();
     const narration = `${continuation}\n${explanation}`;
     await expect(field(2, '내레이션')).toHaveValue(narration);
+    await expect(field(2, '장면 길이(초)')).toHaveValue('15.8');
     await expectNoOverflow(page);
 
+    const lines = page.getByRole('textbox', { name: '내레이션', exact: true });
+    const splitAll = page.getByRole('button', { name: '제안대로 모두 나누기', exact: true });
+    await splitAll.click();
+    await expect(lines).toHaveCount(4);
+    await expect(splitAll).toHaveCount(0);
+    await page.getByRole('button', { name: '장면 편집 실행 취소', exact: true }).click();
+    await expect(lines).toHaveCount(3);
+    await expect(field(2, '내레이션')).toHaveValue(narration);
+    await splitAll.click();
+    await expect(field(3, '내레이션')).toHaveValue(distance);
+    await expectNoOverflow(page);
+
+    const before = `${continuation}\n${arrival}`;
     const scenes = [
-      { durationMs: 2500, narration: opening, caption, imagePrompt, videoPrompt },
-      { durationMs: 7500, narration, caption: narration, imagePrompt: null, videoPrompt: null },
-      { durationMs: 5000, narration: closing, caption: closing, imagePrompt: null, videoPrompt: null },
+      { durationMs: 3300, narration: opening, caption, imagePrompt, videoPrompt },
+      { durationMs: 7600, narration: before, caption: before, imagePrompt: null, videoPrompt: null },
+      { durationMs: 8200, narration: distance, caption: distance, imagePrompt: null, videoPrompt: null },
+      { durationMs: 3700, narration: closing, caption: closing, imagePrompt: null, videoPrompt: null },
     ];
     const saved = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === 'PATCH');
     await page.getByRole('button', { name: '새 버전으로 저장', exact: true }).click();
@@ -257,19 +298,20 @@ for (const width of [360, 1280]) {
     const middle = page.getByRole('group', { name: '장면 2', exact: true });
     const middleNarration = middle.getByRole('textbox', { name: '내레이션', exact: true });
     const middleCaption = middle.getByRole('textbox', { name: '자막', exact: true });
-    const middleLength = middle.getByRole('spinbutton', { name: '길이(ms)', exact: true });
+    const middleLength = middle.getByRole('textbox', { name: '장면 길이(초)', exact: true });
     await expect(middleNarration).toBeFocused();
     await expect(middleNarration).toHaveValue('');
     await expect(middleLength).toHaveValue('');
     await middleNarration.fill(narration);
-    await middleLength.fill('3750');
+    await middleLength.fill('3.75');
     await expect(middleCaption).toHaveValue(narration);
 
     await page.reload();
     await expect(raw).toHaveValue(original);
     await expect(middleNarration).toHaveValue(narration);
+    await unfold(middle);
     await expect(middleCaption).toHaveValue(narration);
-    await expect(middleLength).toHaveValue('3750');
+    await expect(middleLength).toHaveValue('3.75');
     await raw.fill('');
     await page.getByRole('button', { name: '가져온 제작안 원문 복원', exact: true }).click();
     await expect(raw).toHaveValue(original);
@@ -379,7 +421,8 @@ for (const width of [360, 1280]) {
     await expect(scene.getByLabel('내레이션')).toHaveValue(second.narration);
     const narration = '둥근 달을 찾습니다.';
     await scene.getByLabel('내레이션').fill(narration);
-    await scene.getByLabel('길이(ms)').fill('3750');
+    await unfold(scene);
+    await scene.getByLabel('장면 길이(초)').fill('3.75');
     await expect(review.getByRole('article').nth(1)).toContainText(narration);
     await expectNoOverflow(page);
     expect(writes).toEqual([]);

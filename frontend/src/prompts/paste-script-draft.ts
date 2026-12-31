@@ -2,7 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type { Edit } from '@/api/revisions';
 import { blankScene, normalized } from '@/contents/revisions';
-import { plainSections, type Frame, type Marker } from './scene-splitting';
+import { plainSections, spliceFrame, suggestedDurationMs, suggestedOffset, type Frame, type Marker } from './scene-splitting';
 import { readScript } from './scene-preview';
 
 type Scene = Edit['scenes'][number];
@@ -104,6 +104,7 @@ export function preparePaste(source: string, fallbackTitle: string) {
     return {
       problem: structured,
       edit: { title: fallbackTitle, scenes: [{ ...blankScene(), narration: text, caption: text }] },
+      markers: [{ label: '', autoCaption: true }],
     };
   }
   if (structured) {
@@ -113,27 +114,63 @@ export function preparePaste(source: string, fallbackTitle: string) {
     return { structured: true as const, edit: { title: structured.title, scenes } };
   }
   const { title, parts } = plainSections(text, fallbackTitle);
-  const scenes = parts.map(({ narration }) => ({ ...blankScene(), narration, caption: narration }));
-  return { edit: { title, scenes }, markers: parts.map(({ label }) => ({ label })) };
+  const scenes = parts.map(({ narration }) => ({
+    ...blankScene(), durationMs: suggestedDurationMs(narration), narration, caption: narration,
+  }));
+  return { edit: { title, scenes }, markers: parts.map(({ label }) => ({ label, autoCaption: true })) };
 }
 
+/** 대화 답변 검토의 초안. 응답을 잃은 저장을 같은 내용으로 다시 확인하므로 일반 글의 길이는 기본값 그대로 둔다. */
 export function seedPaste(source: string, fallbackTitle: string): Edit {
-  return preparePaste(source, fallbackTitle).edit;
+  const { edit, structured } = preparePaste(source, fallbackTitle);
+  const { durationMs } = blankScene();
+  return structured ? edit : { ...edit, scenes: edit.scenes.map(scene => ({ ...scene, durationMs })) };
 }
 
-export function splitScene(scene: Scene, offset: number): [Scene, Scene] | null {
+export function splitScene(scene: Scene, offset: number, suggest = false): [Scene, Scene] | null {
   if (!Number.isInteger(offset) || offset <= 0 || offset >= scene.narration.length || !Number.isInteger(scene.durationMs) || scene.durationMs < 2) return null;
   const first = scene.narration.slice(0, offset);
   const next = scene.narration.slice(offset);
   if (!first.trim() || !next.trim()) return null;
   // A caret can be placed inside a surrogate pair by assistive technology or script.
   if (/[\uD800-\uDBFF]$/.test(first) && /^[\uDC00-\uDFFF]/.test(next)) return null;
-  const durationMs = Math.floor(scene.durationMs / 2);
+  // 붙여넣기에서 제안한 길이 그대로면 조각마다 다시 제안하고, 따로 정한 길이는 나눠 합을 지킨다.
+  const suggested = suggest && scene.durationMs === suggestedDurationMs(scene.narration);
+  const half = Math.floor(scene.durationMs / 2);
   const sameCaption = scene.caption === scene.narration;
   return [
-    { ...scene, durationMs, narration: first, caption: sameCaption ? first : scene.caption },
-    { ...blankScene(), durationMs: scene.durationMs - durationMs, narration: next, caption: sameCaption ? next : '' },
+    { ...scene, durationMs: suggested ? suggestedDurationMs(first) : half, narration: first, caption: sameCaption ? first : scene.caption },
+    {
+      ...blankScene(), durationMs: suggested ? suggestedDurationMs(next) : scene.durationMs - half,
+      narration: next, caption: sameCaption ? next : '',
+    },
   ];
+}
+
+export function splitFrame(frame: Frame, index: number, offset: number): Frame | null {
+  const scene = frame.scenes[index];
+  const parts = splitScene(scene, offset, true);
+  if (!parts) return null;
+  const marker = frame.markers[index];
+  const mirrored = scene.caption === scene.narration;
+  if (!mirrored) parts[1].caption = parts[1].narration;
+  return spliceFrame(frame, index, 1, parts, [marker, {
+    // 따로 쓴 자막에서 갈라진 조각은 다시 나눠도 그 자막에 덧붙일 원문이 아니다.
+    label: marker.label, continuation: true, captionJoin: mirrored && marker.captionJoin !== 'generated' ? 'direct' : 'generated',
+    autoCaption: mirrored ? marker.autoCaption : true,
+  }]);
+}
+
+/** 더 나눌 제안이 없거나 장면이 60개가 될 때까지 앞에서부터 나눈다. */
+export function splitSuggested(frame: Frame): Frame {
+  let result = frame;
+  for (let index = 0; index < result.scenes.length && result.scenes.length < 60;) {
+    const offset = suggestedOffset(result.scenes[index].narration);
+    const next = offset === null ? null : splitFrame(result, index, offset);
+    if (next) result = next;
+    else index++;
+  }
+  return result;
 }
 
 const joinText = (left?: string | null, right?: string | null) => [left, right].filter(Boolean).join('\n');
@@ -163,6 +200,7 @@ function storedEdit(value: unknown): value is Edit {
 function validMarkers(value: unknown, count: number): value is Marker[] {
   return Array.isArray(value) && value.length === count &&
     value.every(m => m && typeof m.label === 'string' && (m.continuation === undefined || typeof m.continuation === 'boolean') &&
+      (m.autoCaption === undefined || typeof m.autoCaption === 'boolean') &&
       (m.captionJoin === undefined || m.captionJoin === 'direct' || m.captionJoin === 'generated'));
 }
 
