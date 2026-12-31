@@ -16,24 +16,28 @@ import foundry.domainlayer.speech.domain.model.NarrationTimingRejectedException
 import org.springframework.stereotype.Service
 import java.util.UUID
 
-/** 제작의 장면과 연결한 영상으로 완성본의 배치를 만든다. 접수와 합성이 같은 계산을 쓰므로 역할에 묶지 않는다. */
+/** 제작의 장면과 영상으로 완성본의 배치를 만든다. 접수와 합성이 같은 계산을 쓰므로 역할에 묶지 않는다. */
 @Service
 class ProductionTimelines(private val inputs: RenderInputReader, private val timings: NarrationTimingService) {
     /**
      * 연결한 영상이 그 사이 지워졌거나 확정되지 않았으면 영상이 없는 장면으로 본다.
      * @param narrationTrackId 앱이 만든 음성을 쓰는 제작이면 확인한 줄 계획. null 이면 장면 영상의 목소리를 쓴다
+     * @param generated 앱이 만든 장면 영상의 파일 ID. [narrationTrackId] 가 있을 때 영상을 연결하지 않은 장면에만 쓴다. 접수한 뒤에 생겨 접수는
+     *   주지 않는다
      * @throws TimelineRejectedException 이 재료로는 완성본을 만들 수 없다
      * @throws foundry.global.error.ApprovalStaleException 줄 계획의 대본 승인이 지금 유효하지 않다
      */
     fun build(
         channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?,
+        generated: Map<UUID, UUID> = emptyMap(),
     ): FinalTimeline {
-        val clips = scenes.mapNotNull { it.clip?.assetId }.distinct()
-        val files = if (clips.isEmpty()) emptyMap() else inputs.find(channelId, clips).associateBy { it.assetId }
+        fun videoOf(scene: ProductionScene) = scene.clip?.assetId ?: generated[scene.id]?.takeIf { narrationTrackId != null }
+        val videos = scenes.mapNotNull(::videoOf).distinct()
+        val files = if (videos.isEmpty()) emptyMap() else inputs.find(channelId, videos).associateBy { it.assetId }
         val placed = scenes.map {
             FinalScene(
                 it.id, it.approvedMs, it.caption, it.narration,
-                visual = files[it.clip?.assetId], voiceChecked = it.clip?.voiceChecked == true,
+                visual = files[videoOf(it)], voiceChecked = it.clip?.voiceChecked == true,
             )
         }
         if (narrationTrackId == null) return timelineWithClipVoices(placed, captionPresetId)

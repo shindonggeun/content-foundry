@@ -218,6 +218,20 @@ class NarratedReviewPostgresTest @Autowired constructor(
         assertEquals(ProductionStop.PRODUCTION_SUPERSEDED, mine.findStop(production))
     }
 
+    /** P3-53. 만든 영상은 접수한 뒤에 생긴다. 확인할 것도, 접수한 제작이 유효한지도 바꾸지 않는다. */
+    @Test
+    fun `a video made by the app does not stand in for a linked one in the review`() {
+        narration.speak(narration.plan(mine.revision.id))
+        val production = production(accept())
+        val before = review()
+        mine.generate(production, mine.scenes[0])
+        assertNull(mine.findStop(production))
+        assertEquals(before, review())
+        mine.unlink(mine.scenes[0])
+        assertEquals(listOf(1 to "장면에 연결한 영상이 없습니다"), problems())
+        assertError(422, "UNPROCESSABLE_REQUEST", approve(review().toFirstApproval()), "/scenes/1")
+    }
+
     @Test
     fun `nothing is accepted until the environment accepts productions`() = startApi("FIRST_REVIEW_ACCEPT=") { api ->
         narration.speak(narration.plan(mine.revision.id))

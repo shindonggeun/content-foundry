@@ -77,6 +77,7 @@ class FinalRenderHandler(
         try {
             timelines.build(
                 production.channelId, productions.findScenes(production), captionPreset, productions.findNarrationTrack(production),
+                productions.findGeneratedVideos(production),
             )
         } catch (rejected: TimelineRejectedException) {
             // 이유에는 대본의 문구가 섞일 수 있다

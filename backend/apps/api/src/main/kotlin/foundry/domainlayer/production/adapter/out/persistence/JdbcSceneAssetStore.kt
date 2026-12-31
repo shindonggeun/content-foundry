@@ -4,6 +4,7 @@ import foundry.domainlayer.production.application.port.out.SceneAssetStore
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.SceneAssetJob
 import foundry.domainlayer.production.domain.model.SceneStep
+import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import java.util.UUID
@@ -26,6 +27,19 @@ class JdbcSceneAssetStore(private val jdbc: JdbcClient) : SceneAssetStore {
         .param("step", step.name)
         .query(Boolean::class.java)
         .single()
+
+    override fun findVideos(production: Production): Map<UUID, UUID> = jdbc
+        .sql(
+            """
+            SELECT scene_id, asset_id FROM scene_assets
+            WHERE channel_id = :channelId AND production_id = :productionId AND step = :step
+            """,
+        )
+        .param("channelId", production.channelId)
+        .param("productionId", production.id)
+        .param("step", SceneStep.VIDEO.name)
+        .query { rs, _ -> rs.uuid("scene_id") to rs.uuid("asset_id") }
+        .list().toMap()
 
     override fun insert(production: Production, job: SceneAssetJob, width: Int, height: Int) {
         jdbc.sql(
