@@ -37,6 +37,7 @@ import foundry.support.whileLocked
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -110,6 +111,42 @@ class ScriptReviewRequestPostgresTest @Autowired constructor(
         ask(third).json("RequestedScriptReview")
         assertContent("AWAITING_SCRIPT_REVIEW", version = 11)
         assertEquals(4, requests())
+    }
+
+    /** 고치지 않고 다시 요청하면 revision 과 해시가 같다. 반려하기 전에 화면을 연 검수자의 승인은 본 결정이 달라 막힌다. */
+    @Test
+    fun `an approval that did not see the rejection is refused`() {
+        ask().json("RequestedScriptReview")
+        val opened = lastDecision()
+        assertNull(opened)
+        decide(revision, "REJECT", session = member("REVIEWER")).json("Approval", 201)
+        ask(session = member("EDITOR")).json("RequestedScriptReview")
+        val before = row()
+        val key = randomKey()
+        assertError(409, "APPROVAL_STALE", decide(revision, "APPROVE", "lastDecisionId" to opened, key = key))
+        assertEquals(before, row())
+        assertEquals(1, jdbc.count("approvals WHERE channel_id = ?", channel))
+        assertEquals(1, jdbc.count("idempotent_requests WHERE channel_id = ? AND operation = 'approveScript'", channel))
+        assertEquals(listOf(REQUESTED, "SCRIPT_REJECTED", REQUESTED), history().map { it.first }.takeLast(3))
+        decide(revision, "APPROVE", "lastDecisionId" to lastDecision(), key = key).json("Approval", 201)
+        assertContent("ASSETS_PENDING", version = 6)
+    }
+
+    /** 셋 다 잠금을 기다리게 한 뒤 풀어 준다. 승인은 앞의 반려와 요청이 끝난 뒤의 마지막 결정과 견준다. */
+    @Test
+    fun `a rejection finished while the approval waited is not overwritten`() {
+        ask().json("RequestedScriptReview")
+        val sends = listOf(
+            { decide(revision, "REJECT") }, { ask() }, { decide(revision, "APPROVE", "lastDecisionId" to null) },
+        )
+        val (rejected, requested, approved) = jdbc.whileLocked(content) { waiting ->
+            sends.mapIndexed { index, send -> CompletableFuture.supplyAsync(send).also { waiting(index + 1) } }
+        }.map { it.get(20, TimeUnit.SECONDS) }
+        rejected.json("Approval", 201)
+        requested.json("RequestedScriptReview")
+        assertError(409, "APPROVAL_STALE", approved)
+        assertEquals(1, jdbc.count("approvals WHERE channel_id = ?", channel))
+        assertContent("AWAITING_SCRIPT_REVIEW", version = 5)
     }
 
     /** 주장 연결이 없는 대본은 승인도 근거를 보지 않는다. 사람이 읽고 정하고, 제작은 1차 확인이 막는다. ADR-091. */
@@ -308,8 +345,15 @@ class ScriptReviewRequestPostgresTest @Autowired constructor(
         id: UUID = seen.id,
     ): HttpResponse<String> = requestScriptReview(port, session, id, Contracts.json.writeValueAsString(fields), key)
 
-    private fun decide(seen: Seen, decision: String) =
-        decideScript(port, session, seen.id, Contracts.json.writeValueAsString(seen.fields("decision" to decision)))
+    private fun decide(
+        seen: Seen, decision: String, vararg more: Pair<String, Any?>, session: TestSession = this.session, key: String = randomKey(),
+    ): HttpResponse<String> =
+        decideScript(port, session, seen.id, Contracts.json.writeValueAsString(seen.fields("decision" to decision, *more)), key)
+
+    /** 화면이 `lastDecisionId` 로 돌려보낼 값. */
+    private fun lastDecision(): String? =
+        request(port, "GET", "/api/v1/revisions/${revision.id}/script-approvals", *session.headers).json("ScriptApprovalHistory")["items"]
+            .values().firstOrNull()?.get("approvalId")?.asString()
 
     private fun edit(draft: RevisionDraft, version: Int): Seen {
         val saved = editContent(port, session, content, draft.toBody(), "\"$version\"").json("Content")

@@ -321,6 +321,10 @@ class ApiErrorContractTest @Autowired constructor(
             """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":"1"}' | '/productionSettingsVersion'""",
             """'{"decision":"REJECT","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":null}' | '/productionSettingsVersion'""",
             """'{"decision":"REJECT","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":2147483648}' | '/productionSettingsVersion'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","lastDecisionId":1}' | '/lastDecisionId'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","lastDecisionId":"null"}' | '/lastDecisionId'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","lastDecisionId":"3F2504E0-4F89-41D3-9A0C-0305E82C3301"}' | '/lastDecisionId'""",
+            """'{"decision":"REJECT","subjectVersion":1,"subjectHash":"{H}","lastDecisionId":""}' | '/lastDecisionId'""",
         ],
     )
     fun `script decision is checked before it is looked up`(body: String, paths: String) {
@@ -328,6 +332,16 @@ class ApiErrorContractTest @Autowired constructor(
         val contract = Contracts.violations(Contracts.openApiSchema("ScriptApprovalRequest"), Contracts.json.readTree(sent))
         assertTrue(contract.isNotEmpty(), sent)
         assertError(400, "VALIDATION_FAILED", decideScript(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
+    }
+
+    /** 생략, null, ID 는 모두 받는 형식이다. H2 에는 테이블이 없어 형식을 지나면 500 이다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", ""","lastDecisionId":null""", ""","lastDecisionId":"3f2504e0-4f89-41d3-9a0c-0305e82c3301""""])
+    fun `script decision may say which decision was seen last`(field: String) {
+        val sent = """{"decision":"APPROVE","subjectVersion":1,"subjectHash":"${"0a".repeat(32)}"$field}"""
+        val contract = Contracts.violations(Contracts.openApiSchema("ScriptApprovalRequest"), Contracts.json.readTree(sent))
+        assertTrue(contract.isEmpty(), sent)
+        assertError(500, "INTERNAL_ERROR", decideScript(port, admin, UUID.randomUUID(), sent))
     }
 
     /** `{H}` 는 올바른 해시다. 검수 요청은 대본의 결정에서 본 값 둘만 받는다. */

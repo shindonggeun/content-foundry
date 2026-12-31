@@ -27,9 +27,15 @@ fun invalid(path: String, reason: String): Nothing =
 
 /**
  * JSON 본문의 필드. [required] 가 아니면 빠져도 된다.
- * null 은 [nullable] 일 때만 받고, 보내지 않은 것과 같게 본다.
+ * null 은 [nullable] 일 때만 받는다. [nullText] 가 없으면 보내지 않은 것과 같게 보고, 있으면 그 글자로 적는다.
+ * [nullText] 는 [parseTextFields] 만 본다.
  */
-sealed class BodyField(val name: String, private val required: Boolean, private val nullable: Boolean = false) {
+sealed class BodyField(
+    val name: String,
+    private val required: Boolean,
+    private val nullable: Boolean = false,
+    val nullText: String? = null,
+) {
     /** 틀린 이유. 맞으면 null. */
     fun problem(value: JsonNode?): String? = when {
         value == null && !required || value?.isNull == true && nullable -> null
@@ -60,14 +66,18 @@ class BooleanField(name: String, required: Boolean = true) : BodyField(name, req
     override fun text(value: JsonNode) = value.booleanValue().toString()
 }
 
-/** 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. 필수여도 [nullable] 이면 null 은 받는다. */
+/**
+ * 문자열 필드. `contracts/openapi.yaml` 의 길이와 pattern 을 그대로 옮긴다. 필수가 아니면 null 도 받는다. 필수여도 [nullable] 이면 null 은 받는다.
+ * null 이 보내지 않은 것과 다르면 [nullText] 에 받을 수 없는 값을 넣어 구별한다.
+ */
 class TextField(
     name: String,
     private val length: IntRange,
     private val pattern: Regex? = null,
     required: Boolean = true,
     nullable: Boolean = !required,
-) : BodyField(name, required, nullable) {
+    nullText: String? = null,
+) : BodyField(name, required, nullable, nullText) {
     override fun valueProblem(value: JsonNode): String? =
         if (value.isString) problem(value.stringValue()) else "문자열이어야 합니다"
 
@@ -151,13 +161,13 @@ fun readBody(source: InputStream, maxBytes: Int): ByteArray {
     return body
 }
 
-/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 이고, 보내지 않았거나 null 인 필드는 빠진다. */
+/** 닫힌 JSON 객체를 읽는다. [fields] 에 없는 필드도 거절한다. 값은 [BodyField.text] 다. 보내지 않은 필드와 [BodyField.nullText] 가 없는 null 은 빠진다. */
 fun parseTextFields(body: ByteArray, vararg fields: BodyField): Map<String, String> {
     val root = parseObject(body)
     val problems = root.problems(fields.associate { it.name to it::problem })
     if (problems.isNotEmpty()) throw InvalidRequestException(problems)
     return fields.mapNotNull { field ->
-        root[field.name]?.takeUnless { it.isNull }?.let { field.name to field.text(it) }
+        root[field.name]?.let { if (it.isNull) field.nullText else field.text(it) }?.let { field.name to it }
     }.toMap()
 }
 

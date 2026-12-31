@@ -79,7 +79,7 @@ import java.util.concurrent.TimeUnit
 
 private const val NOTE = "첫 장면을 다시 봐 주세요"
 
-/** 대본 승인과 재승인. P1-14, P1-15, P3-36. 검수 대기 상태는 SQL 로 바꾼다. 요청하는 API 는 [ScriptReviewRequestPostgresTest] 가 본다. */
+/** 대본 승인과 재승인. P1-14, P1-15, P3-36, P3-51. 검수 대기 상태는 SQL 로 바꾼다. 요청하는 API 는 [ScriptReviewRequestPostgresTest] 가 본다. */
 @PostgresApiTest
 class ScriptApprovalPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,
@@ -284,6 +284,61 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         assertNoEffective()
         insertDecision(no = 4)
         assertEquals(list().ids().first(), list().effective())
+    }
+
+    /** P3-51. 같은 revision 에 내린 마지막 결정만 맞다. 거절한 승인은 아무것도 남기지 않아 같은 키로 고쳐 보낼 수 있다. */
+    @Test
+    fun `approval names the last decision it saw`() {
+        val rejected = decide(revision.fields("decision" to "REJECT")).approvalId()
+        insertDecision(no = 2, decision = "REJECT")
+        setState(ContentState.AWAITING_SCRIPT_REVIEW)
+        val last = list().ids().first()
+        val audits = audits()
+        val key = randomKey()
+        listOf(null, rejected, UUID.randomUUID()).forEach {
+            assertError(409, "APPROVAL_STALE", decide(revision.fields("lastDecisionId" to it), key = key))
+        }
+        assertEquals(listOf(last, rejected) to audits, list().ids() to audits())
+        assertContent("AWAITING_SCRIPT_REVIEW", version = 3)
+        val seen = revision.fields("lastDecisionId" to last)
+        val approved = decide(seen, key = key)
+        assertEquals(approved.approvalId(), list().effective())
+        // 마지막 결정이 달라진 뒤에도 같은 요청은 처음의 답을 받는다
+        assertEquals(approved.body(), decide(seen, key = key).body())
+
+        // 새 revision 에는 아직 결정이 없다. 지난 revision 의 결정은 본 것이 아니다
+        val next = edit(changed, version = 4)
+        setState(ContentState.AWAITING_SCRIPT_REVIEW)
+        val other = next.fields("lastDecisionId" to approved.approvalId())
+        assertError(409, "APPROVAL_STALE", decide(other, revision = next.id))
+        decide(next.fields("lastDecisionId" to null), revision = next.id).json("Approval", 201)
+    }
+
+    /** P3-51. 반려는 제작을 열지 않으므로 본 결정이 달라도 받는다. */
+    @Test
+    fun `rejection does not compare the last decision`() {
+        listOf(UUID.randomUUID(), null).forEach {
+            decide(revision.fields("decision" to "REJECT", "lastDecisionId" to it)).json("Approval", 201)
+            setState(ContentState.AWAITING_SCRIPT_REVIEW)
+        }
+        assertEquals(2, list()["items"].size())
+    }
+
+    /** P3-36, P3-51. 검수를 지난 대본도 견주고, 본 것이 다르면 상태보다 먼저 알린다. */
+    @Test
+    fun `last decision is compared before the state when approving again`() {
+        val first = decide(revision.fields("lastDecisionId" to null)).approvalId()
+        fun again(last: Any?, vararg more: Pair<String, Any?>) = decide(revision.fields("lastDecisionId" to last, *more))
+        assertError(409, "APPROVAL_STALE", again(null))
+        assertError(409, "CONTENT_STATE_CONFLICT", again(first))
+
+        chooseVoice(VoiceSource.APP_SPEECH, "fake-ko")
+        val settings = "productionSettingsVersion" to 2
+        assertError(409, "APPROVAL_STALE", again(null, settings))
+        assertEquals(listOf(first), list().ids())
+        val second = again(first, settings).approvalId()
+        assertEquals(listOf(second, first), list().ids())
+        assertContent("ASSETS_PENDING", version = 4)
     }
 
     @Test
@@ -653,8 +708,9 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         assertEquals(1, jdbc.count("approvals WHERE subject_id = ?", revision.id))
         assertError(409, "IDEMPOTENCY_CONFLICT", decide(revision.fields("notes" to NOTE), key = key))
         assertError(409, "IDEMPOTENCY_CONFLICT", decide(revision.fields("productionSettingsVersion" to 1), key = key))
+        assertError(409, "IDEMPOTENCY_CONFLICT", decide(revision.fields("lastDecisionId" to null), key = key))
 
-        // 설정의 버전을 받기 전에 저장한 요청도 다시 답하게, 보내지 않은 필드는 해시에 없다
+        // 설정의 버전과 본 결정을 받기 전에 저장한 요청도 다시 답하게, 보내지 않은 필드는 해시에 없다
         val path = "/api/v1/revisions/${revision.id}/script-approvals"
         val hash = requestHash("POST", path, revision.fields().mapValues { "${it.value}" })
         assertEquals(1, jdbc.count("idempotent_requests WHERE channel_id = ? AND request_hash = ?", channel, hash))

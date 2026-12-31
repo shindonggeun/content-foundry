@@ -32,9 +32,13 @@ class ScriptApproval(
     val productionSettings: ApprovedProductionSettings?,
 )
 
+/** 검수하면서 본 그 revision 의 마지막 결정. [id] 가 null 이면 아직 결정이 없는 것을 봤다. */
+class SeenDecision(val id: UUID?)
+
 /**
  * 검수한 사람이 보낸 결정. [revisionNo], [subjectHash], [productionSettingsVersion] 은 검수할 때 본 값이다.
  * 제작 설정의 버전은 보내지 않을 수 있지만, 검수를 지난 대본을 다시 승인할 때는 있어야 한다.
+ * [lastDecision] 이 null 이면 무엇을 봤는지 보내지 않은 것이라 비교하지 않는다.
  */
 class NewScriptDecision(
     val decision: ApprovalDecision,
@@ -42,6 +46,7 @@ class NewScriptDecision(
     val subjectHash: String,
     val notes: String? = null,
     val productionSettingsVersion: Int? = null,
+    val lastDecision: SeenDecision? = null,
 )
 
 /** 검수를 지난 대본을 고치지 않고 다시 검수할 수 있는 까닭. `contracts/openapi.yaml` 의 `ScriptReapproval.reason` 과 같다. */

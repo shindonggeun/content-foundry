@@ -90,12 +90,13 @@ class ScriptApprovals(
      * 부르는 쪽의 트랜잭션에서 실행하고, 그 트랜잭션이 되돌아가면 결정, 상태, 감사가 함께 사라진다. 여기서 던진 예외를 잡아도 그
      * 트랜잭션은 커밋되지 않는다. [actor] 는 결정한 사람으로 남는다. 부르는 쪽이 지킬 것은 셋이다.
      * - 멱등 키를 보지 않으므로 자기 멱등 기록 안에서 부른다.
-     * - [NewScriptDecision.productionSettingsVersion] 에는 사람이 본 버전을 넣는다. 지금 버전을 읽어 채우면 비교하는 뜻이 없다.
+     * - [NewScriptDecision.productionSettingsVersion] 과 [NewScriptDecision.lastDecision] 에는 사람이 본 값을 넣는다. 지금 값을 읽어
+     *   채우면 비교하는 뜻이 없고, null 이면 비교하지 않는다.
      * - 콘텐츠를 잠근 채 끝나므로 같은 트랜잭션에서 예산 계정을 잠그지 않는다. worker 의 예약은 계정을 먼저 잠가 교착할 수 있다.
      * @throws ActionNotAllowedException 멤버지만 대본을 승인할 권한이 없다
      * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니거나 [actor] 가 채널의 멤버가 아니다
      * @throws ApprovalStaleException 현재 revision 이 아니거나 검수할 때 본 버전, 해시, 제작 설정이 지금과 다르다. 연결한 조사 회차의
-     *   유효한 근거 승인 없이 승인하려 한 것도 같다. 반려는 받는다
+     *   유효한 근거 승인 없이 승인하거나, 본 뒤에 내린 결정을 모르고 승인하려 한 것도 같다. 이 둘은 반려면 받는다
      * @throws ContentStateConflictException 대본 검수를 기다리지도, 다시 검수할 수도 없다
      * @throws UnprocessableRequestException 지금 제작 설정으로 승인하면 음성을 얻을 수 없다. 반려는 보지 않는다
      */
@@ -122,7 +123,11 @@ class ScriptApprovals(
         val current = settings.get(actor, channelId)
         val seen = reviewed.productionSettingsVersion
         if (seen != null && seen != current.version) throw ApprovalStaleException()
-        val effective = approvals.findByRevision(channelId, revisionId, limit = 1).effective(evidenceId)
+        val last = approvals.findByRevision(channelId, revisionId, limit = 1)
+        val seenLast = reviewed.lastDecision
+        // 반려는 제작을 열지 않고 SCRIPT_READY 로 돌릴 뿐이라 막지 않는다
+        if (approve && seenLast != null && seenLast.id != last.firstOrNull()?.id) throw ApprovalStaleException()
+        val effective = last.effective(evidenceId)
         val again = content.reapprovalReason(effective, current.values)
         // 본 설정을 보내지 않으면 재승인을 모르는 화면이거나 두 번 누른 승인이다. 이미 검수를 지났다고 답한다
         if (approve && again != null && seen == null) throw ContentStateConflictException(content.state)

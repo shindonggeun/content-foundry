@@ -261,9 +261,10 @@ class ScriptEvidencePostgresTest @Autowired constructor(
         assertNull(effective())
         assertEquals(AcceptResult.Ignored(IgnoreReason.APPROVAL_STALE), now.accept(job))
 
-        // 대본을 고치지 않고 다시 승인한다(P3-36)
+        // 대본을 고치지 않고 다시 승인한다(P3-36). 유효하지 않게 된 승인도 본 마지막 결정이다(P3-51)
         assertTrue(reapproval()["problem"].isNull)
-        val renewed = UUID.fromString(again(APPROVE).json("Approval", 201)["approvalId"].asString())
+        assertError(409, "APPROVAL_STALE", again(APPROVE, "lastDecisionId" to null))
+        val renewed = UUID.fromString(again(APPROVE, "lastDecisionId" to approval).json("Approval", 201)["approvalId"].asString())
         assertEquals(renewed, effective())
         assertTrue(reapproval().isNull)
         val next = script.start(revision, renewed, input = emptyMap())
@@ -403,14 +404,14 @@ class ScriptEvidencePostgresTest @Autowired constructor(
     }
 
     /** 상태를 바꾸지 않고, 검수를 지난 대본을 조회한 대로 다시 결정한다. */
-    private fun again(decision: ApprovalDecision): HttpResponse<String> = send(
+    private fun again(decision: ApprovalDecision, vararg more: Pair<String, Any?>): HttpResponse<String> = send(
         mapOf(
             "decision" to decision, "subjectVersion" to 1, "subjectHash" to seen(),
             "productionSettingsVersion" to reapproval()["productionSettingsVersion"].asInt(),
-        ),
+        ) + more,
     )
 
-    private fun send(body: Map<String, Any>) = decideScript(port, session, revision.id, Contracts.json.writeValueAsString(body))
+    private fun send(body: Map<String, Any?>) = decideScript(port, session, revision.id, Contracts.json.writeValueAsString(body))
 
     private fun assertStale(response: HttpResponse<String>) {
         assertError(409, "APPROVAL_STALE", response)
