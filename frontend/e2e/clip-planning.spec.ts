@@ -209,7 +209,7 @@ for (const width of [360, 1280]) {
     const { writes } = await savedScenes(page, { imagePrompt: null, videoPrompt: null, narration: '하늘을 봅니다.' },
       { audio: true, text: null, problem });
     await expect(page.getByText(problem, { exact: true })).toBeVisible();
-    await expect(page.getByText(/영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를/)).toBeVisible();
+    await expect(page.getByText(/이 장면의 영상 설명을 먼저 저장하세요/)).toBeVisible();
     await expect(page.getByRole('textbox', { name: '영상 프롬프트', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '프롬프트 복사하고 Muse 열기' })).toBeDisabled();
     await expectNoOverflow(page);
