@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import type { ApiError } from '@/api/client';
 import { getContent } from '@/api/conversations';
 import { denied } from '@/api/jobs';
@@ -16,6 +16,7 @@ import { openFile } from '@/components/sound-parts';
 import { badge, button, heading, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { Claims } from './claims';
+import { EvidenceApproval, NOTHING_DECIDED } from './evidence-approval';
 import { createWork, Held, Reviewing, type Work } from './reviewing';
 
 const MAX_REVISION = 2 ** 31 - 1;
@@ -101,11 +102,16 @@ function Loaded({ topicId, revision, contentId, candidateId, hrefOf }: LoadedPro
     showing.current = revision;
     return () => void (showing.current = undefined);
   }, [revision]);
-  const refresh = useCallback(() => void client.invalidateQueries({ queryKey: ['topic-research', user.userId, topicId] }),
+  const refresh = useCallback(() => client.invalidateQueries({ queryKey: ['topic-research', user.userId, topicId] }),
     [client, user.userId, topicId]);
+  const [memory, setMemory] = useState(NOTHING_DECIDED);
+  const focusedRef = useRef<Element>(null);
+  const approval = {
+    failed: error !== null, saved, memory, onMemory: setMemory, focusedRef, latestHref: hrefOf(null), refresh,
+  };
   function onSaved(no: number) {
     setSaved(no);
-    refresh();
+    void refresh();
     // 기다리는 사이 다른 회차나 화면으로 갔으면 끌고 오지 않는다
     if (revision !== null && showing.current === revision) router.push(hrefOf(null));
   }
@@ -127,7 +133,7 @@ function Loaded({ topicId, revision, contentId, candidateId, hrefOf }: LoadedPro
           {!data && !error && <p role="status">조사 결과를 불러오는 중입니다</p>}
           {!denied(error) && data && (
             <Result data={data} topicId={topicId} revision={revision} hrefOf={hrefOf} title={title}
-              refreshing={research.isFetching} refresh={() => void research.refetch()} saved={saved} onSaved={onSaved} work={work} />
+              refreshing={research.isFetching} refresh={() => void research.refetch()} saved={saved} onSaved={onSaved} work={work} approval={approval} />
           )}
         </>
       )}
@@ -234,14 +240,19 @@ type ResultProps = {
   data: Research; topicId: string; revision: number | null; hrefOf: HrefOf;
   title: RefObject<HTMLHeadingElement | null>; refreshing: boolean; refresh: () => void;
   onSaved: (revision: number) => void; saved: number | null; work: Work;
+  approval: Omit<ComponentProps<typeof EvidenceApproval>, 'data' | 'research' | 'onShow'>;
 };
 
-function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh, saved, onSaved, work }: ResultProps) {
+function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh, saved, onSaved, work, approval }: ResultProps) {
   if (!matches(data, topicId, revision)) return <Mismatch />;
   const { latestRevision, research } = data;
   if (!research || latestRevision === null) return <p>아직 이 주제를 조사한 적이 없습니다.</p>;
   const { researchRevision: no, checkedAt } = research;
-  const claims = <Claims key={no} research={research} hrefOf={hrefOf} />;
+  const claims = (
+    <Claims key={no} research={research} hrefOf={hrefOf}>
+      {(onShow) => <EvidenceApproval data={data} research={research} onShow={onShow} {...approval} />}
+    </Claims>
+  );
   return (
     <>
       <div className="flex flex-col gap-2">
@@ -250,7 +261,7 @@ function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh, s
         </h2>
         {no !== latestRevision && (
           <p>
-            앞선 회차입니다. 최근 회차는 {latestRevision}번입니다. 검토는 최근 회차에서만 할 수 있습니다.{' '}
+            앞선 회차입니다. 최근 회차는 {latestRevision}번입니다. 검토와 근거 승인은 최근 회차에서만 할 수 있습니다.{' '}
             <Link href={hrefOf(null)} className={openFile}>최근 회차 보기</Link>
           </p>
         )}
@@ -269,7 +280,10 @@ function Result({ data, topicId, revision, hrefOf, title, refreshing, refresh, s
         {/* disabled 로 두면 누른 버튼이 초점을 잃는다 */}
         <button type="button" className={`${button} aria-disabled:opacity-50`} aria-disabled={refreshing}
           onClick={() => { if (!refreshing) refresh(); }}>상태 다시 확인</button>
-        <p className="rounded-lg bg-surface p-3">근거를 읽고 검토하는 화면입니다. 모든 주장이 뒷받침됐어도 근거나 대본을 승인한 것이 아닙니다.</p>
+        <p className="rounded-lg bg-surface p-3">
+          근거를 읽고 검토하고 승인하는 화면입니다. 모든 주장이 뒷받침됐어도 승인한 것이 아닙니다. 근거는 맨 아래 ‘근거 승인’에서, 대본은
+          콘텐츠에서 따로 승인합니다.
+        </p>
       </div>
       {no === latestRevision
         ? <Reviewing topicId={topicId} research={research} work={work} saved={saved} onSaved={onSaved} refresh={refresh}>{claims}</Reviewing>

@@ -258,7 +258,8 @@ it('상태를 다시 확인하는 동안 초점을 지키고 새 계산 시각�
   let answer: (response: Response) => void = () => {};
   const { routes, user, callsTo } = open(research());
   await screen.findByText('주장 글 1');
-  const before = screen.getByRole('status').textContent;
+  const checked = () => screen.getByText(/^검증 상태를 계산한 시각/).textContent;
+  const before = checked();
   routes[PATH] = () => new Promise(resolve => { answer = resolve; });
   const refresh = screen.getByRole('button', { name: '상태 다시 확인' });
   await user.click(refresh);
@@ -267,7 +268,7 @@ it('상태를 다시 확인하는 동안 초점을 지키고 새 계산 시각�
   expect(document.activeElement).toBe(refresh);
   expect(callsTo(PATH)).toHaveLength(2);
   await act(async () => answer(reply(200, research({ checkedAt: '2026-12-01T00:00:07Z' }))));
-  await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe(before));
+  await waitFor(() => expect(checked()).not.toBe(before));
   expect(document.activeElement).toBe(refresh);
 });
 

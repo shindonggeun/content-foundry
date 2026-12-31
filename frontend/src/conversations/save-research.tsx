@@ -82,6 +82,7 @@ export function SaveResearch({ conversation, answer, picked, busy }: Props) {
         <li>이 대화에서 GPT가 실제로 읽은 원문의 인용만 저장됩니다.</li>
         <li>새 회차에는 이 답변의 주장만 들어갑니다. 이전 회차에만 있던 주장은 옮겨지지 않습니다.</li>
         <li>새 근거는 사람이 검토하기 전이라 확인된 사실이 아닙니다.</li>
+        <li>주제에 지금 유효한 근거 승인이 있으면 무효가 됩니다. 새 회차는 따로 검토하고 승인해야 합니다.</li>
         <li>승인이나 다른 작업은 시작되지 않습니다.</li>
       </ul>
       {contentId !== null ? <>

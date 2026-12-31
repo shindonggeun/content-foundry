@@ -205,7 +205,7 @@ function Summary({ facts, sent }: { facts: Facts; sent: Sent }) {
         </ul>
       )}
       {decidedOf(facts, sent).length > 0 && <p className="font-semibold text-danger">원천은 한 번 정하면 바꿀 수 없습니다.</p>}
-      <p>회차 {base}번은 그대로 두고 새 조사 회차를 만듭니다. 근거나 대본의 승인이 아닙니다.</p>
+      <p>회차 {base}번은 그대로 두고 새 조사 회차를 만듭니다. 근거나 대본의 승인이 아니고, 지금 유효한 근거 승인이 있으면 무효가 되어 새 회차에 다시 승인해야 합니다.</p>
     </>
   );
 }

@@ -166,7 +166,7 @@ test('연결한 근거에 유효한 승인이 없으면 이유와 근거 링크�
   const { user, sent } = open(noApproval({ voiceSource: 'SCENE_VIDEO', voiceId: null, problem: EVIDENCE }));
   const again = within(await region());
   again.getByText(EVIDENCE);
-  again.getByText(/근거를 승인하는 화면은 아직 없습니다/);
+  again.getByText(/근거 화면에서 승인할 수 있는지 확인하고 승인하세요.*최근 회차를 승인해도 이 이유는 남습니다/);
   expect(again.getByRole('link', { name: '연결한 근거 확인하기' }).getAttribute('href')).toBe(`/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`);
   // 장면 영상의 목소리를 쓰면 음색은 이유가 될 수 없다
   expect(again.queryByRole('link', { name: /제작 설정/ })).toBeNull();

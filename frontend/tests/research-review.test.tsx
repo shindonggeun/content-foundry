@@ -119,7 +119,7 @@ it('검토를 담고 원천을 골라 계약과 같은 본문으로 한 번 보�
   await click(api.user, '담은 검토 저장', panel());
   panel().getByText('2건');
   panel().getByText('원문 2개');
-  panel().getByText(/승인이 아닙니다/);
+  panel().getByText(/승인이 아니고, 지금 유효한 근거 승인이 있으면 무효가 되어/);
   panel().getByText('s2.example 버전 1: s1.example 버전 1 원문과 같은 원자료');
   expect(api.callsTo(SAVE)).toHaveLength(0);
   const button = panel().getByRole('button', { name: '검토 저장' });
@@ -464,7 +464,7 @@ it('앞선 회차와 시험 자료에는 검토하는 자리가 없고, 최근 �
   await separate(api.user, 's1.example');
   api.routes[`${PATH}?researchRevision=1`] = () => reply(200, research([claim(1, [cite(1), fake])], 1, 2));
   await click(api.user, '상태 다시 확인');
-  await screen.findByText(/검토는 최근 회차에서만 할 수 있습니다/);
+  await screen.findByText(/검토와 근거 승인은 최근 회차에서만 할 수 있습니다/);
   screen.getByText(/회차 1번에서 담은 검토 1건이 이 기기에 남아 있습니다/);
   expect(screen.queryByRole('group', { name: / 검토$/ })).toBeNull();
   expect(screen.queryByRole('region', { name: /^담은 검토/ })).toBeNull();

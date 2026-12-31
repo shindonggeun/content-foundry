@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { Claim, ResearchRevision } from '@/api/research';
 import { Meta } from '@/components/meta';
 import { openFile } from '@/components/sound-parts';
 import { alertBox, badge, button, dangerBadge, rows, section, sectionHeading } from '@/components/styles';
+import { OMITTED } from './evidence-approval';
 import { EvidenceItem, isRefuting, isSettled, overlapOf, tally } from './evidence';
 import { ReviewSlot } from './review-form';
 import { ReviewPanel } from './review-panel';
@@ -26,7 +27,14 @@ const SIZE = 20;
 const FOLD_AFTER = 3;
 const PENDING_SHOWN = 5;
 
-export function Claims({ research, hrefOf }: { research: ResearchRevision; hrefOf: (revision: number) => string }) {
+type ClaimsProps = {
+  research: ResearchRevision;
+  hrefOf: (revision: number) => string;
+  /** 담은 검토 아래에 둘 것. 주장으로 가는 길을 받는다. */
+  children: (onShow: (claim: number, evidence?: number) => void) => ReactNode;
+};
+
+export function Claims({ research, hrefOf, children }: ClaimsProps) {
   const { claims, checkedAt } = research;
   const [page, setPage] = useState(0);
   const last = Math.max(0, Math.ceil(claims.length / SIZE) - 1);
@@ -62,6 +70,7 @@ export function Claims({ research, hrefOf }: { research: ResearchRevision; hrefO
         )}
       </section>
       <ReviewPanel onShow={show} />
+      {children(show)}
     </>
   );
 }
@@ -131,7 +140,7 @@ function Omitted({ research, hrefOf }: { research: ResearchRevision; hrefOf: (re
   );
   return (
     <section aria-label="빠진 반박" className={`${alertBox} min-w-0 wrap-anywhere`}>
-      <h2 className={`${sectionHeading} text-danger`}>반박이 풀리지 않은 채 빠진 주장 {count}개</h2>
+      <h2 id={OMITTED} tabIndex={-1} className={`scroll-mt-4 ${sectionHeading} text-danger`}>반박이 풀리지 않은 채 빠진 주장 {count}개</h2>
       <p>
         앞 회차에서 반박 근거가 붙은 주장입니다. 문장을 고치거나 뺐다가 다시 넣은 주장도 앞의 반박이 이어지지 않아 여기에 남습니다.
       </p>
