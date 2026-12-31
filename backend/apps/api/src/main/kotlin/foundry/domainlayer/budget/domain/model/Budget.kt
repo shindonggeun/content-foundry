@@ -81,6 +81,9 @@ class QuotaPool(
 ) {
     /** 이 기간이 끝난 뒤의 [now] 가 속한 기간. 이어지지 않는 한도면 null. */
     fun periodAt(now: Instant): Period? = periodAt(periodUnit, anchorDay, ZoneId.of(zoneId), now)
+
+    /** [now] 에 예약할 기간이 있다. 끝난 기간은 예약할 때 다음 기간을 연다. 아직 시작하지 않은 한도는 아니다. */
+    fun reaches(now: Instant): Boolean = if (now < endsAt) startsAt <= now else periodAt(now) != null
 }
 
 /** 원장의 합. [reserved] 는 닫히지 않은 요청의 예상 최대치다. */

@@ -3,6 +3,7 @@ package foundry.domainlayer.job.application.service
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.domain.model.Job
+import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
@@ -46,6 +47,10 @@ class JobIntake(
 
     /** 주제에 아직 끝나지 않은 [type] 작업이 있다. 부르는 쪽이 주제를 잠그면 그 사이 새로 접수되지 않는다. */
     fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean = jobs.hasUnfinished(channelId, topicId, type)
+
+    /** 대본 승인 [target] 으로 만든 [type] 의 작업과 그 상태. 같은 일을 다시 접수하지 않으려고 본다. 잠그지 않는다. */
+    fun statuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus> =
+        jobs.findStatuses(channelId, type, target)
 
     /**
      * 새 작업으로 갈아 끼울 앞 작업을 취소하고, 취소한 것을 돌려준다. 끝났거나 이 채널의 것이 아닌 작업은 그대로 둔다.

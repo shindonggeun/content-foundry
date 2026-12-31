@@ -155,6 +155,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
 | `STORAGE_FINAL_DELETE_ENABLED` | | 기본 false. 확정 파일 삭제에 필요한 [DB·MinIO 권한](asset-retention-preflight.md#삭제-접수와-저장소-정리)을 확인한 환경에서만 켠다 |
 | `CLAIM_LINKS_SAVE_ENABLED` | | 기본 false. 대본의 주장 연결을 저장하는 요청을 받는다. api와 모든 worker가 `approval-script-v3`를 알고, 대본 검수 화면이 연결과 미연결 문구를 보여 주는 web이 배포된 뒤에 [순서대로](claim-evidence-store.md#연결-저장-켜기와-끄기) 켜고 끈다. 값은 문자열이다. 지금 compose는 이 값을 넘기지 않는다 |
+| `NARRATION_JOBS_ENABLED` | | 기본 false. 줄 음성을 실행할 worker를 확인한 뒤에만 켠다. 순서는 [줄 음성 작업 켜기와 끄기](#줄-음성-작업-켜기와-끄기)에 있다. 지금 compose는 이 값을 넘기지 않는다 |
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
 | `CHATGPT_REASONING_MODE`, `CHATGPT_REASONING_EFFORT` | | ChatGPT 대화의 추론 옵션(#165). 방식은 `pro`, 강도는 `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 비운 항목은 공급사 요청에서 생략한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
@@ -313,7 +314,7 @@ DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 장면의 그림과 영상(`SCENE_ASSET`, #53), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성과 장면은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 줄 음성과 장면 작업을 만드는 API는 아직 없다. **합성은 `FIRST_REVIEW_ACCEPT`를 켠 API만 접수하고, 켠 뒤에 실행기를 갖춘 worker가 없으면 `READY`로 남는다.** 명령은 7일 뒤 토픽에서 사라지므로, 그 뒤에 worker를 올리면 작업마다 다시 보내거나 취소하고 다시 접수한다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 장면의 그림과 영상(`SCENE_ASSET`, #53), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성과 장면은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 줄 음성 접수는 API에서 [따로 켜고](#줄-음성-작업-켜기와-끄기), 장면 작업을 만드는 API는 아직 없다. **합성은 `FIRST_REVIEW_ACCEPT`를 켠 API만 접수하고, 켠 뒤에 실행기를 갖춘 worker가 없으면 `READY`로 남는다.** 명령은 7일 뒤 토픽에서 사라지므로, 그 뒤에 worker를 올리면 작업마다 다시 보내거나 취소하고 다시 접수한다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -458,14 +459,15 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 1. Infra에서 `job.speech.v1`과 `job.speech.v1.dlt`, worker의 [Kafka 권한과 MinIO 계정](#필요한-권한)을 만든다.
 2. [올리는 순서](#올리는-순서)대로 세 역할을 새 버전으로 바꾸고 worker에 `STORAGE_*` 네 개를 적는다. orchestrator가 worker보다 먼저다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
 3. 그룹 `speech-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 줄 음성 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
+4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다. 기본값은 꺼짐이라 그 전에는 새 작업을 접수하지 않는다. **지금 `docker-compose-api.yml`은 이 이름을 넘기지 않아 env 파일에 적어도 꺼진 채다.** 켜기 전에 compose를 함께 고친다.
 
-저장소를 설정한 worker가 뜨기 전에 접수한 작업은 `READY`로 남았다가 worker가 뜨면 실행된다. 명령은 보존 기간 7일이 지나면 사라진다. 그때는 OWNER가 `READY` 작업을 [`REDISPATCH`](recovery-runbook.md#유형별-복구)한다.
+접수를 켠 뒤 저장소를 설정한 worker가 없어지면 작업은 `READY`로 남았다가 worker가 뜨면 실행된다. 명령은 보존 기간 7일이 지나면 사라진다. 그때는 OWNER가 `READY` 작업을 [`REDISPATCH`](recovery-runbook.md#유형별-복구)한다.
 
 저장소가 약 40초 넘게 답하지 않으면 그동안 받은 작업은 세 번의 시도를 다 쓰고 `FAILED`가 된다. 음성을 사기 전이라 비용은 없다. 저장소를 복구한 뒤 OWNER가 작업마다 `REDISPATCH`한다.
 
-줄 음성을 끄려면 실행 중인 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 장면과 합성 작업도 함께 꺼지고 소재 수집은 계속된다. 새 작업은 `READY`로 쌓인다.
+줄 음성을 끄려면 먼저 API의 `NARRATION_JOBS_ENABLED`를 지우고 다시 띄워 [접수를 끈다](speech-narration.md#접수-켜기와-끄기). worker까지 멈추려면 남은 작업이 끝난 뒤 worker의 `STORAGE_*`를 모두 비우고 다시 띄운다. 장면과 합성 작업도 함께 꺼지고 소재 수집은 계속된다.
 
-이전 버전으로 되돌릴 때는 아래 순서를 따르되, 먼저 `RUNNING`, `RETRY_WAIT`, `NEEDS_RECONCILIATION`인 `NARRATION_LINE` 작업이 없는지 본다. 이전 orchestrator는 이 종류를 건드리지 않아 그대로 멈추고, 이전 API는 이 종류를 몰라 작업 조회와 취소, 대조가 500으로 끝난다. `READY` 작업도 실행되지 않고 남으며, 새 버전을 다시 올리면 이어진다. 만든 줄 음성과 파일은 지우지 않는다.
+이전 버전으로 되돌릴 때는 접수를 끄고 아래 순서를 따르되, 먼저 `RUNNING`, `RETRY_WAIT`, `NEEDS_RECONCILIATION`인 `NARRATION_LINE` 작업이 없는지 본다. 이전 orchestrator는 이 종류를 건드리지 않아 그대로 멈추고, 이전 API는 이 종류를 몰라 작업 조회와 취소, 대조가 500으로 끝난다. `READY` 작업도 실행되지 않고 남으며, 새 버전을 다시 올리면 이어진다. 만든 줄 음성과 파일은 지우지 않는다.
 
 ### 장면 작업 켜기와 끄기
 

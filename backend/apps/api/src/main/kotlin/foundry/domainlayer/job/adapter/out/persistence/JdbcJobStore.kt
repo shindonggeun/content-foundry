@@ -272,6 +272,20 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .query(Boolean::class.java)
         .single()
 
+    override fun findStatuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus> = jdbc
+        .sql(
+            """
+            SELECT id, status FROM jobs
+            WHERE revision_id = :revisionId AND channel_id = :channelId AND script_approval_id = :approvalId AND type = :type
+            """,
+        )
+        .param("revisionId", target.id)
+        .param("channelId", channelId)
+        .param("approvalId", target.approvalId)
+        .param("type", type.name)
+        .query { rs, _ -> rs.uuid("id") to JobStatus.valueOf(rs.getString("status")) }
+        .list().toMap()
+
     override fun lock(jobId: UUID): LockedJob? = lockWhere("id = :jobId") { it.param("jobId", jobId) }
 
     /** 상태가 다른 행은 잠그기 전에 걸러진다. 잠금을 기다렸으면 PostgreSQL 이 바뀐 행의 상태를 다시 본다. */

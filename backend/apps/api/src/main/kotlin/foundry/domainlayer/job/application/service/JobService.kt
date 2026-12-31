@@ -22,8 +22,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-/** 지금 상태나 generation 에서는 할 수 없는 요청이다. */
-class JobStateConflictException : RuntimeException("지금 작업 상태에서는 할 수 없습니다")
+/** 지금 상태나 generation 에서는 할 수 없는 요청이다. [message] 는 응답에 그대로 나간다. */
+class JobStateConflictException(override val message: String = "지금 작업 상태에서는 할 수 없습니다") : RuntimeException(message)
 
 /** 멈춘 작업을 확인한 사람의 결정. */
 enum class Resolution {

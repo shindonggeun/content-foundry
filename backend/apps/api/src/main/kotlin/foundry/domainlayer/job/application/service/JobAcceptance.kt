@@ -12,10 +12,12 @@ import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.LockedJob
 import foundry.domainlayer.job.domain.model.NewJob
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.job.domain.model.ProductionPausePolicy
 import foundry.domainlayer.job.domain.model.ProductionStep
 import org.springframework.context.annotation.Primary
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
 import java.util.UUID
@@ -47,9 +49,18 @@ internal class PauseAwareJobStore(
     }
 }
 
-/** 현 작업 종류는 시작할 때 공급사를 정하지 않는다. 실제 공급사는 제출 직전에 별도로 검사한다. */
-internal fun ProductionPausePolicy.requireJobStart(channelId: UUID) {
-    if (blockers(channelId, ProductionStep.Start()).isNotEmpty()) throw JobStateConflictException()
+/** 접수할 때 이미 공급사를 아는 작업이 넣기 전에 부른다. [PauseAwareJobStore] 는 공급사를 모른다. */
+@Service
+internal class JobStartGate(private val pauses: ProductionPauseStore) {
+    /** @throws JobStateConflictException 전체, 채널, 공급사 중 하나라도 정지했다 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun require(channelId: UUID, provider: String) =
+        pauses.lockStart(channelId).requireJobStart(channelId, ProductionPause.Provider(provider))
+}
+
+/** [provider] 는 시작할 때 이미 정한 작업만 준다. 실제로 부르는 공급사는 제출 직전에 별도로 검사한다. */
+internal fun ProductionPausePolicy.requireJobStart(channelId: UUID, provider: ProductionPause.Provider? = null) {
+    if (blockers(channelId, ProductionStep.Start(provider)).isNotEmpty()) throw JobStateConflictException()
 }
 
 /** 명령의 수락. inbox, lease, attempt 를 함께 커밋한다. 호출자는 이 메서드가 돌아온 뒤에 offset 을 확정한다. */

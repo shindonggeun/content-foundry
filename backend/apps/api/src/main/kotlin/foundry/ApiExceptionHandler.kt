@@ -108,7 +108,8 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                 request, response, ErrorCode.UNPROCESSABLE_REQUEST,
                 e.fields.map { ErrorDetail("/receipt/$it", "이 요청의 값과 맞지 않습니다") },
             )
-            is JobStateConflictException -> errors.write(request, response, ErrorCode.JOB_STATE_CONFLICT)
+            is JobStateConflictException ->
+                errors.write(request, response, ErrorCode.JOB_STATE_CONFLICT, message = e.message)
             is AssetInUseException -> errors.write(
                 request, response, ErrorCode.ASSET_STATE_CONFLICT,
                 e.references.map { ErrorDetail("/references/${it.kind.name}", it.id.toString()) },

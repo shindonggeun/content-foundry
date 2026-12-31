@@ -269,6 +269,9 @@ class ApiErrorContractTest @Autowired constructor(
         (jobs + "channels/${UUID.randomUUID()}/discovery-runs" + "topics/${UUID.randomUUID()}/contents").forEach {
             assertError(400, "VALIDATION_FAILED", request(port, "POST", "/api/v1/$it", *admin.headers), "Idempotency-Key")
         }
+        val narration = "/api/v1/revisions/${UUID.randomUUID()}/narration-jobs"
+        val unkeyed = request(port, "POST", narration, *admin.headers, "If-Match", "\"1\"")
+        assertError(400, "VALIDATION_FAILED", unkeyed, "Idempotency-Key")
         val topics = "/api/v1/channels/${UUID.randomUUID()}/topics"
         val response = request(port, "POST", topics, *admin.headers, body = """{"title":"a"}""")
         assertError(400, "VALIDATION_FAILED", response, "Idempotency-Key")

@@ -164,7 +164,7 @@ internal class GenerationPlanQueries(
             val selected = revision.priority.firstNotNullOfOrNull { name ->
                 plans.firstOrNull { it.mode.name == name && it.planHash != null }?.mode
             }
-            respond(PlanComparison(revisionId, version, revision.approvalId, selected, plans))
+            respond(PlanComparison(revisionId, version, revision.target.approvalId, selected, plans))
         }
     }
 

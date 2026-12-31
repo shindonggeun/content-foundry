@@ -17,3 +17,10 @@ data class NarrationRecording(
  */
 fun narrationAssetId(channelId: UUID, lineKey: String): UUID =
     UUID.nameUUIDFromBytes("narration-asset-v1:$channelId:$lineKey".toByteArray())
+
+/**
+ * 줄 음성 작업의 ID. [round] 는 같은 승인과 문구로 앞서 만든 작업의 수다. 트랙이 달라도 문구가 같으면 같은 ID 라, `jobs` 의
+ * 업무 키가 구별하지 못하는 중복을 기본 키가 막는다. 계산을 바꾸면 이미 만든 작업을 찾지 못하고 다시 만든다.
+ */
+fun narrationJobId(channelId: UUID, approvalId: UUID, lineKey: String, round: Int): UUID =
+    UUID.nameUUIDFromBytes("narration-job-v1:$channelId:$approvalId:$lineKey:$round".toByteArray())

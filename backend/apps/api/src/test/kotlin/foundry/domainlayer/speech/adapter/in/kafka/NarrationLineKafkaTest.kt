@@ -1,5 +1,6 @@
 package foundry.domainlayer.speech.adapter.`in`.kafka
 
+import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
@@ -28,11 +29,17 @@ import foundry.support.TestAccount
 import foundry.support.TestMinio
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
+import foundry.support.addMember
+import foundry.support.addUser
+import foundry.support.apiPort
 import foundry.support.count
 import foundry.support.eventually
+import foundry.support.json
 import foundry.support.poolUsage
 import foundry.support.randomKey
+import foundry.support.request
 import foundry.support.startRole
+import foundry.support.startWorkflowApi
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -100,6 +107,38 @@ class NarrationLineKafkaTest @Autowired constructor(
         assertEquals(1, TestMinio.objects("channels/${workflow.channel}/").size)
         assertEquals(listOf("SUCCEEDED"), workflow.outcomes(job))
         assertEquals(listOf("JOB_SUCCEEDED", "NARRATION_LINE_REQUESTED"), workflow.outbox(job))
+    }
+
+    /** P3-27. 접수가 적은 입력을 worker 가 그대로 실행한다. 다 만들면 같은 요청이 새 작업 없이 끝난다. */
+    @Test
+    fun `accepted jobs make every line of the script`() {
+        val user = workflow.jdbc.addUser(BcryptPasswordHasher())
+        workflow.jdbc.addMember(workflow.channel, user, "EDITOR")
+        account.leaveAlone()
+        fun ask() = startWorkflowApi("NARRATION_JOBS_ENABLED=true") { api ->
+            request(
+                api.apiPort, "POST", "/api/v1/revisions/${revision.id}/narration-jobs", *user.openSession(api.apiPort).headers,
+                "If-Match", "\"${script.version}\"", "Idempotency-Key", randomKey(),
+            ).json("NarrationJobsAccepted", 202)
+        }
+        val accepted = ask()
+        assertEquals("${track.id}", accepted["trackId"].asString())
+        val ids = accepted["jobs"].values().map { UUID.fromString(it["jobId"].asString()) }
+        assertEquals(2, ids.size)
+
+        val provider = Holding()
+        startRole(env, "orchestrator", *FAST).use {
+            startRole(env, "worker", *STORAGE, provider = provider).use {
+                eventually { workflow.jdbc.count("jobs WHERE channel_id = ? AND status = 'SUCCEEDED'", workflow.channel) == 2 }
+            }
+        }
+        val texts = track.lines.map { it.spokenText }
+        assertEquals(texts.sorted() to texts.sorted(), provider.sent.sorted() to savedTexts().sorted())
+        assertEquals("0/${texts.sumOf { it.length }}", workflow.jdbc.poolUsage(pool))
+
+        val again = ask()
+        assertEquals(listOf(2, 2, 0), listOf(again["lineCount"].asInt(), again["readyCount"].asInt(), again["jobs"].size()))
+        assertEquals(2, workflow.jdbc.count("jobs WHERE channel_id = ?", workflow.channel))
     }
 
     /** 산 음성이 올 수 있어 사람이 대조할 때까지 멈춘다. 그 실행은 자리를 돌려주어 다른 줄은 계속 만든다. */
