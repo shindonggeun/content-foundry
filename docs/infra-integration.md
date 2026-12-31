@@ -507,7 +507,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다. 이 worker에는 `RESEARCH_RUN_ON=worker`와 API와 같은 글·검색 설정, 토큰 폴더를 준다. 올리기 전에 외부 자료를 다루는 프로세스의 DB 계정을 나누고([ADR-049](decisions.md)), SearXNG에 닿는 길을 열고, 원문 읽기의 내부망과 자기 공인 주소 차단을 이 worker에도 적용한다.
 4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
 
-끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
+끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. worker의 handler만 앞 버전으로 되돌릴 때도 같다. 앞 버전은 다시 쓴 답변의 근거를 어디서 찾는지 몰라, 이어 받으면 나아가지 못하고 실패한다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
 
 V42도 스위치와 관계없이 새 버전의 API가 적용한다. 새 테이블 `research_runs`만 만들지만 커밋할 때까지 `jobs`, `topics`, `claim_pack_seals`, `conversations`, `conversation_messages`, `users`의 쓰기가 기다린다. 읽기는 막지 않는다. 잠금 하나를 5초 넘게 기다리거나 이전 앱의 요청과 교착하면 되돌리고 API가 뜨지 않으므로 다시 기동한다. 되돌릴 때는 이전 이미지를 배포하고 테이블은 남긴다. 이전 앱의 쓰기는 그대로 들어간다. V42를 모르는 버전이 접수한 조사 작업에는 실행 행이 없어 [실행 목록](contracts.md#조사-실행의-조회)에 나오지 않는다. 그런 작업은 접수를 켜기 전에 모두 닫는다.
 

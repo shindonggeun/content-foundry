@@ -34,7 +34,7 @@ class ResearchRun(
 
 /**
  * 보류한 실행에 남은 주장. [claim] 과 [evidence] 는 답변 속의 순서이고 0 부터다. [evidence] 가 null 이면 주장 전체의 문제다.
- * 원문, 인용, 주소는 담지 않는다. 답변에 그대로 있다.
+ * 원문, 인용, 주소는 따로 담지 않는다. [statement] 도 확인되지 않은 외부 글이라 주소나 지시문이 들어 있을 수 있다.
  */
 class HeldClaim(val claim: Int, val evidence: Int?, val reason: String, val statement: String)
 

@@ -392,7 +392,7 @@
 | 줄 음성 작업 | `POST /api/v1/revisions/{id}/narration-jobs` | 승인한 대본의 서로 다른 읽는 문구마다 작업 하나. DB 커밋 후 202와 작업 목록. 규칙은 위 [줄 음성 작업 접수](#줄-음성-작업-접수) |
 | 줄 계획 | `GET /api/v1/revisions/{id}/narration-plan` | 현재 대본의 자막 줄과 읽는 문구, 이미 있는 음성, 만들 수 없는 까닭. 저장하지 않음. 규칙은 위 [줄 계획 조회](#줄-계획-조회) |
 | 소재 수집 작업 | `POST /api/v1/channels/{id}/discovery-runs` | DB 커밋 후 202, job ID 및 상태 조회 경로 |
-| 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행은 조사 회차를 저장하는 데까지만 있음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
+| 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행은 조사 회차를 저장하거나 보류하는 데까지만 있음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
 | 조사 실행 | `GET /api/v1/topics/{id}/research-runs` | 조사 작업마다 단계와 결과, 보류한 이유와 남은 주장. 최근에 접수한 순서. 규칙은 아래 [조사 실행의 조회](#조사-실행의-조회) |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 근거를 승인할 때 보낼 값과 승인할 수 없는 이유. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
@@ -996,7 +996,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `POST /api/v1/topics/{id}/research-jobs`는 주제의 조사 작업(`TOPIC_RESEARCH`)을 접수한다([ADR-089](decisions.md)). `EDITOR`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 `{"subjectVersion": 0}`이고 요청할 때 본 가장 최근 조사 회차다. [조사 결과 조회](#조사-결과-조회)의 `latestRevision`이고 조사한 적이 없으면 0이다. 응답은 202 `{jobId, status, statusUrl}`이고 `Location`은 `statusUrl`과 같다.
 
-**아직 켜지 않는다.** 실행은 조사 회차를 저장하는 데까지만 있고 그 뒤 작업은 `FAILED`(`RESEARCH_STAGE_UNSUPPORTED`)로 끝난다. 조사를 켠 worker가 없으면 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
+**아직 켜지 않는다.** 실행은 조사 회차를 저장하거나 [보류](#조사-실행의-조회)하는 데까지만 있고, 회차를 저장한 작업은 `FAILED`(`RESEARCH_STAGE_UNSUPPORTED`)로 끝난다. 조사를 켠 worker가 없으면 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
 
 1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
 2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
@@ -1039,13 +1039,14 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
   | --- | --- |
   | `QUOTE_NOT_FOUND` | 인용이 저장된 원문에 없음 |
   | `SOURCE_NOT_READ` | 이 실행의 조사 답변이 읽지 않은 주소를 인용함 |
-  | `SUPPORT_MISSING` | `FACT`인데 지지하는 근거를 하나도 적지 않음 |
+  | `SUPPORT_MISSING` | `FACT`인데 지지하는 근거가 하나도 없음. 다시 쓰며 반박을 지지로 바꾼 것은 되돌리고 셈 |
+  | `CLAIM_NOT_RESEARCHED` | 다시 쓴 답변에, 처음 조사한 답변에 없던 주장이 있음. 문장, 범위, 유형을 바꾼 주장도 그렇다 |
   | `CLAIM_DUPLICATED`, `EVIDENCE_DUPLICATED` | 앞에 적은 것과 같은 주장, 같은 주장에 이미 있는 인용 |
   | `STATEMENT_INVALID`, `SCOPE_INVALID`, `QUOTE_INVALID`, `URL_INVALID` | 문장, 범위, 인용의 길이나 글자가 틀림, 서버가 읽을 수 없는 주소 |
-  | `EVIDENCE_TOO_MANY` | 직전 회차의 반박 근거를 이어 붙이면 근거가 50개를 넘음 |
+  | `EVIDENCE_TOO_MANY` | 직전 회차의 반박 근거를 이어 붙이거나, 다시 쓰며 뺀 반박을 되돌리면 근거가 50개를 넘음 |
 
 - `UNSUPPORTED_CLAIMS`인데 `rewriteCount`가 2보다 작으면 답변이 30,000자를 넘어 다시 쓰게 하지 못한 것이다.
-- `heldClaims`의 `statement`는 한 줄로 바꾼 글이고 2,000자까지다. 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
+- `heldClaims`의 `statement`는 한 줄로 바꾼 글이고 2,000자까지다. 확인되지 않은 외부 글이라 주소나 지시문이 들어 있을 수 있다. 화면은 글로만 보이고 링크로 만들지 않으며, 모델에 다시 줄 때는 지시가 아니라 자료로 준다. 원문, 인용, 주소를 담는 필드는 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
 - 실행 행이 없는 작업은 빠진다. V42 전의 버전이 접수한 작업에만 생긴다.
 
 ## Kafka envelope
