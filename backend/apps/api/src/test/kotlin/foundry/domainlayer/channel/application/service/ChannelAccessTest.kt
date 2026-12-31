@@ -54,6 +54,7 @@ class ChannelAccessTest {
     fun `role decides the action`(role: ChannelRole, action: ChannelAction, allowed: Boolean) {
         val result = runCatching { channelAccess(role).require(actor(), channelId, action) }
         assertEquals(if (allowed) null else ActionNotAllowedException::class, result.exceptionOrNull()?.let { it::class })
+        assertEquals(allowed, channelAccess(role).allows(UUID.randomUUID(), channelId, action))
     }
 
     @Test
@@ -63,6 +64,7 @@ class ChannelAccessTest {
         }
         failures.forEach { assertEquals(ResourceNotFoundException::class, it?.let { e -> e::class }) }
         assertEquals(1, failures.map { it?.message }.toSet().size)
+        assertEquals(false, channelAccess(role = null).allows(UUID.randomUUID(), channelId, ChannelAction.VIEW))
     }
 
     private fun actor(admin: Boolean = false) = Actor(UUID.randomUUID(), "someone", admin)
