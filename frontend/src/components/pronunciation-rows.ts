@@ -25,7 +25,7 @@ export const filled = (rows: Row[]): Row[] =>
 export const same = (a: PronunciationEntry[], b: PronunciationEntry[]) =>
   a.length === b.length && a.every((entry, index) => pair(entry) === pair(b[index]));
 
-/** 고치기 시작한 사전(base)과 견준 내 변경. kept 는 더하거나 고친 항목, removed 는 지웠거나 다르게 고친 표기다. */
+/** 고치기 시작한 사전(base)과 견준 내 변경. kept 는 더하거나 고친 항목, untouched 는 그대로 둔 표기, removed 는 지웠거나 다르게 고친 표기다. */
 function changes(base: PronunciationDictionary, rows: Row[]) {
   const before = base.entries.map(nfc);
   const now = rows.map((row) => ({ ...row, ...nfc(row) }));
@@ -35,14 +35,15 @@ function changes(base: PronunciationDictionary, rows: Row[]) {
     before,
     now,
     pairs,
+    untouched: new Set(before.filter((entry) => pairs.has(pair(entry))).map(({ written }) => written)),
     kept: now.filter((row) => !beforePairs.has(pair(row))),
     removed: new Set(before.filter((entry) => !pairs.has(pair(entry))).map(({ written }) => written)),
   };
 }
 
-/** 내 변경만 최신 사전에 옮긴다. 표기가 같은 항목은 내 것 하나만 남고, 덜 적은 항목도 남는다. */
+/** 내 변경만 최신 사전에 옮긴다. 덜 적은 항목도 남는다. */
 export function merge(base: PronunciationDictionary, rows: Row[], latest: PronunciationDictionary): Row[] {
-  const { kept, removed, pairs } = changes(base, rows);
+  const { kept, removed, untouched, pairs } = changes(base, rows);
   const placed = new Set<Row>();
   const merged = toRows(latest).flatMap((row) => {
     const { written, spoken } = nfc(row);
@@ -50,18 +51,19 @@ export function merge(base: PronunciationDictionary, rows: Row[], latest: Pronun
     if (mine.length > 0) {
       const first = mine.filter((row) => !placed.has(row));
       for (const row of first) placed.add(row);
-      return first;
+      // 그대로 둔 항목과 표기가 겹쳤으면 둘 다 남긴다. 하나를 고르면 고치지 않은 읽기가 말없이 사라진다
+      return untouched.has(written) ? [row, ...first] : first;
     }
     return removed.has(written) && !pairs.has(pair({ written, spoken })) ? [] : [row];
   });
   return [...merged, ...kept.filter((row) => !placed.has(row))];
 }
 
-/** 나와 다른 곳이 같은 표기를 서로 다르게 바꾼 항목. 합치면 내 값이 남는다. */
+/** 나와 다른 곳이 같은 표기를 서로 다르게 바꾼 항목. 합치면 내 값이 남는다. 둘 다 남는 겹친 표기는 뺀다. */
 export function clashes(base: PronunciationDictionary, rows: Row[], latest: PronunciationDictionary): Clash[] {
-  const { before, now, kept, removed } = changes(base, rows);
+  const { before, now, kept, removed, untouched } = changes(base, rows);
   const [original, theirs, mine] = [before, latest.entries.map(nfc), now].map(spokenOf);
   return [...new Set([...removed, ...kept.map(({ written }) => written)])]
-    .filter((written) => !blank(written) && theirs.get(written) !== original.get(written) && theirs.get(written) !== mine.get(written))
+    .filter((written) => !blank(written) && !untouched.has(written) && theirs.get(written) !== original.get(written) && theirs.get(written) !== mine.get(written))
     .map((written) => ({ written, latest: theirs.get(written), mine: mine.get(written) }));
 }

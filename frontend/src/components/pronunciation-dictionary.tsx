@@ -67,9 +67,10 @@ export function PronunciationDictionaryView() {
   return UUID.test(channelId) ? (
     <>
       <Dictionary key={channelId} channelId={channelId} />
-      <Link href={`/channels/settings?id=${channelId}`} className={button}>
+      {/* 별도 문서로 열어 저장하지 않은 항목이 있으면 beforeunload 확인을 받는다 */}
+      <a href={`/channels/settings?id=${channelId}`} className={button}>
         제작 설정
-      </Link>
+      </a>
     </>
   ) : (
     <>
@@ -111,7 +112,7 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
   const { queryKey, data: latest = loaded, error: readError, isFetching, refetch } = useDictionary(channelId, false);
   // 고친 것이 없으면 null 이고, 그동안 화면은 언제나 최신 값을 보인다
   const [editing, setEditing] = useState<Editing | null>(null);
-  const [problems, setProblems] = useState<Problem[]>([]);
+  const [found, setProblems] = useState<Problem[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [sizeRefused, setSizeRefused] = useState(false);
   const outcome = notice?.outcome;
@@ -126,15 +127,12 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
   const base = editing?.base ?? latest;
   const rows = editing?.rows ?? latestRows;
   const entries = filled(rows);
+  // 고친 것이 없을 때 최신 사전으로 바뀌면 이유를 적은 항목이 사라진다
+  const problems = found.filter(({ key }) => rows.some((row) => row.key === key));
   const dirty = editing !== null && !same(entries, filled(toRows(base)));
 
   const merged = editing && base.version !== latest.version ? merge(base, rows, latest) : null;
   const conflict = merged !== null && !same(filled(merged), filled(latestRows));
-  // 내 변경이 최신 사전에 다 들어 있으면 고를 것이 없다. 덜 적은 항목은 남긴다
-  if (merged && !conflict) {
-    setEditing(merged.length === latestRows.length ? null : { base: latest, rows: merged });
-    setProblems([]);
-  }
 
   const save = useMutation({
     mutationFn: ({ base, sent }: Sent) =>
@@ -157,8 +155,17 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
     },
   });
 
+  // 내 변경이 최신 사전에 다 들어 있으면 고를 것이 없다. 빈 항목은 남긴다
+  if (merged && !conflict) {
+    setEditing(merged.length === latestRows.length ? null : { base: latest, rows: merged });
+    setProblems([]);
+    // 늦게 저장된 것을 창으로 돌아와 읽었을 수 있다. 앞의 실패 안내를 두면 저장되지 않은 줄 안다
+    if (save.error) setNotice({ outcome: 'same', version: latest.version });
+  }
+
+  const saveError = outcome === 'same' ? null : save.error;
   // 앞 저장의 결과를 모르는데 고치거나 또 보내면 무엇이 저장됐는지 견줄 수 없다
-  const locked = save.isPending || outcome === 'unknown' || !!readError || (conflict && save.error?.code === 'VERSION_CONFLICT');
+  const locked = save.isPending || outcome === 'unknown' || !!readError || (conflict && saveError?.code === 'VERSION_CONFLICT');
 
   // 새로고침하면 고치던 항목이 사라진다
   useEffect(() => {
@@ -236,6 +243,8 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
     setSizeRefused(tooLarge);
     if (tooLarge) return;
     sending.current = true;
+    // 저장하는 동안 칸이 잠기고 끝나면 새로 그려져, 칸에서 Enter 로 저장하면 포커스를 잃는다
+    saveButton.current?.focus();
     save.mutate({ base, rows, sent: entries });
   }
 
@@ -249,7 +258,6 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
     saveButton.current?.focus();
   }
 
-  const saveError = outcome === 'same' ? null : save.error;
   const reasonOf = (key: string, field: Field) =>
     problems.filter((problem) => problem.key === key && problem.field === field).map(({ reason }) => reason).join(' ');
   const crossed = conflict ? clashes(base, rows, latest) : [];
@@ -279,7 +287,7 @@ function DictionaryForm({ channelId, loaded }: { channelId: string; loaded: Pron
       <ul className="flex list-disc flex-col gap-1 pl-5 text-sm break-keep wrap-anywhere text-muted">
         <li>앱이 만드는 음성에만 씁니다. 장면 영상에 든 목소리와 자막은 바뀌지 않습니다.</li>
         <li>저장해도 이미 만든 음성과 접수한 작업은 그대로입니다. 다음에 만드는 음성부터 씁니다.</li>
-        <li>대소문자를 구분합니다. 앞뒤에 영문자, 숫자, 밑줄이 이어지면 바꾸지 않습니다. API 를 적어도 OpenAPI 는 그대로 읽습니다.</li>
+        <li>대소문자를 구분합니다. 영문자, 숫자, 밑줄로 시작하거나 끝나는 표기는 그쪽에 영문자, 숫자, 밑줄이 이어지면 바꾸지 않습니다. API 를 적어도 OpenAPI 는 그대로 읽습니다.</li>
         <li>저장은 이 채널의 OWNER 만 할 수 있습니다.</li>
       </ul>
       {latest.updatedAt === null ? (

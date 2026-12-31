@@ -195,6 +195,14 @@ describe('고치기', () => {
     await screen.findByText('저장했습니다');
   });
 
+  it('칸에서 Enter 로 저장해도 포커스를 잃지 않는다', async () => {
+    const { user } = await open(dictionary(2, API), () => reply(200, dictionary(3, ['API', '에피'])));
+    type('1번 읽기', '에피');
+    await user.type(input('1번 읽기'), '{Enter}');
+    await screen.findByText('저장했습니다');
+    expect(document.activeElement).toBe(button('저장'));
+  });
+
   it('연달아 제출해도 한 번만 보낸다', async () => {
     const { sent } = await open(dictionary(2, API), () => reply(200, dictionary(3, GB)));
     type('1번 읽기', '에피');
@@ -307,6 +315,31 @@ describe('다른 곳에서 먼저 저장함', () => {
     noConflict();
   });
 
+  it('있는 표기로 바꾼 항목은 합쳐도 원래 항목과 함께 남아 서버가 겹침을 알린다', async () => {
+    const { api, press, sent } = await open();
+    type('1번 표기', 'GB');
+    api.routes[READ] = () => reply(200, dictionary(3, API, GB, ['OS', '오에스']));
+    focusWindow();
+    expect((await conflict()).textContent).toContain('합치면 양쪽의 변경이 모두 남습니다');
+    await press('내가 고친 것만 최신 사전에 합치기');
+    const merged = [GB, ['GB', '에이피아이'], ['OS', '오에스']];
+    expect(pairs()).toEqual(merged);
+    api.routes[SAVE] = () => failure(400, 'VALIDATION_FAILED', [{ path: '/entries/1/written', reason: '앞의 항목과 표기가 같습니다' }]);
+    await press('저장');
+    await waitFor(() => expect(invalid()).toEqual([input('2번 표기')]));
+    expect(sent()).toEqual([{ version: '"3"', entries: merged }]);
+  });
+
+  it('고치지 않은 항목의 이유는 최신 사전으로 바뀌면 지운다', async () => {
+    const { api, press } = await open(dictionary(2, ['DB', '']));
+    await press('저장');
+    screen.getByText(/고칠 칸 1개/);
+    api.routes[READ] = () => reply(200, dictionary(3, ['DB', '디비']));
+    focusWindow();
+    await waitFor(() => expect(pairs()).toEqual([['DB', '디비']]));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('409 뒤 최신 사전을 읽지 못하면 입력을 남기고, 다시 읽으면 충돌을 보인다', async () => {
     const { api, press } = await open(dictionary(2, API), () => failure(409, 'VERSION_CONFLICT'));
     type('1번 읽기', '에피');
@@ -345,6 +378,29 @@ describe('저장 응답을 잃음', () => {
     await screen.findByText(/다시 읽어 보니 저장되지 않았습니다/);
     expect(input('1번 읽기').value).toBe('에피');
     expect(sent()).toHaveLength(1);
+  });
+
+  it('저장되지 않았다고 알린 뒤 늦게 저장된 것을 읽으면 저장된 것으로 고쳐 알린다', async () => {
+    const { api } = await lose(() => reply(200, dictionary(2, API)));
+    await screen.findByText(/다시 읽어 보니 저장되지 않았습니다/);
+    api.routes[READ] = () => reply(200, dictionary(3, ['API', '에피']));
+    focusWindow();
+    await screen.findByText(/보낸 변경이 이미 저장돼 있습니다/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(leaveBlocked()).toBe(false);
+  });
+
+  it('보내는 동안 창으로 돌아와 내 값을 먼저 읽어도 저장된 것으로 끝난다', async () => {
+    let answer: (response: Response) => void = () => {};
+    const { api, press } = await open(dictionary(2, API), () => new Promise((resolve) => { answer = resolve; }));
+    type('1번 읽기', '에피');
+    await press('저장');
+    api.routes[READ] = () => reply(200, dictionary(3, ['API', '에피'], GB));
+    focusWindow();
+    await waitFor(() => expect(pairs()).toHaveLength(2));
+    await act(async () => answer(reply(200, dictionary(3, ['API', '에피'], GB))));
+    await screen.findByText('저장했습니다');
+    noConflict();
   });
 
   it('다른 값으로 바뀌었으면 충돌을 보인다', async () => {

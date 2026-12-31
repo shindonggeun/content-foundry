@@ -53,7 +53,15 @@ for (const width of [360, 1280]) {
       await expect(cell(dictionary, '1번 읽기')).toHaveValue('에피');
       await expect(cell(dictionary, '2번 표기')).toHaveValue('GB');
       await expect(cell(dictionary, '3번 표기')).toHaveCount(0);
-      await dictionary.getByRole('link', { name: '제작 설정', exact: true }).click();
+
+      // 저장하지 않은 항목이 있으면 화면을 떠나기 전에 확인받는다
+      await cell(dictionary, '1번 읽기').fill('에이');
+      const settings = dictionary.getByRole('link', { name: '제작 설정', exact: true });
+      const asked = dictionary.waitForEvent('dialog');
+      await Promise.all([asked.then((dialog) => dialog.dismiss()), settings.click({ noWaitAfter: true })]);
+      await expect(cell(dictionary, '1번 읽기')).toHaveValue('에이');
+      await cell(dictionary, '1번 읽기').fill('에피');
+      await settings.click();
       await expect(dictionary.getByRole('heading', { name: /^제작 설정/ })).toBeVisible();
     });
 
