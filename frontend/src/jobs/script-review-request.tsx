@@ -19,9 +19,9 @@ import { LastDecision, readNow, scriptDecisions } from './script-review';
 export type RequestMemory = {
   /**
    * 확인을 열었거나 보낸 것. from 과 at 은 그때의 대상과 콘텐츠다. seen 은 콘텐츠가 바뀐 뒤 처음 본 것이고, 또 바뀌면 보낸 결과는
-   * 지난 일이라 알리지 않는다. 보내지 않았다는 것은 확인을 다시 열거나 취소할 때까지 알린다.
+   * 지난 일이라 알리지 않는다. rejected 는 첫 검수에서 저장한 반려다. 보내지 않았다는 것은 확인을 다시 열거나 취소할 때까지 알린다.
    */
-  last: { step: 'opened' | 'lost' | 'done'; from: string; at: string; seen: string | null } | null;
+  last: { step: 'opened' | 'lost' | 'done' | 'rejected'; from: string; at: string; seen: string | null } | null;
   /** 같은 대상을 다시 보낼 때 쓰는 키. */
   sent: { target: string; key: string } | null;
   /** 응답이 역할을 주지 않아 거절된 뒤에야 안다. */
@@ -39,12 +39,16 @@ const targetOf = ({ version, state, archivedAt, currentRevision }: Content, hash
 /** 보관은 버전을 올리지 않는다. */
 const contentOf = ({ version, archivedAt }: Content) => `${version}/${archivedAt ?? ''}`;
 
+/** 첫 검수에서 반려가 저장됐다. */
+export const rejectedAt = (content: Content): RequestMemory['last'] => ({ step: 'rejected', from: '', at: contentOf(content), seen: null });
+
 /** 앞에서 한 일이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
 function resultOf({ last }: RequestMemory, target: string, content: Content) {
   if (!last) return null;
   const { step, from, at, seen } = last;
   const { state, archivedAt } = content;
   if (step !== 'opened' && seen && seen !== contentOf(content)) return null;
+  if (step === 'rejected') return state === 'SCRIPT_READY' ? '대본을 반려했습니다. 콘텐츠는 검수 전인 ‘대본 준비됨’으로 돌아갔습니다.' : null;
   if (step === 'done' && at === contentOf(content)) return '대본 검수를 요청했습니다. 콘텐츠를 다시 읽고 있습니다.';
   if (from === target) return null;
   const waiting = state === 'AWAITING_SCRIPT_REVIEW' && !archivedAt;

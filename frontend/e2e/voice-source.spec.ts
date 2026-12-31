@@ -131,7 +131,7 @@ for (const width of [360, 1280]) {
     // 헤드리스 브라우저는 창을 가리지 않아, 돌아온 것을 직접 알린다
     await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
     // 설정이 바뀌었으니 앞의 확인을 닫고, 바뀐 음성을 보인 뒤 새 키로 승인한다
-    await expect(page.getByText(/승인할 대상이 바뀌었습니다/)).toBeVisible();
+    await expect(page.getByText(/검수할 대상이 바뀌었습니다/)).toBeVisible();
     await expect(voice).toHaveCount(0);
     await approve.click();
     await expect(voice).toHaveText('이 승인에 함께 고정될 음성: 앱이 만드는 음성 · 음색 fake-ko');

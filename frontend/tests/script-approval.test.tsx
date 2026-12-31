@@ -1,5 +1,5 @@
 import { focusManager } from '@tanstack/react-query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import type { ContentState } from '@/api/contents';
 import { ContentView } from '@/components/content-view';
@@ -69,7 +69,7 @@ test('확인하는 동안 연결이 바뀌면 보내지 않고 새 해시로 다
   server.hash = NEW;
   await user.click(submit());
   await screen.findByText(/바뀌어 실행하지 않았습니다/);
-  screen.getByText(/승인할 대상이 바뀌었습니다/);
+  screen.getByText(/검수할 대상이 바뀌었습니다/);
   screen.getByText(NEW);
   expect(confirmation()).toBeNull();
   expect(sent()).toHaveLength(0);
@@ -92,7 +92,7 @@ test('읽은 뒤 보내기 전에 바뀌어 409 가 나도 새로고침 없이 �
     return before;
   };
   await user.click(submit());
-  await screen.findByText(/승인할 대상이 바뀌었습니다/);
+  await screen.findByText(/검수할 대상이 바뀌었습니다/);
   expect(confirmation()).toBeNull();
   await user.click(await opener());
   await user.click(submit());
@@ -145,7 +145,7 @@ test('409 뒤 대상을 다시 읽지 못하면 이유를 보이고 다시 읽�
     return before;
   };
   await user.click(submit());
-  const again = await screen.findByRole('button', { name: '승인 대상 다시 읽기' });
+  const again = await screen.findByRole('button', { name: '검수 대상 다시 읽기' });
   expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
   api.routes[REVISION] = read;
   await user.click(again);
@@ -221,7 +221,7 @@ test('음색이 없어 거절되면 제작 설정으로 안내하고, 고치고 
   api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', 'fake-ko', 5);
   try {
     comeBack();
-    await screen.findByText(/승인할 대상이 바뀌었습니다/);
+    await screen.findByText(/검수할 대상이 바뀌었습니다/);
     expect(confirmation()).toBeNull();
     await user.click(await opener());
     await waitFor(() => expect(fixedVoice()).toContain('음색 fake-ko'));
@@ -256,7 +256,7 @@ test('확인하는 동안 제작 설정이 바뀌면 보내지 않고 바뀐 음
   api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', 'fake-ko', 2);
   await user.click(submit());
   await screen.findByText(/바뀌어 실행하지 않았습니다/);
-  screen.getByText(/승인할 대상이 바뀌었습니다/);
+  screen.getByText(/검수할 대상이 바뀌었습니다/);
   expect(confirmation()).toBeNull();
   expect(sent()).toHaveLength(0);
   await user.click(await opener());
@@ -338,7 +338,7 @@ test('제작 설정을 처음 읽기 전에는 승인 버튼이 없고, 읽은 �
   expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
   finish(voiceOf(true, 'SCENE_VIDEO', null)());
   await opener();
-  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+  expect(screen.queryByText(/검수할 대상이 바뀌었습니다/)).toBeNull();
 });
 
 const NEXT = { ...withScript('').currentRevision!, revisionId: '9d8c7b6a-5555-4666-8777-eeeeffff0000', revisionNo: 4 };
@@ -458,7 +458,7 @@ test('다시 요청된 대본은 승인하기 전에 마지막 반려와 메모�
   api.routes[DECISIONS] = history(decision('a-2', '도입이 깁니다'), decision('a-1', '지난 메모'));
   await screen.findByText('반려 메모: 도입이 깁니다');
   screen.getByText(/에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다/);
-  expect(screen.queryByText(/지난 메모|다시 요청할 수도 있습니다|승인할 대상이 바뀌었습니다/)).toBeNull();
+  expect(screen.queryByText(/지난 메모|다시 요청할 수도 있습니다|검수할 대상이 바뀌었습니다/)).toBeNull();
   await opener();
 });
 
@@ -477,7 +477,7 @@ test('확인을 연 뒤 반려되고 다시 요청됐으면 보내지 않고, �
   await user.click(submit());
   await screen.findByText(/바뀌어 실행하지 않았습니다/);
   await screen.findByText('반려 메모: 연도를 확인하세요');
-  screen.getByText(/승인할 대상이 바뀌었습니다.*다른 결정이 있었을 수 있으니/);
+  screen.getByText(/검수할 대상이 바뀌었습니다.*다른 결정이 있었을 수 있으니/);
   expect(confirmation()).toBeNull();
   expect(sent()).toHaveLength(0);
   await user.click(await opener());
@@ -515,7 +515,7 @@ test('승인 이력을 처음 읽기 전에는 승인할 수 없고, 읽은 것�
   finish(history(decision('a-1', '메모'))());
   await opener();
   screen.getByText('반려 메모: 메모');
-  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+  expect(screen.queryByText(/검수할 대상이 바뀌었습니다/)).toBeNull();
 });
 
 test('승인 이력을 읽지 못하면 알리고 승인하지 못하게 하며, 다시 읽으면 승인할 수 있다', async () => {
@@ -525,9 +525,9 @@ test('승인 이력을 읽지 못하면 알리고 승인하지 못하게 하며,
   await screen.findByText(/앞서 내린 결정을 확인하지 못해 승인하거나 반려할 수 없습니다/);
   expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
   api.routes[DECISIONS] = read;
-  await user.click(screen.getByRole('button', { name: '승인 이력 다시 읽기' }));
+  await user.click(screen.getByRole('button', { name: '결정 이력 다시 읽기' }));
   await user.click(await opener());
-  expect(screen.queryByText(/승인할 대상이 바뀌었습니다/)).toBeNull();
+  expect(screen.queryByText(/검수할 대상이 바뀌었습니다/)).toBeNull();
 
   // 한 번 읽은 뒤에도 보내기 직전에 읽지 못하면 보내지 않는다
   api.routes[DECISIONS] = () => failure(400, 'VALIDATION_FAILED');
@@ -619,7 +619,7 @@ test('409 뒤 이력을 읽지 못하면 승인을 막고, 다시 읽은 뒤에�
   expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
   api.routes[APPROVE] = approve;
   api.routes[DECISIONS] = read;
-  await user.click(screen.getByRole('button', { name: '승인 이력 다시 읽기' }));
+  await user.click(screen.getByRole('button', { name: '결정 이력 다시 읽기' }));
   // 확인한 것이 그대로면 확인 단계가 남아 있다. 저절로 보내지는 않는다
   await waitFor(() => expect(confirmation()).not.toBeNull());
   expect(sent()).toHaveLength(1);
@@ -655,7 +655,7 @@ test('응답을 잃은 뒤 콘텐츠가 바뀌어 있으면 앞의 승인이 저
   await screen.findByText(/처리됐는지 알 수 없습니다/);
   api.routes[VIEW] = APPROVED;
   await user.click(submit());
-  await screen.findByText(/^보내지 않음.*응답을 받지 못한 앞의 승인이 저장됐거나, 다른 사람이 결정했거나/);
+  await screen.findByText(/^보내지 않음.*앞에서 보낸 승인이 저장됐거나, 다른 사람이 결정했거나/);
   expect(sent()).toHaveLength(1);
 });
 
@@ -691,7 +691,7 @@ test('다른 대상의 승인이 거절돼도 응답을 잃은 앞의 승인은 
   await waitFor(() => expect(confirmation()).not.toBeNull());
   api.routes[VIEW] = APPROVED;
   await user.click(submit());
-  await screen.findByText(/^보내지 않음.*응답을 받지 못한 앞의 승인이 저장됐거나/);
+  await screen.findByText(/^보내지 않음.*앞에서 보낸 승인이 저장됐거나/);
 });
 
 test('409 와 함께 해시가 바뀌어도 이력을 다시 읽기 전에는 승인을 열지 않는다', async () => {
@@ -706,7 +706,7 @@ test('409 와 함께 해시가 바뀌어도 이력을 다시 읽기 전에는 �
   await user.click(submit());
   // 승인할 대상은 이미 새 해시로 바뀌었다
   await screen.findByText(NEW);
-  await screen.findByText(/승인할 대상이 바뀌었습니다/);
+  await screen.findByText(/검수할 대상이 바뀌었습니다/);
   expect(screen.queryByRole('button', { name: '대본과 장면 승인' })).toBeNull();
   await act(async () => finish());
   await screen.findByText('반려 메모: 연도를 확인하세요');
@@ -725,8 +725,7 @@ const reload = (client: ReturnType<typeof open>['client']) => act(() => client.i
 test('반려하면 본 값과 다듬은 메모를 한 번 보내고, 검수 요청 구역이 방금의 반려를 보이며 초점을 받는다', async () => {
   const { user, api, sent } = open();
   await user.click(await rejecter());
-  within(rejecting()!).getByText(/‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 다시 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다/);
-  expect(memo().maxLength).toBe(2000);
+  within(rejecting()!).getByText(/‘대본 준비됨’으로 돌아갑니다. 반려한 뒤 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다/);
   await user.type(memo(), '  도입이 깁니다 '.normalize('NFD'));
   const reads = api.callsTo(SETTINGS).length;
   await user.click(reject());
@@ -734,6 +733,7 @@ test('반려하면 본 값과 다듬은 메모를 한 번 보내고, 검수 요�
   const region = within(await asking());
   await region.findByText('반려 메모: 도입이 깁니다');
   region.getByRole('button', { name: '대본 검수 요청' });
+  expect(region.getByRole('status').textContent).toBe('대본을 반려했습니다. 콘텐츠는 검수 전인 ‘대본 준비됨’으로 돌아갔습니다.');
   expect(document.activeElement).toBe(await asking());
   expect(buttons()).toEqual([]);
   expect(screen.queryByRole('alert')).toBeNull();
@@ -794,7 +794,7 @@ test('확인하는 동안 제작 설정이 바뀌어도 반려의 확인을 닫�
   api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', 'fake-ko', 2);
   try {
     await act(async () => comeBack());
-    await screen.findByText(/승인할 대상이 바뀌었습니다/);
+    await screen.findByText(/검수할 대상이 바뀌었습니다/);
   } finally {
     focusManager.setFocused(undefined);
   }
@@ -810,7 +810,7 @@ test('마지막 결정을 읽지 못하면 반려도 막는다', async () => {
   await screen.findByText(/확인하지 못해 승인하거나 반려할 수 없습니다/);
   expect(buttons()).toEqual([]);
   api.routes[DECISIONS] = read;
-  await user.click(screen.getByRole('button', { name: '승인 이력 다시 읽기' }));
+  await user.click(screen.getByRole('button', { name: '결정 이력 다시 읽기' }));
   await user.click(await rejecter());
   api.routes[DECISIONS] = () => failure(400, 'VALIDATION_FAILED');
   await user.click(reject());
@@ -831,7 +831,7 @@ test('보관한 콘텐츠와 검수를 기다리지 않는 콘텐츠에는 반�
 });
 
 test.each<[string, (server: ReturnType<typeof open>['server']) => void, RegExp]>([
-  ['해시', (server) => void (server.hash = NEW), /승인할 대상이 바뀌었습니다/],
+  ['해시', (server) => void (server.hash = NEW), /검수할 대상이 바뀌었습니다/],
   ['마지막 결정', (server) => void (server.items = [decision('a-9', '다른 사람의 메모')]), /반려 메모: 다른 사람의 메모/],
 ])('반려를 확인하는 동안 %s 이(가) 바뀌면 보내지 않고, 메모를 둔 채 다시 확인받는다', async (_, change, shown) => {
   const { user, server, sent } = open();
@@ -940,7 +940,7 @@ test.each([
   await waitFor(() => expect(sent()).toHaveLength(lost.length));
   api.routes[VIEW] = APPROVED;
   await press(lost.at(-1)!);
-  await screen.findByText(new RegExp(`· ${now} 보내기 전에 콘텐츠가 바뀌었습니다. 응답을 받지 못한 앞의 ${before} 저장됐거나, 다른 사람이 결정했거나`));
+  await screen.findByText(new RegExp(`· ${now} 보내기 전에 콘텐츠가 바뀌었습니다. 앞에서 보낸 ${before} 저장됐거나, 다른 사람이 결정했거나`));
   expect(new Set(sent().map(({ key }) => key)).size).toBe(lost.length);
 });
 
@@ -1008,6 +1008,10 @@ test('409 뒤 새 버전으로 바뀌어도 쓰던 메모가 남는다', async (
   expect(rejecting()).toBeNull();
   await user.click(await rejecter());
   expect(memo().value).toBe('쓰던 메모');
+  const notice = () => screen.queryByText('버전 3에서 쓴 메모입니다. 버전 4에도 맞는지 확인하세요.');
+  expect(document.getElementById(memo().getAttribute('aria-describedby')!)!.contains(notice())).toBe(true);
+  await user.type(memo(), '!');
+  expect(notice()).toBeNull();
 });
 
 test('권한이 없으면 둘 다 감춘다', async () => {
@@ -1016,6 +1020,7 @@ test('권한이 없으면 둘 다 감춘다', async () => {
   await user.click(await rejecter());
   await user.click(reject());
   await screen.findByText('권한이 없습니다');
+  screen.getByText(/REVIEWER 이상만 할 수 있습니다.*권한을 받은 뒤 이 화면을 새로 여세요/);
   expect(buttons()).toEqual([]);
 });
 
@@ -1064,17 +1069,16 @@ test.each([[true, ''], [false, '도입이 깁니다']])('응답을 잃은 반려
   await user.click(await rejecter());
   await user.type(memo(), '도입이 깁니다');
   await user.click(reject());
-  // 저장된 결정이 보여 따로 알릴 것이 없다
   await screen.findByText(saved ? '반려 메모: 도입이 깁니다' : '반려 메모: 다른 사람의 메모');
   await again(view);
   await user.click(await rejecter());
   await waitFor(() => expect(memo().value).toBe(left));
 
-  // 지난 검수에서 잃은 응답을 이번 검수의 것으로 말하지 않는다
+  // 이력에서 찾은 것은 결말이 났다. 못 찾은 것은 아직 저장될 수도 있다
   server.state = 'ASSETS_PENDING';
   server.version++;
   await user.click(reject());
-  await screen.findByText(/· 반려를 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저/);
+  await screen.findByText(saved ? /· 반려를 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저/ : /앞에서 보낸 반려가 저장됐거나, 다른 사람이/);
 });
 
 test('409 뒤 제작 설정이 늦게 읽혀도 반려를 연다', async () => {
@@ -1103,4 +1107,300 @@ test('둘 다 응답을 잃어도 저마다 앞의 키로 다시 보낸다', asy
   const [approve, rejection, ...rest] = sent();
   expect(rest).toEqual([rejection, approve]);
   expect(rejection.key).not.toBe(approve.key);
+});
+
+test('메모는 다듬은 글자 수로 세고, 넘으면 알리고 보내지 않는다', async () => {
+  const { user, sent } = open();
+  await user.click(await rejecter());
+  // 풀어진 한글과 이모지는 화면의 길이로 세면 서버보다 많다
+  fireEvent.change(memo(), { target: { value: ` ${'각'.repeat(1998).normalize('NFD')}\t😀 ` } });
+  expect(screen.queryByText(/자입니다\. 줄여야/)).toBeNull();
+  expect(reject().getAttribute('aria-disabled')).toBe('false');
+  fireEvent.change(memo(), { target: { value: `${'각'.repeat(1999)}😀나` } });
+  screen.getByText('지금 2001자입니다. 줄여야 반려할 수 있습니다.');
+  await user.click(reject());
+  expect(sent()).toHaveLength(0);
+  fireEvent.change(memo(), { target: { value: ` ${'각'.repeat(1998).normalize('NFD')}\t😀 ` } });
+  await user.click(reject());
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  // 서버는 탭을 거절한다
+  expect(sent()[0].notes).toBe(`${'각'.repeat(1998)} 😀`);
+});
+
+test('같은 버전에서 쓴 메모에는 버전을 알리지 않는다', async () => {
+  const { user } = open();
+  await user.click(await rejecter());
+  await user.type(memo(), '메모');
+  expect(screen.queryByText(/에서 쓴 메모입니다/)).toBeNull();
+});
+
+/** 버전 4 를 저장하고 검수를 다시 기다린다. */
+const nextVersion = ({ api, server, client }: ReturnType<typeof open>) => {
+  api.routes[`${VIEW}/revisions/4`] = () => reply(200, { ...revision(), ...NEXT });
+  api.routes[DECISIONS.replace(revision().revisionId, NEXT.revisionId)] = history();
+  api.routes[VIEW] = () => reply(200, withScript('주제', { state: server.state, version: server.version, currentRevision: NEXT }));
+  return again({ server, client } as ReturnType<typeof open>);
+};
+
+test('응답을 잃은 반려의 메모가 새 버전으로 넘어오면 어느 버전에서 썼는지 알리고, 앞 버전의 반려를 새 버전의 것으로 말하지 않는다', async () => {
+  const view = open();
+  const { user, api, server } = view;
+  const decide = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    void decide(init);
+    return nextVersion(view).then(networkError);
+  };
+  await user.click(await rejecter());
+  await user.type(memo(), '도입이 깁니다');
+  await user.click(reject());
+  await screen.findByText('버전 4 검수');
+  await user.click(await rejecter());
+  expect(memo().value).toBe('도입이 깁니다');
+  screen.getByText('버전 3에서 쓴 메모입니다. 버전 4에도 맞는지 확인하세요.');
+  server.state = 'ASSETS_PENDING';
+  server.version++;
+  await user.click(reject());
+  await screen.findByText(/· 반려를 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저/);
+});
+
+test('응답을 잃은 반려 뒤에 다른 결정이 더 있어도 이력에서 찾아 메모를 지운다', async () => {
+  const view = open();
+  const { user, api, server } = view;
+  server.items = [decision('a-1', '도입이 깁니다')];
+  const decide = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    void decide(init);
+    server.items = [decision('a-9', '다른 사람의 메모'), ...server.items];
+    return networkError();
+  };
+  await user.click(await rejecter());
+  await user.type(memo(), '도입이 깁니다');
+  await user.click(reject());
+  await screen.findByText('반려 메모: 다른 사람의 메모');
+  await again(view);
+  await user.click(await rejecter());
+  await waitFor(() => expect(memo().value).toBe(''));
+});
+
+test('응답을 잃은 반려와 같은 메모라도 보내기 전에 있던 반려면 저장된 것으로 보지 않는다', async () => {
+  const view = open();
+  const { user, api, server } = view;
+  server.items = [decision('a-1', '도입이 깁니다')];
+  api.routes[APPROVE] = networkError;
+  await user.click(await rejecter());
+  await user.type(memo(), '도입이 깁니다');
+  await user.click(reject());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  expect(memo().value).toBe('도입이 깁니다');
+});
+
+test('장면 영상을 연결해 진행 버전만 올라도 응답을 잃은 반려를 잊지 않는다', async () => {
+  const view = open();
+  const { user, api, server, client, sent } = view;
+  api.routes[APPROVE] = networkError;
+  await user.click(await rejecter());
+  await user.click(reject());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  server.version++;
+  await reload(client);
+  await screen.findByText(/진행 버전 2/);
+  server.state = 'ASSETS_PENDING';
+  server.version++;
+  await user.click(reject());
+  await screen.findByText(/앞에서 보낸 반려가 저장됐거나, 다른 사람이/);
+  expect(sent()).toHaveLength(1);
+});
+
+test.each([['승인', opener, submit], ['반려', rejecter, reject]] as const)('%s의 답을 기다리는 사이 구역이 새로 생겨도 같은 내용이면 같은 키로 보내고, 응답을 잃었다고 하지 않는다', async (name, open_, send) => {
+  const { user, api, server, client, sent } = open();
+  const decide = api.routes[APPROVE]!;
+  api.routes[APPROVE] = () => new Promise(() => {});
+  await user.click(await open_());
+  await user.click(send());
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  // 보관했다가 되돌리면 구역이 사라졌다 다시 생긴다
+  const read = api.routes[VIEW]!;
+  api.routes[VIEW] = () => reply(200, withScript('주제', { state: 'AWAITING_SCRIPT_REVIEW', archivedAt: '2026-10-05T00:00:00Z' }));
+  await reload(client);
+  await waitFor(() => expect(screen.queryByText('버전 3 검수')).toBeNull());
+  api.routes[VIEW] = read;
+  await reload(client);
+  await user.click(await open_());
+  expect(screen.queryByText(/응답|처리됐는지/)).toBeNull();
+  server.state = 'ASSETS_PENDING';
+  await user.click(send());
+  await screen.findByText(new RegExp(`앞에서 보낸 ${name}[이가] 저장됐거나`));
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toHaveLength(1);
+  server.state = 'AWAITING_SCRIPT_REVIEW';
+  await reload(client);
+  api.routes[APPROVE] = decide;
+  // 확인은 열린 채로 돌아온다
+  await open_();
+  await user.click(send());
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  const [first, second] = sent();
+  expect(second).toEqual(first);
+});
+
+test('응답을 잃은 뒤 다른 메모가 거절되면 앞의 것을 그대로 기억하고, 되돌리면 앞의 키로 보낸다', async () => {
+  const { user, api, sent } = open();
+  const decide = api.routes[APPROVE]!;
+  api.routes[APPROVE] = networkError;
+  await user.click(await rejecter());
+  await user.type(memo(), '메모');
+  await user.click(reject());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  api.routes[APPROVE] = () => failure(400, 'VALIDATION_FAILED');
+  await user.type(memo(), '!');
+  await user.click(reject());
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  await waitFor(() => expect(memo().readOnly).toBe(false));
+  api.routes[APPROVE] = decide;
+  await user.type(memo(), '{Backspace}');
+  await user.click(reject());
+  await screen.findByText('대본 준비됨');
+  const [first, , third] = sent();
+  expect(third).toEqual(first);
+});
+
+test('답을 받은 거절 뒤에는 저장됐을 수 있다고 하지 않는다', async () => {
+  const { user, api } = open();
+  api.routes[APPROVE] = () => failure(400, 'VALIDATION_FAILED');
+  await user.click(await rejecter());
+  await user.click(reject());
+  await screen.findByText('입력 형식을 확인하세요');
+  api.routes[VIEW] = APPROVED;
+  await user.click(reject());
+  await screen.findByText(/· 반려를 보내기 전에 콘텐츠가 바뀌었습니다. 다른 사람이 먼저/);
+});
+
+test('반려했다는 글은 검수를 다시 요청하면 남지 않는다', async () => {
+  const view = open();
+  const { user } = view;
+  await user.click(await rejecter());
+  await user.click(reject());
+  await screen.findByText(/^대본을 반려했습니다/);
+  await again(view);
+  await rejecter();
+  expect(screen.queryByText(/대본을 반려했습니다/)).toBeNull();
+  // 다른 사람이 다시 반려했다
+  view.server.state = 'SCRIPT_READY';
+  view.server.version++;
+  await reload(view.client);
+  await screen.findByText('대본 준비됨');
+  expect(screen.queryByText(/대본을 반려했습니다/)).toBeNull();
+});
+
+test('승인하면 쓰던 반려 메모를 지운다', async () => {
+  const view = open();
+  const { user } = view;
+  await user.click(await rejecter());
+  await user.type(memo(), '쓰던 메모');
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  await again(view);
+  await user.click(await rejecter());
+  expect(memo().value).toBe('');
+});
+
+const reviewing = () => screen.findByRole('region', { name: '버전 3 검수' });
+const script = () => document.getElementById('script');
+
+test('승인한 뒤 검수 구역이 사라지면 대본이 초점을 받는다', async () => {
+  const { user } = open();
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  await waitFor(() => expect(document.activeElement).toBe(script()));
+});
+
+test.each([['검수 구역', true], ['다른 곳', false]])('다른 사람이 먼저 승인했을 때 초점이 %s 에 있으면 대본으로 옮기는 것은 %s 이다', async (_, inside) => {
+  const { user, server, client } = open();
+  await user.click(await rejecter());
+  await user.click(memo());
+  if (!inside) act(() => memo().blur());
+  server.state = 'ASSETS_PENDING';
+  server.version++;
+  await reload(client);
+  await screen.findByText('파일 준비 중');
+  expect(document.activeElement).toBe(inside ? script() : document.body);
+});
+
+test('창만 떠난 사이 구역이 사라져도 초점을 되찾는다', async () => {
+  const { user, server, client } = open();
+  await user.click(await rejecter());
+  await user.click(memo());
+  // 창을 떠나면 blur 는 오지만 초점을 둔 요소는 그대로다
+  fireEvent.blur(memo());
+  expect(document.activeElement).toBe(memo());
+  server.state = 'ASSETS_PENDING';
+  server.version++;
+  await reload(client);
+  await screen.findByText('파일 준비 중');
+  expect(document.activeElement).toBe(script());
+});
+
+test.each([
+  ['이전 버전 다시 읽기', `${VIEW}/revisions/2`],
+  ['결정 이력 다시 읽기', DECISIONS],
+])('‘%s’가 사라지면 검수 구역이 바로 초점을 받는다', async (name, route) => {
+  const { user, api } = open();
+  const read = api.routes[route]!;
+  api.routes[route] = () => failure(400, 'VALIDATION_FAILED');
+  const button = await screen.findByRole('button', { name });
+  api.routes[route] = read;
+  await user.click(button);
+  await waitFor(() => expect(button.isConnected).toBe(false));
+  expect(document.activeElement).toBe(await reviewing());
+});
+
+test('보낸 뒤 고친 메모는 보낸 메모가 저장된 것을 찾아도 남긴다', async () => {
+  const { user, api, server, client } = open();
+  api.routes[APPROVE] = networkError;
+  await user.click(await rejecter());
+  await user.type(memo(), '메모');
+  await user.click(reject());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  await user.type(memo(), '를 고침');
+  server.items = [decision('a-1', '메모')];
+  await act(() => client.invalidateQueries({ queryKey: ['script-decisions'] }));
+  await screen.findByText('반려 메모: 메모');
+  await user.click(await rejecter());
+  expect(memo().value).toBe('메모를 고침');
+});
+
+test('응답을 잃은 키가 판정 없이 거절되면 저장됐을 수 있다는 것을 잊지 않는다', async () => {
+  const { user, api, sent } = open();
+  api.routes[APPROVE] = networkError;
+  await user.click(await rejecter());
+  await user.click(reject());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  api.routes[APPROVE] = () => failure(400, 'VALIDATION_FAILED');
+  await user.click(reject());
+  await screen.findByText('입력 형식을 확인하세요');
+  api.routes[VIEW] = APPROVED;
+  await user.click(reject());
+  await screen.findByText(/앞에서 보낸 반려가 저장됐거나, 다른 사람이/);
+  expect(sent()[1]).toEqual(sent()[0]);
+});
+
+test.each([
+  ['승인한 뒤 다른 사람이 되돌린 콘텐츠', opener, submit, 'SCRIPT_READY', '대본 준비됨'],
+  ['반려한 뒤 다른 사람이 다시 요청한 콘텐츠', rejecter, reject, 'AWAITING_SCRIPT_REVIEW', ''],
+] as const)('%s에는 반려했다는 글을 보이지 않는다', async (_, open_, send, state, name) => {
+  const { user, api, server } = open();
+  const decide = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    const answer = decide(init);
+    server.state = state;
+    server.version++;
+    return answer;
+  };
+  await user.click(await open_());
+  await user.click(send());
+  await screen.findByText(/진행 버전 3/);
+  screen.getAllByText(name);
+  expect(screen.queryByText(/대본을 반려했습니다/)).toBeNull();
 });

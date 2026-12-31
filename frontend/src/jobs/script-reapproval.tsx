@@ -14,13 +14,15 @@ import { voiceName } from '@/components/setup-readiness';
 import { alertBox, button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { UNLINKED_NOTICE } from './approval-context';
-import { LastDecision, readNow, RejectFields, SettingsLink, tidyNotes } from './script-review';
+import {
+  findLost, LastDecision, notesTooLong, readNow, RejectFields, REVIEWER_ONLY, SettingsLink, tidyNotes, type SentDecision,
+} from './script-review';
 
 type Decision = components['schemas']['ScriptApprovalRequest']['decision'];
 type Read = Awaited<ReturnType<typeof readReapproval>>;
 
-/** 응답을 잃은 결정. before 는 보내기 전의 마지막 결정이고 found 는 목록에서 같은 결정을 본 것이다. 같은 내용(id)을 다시 누르면 같은 키를 쓴다. */
-type Lost = { state: 'lost'; found?: boolean; decision: Decision; subjectHash: string; notes: string | null; before: string | null; id: string; key: string };
+/** 응답을 잃은 결정. found 는 목록에서 같은 결정을 본 것이다. 같은 내용(id)을 다시 누르면 같은 키를 쓴다. */
+type Lost = SentDecision & { state: 'lost'; found?: boolean; id: string; key: string };
 /** 구역이 사라졌다 다시 생겨도 이을 것. 위 화면이 갖는다. */
 export type ReapprovalMemory = {
   revisionId: string | null;
@@ -51,9 +53,6 @@ const RESULTS: Record<Decision, { done: string; same: string; next: string }> = 
   },
 };
 
-/** 결정 목록은 최근 것부터 이만큼만 온다. */
-const MAX_ITEMS = 100;
-
 async function readReapproval(contentId: string, revisionId: string, revisionNo: number, signal: AbortSignal) {
   const { items, reapproval } = await getScriptDecisions(revisionId, signal);
   // 승인 해시는 근거가 바뀌면 달라진다. 다시 승인할 것이 있을 때만 새로 읽는다
@@ -69,14 +68,6 @@ const targetOf = ({ again, items }: Read) =>
         items[0]?.approvalId ?? null,
       ])
     : '';
-
-/** 응답을 잃은 결정과 같은 것의 자리. 보내기 전의 결정까지만 본다. 목록이 거기까지 닿지 않으면 없다고 할 수 없어 null 이다. */
-function findLost({ decision, subjectHash, notes, before }: Lost, items: Read['items']) {
-  const end = items.findIndex(({ approvalId }) => approvalId === before);
-  const newer = end < 0 ? items : items.slice(0, end);
-  const at = newer.findIndex((item) => item.decision === decision && item.subjectHash === subjectHash && item.notes === notes);
-  return at < 0 && end < 0 && items.length >= MAX_ITEMS ? null : at;
-}
 
 /** 앞에서 한 결정이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
 function resultOf({ sent, gone }: ReapprovalMemory, data: Read | undefined, state: ContentState, version: number) {
@@ -217,7 +208,7 @@ export function ScriptReapproval(props: Props) {
         {/* 글과 함께 나타나면 낭독되지 않을 수 있어 비어 있어도 둔다 */}
         <div id="script-reapproval-result" role="status" className="flex flex-col gap-3">
           {result && <p>{result}</p>}
-          {eligible && rejected && !failed && <p>승인 이력을 다시 읽고 있습니다</p>}
+          {eligible && rejected && !failed && <p>결정 이력을 다시 읽고 있습니다</p>}
           {again && memory.changed && (
             <p className="rounded-lg bg-surface p-4">콘텐츠의 상태나 확인할 내용이 바뀌었습니다. 아래를 다시 확인한 뒤 결정하세요.</p>
           )}
@@ -382,9 +373,7 @@ function Decisions({
         </div>
       )}
       {forbidden && (
-        <p>
-          대본의 승인과 반려는 이 채널의 REVIEWER 이상만 할 수 있습니다. 채널 관리자에게 권한을 요청하고, 권한을 받은 뒤 이 화면을 새로 여세요.
-        </p>
+        <p>{REVIEWER_ONLY}</p>
       )}
       <p className="text-sm">{UNLINKED_NOTICE}</p>
       <ConfirmedAction label="대본 다시 승인" available={!problem && !forbidden && busy !== 'REJECT'} {...action('APPROVE')}>
@@ -401,7 +390,12 @@ function Decisions({
           </li>
         </ul>
       </ConfirmedAction>
-      <ConfirmedAction label="대본 반려" available={invalid && !forbidden && busy !== 'APPROVE'} {...action('REJECT')}>
+      <ConfirmedAction
+        label="대본 반려"
+        available={invalid && !forbidden && busy !== 'APPROVE'}
+        ready={!notesTooLong(memory.notes)}
+        {...action('REJECT')}
+      >
         <RejectFields
           revisionNo={revision.revisionNo}
           notes={memory.notes}

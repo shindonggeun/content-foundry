@@ -153,7 +153,7 @@ for (const width of [360, 1280]) {
     await page.goto(`/contents/view?id=${contentId}`);
     const approve = page.getByRole('button', { name: '대본과 장면 승인', exact: true });
     const confirmation = page.getByRole('group', { name: '대본과 장면 승인 확인' });
-    const changed = page.getByText(/승인할 대상이 바뀌었습니다/);
+    const changed = page.getByText(/검수할 대상이 바뀌었습니다/);
     await approve.click();
     hash = '2'.repeat(64);
     await approve.click();
