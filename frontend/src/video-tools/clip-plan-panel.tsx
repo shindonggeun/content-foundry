@@ -2,12 +2,18 @@ import { useState } from 'react';
 import type { Scene } from '@/api/contents';
 import type { VideoToolInfo } from '@/api/video-tools';
 import { choiceButton, input } from '@/components/styles';
-import { clipPlan, clipRange, modeLengthMs, readingMs } from './clip-planning';
+import { clipPlan, clipRange, modeLengthMs, readingMs, sceneSplit } from './clip-planning';
 import { seconds } from './manual-tools';
 
-function Suggestion({ target, length }: { target: number; length: number }) {
+function Suggestion({ target, length, minimum }: { target: number; length: number; minimum: number }) {
   const plan = clipPlan(target, length);
   if (!plan) return null;
+  const split = sceneSplit(target, length, minimum);
+  if (split) return <p>
+    한 클립으로는 {seconds(target - length)} 부족합니다. {seconds(length)} 클립 2개를 만들어 이어 붙이세요.
+    {plan.trim > 0 && ` 두 번째 보조 클립은 ${seconds(plan.last)}만 남기고 ${seconds(plan.trim)}를 다듬으세요.`}
+    {` 또는 대본에서 장면을 ${seconds(split[0])}와 ${seconds(split[1])}로 나누세요.`}
+  </p>;
   return <p>
     {plan.count > 1
       ? `한 클립으로는 ${seconds(target - length)} 부족합니다. 장면을 나누거나 클립 ${plan.count}개를 만들어 이어 붙이세요.`
@@ -67,12 +73,14 @@ function Plan({ scene, tools, selected }: PlanProps) {
             {outsideRange ? '외부 편집 예시 · ' : custom === '' ? '상한 예시 · ' : ''}
             {seconds(length)} 클립으로 장면 {seconds(target)} 맞추기
           </p>
-          <Suggestion target={target} length={length} />
+          <div role="group" aria-label="저장한 장면 기준">
+            <Suggestion target={target} length={length} minimum={range.min} />
+          </div>
           {reading > target && <div role="group" aria-label="예상 낭독 기준">
             <p className="font-medium">예상 낭독 {seconds(reading)}에 맞춰 늘린다면</p>
             {reading < range.min && <p>낭독에 맞춰도 앱 최소 길이보다 짧습니다. 아래 계산은 외부 편집용입니다.</p>}
             {reading > range.max && <p>낭독 길이가 앱 상한을 넘습니다. 적용하려면 대본에서 장면을 나누세요.</p>}
-            <Suggestion target={reading} length={length} />
+            <Suggestion target={reading} length={length} minimum={range.min} />
           </div>}
         </> : <p>앱 허용 범위 안의 초를 입력하세요. 소수는 셋째 자리까지 쓸 수 있습니다.</p>}
       </div>
@@ -82,7 +90,7 @@ function Plan({ scene, tools, selected }: PlanProps) {
       if (!other || tool.tool === current?.tool || target <= other.max) return null;
       return <div key={tool.tool} className="text-sm text-muted">
         <p>{tool.name}의 앱 상한 {seconds(other.max)}를 넘습니다. 이 도구를 적용하려면 대본에서 먼저 장면을 나누세요.</p>
-        <Suggestion target={target} length={other.max} />
+        <Suggestion target={target} length={other.max} minimum={other.min} />
       </div>;
     })}
   </div>;

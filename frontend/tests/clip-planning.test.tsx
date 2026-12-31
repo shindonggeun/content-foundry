@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { SceneVideoPrompt, VideoToolInfo } from '@/api/video-tools';
-import { clipPlan, clipRange, promptDrafts, readingMs, safePrompt } from '@/video-tools/clip-planning';
+import { clipPlan, clipRange, promptDrafts, readingMs, safePrompt, sceneSplit } from '@/video-tools/clip-planning';
 import { ClipPlanPanel } from '@/video-tools/clip-plan-panel';
 import { ScenePrompt } from '@/video-tools/scene-panel';
 import { revision } from './content-helpers';
@@ -34,6 +34,26 @@ it('짧은 장면, 경계와 보조 클립에 맞춰 다듬을 부분을 계산�
   expect(clipPlan(13000, 0)).toBeNull();
   expect(clipRange({ ...flow, maxDurationMs: null })).toBeNull();
   expect(clipRange({ ...flow, enabled: false })).toBeNull();
+});
+
+it('분할한 두 장면 모두 도구 최소 길이와 선택한 클립 길이를 지킨다', () => {
+  expect(sceneSplit(9000, 8000, 4000)).toEqual([4000, 5000]);
+  expect(sceneSplit(9000, 4500, 4000)).toEqual([4500, 4500]);
+  expect(sceneSplit(9000, 4000, 4000)).toBeNull();
+  expect(sceneSplit(9000, 8000, 5000)).toBeNull();
+  expect(sceneSplit(8000, 8000, 4000)).toBeNull();
+});
+
+it('9초 장면의 보조 클립 안내는 모드와 장면에 맞춰 갱신하고 원본 길이를 유지한다', () => {
+  const long = { ...scene, durationMs: 9000, narration: '지구 관측' };
+  const view = render(<ClipPlanPanel scene={long} tools={[flow]} selected={flow} />);
+  screen.getByText(/1초 부족.*보조 클립은 1초만 남기고 7초.*4초와 5초/);
+  fireEvent.change(screen.getByLabelText('모델에서 확인한 클립 길이(초)'), { target: { value: '6' } });
+  screen.getByText(/3초 부족.*보조 클립은 3초만 남기고 3초/);
+  view.rerender(<ClipPlanPanel scene={{ ...long, sceneId: 'next', durationMs: 8000 }} tools={[flow]} selected={flow} />);
+  screen.getByText('클립 1개로 맞출 수 있습니다.');
+  expect(screen.queryByText(/보조 클립/)).toBeNull();
+  expect(long.durationMs).toBe(9000);
 });
 
 it('서버가 허용한 영상 문구와 별개로 이미지 원문과 편집 입력을 검사한다', () => {

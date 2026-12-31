@@ -10,7 +10,8 @@ const tools = [
 ].map(tool => ({ ...tool, aspectRatios: ['9:16'], enabled: true, manual: true, minDurationMs: 4000 }));
 
 async function savedScenes(page: Page, first?: { imagePrompt: string; videoPrompt: string; narration: string }) {
-  const scenes = [8, 5, 7, 7, 7, 7, 9, 9, 9, 5, 6].map((seconds, index) => ({
+  // production-outline.spec.ts의 79초 제작안을 저장한 뒤 조회하는 장면 길이.
+  const scenes = [8, 5, 5, 6, 8, 6, 9, 9, 9, 7, 7].map((seconds, index) => ({
     sceneId: `4e2d9881-3333-4222-8333-${String(index + 1).padStart(12, '0')}`,
     durationMs: seconds * 1000, seq: index + 1,
     imagePrompt: index ? '다른 장면의 달' : '푸른 지구 위의 GPS 위성',
@@ -70,6 +71,35 @@ async function mockClipboard(page: Page, denyOnce = false) {
 }
 
 for (const width of [360, 1280]) {
+  test(`79초 제작안의 7~9번 장면에서 보조 클립과 분할 길이를 다시 계산한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { writes } = await savedScenes(page);
+    const length = page.getByLabel('모델에서 확인한 클립 길이(초)');
+    const plan = page.getByRole('group', { name: '저장한 장면 기준' });
+    const select = (seq: number) => page.getByRole('button', { name: `장면 ${seq}`, exact: true }).click();
+    for (const seq of [7, 8, 9]) {
+      await select(seq);
+      await expect(page.getByRole('heading', { name: `장면 ${seq} · 9초` })).toBeVisible();
+      await expect(length).toHaveValue('');
+      await page.getByRole('button', { name: 'Google Flow 길이 비교' }).click();
+      await length.fill('8');
+      await expect(page.getByText('외부 편집 예시 · 8초 클립으로 장면 9초 맞추기')).toBeVisible();
+      await expect(plan).toContainText(/1초 부족.*8초 클립 2개.*보조 클립은 1초만 남기고 7초.*4초와 5초/);
+      await expectNoOverflow(page);
+      await length.fill('6');
+      await expect(plan).toContainText(/3초 부족.*보조 클립은 3초만 남기고 3초/);
+      await expect(page.getByText('장면 11개 · 전체 계획 79초')).toBeVisible();
+    }
+    await select(10);
+    await expect(page.getByRole('heading', { name: '장면 10 · 7초' })).toBeVisible();
+    await expect(length).toHaveValue('');
+    await length.fill('8');
+    await expect(plan).toContainText(/클립 1개로.*7초만 남기고 1초/);
+    await expect(plan).not.toContainText('보조 클립');
+    await expect(page.getByText('장면 11개 · 전체 계획 79초')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+
   test(`제작 경로별 문구와 저장한 원문을 공백과 줄바꿈까지 그대로 복사한다 · ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const original = {
