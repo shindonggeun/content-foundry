@@ -28,7 +28,7 @@ private const val COMMANDS = "job.discovery.v1"
 private const val EVENTS = "workflow.events.v1"
 private const val ROLE = "discovery-v1"
 
-/** P3-50. 한 파티션에 정지한 채널과 정지하지 않은 채널의 명령이 섞여 있다. */
+/** P3-52. 한 파티션에 정지한 채널과 정지하지 않은 채널의 명령이 섞여 있다. */
 @WorkflowTest
 class HeldCommandKafkaTest @Autowired constructor(
     private val workflow: Workflow,

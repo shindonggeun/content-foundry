@@ -47,7 +47,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** P3-50. 정지한 채널의 명령은 보류하고 확정한다. 재개하면 한 번만 실행한다. */
+/** P3-52. 정지한 채널의 명령은 보류하고 확정한다. 재개하면 한 번만 실행한다. */
 @WorkflowTest
 class HeldCommandPostgresTest @Autowired constructor(
     private val workflow: Workflow,
