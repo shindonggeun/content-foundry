@@ -83,7 +83,7 @@ import javax.sql.DataSource
 
 /**
  * P3-44: 접수한 제작 하나가 어디에서 멈추거나 무엇이 바뀌어도 완성본은 하나이고, 확인한 것과 다른 완성본은 남지 않는다.
- * P3-49: 권리가 유효한 음악과 효과음을 넣고, 넣을 수 없으면 음악 없이 완성하며 이유를 남긴다.
+ * P3-50: 권리가 유효한 음악과 효과음을 넣고, 넣을 수 없으면 음악 없이 완성하며 이유를 남긴다.
  */
 @StorageApiTest
 class FinalRenderHandlerTest @Autowired constructor(
@@ -254,6 +254,42 @@ class FinalRenderHandlerTest @Autowired constructor(
         jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(track()).update()
         val failure = assertThrows(RetryableJobException::class.java) { run(accepted()) }
         assertEquals("SOUND_RIGHTS_CHANGED" to 0, failure.errorCode to plans())
+        assertNothingSaved()
+    }
+
+    /** 등록한 길이가 실제와 다르거나 깨진 음원이다. 확인한 제작을 음원 때문에 멈추지 않는다. */
+    @ParameterizedTest
+    @CsvSource("INPUT_FILE_UNUSABLE, SOUND_FILE_UNUSABLE", "PEAK_TOO_HIGH, PEAK_TOO_HIGH")
+    fun `sounds the renderer refuses leave the voices alone`(code: RenderProblemCode, reason: String) {
+        track("TRANSITION", durationMs = 800)
+        track()
+        run(accepted()) { if (rendered == 1) throw refused(code, sceneNo = null) }
+        assertEquals(reason to null, record("music") to record("soundPlanId"))
+        assertEquals(2, rendered)
+    }
+
+    @Test
+    fun `a sound file missing from the storage leaves the voices alone`() {
+        storage.deleteFinal(FinalKey(channel, track(), "mp3"))
+        run(accepted())
+        assertEquals("SOUND_FILE_UNUSABLE" to 1, record("music") to rendered)
+    }
+
+    /** 목소리만으로도 너무 크면 소리의 탓이 아니다. */
+    @Test
+    fun `a peak that stays too high without the sounds is refused`() {
+        track()
+        assertStops("RENDER_INPUT_REJECTED", accepted()) { throw refused(RenderProblemCode.PEAK_TOO_HIGH, sceneNo = null) }
+        assertEquals(2, rendered)
+        assertNothingSaved()
+    }
+
+    /** 장면의 파일이면 소리를 빼도 고쳐지지 않는다. */
+    @Test
+    fun `an unusable scene file is not blamed on the sounds`() {
+        track()
+        assertStops("RENDER_INPUT_REJECTED", accepted()) { throw refused(RenderProblemCode.INPUT_FILE_UNUSABLE, sceneNo = 1) }
+        assertEquals(1, rendered)
         assertNothingSaved()
     }
 
@@ -506,7 +542,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
             rendered++
             timelineJsons += timelineJson
-            during(Contracts.json.readTree(soundPlanJson)["music"].path("gainDb").takeIf { it.isNumber }?.intValue())
+            during(soundPlanJson?.let(Contracts.json::readTree)?.get("music")?.path("gainDb")?.takeIf { it.isNumber }?.intValue())
             return workspace.render(timelineJson, soundPlanJson)
         }
     }
@@ -515,6 +551,9 @@ class FinalRenderHandlerTest @Autowired constructor(
         RejectedStage.INPUT, "음악이 목소리를 가립니다",
         shortLu.mapIndexed { index, short -> RenderProblem(RenderProblemCode.VOICE_UNDER_MUSIC, index + 1, short) },
     )
+
+    private fun refused(code: RenderProblemCode, sceneNo: Int?) =
+        RenderRejectedException(RejectedStage.INPUT, "거절", listOf(RenderProblem(code, sceneNo)))
 
     private fun run(job: AcceptedJob, during: (Int?) -> Unit = {}) = handler(during = during).run(job, Lease())
 
@@ -566,7 +605,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     private fun plans() = jdbc.count("sound_plans WHERE content_id = ?", reviewed.content)
 
     private fun record(field: String): String? =
-        jdbc.sql("SELECT check_record ->> ? FROM renders WHERE production_id = ?").params(field, production.id).query(String::class.java).single()
+        jdbc.sql("SELECT check_record ->> ? FROM renders WHERE production_id = ?").params(field, production.id).query { rs, _ -> rs.getString(1) }.list().single()
 
     /** 파일까지 둔 음원. [rights] 는 권리가 끝나는 시각의 SQL 이고, null 이면 권리를 확인하지 않았다. 파일의 ID 를 돌려준다. */
     private fun track(use: String = "MUSIC", durationMs: Int = 60_000, rights: String? = "now() + interval '1 day'"): UUID {

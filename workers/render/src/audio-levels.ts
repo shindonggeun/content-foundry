@@ -186,7 +186,7 @@ async function inBatches<T, R>(items: readonly T[], work: (item: T) => Promise<R
 
 /**
  * 가장 작은 목소리의 통합 음량을 내림한 LUFS. 잴 목소리가 없거나 들리지 않거나 풀 수 없는 목소리가 있으면 null 이다.
- * 그런 목소리를 거절할지는 렌더의 검사가 이유와 함께 정한다.
+ * 장면 영상의 목소리를 거절할지는 렌더의 검사가 이유와 함께 정한다. 앱이 만든 음성은 음악이 없으면 소리가 나는지 따로 보지 않는다.
  */
 export async function quietestVoiceLufs(timeline: CaptionTimeline, publicDir: string): Promise<number | null> {
   const levels = await inBatches(measurableVoices(timeline), ({asset, durationMs, gainDb}) =>

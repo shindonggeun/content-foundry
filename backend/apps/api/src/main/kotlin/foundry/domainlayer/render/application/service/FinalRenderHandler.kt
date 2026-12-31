@@ -84,7 +84,8 @@ class FinalRenderHandler(
 
     /**
      * 목소리를 재서 음악과 효과음을 계획하고 렌더한다. 음악이 목소리를 가리면 한 번 낮추고, 그래도 가리면 음악을 뺀다.
-     * 가리는지는 인코딩하기 전에 알 수 있어 다시 하는 비용이 작다. [plan] 이 null 이면 여기서도 null.
+     * 소리 때문에 다른 이유로 거절되면 소리 없이 만든다.
+     * 최대 음량을 뺀 나머지는 인코딩하기 전에 알 수 있어 다시 하는 비용이 작다. [plan] 이 null 이면 여기서도 null.
      */
     private fun compose(
         draft: VideoRenders.Draft, production: Production, timeline: FinalTimeline, plan: (SoundPlanRequest) -> PlannedSounds?,
@@ -109,6 +110,12 @@ class FinalRenderHandler(
                     else -> MusicUse.VOICE_NOT_MEASURED
                 }
             } catch (rejected: RenderRejectedException) {
+                val fault = if (planned.files.isEmpty()) null else rejected.soundFault()
+                if (fault != null) {
+                    log.warn("소리를 빼고 다시 만듭니다 productionId={} soundPlanId={} cause={}", production.id, planned.plan.id, fault)
+                    val voicesOnly = RenderRequest(production.channelId, render.renderKey, timeline.toJson())
+                    return draft.render(voicesOnly) to fault
+                }
                 if (music == null || rejected.problems.any { it.code != RenderProblemCode.VOICE_UNDER_MUSIC }) throw rejected
                 // 낮춘 적이 있으면 더 낮추지 않는다
                 request = if (request.narrationLufs != voiceLufs) request.copy(narrationLufs = null)
@@ -116,6 +123,16 @@ class FinalRenderHandler(
                 log.warn("음악이 목소리를 가려 다시 계획합니다 productionId={} narrationLufs={}", production.id, request.narrationLufs)
             }
         }
+    }
+
+    /**
+     * 소리를 빼면 풀릴 수 있는 거절이면 그 이유. 영상과 음성은 목소리를 잴 때 같은 검사를 통과했으므로, 장면을 모르는 파일은 소리다.
+     * 최대 음량은 목소리만의 문제일 수도 있고, 그러면 소리 없이 만들 때 다시 거절된다.
+     */
+    private fun RenderRejectedException.soundFault(): MusicUse? = when (problems.singleOrNull()?.takeIf { it.sceneNo == null }?.code) {
+        RenderProblemCode.INPUT_FILE_UNUSABLE -> MusicUse.SOUND_FILE_UNUSABLE
+        RenderProblemCode.PEAK_TOO_HIGH -> MusicUse.PEAK_TOO_HIGH
+        else -> null
     }
 
     /** 가장 많이 모자란 크기. 재지 못한 목소리가 있으면 null. */

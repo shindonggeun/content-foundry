@@ -18,6 +18,8 @@ import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderDiskFullException
 import foundry.domainlayer.render.domain.model.RenderInput
 import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
+import foundry.domainlayer.render.domain.model.RenderProblem
+import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderRequest
 import foundry.domainlayer.render.domain.model.RenderTimeoutException
@@ -28,12 +30,12 @@ import foundry.domainlayer.storage.domain.model.ObjectMissingException
 import foundry.domainlayer.storage.domain.model.StorageUnavailableException
 import foundry.global.io.DeadlineInputStream
 import foundry.global.transaction.requireNoTransaction
-import tools.jackson.core.JacksonException
-import tools.jackson.databind.JsonNode
-import tools.jackson.databind.json.JsonMapper
 import java.io.IOException
 import java.time.Duration
 import java.util.UUID
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
 
 /** 파일 하나를 옮기는 제한 시간. */
 private val TRANSFER_TIMEOUT: Duration = Duration.ofMinutes(10)
@@ -119,7 +121,7 @@ class VideoRenders(
          */
         fun render(request: RenderRequest, sounds: List<RenderInput> = emptyList()): StoredRender {
             require(request.channelId == channelId) { "다른 채널의 요청입니다" }
-            sounds.forEach { add(it.fileName, it) }
+            sounds.forEach(::addSound)
             val file = GeneratedFile(channelId, request.assetId, ImportFormat.MP4)
             // 인코딩은 실행마다 조금씩 달라, 다른 실행이 먼저 저장했으면 이 영상을 버리고 저장된 것을 검사해 쓴다
             val video = produce(workspace, request, file) ?: produce(workspace, request, file)
@@ -130,6 +132,16 @@ class VideoRenders(
                 file, video, used.map { it.assetId }.distinct(),
                 sourceMode = if (used.any { it.sourceMode == SourceMode.MOCK }) SourceMode.MOCK else SourceMode.LOCAL,
                 rightsStatus = worst(used.map { it.rightsStatus }),
+            )
+        }
+
+        /** 저장소의 소리 파일이 없거나 바뀐 것도 실행기가 거절한 소리 파일과 같게 알린다. 소리를 빼면 완성할 수 있다. */
+        private fun addSound(sound: RenderInput) = try {
+            add(sound.fileName, sound)
+        } catch (corrupted: PermanentJobException) {
+            throw RenderRejectedException(
+                RejectedStage.INPUT, "소리 파일이 없거나 저장한 것과 다릅니다 assetId=${sound.assetId}",
+                listOf(RenderProblem(RenderProblemCode.INPUT_FILE_UNUSABLE)), corrupted,
             )
         }
 
