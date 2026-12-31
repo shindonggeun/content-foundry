@@ -9,7 +9,7 @@
 | 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
-| 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`. 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |
+| 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`, `research_runs`(V42, [ADR-092](decisions.md)). 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 조사 실행은 끝난 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `scene_regenerations`(V40, [ADR-088](decisions.md)), `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
@@ -268,6 +268,7 @@
 | 줄 계획 | `GET /api/v1/revisions/{id}/narration-plan` | 현재 대본의 자막 줄과 읽는 문구, 이미 있는 음성, 만들 수 없는 까닭. 저장하지 않음. 규칙은 위 [줄 계획 조회](#줄-계획-조회) |
 | 소재 수집 작업 | `POST /api/v1/channels/{id}/discovery-runs` | DB 커밋 후 202, job ID 및 상태 조회 경로 |
 | 조사 작업 | `POST /api/v1/topics/{id}/research-jobs` | 본문은 요청할 때 본 조사 회차. 주제마다 끝나지 않은 작업은 하나. 기본으로 꺼져 있고 실행할 worker는 아직 없음. 규칙은 아래 [조사 작업의 접수](#조사-작업의-접수) |
+| 조사 실행 | `GET /api/v1/topics/{id}/research-runs` | 조사 작업마다 단계와 결과, 보류한 이유와 남은 주장. 최근에 접수한 순서. 규칙은 아래 [조사 실행의 조회](#조사-실행의-조회) |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 근거를 승인할 때 보낼 값과 승인할 수 없는 이유. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
 | 원문 검토 | `POST /api/v1/topics/{id}/research-reviews` | 최근 회차의 근거를 검토한 결과로 다음 회차를 만듦. 최근 회차가 아니면 409. 승인이 아님. 규칙은 아래 [원문 검토 저장](#원문-검토-저장) |
@@ -874,12 +875,35 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 5. `HOLD`나 `REJECTED` 주제이거나 가장 최근 회차의 근거 승인이 유효하면 422(`topicId`)다. 승인한 근거를 다시 조사하려면 먼저 [반려](#근거-승인)로 거둔다. 이미 무효가 된 승인은 막지 않는다.
 6. 제작을 정지했으면 409 `JOB_STATE_CONFLICT`, 보관한 채널이면 409 `CONTENT_STATE_CONFLICT`다.
 
-- 거절하면 작업, 명령, 감사, 멱등 기록이 모두 남지 않는다. 고친 뒤 같은 키로 다시 보낼 수 있다.
+- 접수하면 작업과 같은 ID의 [실행](#조사-실행의-조회)이 같은 트랜잭션에 하나 생긴다. 거절하면 작업, 명령, 실행, 감사, 멱등 기록이 모두 남지 않는다. 고친 뒤 같은 키로 다시 보낼 수 있다.
 - 접수는 주제의 상태를 바꾸지 않고 조사 회차도 만들지 않는다. 주제 승인도 요구하지 않는다([ADR-027](decisions.md)).
 - `SUCCEEDED`, `FAILED`, `CANCELLED`로 끝났으면 다른 키로 다시 접수한다. 실패한 작업을 둔 채 새로 접수했으면, 새 작업이 끝날 때까지 앞 작업의 `REDISPATCH`는 409 `JOB_STATE_CONFLICT`다.
 - 외부 효과가 있는 작업이라 `retry`는 받지 않는다. 실패한 작업은 OWNER가 [`reconcile`](workflow-design.md#사람이-하는-재처리)로 연다.
 - 접수할 때 본 조건은 그 뒤에 바뀔 수 있다. 접수한 작업이 있어도 근거를 승인하거나 소재 후보를 제외해 주제가 `REJECTED`가 될 수 있고, `REDISPATCH`는 회차와 승인을 다시 보지 않는다. 결과를 저장하는 쪽이 다시 확인한다([워크플로 설계](workflow-design.md#지금-구현된-범위)).
-- 진행은 [작업 조회](#작업-조회)의 `topicId`로 본다.
+- 작업의 상태는 [작업 조회](#작업-조회)의 `topicId`로, 단계와 결과는 [조사 실행의 조회](#조사-실행의-조회)로 본다.
+
+### 조사 실행의 조회
+
+`GET /api/v1/topics/{id}/research-runs`는 주제의 조사 실행을 최근에 접수한 것부터 준다([ADR-092](decisions.md)). 채널 멤버면 볼 수 있고 쪽을 넘기는 방법은 다른 목록과 같다. 주제가 없거나 멤버가 아니면 같은 본문의 404다.
+
+**단계를 실행하는 worker는 아직 없다.** 지금 생기는 실행은 모두 `stage`가 `COLLECT`이고 결과가 null이다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
+
+| 필드 | 값 |
+| --- | --- |
+| `runId`, `status` | 조사 작업의 ID와 지금 상태 |
+| `startedBy` | `USER`는 사람이, `SCHEDULE`은 예약이 시작함. 예약해 시작하는 기능은 아직 없다 |
+| `baseResearchRevision` | 접수할 때 가장 최근 조사 회차. 조사한 적이 없으면 0 |
+| `stage`, `rewriteCount` | 지금 하거나 멈춘 단계와 다시 쓴 횟수(0~2) |
+| `conversationId`, `draftMessageId` | 지시와 답변이 남는 대화와 초안이 든 답변. 아직 없으면 null |
+| `researchRevision` | 이 실행이 저장한 조사 회차. 저장하기 전이면 null |
+| `outcome`, `holdReason`, `endedAt` | `COMPLETED`나 `HELD`, 보류한 이유, 끝난 시각. 끝나지 않았으면 null |
+| `heldClaims` | 보류한 실행에 남은 주장 `{claim, evidence, reason, statement}`. 앞의 100개까지. 순서는 답변 속의 위치이고 0부터다. 주장 전체의 문제면 `evidence`가 null |
+| `createdAt`, `updatedAt` | 접수한 시각과 실행을 마지막으로 고친 시각. 작업의 상태만 바뀌면 `updatedAt`은 그대로다 |
+
+- `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 작업이 `FAILED`나 `CANCELLED`로 끝나면 `outcome`은 null로 남는다.
+- `stage`, `holdReason`, `heldClaims`의 `reason`은 닫힌 목록이 아니다. 새 버전을 배포하는 동안 이전 서버가 모르는 값도 적힌 그대로 답한다.
+- 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
+- 실행 행이 없는 작업은 빠진다. V42 전의 버전이 접수한 작업에만 생긴다.
 
 ## Kafka envelope
 

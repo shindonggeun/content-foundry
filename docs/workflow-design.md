@@ -240,13 +240,32 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 - 잠금은 작업, 실행, 후보 순서다. 후보를 여러 개 쓰거나 잠글 때는 질문 해시의 오름차순으로 한다.
 - 취소하면 이미 저장한 출처와 선택은 남는다. 실패한 작업을 재시도하면 남은 출처부터 이어 가고, 그 사이 더 늦은 날짜의 실행이 생겼으면 고르지 않는다.
 
+### 조사 실행의 단계
+
+조사 작업(`TOPIC_RESEARCH`)마다 `research_runs`(V42, [ADR-092](decisions.md)) 행 하나에 어디까지 했는지를 적는다. ID는 작업과 같고 접수가 작업과 같은 트랜잭션에서 만든다. **지금은 첫 행을 만들고 [조회](contracts.md#조사-실행의-조회)하는 것까지만 있다.** 단계를 실행하고 옮기는 코드는 없다. 아래는 뒤에 만들 handler가 따를 규칙이다.
+
+| 단계 | 하는 일 | 다음 |
+| --- | --- | --- |
+| `COLLECT` | 검색하고 원문을 읽어 주장과 근거를 답변 하나로 받음 | `VERIFY` |
+| `VERIFY` | 서버가 인용과 근거를 확인함. 텍스트 공급사는 부르지 않음 | 문제가 없으면 조사 회차를 저장하고 `DRAFT`. 있으면 `REWRITE`, 이미 두 번 다시 썼으면 보류 |
+| `REWRITE` | 근거 없는 주장을 빼고 다시 씀. 두 번까지 | `VERIFY` |
+| `DRAFT` | 저장한 회차로 대본과 장면 초안을 답변으로 받음 | `DONE` |
+| `DONE` | 없음 | 결과는 `COMPLETED` |
+
+- **보내기 전에 적는다**: 질문과 빈 답변, `open_message_id`, `open_generation`을 먼저 커밋하고 보낸다. 받은 답변은 이 둘을 비우면서 다음 단계와 함께 커밋한다. 결과를 모르면 다시 보내지 않고 작업을 `NEEDS_RECONCILIATION`으로 둔다.
+- **보류**: 실행에 `HELD`와 이유를 적고 작업은 `SUCCEEDED`로 끝낸다. 주제의 상태는 바꾸지 않는다. 이유는 남은 근거 없는 주장(`UNSUPPORTED_CLAIMS`), 그 사이 생긴 다른 회차(`RESEARCH_CHANGED`), 그 사이 승인한 근거(`EVIDENCE_APPROVED`), 보류하거나 반려한 주제(`TOPIC_CLOSED`), 형식이 틀린 초안(`DRAFT_INVALID`)이다.
+- **남은 주장**: `held_claims`에는 답변 속의 위치, 이유, 주장의 문장을 앞의 100개까지 적는다. 원문, 인용, 주소는 적지 않는다.
+- **실패와 취소**: 작업이 `FAILED`나 `CANCELLED`로 끝나도 실행은 끝나지 않은 채로 둔다. OWNER가 `FAILED`를 다시 열면 멈춘 단계부터 이어 간다.
+- **DB가 막는 것**: 끝난 실행의 수정과 접수할 때 적은 값의 수정, 세 번째 다시 쓰기, 결과 없이 마친 단계, 주장·회차·초안이 하나라도 빠진 완료, 이유가 없는 보류, 접수할 때의 바로 다음이 아닌 회차, 다른 채널이나 다른 대화의 메시지.
+- **DB가 보지 않는 것**: 단계의 순서, 메시지가 답변인지, `held_claims` 항목의 모양, 작업의 종류와 주제, 회차가 실행과 같은지. 마지막 것은 실행을 만드는 곳(`ResearchRunStore.insert`)이 작업에서 옮겨 적어 지킨다.
+
 ### 지금 구현된 범위
 
 - 알림을 요청하는 코드는 예산의 `QUOTA_OR_CREDIT` 하나다. 다른 종류의 요청은 각 기능의 이슈가 넣는다.
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET` 넷이다. `NARRATION_LINE`([줄 음성](speech-narration.md#작업))과 `SCENE_ASSET`([장면 작업](first-approval-production-plan.md#장면-작업))은 저장소를 설정한 worker만 받는다. `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `NARRATION_LINE`과 `SCENE_ASSET`을 만드는 API는 아직 없다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
 - 외부 효과가 있는 작업 종류는 `NARRATION_LINE`, `SCENE_ASSET`, `TOPIC_RESEARCH`다. `NARRATION_LINE`과 `SCENE_ASSET`의 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.
-- 주제가 대상인 `TOPIC_RESEARCH`는 [접수](contracts.md#조사-작업의-접수)와 조회까지만 있고 handler가 없다. 접수는 기본으로 꺼져 있다. 켠 환경에서는 orchestrator가 명령을 내지만 구독하는 worker가 없어 작업이 `READY`로 남는다. 주제마다 끝나지 않은 조사 작업은 하나이고, 끝난 작업을 다시 여는 `REDISPATCH`도 이 제약을 지킨다. 접수할 때 본 회차, 주제의 상태, 근거 승인은 작업을 다시 열거나 수락할 때 다시 보지 않는다. 그래서 handler는 시작할 때와 결과를 저장할 때 `topics`, `jobs` 순서로 잠그고 셋을 다시 확인해, 바뀌었으면 결과를 저장하지 않고 다시 시도하지 않는 실패로 끝내야 한다. 이 확인이 있는 handler를 올리기 전에는 접수를 켜지 않는다.
+- 주제가 대상인 `TOPIC_RESEARCH`는 [접수](contracts.md#조사-작업의-접수)와 [실행](#조사-실행의-단계)의 조회까지만 있고 handler가 없다. 접수는 기본으로 꺼져 있다. 켠 환경에서는 orchestrator가 명령을 내지만 구독하는 worker가 없어 작업이 `READY`로 남는다. 주제마다 끝나지 않은 조사 작업은 하나이고, 끝난 작업을 다시 여는 `REDISPATCH`도 이 제약을 지킨다. 접수할 때 본 회차, 주제의 상태, 근거 승인은 작업을 다시 열거나 수락할 때 다시 보지 않는다. 그래서 handler는 시작할 때와 결과를 저장할 때 `topics`, `jobs` 순서로 잠그고 셋을 다시 확인해, 바뀌었으면 결과를 저장하지 않고 실행을 [보류](#조사-실행의-단계)로 끝내야 한다. 이 확인이 있는 handler를 올리기 전에는 접수를 켜지 않는다.
 - 완성본을 합성하는 `RENDER_FINAL`의 대상은 revision이고 명령은 `job.render.v1`의 `RENDER_FINAL_REQUESTED`다. 외부 효과는 없다. 렌더 실행기(`RENDER_WORKER_DIR`)와 저장소가 모두 있는 worker만 구독한다. [멈춘 지점마다의 동작](first-approval-production-plan.md#합성-작업)은 제작 문서에 있다. [1차 확인의 접수](contracts.md#1차-확인의-접수)가 만든다.
 - 장면의 그림이나 영상 하나를 만드는 `SCENE_ASSET`의 대상도 revision이고 명령은 `job.asset.v1`의 `SCENE_ASSET_REQUESTED`다. [멈춘 지점마다의 동작](first-approval-production-plan.md#장면-작업)은 제작 문서에 있다.
 - 다른 도메인이 자기 변경과 함께 작업을 접수할 때는 `JobIntake`를 쓴다. 지금은 1차 확인과 조사 작업의 접수가 부른다. 부르는 쪽의 트랜잭션에서만 쓸 수 있고, 작업과 명령과 감사를 함께 남긴다. 다른 작업을 [기다리는 작업](#완료-결합)이면 명령은 남기지 않는다. 앞 작업을 바꿔 끼울 때는 취소할 수 있는 상태의 작업만 [사람의 취소](#사람이-하는-재처리)와 같은 규칙으로 닫는다. 외부 효과가 있는 `RUNNING`과 `NEEDS_RECONCILIATION`은 사람이 대조하도록 그대로 둔다. 잠그는 순서는 `contents`, `jobs`(ID 순서), 제작 정지다. `FAILED`를 재시도하는 트랜잭션은 작업을 잠근 채 콘텐츠를 기다리므로 접수는 `FAILED` 행을 기다리지 않는다. 대상이 revision이면 `FAILED`로 남은 앞 작업은 새 접수 뒤에도 재시도할 수 있고, 대본 승인이 그대로면 수락도 된다. 그래서 그 handler는 시작할 때와 결과를 저장할 때 `contents`를 잠그고 자기 작업의 입력이 지금 것인지 확인해, 아니면 다시 시도하지 않는 실패로 끝내야 한다.

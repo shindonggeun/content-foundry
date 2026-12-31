@@ -5,6 +5,7 @@ import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.discovery.application.port.out.ResearchAcceptance
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
+import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
 import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.Job
@@ -25,7 +26,9 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
-/** 주제의 조사 작업을 접수한다(ADR-089). 접수는 주제의 상태를 바꾸지 않고 조사 회차도 만들지 않는다. */
+/**
+ * 주제의 조사 작업과 그 진행을 적을 실행을 만든다(ADR-089, ADR-092). 접수는 주제의 상태를 바꾸지 않고 조사 회차도 만들지 않는다.
+ */
 @Service
 @Profile("api")
 class ResearchJobs(
@@ -35,10 +38,11 @@ class ResearchJobs(
     private val research: ResearchReader,
     private val approvals: EvidenceApprovals,
     private val jobs: JobIntake,
+    private val runs: ResearchRunStore,
     private val acceptance: ResearchAcceptance,
 ) {
     /**
-     * 작업과 명령, 감사, 멱등 기록을 함께 커밋한다. 거절하면 아무것도 남기지 않아 같은 키로 다시 보낼 수 있다.
+     * 작업과 명령, 실행, 감사, 멱등 기록을 함께 커밋한다. 거절하면 아무것도 남기지 않아 같은 키로 다시 보낼 수 있다.
      *
      * @param researchRevision 요청한 사람이 본 가장 최근 조사 회차. 조사한 적이 없으면 0
      * @throws ResourceNotFoundException 주제가 없거나 채널의 멤버가 아니다
@@ -76,7 +80,7 @@ class ResearchJobs(
             val job = NewJob(
                 UUID.randomUUID(), channelId, JobType.TOPIC_RESEARCH, input, traceId, topic = JobTopic(topicId, researchRevision),
             )
-            respond(jobs.enqueue(actor.userId, job))
+            respond(jobs.enqueue(actor.userId, job).also { runs.insert(it, actor.userId) })
         }
     }
 }
