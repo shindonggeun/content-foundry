@@ -114,7 +114,11 @@ class Workflow(
         val tables = listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
         transactions.executeWithoutResult {
             // 앞 시험이 늦게 커밋하는 행까지 기다렸다가 지운다
-            jdbc.sql("LOCK TABLE ${tables.joinToString()} IN ACCESS EXCLUSIVE MODE").update()
+            jdbc.sql("LOCK TABLE renders, ${tables.joinToString()} IN ACCESS EXCLUSIVE MODE").update()
+            // 완성본은 지울 수 없는 기록이라 트리거를 끈 동안에만 지운다. 남기면 가리키는 작업을 지우지 못한다
+            jdbc.sql("SET LOCAL session_replication_role = replica").update()
+            jdbc.sql("DELETE FROM renders").update()
+            jdbc.sql("SET LOCAL session_replication_role = origin").update()
             tables.forEach { jdbc.sql("DELETE FROM $it").update() }
         }
         val user = jdbc.addUser(BcryptPasswordHasher())
