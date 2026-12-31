@@ -489,7 +489,7 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orchestrator는 따로 올린다.
 
 1. orchestrator를 먼저 새 버전으로 올린다. 이전 orchestrator는 명령은 보내지만 만료된 `RENDER_FINAL`을 회수하지 않고 재시도도 내지 않는다.
-2. `STORAGE_*`와 `RENDER_WORKER_DIR`이 모두 있는 worker를 올리고 그룹 `render-v1`에 멤버가 있는지 확인한다.
+2. 토픽 `workflow.notifications.v1`과 orchestrator의 `Write`가 있는지 확인한다. `STORAGE_*`와 `RENDER_WORKER_DIR`이 모두 있는 worker를 올리고 그룹 `render-v1`에 멤버가 있는지 확인한다.
 3. API에 `FIRST_REVIEW_ACCEPT=true`를 적는다. 그 전에는 1차 확인을 조회할 수만 있고 접수는 409라 작업이 쌓이지 않는다. 지금 compose는 이 값을 넘기지 않으므로 함께 고친다.
 
 끌 때는 `FIRST_REVIEW_ACCEPT`를 먼저 비운다. 켠 채 worker만 내리면 접수한 작업은 `READY`로 남고 콘텐츠는 `RENDER_READY`다. 명령은 7일 뒤 토픽에서 사라지며, 그때는 OWNER가 `REDISPATCH`한다. 기다리는 동안 그 제작의 영상은 지울 수 없고 콘텐츠도 보관할 수 없다. 작업을 취소하면 풀린다.

@@ -86,7 +86,7 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 
 `push_subscriptions`의 `endpoint`, `p256dh`, `auth`는 그 기기로 푸시를 보낼 수 있는 값이라 기록이나 이슈에 붙이지 않는다. 기기는 구독 ID로 가리킨다.
 
-알림을 보내는 기능은 Infra 레포에서 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 만든 뒤에 배포한다. 완성본을 합성하는 worker가 `SECOND_REVIEW_READY`를 이 토픽으로 보낸다. 토픽이나 orchestrator의 `Write`가 없으면 알림이 `outbox_events`에 `PENDING`으로 남고 다른 명령의 발행도 늦어진다.
+알림을 보내는 기능은 Infra 레포에서 토픽 `workflow.notifications.v1`과 그룹 `notification-v1`의 권한을 만든 뒤에 배포한다. 완성본을 합성하는 worker가 `SECOND_REVIEW_READY`를 이 토픽으로 보낸다. 토픽이나 orchestrator의 `Write`가 없으면 알림이 `outbox_events`에 `PENDING`으로 남는다. 토픽이 없으면 다른 명령의 발행도 묶음마다 5초 늦어지고, 그런 행이 240개쯤 쌓이면 [멈춘다](workflow-design.md#relay).
 
 ### VAPID 키 만들기와 교체
 
