@@ -6,7 +6,8 @@
 
 | 범위 | 테이블과 규칙 |
 | --- | --- |
-| 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`, `channel_connections`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서, 외부 토큰은 secret 참조로 저장 |
+| 채널과 인증 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles`, `channels`, `channel_members`. 읽기·쓰기·승인에서 동일한 범위 검사. 세션 토큰과 복구 코드는 해시만, TOTP 비밀값은 암호화해서 저장 |
+| YouTube 연결 | `channel_connections`. 콘텐츠 채널마다 한 행. refresh token은 암호문과 키의 지문만, 키는 설정에 둔다. `youtube_oauth_attempts`는 진행 중인 승인으로, `state`는 해시만 둔다. 같은 YouTube 채널은 토큰이 있는 연결 하나에만 붙는다 |
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
 | 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`, `research_runs`(V42, [ADR-092](decisions.md)). 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 조사 실행은 끝난 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |

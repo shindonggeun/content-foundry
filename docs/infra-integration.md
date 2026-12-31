@@ -159,6 +159,8 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
 | `CHATGPT_REASONING_MODE`, `CHATGPT_REASONING_EFFORT` | | ChatGPT 대화의 추론 옵션(#165). 방식은 `pro`, 강도는 `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 비운 항목은 공급사 요청에서 생략한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
+| `YOUTUBE_OAUTH_CLIENT_ID`, `YOUTUBE_OAUTH_CLIENT_SECRET`, `YOUTUBE_OAUTH_REDIRECT_URI`, `YOUTUBE_TOKEN_ENCRYPTION_KEY` | SECRET과 KEY만 O | YouTube 채널 연결(#54, [ADR-102](decisions.md)). 넷을 모두 비우면 연결만 꺼지고, 일부만 적거나 형식이 틀리면 기동하지 않는다. **실제 Google 동작을 확인하는 P4 전에는 적지 않는다.** 주소는 `https://<화면 호스트>/api/v1/oauth/google/callback`이고 Google에 등록한 값과 글자까지 같아야 한다. 키는 `openssl rand -base64 32`로 만들고 DB 백업과 따로 보관한다. 지금 compose는 이 값을 넘기지 않는다 |
+| `YOUTUBE_TOKEN_PREVIOUS_KEYS` | O | 앞서 쓰던 `YOUTUBE_TOKEN_ENCRYPTION_KEY`. 쉼표로 잇는다. 읽는 데만 쓴다. 키를 바꿀 때 앞의 키를 여기로 옮긴다. `channel_connections.key_id`에 그 키의 지문이 남아 있으면 빼지 않는다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
 | `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
 | `FIRST_REVIEW_GENERATE` | | 1차 확인이 영상을 연결하지 않은 장면도 받아 시험용 공급사로 만든다(#53). `true`일 때만 받는다. `FIRST_REVIEW_ACCEPT`도 켜야 한다. [장면을 만들 worker를 올린 뒤](#장면-작업-켜기와-끄기) 켠다. 지금 compose는 이 값을 넘기지 않는다 |

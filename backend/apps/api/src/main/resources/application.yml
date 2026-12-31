@@ -98,6 +98,17 @@ foundry:
   chatgpt:
     # 토큰 파일을 둘 절대 경로. 비어 있으면 OS 사용자별 기본 폴더다(CredentialFile)
     token-dir: ${CHATGPT_TOKEN_DIR:}
+  # YouTube 채널 연결. API 만 읽는다. 앞의 넷이 모두 비어 있으면 연결만 꺼지고, 일부만 있거나 틀리면 API 가 기동하지 않는다.
+  # Google 의 주소는 설정으로 받지 않는다. 바꿀 수 있으면 비밀값을 다른 곳으로 보낼 수 있다
+  youtube:
+    client-id: ${YOUTUBE_OAUTH_CLIENT_ID:}
+    client-secret: ${YOUTUBE_OAUTH_CLIENT_SECRET:}
+    # Google 에 등록한 주소와 글자까지 같아야 한다. 화면과 호스트가 다르면 돌아올 때 세션 쿠키가 오지 않는다
+    redirect-uri: ${YOUTUBE_OAUTH_REDIRECT_URI:}
+    # 토큰을 암호화해 DB 에 두는 32바이트 키(base64)
+    token-key: ${YOUTUBE_TOKEN_ENCRYPTION_KEY:}
+    # 키를 바꾼 뒤 앞의 키를 쉼표로 적는다. 읽는 데만 쓴다
+    previous-token-keys: ${YOUTUBE_TOKEN_PREVIOUS_KEYS:}
   push:
     # 웹 푸시의 서버 키(base64url). 셋이 모두 비어 있으면 푸시만 꺼지고 알림함은 쌓인다. 일부만 있으면 orchestrator 가
     # 기동하지 않는다. 보내는 것은 orchestrator 이고, API 는 공개 키만 읽는다

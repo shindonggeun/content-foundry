@@ -37,7 +37,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V46: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -431,6 +431,70 @@ class PostgresMigrationTest @Autowired constructor(
         insert("provider_connections", connection + consent)
         rejected("provider_connections_pkey", "connection_id" to UUID.randomUUID())
         jdbc.sql("DELETE FROM provider_connections").update()
+    }
+
+    @Test
+    fun `youtube connection keeps a token only while it is usable`() {
+        val row = youtubeRow()
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("channel_connections_$constraint") { insert("channel_connections", row + changes) }
+        val token = arrayOf<Pair<String, Any?>>("refresh_token_ciphertext" to null, "key_id" to null)
+        val confirmed = arrayOf(
+            "confirmed_by" to row["authorized_by"], "confirmed_at" to EPOCH, "last_confirmed_channel_id" to row["external_channel_id"],
+        )
+        val revocation = "remote_revocation" to "UNCONFIRMED"
+        rejected("provider", "provider" to "OTHER")
+        rejected("status", "status" to "UNKNOWN")
+        listOf("external_channel_id", "last_confirmed_channel_id").forEach { rejected("external_id", it to "UC-too-short") }
+        rejected("title", "external_channel_title" to " \t")
+        rejected("scopes", "scopes" to "")
+        rejected("token", *token)
+        rejected("token", "key_id" to null)
+        rejected("token_length", "refresh_token_ciphertext" to ByteArray(28))
+        rejected("key_id", "key_id" to "KEY")
+        rejected("token", "status" to "DISCONNECTED", revocation)
+        rejected("token", "status" to "RECONNECT_REQUIRED", *confirmed)
+        rejected("remote_revocation", "status" to "DISCONNECTED", *token, "remote_revocation" to "MAYBE")
+        rejected("disconnected", "status" to "DISCONNECTED", *token)
+        rejected("disconnected", revocation)
+        rejected("confirmed", *confirmed)
+        rejected("confirmed", "status" to "CONNECTED")
+        rejected("confirmed", "status" to "CONNECTED", *confirmed, "confirmed_by" to null)
+        rejected("confirmed", "status" to "CONNECTED", *confirmed, "last_confirmed_channel_id" to null)
+        rejected("confirmed", "status" to "CONNECTED", *confirmed, "last_confirmed_channel_id" to youtubeId())
+        rejected("authorized_by_fkey", "authorized_by" to UUID.randomUUID())
+
+        insert("channel_connections", row)
+        rejected("pkey", "connection_id" to UUID.randomUUID(), "external_channel_id" to youtubeId())
+        rejected("connection_id_key", "channel_id" to channel(), "external_channel_id" to youtubeId())
+        val other = youtubeRow() + ("external_channel_id" to row["external_channel_id"])
+        assertRejected("channel_connections_live_external_key") { insert("channel_connections", other) }
+        assertRejected("channel_connections_live_external_key") {
+            insert("channel_connections", other + ("status" to "CONNECTED") + confirmed)
+        }
+        // 토큰이 없는 연결은 같은 채널을 가리켜도 된다
+        insert("channel_connections", other + ("status" to "DISCONNECTED") + token + revocation)
+        val stopped = youtubeRow() + ("external_channel_id" to row["external_channel_id"]) + ("status" to "RECONNECT_REQUIRED")
+        insert("channel_connections", stopped + token + confirmed)
+    }
+
+    @Test
+    fun `youtube sign-in attempts are checked`() {
+        val attempt = mapOf(
+            "id" to UUID.randomUUID(), "state_hash" to stableHash("${UUID.randomUUID()}"), "channel_id" to channel(), "user_id" to user(),
+            // user_sessions 에 없는 값이어도 된다. 비밀번호를 바꾸면 세션의 ID 가 바뀐다
+            "session_id" to UUID.randomUUID(), "verifier_ciphertext" to ByteArray(71), "key_id" to "0123456789abcdef",
+            "created_at" to EPOCH, "expires_at" to EPOCH.plusMinutes(10),
+        )
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("youtube_oauth_attempts_$constraint") { insert("youtube_oauth_attempts", attempt + changes) }
+        rejected("state_hash", "state_hash" to "plain-state")
+        rejected("verifier_length", "verifier_ciphertext" to ByteArray(28))
+        rejected("key_id", "key_id" to "KEY")
+        rejected("expiry", "expires_at" to EPOCH)
+        rejected("channel_id_fkey", "channel_id" to UUID.randomUUID())
+        insert("youtube_oauth_attempts", attempt)
+        rejected("state_hash_key", "id" to UUID.randomUUID())
     }
 
     @Test
@@ -1673,6 +1737,16 @@ class PostgresMigrationTest @Autowired constructor(
         jdbc.sql("INSERT INTO $table (${row.keys.joinToString()}) VALUES ($values)")
             .params(row.values.map { if (it is Json) it.text else it }).update()
     }
+
+    private fun youtubeId() = "UC" + UUID.randomUUID().toString().replace("-", "").take(22)
+
+    /** 확인을 기다리는 연결. */
+    private fun youtubeRow(): Map<String, Any?> = mapOf(
+        "channel_id" to channel(), "provider" to "YOUTUBE", "connection_id" to UUID.randomUUID(), "status" to "PENDING",
+        "external_channel_id" to youtubeId(), "external_channel_title" to "채널", "scopes" to "scope",
+        "refresh_token_ciphertext" to ByteArray(29), "key_id" to "0123456789abcdef", "authorized_by" to user(),
+        "authorized_at" to EPOCH, "updated_at" to EPOCH,
+    )
 
     private fun userRow() = TestUser.random().let {
         mapOf("id" to it.id, "login_id" to it.loginId, "password_hash" to "{bcrypt}\$2a\$10\$" + "a".repeat(53))

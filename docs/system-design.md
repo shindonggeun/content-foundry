@@ -86,7 +86,7 @@ foundry/
 | --- | --- | --- | --- |
 | auth | 사용자, 세션, 2단계 인증, 시도 제한, 보안 체인 | `users`, `user_sessions`, `user_mfa`, `mfa_recovery_codes`, `auth_throttles` | 없음 |
 | channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth |
-| connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth |
+| connection | ChatGPT 계정 연결과 토큰 파일, 콘텐츠 채널의 YouTube 연결 | `provider_connections`, `channel_connections`, `youtube_oauth_attempts` | auth |
 | storage | 객체 저장 포트와 키 | 없음 | 없음 |
 | asset | 업로드, 가져오기, 만든 파일 저장, 권리 상태 | `assets` | auth, channel, provider, storage |
 | topic | 주제 | `topics` | auth, channel |

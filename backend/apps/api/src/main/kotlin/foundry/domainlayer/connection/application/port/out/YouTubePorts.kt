@@ -1,0 +1,72 @@
+package foundry.domainlayer.connection.application.port.out
+
+import foundry.domainlayer.connection.domain.model.SealedSecret
+import foundry.domainlayer.connection.domain.model.YouTubeChannel
+import foundry.domainlayer.connection.domain.model.YouTubeConnection
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+/** 시작한 승인. `state` 는 해시만, PKCE verifier 는 암호문만 저장한다. */
+class NewYouTubeAttempt(
+    val id: UUID,
+    val stateHash: String,
+    val channelId: UUID,
+    val userId: UUID,
+    val sessionId: UUID,
+    val verifier: SealedSecret,
+)
+
+class UsedYouTubeAttempt(val id: UUID, val channelId: UUID, val verifier: SealedSecret)
+
+class NewYouTubeConnection(
+    val connectionId: UUID,
+    val channelId: UUID,
+    val authorizedBy: UUID,
+    val youtubeChannel: YouTubeChannel,
+    val scopes: Set<String>,
+    val refreshToken: SealedSecret,
+)
+
+/** 콘텐츠 채널마다 하나인 YouTube 연결과, 진행 중인 승인. */
+interface YouTubeConnectionStore {
+    /** 채널의 보관과 직렬화한다. 보관한 채널이면 DB 가 거절한다. */
+    fun requireActive(channelId: UUID)
+
+    /** 같은 사용자가 이 채널에서 시작한 앞의 승인을 대신한다. 끝나는 시각을 돌려준다. */
+    fun startAttempt(attempt: NewYouTubeAttempt, lifetime: Duration): Instant
+
+    /** 시작한 세션의 살아 있는 승인을 한 번만 내준다. 다른 세션이 물으면 쓰지 않은 채로 두고 null. */
+    fun useAttempt(stateHash: String, userId: UUID, sessionId: UUID): UsedYouTubeAttempt?
+
+    fun find(channelId: UUID): YouTubeConnection?
+
+    /** 트랜잭션이 끝날 때까지 잠근다. */
+    fun lock(channelId: UUID): YouTubeConnection?
+
+    /** 해제했거나 다시 연결해야 하면 null. */
+    fun findRefreshToken(connectionId: UUID): SealedSecret?
+
+    /**
+     * 확인을 기다리는 연결로 바꾼다. 이미 확인한 연결이 있으면 그대로 두고 false.
+     * @throws foundry.domainlayer.connection.domain.model.YouTubeChannelInUseException 다른 콘텐츠 채널이 연결한 YouTube 채널이다
+     */
+    fun saveAuthorized(connection: NewYouTubeConnection): Boolean
+
+    /** 확인을 기다리는 바로 그 승인과 채널일 때만 바꾸고 true. */
+    fun confirm(channelId: UUID, connectionId: UUID, youtubeChannelId: String, userId: UUID): Boolean
+
+    /** 토큰을 지운다. 원격 취소는 [confirmRevocation] 전까지 확인하지 못한 것으로 둔다. */
+    fun disconnect(connectionId: UUID)
+
+    fun confirmRevocation(connectionId: UUID): Boolean
+}
+
+/** DB 에 둘 비밀값을 암호화한다. 키는 설정에서 받는다. */
+interface TokenCipher {
+    /** 지금 키로 암호화한다. [context] 가 다르면 열리지 않아 다른 행에 옮겨 쓸 수 없다. */
+    fun seal(plain: String, context: String): SealedSecret
+
+    /** 암호화한 키가 설정에 없거나 값이 바뀌었으면 null. */
+    fun open(sealed: SealedSecret, context: String): String?
+}

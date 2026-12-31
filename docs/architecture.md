@@ -354,8 +354,9 @@ UUID primary key, timestamps UTC (`timestamptz`); UI와 운영일 경계는 Asia
 
 | 테이블 | 주요 필드 / 제약 |
 |---|---|
-| channels | id, slug unique, platform, external_channel_id unique nullable, locale, timezone, enabled, config_version |
-| channel_connections | channel_id, provider, oauth_token_ref, scopes, status, connected_at; secret 참조만 보관 |
+| channels | id, slug unique, platform, locale, timezone, enabled, config_version. YouTube 채널 ID는 `channel_connections`에 둔다(ADR-102) |
+| channel_connections | channel_id, provider, connection_id, external_channel_id, external_channel_title, last_confirmed_channel_id, scopes, status, refresh_token_ciphertext, key_id, remote_revocation, authorized/confirmed by·at; unique(channel_id,provider), 토큰이 있는 연결끼리 unique(provider,external_channel_id). 토큰은 암호문, 키는 DB 밖(ADR-102) |
+| youtube_oauth_attempts | id, state_hash unique, channel_id, user_id, session_id, verifier_ciphertext, key_id, expires_at, consumed_at; 일회용 |
 | topic_candidates | id, channel_id, canonical_question, question_hash, locale, category, score_version, score_components, risks, status, created_at; unique(channel_id,locale,question_hash) |
 | discovery_signals | id, candidate_id, source_kind, source_ref, observed_at, allowed_metadata, signal_hash; unique(candidate_id,signal_hash) |
 | discovery_runs | id, channel_id, source_kind, started_at, bounds/cursor_ref, state |

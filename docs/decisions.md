@@ -319,3 +319,17 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **되돌리기**: worker를 이전 이미지로 배포한다. 남은 요청은 그대로 알림이 된다. 이전 worker가 저장한 완성본은 알림 없이 2차 확인을 기다린다.
 
 증거: `FinalRenderHandlerTest`, `FirstReviewToVideoTest`. [P3-60](verification-plan.md)
+
+## ADR-102 · 콘텐츠 채널마다 YouTube 채널 하나를 연결한다 (#54)
+
+2026-12-31 채택. 콘텐츠 채널의 OWNER가 OAuth로 YouTube 채널을 연결한다. P4의 항목이지만 가짜 Google 서버만 써서 먼저 만든다. 실제 Google 프로젝트와 계정으로 확인하는 일은 P4의 인수에 남긴다. 업로드는 만들지 않는다.
+
+- **토큰은 DB에 암호문으로 둔다**: architecture 6절은 secret 참조만 두게 했다. 콘텐츠 채널마다 하나이고 API가 여럿 뜰 수 있어, 파일(ADR-038)이나 Vault의 쓰기 권한 대신 DB의 행으로 둔다. AES-256-GCM이고 32바이트 키는 설정에만 있다. 콘텐츠 채널과 연결의 ID를 함께 확인해 다른 행으로 옮긴 암호문은 열리지 않는다.
+- **키를 바꿀 수 있다**: 암호문마다 키의 지문(`key_id`)을 둔다. 새로 쓰는 것은 지금 키로만 하고 앞의 키는 읽는 데만 쓴다. 키가 없거나 틀리면 연결을 거절한다.
+- **새 테이블을 쓴다**: `provider_connections`는 공급사마다 한 행이라 채널별로 둘 수 없다. YouTube 채널 ID는 `channels`가 아니라 연결의 행에 둔다. 토큰이 있는 연결끼리는 같은 YouTube 채널을 나눠 갖지 못하게 유일 인덱스로 막는다. Google의 취소는 프로젝트에 준 승인 전체를 지운다고 읽혀, 나눠 가지면 한쪽을 해제할 때 다른 쪽도 끊긴다.
+- **상태는 넷이다**: 승인을 받으면 `PENDING`이고 사람이 채널을 확인해야 `CONNECTED`가 된다. Google이 갱신을 거절하면 `RECONNECT_REQUIRED`, 해제하면 `DISCONNECTED`다. 뒤의 둘은 토큰이 없다는 것을 제약으로 지킨다. `connection_id`는 승인을 받을 때마다 바뀌어, 늦게 온 결과가 새 연결을 고치지 못한다.
+- **진행 중인 승인도 DB에 둔다**: ChatGPT의 시도(ADR-065)는 API의 메모리에 있어 재시작하면 사라지고 다른 인스턴스가 모른다. `state`는 해시만, PKCE verifier는 암호문만 두고 10분 안에 한 번만 쓴다. `session_id`에 FK를 걸지 않는다. 비밀번호를 바꾸면 세션의 ID가 바뀌는데 FK가 그 UPDATE를 막는다.
+- **설정이 없으면 꺼진다**: 넷을 모두 비우면 연결만 꺼지고 앱은 전과 같이 뜬다. 일부만 적거나 형식이 틀리면 DB에 연결하기 전에 멈춘다. Google의 주소는 설정으로 바꿀 수 없다. 부르는 곳이 없는 worker와 orchestrator는 이 설정을 읽지 않는다.
+- **영향**: V46은 새 테이블 둘만 더한다. 이전 버전으로 되돌려도 앱은 그대로 뜨고 행은 쓰이지 않은 채 남는다.
+
+증거: `AesGcmTokenCipherTest`, `JdbcYouTubeConnectionStorePostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`.

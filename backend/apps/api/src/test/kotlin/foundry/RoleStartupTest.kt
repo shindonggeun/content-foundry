@@ -6,6 +6,8 @@ import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
 import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.adapter.out.youtube.YouTubeProperties
+import foundry.domainlayer.connection.application.port.out.TokenCipher
 import foundry.domainlayer.connection.application.port.out.TokenFile
 import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.connection.application.service.ChatGptAppSignIn
@@ -548,6 +550,51 @@ class RoleStartupTest {
         start("worker", "--PROVIDER_MODE=fake", *broken.toTypedArray()).use { assertEquals(0, it.count<PushLoop>()) }
     }
 
+    @Test
+    fun `youtube connection is off until every setting is given`() {
+        fun enabled(vararg args: String) = start("api", "--spring.flyway.enabled=false", *args).use { context ->
+            context.getBean(YouTubeProperties::class.java).enabled
+        }
+        assertEquals(false, enabled())
+        assertEquals(true, enabled(*YOUTUBE.toTypedArray()))
+        assertEquals(true, enabled(*YOUTUBE.toTypedArray(), "--YOUTUBE_TOKEN_PREVIOUS_KEYS=${randomMfaKey()},${randomMfaKey()}"))
+        YOUTUBE.forEach { one ->
+            val name = one.substringBefore('=').removePrefix("--")
+            assertStops("빠진 이름: [$name]", "api", *(YOUTUBE - one).toTypedArray())
+            val rest = (YOUTUBE - one).map { it.substringBefore('=').removePrefix("--") }
+            assertStops("빠진 이름: $rest", "api", one)
+        }
+    }
+
+    @Test
+    fun `broken youtube settings stop before the database`() {
+        fun assertYouTubeStops(vararg changes: String) {
+            val merged = (YOUTUBE + changes).associateBy { it.substringBefore('=') }.values.toTypedArray()
+            assertStops(changes.single().substringBefore('=').removePrefix("--") + " ", "api", *merged)
+        }
+        listOf(
+            "http://studio.example.test/api/v1/oauth/google/callback", "https://studio.example.test/api/v1/oauth/google/callback/",
+            "https://studio.example.test/callback", "https://studio.example.test/api/v1/oauth/google/callback?next=1",
+            "https://studio.example.test/api/v1/oauth/google/callback#x", "https://user@studio.example.test/api/v1/oauth/google/callback",
+            "HTTPS://studio.example.test/api/v1/oauth/google/callback", "/api/v1/oauth/google/callback", "not a uri",
+        ).forEach { assertYouTubeStops("--YOUTUBE_OAUTH_REDIRECT_URI=$it") }
+        val short = Base64.getEncoder().encodeToString(ByteArray(31) { 7 })
+        listOf("YOUTUBE_TOKEN_ENCRYPTION_KEY", "YOUTUBE_TOKEN_PREVIOUS_KEYS").forEach { name ->
+            listOf(short, "not base64: ${UUID.randomUUID()}").forEach { assertYouTubeStops("--$name=$it") }
+        }
+        val current = YOUTUBE.single { "TOKEN_ENCRYPTION_KEY" in it }.substringAfter('=')
+        assertYouTubeStops("--YOUTUBE_TOKEN_PREVIOUS_KEYS=${randomMfaKey()},$current")
+        assertStops("YOUTUBE_TOKEN_PREVIOUS_KEYS 는", "api", "--YOUTUBE_TOKEN_PREVIOUS_KEYS=${randomMfaKey()}")
+    }
+
+    /** 부르는 곳이 없는 역할은 client secret 과 토큰 키를 읽지 않는다. 자기를 가리키는 값은 읽기만 해도 실패한다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["orchestrator", "worker"])
+    fun `only api reads youtube settings`(role: String) = start(
+        role, "--PROVIDER_MODE=fake", "--YOUTUBE_OAUTH_CLIENT_SECRET=\${YOUTUBE_OAUTH_CLIENT_SECRET}",
+        "--YOUTUBE_TOKEN_ENCRYPTION_KEY=\${YOUTUBE_TOKEN_ENCRYPTION_KEY}",
+    ).use { assertEquals(0, it.count<YouTubeProperties>() + it.count<TokenCipher>()) }
+
     @ParameterizedTest
     @ValueSource(strings = ["api,prod", "api,dev,prod"])
     fun `prod needs two step login`(profiles: String) = assertStops("AUTH_MFA_REQUIRED", profiles)
@@ -607,7 +654,7 @@ class RoleStartupTest {
             start(profiles, "--DB_URL=jdbc:h2:tcp://127.0.0.1:1/none", *args).close()
         }
         assertTrue(reason in failure.message.orEmpty(), failure.message)
-        args.filter { "PASSWORD" in it || "KEY" in it }.map { it.substringAfter('=') }.forEach {
+        args.filter { "PASSWORD" in it || "KEY" in it || "SECRET" in it }.map { it.substringAfter('=') }.forEach {
             assertEquals(false, it in failure.message.orEmpty())
         }
     }
@@ -642,6 +689,12 @@ class RoleStartupTest {
             "--STORAGE_BUCKET=content-foundry-test",
             "--STORAGE_ACCESS_KEY=${UUID.randomUUID()}",
             "--STORAGE_SECRET_KEY=${UUID.randomUUID()}",
+        )
+        val YOUTUBE = listOf(
+            "--YOUTUBE_OAUTH_CLIENT_ID=client-${UUID.randomUUID()}",
+            "--YOUTUBE_OAUTH_CLIENT_SECRET=${UUID.randomUUID()}",
+            "--YOUTUBE_OAUTH_REDIRECT_URI=http://127.0.0.1:3000/api/v1/oauth/google/callback",
+            "--YOUTUBE_TOKEN_ENCRYPTION_KEY=${randomMfaKey()}",
         )
     }
 }
