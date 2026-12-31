@@ -43,6 +43,7 @@ class SceneVideoStatusResponse(
     val seq: Int,
     val durationMs: Int,
     val ready: Boolean,
+    val remake: Boolean,
     val video: SceneVideoResponse?,
 )
 
@@ -117,7 +118,7 @@ private fun HttpServletRequest.readVideo(): SceneVideoInput {
 private fun VoicedSceneVideos.toResponse(): ResponseEntity<RevisionSceneVideosResponse> =
     ResponseEntity.ok().eTag("\"${videos.version}\"").body(
         RevisionSceneVideosResponse(videos.revisionId, videos.remainingScenes, voiceSource, videos.scenes.map {
-            SceneVideoStatusResponse(it.sceneId, it.seq, it.durationMs, it.ready, it.video?.toResponse(voiceSource))
+            SceneVideoStatusResponse(it.sceneId, it.seq, it.durationMs, it.ready, it.remake, it.video?.toResponse(voiceSource))
         }),
     )
 
