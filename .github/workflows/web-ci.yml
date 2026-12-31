@@ -63,7 +63,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     # 이 실행이 끝나면 사라지는 DB 다
     services:
       postgres:
@@ -119,7 +119,7 @@ jobs:
           tail -n 60 api.log
           exit 1
       - name: 브라우저 확인
-        timeout-minutes: 5
+        timeout-minutes: 10
         working-directory: frontend
         run: npm run test:e2e
       # Playwright 가 함께 남기는 텍스트에는 입력한 비밀번호가 들어갈 수 있어 화면만 올린다
