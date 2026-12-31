@@ -50,9 +50,9 @@ async function open(page: Page) {
       topic: { ...target(topicId, 1, hash('a')), title: `한글은 누가 만들었나 ${long}`, brief: `글자를 만든 사람을 다룹니다.\n${long}` }, evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c')),
       production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
       scenes: scenes.map(({ sceneId, seq }, index) => ({
-        sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0 })),
+        sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0, willGenerate: false })),
       problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: !server.off,
-      currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status } : null,
+      currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status, scenes: [] } : null,
     } });
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
       const body = request.postDataJSON();

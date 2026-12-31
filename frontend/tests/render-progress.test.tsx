@@ -30,13 +30,13 @@ const jobOf = (status: Job['status'], lastErrorCode: string | null = null, value
   lastErrorCode, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:10:00Z', ...values,
 });
 const currentOf = ({ jobId, status }: Job, state: ContentState = 'RENDERING', values: Partial<FirstReview['currentProduction']> = {}) => (
-  { productionId: uuid(600), productionNo: 1, valid: true, finished: state === 'REVIEW_REQUIRED', jobId, jobStatus: status, ...values });
+  { productionId: uuid(600), productionNo: 1, valid: true, finished: state === 'REVIEW_REQUIRED', jobId, jobStatus: status, scenes: [], ...values });
 const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
   const target = (subjectId: string, subjectVersion: number, letter: string, n: number) => ({ subjectId, subjectVersion, subjectHash: hash(letter), approvalId: uuid(n) });
   return {
     topic: { ...target(TOPIC_ID, 1, 'a', 301), title: '주제', brief: null }, evidence: target(TOPIC_ID, 4, 'b', 302), script: target(revisionId, 3, 'c', 303), production: target(revisionId, 3, 'd', 304),
     productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], narrationTrackId: null, lastScriptDecisionId: null, currentProduction: null, acceptanceEnabled: true,
-    scenes: revision().scenes.map(({ sceneId, seq }) => ({ sceneId, sceneNo: seq, assetId: uuid(seq), voiceChecked: true, tool: null, visibleWatermark: null })), ...values,
+    scenes: revision().scenes.map(({ sceneId, seq }) => ({ sceneId, sceneNo: seq, assetId: uuid(seq), voiceChecked: true, tool: null, visibleWatermark: null, willGenerate: false })), ...values,
   };
 };
 const readOf = (job: Job, state: ContentState = 'RENDERING', values: Partial<Read> = {}, review: Partial<FirstReview> = {}): Read => ({
