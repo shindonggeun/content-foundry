@@ -45,6 +45,9 @@ export const RENDER_REASONS: Record<string, Reason> = {
   LEASE_EXPIRED: { why: 'worker가 도중에 멈췄거나 연결이 끊겨 결과를 적지 못했습니다.', todo: 'RETRY', ask: 'worker가 떠 있는지와 로그를' },
 };
 
+/** 자동 제작을 정지해 시작하지 않은 작업의 코드. 오류가 아니다. */
+const HELD = 'PRODUCTION_HELD';
+
 const BEFORE: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY', 'AWAITING_SCRIPT_REVIEW', 'ASSETS_PENDING'];
 
 /** 작업이 지금 내용의 것인지. CHANGED 면 그대로는 완성되지 않아 재시도할 것이 없다. */
@@ -81,7 +84,7 @@ export function RenderProgress(props: Props) {
   const attempt = attempts.at(-1);
   const waitsAgain = status === 'READY' && attempt !== undefined;
   // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
-  const code = !made && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
+  const code = !made && lastErrorCode !== HELD && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
   const { lines, scenes } = explain(props, fit, made, loading);
   const name = statuses[status] ?? status;
   return (
@@ -157,12 +160,15 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
       : fit === 'UNKNOWN' && '지금 내용으로 접수한 것인지 확인하지 못했습니다. 아니면 완성본을 저장하지 않고 멈춥니다.';
     switch (status) {
       case 'RUNNING': return { lines: [doubt, '완성본을 만들고 있습니다. 얼마나 남았는지는 서버가 알려 주지 않습니다.'] };
-      case 'RETRY_WAIT': return { lines: [
-        doubt, `직전 시도가 멈췄습니다. ${why}`,
-        `${nextRunAt ? `${localTime(nextRunAt)}에 ` : ''}자동으로 다시 실행합니다.${fit === 'CHANGED' ? '' : ' 지금 할 일은 없습니다.'} 그 시각이 한참 지나도 그대로면 서버 관리자에게 알려 주세요.`,
-      ] };
+      case 'RETRY_WAIT': return { lines: [doubt, ...(lastErrorCode === HELD
+        // 정지한 동안은 다음 실행 시각이 지나도 실행하지 않는다
+        ? ['자동 제작을 정지해 기다리는 작업입니다. 정지를 풀면 1분쯤 안에 이어서 실행합니다.']
+        : [
+            `직전 시도가 멈췄습니다. ${why}`,
+            `${nextRunAt ? `${localTime(nextRunAt)}에 ` : ''}자동으로 다시 실행합니다.${fit === 'CHANGED' ? '' : ' 지금 할 일은 없습니다.'} 그 시각이 한참 지나도 그대로면 서버 관리자에게 알려 주세요.`,
+          ])] };
       case 'READY': return { lines: [
-        doubt, job.attempts.length > 0 && lastErrorCode !== null && `직전 시도가 멈췄습니다. ${why}`,
+        doubt, job.attempts.length > 0 && lastErrorCode !== null && lastErrorCode !== HELD && `직전 시도가 멈췄습니다. ${why}`,
         '합성을 맡은 worker가 아직 이 작업을 받지 않았습니다. 다른 작업을 하고 있으면 끝날 때까지 기다립니다.',
         '오래 그대로면 서버 관리자에게 합성을 맡은 worker가 떠 있는지, 제작을 멈춰 두었는지 확인해 달라고 하세요.',
       ] };
