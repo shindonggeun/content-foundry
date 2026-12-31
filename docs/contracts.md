@@ -893,14 +893,15 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `runId`, `status` | 조사 작업의 ID와 지금 상태 |
 | `startedBy` | `USER`는 사람이, `SCHEDULE`은 예약이 시작함. 예약해 시작하는 기능은 아직 없다 |
 | `baseResearchRevision` | 접수할 때 가장 최근 조사 회차. 조사한 적이 없으면 0 |
-| `stage`, `rewriteCount` | 지금 하거나 멈춘 단계와 다시 쓴 횟수(0~2) |
+| `stage`, `rewriteCount` | 지금 하거나 멈춘 단계와 다시 쓴 횟수(0~2). 지금 하는 다시 쓰기도 센다 |
 | `conversationId`, `draftMessageId` | 지시와 답변이 남는 대화와 초안이 든 답변. 아직 없으면 null |
 | `researchRevision` | 이 실행이 저장한 조사 회차. 저장하기 전이면 null |
 | `outcome`, `holdReason`, `endedAt` | `COMPLETED`나 `HELD`, 보류한 이유, 끝난 시각. 끝나지 않았으면 null |
-| `heldClaims` | 보류한 실행에 남은 주장 `{claim, evidence, reason, statement}`. 앞의 100개까지. 순서는 답변 속의 위치이고 0부터다. 주장 전체의 문제면 `evidence`가 null |
+| `heldClaims` | 보류한 실행에 남은 주장 `{claim, evidence, reason, statement}`. 앞에서부터 100개, 모두 합해 약 2만 자까지. 순서는 답변 속의 위치이고 0부터다. 주장 전체의 문제면 `evidence`가 null |
 | `createdAt`, `updatedAt` | 접수한 시각과 실행을 마지막으로 고친 시각. 작업의 상태만 바뀌면 `updatedAt`은 그대로다 |
 
-- `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 작업이 `FAILED`나 `CANCELLED`로 끝나면 `outcome`은 null로 남는다.
+- `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 작업이 `FAILED`로 끝나거나 실행 중에 취소되면 `outcome`은 null로 남는다. 실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 `outcome`이 있는 채 `RUNNING`, `NEEDS_RECONCILIATION`, `CANCELLED`일 수 있다.
+- 지금 도는 실행은 순서가 아니라 `status`로 찾는다. 앞서 실패한 작업을 다시 열면 아래쪽 실행이 돈다.
 - `stage`, `holdReason`, `heldClaims`의 `reason`은 닫힌 목록이 아니다. 새 버전을 배포하는 동안 이전 서버가 모르는 값도 적힌 그대로 답한다.
 - 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
 - 실행 행이 없는 작업은 빠진다. V42 전의 버전이 접수한 작업에만 생긴다.

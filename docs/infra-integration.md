@@ -496,7 +496,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 이 종류를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않는다.
-3. 회차, 주제의 상태, 근거 승인을 [다시 확인하는](workflow-design.md#지금-구현된-범위) handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
+3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
 4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
 
 끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.

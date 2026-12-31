@@ -252,12 +252,16 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 | `DRAFT` | 저장한 회차로 대본과 장면 초안을 답변으로 받음 | `DONE` |
 | `DONE` | 없음 | 결과는 `COMPLETED` |
 
-- **보내기 전에 적는다**: 질문과 빈 답변, `open_message_id`, `open_generation`을 먼저 커밋하고 보낸다. 받은 답변은 이 둘을 비우면서 다음 단계와 함께 커밋한다. 결과를 모르면 다시 보내지 않고 작업을 `NEEDS_RECONCILIATION`으로 둔다.
-- **보류**: 실행에 `HELD`와 이유를 적고 작업은 `SUCCEEDED`로 끝낸다. 주제의 상태는 바꾸지 않는다. 이유는 남은 근거 없는 주장(`UNSUPPORTED_CLAIMS`), 그 사이 생긴 다른 회차(`RESEARCH_CHANGED`), 그 사이 승인한 근거(`EVIDENCE_APPROVED`), 보류하거나 반려한 주제(`TOPIC_CLOSED`), 형식이 틀린 초안(`DRAFT_INVALID`)이다.
-- **남은 주장**: `held_claims`에는 답변 속의 위치, 이유, 주장의 문장을 앞의 100개까지 적는다. 원문, 인용, 주소는 적지 않는다.
-- **실패와 취소**: 작업이 `FAILED`나 `CANCELLED`로 끝나도 실행은 끝나지 않은 채로 둔다. OWNER가 `FAILED`를 다시 열면 멈춘 단계부터 이어 간다.
-- **DB가 막는 것**: 끝난 실행의 수정과 접수할 때 적은 값의 수정, 세 번째 다시 쓰기, 결과 없이 마친 단계, 주장·회차·초안이 하나라도 빠진 완료, 이유가 없는 보류, 접수할 때의 바로 다음이 아닌 회차, 다른 채널이나 다른 대화의 메시지.
-- **DB가 보지 않는 것**: 단계의 순서, 메시지가 답변인지, `held_claims` 항목의 모양, 작업의 종류와 주제, 회차가 실행과 같은지. 마지막 것은 실행을 만드는 곳(`ResearchRunStore.insert`)이 작업에서 옮겨 적어 지킨다.
+- **끝난 실행**: `outcome`이 있으면 다시 확인하지도 쓰지도 않고 작업을 정상으로 끝낸다. 실행을 끝낸 커밋과 작업의 완료는 다른 트랜잭션이라, 그 사이 멈추거나 취소된 작업은 결과가 있는 채 `NEEDS_RECONCILIATION`이나 `CANCELLED`가 된다.
+- **다시 확인하는 것**: 시작할 때와 결과를 저장할 때 `topics`, `jobs` 순서로 잠그고 본다. 가장 최근 회차는 이 실행이 저장한 회차(`research_revision`)와, 아직 저장하지 않았으면 접수할 때의 회차(`base_research_revision`)와 같아야 한다. 주제는 보류하거나 반려한 것이 아니어야 한다. 근거 승인은 회차를 저장하기 전에만 본다. 저장한 회차를 사람이 승인하는 것은 정상 순서라 초안을 멈추지 않는다. 하나라도 어긋나면 결과를 저장하지 않고 보류한다.
+- **보내기 전에 적는다**: 질문과 빈 답변, `open_message_id`, `open_generation`을 먼저 커밋하고 보낸다. 받은 답변은 이 둘을 비우면서 다음 단계와 함께 커밋한다. 한도처럼 접수되지 않은 것이 확실하면 답변을 닫고 둘을 비운 뒤 다시 시도하는 실패로 끝낸다. 결과를 모르면 둘을 남기고, 다시 보내지 않고 작업을 `NEEDS_RECONCILIATION`으로 둔다.
+- **남은 `open_message_id`로 이어 갈 때**: OWNER가 다시 연 작업이다. 그 답변이 `COMPLETED`면 새로 보내지 않고 그것으로 이어 간다. `STREAMING`이면 새 질문을 넣는 트랜잭션에서 먼저 `INTERRUPTED`로 닫는다. 대화 하나에 받는 중인 답변은 하나뿐이다. 그 밖의 상태면 새로 보낸다.
+- **다시 쓴 횟수**: `rewrite_count`는 `REWRITE`로 옮기는 커밋에서만 올린다. 지금 하는 다시 쓰기도 센다. 한도를 기다렸다가 이어 가거나 다시 보낼 때는 올리지 않는다.
+- **보류**: 실행에 `HELD`와 이유를 적고 작업은 `SUCCEEDED`로 끝낸다. `open_message_id`와 `open_generation`이 남아 있으면 같은 UPDATE에서 비운다. 남기면 DB가 거절한다. 주제의 상태는 바꾸지 않는다. 이유는 남은 근거 없는 주장(`UNSUPPORTED_CLAIMS`), 그 사이 생긴 다른 회차(`RESEARCH_CHANGED`), 그 사이 승인한 근거(`EVIDENCE_APPROVED`), 보류하거나 반려한 주제(`TOPIC_CLOSED`), 형식이 틀린 초안(`DRAFT_INVALID`)이다. 형식이 틀리거나 잘리거나 거절된 조사 답변의 이유는 handler와 함께 정한다. 이유를 더하는 데 migration은 필요 없다.
+- **남은 주장**: `held_claims`에는 답변 속의 위치, 이유, 주장의 문장을 앞에서부터 100개까지, JSON으로 20,000자 안에서 적는다. 넘는 항목은 통째로 뺀다. 주장 전체의 문제면 `evidence`를 null로 적는다. 원문, 인용, 주소는 적지 않는다. 남은 주장이 하나도 없으면 `UNSUPPORTED_CLAIMS`를 쓸 수 없다.
+- **실패와 취소**: 작업이 `FAILED`나 `CANCELLED`로 끝나도 실행에는 결과를 적지 않는다. OWNER가 `FAILED`를 다시 열면 멈춘 단계부터 이어 간다.
+- **DB가 막는 것**: 끝난 실행의 수정과 삭제, 접수할 때 적은 값의 수정, 한 회차를 두 실행이 저장했다고 적음, 읽지 못하는 모양의 남은 주장, 세 번째 다시 쓰기, 결과 없이 마친 단계, 주장·회차·초안이 하나라도 빠진 완료, 이유가 없는 보류, 접수할 때의 바로 다음이 아닌 회차, 다른 채널이나 다른 대화의 메시지.
+- **DB가 보지 않는 것**: 단계의 순서, 메시지가 답변인지, 작업의 종류와 주제, 회차가 실행과 같은지. 마지막 것은 실행을 만드는 곳(`ResearchRunStore.insert`)이 작업에서 옮겨 적어 지킨다.
 
 ### 지금 구현된 범위
 
@@ -265,7 +269,7 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 - worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET` 넷이다. `NARRATION_LINE`([줄 음성](speech-narration.md#작업))과 `SCENE_ASSET`([장면 작업](first-approval-production-plan.md#장면-작업))은 저장소를 설정한 worker만 받는다. `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `NARRATION_LINE`과 `SCENE_ASSET`을 만드는 API는 아직 없다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
 - 외부 효과가 있는 작업 종류는 `NARRATION_LINE`, `SCENE_ASSET`, `TOPIC_RESEARCH`다. `NARRATION_LINE`과 `SCENE_ASSET`의 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.
-- 주제가 대상인 `TOPIC_RESEARCH`는 [접수](contracts.md#조사-작업의-접수)와 [실행](#조사-실행의-단계)의 조회까지만 있고 handler가 없다. 접수는 기본으로 꺼져 있다. 켠 환경에서는 orchestrator가 명령을 내지만 구독하는 worker가 없어 작업이 `READY`로 남는다. 주제마다 끝나지 않은 조사 작업은 하나이고, 끝난 작업을 다시 여는 `REDISPATCH`도 이 제약을 지킨다. 접수할 때 본 회차, 주제의 상태, 근거 승인은 작업을 다시 열거나 수락할 때 다시 보지 않는다. 그래서 handler는 시작할 때와 결과를 저장할 때 `topics`, `jobs` 순서로 잠그고 셋을 다시 확인해, 바뀌었으면 결과를 저장하지 않고 실행을 [보류](#조사-실행의-단계)로 끝내야 한다. 이 확인이 있는 handler를 올리기 전에는 접수를 켜지 않는다.
+- 주제가 대상인 `TOPIC_RESEARCH`는 [접수](contracts.md#조사-작업의-접수)와 [실행](#조사-실행의-단계)의 조회까지만 있고 handler가 없다. 접수는 기본으로 꺼져 있다. 켠 환경에서는 orchestrator가 명령을 내지만 구독하는 worker가 없어 작업이 `READY`로 남는다. 주제마다 끝나지 않은 조사 작업은 하나이고, 끝난 작업을 다시 여는 `REDISPATCH`도 이 제약을 지킨다. 접수할 때 본 회차, 주제의 상태, 근거 승인은 작업을 다시 열거나 수락할 때 다시 보지 않는다. 그래서 handler가 [단계의 규칙](#조사-실행의-단계)대로 다시 확인하고, 바뀌었으면 보류한다. 이 확인을 하고 `DONE`까지 실행하는 handler를 올리기 전에는 접수를 켜지 않는다.
 - 완성본을 합성하는 `RENDER_FINAL`의 대상은 revision이고 명령은 `job.render.v1`의 `RENDER_FINAL_REQUESTED`다. 외부 효과는 없다. 렌더 실행기(`RENDER_WORKER_DIR`)와 저장소가 모두 있는 worker만 구독한다. [멈춘 지점마다의 동작](first-approval-production-plan.md#합성-작업)은 제작 문서에 있다. [1차 확인의 접수](contracts.md#1차-확인의-접수)가 만든다.
 - 장면의 그림이나 영상 하나를 만드는 `SCENE_ASSET`의 대상도 revision이고 명령은 `job.asset.v1`의 `SCENE_ASSET_REQUESTED`다. [멈춘 지점마다의 동작](first-approval-production-plan.md#장면-작업)은 제작 문서에 있다.
 - 다른 도메인이 자기 변경과 함께 작업을 접수할 때는 `JobIntake`를 쓴다. 지금은 1차 확인과 조사 작업의 접수가 부른다. 부르는 쪽의 트랜잭션에서만 쓸 수 있고, 작업과 명령과 감사를 함께 남긴다. 다른 작업을 [기다리는 작업](#완료-결합)이면 명령은 남기지 않는다. 앞 작업을 바꿔 끼울 때는 취소할 수 있는 상태의 작업만 [사람의 취소](#사람이-하는-재처리)와 같은 규칙으로 닫는다. 외부 효과가 있는 `RUNNING`과 `NEEDS_RECONCILIATION`은 사람이 대조하도록 그대로 둔다. 잠그는 순서는 `contents`, `jobs`(ID 순서), 제작 정지다. `FAILED`를 재시도하는 트랜잭션은 작업을 잠근 채 콘텐츠를 기다리므로 접수는 `FAILED` 행을 기다리지 않는다. 대상이 revision이면 `FAILED`로 남은 앞 작업은 새 접수 뒤에도 재시도할 수 있고, 대본 승인이 그대로면 수락도 된다. 그래서 그 handler는 시작할 때와 결과를 저장할 때 `contents`를 잠그고 자기 작업의 입력이 지금 것인지 확인해, 아니면 다시 시도하지 않는 실패로 끝내야 한다.
