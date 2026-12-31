@@ -58,7 +58,7 @@ async function open(page: Page) {
       const [last] = server.jobs;
       return route.fulfill({ json: {
         topic: { ...target(topicId, 1, 'a'), title: '한글은 누가 만들었나', brief: null }, evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c'), production: target(revisionId, 3, 'd'),
-        productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], acceptanceEnabled: true,
+        productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: true,
         currentProduction: last ? { productionId, productionNo: 1, valid: true, finished: server.state === 'REVIEW_REQUIRED', jobId: last.jobId, jobStatus: last.status } : null,
         scenes: [{ sceneId: 'scene-1', sceneNo: 1, assetId: clip, voiceChecked: true, tool: 'MUSE', visibleWatermark: false }],
       } });
