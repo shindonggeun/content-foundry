@@ -13,7 +13,7 @@ import foundry.domainlayer.job.domain.model.ContentProgress
 import foundry.domainlayer.job.domain.model.JobProgress
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.global.error.ResourceNotFoundException
-import foundry.global.web.StreamShutdown
+import foundry.global.role.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.FakeAuditStore
 import foundry.support.FakeAuthStore

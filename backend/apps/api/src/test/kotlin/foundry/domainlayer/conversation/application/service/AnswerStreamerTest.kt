@@ -25,7 +25,7 @@ import foundry.domainlayer.text.domain.model.TextLimit
 import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.domainlayer.text.domain.model.ToolCall
-import foundry.global.web.StreamShutdown
+import foundry.global.role.StreamShutdown
 import foundry.support.MemoryConversationStore
 import foundry.support.MemorySearchLog
 import foundry.support.RecordingAnswerClient

@@ -9,7 +9,7 @@ import foundry.domainlayer.text.domain.model.TextFailure
 import foundry.domainlayer.text.domain.model.TextLimit
 import foundry.domainlayer.text.domain.model.TextProvider
 import foundry.global.idempotency.requestHash
-import foundry.global.web.StreamShutdown
+import foundry.global.role.StreamShutdown
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.ScriptedText
