@@ -949,6 +949,17 @@ PowerShell 입력에서 한글 작업명이 치환된 기록을 복구했다. �
 | Windows에서 `python -B -X utf8 -m unittest discover -s scripts -p test_codex_cloud_supervisor.py` | 34건 통과. UTF-8 파일의 한글 유지, 잘못된 바이트·치환 문자 입력 거절, 기존 손상값 대체를 포함한다. |
 | 실제 감독 장부와 알림 표 미리보기 | S1 작업명을 UTF-8 파일로 다시 저장하고 원본과 장부의 바이트가 같은지 확인했다. 손상된 입력은 오류를 반환했고 S1 표에 한글 작업명이 유지됐다. |
 
+## 2026-12-31 · Google Chirp 3 HD 음성 어댑터의 가짜 서버 검증 (#51)
+
+P1-20. 읽는 문구 한 구간을 WAV 하나로 받는 `ProviderPort` 어댑터와 가짜 공급사의 음성을 추가했다. 기준 main `8aca5cc`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | Gradle 성공. `python3 .github/scripts/backend-test-count.py` 보고서 합계 3,601건, 건너뜀 0건 |
+| GoogleChirpProviderTest 28건, WavAudioTest 7건 | 요청 형식, 거절과 결과 불명의 구분, 같은 키의 한 번 제출, 손상된 WAV 거절을 확인했다 |
+| ProviderCallsPostgresTest 36건 | 음성 글자 수의 예약과 정산, 한도 초과 때 전송 0회, 정산 전 재시작 뒤 추가 제출 0회와 예약 유지를 확인했다 |
+| 미실행 | 실제 Google API 호출, 계정과 키 연결, 음색 청취 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |
