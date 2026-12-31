@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
@@ -55,14 +56,35 @@ class ChatGptLoginTest : ChatGptFixture() {
     private val captured = ByteArrayOutputStream()
     private val output get() = captured.toString(Charsets.UTF_8)
 
+    private val tokenMarker = "redaction-login-token-731"
+    private val accountMarker = "redaction-login-account-824"
+    private val conversationMarker = "redaction-login-conversation-956"
+
+    // 출력 자체를 실패 메시지로 넘기면 회귀가 발생한 순간 CI 보고서에 그대로 남는다.
+    private fun assertRedacted(text: String) {
+        assertFalse(tokenMarker in text, "로그인 토큰 노출")
+        assertFalse(accountMarker in text, "로그인 계정 식별자 노출")
+        assertFalse(conversationMarker in text, "로그인 응답의 대화 원문 노출")
+    }
+
     @AfterEach
-    fun `command output has no secrets`() {
-        assertFalse("canary" in output || "urn:uuid:" in output, output)
+    fun `command output has no secrets`(log: CapturedOutput) {
+        assertFalse("canary" in output || "urn:uuid:" in output)
+        assertRedacted(output)
+        assertRedacted(log.all)
+    }
+
+    @Test
+    fun `login redaction failures omit the captured output from diagnostics`() {
+        for (marker in listOf(tokenMarker, accountMarker, conversationMarker)) {
+            val failure = assertThrows<AssertionError> { assertRedacted("로그인 실패 $marker") }
+            assertRedacted(failure.stackTraceToString())
+        }
     }
 
     @Test
     fun `first login registers the app and stores the connection`() {
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
 
         val authorize = server.authorizeRequests.single()
         assertEquals("dynamic_agent_client", authorize["client_id"])
@@ -86,20 +108,20 @@ class ChatGptLoginTest : ChatGptFixture() {
         )
         UUID.fromString(event.traceId)
         val content = Files.readString(dir.resolve("credentials.json"))
-        listOf("user-canary", "canary@example.test", "id_token", "dynamic_agent_client").forEach { assertFalse(it in content, it) }
+        listOf("user-canary", "canary@example.test", "id_token", "dynamic_agent_client").forEach { assertFalse(it in content, "인증 파일에 불필요한 정보가 남았습니다") }
         assertTrue(server.revokeRequests.isEmpty())
     }
 
     @Test
     fun `status and logout tell only the state`() {
         assertEquals(0, run("status"))
-        assertTrue(output.startsWith("연결: 안 됨"), output)
+        assertTrue(output.startsWith("연결: 안 됨"))
         login()
         captured.reset()
         assertEquals(0, run("status"))
-        assertTrue(output.startsWith("연결: 됨") && "예약 작업 동의: 꺼짐" in output, output)
+        assertTrue(output.startsWith("연결: 됨") && "예약 작업 동의: 꺼짐" in output)
 
-        assertEquals(0, logout(), output)
+        assertEquals(0, logout())
         assertNull(tokens)
         server.revokeStatus = 500
         login()
@@ -108,7 +130,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertEquals(listOf("PROVIDER_CONNECTED", "PROVIDER_DISCONNECTED"), audit.actions.distinct())
         captured.reset()
         assertEquals(0, run("status"))
-        assertTrue("원격 해지: 확인하지 못함" in output, output)
+        assertTrue("원격 해지: 확인하지 못함" in output)
     }
 
     @Test
@@ -116,7 +138,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         login()
         val first = file.read()!!
         logout()
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
 
         val authorize = server.authorizeRequests.last()
         assertEquals(FakeAuthServer.CLIENT_ID, authorize["client_id"])
@@ -145,7 +167,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         }
         // 해지하지 못해도 새로 로그인한다. 갱신이 중간에 끝났으면 해지에 성공해도 새 토큰은 모른다
         if (case != "interrupted refresh") server.revokeStatus = 500
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
         assertEquals(listOf("refresh-canary-1"), server.revokeRequests.map { it["token"] })
         assertEquals("access-canary-2", tokens!!.issued.access)
         assertEquals(tokens!!.connectionId, store.find()!!.connectionId)
@@ -162,18 +184,18 @@ class ChatGptLoginTest : ChatGptFixture() {
         val other = UUID.randomUUID()
         file.store(other, server, clock.now)
         assertEquals(1, login { error("브라우저를 열면 안 된다") })
-        assertTrue("CHATGPT_TOKEN_DIR" in output && "chatgpt logout" in output, output)
+        assertTrue("CHATGPT_TOKEN_DIR" in output && "chatgpt logout" in output)
         assertEquals(other, tokens!!.connectionId)
         assertEquals(0, server.requests.get())
 
         captured.reset()
         assertEquals(0, run("status"))
-        assertTrue("쓰지 않는 토큰이 토큰 폴더에 남아 있습니다" in output, output)
+        assertTrue("쓰지 않는 토큰이 토큰 폴더에 남아 있습니다" in output)
         logout()
         captured.reset()
         assertEquals(0, run("status"))
-        assertFalse("남아 있습니다" in output, output)
-        assertEquals(0, login(), output)
+        assertFalse("남아 있습니다" in output)
+        assertEquals(0, login())
     }
 
     @Test
@@ -181,10 +203,10 @@ class ChatGptLoginTest : ChatGptFixture() {
         login()
         captured.reset()
         run("status")
-        assertFalse("남아 있습니다" in output, output)
+        assertFalse("남아 있습니다" in output)
         store.disconnect(store.find()!!.connectionId, RemoteRevocation.CONFIRMED)
         run("status")
-        assertTrue("남아 있습니다" in output, output)
+        assertTrue("남아 있습니다" in output)
     }
 
     @Test
@@ -193,7 +215,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertEquals(0, login { start ->
             assertTrue("이 토큰 폴더에 토큰이 없습니다" in log.all, "브라우저를 열기 전에 알린다")
             signIn(start)
-        }, output)
+        })
         assertEquals(tokens!!.connectionId, store.find()!!.connectionId)
     }
 
@@ -202,7 +224,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         val connectionId = connect()
         file.locked(WAIT) { file.clearTokens() }
         store.requireRelogin(connectionId)
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
         assertTrue("앞 연결이 원격에 남아 있을 수 있습니다" in log.all)
         assertFalse("이 토큰 폴더에 토큰이 없습니다" in log.all)
     }
@@ -211,7 +233,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `damaged file does not block a new login`() {
         connect()
         Files.writeString(dir.resolve("credentials.json"), """{"tokens":"canary""")
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
         assertNotNull(tokens)
     }
 
@@ -241,7 +263,7 @@ class ChatGptLoginTest : ChatGptFixture() {
             else -> server.claims = { it + (broken to "other") }
         }
         assertEquals(1, login())
-        assertTrue("ID 토큰 검증에 실패했습니다" in output, output)
+        assertTrue("ID 토큰 검증에 실패했습니다" in output)
         assertNotConnected()
         assertRevoked()
     }
@@ -249,7 +271,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     @Test
     fun `ES256 id token is accepted`() {
         server.idToken = { FakeAuthServer.signed("ES256", it) }
-        assertEquals(0, login(), output)
+        assertEquals(0, login())
     }
 
     @ParameterizedTest
@@ -277,7 +299,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `lost exchange response points at the remote settings`(case: String) {
         server.onExchange = { exchange, _ -> if (case == "lost") exchange.close() else exchange.reply(200, "canary") }
         assertEquals(1, login())
-        assertTrue("ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output, output)
+        assertTrue("ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output)
         assertNotConnected()
         assertEquals(1, server.tokenRequests.size)
         assertTrue(server.revokeRequests.isEmpty())
@@ -285,9 +307,18 @@ class ChatGptLoginTest : ChatGptFixture() {
 
     @Test
     fun `refused exchange does not point at the remote settings`() {
-        server.onExchange = { exchange, _ -> exchange.reply(400, """{"error":"invalid_grant"}""") }
-        assertEquals(1, login())
-        assertTrue("invalid_grant" in output && "ChatGPT 설정" !in output, output)
+        server.onExchange = { exchange, _ ->
+            exchange.reply(
+                400,
+                """{"error":"invalid_grant","access_token":"$tokenMarker","account_id":"$accountMarker",
+                    "error_description":"$conversationMarker"}""",
+            )
+        }
+        val diagnostics = captureChatGptOutput { assertEquals(1, login()) }
+        assertRedacted(diagnostics)
+        assertTrue("invalid_grant" in output && "ChatGPT 설정" !in output)
+        assertEquals(1, server.tokenRequests.size)
+        assertNotConnected()
     }
 
     /** 게이트웨이가 답을 잃고 대신 낸 오류일 수 있다. */
@@ -295,7 +326,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `server error on the exchange may have issued the token`() {
         server.onExchange = { exchange, _ -> exchange.reply(502, """{"error":"bad_gateway"}""") }
         assertEquals(1, login())
-        assertTrue("status_502" in output && "ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output, output)
+        assertTrue("status_502" in output && "ChatGPT 설정에서 이 앱의 연결을 확인하세요" in output)
         assertNotConnected()
         assertEquals(1, server.tokenRequests.size)
         assertTrue(server.revokeRequests.isEmpty())
@@ -320,7 +351,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         assertNull(tokens)
         assertRevoked()
         assertEquals(emptyList<String>(), audit.actions)
-        assertTrue(if (failing == "revoke") "해지를 확인하지 못했습니다" in output else "해지했습니다" in output, output)
+        assertTrue(if (failing == "revoke") "해지를 확인하지 못했습니다" in output else "해지했습니다" in output)
     }
 
     @Test
@@ -336,8 +367,8 @@ class ChatGptLoginTest : ChatGptFixture() {
             fetch(redirect(authorize))
         }
         assertEquals(listOf(404), statuses)
-        assertEquals(0, exit, output)
-        assertTrue("직접 열지 않았는데 열리지 않으면 Ctrl+C 로 중단하고" in output, output)
+        assertEquals(0, exit)
+        assertTrue("직접 열지 않았는데 열리지 않으면 Ctrl+C 로 중단하고" in output)
     }
 
     @Test
@@ -382,7 +413,7 @@ class ChatGptLoginTest : ChatGptFixture() {
             assertFalse("canary" in landing.body())
         }
         assertEquals(listOf(400, 400, 404, 404, 400, 200), statuses)
-        assertEquals(0, exit, output)
+        assertEquals(0, exit)
     }
 
     @Test
@@ -428,11 +459,11 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `given port is the only port`() {
         ServerSocket(0, 1, LOOPBACK).use { busy ->
             assertEquals(1, run("login", "--login-id", admin.loginId, "--port", "${busy.localPort}"))
-            assertTrue("${busy.localPort} 포트를 열 수 없습니다" in output, output)
+            assertTrue("${busy.localPort} 포트를 열 수 없습니다" in output)
             assertTrue(server.authorizeRequests.isEmpty())
         }
         val free = ServerSocket(0, 1, LOOPBACK).use { it.localPort }
-        assertEquals(0, run("login", "--login-id", admin.loginId, "--port", "$free"), output)
+        assertEquals(0, run("login", "--login-id", admin.loginId, "--port", "$free"))
         assertEquals("http://127.0.0.1:$free/auth/callback", server.authorizeRequests.single()["redirect_uri"])
     }
 
@@ -441,7 +472,7 @@ class ChatGptLoginTest : ChatGptFixture() {
         // 다른 프로그램이 이미 쓰고 있으면 열리지 않지만 결과는 같다
         val busy = runCatching { ServerSocket(1455, 1, LOOPBACK) }.getOrNull()
         try {
-            assertEquals(0, login(), output)
+            assertEquals(0, login())
             assertFalse(":1455/" in server.authorizeRequests.single().getValue("redirect_uri"))
         } finally {
             busy?.close()
@@ -464,7 +495,7 @@ class ChatGptLoginTest : ChatGptFixture() {
     fun `database is checked before the browser opens`() {
         store.failing = "find"
         assertEquals(1, login { error("브라우저를 열면 안 된다") })
-        assertTrue("DB 를 읽거나 쓰지 못했습니다" in output, output)
+        assertTrue("DB 를 읽거나 쓰지 못했습니다" in output)
         assertEquals(0, server.requests.get())
     }
 
@@ -522,4 +553,27 @@ class ChatGptLoginTest : ChatGptFixture() {
         val WAIT: Duration = Duration.ofSeconds(10)
         val LOOPBACK: InetAddress = InetAddress.getByName("127.0.0.1")
     }
+}
+
+/**
+ * 기본 CapturedOutput은 원래 콘솔에도 쓴다. 오류 응답을 다루는 동안에는 Gradle 보고서로
+ * 전달하지 않고 두 스트림을 메모리에서 검사한다. 테스트가 실패해도 원래 캡처를 복구한다.
+ */
+internal fun captureChatGptOutput(action: () -> Unit): String {
+    val stdout = System.out
+    val stderr = System.err
+    val buffer = ByteArrayOutputStream()
+    PrintStream(buffer, true, Charsets.UTF_8).use { sink ->
+        try {
+            System.setOut(sink)
+            System.setErr(sink)
+            action()
+        } finally {
+            System.setOut(stdout)
+            System.setErr(stderr)
+        }
+    }
+    val text = buffer.toString(Charsets.UTF_8)
+    assertFalse("canary" in text, "가짜 인증 정보 또는 대화 내용 노출")
+    return text
 }
