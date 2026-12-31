@@ -88,7 +88,7 @@ foundry/
 | channel | 채널, 멤버 권한, 제작 설정 | `channels`, `channel_members`, `channel_production_settings` | auth |
 | connection | ChatGPT 계정 연결과 토큰 파일 | `provider_connections` | auth |
 | storage | 객체 저장 포트와 키 | 없음 | 없음 |
-| asset | 업로드, 가져오기, 만든 파일 저장, 권리 상태 | `assets` | auth, channel, provider, storage |
+| asset | 업로드, 가져오기, 만든 파일 저장, 권리 상태와 가져온 영상의 권리 확인 | `assets`, `asset_rights` | auth, channel, provider, storage |
 | topic | 주제 | `topics` | auth, channel |
 | content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 근거 승인의 기록, 주제·제작 승인의 기록, 최종 영상 승인의 기록과 그에 따른 상태 전이, 대본 문구와 주장의 연결, 장면 영상의 도구와 연결, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `scene_video_tools`, `scene_videos`, `approvals`, `revision_claim_sets`, `revision_claims` | auth, channel, topic |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |

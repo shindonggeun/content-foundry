@@ -11,6 +11,7 @@
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
 | 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`, `research_runs`(V42, [ADR-092](decisions.md)). 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 조사 실행은 끝난 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |
 | 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `scene_regenerations`(V40, [ADR-088](decisions.md)), `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
+| 가져온 영상의 권리 | `asset_rights`(V44, [ADR-097](decisions.md)). 추가만 허용하고 파일마다 순번이 하나씩 는다. 복합 FK로 다른 채널의 파일과 증빙을 막음 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
@@ -410,6 +411,7 @@
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 미사용 파일 삭제 | `DELETE /api/v1/assets/{assetId}` | 채널 OWNER의 미사용 확정 수동 업로드. DB 삭제 기록부터 처리 |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
+| 가져온 영상의 권리 확인 | `GET/POST /api/v1/assets/{id}/rights` | 가져와서 확정한 영상의 이용 권리를 사람이 확인해 기록한다. 규칙은 아래 [가져온 영상의 권리](#가져온-영상의-권리) |
 | 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
@@ -430,10 +432,10 @@
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
 | `VERSION_CONFLICT` | 409 | `If-Match`나 조사 작업의 본문(`subjectVersion`)으로 보낸 버전이 지금과 다름. 주장을 이으려는 revision이 현재 revision이 아님 |
-| `APPROVAL_STALE` | 409 | 승인하거나 검수를 요청하려는 대상이 현재 revision, 최근 조사 회차, 지금 제작의 완성본이 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정이나, 보낸 `lastDecisionId`나 `lastScriptDecisionId` 뒤에 내린 대본이나 최종 영상의 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
+| `APPROVAL_STALE` | 409 | 승인하거나 검수를 요청하려는 대상이 현재 revision, 최근 조사 회차, 지금 제작의 완성본이 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정, 영상의 권리 기록이나, 보낸 `lastDecisionId`나 `lastScriptDecisionId` 뒤에 내린 대본이나 최종 영상의 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 이 환경이 받지 않는 작업의 접수([줄 음성 작업](#줄-음성-작업-접수)의 접수를 켜지 않은 서버 포함). 끝나지 않은 조사 작업이 있는 주제의 접수와 `REDISPATCH`. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
-| `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
+| `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음. 가져와서 확정한 영상이 아닌 파일의 권리 확인 |
 | `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 주장 연결, 초안 저장, 대본 검수 요청, 대본 승인, 최종 영상 승인과 반려. 주장 연결의 저장을 켜지 않음. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
 | `RANGE_NOT_SATISFIABLE` | 416 | 요청한 구간이 파일 크기를 벗어남 |
@@ -471,6 +473,23 @@
 - API 프로세스 하나가 동시에 옮기는 파일은 올리기 2개, 확정 1개, 내려받기 16개다. 넘으면 503이고 내려받기만 2초까지 기다린다. 한 번의 올리기와 내려받기는 30분, 확정은 10분까지다. 내려받다가 넘으면 연결이 끊기므로 받지 못한 구간을 `Range`로 다시 요청한다.
 - 저장소 연결은 3초, 응답은 30초까지 기다리고 저장소 요청을 스스로 재시도하지 않는다. `STORAGE_*`를 비워 두면 파일을 옮기는 요청만 503이고 나머지 API는 동작한다.
 - `durationMs`는 올린 쪽이 적은 값이다. 렌더 전에 실제 길이와 대조한다.
+
+### 가져온 영상의 권리
+
+가져온 영상을 공개해도 되는지 사람이 확인해 남기는 규칙이다([ADR-097](decisions.md)). 가져온 파일은 `REVIEW_REQUIRED`에서 시작하고, 가져오거나 장면에 연결해도 저절로 `CLEARED`가 되지 않는다.
+
+1. **대상** 가져와서 확정한 영상(`VIDEO`, `MANUAL_IMPORT`, `READY`)이다. 모의 영상, 완성본, 이미지, 음성은 409 `ASSET_STATE_CONFLICT`다. 음악과 효과음은 [등록한 뒤](#음악과-효과음) 그 등록에 기록한다.
+2. **기록** `REVIEWER` 이상이 한다. `CLEARED`에는 만든 도구(`toolName`), 이용 조건의 이름(`licenseName`)과 본 곳(`source`), 그때 본 화면의 이미지(`evidenceAssetId`)가 필요하다. 표시 문구와 만료 시각은 선택이다. `NOT_PUBLISHABLE`에는 메모만 적는다. 확인한 사람과 시각은 서버가 적는다. 서버는 근거가 있는지만 보고, 그 도구로 만든 영상을 상업적으로 써도 되는지는 판단하지 않는다.
+3. **거두기와 연장** 기록은 추가만 하고 마지막 기록이 유효하다. 거두려면 `NOT_PUBLISHABLE`을, 기한을 늘리려면 `CLEARED`를 새로 기록한다.
+4. **다른 사람의 기록** `lastRightsId`에는 확인하면서 본 마지막 `rightsId`를 보낸다. `CLEARED`인데 그 뒤에 다른 기록이 있으면 409 `APPROVAL_STALE`이다. `NOT_PUBLISHABLE`은 비교하지 않는다. 거두기가 경합에 밀려 `CLEARED`가 남지 않게 한다.
+5. **만료** 만료 시각과 같아지는 순간부터 만료이고, 이 API의 `rightsStatus`는 `REVIEW_REQUIRED`가 된다.
+6. **파일 교체** 권리는 파일마다 따로다. 영상을 바꾸면 새 파일이라 다시 확인한다. 내용이 같아도 앞 기록을 물려받지 않는다.
+7. **공개 전 확인** `AssetRightsCheck.check`에 파일들과 공개할 시각을 넘긴다. 파일마다 막는 이유(`UNCONFIRMED`, `NOT_PUBLISHABLE`, `EXPIRED`)와, 모두 통과했을 때 쓸 권리 기록의 ID와 설명란 문구를 준다. 시각을 비우거나 이미 지났으면 지금으로 본다.
+
+- `assets.rights_status`에는 기한이 없는 `CLEARED`만 `CLEARED`로 옮긴다. 기한이 있으면 `REVIEW_REQUIRED`로 둔다. 만료가 이 컬럼에 나타나지 않으므로, 컬럼만 보는 쪽이 만료된 영상을 통과시키지 않게 한다.
+- 완성본의 `rights_status`는 합성할 때 입력에서 물려받은 값이라 사람이 확인한 기록이 아니고, 뒤에 입력의 권리가 바뀌어도 그대로다. 공개해도 되는지는 이 컬럼이 아니라 7번으로 판단한다.
+- 권리를 기록한 영상과 증빙으로 쓴 이미지는 [지우지 못한다](asset-retention-preflight.md).
+- 합성 작업이 타임라인을 만들고 입력을 다시 읽는 사이에 권리를 거두면 그 작업은 `RENDER_INPUT_REJECTED`로 끝난다.
 
 ### 음악과 효과음
 
@@ -673,6 +692,8 @@
 | 채널 알림 조회와 읽음 표시 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 파일 가져오기(접수·올리기·확정) | 404 | 403 | 가능 | 가능 | 가능 |
 | 확정한 미사용 수동 업로드 삭제 | 404 | 403 | 403 | 403 | 가능 |
+| 가져온 영상의 권리 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| 가져온 영상의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |
 | 음악·효과음 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 음악·효과음 등록 | 404 | 403 | 가능 | 가능 | 가능 |
 | 음악·효과음의 권리 확인 | 404 | 403 | 403 | 가능 | 가능 |

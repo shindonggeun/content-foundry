@@ -16,13 +16,15 @@
 - `AssetReferenceCatalogPostgresTest`가 DB 카탈로그의 외래 키를 조회 범위와 비교한다. 새 표가 파일을 가리키는데 조회에 넣지 않았거나, `CASCADE`·`SET NULL`·`DEFERRABLE`로 걸면 실패한다.
 - 외래 키 없이 파일을 적는 열은 이름을 `asset_id`나 `asset_ids`로 끝내고, 붙잡지 않는 이유를 같은 시험에 적는다. JSON 안의 파일 ID는 붙잡지 않는다.
 
-## PostgreSQL 조회 범위 (V40 기준)
+## PostgreSQL 조회 범위 (V44 기준)
 
 | 종류 | 확인 경로와 반환 ID |
 | --- | --- |
 | SCENE_VIDEO | #151의 scene_videos.asset_id에 연결된 장면 ID. 이전 대본과 보관한 콘텐츠도 포함한다. |
 | MUSIC, EFFECT | audio_tracks.asset_id로 등록한 트랙 ID |
 | RIGHTS_EVIDENCE | audio_track_rights.evidence_asset_id가 가리키는 파일을 증빙으로 쓴 권리 판정 ID. 과거 판정도 포함한다. |
+| ASSET_RIGHTS | asset_rights.asset_id(V44)로 이 영상의 권리를 확인한 마지막 기록의 ID. 거둔 뒤에도 포함한다. |
+| ASSET_RIGHTS_EVIDENCE | asset_rights.evidence_asset_id가 가리키는 파일을 증빙으로 쓴 영상 권리 기록의 ID. 과거 기록도 포함한다. |
 | SOUND_PLAN | 해당 트랙을 sound_plan_items에서 사용한 계획 ID. 반복 재생은 한 계획으로 센다. |
 | CLAIM_EVIDENCE | claim_evidence_assets(V31)에서 봉인된 조사 회차의 근거와 파일을 잇는 행 ID |
 | NARRATION_LINE | narration_lines.asset_id로 연결된 줄 음성 ID. 줄 음성은 지우지 않고 다음 대본이 다시 쓰므로 지금 쓰는 트랙이 없어도 포함한다. |
