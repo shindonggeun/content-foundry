@@ -23,12 +23,20 @@ let ranges: string[];
 let sceneApi: ReturnType<typeof sceneFixture> | undefined;
 /** 다음 올리기를 이만큼 받고 끊는다. */
 let cutAfter: number | null;
+/** 지우기를 거절할 사용처. */
+let references: { path: string; reason: string }[];
+/** 다음 지우기는 지운 뒤 응답 없이 끊는다. */
+let cutDelete: boolean;
+let deletes: number;
 
 test.beforeEach(async () => {
   assets = new Map();
   ranges = [];
   sceneApi = undefined;
   cutAfter = null;
+  references = [];
+  cutDelete = false;
+  deletes = 0;
   server = createServer((req, res) => void answer(req, res).catch(() => res.destroy()));
   await new Promise<void>((resolve) => server.listen(18081, '127.0.0.1', resolve));
 });
@@ -94,7 +102,17 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
     assets.set(assetId, { fields: JSON.parse(body.toString()), body: null, ready: false });
     return json(201, view(assetId, assets.get(assetId)!));
   }
-  const asset = assets.get(id)!;
+  const asset = assets.get(id);
+  if (!asset) return json(404, { code: 'RESOURCE_NOT_FOUND', message: '찾을 수 없음', traceId: randomUUID(), details: [] });
+  if (req.method === 'DELETE') {
+    deletes++;
+    if (references.length > 0) {
+      return json(409, { code: 'ASSET_STATE_CONFLICT', message: '사용 중', traceId: randomUUID(), details: references });
+    }
+    assets.delete(id);
+    if (cutDelete) return req.socket.destroy();
+    return res.writeHead(204).end();
+  }
   if (req.method === 'PUT') {
     asset.body = body;
     return res.writeHead(204).end();
@@ -404,4 +422,75 @@ for (const width of [360, 1280]) {
       await expectNoOverflow(page);
     });
   }
+}
+
+for (const width of [360, 1280]) {
+  test.describe(`파일 지우기 (${width}px)`, () => {
+    test.use({ viewport: { width, height: 800 } });
+    const note = `지울그림${'긴메모'.repeat(40)}`;
+    const library = `/channels/files?id=${channel.channelId}`;
+
+    test.beforeEach(async ({ page }) => {
+      for (const sourceNote of [note, '남길 그림']) {
+        const fields = { channelId: channel.channelId, kind: 'IMAGE', mediaType: 'image/png', sizeBytes: 3, sourceNote };
+        assets.set(randomUUID(), { fields, body: Buffer.from('abc'), ready: true });
+      }
+      await page.goto(library);
+      await expect(page.getByText('전체 2개, 6B')).toBeVisible();
+      await page.getByRole('link', { name: `${note} 열기` }).click();
+      await page.getByRole('button', { name: '파일 지우기' }).click();
+      await expect(page.getByText('지우면 되돌릴 수 없습니다.')).toBeVisible();
+      await expectNoOverflow(page);
+    });
+
+    test('취소하면 남고, 확인하면 목록과 용량에서 빠진다', async ({ page }) => {
+      await page.getByRole('button', { name: '취소' }).click();
+      await expect(page.getByText('지우면 되돌릴 수 없습니다.')).toHaveCount(0);
+      expect([deletes, assets.size]).toEqual([0, 2]);
+
+      await page.getByRole('button', { name: '파일 지우기' }).click();
+      await page.getByRole('button', { name: '파일 지우기' }).click();
+      await expect(page.getByRole('heading', { name: '파일을 지웠습니다' })).toBeFocused();
+      await expectNoOverflow(page);
+      await page.getByRole('link', { name: '이 채널의 파일 보관함' }).click();
+      await expect(page).toHaveURL(library);
+      await expect(page.getByText('전체 1개, 3B')).toBeVisible();
+      await expect(page.getByText('남길 그림')).toBeVisible();
+      await expect(page.getByText(note)).toHaveCount(0);
+      expect(deletes).toBe(1);
+    });
+
+    test('쓰이는 파일은 지우지 않고 어디에서 쓰는지 보인다', async ({ page }) => {
+      const [track, content, job] = [randomUUID(), randomUUID(), randomUUID()];
+      references = [
+        { path: '/references/SCENE_VIDEO', reason: randomUUID() },
+        { path: '/references/MUSIC', reason: track },
+        { path: '/references/PUBLISHED_CONTENT_CONTEXT', reason: content },
+        { path: '/references/ACTIVE_RENDER', reason: job },
+        { path: '/references/RENDER_INPUT_UNVERIFIED', reason: randomUUID() },
+      ];
+      await page.getByRole('button', { name: '파일 지우기' }).click();
+      // 시험 파일은 그림이 아니라 미리보기 오류도 alert 로 뜬다
+      const box = page.getByRole('alert').filter({ hasText: '지우지 않았습니다' });
+      await expect(box.getByRole('list', { name: '쓰이는 곳', exact: true }).getByRole('listitem')).toHaveCount(3);
+      await expect(box.getByRole('list', { name: '썼는지 확인할 수 없는 곳' }).getByRole('listitem')).toHaveCount(2);
+      for (const [name, href] of [
+        ['음악 열기', `/sounds/view?id=${track}`],
+        ['공개한 콘텐츠 열기', `/contents/view?id=${content}`],
+        ['합성 작업 열기', `/jobs/view?id=${job}`],
+      ]) await expect(box.getByRole('link', { name })).toHaveAttribute('href', href);
+      await expectNoOverflow(page);
+      expect(assets.size).toBe(2);
+      await page.getByRole('link', { name: '이 채널의 파일 보관함' }).click();
+      await expect(page.getByText(note)).toBeVisible();
+    });
+
+    test('지운 뒤 응답이 끊기면 파일이 없는 것을 읽어 알린다', async ({ page }) => {
+      cutDelete = true;
+      await page.getByRole('button', { name: '파일 지우기' }).click();
+      await expect(page.getByText(/파일이 지워졌거나 볼 권한이 없어졌습니다/)).toBeVisible();
+      await expectNoOverflow(page);
+      expect([deletes, assets.size]).toEqual([1, 1]);
+    });
+  });
 }

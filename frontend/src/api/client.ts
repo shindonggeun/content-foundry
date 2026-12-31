@@ -198,6 +198,10 @@ export const completeAssetUpload = (assetId: string, csrfToken: string, signal: 
     signal,
   });
 
+/** 멱등 키가 없다. 이미 지운 파일이면 404, 쓰이는 곳이 있으면 409 의 details 에 사용처가 온다. */
+export const deleteAsset = (assetId: string, csrfToken: string) =>
+  request<void>(`/api/v1/assets/${assetId}`, { method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken } });
+
 /** 응답의 uploadUrl, contentUrl 과 같은 경로다. 만들어 쓰면 다른 주소로 토큰이나 파일을 보낼 일이 없다. */
 export const assetContentPath = (assetId: string) => `/api/v1/assets/${assetId}/content`;
 
