@@ -1,6 +1,7 @@
 package foundry.domainlayer.content.application.port.out
 
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.ScriptApproval
 import java.util.UUID
@@ -15,6 +16,7 @@ interface ScriptApprovalStore {
         notes: String?,
         actorId: UUID,
         traceId: String,
+        productionSettings: ApprovedProductionSettings?,
     ): ScriptApproval
 
     /**

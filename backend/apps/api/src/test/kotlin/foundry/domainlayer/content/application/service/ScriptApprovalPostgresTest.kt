@@ -1,6 +1,11 @@
 package foundry.domainlayer.content.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
+import foundry.domainlayer.channel.domain.model.ProductionMode
+import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.SceneDraft
@@ -44,6 +49,7 @@ import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.IllegalTransactionStateException
 import org.springframework.transaction.PlatformTransactionManager
@@ -51,6 +57,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.LocalTime
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -64,6 +71,7 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val approvals: ScriptApprovals,
+    private val settings: ProductionSettingsService,
     private val contents: ContentService,
     transactions: PlatformTransactionManager,
 ) {
@@ -115,11 +123,87 @@ class ScriptApprovalPostgresTest @Autowired constructor(
         assertFalse(NOTE in timeline.body())
     }
 
+    @Test
+    fun `settings are fixed per approval including defaults and the channel time zone`() {
+        val actor = Actor(owner.id, owner.loginId, admin = true)
+        val initial = settings.get(actor, channel)
+        val defaults = ApprovedProductionSettings(initial.version, initial.values, initial.zoneId, usingDefaults = true)
+        val key = randomKey()
+        val first = decide(key = key).approvalId()
+        assertEquals(defaults, requireEffective()?.productionSettings)
+
+        val values = initial.values.copy(
+            voiceId = "fake-ko",
+            captionPresetId = "test-outline",
+            targetDurationSeconds = 60,
+            targetSceneCount = 10,
+            productionModePriority = listOf(ProductionMode.AI_VIDEO_INCLUDED, ProductionMode.IMAGE_CENTRIC),
+            discoveryTime = LocalTime.of(7, 15),
+            dailyTopicCount = 3,
+            defaultPublishTime = LocalTime.of(19, 30),
+            defaultVideoTool = VideoTool.GOOGLE_FLOW,
+        )
+        val saved = settings.save(actor, channel, initial.version, values, "settings-test")
+        jdbc.sql("UPDATE channels SET zone_id = 'UTC' WHERE id = ?").param(channel).update()
+        assertEquals(first, decide(key = key).approvalId())
+        assertEquals(defaults, effective()?.productionSettings)
+        assertEquals(defaults, requireEffective()?.productionSettings)
+
+        val next = edit(changed, version = 3)
+        setState(ContentState.AWAITING_SCRIPT_REVIEW)
+        decide(next.fields(), session = member("REVIEWER"), revision = next.id).json("Approval", 201)
+        val approved = ApprovedProductionSettings(saved.version, values, "UTC", usingDefaults = false)
+        assertEquals(approved, requireEffective()?.productionSettings)
+        settings.save(actor, channel, saved.version, initial.values, "settings-reset")
+        assertEquals(approved, approvals.findEffective(channel, next.id)?.productionSettings)
+        assertEquals(defaults, approvals.list(actor, revision.id).items.single().productionSettings)
+        assertFalse(list(next.id)["items"].values().single().has("productionSettings"))
+    }
+
+    @Test
+    fun `a snapshot cannot refer to another channels version or change the selected values`() {
+        val actor = Actor(owner.id, owner.loginId, admin = true)
+        val other = newChannel(port, session)
+        val original = settings.get(actor, channel)
+        val otherVersion = settings.save(actor, other, 1, original.values.copy(dailyTopicCount = 2), "other")
+        val approved = UUID.fromString(decide().approvalId())
+        for ((version, dailyCount) in listOf(otherVersion.version to 2, original.version to 3)) {
+            val failure = assertThrows(DataIntegrityViolationException::class.java) {
+                jdbc.sql(
+                    """
+                    INSERT INTO approvals
+                        (id, channel_id, kind, subject_id, revision_id, subject_version, subject_hash, decision_no,
+                         decision, actor_id, trace_id, production_settings_version, production_zone_id,
+                         production_using_defaults, caption_preset_id, target_duration_seconds, target_scene_count,
+                         production_mode_priority, daily_topic_count, default_video_tool)
+                    SELECT gen_random_uuid(), channel_id, kind, subject_id, revision_id, subject_version, subject_hash,
+                           2, decision, actor_id, trace_id, ?, production_zone_id, ?, caption_preset_id,
+                           target_duration_seconds, target_scene_count, production_mode_priority, ?, default_video_tool
+                    FROM approvals WHERE id = ?
+                    """,
+                ).params(version, version == original.version, dailyCount, approved).update()
+            }
+            assertTrue("approval does not match channel production settings" in failure.message.orEmpty())
+        }
+        assertEquals(approved, requireEffective()?.id)
+    }
+
+    @Test
+    fun `legacy approval without a snapshot remains effective without substituting current settings`() {
+        val id = insertDecision(no = 1)
+        val legacy = checkNotNull(requireEffective())
+        assertEquals(id, legacy.id)
+        assertNull(legacy.productionSettings)
+        assertEquals(id.toString(), list().effective())
+    }
+
     /** 반려한 대본을 고치지 않고 다시 검수할 수 있다. 결정은 덮어쓰지 않고 쌓인다. */
     @Test
     fun `later decision replaces the earlier one`() {
         val rejected = decide(revision.fields("decision" to "REJECT")).approvalId()
         assertNull(list().effective())
+        val actor = Actor(owner.id, owner.loginId, admin = true)
+        assertNull(approvals.list(actor, revision.id).items.single().productionSettings)
         setState(ContentState.AWAITING_SCRIPT_REVIEW)
         val approved = decide().approvalId()
         assertEquals(listOf(approved, rejected), list().ids())
