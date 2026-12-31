@@ -1,4 +1,5 @@
-"""일회용 로컬 PostgreSQL과 API에서 제작 초안까지만 시험한다."""
+"""격리 제작 초안 시험 또는 독립적인 오프라인 영상 검사를 실행한다."""
+import argparse
 import os
 from pathlib import Path
 import re
@@ -99,6 +100,14 @@ def interrupt(*_):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--render-preview", type=Path, metavar="DIR", help="합성 대본만 렌더하고 DIR 아래에 검사 결과 저장")
+    args = parser.parse_args()
+    if args.render_preview is not None:
+        from render_preview import run_preview
+
+        raise SystemExit(run_preview(args.render_preview))
+
     if not JAR.is_file() or not PLAYWRIGHT.is_file():
         raise SystemExit("먼저 backend bootJar와 frontend npm ci를 실행하세요")
     signal.signal(signal.SIGTERM, interrupt)
