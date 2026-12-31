@@ -2,6 +2,7 @@ package foundry
 
 import foundry.support.Contracts
 import foundry.support.EnabledWithDockerOrOnCi
+import foundry.support.newKafka
 import foundry.support.readTopicManifest
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.NewTopic
@@ -67,7 +68,6 @@ class KafkaRoundTripTest {
     companion object {
         @Container
         @JvmStatic
-        val kafka: KafkaContainer = KafkaContainer("apache/kafka:4.3.1")
-            .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
+        val kafka: KafkaContainer = newKafka()
     }
 }

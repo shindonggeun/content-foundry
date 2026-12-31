@@ -24,11 +24,16 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+/**
+ * 새 Kafka 컨테이너. Testcontainers 는 컨테이너를 띄운 뒤 시작 스크립트를 넣는데, 다 쓰기 전에 실행되면 126 으로 끝난다.
+ * 다시 띄우지 않으면 같은 컨텍스트를 쓰는 시험이 모두 실패한다.
+ */
+fun newKafka(): KafkaContainer =
+    KafkaContainer("apache/kafka:4.3.1").withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false").withStartupAttempts(3)
+
 /** 처음 쓸 때 시작하고 JVM 이 끝나면 지워진다. */
 object TestKafka {
-    private val container by lazy {
-        KafkaContainer("apache/kafka:4.3.1").withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false").apply { start() }
-    }
+    private val container by lazy { newKafka().apply { start() } }
 
     val bootstrapServers: String get() = container.bootstrapServers
 }
