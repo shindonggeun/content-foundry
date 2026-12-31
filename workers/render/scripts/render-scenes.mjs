@@ -66,12 +66,20 @@ const voiceClipScenes = [
   {durationMs: 4_200, gainDb: -6, sound: {}, transition: slideLeft},
 ];
 
+/**
+ * 백엔드의 TimelineJsonTest 가 승인한 대본에서 만드는 타임라인. 장면마다 말하기 시작하는 때를 달리해 소리가 바뀌거나 밀리면 드러난다.
+ * 말 사이가 3초를 넘으면 완성본의 무음 검사에 걸린다.
+ */
+const approvedScript = 'final-timeline-clip-voices';
+const approvedVoiceLeadMs = [2_000, 500];
+
 // 이름을 주면 그 구성만 렌더한다.
 const only = process.argv[2];
 const selected = compositions.filter(({name}) => !only || name === only);
 const withVoiceClips = !only || only === voiceClips;
-assert(selected.length || withVoiceClips,
-  `Unknown composition "${only}". Use one of: ${[...compositions.map(({name}) => name), voiceClips].join(', ')}`);
+const withApprovedScript = !only || only === approvedScript;
+assert(selected.length || withVoiceClips || withApprovedScript,
+  `Unknown composition "${only}". Use one of: ${[...compositions.map(({name}) => name), voiceClips, approvedScript].join(', ')}`);
 
 /** 음성 사이 간격이 같도록 장면마다 자막을 놓고, 자막은 다음 음성이 시작할 때까지 둔다. 효과음은 전환과 강조할 자막에 맞춘다. */
 function buildTimeline({scenes, emphasis}, assets) {
@@ -176,6 +184,111 @@ async function renderVoiceClips(session, inputDir) {
   console.log(JSON.stringify(report, null, 2));
 }
 
+/** 저장소의 타임라인에서 시험 영상의 해시만 바꾼다. 배치, 문구와 음량은 백엔드가 만든 그대로다. */
+async function renderApprovedScript(session, inputDir) {
+  const approvedStarted = performance.now();
+  const timeline = JSON.parse(await readFile(join(workerDir, 'tests/fixtures', `${approvedScript}.json`), 'utf8'));
+  const {assets, tracks: {scenes, captions}} = timeline;
+  assert.equal(scenes.length, approvedVoiceLeadMs.length);
+  const spoken = [];
+  for (const [index, {startMs, endMs, assetId}] of scenes.entries()) {
+    const asset = assets.find(({id}) => id === assetId);
+    const text = captions.filter((cue) => cue.startMs >= startMs && cue.startMs < endMs).map((cue) => cue.text).join('');
+    const leadMs = approvedVoiceLeadMs[index];
+    const {wav, durationMs} = speechLikeVoice(text, {leadMs, clipMs: asset.durationMs});
+    const path = join(inputDir, asset.file);
+    await sunriseClip(path, asset.durationMs, wav);
+    asset.sha256 = createHash('sha256').update(await readFile(path)).digest('hex');
+    spoken.push({path, leadMs, durationMs});
+  }
+
+  const name = approvedScript;
+  const report = await renderTimeline(session, {timelineJson: JSON.stringify(timeline, null, 2), inputDir, name});
+  const video = join(output, `${name}.mp4`);
+  // 말은 원본과 같은 때 같은 크기로 들리고 그 앞뒤는 조용해야 한다.
+  for (const [index, {startMs, endMs}] of scenes.entries()) {
+    const {path, leadMs, durationMs} = spoken[index];
+    const original = await measureLoudness(path, 'mov', {startMs: leadMs, endMs: leadMs + durationMs});
+    const [voiceAt, voiceEnd] = [startMs + leadMs, startMs + leadMs + durationMs];
+    const rendered = await measureLoudness(video, 'mov', {startMs: voiceAt, endMs: voiceEnd});
+    assert(Math.abs(original - rendered) < 1, `The voice of scene ${index + 1} is ${rendered} LUFS, but its clip is ${original} LUFS`);
+    for (const range of [{startMs, endMs: voiceAt - 50}, {startMs: voiceEnd + 50, endMs}]) {
+      const quiet = await measureLoudness(video, 'mov', range);
+      assert(quiet < -50, `Scene ${index + 1} is ${quiet} LUFS from ${range.startMs}ms to ${range.endMs}ms, where its clip is silent`);
+    }
+  }
+  const captionsStarted = performance.now();
+  const captionMatch = await assertCaptionsShown(session, {timeline, inputDir, video, boxes: report.checks.captionBoxes});
+  console.log(JSON.stringify({
+    ...report, captionMatch, captionMilliseconds: since(captionsStarted), approvedMilliseconds: since(approvedStarted),
+  }, null, 2));
+}
+
+/**
+ * MP4 의 모든 프레임에서 어떤 문구가 보이는지 가려, 문구마다 보인 프레임이 타임라인과 같은지 확인한다.
+ * 기준은 그 문구 하나만 넣어 따로 그린 화면이다. default 프리셋은 상자가 불투명해 상자 안의 밝은 점이 곧 글자다.
+ * 글자를 읽지는 않는다. 기준도 같은 자막 컴포넌트로 그리므로 글자, 줄바꿈, 상자의 자리가 함께 틀리면 찾지 못한다.
+ * 상자 밖도 보지 않는다. 한 줄 자막의 상자 위에 다른 자막이 겹쳐 남아도 찾지 못한다.
+ */
+async function assertCaptionsShown(session, {timeline, inputDir, video, boxes}) {
+  const {target: {width, fps, durationMs}, tracks: {captions}} = timeline;
+  // 버퍼 한도를 넘지 않게 자막이 놓이는 높이만 잘라 줄여 읽는다.
+  const shrink = 4;
+  const top = Math.floor(Math.min(...boxes.map(({topPx}) => topPx)) / shrink) * shrink;
+  const rows = Math.ceil((Math.max(...boxes.map(({bottomPx}) => bottomPx)) - top) / shrink);
+  const columns = width / shrink;
+  const lettersOf = async (path) => {
+    const {stdout} = await callFf('ffmpeg', [
+      '-v', 'error', '-i', path, '-an', '-fps_mode', 'passthrough', '-vf', `crop=${width}:${rows * shrink}:0:${top},scale=${columns}:${rows},format=gray`,
+      '-c:v', 'rawvideo', '-f', 'image2pipe', 'pipe:1',
+    ], {encoding: 'latin1', stripFinalNewline: false});
+    return Buffer.from(stdout, 'latin1');
+  };
+  /** 상자 안에서 두 화면의 글자가 겹치는 비율. 같으면 1 에 가깝다. */
+  const overlap = (box, first, second, at) => {
+    let both = 0;
+    let either = 0;
+    for (let row = Math.ceil((box.topPx - top) / shrink); row < Math.floor((box.bottomPx - top) / shrink); row += 1) {
+      for (let column = Math.ceil(box.leftPx / shrink); column < Math.floor(box.rightPx / shrink); column += 1) {
+        const pixel = row * columns + column;
+        const [left, right] = [first[pixel] > 128, second[at + pixel] > 128];
+        if (left && right) both += 1;
+        if (left || right) either += 1;
+      }
+    }
+    return either ? both / either : 0;
+  };
+
+  const references = [];
+  for (const [index, {text}] of captions.entries()) {
+    const alone = {...timeline, tracks: {...timeline.tracks, captions: [{startMs: 0, endMs: durationMs, text}]}};
+    const [image] = await renderFrames(session, {timelineJson: JSON.stringify(alone), inputDir}, [0]);
+    const path = join(inputDir, `caption-${index + 1}.png`);
+    await writeFile(path, image);
+    references.push(await lettersOf(path));
+  }
+  const frames = await lettersOf(video);
+  const frameSize = columns * rows;
+  const shown = [];
+  let weakestMatch = 1;
+  let closestOther = 0;
+  for (let frame = 0; (frame + 1) * frameSize <= frames.length; frame += 1) {
+    const scores = references.map((reference, index) => overlap(boxes[index], reference, frames, frame * frameSize));
+    const best = scores.indexOf(Math.max(...scores));
+    weakestMatch = Math.min(weakestMatch, scores[best]);
+    closestOther = Math.max(closestOther, ...scores.filter((_, index) => index !== best));
+    const last = shown.at(-1);
+    // 글자가 충분히 겹치지 않으면 어느 문구도 아니다.
+    const text = scores[best] > 0.8 ? captions[best].text : null;
+    if (last?.text === text) last.to = frame + 1;
+    else shown.push({text, from: frame, to: frame + 1});
+  }
+  const expected = captions.map(({startMs, endMs, text}) => ({text, from: frameAt(startMs, fps), to: frameAt(endMs, fps)}));
+  assert.deepEqual(shown, expected, 'The captions in the video must match the timeline');
+  assert(closestOther < 0.5, `Captions look alike (${closestOther}), so the check cannot tell them apart`);
+  return {weakestMatch, closestOther};
+}
+
 const started = performance.now();
 const since = (from) => Math.round(performance.now() - from);
 await withRenderSession(output, async (session) => {
@@ -183,6 +296,7 @@ await withRenderSession(output, async (session) => {
   const inputDir = join(session.stage, 'input');
   await mkdir(inputDir);
   if (withVoiceClips) await renderVoiceClips(session, inputDir);
+  if (withApprovedScript) await renderApprovedScript(session, inputDir);
   if (!selected.length) return;
   const assetsStarted = performance.now();
   const assets = await createAssets(inputDir);

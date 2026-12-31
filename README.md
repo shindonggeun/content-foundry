@@ -102,7 +102,7 @@ API도 `backend/.env`의 `API_ALLOWED_HOSTS`에 적은 이름으로 온 요청�
 | --- | --- | --- |
 | `backend-ci` | 빌드, 의존성 잠금, 전체 테스트, 임시 PostgreSQL에서 API 기동·종료·재기동 | Actions 로그. 테스트나 기동 단계면 `backend-test-reports`에 보고서와 로그 |
 | `web-ci` | 관리 화면의 lint, 타입 검사, 테스트, 빌드와 임시 PostgreSQL, API에 붙인 브라우저 테스트 | Actions 로그. 브라우저 테스트면 `web-e2e-result`에 API 로그와 실패 화면 |
-| `render-ci` | 타입 검사, 테스트, 5초 영상과 45초 장면 합성 영상 두 개 렌더 | Actions 로그. 렌더 단계면 `render-result`에도 로그. 성공하면 영상과 캡처를 보관 |
+| `render-ci` | 타입 검사, 테스트, 5초 영상, 45초 장면 합성 영상 두 개, 장면 영상의 목소리로 만든 영상 두 개 렌더 | Actions 로그. 렌더 단계면 `render-result`에도 로그. 성공하면 영상과 캡처를 보관 |
 
 관련 파일이 바뀐 PR과 `main`에서 실행하고, 보관한 파일은 7일 뒤 지워집니다.
 
