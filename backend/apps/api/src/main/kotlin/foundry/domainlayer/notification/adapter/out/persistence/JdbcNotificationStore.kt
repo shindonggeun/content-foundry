@@ -1,7 +1,9 @@
 package foundry.domainlayer.notification.adapter.out.persistence
 
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.notification.application.port.out.AutoPausedChannel
 import foundry.domainlayer.notification.application.port.out.NotificationStore
+import foundry.domainlayer.notification.application.port.out.StoppedContent
 import foundry.domainlayer.notification.domain.model.IntakeIgnore
 import foundry.domainlayer.notification.domain.model.NOTIFICATION_ROLE
 import foundry.domainlayer.notification.domain.model.NotificationKind
@@ -44,7 +46,54 @@ private const val SELECT_VISIBLE = """
 /** 모든 알림보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = NotificationPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
-/** `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours` 와 알림 소비자의 `inbox_events` */
+/**
+ * 끝난 작업의 `updated_at` 은 끝난 시각이다. 다시 시도하면 끝난 상태에서 벗어난다. 완성본을 적은 작업(`renders`)과, 멈춘 뒤에 새 작업을
+ * 접수한 콘텐츠는 사람이 볼 것이 없다. 묶음은 앞 알림 뒤에 멈춘 것만 센다.
+ *
+ * 접수한 시각의 경계를 CURRENT_TIMESTAMP 로 두어 `jobs_channel_created_idx` 로 읽는다(`autoPauseSql` 과 같다).
+ */
+private const val STOPPED_CONTENTS = """
+    WITH stopped AS MATERIALIZED (
+        SELECT j.channel_id, r.content_id, j.updated_at
+        FROM channels c
+        JOIN jobs j ON j.channel_id = c.id
+            AND j.created_at > CURRENT_TIMESTAMP - :acceptedSeconds * INTERVAL '1 second'
+        JOIN content_revisions r ON r.id = j.revision_id
+        WHERE j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
+          AND j.updated_at > CURRENT_TIMESTAMP - :stoppedSeconds * INTERVAL '1 second'
+          AND COALESCE(j.last_error_code, '') <> ALL (string_to_array(:ignoredErrors, ','))
+          AND NOT EXISTS (SELECT 1 FROM renders f WHERE f.job_id = j.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM content_revisions other JOIN jobs later ON later.revision_id = other.id
+              WHERE other.content_id = r.content_id AND later.created_at > j.updated_at)
+    ),
+    previous AS (
+        SELECT DISTINCT ON (subject_id) subject_id, id, created_at FROM notifications
+        WHERE kind = 'PRODUCTION_STOPPED' AND subject_type = 'CONTENT' AND subject_id IN (SELECT content_id FROM stopped)
+        ORDER BY subject_id, created_at DESC, id DESC
+    )
+    SELECT s.channel_id, s.content_id, p.id AS previous_id, max(s.updated_at) AS stopped_at
+    FROM stopped s LEFT JOIN previous p ON p.subject_id = s.content_id
+    WHERE p.id IS NULL OR s.updated_at > p.created_at
+    GROUP BY s.channel_id, s.content_id, p.id
+    HAVING max(s.updated_at) <= CURRENT_TIMESTAMP - :quietSeconds * INTERVAL '1 second'
+        OR min(s.updated_at) <= CURRENT_TIMESTAMP - :maxWaitSeconds * INTERVAL '1 second'
+"""
+
+/** 정지를 적은 감사 기록은 상태와 revision 마다 하나다. 스스로 한 정지는 `actor_id` 가 비어 있다. */
+private const val AUTO_PAUSED_CHANNELS = """
+    SELECT s.channel_id, s.id, s.revision, a.created_at
+    FROM production_pause_state s
+    JOIN audit_log a ON a.entity_type = 'PRODUCTION_PAUSE' AND a.entity_id = s.id AND a.action = 'PRODUCTION_PAUSED'
+        AND a.safe_details ->> 'revision' = s.revision::text
+    WHERE s.scope = 'CHANNEL' AND s.paused AND a.actor_id IS NULL
+      AND a.created_at > CURRENT_TIMESTAMP - :withinSeconds * INTERVAL '1 second'
+"""
+
+/**
+ * `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours` 와 알림 소비자의 `inbox_events`.
+ * 멈춘 제작을 찾을 때만 작업, 완성본, 제작 정지, 감사 기록을 읽는다.
+ */
 @Repository
 class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
     override fun channelExists(channelId: UUID): Boolean =
@@ -178,6 +227,28 @@ class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
         .param("ageSeconds", age.toSeconds())
         .param("limit", limit)
         .update()
+
+    override fun findStoppedContents(
+        acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+    ): List<StoppedContent> = jdbc.sql(STOPPED_CONTENTS)
+        .param("acceptedSeconds", acceptedWithin.toSeconds())
+        .param("stoppedSeconds", stoppedWithin.toSeconds())
+        .param("ignoredErrors", ignoredErrors.joinToString(","))
+        .param("quietSeconds", quiet.toSeconds())
+        .param("maxWaitSeconds", maxWait.toSeconds())
+        .query { rs, _ ->
+            StoppedContent(
+                rs.uuid("channel_id"), rs.uuid("content_id"), rs.getObject("previous_id", UUID::class.java), rs.instant("stopped_at"),
+            )
+        }
+        .list()
+
+    override fun findAutoPausedChannels(within: Duration): List<AutoPausedChannel> = jdbc.sql(AUTO_PAUSED_CHANNELS)
+        .param("withinSeconds", within.toSeconds())
+        .query { rs, _ ->
+            AutoPausedChannel(rs.uuid("channel_id"), rs.uuid("id"), rs.getLong("revision"), rs.instant("created_at"))
+        }
+        .list()
 
     private fun ResultSet.toView() = NotificationView(
         id = uuid("id"),

@@ -33,6 +33,7 @@ import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.notification.application.service.StopNotices
 import foundry.domainlayer.production.application.port.out.GenerationSwitch
 import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.production.application.service.SceneAssetHandler
@@ -97,6 +98,7 @@ class RoleStartupTest {
             assertEquals(FakeText::class, context.getBean(TextPort::class.java)::class)
             assertEquals(false, context.getBean(ObjectStorage::class.java).enabled, "저장소 설정이 없어도 뜬다")
             assertEquals(1, context.count<JobIntake>())
+            assertEquals(if ("orchestrator" in profiles) 1 else 0, context.count<StopNotices>())
         }
 
     @Test
@@ -124,6 +126,7 @@ class RoleStartupTest {
         assertTrue(context.getBean(OutboxRelayLoop::class.java).isRunning)
         assertTrue(context.getBean(JobRecoveryLoop::class.java).isRunning)
         assertTrue(context.getBean(DiscoveryScheduleLoop::class.java).isRunning)
+        assertEquals(1, context.count<StopNotices>())
         // relay, 결과 구독, 알림 구독, 푸시, 복구, 상태 지표, 예약 소재 수집의 스레드가 하나씩 쓴다
         assertEquals(7, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         val containers = context.getBeansOfType(KafkaMessageListenerContainer::class.java).values
@@ -157,6 +160,7 @@ class RoleStartupTest {
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
         assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
+        assertEquals(0, context.count<StopNotices>(), "멈춘 제작은 orchestrator 만 알린다")
         assertEquals(1, context.count<Productions>(), "worker 도 제작이 유효한지 판정할 수 있어야 한다")
         assertEquals(1 to 0, context.count<FinalVideos>() to context.count<FinalReviews>(), "worker 도 최종 영상 승인이 유효한지 보고, 결정은 API 만 받는다")
         assertEquals(1, context.count<DeadLetterPublisher>())
@@ -271,7 +275,7 @@ class RoleStartupTest {
             val packages = context.beanDefinitionNames.mapNotNull { context.getType(it)?.packageName }
             assertEquals(emptyList<String>(), packages.filter { "kafka" in it }, "발행, 구독, 작업 실행을 켜지 않는다")
             assertEquals(0, context.count<JobRunner>() + context.count<JobJoin>())
-            assertEquals(0, context.count<PushLoop>(), "푸시를 보내지 않는다")
+            assertEquals(0, context.count<PushLoop>() + context.count<StopNotices>(), "푸시를 보내지 않는다")
             assertEquals(1, context.count<ChatGptLogin>())
             assertEquals(1, context.count<ChatGptOperator>())
             assertEquals(0, context.count<ChatGptAppSignIn>())

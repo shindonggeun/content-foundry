@@ -743,7 +743,7 @@
 | `PUBLISHED` | 공개가 끝났습니다 | `CONTENT` |
 
 - 채널 알림은 그 채널의 멤버만 받고 본다. `RELOGIN_REQUIRED`와 `QUOTA_OR_CREDIT`은 채널 없이 만들 수 있고, 그런 알림은 관리자(`users.is_admin`)만 받고 본다. 권한은 알림을 만들 때, 보내기 직전, 조회할 때마다 다시 확인한다.
-- 다른 기능은 알릴 일을 저장하는 트랜잭션에서 `NotificationRequests`를 부른다. 채널 알림은 `request`, 채널이 없는 알림은 `requestAccountWide`다. `requestAccountWide`에는 같은 일이면 같은 `eventId`를 넘긴다. 다르면 알림이 또 생긴다.
+- 다른 기능은 알릴 일을 저장하는 트랜잭션에서 `NotificationRequests`를 부른다. 채널 알림은 `request`, 채널이 없는 알림은 `requestAccountWide`다. `requestAccountWide`에는 같은 일이면 같은 `eventId`를 넘긴다. 다르면 알림이 또 생긴다. `PRODUCTION_STOPPED`는 예외로, `orchestrator`가 DB 상태를 읽어 직접 적는다. 콘텐츠의 멈춤은 `CONTENT`, 채널의 자동 정지는 `NONE`이고 [기준](workflow-design.md#알림-요청)은 워크플로 설계에 있다.
 - 알림의 `subjectId`는 화면이 링크를 만들 때 쓰는 참조다. 대상이 실제로 있는지, 그 채널 것인지는 확인하지 않는다. 화면이 대상을 열 때 권한을 다시 검사한다.
 - 끈 종류와 조용한 시간은 푸시에만 적용한다. 조용한 시간은 사용자마다 하나이고 `HH:mm` 두 개와 시간대로 정하며 자정을 넘길 수 있다. 그동안의 푸시는 끝나는 시각으로 미룬다. 조용한 시간을 바꾸거나 없애도 이미 미룬 푸시는 전에 정한 끝 시각에 나간다. 그때도 조용한 시간이면 다시 미룬다.
 - 등록은 브라우저의 `PushSubscription` 값(`endpoint`, `p256dh`, `auth`)과 구독할 때 쓴 `applicationServerKey`를 보낸다. 같은 주소를 다시 보내면 갱신이고 `subscriptionId`가 유지된다. 다른 사용자가 같은 기기를 등록하면 이전 구독을 지우고 새 ID를 준다. 한 사용자는 10대까지 등록한다.

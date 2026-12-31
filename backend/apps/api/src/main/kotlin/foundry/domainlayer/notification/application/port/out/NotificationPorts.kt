@@ -13,6 +13,17 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
+/**
+ * 앞 알림 뒤에 제작이 멈춘 콘텐츠.
+ *
+ * @param previousId 이 콘텐츠의 마지막 `PRODUCTION_STOPPED` 알림. 알린 적이 없으면 null
+ * @param stoppedAt 앞 알림 뒤에 멈춘 작업 가운데 가장 최근 것이 멈춘 시각
+ */
+class StoppedContent(val channelId: UUID, val contentId: UUID, val previousId: UUID?, val stoppedAt: Instant)
+
+/** 스스로 정지해 지금도 멈춰 있는 채널. [revision] 은 정지 상태 [stateId] 를 바꿀 때마다 오른다. */
+class AutoPausedChannel(val channelId: UUID, val stateId: UUID, val revision: Long, val pausedAt: Instant)
+
 /** 알림함, 읽음, 사용자별 설정. 볼 수 있는지는 조회할 때의 채널 멤버십으로 정한다. */
 interface NotificationStore {
     fun channelExists(channelId: UUID): Boolean
@@ -43,6 +54,17 @@ interface NotificationStore {
 
     /** 만든 지 [age] 가 지난 알림을 오래된 것부터 지운다. 읽음과 전송 행도 함께 지워진다. */
     fun purgeOlderThan(age: Duration, limit: Int): Int
+
+    /**
+     * 알릴 차례가 된 콘텐츠. 접수한 지 [acceptedWithin], 멈춘 지 [stoppedWithin] 안의 작업만 본다. 앞 알림 뒤에 멈춘 것 가운데
+     * 가장 최근 것이 [quiet], 가장 오래된 것이 [maxWait] 를 지났을 때 나온다. 잠그지 않는다.
+     */
+    fun findStoppedContents(
+        acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+    ): List<StoppedContent>
+
+    /** 정지한 지 [within] 안이다. 이미 알린 정지도 나온다. 잠그지 않는다. */
+    fun findAutoPausedChannels(within: Duration): List<AutoPausedChannel>
 }
 
 class SubscriptionOwner(val id: UUID, val userId: UUID)

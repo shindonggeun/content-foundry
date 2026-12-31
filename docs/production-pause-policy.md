@@ -28,7 +28,7 @@
 
 - **세는 범위**: 접수한 지 7일이 지나지 않은 작업 가운데, 그 채널이나 전체를 마지막으로 재개한 뒤에 끝난 것. 그래서 재개하기 전의 실패로 다시 정지하지 않는다. 재개한 시각은 고칠 수 없는 감사 기록에서 읽는다.
 - **작업 하나는 한 번만 센다.** 아직 다시 시도할 작업(`RETRY_WAIT`)은 세지 않는다. 같은 작업을 여러 번 다시 실행해도 하나다. 재개한 뒤 다시 실행해 또 실패하면 그때부터 센다. 대조해 포기한 작업(`CANCELLED`)은 세지도 끊지도 않는다.
-- **세지 않는 오류**: `PRODUCTION_PAUSED`, `APPROVAL_STALE`, `PRODUCTION_SUPERSEDED`, `NARRATION_PLAN_OUTDATED`, `CANCEL_REQUESTED`, 예산이 보내기 전에 막은 `BUDGET_*`, 구독 한도에 닿은 `TEXT_LIMIT_REACHED`, 조사의 `RESEARCH_ANSWER_STOPPED`(답변을 사람이 멈춤), `RESEARCH_CONVERSATION_ARCHIVED`(대화를 보관함), `RESEARCH_CONVERSATION_BUSY`(대화를 사람이 쓰는 중), `RESEARCH_REQUESTER_NOT_ALLOWED`(시작한 사람의 역할이 없어짐), `TEXT_NOT_CONNECTED`, `TEXT_RELOGIN_REQUIRED`, `TEXT_NOT_OWNER`, `TEXT_OWNER_INACTIVE`, `TEXT_CONSENT_REQUIRED`(시작한 사람의 구독을 쓸 수 없음). 마지막 다섯은 그 사람의 연결 문제라 채널의 다른 작업을 멈출 이유가 아니고, 공급사가 요청을 거절하거나 실패한 `TEXT_NOT_ELIGIBLE`, `TEXT_REJECTED`, `TEXT_PROVIDER_ERROR`는 센다. 사람이 정지하거나 고치거나 취소했거나 한도가 이미 막은 결과라 이어진 오류를 끊지도 않는다. 예산과 한도가 돌아오면 저절로 이어지는데 채널을 정지하면 비용이 들지 않는 작업까지 멈춘다. 보낸 요청이 열려 있어 `NEEDS_RECONCILIATION`이 된 작업은 고친 제작의 것이어도 대조할 것이 남았으므로 센다. 이런 코드를 더하면 `AutoPauseRule`에도 더하고 `orchestrator`를 worker보다 먼저 배포한다.
+- **세지 않는 오류**: `PRODUCTION_PAUSED`, `APPROVAL_STALE`, `PRODUCTION_SUPERSEDED`, `NARRATION_PLAN_OUTDATED`, `CANCEL_REQUESTED`, 예산이 보내기 전에 막은 `BUDGET_*`, 구독 한도에 닿은 `TEXT_LIMIT_REACHED`, 조사의 `RESEARCH_ANSWER_STOPPED`(답변을 사람이 멈춤), `RESEARCH_CONVERSATION_ARCHIVED`(대화를 보관함), `RESEARCH_CONVERSATION_BUSY`(대화를 사람이 쓰는 중), `RESEARCH_REQUESTER_NOT_ALLOWED`(시작한 사람의 역할이 없어짐), `TEXT_NOT_CONNECTED`, `TEXT_RELOGIN_REQUIRED`, `TEXT_NOT_OWNER`, `TEXT_OWNER_INACTIVE`, `TEXT_CONSENT_REQUIRED`(시작한 사람의 구독을 쓸 수 없음). 마지막 다섯은 그 사람의 연결 문제라 채널의 다른 작업을 멈출 이유가 아니고, 공급사가 요청을 거절하거나 실패한 `TEXT_NOT_ELIGIBLE`, `TEXT_REJECTED`, `TEXT_PROVIDER_ERROR`는 센다. 사람이 정지하거나 고치거나 취소했거나 한도가 이미 막은 결과라 이어진 오류를 끊지도 않는다. 예산과 한도가 돌아오면 저절로 이어지는데 채널을 정지하면 비용이 들지 않는 작업까지 멈춘다. 보낸 요청이 열려 있어 `NEEDS_RECONCILIATION`이 된 작업은 고친 제작의 것이어도 대조할 것이 남았으므로 센다. 이런 코드를 더하면 `AutoPauseRule`에도 더하고 `orchestrator`를 worker보다 먼저 배포한다. 앞의 다섯(`HUMAN_CAUSED_ERRORS`)은 [멈춘 제작의 알림](workflow-design.md#알림-요청)도 보내지 않는다.
 - **한 번만 정지한다.** 관리자의 정지와 같은 잠금을 얻은 뒤 다시 세고, 정지와 감사를 함께 커밋한다. 스캔이 겹치거나 그 사이 사람이 그 채널을 재개했으면 아무것도 바꾸지 않는다. 전체를 재개하는 커밋과 정확히 겹치면 재개하기 전의 실패로 정지할 수 있다. 채널을 한 번 더 재개하면 된다. 보내고 있는 요청이 있으면 끝나기를 최대 10초 기다리고, 넘기면 다음 주기에 다시 한다. 기다리는 동안 그 채널의 새 접수도 함께 기다린다.
 - 실패를 적는 트랜잭션에서는 정지하지 않는다. 작업을 잠근 채 정지 잠금을 기다리면 접수와 교착하고, 시간을 넘겨 되돌아가면 확정된 실패가 결과 불명으로 바뀐다.
 
@@ -47,7 +47,7 @@
 
 ## 남은 작업과 검증
 
-- #151과 공유하는 OpenAPI와 migration은 후속 작업에서 조율한다. 예약 공개 직전의 확인과 예약 영상의 취소 확인은 #54 뒤에 한다. 관리자 화면은 정지한 범위만 보여 준다. 스스로 정지한 이유는 감사 기록과 `orchestrator` 로그에서 본다.
+- #151과 공유하는 OpenAPI와 migration은 후속 작업에서 조율한다. 예약 공개 직전의 확인과 예약 영상의 취소 확인은 #54 뒤에 한다. 관리자 화면은 정지한 범위만 보여 준다. 스스로 정지하면 채널의 멤버에게 알림이 한 건 가고, 이유는 감사 기록과 `orchestrator` 로그에서 본다.
 - `ProductionPausePolicyTest`는 네 범위의 16가지 조합과 채널·공급사 분리, 부분 재개, 수락 후 정지와 결과 회수를 검사한다. `ProductionPauseAcceptanceTest`는 정지가 없어도 기존 수락 규칙이 완료 작업과 오래된 명령을 거부하는지 확인한다.
 - `AutoPausePostgresTest`는 기준과 세는 범위, 동시 정지, 재개와의 경합, 재개한 뒤 끝난 작업이 그대로인지를 검사한다. `JobRecoveryLoopTest`는 정지하지 못한 채널이 복구와 다른 채널을 막지 않는지 검사한다.
 - `HeldCommandPostgresTest`는 보류와 재개, 정지와의 경합, 보류 중 취소와 승인 무효를 검사하고, `HeldCommandKafkaTest`는 정지한 채널과 다른 채널의 명령이 한 파티션에 섞여도 다른 채널이 실행되는지 검사한다.
