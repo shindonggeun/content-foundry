@@ -30,8 +30,9 @@ data class RenderProblem(val code: RenderProblemCode, val sceneNo: Int? = null, 
 }
 
 /** 같은 입력이면 다시 해도 같다. [reason] 에는 대본 문구가 섞일 수 있어 메시지에 넣지 않는다. */
-class RenderRejectedException(val stage: RejectedStage, val reason: String, val problems: List<RenderProblem>) :
-    RenderException("렌더가 거절됐습니다: $stage ${problems.joinToString()}")
+class RenderRejectedException(
+    val stage: RejectedStage, val reason: String, val problems: List<RenderProblem>, cause: Throwable? = null,
+) : RenderException("렌더가 거절됐습니다: $stage ${problems.joinToString()}", cause)
 
 /** 실행기가 이유를 남기지 않고 끝났거나 결과를 믿을 수 없다. */
 class RenderFailedException(message: String, cause: Throwable? = null) : RenderException(message, cause)

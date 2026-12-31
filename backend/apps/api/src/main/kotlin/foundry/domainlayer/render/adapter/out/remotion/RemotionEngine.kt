@@ -101,8 +101,13 @@ class RemotionEngine(
                 if (free < needed) throw RenderDiskFullException("렌더에 ${needed}바이트가 필요하지만 ${free}바이트만 비어 있습니다")
                 createDirectory()
             }
+            val workspace = Workspace(directory)
             try {
-                return work(Workspace(directory))
+                return work(workspace)
+            } catch (failure: RenderException) {
+                // 입력을 바꿔 다시 만든 거절은 남기지 않는다. 앞 작업의 원인을 지운다
+                if (failure === workspace.failure) workspace.keepCause(failure)
+                throw failure
             } finally {
                 delete(directory)
             }
@@ -153,6 +158,10 @@ class RemotionEngine(
         private val output = directory.resolve("render.log")
         private var existingSha256: String? = null
 
+        /** 마지막으로 실행기가 끝내지 못한 이유. */
+        var failure: RenderException? = null
+            private set
+
         init {
             onDisk { listOf(input, out, temp).forEach(Files::createDirectory) }
         }
@@ -167,7 +176,7 @@ class RemotionEngine(
             existingSha256 = copy(source, existing)
         }
 
-        override fun measureVoices(timelineJson: String): Int? = keepingCause {
+        override fun measureVoices(timelineJson: String): Int? = noting {
             execute(timelineJson, null, "--voices")
             val lufs = parse(readJson("voices.json")).path("narrationLufs")
             trust(lufs.isNull || (lufs.isIntegralNumber && lufs.intValue(1) in VOICE_LUFS), "목소리의 음량")
@@ -179,7 +188,7 @@ class RemotionEngine(
             // 다음 렌더는 다른 입력일 수 있어 넣은 완성본을 이어 쓰지 않는다
             val expected = existingSha256.also { existingSha256 = null }
             if (expected == null) onDisk { Files.deleteIfExists(existing) }
-            return keepingCause {
+            return noting {
                 execute(timelineJson, soundPlanJson, "--tabs", settings.tabs.toString())
                 inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId, expected)
             }
@@ -206,17 +215,17 @@ class RemotionEngine(
             text?.let { Files.writeString(file, it, CREATE_NEW, WRITE) }
         }
 
-        private inline fun <T> keepingCause(work: () -> T): T = try {
+        private inline fun <T> noting(work: () -> T): T = try {
             work()
-        } catch (failure: RenderException) {
-            keepCause(failure)
-            throw failure
+        } catch (failed: RenderException) {
+            failure = failed
+            throw failed
         }
 
         override fun open(): InputStream = readingResult { Files.newInputStream(video, NOFOLLOW_LINKS) }
 
         /** 폴더와 함께 지우면 원인을 찾을 수 없다. 거절은 이유를, 나머지는 실행기의 출력을 남긴다. 남기지 못해도 원래의 실패를 알린다. */
-        private fun keepCause(failure: RenderException) {
+        fun keepCause(failure: RenderException) {
             try {
                 val tail = if (failure is RenderRejectedException) "${failure.reason}\n".toByteArray() else Files.newByteChannel(output, READ, NOFOLLOW_LINKS).use { channel ->
                     channel.position(maxOf(0, channel.size() - KEPT_OUTPUT_BYTES))

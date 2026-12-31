@@ -46,7 +46,7 @@ P3에서는 로컬 렌더와 fake 비공개 업로드까지 검증한다. 실제
 
 ## Kotlin 과 렌더 실행기
 
-Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 하위 프로세스로 부른다([ADR-081](decisions.md)). 합성 작업은 `--voices`로 목소리의 음량을 재고, 소리를 계획한 뒤 `--tabs`로 렌더한다([ADR-089](decisions.md)). 음악이 목소리를 가려 거절되면 같은 폴더에서 다시 렌더한다. 실행기와 worker를 함께 담은 배포 구성은 아직 없다(#53).
+Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 하위 프로세스로 부른다([ADR-081](decisions.md)). 합성 작업은 `--voices`로 목소리의 음량을 재고, 소리를 계획한 뒤 `--tabs`로 렌더한다([ADR-093](decisions.md)). 음악이 목소리를 가려 거절되면 같은 폴더에서 다시 렌더한다. 실행기와 worker를 함께 담은 배포 구성은 아직 없다(#53).
 
 작업마다 빈 폴더를 새로 만들고 끝나면 지운다. 실행할 때마다 `out/`을 비우고 JSON을 다시 쓴다.
 
@@ -57,7 +57,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 | `input/` | Kotlin | 저장소에서 SHA-256을 확인하며 받은 파일 |
 | `existing.mp4` | Kotlin | 앞 실행이 저장소에 올리고 DB에 적기 전에 멈췄을 때 그 영상. 있으면 인코딩하지 않고 검사만 다시 한다 |
 | `out/video.mp4`, `out/video.json` | Node | 자동 검사를 통과한 영상과 기록 |
-| `out/voices.json` | Node | `--voices`의 결과. `narrationLufs`는 400ms 이상인 목소리 중 가장 작은 통합 음량을 내림한 정수다. 잴 목소리가 없거나 들리지 않거나 풀 수 없는 목소리가 있으면 `null`이고, 거절할지는 렌더가 정한다 |
+| `out/voices.json` | Node | `--voices`의 결과. `narrationLufs`는 400ms 이상인 목소리 중 가장 작은 통합 음량을 내림한 정수다. 잴 목소리가 없거나 들리지 않거나 풀 수 없는 목소리가 있으면 `null`이다. 장면 영상의 목소리면 렌더가 장면 번호와 함께 거절한다 |
 | `out/failure.json` | Node | 거절한 단계(`INPUT`, `CHECK`), 이유 문장, [이유 코드와 장면 번호](#거절-이유) |
 | `tmp/` | Node | 임시 파일과 Chromium 프로필 |
 
@@ -74,7 +74,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 - **격리**: 자식에게 worker의 환경변수를 넘기지 않는다. 그래도 같은 UID의 프로세스는 worker의 환경변수를 `/proc`에서, 다음 작업의 파일을 작업 폴더에서 읽을 수 있고, 부모와의 관계를 끊고 달아난 프로세스는 끝내지 못한다. 운영 worker에 켜기 전에 [렌더 이미지](infra-integration.md#렌더-이미지)대로 작업마다 새 컨테이너와 새 볼륨, 네트워크 차단, 비밀값 없음을 모두 갖춘다.
 - **결과 확인**: 결과가 일반 파일인지, 크기와 형식, SHA-256, 타임라인 해시가 맞는지 Kotlin이 다시 본다. 소리 크기를 잰 값이 없는 영상은 저장하지 않는다. 자동 검사는 전체가 무음이거나 -50 LUFS보다 작은 영상을 거절한다.
 - **측정**: `--voices`는 렌더와 같은 파일 검사를 거친 뒤 FFmpeg만 쓴다. 번들과 브라우저는 띄우지 않는다.
-- **완성본의 기록**: `renders.check_record`는 `out/video.json`에 Kotlin이 `music` 하나를 더한 것이다. 음악을 넣었으면 `INCLUDED`, 권리가 유효하고 영상보다 긴 음악이 없으면 `NO_USABLE_TRACK`, 낮춰도 목소리를 가리면 `UNDER_VOICE`, 목소리의 음량을 재지 못했으면 `VOICE_NOT_MEASURED`다. `renders.timeline_sha256`과 `assets.source_note`의 해시는 소리 계획까지 적용한 타임라인의 것이다.
+- **완성본의 기록**: `renders.check_record`는 `out/video.json`에 Kotlin이 `music` 하나를 더한 것이다. 음악을 넣었으면 `INCLUDED`, 권리가 유효하고 영상보다 긴 음악이 없으면 `NO_USABLE_TRACK`, 소리 파일을 쓸 수 없으면 `SOUND_FILE_UNUSABLE`, 소리를 더하면 최대 음량을 넘으면 `PEAK_TOO_HIGH`, 낮춰도 목소리를 가리면 `UNDER_VOICE`, 목소리의 음량을 재지 못했으면 `VOICE_NOT_MEASURED`다. `renders.timeline_sha256`과 `assets.source_note`의 해시는 소리 계획까지 적용한 타임라인의 것이다.
 - **재사용한 영상**: 기록의 `reused`가 `true`면 자막 프리셋과 Remotion의 버전은 영상을 만든 것이 아니라 검사한 실행기의 것이다. 합성 키에 실행기의 버전을 넣어야 배포 뒤에 앞의 영상을 쓰지 않는다.
 
 ### 거절 이유

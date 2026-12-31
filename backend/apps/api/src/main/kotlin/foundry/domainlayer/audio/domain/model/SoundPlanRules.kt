@@ -58,6 +58,7 @@ fun musicGainDb(narrationLufs: Int, musicLufs: Int): Int =
 /**
  * 렌더가 [music] 이 목소리를 가린다고 거절했을 때 다시 계획할 입력. 모자란 크기 [shortLu] 를 올림해 그만큼 낮춘다.
  * 크기를 모르거나 그만큼 낮출 수 없으면 음악 없이 계획한다.
+ * 아주 조용한 음악은 음량이 0 dB 로 잘려 있어 덜 낮아질 수 있다. 그러면 렌더가 다시 거절해 음악이 빠진다.
  */
 fun SoundPlanRequest.quieter(music: PlannedSound, shortLu: Double?): SoundPlanRequest {
     val cut = shortLu?.let { ceil(it).toInt() }?.takeIf { music.gainDb - it in GAIN_DB }

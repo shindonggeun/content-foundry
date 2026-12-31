@@ -23,11 +23,9 @@ class RenderRequest(
     val timelineJson: String,
     val soundPlanJson: String? = null,
 ) {
-    val timelineSha256 = sha256Hex(timelineJson.toByteArray())
-
     /** 계산을 바꾸면 앞 실행이 저장한 완성본을 찾지 못하고 다시 인코딩한다. */
     val assetId: UUID = UUID.nameUUIDFromBytes(
-        "final-render-asset-v1:$channelId:$renderKey:$timelineSha256:${soundPlanJson?.let { sha256Hex(it.toByteArray()) }.orEmpty()}"
+        "final-render-asset-v1:$channelId:$renderKey:${sha256Hex(timelineJson.toByteArray())}:${soundPlanJson?.let { sha256Hex(it.toByteArray()) }.orEmpty()}"
             .toByteArray(),
     )
 
@@ -76,6 +74,12 @@ enum class MusicUse {
 
     /** 권리가 유효하고 영상보다 긴 음악이 채널에 없다. */
     NO_USABLE_TRACK,
+
+    /** 등록한 소리 파일이 없거나, 풀 수 없거나, 길이가 적은 값과 다르다. 효과음도 넣지 않는다. */
+    SOUND_FILE_UNUSABLE,
+
+    /** 소리를 더하면 최대 음량을 넘는다. 효과음도 넣지 않는다. */
+    PEAK_TOO_HIGH,
 
     /** 음악을 낮춰도 목소리를 가린다. */
     UNDER_VOICE,

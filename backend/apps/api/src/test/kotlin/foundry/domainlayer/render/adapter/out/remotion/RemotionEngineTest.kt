@@ -215,6 +215,16 @@ class RemotionEngineTest {
         }
     }
 
+    /** 음악을 낮춰 다시 만들었다. 앞 작업이 실패한 원인을 지우지 않는다. */
+    @Test
+    fun `다시 만들어 성공하면 앞의 거절은 남기지 않는다`() {
+        engine().use(0) { workspace ->
+            assertThrows(RenderRejectedException::class.java) { workspace.render(timeline(Scenario.REJECT_INPUT), null) }
+            workspace.render(timeline(Scenario.SUCCEED), null)
+        }
+        assertFalse(Files.exists(jobs.resolve("last-failure.log")))
+    }
+
     /** 더 길면 Chromium 이 소켓을 만들지 못하고 죽는다. */
     @Test
     @EnabledOnOs(OS.LINUX)
