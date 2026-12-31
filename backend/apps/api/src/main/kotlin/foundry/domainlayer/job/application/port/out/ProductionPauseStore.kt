@@ -27,6 +27,9 @@ interface ProductionPauseStore {
     /** 실제 채널이면 커밋까지 삭제되지 않도록 키를 잠근다. */
     fun holdChannel(channelId: UUID): Boolean
 
+    /** 커밋까지 같은 범위의 다른 변경을 막는다. 이미 시작한 접수와 제출이 끝나기를 기다리고, 새로 온 것은 뒤에 세운다. */
+    fun lockChange(scope: ProductionPause)
+
     /** 같은 범위의 변경을 직렬화한다. 이미 요청한 상태면 null이다. */
     fun change(scope: ProductionPause, paused: Boolean): PauseTransition?
 }

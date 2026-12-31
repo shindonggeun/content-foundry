@@ -1,0 +1,37 @@
+package foundry.domainlayer.job.domain.model
+
+import java.time.Duration
+import java.util.UUID
+
+/** 채널을 스스로 정지한 이유. 관리자가 고르는 사유는 `PauseReason` 이고 서로 섞지 않는다. */
+enum class AutoPauseReason {
+    /** 한 종류의 작업이 [AutoPauseRule.REPEATED_ERRORS] 번 이어서 같은 오류로 실패했다. */
+    REPEATED_ERROR,
+
+    /** 외부 요청의 결과를 모르는 작업이 [AutoPauseRule.UNRESOLVED_RESULTS] 개 쌓였다. */
+    UNRESOLVED_RESULTS,
+}
+
+/**
+ * 채널 하나를 정지할 근거.
+ *
+ * @param jobType [AutoPauseReason.REPEATED_ERROR] 일 때만 있다. 이 버전이 모르는 종류일 수 있어 이름으로 둔다
+ * @param errorCode [AutoPauseReason.REPEATED_ERROR] 일 때만 있다
+ */
+data class AutoPauseCause(
+    val channelId: UUID, val reason: AutoPauseReason, val jobs: Int, val jobType: String? = null, val errorCode: String? = null,
+)
+
+/** 자동 정지의 기준. 세는 범위는 `docs/production-pause-policy.md` 에 있다. */
+object AutoPauseRule {
+    const val REPEATED_ERRORS = 3
+    const val UNRESOLVED_RESULTS = 3
+
+    /** 접수한 지 이보다 오래된 작업은 보지 않는다. Kafka 가 명령을 보관하는 기간과 같다. */
+    val WINDOW: Duration = Duration.ofDays(7)
+
+    /** 사람이 정지하거나 고치거나 취소해서 생긴 결과. 장애가 아니므로 세지 않고, 이어진 오류를 끊지도 않는다. */
+    val IGNORED_ERRORS = setOf(
+        "PRODUCTION_PAUSED", "APPROVAL_STALE", "PRODUCTION_SUPERSEDED", "NARRATION_PLAN_OUTDATED", "CANCEL_REQUESTED",
+    )
+}
