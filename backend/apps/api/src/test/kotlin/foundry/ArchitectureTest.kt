@@ -3,6 +3,7 @@ package foundry
 import com.tngtech.archunit.base.DescribedPredicate
 import com.tngtech.archunit.base.DescribedPredicate.not
 import com.tngtech.archunit.core.domain.JavaClass
+import com.tngtech.archunit.core.domain.JavaClass.Predicates.belongToAnyOf
 import com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage
 import com.tngtech.archunit.core.domain.JavaClasses
 import com.tngtech.archunit.core.importer.ClassFileImporter
@@ -15,6 +16,10 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes
 import com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import java.net.HttpURLConnection
+import java.net.Socket
+import java.net.URL
+import java.net.URLConnection
 
 /**
  * 계층은 core(유스케이스 · 포트 · 모델) ← infra(밖으로 나가는 어댑터, Kafka · 주기 실행) · web · cli 다 (ADR-063).
@@ -106,6 +111,16 @@ class ArchitectureTest {
         classes().that(those("도메인의 어댑터") { isAdapter(it) }).should(notUseOtherAdapters).check(production)
     }
 
+    /**
+     * 장면 영상은 운영자가 Muse 같은 곳에서 직접 만들어 가져온다(#320). 콘텐츠와 제작, 렌더, 음성은 밖으로 요청을 보내지 않는다.
+     * 보내는 도메인을 더하려면 비용과 승인을 어디서 확인하는지 함께 정한다.
+     */
+    @Test
+    fun `밖으로 HTTP 요청을 보내는 도메인은 정해져 있다`() {
+        val senders = production.filter { sender -> sender.directDependenciesFromSelf.any { httpClients.test(it.targetClass) } }
+        assertEquals(HTTP_DOMAINS, senders.map { domainOf(it) ?: it.packageName }.toSet())
+    }
+
     private companion object {
         val DOMAINS = setOf(
             "asset", "audio", "auth", "budget", "channel", "connection", "content", "conversation", "discovery",
@@ -137,6 +152,9 @@ class ArchitectureTest {
 
         /** 다른 도메인의 어댑터를 쓰는 곳 (docs/system-design.md). 늘리지 않는다. */
         val ADAPTER_CROSSINGS = setOf("conversation>prompt", "notification>auth", "discovery>search", "text>connection")
+
+        /** 구독 연결, 알림, 검색과 원문, 저장소. provider 는 이 컴퓨터로만 보내는 시험용 연결이다(`LoopbackImageHttp`). */
+        val HTTP_DOMAINS = setOf("connection", "notification", "provider", "search", "storage")
 
         /** 조립 코드. 여러 도메인을 알아도 된다. */
         val ROOT = setOf("ContentFoundryApplication", "RoleGuard", "ApiExceptionHandler")
@@ -195,6 +213,10 @@ class ArchitectureTest {
             "java.sql..",
             "java.net.http..",
         )
+
+        val httpClients: DescribedPredicate<JavaClass> = resideInAnyPackage(
+            "java.net.http..", "software.amazon.awssdk..", "org.springframework.web.client..", "org.springframework.http.client..",
+        ).or(belongToAnyOf(URL::class.java, URLConnection::class.java, HttpURLConnection::class.java, Socket::class.java))
 
         val web: DescribedPredicate<JavaClass> = resideInAnyPackage(
             "foundry.global.web..", "foundry.domainlayer.*.adapter.in.web..",
