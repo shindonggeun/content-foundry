@@ -664,6 +664,17 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertUnusable(1, TimelineProblemCode.SCENE_VIDEO_SHORT, "영상이 6000ms로 장면 6034ms보다 짧습니다")
     }
 
+    /** P3-59. 접수가 먼저 막는다. 40초 음성 둘이라 전체와 둘째 장면이 60초를 넘는다. */
+    @Test
+    fun `voices that run past the video name the scene to fix`() {
+        narrated().let { it.speak(it.plan(reviewed.revision.id), durationMs = 40_000) }
+        production = reviewed.start()
+        val failure = assertThrows(PermanentJobException::class.java) { run(accepted()) }
+        assertEquals("TIMELINE_REJECTED", failure.errorCode)
+        assertEquals(setOf(JobProblem("NARRATION_UNUSABLE"), JobProblem("NARRATION_UNUSABLE", 2)), failure.problems.toSet())
+        assertEquals(0 to ContentState.RENDER_READY, rendered to state())
+    }
+
     /** 만든 영상에는 사람이 확인한 목소리가 없다. */
     @Test
     fun `a production that uses the voices of its videos never takes a made one`() {
