@@ -26,6 +26,7 @@ import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderRequest
 import foundry.domainlayer.render.domain.model.TimelineRejectedException
+import foundry.global.error.ApprovalStaleException
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
 
@@ -81,6 +82,8 @@ class FinalRenderHandler(
             // 이유에는 대본의 문구가 섞일 수 있다
             log.warn("완성본을 합성할 수 없는 제작입니다 productionId={} scenes={}", production.id, rejected.problems.map { it.sceneNo })
             throw PermanentJobException("TIMELINE_REJECTED", rejected)
+        } catch (stale: ApprovalStaleException) {
+            throw PermanentJobException(ProductionStop.APPROVAL_STALE.name, stale)
         }
     }
 

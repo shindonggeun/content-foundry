@@ -50,8 +50,8 @@ class Productions(
     private val decisions: FirstReviewDecisions,
     private val narrations: NarrationPlanService,
 ) {
-    /** 지금 확인할 줄 계획. 없으면 [problems] 가 그 이유다. */
-    private class Narration(val trackId: UUID?, val problems: List<ProductionProblem>)
+    /** 지금 확인할 줄 계획. 없으면 [problems] 가 그 이유다. [reviewedTrackId] 는 모든 줄을 들을 수 있을 때만 있다. */
+    private class Narration(val trackId: UUID?, val reviewedTrackId: UUID?, val problems: List<ProductionProblem>)
 
     /** 제작 승인이 확인한 줄 계획. 장면 영상의 목소리를 쓰면 null. */
     private class Confirmed(val narrationTrackId: UUID?)
@@ -108,7 +108,7 @@ class Productions(
             topic = content.topic.target(),
             evidence = approvedEvidence.run { ApprovalTarget(topicId, researchRevision, subjectHash) },
             script = ApprovalTarget(revision.id, revision.revisionNo, scriptHash),
-            production = productionTarget(revision, settings, scenes, narration?.trackId),
+            production = productionTarget(revision, settings, scenes, narration?.reviewedTrackId),
         )
         return ProductionReview(
             content.topic, targets, approvedEvidence.id, script?.id,
@@ -174,14 +174,16 @@ class Productions(
 
     /** 음성은 승인에 묶이므로 [script] 가 없으면 계획도 없다. 계산만 하고 저장하지 않는다. */
     private fun findNarration(channelId: UUID, script: ScriptApproval?): Narration {
-        fun missing(reason: String) = Narration(null, listOf(ProductionProblem(null, reason)))
+        fun missing(reason: String) = Narration(null, null, listOf(ProductionProblem(null, reason)))
         if (script == null) return missing("대본을 먼저 승인하고 음성을 만들어야 합니다")
         return try {
-            narrations.findTrackId(channelId, script)?.let { Narration(it, emptyList()) }
-                ?: missing("승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다. 음성을 만들어야 합니다")
+            // 음성이 빠진 줄이 있을 때 본 해시로, 나중에 생긴 듣지 않은 음성을 승인하지 못하게 한다
+            narrations.findPlanned(channelId, script)
+                ?.let { Narration(it.trackId, it.trackId.takeIf { _ -> it.voiced }, emptyList()) }
+                ?: missing("승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다")
         } catch (rejected: NarrationPlanRejectedException) {
             Narration(
-                null,
+                null, null,
                 rejected.problems.map { ProductionProblem(it.sceneSeq, it.lineNo?.let { no -> "줄 $no: " }.orEmpty() + it.reason) },
             )
         }
