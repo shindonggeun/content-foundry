@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from cloud_supervisor_remote import Remote, command
-from cloud_supervisor_reporting import report_assignments
-from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, save, workspace
+from cloud_supervisor_reporting import report_assignments, report_table
+from cloud_supervisor_state import Store, SupervisorError, authorize, current_thread, journal, lock, rows, save, setting, workspace
 from codex_cloud_supervisor import Supervisor, launch_scheduler, options, worker_title
 from cloud_supervisor_schedule import assign, merge_open, refresh_workers
 
@@ -125,6 +125,31 @@ class SupervisorTest(unittest.TestCase):
             self.assertIsNone(report_assignments(self.new, 2))
         queue.assert_called_once()
         self.assertFalse(self.new.snapshot()["scheduler"]["assignment_reports"])
+
+    def test_assignment_summary_file_requires_utf8_and_preserves_korean(self):
+        self.prepare()
+        label_file = Path(self.temp.name) / "assignment-title.txt"
+        key = "summary:feat/be/1-job"
+        title = "최신 CI 통과 커밋 배포 및 격리 리허설"
+        label_file.write_bytes((title + "\n").encode("utf-8-sig"))
+        self.update("assignment-summary", "1", "--file", str(label_file))
+        label_file.write_bytes(b"\xff\x82")
+        self.assert_error("ASSIGNMENT_SUMMARY_ENCODING", self.update, "assignment-summary", "1", "--file", str(label_file))
+        label_file.write_bytes(b"Jenkins ?? CI ??\n")
+        self.assert_error("ASSIGNMENT_SUMMARY_INVALID", self.update, "assignment-summary", "1", "--file", str(label_file))
+        with self.store.connect(read_only=True) as db:
+            self.assertEqual(setting(db, key), title)
+
+    def test_report_ignores_old_corrupted_assignment_summary(self):
+        self.prepare()
+        self.assertEqual(self.old.tick("assign"), "SUBMITTED")
+        with self.store.connect() as db:
+            db.execute("INSERT INTO settings VALUES (?,?)", ("summary:feat/be/1-job", json.dumps("Jenkins ?? CI \ufffd")))
+            save(db, "scope:feat/be/1-job", "최신 CI 통과 커밋으로 배포를 검증한다. 배포는 가짜 환경에서 한다.")
+            table = report_table(db, [])
+        self.assertIn("최신 CI 통과 커밋으로 배포를 검증한다.", table)
+        self.assertNotIn("??", table)
+        self.assertNotIn("\ufffd", table)
 
     def test_scheduler_background_launch_and_explicit_continuous_mode(self):
         self.prepare()

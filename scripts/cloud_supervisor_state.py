@@ -171,7 +171,14 @@ def setting(db, key, default=None):
     return json.loads(row[0]) if row else default
 
 
+def valid_assignment_summary(value):
+    return (isinstance(value, str) and bool(value.strip()) and value.isprintable()
+            and "?" not in value and "\ufffd" not in value)
+
+
 def save(db, key, value):
+    if key.startswith("summary:") and not valid_assignment_summary(value):
+        raise SupervisorError("ASSIGNMENT_SUMMARY_INVALID", "작업명을 깨진 문자 없이 한 줄의 UTF-8 파일로 준비하세요.")
     db.execute("REPLACE INTO settings VALUES (?,?)", (key, json.dumps(value, ensure_ascii=False)))
 
 

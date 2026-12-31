@@ -12,7 +12,7 @@ from pathlib import Path
 
 from cloud_supervisor_remote import NO_CONSOLE_WINDOW, codex_cli
 from cloud_supervisor_reporting import report_after_assignment
-from cloud_supervisor_state import Store, authorize, journal, outcome, owner, recover, save, setting
+from cloud_supervisor_state import Store, authorize, journal, outcome, owner, recover, save, setting, valid_assignment_summary
 from codex_cloud_supervisor import (CADENCE, OCCUPIED, Supervisor, overlap, pending_worker_probe,
                                     safe_path, verify_branch)
 
@@ -325,8 +325,8 @@ def plan_jobs(sup, generation):
                            (n,branch,json.dumps(paths),time.time()))
             save(db, "scope:" + branch, item["task"][:1500])
             summary = item.get("summary")
-            if isinstance(summary, str) and summary.strip():
-                save(db, "summary:" + branch, summary[:92])
+            if valid_assignment_summary(summary):
+                save(db, "summary:" + branch, summary.strip()[:92])
         active_paths.extend(paths)
 
 
