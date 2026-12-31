@@ -71,7 +71,11 @@ object FakeRenderer {
             Scenario.REJECT_INPUT -> reject(out, "INPUT")
             Scenario.REJECT_CHECK -> reject(out, "CHECK")
             Scenario.REJECT_UNKNOWN -> reject(out, "OTHER")
-            Scenario.CRASH -> Runtime.getRuntime().halt(7)
+            Scenario.CRASH -> {
+                System.out.write("실행기가 죽었습니다\n".toByteArray())
+                System.out.flush()
+                Runtime.getRuntime().halt(7)
+            }
             Scenario.HANG -> {
                 Runtime.getRuntime().addShutdownHook(Thread { Thread.sleep(120_000) })
                 startChild(job, "sleep")

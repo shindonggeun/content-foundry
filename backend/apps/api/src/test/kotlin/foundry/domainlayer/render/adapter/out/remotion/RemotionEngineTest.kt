@@ -41,6 +41,7 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /** 실제 Remotion 은 부르지 않는다. 실행기와의 약속은 [FakeRenderer] 가 대신 지키거나 어긴다. */
@@ -134,6 +135,24 @@ class RemotionEngineTest {
     fun `이유를 모르거나 믿을 수 없는 결과는 받지 않는다`(scenario: Scenario, reason: String) {
         val failed = assertThrows(RenderFailedException::class.java) { engine().render(scenario) }
         assertTrue(failed.message!!.contains(reason), failed.message)
+    }
+
+    @Test
+    fun `이유를 모르는 실패는 실행기의 출력을 하나만 남긴다`() {
+        val kept = jobs.resolve("last-failure.log")
+        assertThrows(RenderRejectedException::class.java) { engine().render(Scenario.REJECT_INPUT) }
+        assertFalse(kept.exists())
+        repeat(2) { assertThrows(RenderFailedException::class.java) { engine().render(Scenario.CRASH) } }
+        assertEquals("실행기가 죽었습니다", kept.readText().trim())
+    }
+
+    /** 더 길면 Chromium 이 소켓을 만들지 못하고 죽는다. */
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `작업 폴더의 위치는 42바이트까지다`() {
+        fun settings(length: Int) = RemotionSettings(root, Path.of("/".padEnd(length, 'a')))
+        settings(42)
+        assertThrows(IllegalArgumentException::class.java) { settings(43) }
     }
 
     /** 링크를 따라가면 실행기가 고른 이 서버의 파일을 완성본으로 올린다. */
