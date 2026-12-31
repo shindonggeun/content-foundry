@@ -60,7 +60,7 @@ async function open(page: Page) {
       if (body.productionHash !== server.production) return fail(409, 'APPROVAL_STALE');
       if (server.off) return fail(409, 'JOB_STATE_CONFLICT');
       const jobId = randomUUID();
-      server.jobs.unshift({ jobId, channelId, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
+      server.jobs.unshift({ jobId, channelId, topicId: null, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
         actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
         lastErrorCode: null, nextRunAt: null, createdAt: at, updatedAt: at });
       Object.assign(server, { approved: true, state: 'RENDER_READY' });

@@ -34,7 +34,7 @@ const ALL = { topic: true, script: true, production: true };
 const bytes = (assetId: string) => `GET /api/v1/assets/${assetId}/content`;
 
 const render = (n: number, status: Job['status'], values: Partial<Job> = {}): Job => ({
-  jobId: uuid(700 + n), channelId: CHANNEL_ID, subjectType: 'REVISION', contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
+  jobId: uuid(700 + n), channelId: CHANNEL_ID, subjectType: 'REVISION', topicId: null, contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
   actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
   lastErrorCode: null, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', ...values,
 });
