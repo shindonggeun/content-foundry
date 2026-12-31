@@ -27,12 +27,12 @@ API, orchestrator, worker가 같은 방식으로 앱 포트와 다른 포트에�
 
 | 이름 | 종류 | 라벨 | 뜻 | 역할 |
 | --- | --- | --- | --- | --- |
-| `foundry_job_commands_total` | counter | `job_type`, `result`, `reason` | 받은 명령의 처리. `result`는 accepted·duplicate·ignored·error, `reason`은 무시한 이유(나머지는 none). `approval_stale`은 승인이 무효라 작업을 `BLOCKED`로 둔 것 | worker |
+| `foundry_job_commands_total` | counter | `job_type`, `result`, `reason` | 받은 명령의 처리. `result`는 accepted·held·duplicate·ignored·error, held는 정지한 채널이라 보류한 것, `reason`은 무시한 이유(나머지는 none). `approval_stale`은 승인이 무효라 작업을 `BLOCKED`로 둔 것 | worker |
 | `foundry_job_queue_wait_seconds` | timer | `job_type` | 명령을 만든 때부터 수락까지. 두 프로세스의 시계 차이가 들어간다 | worker |
 | `foundry_job_run_seconds` | timer | `job_type`, `outcome` | 작업 코드가 돈 시간. returned·threw·lease_lost | worker |
 | `foundry_job_heartbeats_total` | counter | `job_type`, `result` | lease 연장. extended·rejected·error | worker |
 | `foundry_job_completions_total` | counter | `job_type`, `result` | 결과 커밋. succeeded, 실패를 적은 상태인 retry_wait·failed·needs_reconciliation, 적기 직전에 lease를 잃은 lease_lost, 적었는지 모르는 error | worker |
-| `foundry_job_retries_total` | counter | `job_type` | 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도와 대조는 `audit_log`에서 센다 | orchestrator |
+| `foundry_job_retries_total` | counter | `job_type` | 때가 된 재시도에 새 명령을 낸 수. 정지해서 보류했다가 재개한 작업은 세지 않는다. 사람이 낸 재시도와 대조는 `audit_log`에서 센다 | orchestrator |
 | `foundry_job_lease_reclaimed_total` | counter | `job_type`, `result` | 만료된 lease를 회수한 수. `result`는 회수한 뒤의 상태인 ready·failed·needs_reconciliation | orchestrator |
 | `foundry_dead_letters_total` | counter | `consumer_role`, `reason`, `result` | 봉투에 결함이 있는 레코드. `reason`은 `dlt-reason` 헤더의 unsupported_version·envelope_invalid, `result`는 published·unconfirmed(broker 확인을 받지 못해 다시 받음) | worker, orchestrator |
 | `foundry_outbox_published_total` | counter | `result` | broker가 받은 수(acked)와 받지 못했거나 모르는 수(failed) | orchestrator |

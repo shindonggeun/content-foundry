@@ -55,7 +55,10 @@ function Loaded({ id }: { id: string }) {
       ]} />
       {lastErrorCode && <p className="break-all text-danger">오류 · {lastErrorCode}</p>}
       {lastErrorCode === 'APPROVAL_STALE' && <p>승인이 유효하지 않습니다. 현재 대본을 다시 검수하세요.</p>}
-      {nextRunAt && <p>자동 재시도 예정 · {localTime(nextRunAt)}</p>}
+      {nextRunAt && (lastErrorCode === 'PRODUCTION_PAUSED'
+        // 정지한 동안은 이 시각이 지나도 실행하지 않는다
+        ? <p>제작을 정지해 미룬 작업입니다. 정지를 풀면 이어서 실행합니다.</p>
+        : <p>자동 재시도 예정 · {localTime(nextRunAt)}</p>)}
       {notSent && <p role="alert">실행 조건을 다시 확인하지 못했거나 조건이 바뀌어 요청을 보내지 않았습니다.</p>}
       {before && <p role="alert">요청 당시 {statuses[before.status]} (명령 {before.dispatchGeneration}) → 현재 {statuses[status]} (명령 {dispatchGeneration})</p>}
       {jobActions.map(action => {

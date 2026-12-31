@@ -74,6 +74,7 @@ sequenceDiagram
 | 작업이 `READY`가 아님 | `IGNORED` `JOB_NOT_READY` |
 | 대상이 revision이고, 작업에 적힌 승인이 지금 [유효한 승인](contracts.md#대본-승인)이 아님 | `IGNORED` `APPROVAL_STALE`. 작업은 `BLOCKED`, `last_error_code`는 `APPROVAL_STALE` |
 | 남은 시도가 없음 | `IGNORED` `ATTEMPTS_EXHAUSTED` |
+| 전체나 그 채널의 자동 제작을 [정지함](production-pause-policy.md) | `IGNORED` `PRODUCTION_PAUSED`. 작업은 [보류](#정지한-채널의-명령) |
 | 그 밖 | `ACCEPTED`. 작업은 `RUNNING`, 시도 번호 +1, lease 60초 |
 
 같은 role과 `eventId`의 inbox가 이미 있으면 아무것도 쓰지 않고 offset만 확정한다. 작업 입력은 `jobs.input`에서 읽는다.
@@ -85,6 +86,17 @@ sequenceDiagram
 - 콘텐츠는 잠그지 않는다. 작업을 이미 잠갔으므로 여기에서 콘텐츠를 잠그면 `contents`, `jobs` 순서를 지키는 쪽과 교착이 생긴다. 읽은 직후에 커밋된 편집은 수락한 뒤의 편집과 같다. 근거 승인도 잠그지 않고 읽으므로 같다.
 - 작업을 만드는 쪽이 콘텐츠를 잠가도 근거의 반려, 새 조사 회차, 원문 읽기, 만료는 막지 못한다. 만들자마자 무효인 작업은 여기에서 막힌다.
 - 수락한 뒤의 편집, 반려, 근거 승인의 만료는 실행 중인 작업을 멈추지 않는다. 외부에 요청을 보내는 handler는 보내기 직전에, 결과를 콘텐츠에 붙이는 handler는 저장하는 트랜잭션에서 콘텐츠를 잠근 뒤 승인을 다시 확인해야 한다. 줄 음성은 보내기 직전에 확인한다. 나머지는 그 handler를 만드는 이슈(#46, #48)가 넣는다.
+
+### 정지한 채널의 명령
+
+정지한 채널의 명령을 확정하지 않고 다시 받으면 같은 파티션 뒤에 있는 다른 채널의 명령까지 재개를 기다린다. 그래서 작업을 DB에 보류하고 확정한다([ADR-093](decisions.md)).
+
+- **보류**: inbox 기록과 작업의 `RETRY_WAIT`, `last_error_code = PRODUCTION_PAUSED`, 60초 뒤의 `next_run_at`을 한 트랜잭션에 커밋한 뒤 ACK한다. 시도와 generation은 그대로이고 자리를 바로 돌려준다. 새 명령을 내지 않으므로 outbox에는 쓰지 않는다. 하나라도 쓰지 못하면 모두 되돌리고 같은 명령을 다시 받는다.
+- **재개**: 재개하면 [다시 시도 스캔](#복구-스캔)이 다른 재시도처럼 generation을 올려 새 명령을 한 번 낸다. 보류한 명령이 다시 와도 inbox가 막는다. 정지한 지 1분이 안 돼 재개하면 보류한 때부터 60초가 지나야 이어진다.
+- **판정 순서**: 작업을 잠근 뒤 정지의 공유 잠금을 얻고 읽는다. 정지나 재개와 겹치면 먼저 커밋한 쪽을 따른다. 승인 무효와 낡은 명령은 정지보다 먼저 가리므로, 정지 중에도 `BLOCKED`와 무시로 끝난다. 보류한 사이 승인이 무효가 되면 재개한 뒤의 명령에서 막는다.
+- **보류하지 않는 것**: 실행 중인 작업은 끝까지 가고, 새 공급사 요청만 [제출 직전](production-pause-policy.md)에 막힌다. `NEEDS_RECONCILIATION`은 `READY`가 아니라서 이 길로 오지 않는다. 정지 중에 lease가 만료된 외부 작업도 보류하지 않고 사람에게 맡긴다.
+- 보류한 작업의 첫 실행은 generation이 1이 아니다. 줄 음성과 장면 작업은 generation이 1보다 크면 앞 요청을 확인하므로, 사용량을 모르는 요청의 파일을 저장하지 못했을 때 `RETRY_WAIT` 대신 `NEEDS_RECONCILIATION`이 된다. 다시 사지 않는 쪽이라 그대로 둔다.
+- **배포**: `orchestrator`를 worker보다 먼저 바꾸고, 되돌릴 때는 worker부터 되돌린다. 이전 `orchestrator`는 정지를 보지 않고 60초마다 새 명령을 내, 정지한 동안 작업마다 outbox와 inbox 행이 1분에 하나씩 늘고 `FoundryJobRetriesSurge`가 울린다. 두 번 실행되거나 시도를 쓰지는 않는다. 이전 worker는 지금까지처럼 ACK하지 않고 기다린다.
 
 ### 실행과 완료
 
@@ -127,12 +139,13 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 
 | 스캔 | 주기 | 대상 | 바뀌는 상태 |
 | --- | --- | --- | --- |
-| 다시 시도 | 5초 | `RETRY_WAIT`이고 `next_run_at`이 지남 | `READY`, generation +1, 새 명령 |
+| 다시 시도 | 5초 | `RETRY_WAIT`이고 `next_run_at`이 지났고, 전체와 그 채널을 정지하지 않음 | `READY`, generation +1, 새 명령 |
 | lease 회수 | 5초 | `RUNNING`이고 `lease_until`이 지남 | 외부 효과가 있으면 `NEEDS_RECONCILIATION`, 시도를 다 썼으면 `FAILED`와 `JOB_FAILED`, 나머지는 `READY`, generation +1, 새 명령 |
 | 채널 정지 | 5초 | 같은 오류가 이어지거나 결과 불명이 쌓인 채널 | 작업은 바꾸지 않고 채널만 [정지](production-pause-policy.md#스스로-정지하는-기준)한다 |
-| 잃은 결합 | 60초 | 필요한 작업이 모두 `SUCCEEDED`가 된 지 5분이 지났는데 `WAITING_DEPENDENCY` | `READY`, 새 명령. generation은 그대로 |
+| 잃은 결합 | 60초 | 필요한 작업이 모두 `SUCCEEDED`가 된 지 5분이 지났는데 `WAITING_DEPENDENCY`이고, 전체와 그 채널을 정지하지 않음 | `READY`, 새 명령. generation은 그대로 |
 
 - 작업은 한 번에 20개씩 `FOR UPDATE SKIP LOCKED`로 잡는다. 프로세스가 여럿이어도 한 작업은 한 번만 바뀌고, 다른 트랜잭션이 잡은 작업은 다음 주기로 넘어간다. 묶음이 가득 차면 쉬지 않고 이어서 찾는다.
+- 정지한 채널의 작업은 20개를 세기 전에 뺀다. 아무리 많아도 다른 채널의 복구를 밀어내지 않는다. 다만 때가 된 보류 작업은 스캔마다 읽고 건너뛴다. lease 회수는 정지해도 계속한다. 멈추면 결과를 모르는 외부 요청이 사람에게 보이지 않는다. 회수나 결과 이벤트가 연 작업의 명령은 worker가 보류한다.
 - 회수한 시도는 `outcome`과 오류 코드를 `LEASE_EXPIRED`로 닫는다. 열린 시도가 하나가 아니면 ERROR 로그에 작업 ID를 남기고 회수는 계속한다. 예외를 던지면 어긋난 작업 하나가 매번 묶음을 되돌려 다른 작업까지 회수하지 못한다.
 - 이벤트를 넣지 못하면 묶음 전체를 되돌리고 그 작업의 ID를 ERROR 로그에 남긴다. 다음 주기에도 같은 작업이 막으므로 이 ID로 원인을 찾는다.
 - 만료와 시각은 `CURRENT_TIMESTAMP`로 비교한다. 트랜잭션을 시작한 시각이라 늦게 잡을 뿐 일찍 잡지 않는다. `clock_timestamp()`는 부를 때마다 달라 인덱스의 범위 조건이 되지 못하고, 부분 인덱스에 든 `RUNNING`이나 `RETRY_WAIT` 행을 모두 읽어 거른다. 기다리지 않고 잠그므로 [실행과 완료](#실행과-완료)의 "조건"이 막는 문제도 생기지 않는다.

@@ -186,7 +186,7 @@ class MetricLabelsTest @Autowired constructor(private val workflow: Workflow) {
             ),
             "result" to setOf(
                 "processed", "skipped", "accepted", "duplicate", "ignored", "error", "extended", "rejected",
-                "succeeded", "lease_lost", "acked", "failed",
+                "held", "succeeded", "lease_lost", "acked", "failed",
                 "retry_wait", "needs_reconciliation", "ready", "published", "unconfirmed",
             ),
             "reason" to labels(IgnoreReason.entries) + labels(DeadLetterReason.entries) + "none",
