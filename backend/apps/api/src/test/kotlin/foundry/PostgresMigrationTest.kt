@@ -35,7 +35,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -605,6 +605,34 @@ class PostgresMigrationTest @Autowired constructor(
         jdbc.sql("UPDATE $schema.quota_pools SET app_limit = 500000 WHERE unit = 'CHARACTERS'").update()
         migrate("33")
         assertEquals(1, jdbc.count("$schema.quota_pools WHERE unit = 'IMAGES' AND app_limit = 500001"))
+    }
+
+    /** V34 는 있던 두 테이블에 UNIQUE 를 더한다. 같은 주제의 콘텐츠 둘과 회차를 넘어 이어 쓴 주장이 걸리지 않아야 한다. */
+    @Test
+    fun `contents and research written by the previous version still fit after V34`() = inSchema { schema, migrate ->
+        migrate("33")
+        val claim = UUID.randomUUID()
+        lateinit var channel: UUID
+        lateinit var topic: UUID
+        fun writePrevious(vararg researchRevisions: Int) = using(schema) {
+            repeat(2) { revision(channel, contentRow(channel, topic).let { insert("contents", it); it["id"] as UUID }) }
+            researchRevisions.forEach { number ->
+                val pack = mapOf("channel_id" to channel, "topic_id" to topic, "research_revision" to number)
+                insert("claim_packs", pack)
+                val fact = pack + mapOf("claim_version" to 1, "statement" to "주장", "scope" to "범위", "claim_type" to "FACT")
+                insert("claim_pack_claims", fact + mapOf("claim_position" to 1, "claim_id" to claim))
+                insert("claim_pack_claims", fact + mapOf("claim_position" to 2, "claim_id" to UUID.randomUUID()))
+                insert("claim_pack_seals", pack)
+            }
+        }
+        using(schema) {
+            channel = channel()
+            topic = topic(channel)
+        }
+        writePrevious(1, 2)
+        migrate("34")
+        writePrevious(3)
+        assertEquals(4 to 6, jdbc.count("$schema.contents") to jdbc.count("$schema.claim_pack_claims"))
     }
 
     @Test
