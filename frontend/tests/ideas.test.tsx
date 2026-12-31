@@ -63,6 +63,18 @@ it('실제 0점과 미확인을 구별하고 외부 HTML과 잘못된 주소는 
   expect(review.querySelector('script, a')).toBeNull();
 });
 
+it('주제가 만들어진 후보에서만 근거 확인으로 간다', async () => {
+  const { user, routes } = setup();
+  await user.click(await screen.findByRole('button', { name: /밤하늘의 별/ }));
+  await screen.findByRole('button', { name: '선택' });
+  expect(screen.queryByRole('link', { name: '근거 확인' })).toBeNull();
+  routes[`POST ${detail}/select`] = () => reply(200, { ...candidate, status: 'SELECTED', topicId: CHANNEL_ID });
+  routes['GET ' + detail] = () => reply(200, { candidate: { ...candidate, status: 'SELECTED', topicId: CHANNEL_ID }, signals: [] });
+  await user.click(screen.getByRole('button', { name: '선택' }));
+  expect((await screen.findByRole('link', { name: '근거 확인' })).getAttribute('href'))
+    .toBe(`/topics/research?id=${CHANNEL_ID}&candidate=${id}`);
+});
+
 it('다른 채널 후보와 상세 응답은 표시하지 않고 변경도 허용하지 않는다', async () => {
   const { user, routes } = setup();
   const foreign = { ...candidate, channelId: id, question: '다른 채널의 글' };

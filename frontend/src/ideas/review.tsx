@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { decide, getCandidate, type Candidate, type Decision } from '@/api/topics';
 import { ErrorNotice } from '@/components/error-notice';
@@ -67,6 +68,7 @@ export function Review({ writing, channel, id, close, reuse }: Props) {
       {change.error && <ErrorNotice error={change.error} />}
       {status === 'SELECTED' && <p className="text-sm text-muted">이 후보로 주제가 만들어졌습니다. 주제 승인은 별도입니다.</p>}
       {status === 'REJECTED' && topicId && <p>주제와 함께 제외되어 보류로 되돌릴 수 없습니다.</p>}
+      {topicId && <Link href={`/topics/research?id=${topicId}&candidate=${id}`} className={button}>근거 확인</Link>}
       {changed && <p role="alert">후보 상태가 바뀌어 제외하지 않았습니다. 다시 확인하세요.</p>}
       {confirm !== version(candidate) && <div className="flex flex-wrap gap-2 border-t border-line pt-4">
         {(status === 'OPEN' || status === 'HOLD') &&
