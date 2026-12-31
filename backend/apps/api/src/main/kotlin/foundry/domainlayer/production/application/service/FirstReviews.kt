@@ -61,6 +61,15 @@ class ReviewedTargets(
 /** [finished] 면 완성본이 있다. 완성본을 적고 작업을 끝내기 전에 멈추면 [job] 은 실패로 남을 수 있다. */
 class AcceptedProduction(val production: Production, val job: Job, val finished: Boolean)
 
+/**
+ * 지금 확인하면 승인할 것과 지금 제작.
+ * @param acceptanceOn 이 환경이 접수를 받는지. 받는 환경에서도 제작을 정지했으면 접수하지 않는다
+ */
+class FirstReviewView(val review: ProductionReview, val current: CurrentProduction?, val acceptanceOn: Boolean)
+
+/** 콘텐츠의 지금 제작. [valid] 가 아니면 확인한 뒤 내용이나 승인이 바뀌어 더 진행하지 않는다. [job] 은 마지막 합성 작업이다. */
+class CurrentProduction(val production: Production, val valid: Boolean, val finished: Boolean, val job: Job)
+
 /** 1차 확인을 보여 주고 접수한다(ADR-087). */
 @Service
 @Profile("api")
@@ -86,7 +95,15 @@ class FirstReviews(
      * @throws ApprovalStaleException 유효한 근거 승인이 없다
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun get(actor: Actor, contentId: UUID): ProductionReview = review(actor, contents.get(actor, contentId))
+    fun get(actor: Actor, contentId: UUID): FirstReviewView {
+        val content = contents.get(actor, contentId)
+        val review = review(actor, content)
+        val current = productions.findCurrent(content.channelId, contentId)?.let {
+            // 제작과 첫 작업은 한 트랜잭션에 적는다
+            CurrentProduction(it, productions.peekStop(it) == null, rendering.isFinished(it), jobsOf(it).last())
+        }
+        return FirstReviewView(review, current, acceptance.isOn())
+    }
 
     /**
      * 네 승인, 제작, 합성 작업과 명령을 한 트랜잭션에 적는다. 하나라도 본 것과 다르면 아무것도 적지 않는다.

@@ -91,7 +91,7 @@ class Productions(
             production = productionTarget(revision, settings, scenes),
         )
         return ProductionReview(
-            targets, approvedEvidence.id, script?.id,
+            content.topic, targets, approvedEvidence.id, script?.id,
             topicApprovalId = findApproval(channelId, FirstReviewSubject.TOPIC, targets.topic),
             productionApprovalId = findApproval(channelId, FirstReviewSubject.PRODUCTION, targets.production),
             settingsVersion = script?.productionSettings?.version ?: current.version,
@@ -121,8 +121,13 @@ class Productions(
      */
     @Transactional(propagation = Propagation.MANDATORY)
     fun findStop(production: Production): ProductionStop? {
+        lock(production.channelId, production.contentId)
+        return peekStop(production)
+    }
+
+    /** 잠그지 않는 [findStop]. 읽은 뒤에 바뀔 수 있어 보여 줄 때만 쓴다. */
+    fun peekStop(production: Production): ProductionStop? {
         val channelId = production.channelId
-        lock(channelId, production.contentId)
         // 현재 revision 이 아니면 유효한 대본 승인도 없다
         val script = scripts.findEffective(channelId, production.revisionId)?.takeIf { it.id == production.approvals.script }
         val settings = script?.productionSettings?.values ?: return ProductionStop.APPROVAL_STALE

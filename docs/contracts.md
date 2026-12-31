@@ -206,9 +206,11 @@
 
 ### 1차 확인의 접수
 
-`GET /api/v1/contents/{contentId}/first-review`가 주제, 근거, 대본, 제작의 버전과 해시, 지금 유효한 승인, 제작 설정, 완성본을 만들 수 없는 이유(`problems`)를 준다. `scenes`는 해시에 든 장면 영상이다. 화면이 재생해 준 영상과 `assetId`가 다르면 다시 보여 준다. 화면은 이 값을 사람에게 보여 준 뒤 그대로 `POST /api/v1/contents/{contentId}/first-approvals`에 보낸다. 접수하기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. 설계는 [1차 확인의 접수](first-approval-production-plan.md#1차-확인의-접수)에 있다.
+`GET /api/v1/contents/{contentId}/first-review`가 주제, 근거, 대본, 제작의 버전과 해시, 지금 유효한 승인, 제작 설정, 완성본을 만들 수 없는 이유(`problems`)를 준다. `topic`의 `title`과 `brief`는 주제의 해시가 묶은 글이다. `scenes`는 해시에 든 장면 영상이다. 화면이 재생해 준 영상과 `assetId`가 다르면 다시 보여 준다. 화면은 이 값을 사람에게 보여 준 뒤 그대로 `POST /api/v1/contents/{contentId}/first-approvals`에 보낸다. 접수하기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. 설계는 [1차 확인의 접수](first-approval-production-plan.md#1차-확인의-접수)에 있다.
 
 - 조회는 채널의 멤버면 할 수 있다. 접수는 근거와 대본을 모두 승인할 수 있는 역할만 할 수 있다.
+- `currentProduction`은 가장 새 제작이다. `valid`는 접수한 네 승인이 지금도 유효한지이고 합성이 보는 판정과 같다. 접수한 뒤 근거의 승인이 새 것으로 바뀌면 `false`다. 주장을 연결하지 않은 대본이면 이때 네 대상의 `approvalId`가 모두 있을 수 있다. 근거의 유효한 승인이 없으면 조회가 409라 지금 제작도 주지 않는다. `valid`여도 콘텐츠가 `ASSETS_PENDING`으로 돌아갔으면 다시 접수할 때 앞의 완성본을 쓰지 않고 새로 만든다.
+- `acceptanceEnabled`가 `false`면 접수를 켜지 않은 환경이고, 새 합성 작업이 필요한 접수는 받지 않는다. `true`인데 접수가 409 `JOB_STATE_CONFLICT`면 제작을 정지한 것이다.
 - `productionHash`는 음성 방식, 자막 모양, 장면마다 연결한 영상과 목소리 확인을 묶는다. 하나라도 바뀌면 409 `APPROVAL_STALE`이고 다시 조회한다.
 - 유효한 승인은 새로 적지 않는다. 대본이 검수를 기다리거나 승인이 무효가 됐으면 `productionSettingsVersion`의 설정으로 함께 승인한다. 근거는 `approveEvidence`로 먼저 승인한다.
 - 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 제작 정지 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.

@@ -6173,11 +6173,9 @@ components:
     FirstReview:
       type: object
       additionalProperties: false
-      required: [topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems]
+      required: [topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, currentProduction, acceptanceEnabled]
       properties:
-        topic:
-          description: 주제의 제목과 설명. subjectVersion 은 언제나 1 이다
-          $ref: '#/components/schemas/FirstReviewTarget'
+        topic: { $ref: '#/components/schemas/FirstReviewTopic' }
         evidence:
           description: 근거 승인을 받은 조사 회차. subjectId 는 주제, subjectVersion 은 회차 번호다. approvalId 는 언제나 있다
           $ref: '#/components/schemas/FirstReviewTarget'
@@ -6216,6 +6214,40 @@ components:
             properties:
               sceneNo: { description: 1 부터 센 장면 번호. 제작 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
               reason: { type: string }
+        currentProduction:
+          description: 이 콘텐츠의 가장 새 제작. 접수한 적이 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/CurrentProduction'
+            - type: 'null'
+        acceptanceEnabled: { description: 이 환경이 1차 확인의 접수를 받는지. false 면 새 합성 작업이 필요한 접수는 나머지 검사를 모두 통과해도 409 JOB_STATE_CONFLICT 다. true 인데 그렇게 거절하면 제작을 정지한 것이다, type: boolean }
+    FirstReviewTopic:
+      type: object
+      additionalProperties: false
+      required: [subjectId, subjectVersion, subjectHash, approvalId, title, brief]
+      properties:
+        subjectId: { $ref: '#/components/schemas/Uuid' }
+        subjectVersion: { description: 언제나 1 이다, type: integer, minimum: 1 }
+        subjectHash: { description: title 과 brief 를 묶은 해시, $ref: '#/components/schemas/Sha256' }
+        approvalId:
+          description: 이 내용을 승인한 유효한 마지막 결정. 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        title: { type: string }
+        brief: { description: 주제의 설명. 적지 않았으면 null, type: [string, 'null'] }
+    CurrentProduction:
+      type: object
+      additionalProperties: false
+      required: [productionId, productionNo, valid, finished, jobId, jobStatus]
+      properties:
+        productionId: { $ref: '#/components/schemas/Uuid' }
+        productionNo: { description: 콘텐츠마다 1 부터 오르는 제작 번호, type: integer, minimum: 1 }
+        valid: { description: 접수한 네 승인이 지금도 유효한지. false 면 합성이 더 진행하지 않고, 완성본이 있어도 지금 승인의 것이 아니다. true 여도 콘텐츠가 ASSETS_PENDING 이면 앞의 완성본을 쓰지 않고 다시 접수해야 한다, type: boolean }
+        finished: { description: 이 제작의 완성본이 있는지. true 면 jobStatus 로 진행을 판단하지 않는다, type: boolean }
+        jobId: { description: 완성본을 합성하는 마지막 작업, $ref: '#/components/schemas/Uuid' }
+        jobStatus:
+          description: 답한 때의 상태
+          $ref: '#/components/schemas/JobStatus'
     FirstReviewTarget:
       type: object
       additionalProperties: false
