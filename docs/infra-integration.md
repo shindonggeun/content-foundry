@@ -501,6 +501,8 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
 
+V42도 스위치와 관계없이 새 버전의 API가 적용한다. 새 테이블 `research_runs`만 만들지만 커밋할 때까지 `jobs`, `topics`, `claim_pack_seals`, `conversations`, `conversation_messages`, `users`의 쓰기가 기다린다. 읽기는 막지 않는다. 잠금 하나를 5초 넘게 기다리거나 이전 앱의 요청과 교착하면 되돌리고 API가 뜨지 않으므로 다시 기동한다. 되돌릴 때는 이전 이미지를 배포하고 테이블은 남긴다. 이전 앱의 쓰기는 그대로 들어간다. V42를 모르는 버전이 접수한 조사 작업에는 실행 행이 없어 [실행 목록](contracts.md#조사-실행의-조회)에 나오지 않는다. 그런 작업은 접수를 켜기 전에 모두 닫는다.
+
 ### 작업 역할 되돌리기
 
 orchestrator를 마지막 가까이에 되돌린다. 새 버전이 만든 이벤트가 남은 채로 이전 orchestrator를 띄우면, 모르는 종류를 넘기고 다시 처리하지 않아 후속 작업이 멈춘 채 남는다.

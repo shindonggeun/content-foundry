@@ -63,7 +63,7 @@ import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-/** P2-57. 주제의 조사 작업을 접수하고 조회한다. 조사할 handler 는 아직 없어 작업을 실행하지 않는다. V41 의 제약은 PostgresMigrationTest 가 본다. */
+/** P2-57, P2-60. 주제의 조사 작업을 접수하고 조회한다. 조사할 handler 는 아직 없어 작업을 실행하지 않는다. V41 의 제약은 PostgresMigrationTest 가 본다. */
 @PostgresApiTest
 @Timeout(60)
 class ResearchJobApiPostgresTest @Autowired constructor(
@@ -81,11 +81,12 @@ class ResearchJobApiPostgresTest @Autowired constructor(
     private val topic = newTopic(port, session, channel)
 
     @Test
-    fun `a request leaves one job, its command and its audit`() {
+    fun `a request leaves one job, its command, its run and its audit`() {
         save(3)
         val key = randomKey()
         val before = topicStatus()
-        val response = start(version = 3, key = key, session = member("EDITOR"))
+        val editor = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, "EDITOR") }
+        val response = start(version = 3, key = key, session = editor.openSession(port))
         val accepted = response.json("JobAccepted", 202)
         val job = response.jobId()
         assertEquals(listOf("READY", "/api/v1/jobs/$job"), listOf("status", "statusUrl").map { accepted[it].asString() })
@@ -97,6 +98,12 @@ class ResearchJobApiPostgresTest @Autowired constructor(
             "type" to "TOPIC_RESEARCH", "revision_id" to null, "script_approval_id" to null,
         )
         assertEquals(expected, expected.mapValues { (name, _) -> row[name] })
+        val run = jdbc.sql("SELECT * FROM research_runs WHERE id = ?").param(job).query().singleRow().filterValues { it != null }
+        val first = mapOf(
+            "id" to job, "channel_id" to channel, "topic_id" to topic, "base_research_revision" to 3, "started_by" to "USER",
+            "requested_by" to editor.id, "stage" to "COLLECT", "rewrite_count" to 0,
+        ) + listOf("created_at", "updated_at").associateWith { row["created_at"] }
+        assertEquals(first, run)
         assertEquals(1, jdbc.count("audit_log WHERE action = 'JOB_REQUESTED' AND entity_id = ?", job))
         val stored = "idempotent_requests WHERE channel_id = ? AND operation = 'startResearchJob' AND id::text = ?"
         val input = Contracts.json.readTree("${row["input"]}")
@@ -244,7 +251,7 @@ class ResearchJobApiPostgresTest @Autowired constructor(
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["jobs", "outbox_events", "audit_log"])
+    @ValueSource(strings = ["jobs", "outbox_events", "audit_log", "research_runs"])
     fun `a failed write leaves nothing and the key can be reused`(table: String) {
         val key = randomKey()
         jdbc.whileFailing("INSERT", table, "NEW.channel_id = '$channel'") { assertError(500, "INTERNAL_ERROR", start(key = key)) }
@@ -317,6 +324,8 @@ class ResearchJobApiPostgresTest @Autowired constructor(
         assertEquals(false to "NEEDS_RECONCILIATION", shown["allowed"].asBoolean() to shown["reasonCode"].asString())
         reconcile(job, "REDISPATCH", "FAILED").json("JobAccepted", 202)
         assertEquals(2, jdbc.count("outbox_events WHERE job_id = ? AND event_type = 'TOPIC_RESEARCH_REQUESTED'", job))
+        // 다시 연 작업은 앞의 실행을 이어 간다
+        assertEquals(1, jdbc.count("research_runs WHERE topic_id = ?", topic))
     }
 
     /** 승인을 확인할 revision 이 없어도 worker 가 수락한다. 실행 중에 취소하거나 lease 를 잃으면 사람이 대조할 때까지 열려 있다. */
@@ -488,6 +497,7 @@ class ResearchJobApiPostgresTest @Autowired constructor(
     /** 이 채널에 접수된 조사의 수. 거절한 요청은 멱등 기록도 남기지 않는다. */
     private fun assertRecorded(expected: Int) {
         assertEquals(expected, jdbc.count("jobs WHERE channel_id = ? AND type = 'TOPIC_RESEARCH'", channel))
+        assertEquals(expected, jdbc.count("research_runs WHERE channel_id = ?", channel))
         assertEquals(expected, jdbc.count("outbox_events WHERE channel_id = ?", channel))
         assertEquals(expected, jdbc.count("audit_log WHERE channel_id = ? AND action = 'JOB_REQUESTED'", channel))
         assertEquals(expected, jdbc.count("idempotent_requests WHERE channel_id = ? AND operation = 'startResearchJob'", channel))

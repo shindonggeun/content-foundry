@@ -464,6 +464,16 @@ class ApiErrorContractTest @Autowired constructor(
     fun `job list parameters are checked`(query: String, path: String) =
         assertError(400, "VALIDATION_FAILED", get("/api/v1/channels/${UUID.randomUUID()}/jobs?$query"), path)
 
+    @ParameterizedTest
+    @CsvSource(
+        "1-1-1-1-1, '', topicId",
+        "00000000-0000-4000-8000-000000000001, limit=0, limit",
+        "00000000-0000-4000-8000-000000000001, limit=101, limit",
+        "00000000-0000-4000-8000-000000000001, cursor=1, cursor",
+    )
+    fun `research run list parameters are checked`(topic: String, query: String, path: String) =
+        assertError(400, "VALIDATION_FAILED", get("/api/v1/topics/$topic/research-runs?$query"), path)
+
     /** EventSource 가 보내는 Accept 는 오류 본문의 형식을 바꾸지 않는다. */
     @Test
     fun `a malformed content is refused before the stream opens`() {

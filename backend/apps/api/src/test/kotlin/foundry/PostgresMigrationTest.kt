@@ -37,7 +37,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -639,6 +639,137 @@ class PostgresMigrationTest @Autowired constructor(
         assertEquals(
             listOf(2, 2), listOf("CHANNEL", "REVISION").map { jdbc.count("$schema.jobs WHERE topic_id IS NULL AND subject_type = ?", it) },
         )
+    }
+
+    /** 작업의 종류와 주제, 회차가 실행과 같은지는 DB 가 보지 않는다. 접수가 작업에서 옮겨 적는다. */
+    @Test
+    fun `research runs keep to their channel, conversation and revision`() {
+        val run = Research()
+        val other = Research()
+        run.rejected("pkey", "id" to run.insert())
+        run.rejected("job_fk", "id" to UUID.randomUUID())
+        run.rejected("job_fk", "id" to other.job())
+        run.rejected("topic_fk", "topic_id" to other.topic)
+        run.rejected("requested_by_fkey", "requested_by" to UUID.randomUUID())
+        run.rejected("base", "base_research_revision" to -1)
+        run.rejected("started_by", "started_by" to "SYSTEM")
+        listOf("requested_by", "started_by", "stage", "base_research_revision").forEach {
+            assertRejected("null value in column \"$it\"") { insert("research_runs", run.row() + (it to null)) }
+        }
+
+        run.rejected("conversation_fk", "conversation_id" to other.conversation)
+        // 대화가 비면 메시지의 FK 는 보지 않는다
+        val sibling = Research(run.channel)
+        val columns = mapOf("open_message" to run.waiting(), "claims_message" to emptyMap(), "draft_message" to emptyMap())
+        columns.forEach { (name, waiting) ->
+            val told = arrayOf("conversation_id" to run.conversation, *waiting.toList().toTypedArray())
+            run.rejected("messages", *told, "conversation_id" to null, "${name}_id" to run.answer)
+            run.rejected("${name}_fk", *told, "${name}_id" to UUID.randomUUID())
+            run.rejected("${name}_fk", *told, "${name}_id" to sibling.answer)
+            run.rejected("${name}_fk", *told, "${name}_id" to other.answer)
+        }
+        run.insert("conversation_id" to run.conversation)
+        run.rejected("conversation_key", "conversation_id" to run.conversation)
+
+        // 회차 1 은 다른 주제에만 있다
+        sibling.save()
+        run.rejected("revision_fk", "research_revision" to 1)
+        run.rejected("revision", "research_revision" to 0)
+        run.rejected("revision", "research_revision" to 2)
+        run.rejected("revision", "base_research_revision" to 1, "research_revision" to 1)
+    }
+
+    /** CHECK 는 결과가 NULL 이면 통과시킨다. 빈 값마다 새지 않는지 본다. */
+    @Test
+    fun `research run states agree`() {
+        val run = Research()
+        run.save()
+        listOf("", "C", "collect", "검색 중").forEach { run.rejected("format", "stage" to it) }
+        run.rejected("format", *run.held("https://news.example"))
+        run.rejected("rewrites", "rewrite_count" to -1)
+        run.rejected("rewrites", "rewrite_count" to 3)
+
+        val told = "conversation_id" to run.conversation
+        run.rejected("open", told, "open_message_id" to run.answer)
+        run.rejected("open", told, "open_generation" to 1)
+        run.rejected("open", told, "open_message_id" to run.answer, "open_generation" to 0)
+
+        run.rejected("outcome", "outcome" to "FAILED", "ended_at" to EPOCH)
+        run.rejected("ended", "ended_at" to EPOCH)
+        run.rejected("ended", "hold_reason" to "TOPIC_CLOSED")
+        run.rejected("ended", "held_claims" to HELD_CLAIMS)
+        run.rejected("ended", *run.held("TOPIC_CLOSED"), "ended_at" to null)
+        run.rejected("ended", *run.held("TOPIC_CLOSED"), "hold_reason" to null)
+        run.rejected("ended", *run.held("TOPIC_CLOSED"), told, *run.waiting().toList().toTypedArray())
+        run.rejected("ended", *run.completed(), "ended_at" to null)
+        run.rejected("ended", *run.completed(), "hold_reason" to "TOPIC_CLOSED")
+        run.rejected("ended", *run.completed(), "held_claims" to HELD_CLAIMS)
+
+        // 마친 단계와 완료는 언제나 함께 있다
+        run.rejected("completed", "stage" to "DONE")
+        run.rejected("completed", *run.held("TOPIC_CLOSED"), "stage" to "DONE")
+        run.rejected("completed", *run.completed(), "stage" to "DRAFT")
+        listOf("claims_message_id", "research_revision", "draft_message_id").forEach {
+            run.rejected("completed", *run.completed(), it to null)
+        }
+
+        run.rejected("held_claims", *run.held("UNSUPPORTED_CLAIMS"))
+        listOf("null", "{}", "[]", "\"주장\"", (0..100).joinToString(",", "[", "]")).forEach {
+            run.rejected("held_claims", *run.held("UNSUPPORTED_CLAIMS"), "held_claims" to Json(it))
+            run.rejected("held_claims", *run.held("RESEARCH_CHANGED"), "held_claims" to Json(it))
+        }
+        listOf(run.held("UNSUPPORTED_CLAIMS", HELD_CLAIMS), run.held("RESEARCH_CHANGED"), run.completed()).forEach { run.insert(*it) }
+    }
+
+    /** 요청을 보내고 받고, 한 번 다시 쓰고, 회차를 저장하고, 초안까지 마친다. 끝난 뒤에는 아무것도 바뀌지 않는다. */
+    @Test
+    fun `a research run moves forward and is fixed once it ended`() {
+        val run = Research()
+        val id = run.insert()
+        val fixed = "append-only table: research_runs"
+        fun update(set: String, vararg values: Any?) =
+            jdbc.sql("UPDATE research_runs SET $set WHERE id = ?").params(listOf(*values, id)).update()
+        val other = Research(run.channel)
+        listOf(
+            "id" to other.job(), "topic_id" to other.topic, "base_research_revision" to 1, "started_by" to "SCHEDULE",
+            "requested_by" to user(), "created_at" to EPOCH,
+        ).forEach { (column, value) -> assertRejected(fixed) { update("$column = ?", value) } }
+        assertRejected(fixed) { update("channel_id = ?", Research().channel) }
+
+        val answer = run.answer
+        val send = "open_message_id = ?, open_generation = ?"
+        assertEquals(1, update("conversation_id = ?, $send", run.conversation, answer, 1))
+        val received = "claims_message_id = open_message_id, open_message_id = NULL, open_generation = NULL"
+        assertEquals(1, update("stage = 'VERIFY', $received"))
+        assertEquals(1, update("stage = 'REWRITE', rewrite_count = 1"))
+        assertEquals(1, update(send, answer, 2))
+        assertEquals(1, update("stage = 'VERIFY', $received"))
+        run.save()
+        assertEquals(1, update("stage = 'DRAFT', research_revision = 1"))
+        assertEquals(1, update("stage = 'DONE', draft_message_id = ?, outcome = 'COMPLETED', ended_at = now()", answer))
+
+        listOf("updated_at = now()", "stage = 'DRAFT', outcome = NULL, ended_at = NULL", "stage = stage")
+            .forEach { assertRejected(fixed) { update(it) } }
+    }
+
+    /** V42 는 새 테이블만 더한다. 이전 앱은 실행 행 없이 조사 작업을 만들고, 대화와 회차도 그대로 쓴다. */
+    @Test
+    fun `rows written by the previous version still fit after V42`() = inSchema { schema, migrate ->
+        migrate("41")
+        fun writePrevious() = using(schema) {
+            val channel = channel()
+            val topic = topic(channel)
+            insertJob(channel)
+            insert("jobs", topicJob(channel, topic))
+            insertResearch(channel, topic, 1, UUID.randomUUID())
+            val (question, answer) = turnRows(conversationRow(channel).also { insert("conversations", it) })
+            listOf(question, answer).forEach { insert("conversation_messages", it) }
+        }
+        writePrevious()
+        migrate("42")
+        writePrevious()
+        val tables = listOf("jobs WHERE type = 'TOPIC_RESEARCH'", "claim_pack_seals", "conversations", "research_runs")
+        assertEquals(listOf(2, 2, 2, 0), tables.map { jdbc.count("$schema.$it") })
     }
 
     /** 롤백한 이전 앱과 새 schema 가 함께 도는 동안에도 발굴 작업이 만들어져야 한다. */
@@ -1636,6 +1767,47 @@ class PostgresMigrationTest @Autowired constructor(
     private fun topicJob(channel: UUID, topic: UUID) =
         job(channel) + mapOf("subject_type" to "TOPIC", "subject_id" to topic, "topic_id" to topic, "type" to "TOPIC_RESEARCH")
 
+    /** 주제 하나의 조사 작업과 실행. 대화에는 질문과 답변이 하나씩 있다. */
+    private inner class Research(val channel: UUID = channel()) {
+        val topic: UUID = topic(channel)
+        private val talk = conversationRow(channel).also { insert("conversations", it) }
+        val conversation = talk["id"]
+        val answer = turnRows(talk).let { (question, answer) ->
+            listOf(question, answer).forEach { insert("conversation_messages", it) }
+            answer["id"]
+        }
+        private val requester = user()
+
+        /** 끝난 작업이라 주제마다 하나라는 제약에 걸리지 않는다. */
+        fun job(): UUID = topicJob(channel, topic).let { insert("jobs", it + ("status" to "SUCCEEDED")); it["id"] as UUID }
+
+        /** 접수가 넣는 행. */
+        fun row() = mapOf(
+            "id" to job(), "channel_id" to channel, "topic_id" to topic, "base_research_revision" to 0, "started_by" to "USER",
+            "requested_by" to requester,
+        )
+
+        fun waiting() = mapOf("open_message_id" to answer, "open_generation" to 1)
+
+        fun held(reason: String, claims: Json? = null) =
+            arrayOf<Pair<String, Any?>>("outcome" to "HELD", "hold_reason" to reason, "held_claims" to claims, "ended_at" to EPOCH)
+
+        /** 회차 1 을 봉인한다. */
+        fun save() = transaction.executeWithoutResult { insertResearch(channel, topic, 1, UUID.randomUUID()) }
+
+        /** 회차 1 을 먼저 [save] 로 봉인해야 한다. */
+        fun completed() = arrayOf(
+            "stage" to "DONE", "conversation_id" to conversation, "claims_message_id" to answer, "research_revision" to 1,
+            "draft_message_id" to answer, "outcome" to "COMPLETED", "ended_at" to EPOCH,
+        )
+
+        fun insert(vararg changes: Pair<String, Any?>): UUID =
+            (row() + changes).let { insert("research_runs", it); it["id"] as UUID }
+
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("research_runs_$constraint") { insert("research_runs", row() + changes) }
+    }
+
     private fun insertJob(channel: UUID): UUID = UUID.randomUUID().also { insert("jobs", job(channel, it)) }
 
     private fun asset(channel: UUID, id: UUID = UUID.randomUUID()): Map<String, Any?> = mapOf(
@@ -1716,6 +1888,7 @@ class PostgresMigrationTest @Autowired constructor(
     private companion object {
         const val PRODUCTION_SETTINGS = "channel_production_settings"
         val EPOCH: OffsetDateTime = Instant.EPOCH.atOffset(ZoneOffset.UTC)
+        val HELD_CLAIMS = Json("""[{"claim":0,"evidence":1,"reason":"QUOTE_NOT_FOUND","statement":"주장"}]""")
 
         /** [asset] 의 종류를 바꾼다. */
         val AUDIO = mapOf("kind" to "AUDIO", "media_type" to "audio/mpeg")
