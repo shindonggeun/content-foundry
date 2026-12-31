@@ -205,7 +205,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main/jenkins/README.md)를 따른다. 앱 저장소의 [기존 파이프라인과 Compose](infra-ownership.md#content-foundry에-남기는-파일과-사용처)는 해당 작업이 읽는 입력이다. PR 브랜치는 운영 agent에서 실행하지 않는다.
 
-**자동 배포는 기본적으로 꺼져 있다.** [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)에서 `jenkins/README.md`의 API·웹 멀티브랜치 작업 정의와 원본 저장소 push 트리거를 검토한다. 실제 전환과 [운영 검증 #229](https://github.com/shindonggeun/content-foundry/issues/229)는 별도 승인이 필요하다.
+**Content Foundry API·웹 운영 자동 배포는 2026-12-31 승인됐다.** [전환 작업 #350](https://github.com/shindonggeun/content-foundry/issues/350)에서 [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)의 작업 정의와 원본 저장소 push 트리거를 확인한 뒤 두 작업에 한정해 활성화한다. 최초 점검에서 두 작업은 `main`만 찾도록 되어 있었고 원본 저장소에 push webhook은 없었다. 활성화 확인과 운영 증거는 [#229](https://github.com/shindonggeun/content-foundry/issues/229)에 남긴다.
 
 - Infra에서 신뢰한 원본 저장소의 `main`만 발견하고, 포크·PR 코드는 운영 노드와 credential에 접근할 수 없게 한다. 저장소 안의 Jenkinsfile 검사만으로 이 경계를 대신할 수 없다. 두 작업 모두 문서 변경까지 포함해 push를 받아야 한다. 오래된 작업이 생략돼도 새 push의 후속 실행이 큐에 남는지 확인한다.
 - 승인 뒤 작업 환경에 `CF_AUTO_DEPLOY=true`를 설정한 경우 push로 시작한 빌드(`jenkins.branch.BranchEventCause`)만 자동으로 받는다. 대기 중 들어온 push 여러 개는 Jenkins가 한 빌드로 합쳐 원인을 여러 개 남기므로, push가 하나 이상이고 나머지도 push나 인덱싱이면 받는다. 인덱싱만 있는 빌드, 수동·예약이 섞인 빌드, 태그, 다른 브랜치와 자동 실행의 수동 파라미터는 거부한다. 전환 전 실제 SCM URL·시작 원인, 전체 Git 이력, 배포 노드의 공개 Git 및 GitHub Actions 읽기, curl·jq와 Vault 권한을 확인한다. 자동 실행을 끌 때는 설정을 해제하고 대기 목록을 확인한다. 교체 중인 실행을 강제 중단하지 않는다.
@@ -220,6 +220,23 @@ Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main
    - 빼는 경로는 각 `Dockerfile.dockerignore`가 이미지에 넣지 않는 파일로 한정한다. `plan.sh`나 `Dockerfile.dockerignore`를 바꾸면 `test-deploy.sh`를 직접 실행해 둘을 대조한다. CI에서는 돌지 않는다. ESLint 설정처럼 목록에 없는 파일은 이미지에 들어가지 않아도 배포 대상으로 본다.
 4. 교체 대상이면 잠금 안에서 백엔드 노드가 기존 암호화 백업과 저장 크기 확인을 수행한다. 예약 잡을 중첩 호출하지 않는다. 백업 실패 시 교체하지 않는다. 백업 뒤 재판정하며 배포 계정은 역할별 Vault 값만 임시 파일로 받아 작업 뒤 지운다. API는 orchestrator 또는 worker가 실행 중이면 중단한다.
 5. CI 대기 중과 잠금 획득 뒤, 빌드 후 교체 직전에 원격 SHA를 확인한다. 마지막 CI 재조회는 기다리지 않는다. 뒤처지면 `NOT_BUILT`로 끝내며 실행 로그에 대상과 SHA, CI 근거, 생략 사유를 남긴다. 교체가 시작되면 새 push와 관계없이 기동·이미지 라벨·401 응답을 확인한다. 실패하면 빌드 전 이미지 ID에 붙인 복귀 태그로 되돌리고 원래 ID와 접근을 확인한다. 직전 이미지가 없으면 중지한다.
+
+#### Flyway 적용과 확인
+
+Jenkins는 배포 전 암호화 백업을 완료한 뒤 API 이미지를 교체한다. 새 API는 기동 중 전용 migration 계정으로 PostgreSQL에 연결해 이미지에 포함된 `db/migration/V*__*.sql` 중 미적용 버전을 오름차순으로 실행한다. 웹 배포와 API 없이 실행하는 worker·orchestrator에는 이 단계가 없다. 적용할 버전이 없으면 Flyway 이력은 그대로다.
+
+1. 배포 후보 이미지에 포함된 SQL과 운영 DB의 적용 버전을 비교한다. 이미 적용한 SQL의 수정 또는 적용된 번호보다 낮은 SQL의 추가가 있으면 배포 전에 정리한다. 병렬 작업은 다음 번호를 조율하고 앞 버전이 `main`에 들어간 뒤 병합한다.
+2. 배포 전에 백업과 격리 복원 검증 결과를 확인한다. 운영 DB와 후보 사이에 여러 버전 차이가 있으면 같은 시작 버전에서 전체 구간을 먼저 검증한다. 2026-12-31 최초 점검은 운영 V25와 당시 `main` V36이었다. 실제 배포 후보를 고를 때 두 값을 다시 읽는다.
+3. 첫 API 배포에서 Jenkins 백업·기동 확인, 이미지 revision, 아래 조회의 최근 설치 버전과 성공 여부를 대조한다. 같은 내용을 #350과 #229에 기록한다.
+
+```sql
+SELECT version, success
+FROM flyway_schema_history
+ORDER BY installed_rank DESC
+LIMIT 12;
+```
+
+마이그레이션에 실패하면 API가 기동하지 못해 Jenkins의 직전 이미지 복귀 절차로 이어진다. 앞서 성공한 버전은 남을 수 있으므로 복귀 뒤 이미지 상태와 Flyway 이력을 함께 확인한다. 스키마 복원이 필요한 경우에는 [DB 백업과 복원](#db-백업과-복원)의 승인 절차를 따른다.
 
 #### 수동 실행과 격리 검증
 
