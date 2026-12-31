@@ -3,6 +3,7 @@ package foundry.support
 import foundry.ContentFoundryApplication
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.conversation.application.service.ResearchHandler
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.DeadLetter
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
@@ -25,7 +26,10 @@ import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.job.domain.model.WorkflowEvents
 import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.application.port.out.ProviderPort
+import foundry.domainlayer.search.application.port.out.PagePort
+import foundry.domainlayer.search.application.port.out.SearchPort
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
+import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.global.audit.AuditStore
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
@@ -72,7 +76,8 @@ annotation class WorkflowTest
 
 class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
-        TestPropertyValues.of(database).and("PROVIDER_MODE=fake", "KAFKA_ENV=test", "WORKER_TYPES=", "RENDER_WORKER_DIR=")
+        TestPropertyValues.of(database)
+            .and("PROVIDER_MODE=fake", "KAFKA_ENV=test", "WORKER_TYPES=", "RENDER_WORKER_DIR=", "RESEARCH_RUN_ON=")
             .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").and(NO_STORAGE).applyTo(context)
         context.withoutOwnHandlers()
     }
@@ -90,7 +95,7 @@ class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationCo
  * 정의가 모두 모인 뒤에 도는 후처리기라 앱에 끄는 설정을 만들지 않아도 된다. 시험이 넣은 handler 는 남기려고 클래스를 적는다.
  */
 private fun ConfigurableApplicationContext.withoutOwnHandlers() = addBeanFactoryPostProcessor { factory ->
-    listOf(DiscoveryHandler::class.java, NarrationLineHandler::class.java, SceneAssetHandler::class.java)
+    listOf(DiscoveryHandler::class.java, NarrationLineHandler::class.java, SceneAssetHandler::class.java, ResearchHandler::class.java)
         .flatMap { factory.getBeanNamesForType(it, false, false).toList() }
         .forEach((factory as BeanDefinitionRegistry)::removeBeanDefinition)
 }
@@ -310,13 +315,15 @@ fun assertCommittedAreRecorded(env: KafkaEnv, topic: String, role: String, workf
  * 같은 DB 와 [env] 로 [role] 프로세스를 띄운다. worker 에는 운영의 handler 를 빼고 [handler] 를 더한다.
  *
  * @param provider 주면 운영의 handler 를 그대로 두고 공급사만 이것으로 바꾼다
+ * @param text [provider] 와 같다. 글 공급사와, 그것이 쓰는 검색과 원문 읽기를 함께 바꾼다
  */
 fun startRole(
     env: KafkaEnv, role: String, vararg args: String, handler: JobHandler? = null, provider: ProviderPort? = null,
+    text: ResearchingText? = null,
 ): ConfigurableApplicationContext {
     val defaults = (WorkflowSettings.database + WorkflowSettings.NO_STORAGE).map { "--$it" } + listOf(
         "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}", "--WORKER_TYPES=",
-        "--RENDER_WORKER_DIR=",
+        "--RENDER_WORKER_DIR=", "--RESEARCH_RUN_ON=", "--TEXT_PROVIDER=fake", "--SEARCH_PROVIDER=fake",
         "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
         "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=",
     )
@@ -324,14 +331,21 @@ fun startRole(
     val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
     return SpringApplicationBuilder(ContentFoundryApplication::class.java)
         .initializers({ context ->
-            if (provider == null) context.withoutOwnHandlers() else context.beanFactory.addBeanPostProcessor(Replacing(provider))
+            if (provider == null && text == null) context.withoutOwnHandlers()
+            else context.beanFactory.addBeanPostProcessor(Replacing(provider, text))
             if (handler != null) context.beanFactory.registerSingleton("jobHandler", handler)
         })
         .run(*merged.toTypedArray())
 }
 
-private class Replacing(private val provider: ProviderPort) : BeanPostProcessor {
-    override fun postProcessAfterInitialization(bean: Any, beanName: String): Any = if (bean is ProviderPort) provider else bean
+private class Replacing(private val provider: ProviderPort?, private val text: ResearchingText?) : BeanPostProcessor {
+    override fun postProcessAfterInitialization(bean: Any, beanName: String): Any = when (bean) {
+        is ProviderPort -> provider
+        is TextPort -> text
+        is SearchPort -> text?.web?.search
+        is PagePort -> text?.web?.pages
+        else -> null
+    } ?: bean
 }
 
 /** 결함이 있는 레코드를 보내지 않는 테스트의 DLT. */

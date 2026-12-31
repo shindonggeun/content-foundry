@@ -54,6 +54,8 @@ class MemoryConversationStore : ConversationStore {
 
     override fun expireStale(conversationId: UUID) = Unit
 
+    override fun interrupt(conversationId: UUID, answerId: UUID?) = unused()
+
     override fun lock(conversationId: UUID): Conversation {
         val found = checkNotNull(findByMember(conversationId, UUID.randomUUID()))
         val count = messagesOf(conversationId).size

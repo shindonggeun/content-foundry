@@ -16,6 +16,7 @@ import foundry.domainlayer.search.domain.model.cutTo
 import foundry.domainlayer.search.domain.model.oneLine
 import foundry.domainlayer.text.application.service.ToolSession
 import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.text.domain.model.TextMessage
 import foundry.domainlayer.text.domain.model.TextRequest
 import foundry.domainlayer.text.domain.model.TextRole
 import foundry.domainlayer.text.domain.model.ToolCall
@@ -53,12 +54,16 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
         )
     }
 
-    /** 답변 하나의 실행과 한도. [request] 는 사용자가 적은 주소를 찾는 데 쓴다. */
-    fun session(answerId: UUID, request: TextRequest): ToolSession = Session(answerId, request)
+    /**
+     * 답변 하나의 실행과 한도. [request] 는 사용자가 적은 주소를 찾는 데 쓴다. [writtenUrls] 가 false 면 질문에 적힌 주소도
+     * 검색 결과에 있어야 읽는다. 사람이 쓰지 않은 질문에 쓴다.
+     */
+    fun session(answerId: UUID, request: TextRequest, writtenUrls: Boolean = true): ToolSession =
+        Session(answerId, if (writtenUrls) request.messages else emptyList())
 
-    private inner class Session(private val answerId: UUID, request: TextRequest) : ToolSession {
+    private inner class Session(private val answerId: UUID, messages: List<TextMessage>) : ToolSession {
         private val written by lazy {
-            request.messages.filter { it.role == TextRole.USER }.flatMap { WebUrl.findIn(it.text) }.toSet()
+            messages.filter { it.role == TextRole.USER }.flatMap { WebUrl.findIn(it.text) }.toSet()
         }
         private var searchesLeft = MAX_SEARCHES
         private var readsLeft = MAX_READS

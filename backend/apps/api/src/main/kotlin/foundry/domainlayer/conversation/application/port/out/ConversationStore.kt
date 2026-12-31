@@ -76,6 +76,12 @@ interface ConversationStore {
     /** 진행 중인 답변을 끝내고 돌려준다. 이미 끝났으면 바꾸지 않고 null. 트랜잭션 밖에서 부른다. */
     fun finish(answerId: UUID, state: AnswerState, reason: AnswerReason?, text: String): Message?
 
+    /**
+     * 받는 중인 [answerId] 와 생존 표시가 만료된 답변을 서버 중단으로 끝낸다. 이미 끝난 답변은 그대로다. 만료를 기다리지 않으므로
+     * [answerId] 를 받던 쪽이 멈췄거나 더 저장할 수 없을 때만 넣는다. 새 질문을 넣는 트랜잭션에서 [lock] 다음에 부른다.
+     */
+    fun interrupt(conversationId: UUID, answerId: UUID?)
+
     /** 생존 표시가 만료된 답변을 서버 중단으로 끝낸다. 부르는 쪽의 롤백에 묻히지 않게 트랜잭션 밖에서 부른다. */
     fun expireStale(conversationId: UUID)
 }

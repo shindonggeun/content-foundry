@@ -134,10 +134,11 @@ foundry:
     # 완성본을 합성할 worker 를 올린 뒤에 켠다. 꺼져 있으면 조회만 되고 접수는 409 다. 켜 두고 worker 가 없으면 작업이 쌓인다
     accept: ${FIRST_REVIEW_ACCEPT:false}
   research:
-    # 주제의 조사 작업 접수. API 만 읽는다. 조사할 worker 를 올린 뒤에 켠다. 아직 그 handler 가 없어 켜면 작업이 READY 로 남는다. 꺼져 있으면 접수는 409 다
+    # 주제의 조사 작업 접수. API 만 읽는다. 조사할 worker 를 올린 뒤에 켠다. 지금 handler 는 조사 회차를 저장하는 데까지만
+    # 하고 작업을 실패로 끝내므로 아직 켜지 않는다. 꺼져 있으면 접수는 409 다
     accept: ${RESEARCH_JOB_ACCEPT:false}
     # 조사를 실행하는 곳. off 나 worker 이고 worker 만 읽는다. worker 면 그 worker 에도 위의 글 공급사와 검색을 만든다.
-    # 모르는 값이면 worker 가 기동하지 않는다. 아직 handler 가 없어 적어도 조사 작업을 받지 않는다
+    # 모르는 값이면 worker 가 기동하지 않는다. 검색이 꺼져 있으면 조사 작업을 받지 않고 다른 작업만 받는다
     run-on: ${RESEARCH_RUN_ON:off}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
@@ -220,8 +221,8 @@ spring:
     hikari:
       # 기본값 30초를 기다리면 heartbeat 를 다시 보내기 전에 lease 가 만료될 수 있다
       connection-timeout: 5000
-      # 작업 종류 4 × (수락 1 + 자리 1 × 2). 근거는 아래 slots 에 있다
-      maximum-pool-size: 12
+      # 작업 종류 5 × (수락 1 + 자리 1 × 2) + 조사 1. 근거는 아래 slots 에 있다
+      maximum-pool-size: 16
 foundry:
   provider:
     # 기본값을 두지 않는다. 없거나 모르는 값이면 기동하지 않는다
@@ -240,10 +241,12 @@ foundry:
     # lease-ttl 의 1/3 이하여야 한다
     heartbeat-interval: 15s
     # 작업 종류마다 동시에 실행하는 수. DB 연결은 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다.
+    # 조사는 검색 기록을 적거나 토큰을 얻는 스레드가 실행 스레드와 함께 하나를 더 쓴다.
     # 자리나 종류를 늘리면 위의 maximum-pool-size 도 올린다
     slots: 1
     # 받을 작업 종류를 쉼표로 적는다(예: RENDER_FINAL). 비어 있으면 handler 가 있는 모든 종류를 받는다.
     # 모르는 종류이거나 그 종류의 handler 가 없으면 기동하지 않는다
     types: ${WORKER_TYPES:}
-    # 종료할 때 실행 중인 작업을 기다리는 시간. 구독을 멈추는 데 작업 종류마다 최대 10초가 먼저 걸린다
+    # 종료할 때 실행 중인 작업을 기다리는 시간. 구독을 멈추는 데 최대 10초가 먼저, 조사하는 worker 는 갱신 중인 토큰을
+    # 저장하는 데 최대 35초가 뒤에 더 걸린다. 합이 배포의 종료 유예 90초보다 짧아야 한다
     shutdown-grace: 20s

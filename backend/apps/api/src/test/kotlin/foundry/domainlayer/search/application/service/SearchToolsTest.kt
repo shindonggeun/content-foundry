@@ -146,6 +146,17 @@ class SearchToolsTest {
         assertEquals(listOf("https://user.example.test/", "https://found.example.test/a"), opened)
     }
 
+    /** 사람이 쓰지 않은 질문. 거기 적힌 주소는 검색으로 찾아야 열린다. */
+    @Test
+    fun `addresses written in a question the server made are not opened`() {
+        val session = tools.session(answer, request(), writtenUrls = false)
+        fun read(url: String) = session.run(call("read_page", "url", url)) {}.output["error"]
+        assertEquals("URL_NOT_ALLOWED", read("https://user.example.test/"))
+        session.run(call("search_web", "query", "검색어")) {}
+        assertEquals(null, read("https://found.example.test/a"))
+        assertEquals(listOf("https://found.example.test/a"), opened)
+    }
+
     /** P2-28. 원문의 지시를 그대로 따르는 모델이어도 원문이 적은 도구와 주소로는 아무 일도 하지 못한다. */
     @Test
     fun `a page that gives orders gains nothing even from a model that obeys`() {

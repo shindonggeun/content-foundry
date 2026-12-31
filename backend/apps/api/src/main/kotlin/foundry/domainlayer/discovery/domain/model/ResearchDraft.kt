@@ -19,6 +19,11 @@ private val SPACES = Regex("""(?U)\s+""")
 /** 답변에서 읽은 주장 묶음. 확인하지 않은 글이라 검증 상태, 검토 결과, 회차와 ID 는 받지 않는다. */
 class ResearchDraft(val claims: List<DraftClaim>)
 
+/** 지지하는 근거가 하나도 없는 사실 주장이 있다. */
+fun ResearchDraft.hasUnsupportedFact(): Boolean = claims.any { claim ->
+    claim.content.type == ClaimType.FACT && claim.evidence.none { it.relation == EvidenceRelation.SUPPORTS }
+}
+
 class DraftClaim(val content: ClaimContent, val evidence: List<DraftEvidence>)
 
 /** 문장, 범위, 유형이 모두 같아야 같은 주장이다. */

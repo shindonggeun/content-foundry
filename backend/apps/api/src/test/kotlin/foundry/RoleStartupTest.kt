@@ -13,6 +13,7 @@ import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.conversation.application.service.AnswerService
 import foundry.domainlayer.conversation.application.service.AnswerStreamer
+import foundry.domainlayer.conversation.application.service.ResearchHandler
 import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
 import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
 import foundry.domainlayer.discovery.application.port.out.FeedPort
@@ -46,6 +47,7 @@ import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.global.role.StreamShutdown
 import foundry.support.RecordingHandler
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
@@ -146,8 +148,8 @@ class RoleStartupTest {
         assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
         assertEquals(0, context.count<JobIntake>(), "다른 도메인의 접수는 API 만 한다")
         assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
-        // 작업 종류 4 × (수락 1 + 자리 1 × 2)
-        assertEquals(12, context.getBean(HikariDataSource::class.java).maximumPoolSize)
+        // 작업 종류 5 × (수락 1 + 자리 1 × 2) + 조사 1
+        assertEquals(16, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         assertEquals(
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
@@ -162,7 +164,7 @@ class RoleStartupTest {
 
     /** 사람이 보낸 메시지에 답하는 것은 여전히 API 만 한다. */
     @Test
-    fun `worker told to run research can ask the text provider and search`() = start(
+    fun `worker told to run research asks the text provider and search`() = start(
         "worker", "--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=worker", "--TEXT_PROVIDER=chatgpt", "--CHATGPT_MODEL=gpt-test-1",
         "--SEARCH_PROVIDER=searxng", "--SEARXNG_URL=http://127.0.0.1:1",
     ).use { context ->
@@ -170,7 +172,23 @@ class RoleStartupTest {
         assertEquals(1, context.count<AnswerStreamer>())
         assertEquals(SearchProvider.SEARXNG, context.getBean(SearchPort::class.java).provider)
         assertEquals(0, context.count<AnswerService>())
-        assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
+        assertTrue(context.getBean(StreamShutdown::class.java).isRunning, "종료할 때 받던 답변을 닫는다")
+        assertHandles(
+            context,
+            DiscoveryHandler::class to "content-foundry.test.job.discovery.v1",
+            ResearchHandler::class to "content-foundry.test.job.research.v1",
+        )
+    }
+
+    /** 원문을 읽지 못하면 조사를 받지 않는다. 다른 작업은 그대로 받고, 조사만 하라고 적었으면 뜨지 않는다. */
+    @Test
+    fun `worker told to run research without a search only runs other jobs`() {
+        val settings = arrayOf("--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=worker", "--SEARCH_PROVIDER=off")
+        start("worker", *settings).use { assertHandles(it, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1") }
+        val failure = assertThrows(Exception::class.java) { start("worker", *settings, "--WORKER_TYPES=TOPIC_RESEARCH").close() }
+        assertTrue(
+            generateSequence<Throwable>(failure) { it.cause }.any { "foundry.worker.types" in it.message.orEmpty() }, "$failure",
+        )
     }
 
     /** worker 의 설정이라 다른 역할은 읽지 않는다. */
@@ -178,7 +196,11 @@ class RoleStartupTest {
     @CsvSource("worker, off", "worker, ''", "orchestrator, worker", "orchestrator, server")
     fun `other roles never ask the text provider`(role: String, value: String) =
         start(role, "--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=$value", "--TEXT_PROVIDER=openai").use { context ->
-            assertEquals(0, context.count<TextPort>() + context.count<SearchPort>() + context.count<AnswerStreamer>())
+            assertEquals(
+                0,
+                context.count<TextPort>() + context.count<SearchPort>() + context.count<AnswerStreamer>() +
+                    context.count<ResearchHandler>() + context.count<StreamShutdown>(),
+            )
         }
 
     /** 잘못 적은 값을 꺼진 것으로 읽지 않는다. 켰으면 API 와 같은 설정이 필요하다. */

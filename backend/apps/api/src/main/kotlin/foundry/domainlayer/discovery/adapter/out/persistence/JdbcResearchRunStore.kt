@@ -2,8 +2,11 @@ package foundry.domainlayer.discovery.adapter.out.persistence
 
 import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
 import foundry.domainlayer.discovery.domain.model.HeldClaim
+import foundry.domainlayer.discovery.domain.model.ResearchHold
+import foundry.domainlayer.discovery.domain.model.ResearchProgress
 import foundry.domainlayer.discovery.domain.model.ResearchRun
 import foundry.domainlayer.discovery.domain.model.ResearchRunPosition
+import foundry.domainlayer.discovery.domain.model.ResearchStage
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
@@ -17,9 +20,12 @@ import java.sql.ResultSet
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import kotlin.jvm.optionals.getOrNull
 
 /** 모든 실행보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = ResearchRunPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+
+private const val NOTHING_OPEN = "open_message_id = NULL, open_generation = NULL"
 
 /** `research_runs` */
 @Repository
@@ -41,6 +47,36 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
             .update()
     }
 
+    override fun find(jobId: UUID): ResearchProgress? = jdbc
+        .sql("SELECT * FROM research_runs WHERE id = :id")
+        .param("id", jobId)
+        .query { rs, _ -> rs.toProgress() }
+        .optional().getOrNull()
+
+    override fun open(id: UUID, conversationId: UUID, answerId: UUID, generation: Int) = change(
+        id, "conversation_id = :conversationId, open_message_id = :answerId, open_generation = :generation",
+        "conversationId" to conversationId, "answerId" to answerId, "generation" to generation,
+    )
+
+    override fun clearOpen(id: UUID) = change(id, NOTHING_OPEN)
+
+    override fun saveCollected(id: UUID) = change(id, "stage = 'VERIFY', claims_message_id = open_message_id, $NOTHING_OPEN")
+
+    override fun saveRecorded(id: UUID, researchRevision: Int) =
+        change(id, "stage = 'DRAFT', research_revision = :researchRevision", "researchRevision" to researchRevision)
+
+    override fun startRewrite(id: UUID) = change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1")
+
+    override fun hold(id: UUID, reason: ResearchHold) = change(
+        id, "outcome = 'HELD', hold_reason = :reason, ended_at = clock_timestamp(), $NOTHING_OPEN", "reason" to reason.name,
+    )
+
+    private fun change(id: UUID, set: String, vararg params: Pair<String, Any>) {
+        val changed = jdbc.sql("UPDATE research_runs SET $set, updated_at = clock_timestamp() WHERE id = :id")
+            .params(mapOf(*params)).param("id", id).update()
+        check(changed == 1) { "조사 실행이 없습니다: $id" }
+    }
+
     /** 실행과 작업의 상태를 나눠 읽으면 그 사이 끝난 작업이 어긋나 보인다. */
     override fun findByTopic(channelId: UUID, topicId: UUID, after: ResearchRunPosition?, limit: Int): List<ResearchRun> = jdbc
         .sql(
@@ -59,6 +95,20 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
         .param("limit", limit)
         .query { rs, _ -> rs.toRun() }
         .list()
+
+    private fun ResultSet.toProgress() = ResearchProgress(
+        id = uuid("id"),
+        topicId = uuid("topic_id"),
+        startedByUser = getString("started_by") == "USER",
+        requestedBy = uuid("requested_by"),
+        baseResearchRevision = getInt("base_research_revision"),
+        stage = getString("stage").let { saved -> ResearchStage.entries.find { it.name == saved } },
+        conversationId = getObject("conversation_id", UUID::class.java),
+        openMessageId = getObject("open_message_id", UUID::class.java),
+        claimsMessageId = getObject("claims_message_id", UUID::class.java),
+        researchRevision = getObject("research_revision") as Int?,
+        ended = getString("outcome") != null,
+    )
 
     private fun ResultSet.toRun() = ResearchRun(
         id = uuid("id"),
