@@ -3105,7 +3105,7 @@ paths:
       summary: 2차 확인에서 볼 완성본
       description: |
         지금 제작의 완성본, 최종 영상 승인이 묶을 해시, 마지막 결정, 승인할 수 없는 이유를 준다. 완성본은 /api/v1/assets/{assetId}/content 로 재생한다. 화면이 재생해 준 파일이 video 의 assetId 와 다르면 다시 보여 준다. 사람이 본 이 값을 approveRender 에 그대로 보낸다.
-        problems 는 완성본에 실제로 든 파일과 소리의 지금 권리로 읽을 때마다 다시 판정한다. 완성한 뒤 권리를 확인하거나 거두거나 음원의 기한이 지나면 같은 완성본의 답이 바뀐다. 제작이 묶은 주제, 근거, 대본, 제작의 승인이 끝난 것도 이유로 알린다. 이유에 적힌 할 일은 state 에 따라 다르다.
+        problems 는 완성본에 실제로 든 파일과 소리의 지금 권리로 읽을 때마다 다시 판정한다. 완성한 뒤 권리를 확인하거나 거두거나 영상이나 음원의 기한이 지나면 같은 완성본의 답이 바뀐다. 제작이 묶은 주제, 근거, 대본, 제작의 승인이 끝난 것도 이유로 알린다. 이유에 적힌 할 일은 state 에 따라 다르다.
         problems 가 비어 있어도 state 가 REVIEW_REQUIRED 가 아니면 승인할 수 없다.
       x-phase: P3
       parameters:
@@ -6520,7 +6520,7 @@ components:
         sizeBytes: { type: integer, minimum: 1 }
         durationMs: { type: integer, minimum: 1 }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
-        subjectHash: { description: 최종 영상 승인이 묶을 해시. 음원의 권리 기록이 바뀌거나 기한이 지나면 달라진다. 장면 영상의 권리는 들어 있지 않아 바뀌어도 같다, $ref: '#/components/schemas/Sha256' }
+        subjectHash: { description: 최종 영상 승인이 묶을 해시. 영상이나 음원의 권리 기록이 바뀌거나 기한이 지나면 달라진다, $ref: '#/components/schemas/Sha256' }
     FirstApprovalRequest:
       description: getFirstReview 의 값이다. 사람이 본 값을 보내고, 접수하기 직전에 다시 읽어 채우지 않는다
       type: object

@@ -1,6 +1,9 @@
 package foundry.domainlayer.render.domain.model
 
 import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.asset.domain.model.AssetRightsBlockReason
+import foundry.domainlayer.asset.domain.model.AssetRightsBlocker
+import foundry.domainlayer.asset.domain.model.AssetRightsReport
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.storage.domain.model.FinalKey
@@ -76,7 +79,7 @@ class RenderBlocksTest {
             null to "앱이 만든 장면 영상을 찾을 수 없습니다. 이 장면에 영상을 가져와 연결한 뒤",
             file(12, SourceMode.MOCK, RightsStatus.NOT_PUBLISHABLE) to "시험용으로 만든 장면 영상을 썼습니다. 이 장면에 실제 영상을 가져와 연결한 뒤",
             file(12, rights = RightsStatus.REVIEW_REQUIRED) to "권리를 아직 확인하지 않았습니다",
-            file(12, rights = RightsStatus.NOT_PUBLISHABLE) to "공개할 수 없는 파일을 썼습니다",
+            file(12, rights = RightsStatus.NOT_PUBLISHABLE) to "공개할 수 없다고 기록한 영상을 썼습니다",
         )
         for ((used, word) in problems) {
             val found = renderBlocks(render, made, listOfNotNull(file(11), used)).single()
@@ -87,6 +90,28 @@ class RenderBlocksTest {
         // 다시 만들었거나, 그 장면에 영상을 연결했거나, 만든 것이 없어졌다
         for (now in listOf(SceneVideo(2, id(13), made = true), SceneVideo(2, id(13)), SceneVideo(2, null))) {
             assertTrue("장면 영상이 바뀌었습니다" in renderBlocks(render, listOf(made[0], now), cleared).single().reason)
+        }
+    }
+
+    /** 기한이 지난 것은 다시 확인하면 된다. 승인한 뒤에는 다시 확인해도 앞의 승인이 살아나지 않아 1차 확인으로 돌아가야 한다. */
+    @Test
+    fun `what to do about unconfirmed rights follows the approval`() {
+        fun reason(rights: RightsStatus, approved: Boolean, vararg expired: Int) =
+            renderBlocks(render, scenes, listOf(file(11), file(12, rights = rights)), expired = expired.toSet(), approved = approved).single().reason
+        for (approved in listOf(false, true)) {
+            val unconfirmed = reason(RightsStatus.REVIEW_REQUIRED, approved)
+            val expired = reason(RightsStatus.CLEARED, approved, 12)
+            assertTrue("아직 확인하지 않았습니다" in unconfirmed && "기한이 지났습니다" in expired, "$unconfirmed $expired")
+            assertEquals(listOf(approved, approved), listOf(unconfirmed, expired).map { RELINK_VIDEOS in it })
+        }
+    }
+
+    /** 다른 콘텐츠의 완성본을 장면에 쓴 것도 같다. 확인한 기록을 남길 수 없으므로 확인하라고 하지 않는다. */
+    @Test
+    fun `a video that takes no rights record must be replaced`() {
+        for (mode in SourceMode.entries - SourceMode.MANUAL_IMPORT - SourceMode.MOCK) {
+            val reason = renderBlocks(render, scenes, listOf(file(11), file(12, mode, RightsStatus.REVIEW_REQUIRED))).single().reason
+            assertTrue("영상을 가져와 연결한 뒤" in reason, reason)
         }
     }
 
@@ -156,6 +181,28 @@ class RenderBlocksTest {
         assertEquals(emptyList<String>(), found.map { it.reason }.filter { Regex("[A-Za-z_#]").containsMatchIn(it) })
         // 반려하기 전과 뒤에 모두 나온다. 반려한 뒤에는 다시 반려할 수 없다
         assertTrue("아직 반려하지 않았으면" in found.last().reason, found.last().reason)
+    }
+
+    /** 영상은 권리 기록으로 판정한다. 파일에는 언제나 반대의 상태가 적혀 있어, 그것을 보면 시험이 깨진다. */
+    private fun renderBlocks(
+        render: FinishedRender, scenes: List<SceneVideo>, files: List<RenderInput>, voices: Set<UUID>? = emptySet(),
+        reported: Set<UUID> = emptySet(), expired: Set<Int> = emptySet(), approved: Boolean = false,
+    ): List<RenderBlock> {
+        val (videos, sounds) = files.partition { it.kind == AssetKind.VIDEO }
+        val blockers = videos.mapNotNull { video ->
+            val reason = when (video.rightsStatus) {
+                RightsStatus.NOT_PUBLISHABLE -> AssetRightsBlockReason.NOT_PUBLISHABLE
+                RightsStatus.REVIEW_REQUIRED -> AssetRightsBlockReason.UNCONFIRMED
+                RightsStatus.CLEARED -> AssetRightsBlockReason.EXPIRED.takeIf { expired.any { n -> id(n) == video.assetId } }
+            }
+            reason?.let { AssetRightsBlocker(video.assetId, it, expiredAt = null) }
+        }
+        val stored = videos.map {
+            val opposite = if (it.rightsStatus == RightsStatus.CLEARED) RightsStatus.NOT_PUBLISHABLE else RightsStatus.CLEARED
+            RenderInput(it.assetId, it.kind, it.objectKey, it.sha256, it.sizeBytes, it.durationMs, it.sourceMode, opposite)
+        }
+        val contents = RenderFiles(stored + sounds, AssetRightsReport(blockers, emptyList(), emptyList()))
+        return renderBlocks(render, scenes, contents, voices, reported, approved)
     }
 
     private fun numbers(render: FinishedRender, scenes: List<SceneVideo>, files: List<RenderInput>) =

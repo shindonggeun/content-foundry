@@ -1,5 +1,8 @@
 package foundry.domainlayer.publishing.domain.model
 
+import foundry.domainlayer.asset.domain.model.AssetRightsBlockReason
+import foundry.domainlayer.asset.domain.model.AssetRightsBlocker
+import foundry.domainlayer.asset.domain.model.AssetRightsReport
 import foundry.domainlayer.audio.domain.model.RightsBlockReason
 import foundry.domainlayer.audio.domain.model.RightsBlocker
 import foundry.domainlayer.audio.domain.model.SoundPlanCheck
@@ -8,6 +11,7 @@ import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionApprovals
 import foundry.domainlayer.render.domain.model.FinishedRender
 import foundry.domainlayer.render.domain.model.RecordedSoundPlan
+import foundry.domainlayer.render.domain.model.RenderFiles
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -28,6 +32,8 @@ class FinalVideoTest {
         assertEquals("dcc4020c632025ceff88aefe2371401d8f7147a6aaa431b092a475a60406fbc7", hash(soundPlan = soundPlan))
         assertEquals("d6ff352bde77df011a558f63b3142464c5975b20d7effa91b68bc9e4db1ed4b5", hash(soundPlan = soundPlan, rights = emptyList()))
         assertEquals("ec9706879b0105efd29033bbb6befb7ec1ddfcab48694d158870af491a733873", hash(soundPlan = soundPlan, rights = rights))
+        assertEquals("1e3d01b0681f43cc97395a83f2a935e7c9b62cc12d08cf77fadea8c17f0d582a", hash(videos = rights))
+        assertEquals("3c73c810b70d7d6f2b8ad5cf4f3457202e0b9e03bfbf046cde4eae1361ccc25c", hash(soundPlan = soundPlan, rights = rights, videos = rights.take(1)))
     }
 
     @Test
@@ -38,29 +44,36 @@ class FinalVideoTest {
             hash(timeline = "d"), hash(soundPlan = soundPlan), hash(soundPlan = "$other"), hash(soundPlan = ""),
             hash(soundPlan = soundPlan, rights = emptyList()), hash(soundPlan = soundPlan, rights = rights),
             hash(soundPlan = soundPlan, rights = rights.reversed()), hash(soundPlan = soundPlan, rights = rights.take(1)),
+            hash(videos = emptyList()), hash(videos = rights), hash(videos = rights.reversed()), hash(videos = rights.take(1)),
+            hash(soundPlan = soundPlan, videos = rights), hash(soundPlan = soundPlan, rights = rights, videos = rights),
         )
         assertEquals(hashes.size, hashes.toSet().size)
     }
 
-    /** 막힌 계획의 권리 기록은 음원이 빠져 있을 수 있어 묶지 않는다. 승인할 수 없으므로 구별하지 않아도 된다. */
+    /** 막힌 계획이나 영상의 권리 기록은 빠진 것이 있을 수 있어 묶지 않는다. 승인할 수 없으므로 구별하지 않아도 된다. */
     @Test
-    fun `the rights are bound only while every sound may be published`() {
+    fun `the rights are bound only while everything may be published`() {
         val blocker = RightsBlocker(UUID.randomUUID(), UUID.randomUUID(), "소리", RightsBlockReason.EXPIRED, Instant.EPOCH)
         val production = Production(
             production, UUID.randomUUID(), UUID.randomUUID(), revision, 1,
             ProductionApprovals(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()),
         )
-        fun video(vararg blockers: RightsBlocker) = FinalVideo(
-            finished(soundPlan = soundPlan), production, summary(), SoundPlanCheck(blockers.toList(), emptyList(), rights),
+        val used = rights.take(1)
+        fun video(sound: RightsBlocker? = null, clip: AssetRightsBlocker? = null) = FinalVideo(
+            finished(soundPlan = soundPlan), production, summary(), SoundPlanCheck(listOfNotNull(sound), emptyList(), rights),
+            RenderFiles(emptyList(), AssetRightsReport(listOfNotNull(clip), emptyList(), used)),
         )
-        assertEquals(hash(soundPlan = soundPlan, rights = rights), video().subjectHash)
-        assertEquals(hash(soundPlan = soundPlan), video(blocker).subjectHash)
+        val expired = AssetRightsBlocker(UUID.randomUUID(), AssetRightsBlockReason.EXPIRED, Instant.EPOCH)
+        assertEquals(hash(soundPlan = soundPlan, rights = rights, videos = used), video().subjectHash)
+        assertEquals(hash(soundPlan = soundPlan, videos = used), video(sound = blocker).subjectHash)
+        assertEquals(hash(soundPlan = soundPlan, rights = rights), video(clip = expired).subjectHash)
     }
 
     private fun hash(
         render: UUID = this.render, production: UUID = this.production, revision: UUID = this.revision, contentHash: String = "a",
         output: String = "b", timeline: String = "c", soundPlan: String? = null, rights: List<UUID>? = null,
-    ) = finalVideoSubjectHash(finished(render, production, output, timeline, soundPlan), summary(revision, contentHash), rights)
+        videos: List<UUID>? = null,
+    ) = finalVideoSubjectHash(finished(render, production, output, timeline, soundPlan), summary(revision, contentHash), rights, videos)
 
     private fun finished(
         render: UUID = this.render, production: UUID = this.production, output: String = "b", timeline: String = "c", soundPlan: String?,
