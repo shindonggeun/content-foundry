@@ -211,7 +211,7 @@ API에는 migration이 없다. **[#336](https://github.com/shindonggeun/content-
 - v3를 계산하는 버전(#345부터)이 api와 모든 worker에 배포됐다. 이미지 버전으로 확인한다. 먼저 켜면 v2를 계산하는 worker가 정상 승인의 작업까지 막고, v1만 계산하는 worker는 무효인 승인으로 작업을 수락한다.
 - 대본 검수 화면이 주장 연결과 미연결 문구를 보여 주는 web이 배포됐다. 먼저 켜면 검수자가 연결을 보지 못한 채 승인한다.
 
-지금 `docker-compose-api.yml`은 이 값을 넘기지 않는다. 값을 적어도 꺼져 있으므로, 켜기 전에 compose에 이 이름을 더한다. 값만 바꿔서는 떠 있는 API에 닿지 않는다. 켤 때와 끌 때 모두 API를 다시 배포한다.
+값만 바꿔서는 떠 있는 API에 닿지 않는다. 켤 때와 끌 때 모두 API를 다시 배포한다.
 
 1. Vault `kv/content-foundry/backend/prod/env`의 값을 문자열 `"true"`나 `"false"`로 바꾼다. 불리언으로 저장하면 [`vault-env.sh`](../scripts/jenkins/vault-env.sh)가 배포를 멈춘다.
 2. orchestrator와 worker를 [작업을 비워 멈춘다](infra-integration.md#올리는-순서). API를 배포하는 서버에 하나라도 떠 있으면 [`deploy.sh`](../scripts/jenkins/deploy.sh)가 교체를 거절한다.

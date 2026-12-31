@@ -109,7 +109,7 @@ API는 worker가 준비됐는지 스스로 알 수 없다. DB에는 실행한 �
 1. Kafka에 `job.speech.v1`과 `job.speech.v1.dlt`가 있다. 없으면 orchestrator가 이 명령을 보낼 때마다 몇 초씩 막혀 다른 명령도 늦어진다.
 2. orchestrator가 이 작업 종류를 아는 버전이다. 이전 버전도 명령은 보내지만 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
 3. `STORAGE_*`를 설정한 worker가 떠 있고 그룹 `speech-v1`에 멤버가 있다. `WORKER_TYPES`를 적었으면 `NARRATION_LINE`이 들어 있어야 한다. 확인 방법은 [줄 음성 작업 켜기와 끄기](infra-integration.md#줄-음성-작업-켜기와-끄기)에 있다.
-4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다. 지금 `docker-compose-api.yml`은 이 이름을 넘기지 않으므로 함께 고친다.
+4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다.
 
 끌 때는 값을 지우거나 `false`로 바꾸고 API를 다시 띄운다. API를 다시 띄우지 않고 바로 막으려면 관리자가 [제작 정지](contracts.md#자동-제작-정지-관리자-api)로 공급사 `FAKE`를 멈춘다. 이때는 이미 접수한 작업도 음성을 요청하지 못해, 정지가 이어지면 시도를 다 쓰고 `FAILED`가 된다. 산 것은 없으므로 정지를 푼 뒤 다시 접수한다. 접수와 정지가 겹치면 작업이 하나 더 생길 수 있지만 요청은 나가지 않는다. worker를 이전 버전으로 되돌리거나 `STORAGE_*`를 비우기 전에 먼저 끈다.
 

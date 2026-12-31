@@ -154,13 +154,13 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `AUTH_TRUSTED_PROXIES` | | `content-foundry` 네트워크의 대역(CIDR). 비우면 모든 사용자의 로그인 시도를 한 주소로 센다 |
 | `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | 파일 저장소(#42). 넷을 모두 비우면 파일 기능만 꺼지고, 일부만 적으면 기동하지 않는다 |
 | `STORAGE_FINAL_DELETE_ENABLED` | | 기본 false. 확정 파일 삭제에 필요한 [DB·MinIO 권한](asset-retention-preflight.md#삭제-접수와-저장소-정리)을 확인한 환경에서만 켠다 |
-| `CLAIM_LINKS_SAVE_ENABLED` | | 기본 false. 대본의 주장 연결을 저장하는 요청을 받는다. api와 모든 worker가 `approval-script-v3`를 알고, 대본 검수 화면이 연결과 미연결 문구를 보여 주는 web이 배포된 뒤에 [순서대로](claim-evidence-store.md#연결-저장-켜기와-끄기) 켜고 끈다. 값은 문자열이다. 지금 compose는 이 값을 넘기지 않는다 |
-| `NARRATION_JOBS_ENABLED` | | 기본 false. 줄 음성을 실행할 worker를 확인한 뒤에만 켠다. 순서는 [줄 음성 작업 켜기와 끄기](#줄-음성-작업-켜기와-끄기)에 있다. 지금 compose는 이 값을 넘기지 않는다 |
+| `CLAIM_LINKS_SAVE_ENABLED` | | 기본 false. 대본의 주장 연결을 저장하는 요청을 받는다. api와 모든 worker가 `approval-script-v3`를 알고, 대본 검수 화면이 연결과 미연결 문구를 보여 주는 web이 배포된 뒤에 [순서대로](claim-evidence-store.md#연결-저장-켜기와-끄기) 켜고 끈다. 값은 문자열이다 |
+| `NARRATION_JOBS_ENABLED` | | 기본 false. 줄 음성을 실행할 worker를 확인한 뒤에만 켠다. 순서는 [줄 음성 작업 켜기와 끄기](#줄-음성-작업-켜기와-끄기)에 있다. 값은 문자열이다 |
 | `TEXT_PROVIDER`, `CHATGPT_MODEL` | | GPT 대화의 공급사(#35). 비우면 가짜 공급사다. `chatgpt`면 모델 이름도 있어야 기동한다 |
 | `CHATGPT_REASONING_MODE`, `CHATGPT_REASONING_EFFORT` | | ChatGPT 대화의 추론 옵션(#165). 방식은 `pro`, 강도는 `low`, `medium`, `high`, `xhigh`, `max` 중 하나다. 비운 항목은 공급사 요청에서 생략한다 |
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
-| `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
+| `FIRST_REVIEW_ACCEPT` | | 기본 false. 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다. 값은 문자열이다 |
 | `FIRST_REVIEW_GENERATE` | | 1차 확인이 영상을 연결하지 않은 장면도 받아 시험용 공급사로 만든다(#53). `true`일 때만 받는다. `FIRST_REVIEW_ACCEPT`도 켜야 한다. [장면을 만들 worker를 올린 뒤](#장면-작업-켜기와-끄기) 켠다. 지금 compose는 이 값을 넘기지 않는다 |
 | `RESEARCH_JOB_ACCEPT` | | 주제의 조사 작업 접수(#48). `true`일 때만 받는다. 조사를 끝까지 하는 worker가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
@@ -460,7 +460,7 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 1. Infra에서 `job.speech.v1`과 `job.speech.v1.dlt`, worker의 [Kafka 권한과 MinIO 계정](#필요한-권한)을 만든다.
 2. [올리는 순서](#올리는-순서)대로 세 역할을 새 버전으로 바꾸고 worker에 `STORAGE_*` 네 개를 적는다. orchestrator가 worker보다 먼저다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
 3. 그룹 `speech-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 줄 음성 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
-4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다. 기본값은 꺼짐이라 그 전에는 새 작업을 접수하지 않는다. **지금 `docker-compose-api.yml`은 이 이름을 넘기지 않아 env 파일에 적어도 꺼진 채다.** 켜기 전에 compose를 함께 고친다.
+4. API에 `NARRATION_JOBS_ENABLED=true`를 넣고 다시 띄운다. 기본값은 꺼짐이라 그 전에는 새 작업을 접수하지 않는다.
 
 접수를 켠 뒤 저장소를 설정한 worker가 없어지면 작업은 `READY`로 남았다가 worker가 뜨면 실행된다. 명령은 보존 기간 7일이 지나면 사라진다. 그때는 OWNER가 `READY` 작업을 [`REDISPATCH`](recovery-runbook.md#유형별-복구)한다.
 
@@ -490,7 +490,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 1. orchestrator를 먼저 새 버전으로 올린다. 이전 orchestrator는 명령은 보내지만 만료된 `RENDER_FINAL`을 회수하지 않고 재시도도 내지 않는다.
 2. 토픽 `workflow.notifications.v1`과 orchestrator의 `Write`가 있는지 확인한다. `STORAGE_*`와 `RENDER_WORKER_DIR`이 모두 있는 worker를 올리고 그룹 `render-v1`에 멤버가 있는지 확인한다.
-3. API에 `FIRST_REVIEW_ACCEPT=true`를 적는다. 그 전에는 1차 확인을 조회할 수만 있고 접수는 409라 작업이 쌓이지 않는다. 지금 compose는 이 값을 넘기지 않으므로 함께 고친다.
+3. API에 `FIRST_REVIEW_ACCEPT=true`를 적는다. 그 전에는 1차 확인을 조회할 수만 있고 접수는 409라 작업이 쌓이지 않는다.
 
 끌 때는 `FIRST_REVIEW_ACCEPT`를 먼저 비운다. 켠 채 worker만 내리면 접수한 작업은 `READY`로 남고 콘텐츠는 `RENDER_READY`다. 명령은 7일 뒤 토픽에서 사라지며, 그때는 OWNER가 `REDISPATCH`한다. 기다리는 동안 그 제작의 영상은 지울 수 없고 콘텐츠도 보관할 수 없다. 작업을 취소하면 풀린다.
 
