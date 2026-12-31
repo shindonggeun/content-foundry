@@ -1,6 +1,7 @@
 package foundry.domainlayer.job.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.budget.application.service.BudgetRefusal
 import foundry.domainlayer.job.adapter.out.persistence.autoPauseSql
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
@@ -14,6 +15,7 @@ import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.production.domain.model.ProductionStop
+import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
@@ -62,6 +64,9 @@ class AutoPausePostgresTest @Autowired constructor(
     /** worker 들이 같은 때에 실패를 적고, orchestrator 여럿이 함께 정지한다. */
     @Test
     fun `the same error in a row pauses only that channel and records it once`() {
+        val other = jdbc.addChannel()
+        // 다른 채널의 실패 둘과 성공 하나. 채널을 가르지 않고 세면 이 채널이 한 번만 실패해도 정지하거나, 끝까지 정지하지 않는다
+        listOf("SEARCH_FAILED", "SEARCH_FAILED", null).forEach { endElsewhere(other, it) }
         val running = List(3) { accept(workflow.startRun()) }
         assertTrue(completion.fail(running[0], PermanentJobException("SEARCH_FAILED")) == JobStatus.FAILED)
         assertNull(cause())
@@ -83,7 +88,8 @@ class AutoPausePostgresTest @Autowired constructor(
         assertTrue(scope in pauses.active())
         assertNull(cause())
         assertThrows(JobStateConflictException::class.java) { workflow.startRun() }
-        assertTrue(ProductionPause.Channel(jdbc.addChannel()) !in pauses.active())
+        assertTrue(ProductionPause.Channel(other) !in pauses.active())
+        assertNull(autoPause.pause(other))
     }
 
     /** lease 회수는 실패를 적는 worker 를 거치지 않는다. */
@@ -103,13 +109,14 @@ class AutoPausePostgresTest @Autowired constructor(
         assertEquals(listOf(mapOf("scope" to "CHANNEL", "reason" to "UNRESOLVED_RESULTS", "revision" to "1", "jobs" to "3")), autoPaused())
     }
 
-    /** 끝난 순서대로다. `성공` 을 뺀 값은 오류 코드이고, 앞의 `?` 는 결과 불명, `음성/` 은 다른 종류, `옛/` 은 오래전 접수다. */
+    /** 끝난 순서대로다. `성공` 을 뺀 값은 오류 코드이고(`모름` 은 코드가 없음), 앞의 `?` 는 결과 불명, `음성/` 은 다른 종류, `옛/` 은 오래전 접수, `대기/` 는 다시 시도할 작업이다. */
     @ParameterizedTest
     @ValueSource(
         strings = [
             "A A", "A A 성공 A", "A A B", "A B A", "음성/A A A", "옛/A A A", "?A ?A", "?A ?A A A",
             "PRODUCTION_PAUSED PRODUCTION_PAUSED PRODUCTION_PAUSED", "APPROVAL_STALE APPROVAL_STALE APPROVAL_STALE",
-            "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A",
+            "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A", "A A 모름", "A A 대기/A",
+            "BUDGET_EXHAUSTED BUDGET_EXHAUSTED BUDGET_EXHAUSTED",
         ],
     )
     fun `fewer or interrupted failures do not pause`(ends: String) {
@@ -138,8 +145,9 @@ class AutoPausePostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `every reason a production stops for is not a fault`() {
-        assertTrue(AutoPauseRule.IGNORED_ERRORS.containsAll(ProductionStop.entries.map { it.name }))
+    fun `neither a stopped production nor a refused budget is a fault`() {
+        val expected = ProductionStop.entries.map { it.name } + BudgetRefusal.entries.map { "BUDGET_$it" }
+        assertEquals(emptySet<String>(), expected.toSet() - AutoPauseRule.IGNORED_ERRORS)
     }
 
     /** 채널을 재개해도, 전체를 재개해도 그 전의 실패는 사람이 이미 본 것이다. */
@@ -267,17 +275,28 @@ class AutoPausePostgresTest @Autowired constructor(
         val code = how.substringAfter('/').removePrefix("?")
         val status = when {
             code == "성공" -> JobStatus.SUCCEEDED
+            how.startsWith("대기/") -> JobStatus.RETRY_WAIT
             "?" in how -> JobStatus.NEEDS_RECONCILIATION
             else -> JobStatus.FAILED
         }
         val sets = listOfNotNull(
             "status = '$status'", "updated_at = clock_timestamp()",
-            "last_error_code = '$code'".takeIf { status != JobStatus.SUCCEEDED },
+            "last_error_code = '$code'".takeIf { status != JobStatus.SUCCEEDED && code != "모름" },
             "type = '${JobType.NARRATION_LINE}'".takeIf { how.startsWith("음성/") },
             "created_at = now() - INTERVAL '8 days'".takeIf { how.startsWith("옛/") },
         )
         assertEquals(1, workflow.change(job, sets.joinToString()))
     }
+
+    /** 접수하는 사용자는 채널 하나에만 속한다. 다른 채널에는 끝난 작업만 넣는다. */
+    private fun endElsewhere(channel: UUID, errorCode: String?) = jdbc.sql(
+        """
+        INSERT INTO jobs (id, channel_id, subject_type, subject_id, subject_version, type, parameter_hash, input, status,
+                          last_error_code, trace_id, updated_at)
+        VALUES (gen_random_uuid(), :channel, 'CHANNEL', :channel, 0, 'DISCOVERY_RUN', :hash, '{}', :status, :code, 'trace', clock_timestamp())
+        """,
+    ).param("channel", channel).param("hash", stableHash(UUID.randomUUID().toString()))
+        .param("status", if (errorCode == null) "SUCCEEDED" else "FAILED").param("code", errorCode).update()
 
     private fun resume(scope: ProductionPause) = set(scope, paused = false)
 

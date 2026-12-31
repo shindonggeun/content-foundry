@@ -59,8 +59,9 @@ class JobRecoveryLoop(
      */
     private fun pauseChannels() {
         try {
-            autoPause.findCauses().shuffled().forEach { found ->
-                val cause = autoPause.pause(found.channelId) ?: return@forEach
+            for (found in autoPause.findCauses().shuffled()) {
+                if (executor?.isShutdown != false) return
+                val cause = autoPause.pause(found.channelId) ?: continue
                 log.warn(
                     "채널의 자동 제작을 정지했습니다 channelId={} reason={} jobs={} jobType={} errorCode={}",
                     cause.channelId, cause.reason, cause.jobs, cause.jobType, cause.errorCode,

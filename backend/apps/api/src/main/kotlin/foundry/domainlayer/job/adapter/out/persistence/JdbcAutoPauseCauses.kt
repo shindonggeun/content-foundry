@@ -15,21 +15,23 @@ import java.util.UUID
  * 접수한 시각의 경계를 CURRENT_TIMESTAMP 로 두어 `jobs_channel_created_idx` 로 읽는다. clock_timestamp() 는 범위 조건이 되지 못한다.
  */
 internal fun autoPauseSql(byChannel: Boolean) = """
-    WITH recent AS (
-        SELECT j.channel_id, j.type, j.status, j.last_error_code, j.updated_at, j.id
+    WITH resumed AS MATERIALIZED (
+        SELECT c.id AS channel_id, COALESCE(max(a.created_at), '-infinity') AS at
         FROM channels c
-        CROSS JOIN LATERAL (
-            SELECT COALESCE(max(a.created_at), '-infinity') AS at
-            FROM production_pause_state s
-            JOIN audit_log a ON a.entity_type = 'PRODUCTION_PAUSE' AND a.entity_id = s.id AND a.action = 'PRODUCTION_RESUMED'
-            WHERE s.scope = 'GLOBAL' OR s.channel_id = c.id
-        ) resumed
-        JOIN jobs j ON j.channel_id = c.id AND j.created_at > CURRENT_TIMESTAMP - :windowSeconds * INTERVAL '1 second'
-        WHERE NOT EXISTS (SELECT 1 FROM production_pause_state s WHERE s.channel_id = c.id AND s.paused)
-          AND j.updated_at > resumed.at
+        LEFT JOIN production_pause_state s ON s.scope = 'GLOBAL' OR s.channel_id = c.id
+        LEFT JOIN audit_log a ON a.entity_type = 'PRODUCTION_PAUSE' AND a.entity_id = s.id AND a.action = 'PRODUCTION_RESUMED'
+        WHERE NOT EXISTS (SELECT 1 FROM production_pause_state p WHERE p.channel_id = c.id AND p.paused)
+          ${if (byChannel) "AND c.id = :channelId" else ""}
+        GROUP BY c.id
+    ),
+    recent AS (
+        SELECT j.channel_id, j.type, j.status, j.last_error_code, j.updated_at, j.id
+        FROM resumed
+        JOIN jobs j ON j.channel_id = resumed.channel_id
+            AND j.created_at > CURRENT_TIMESTAMP - :windowSeconds * INTERVAL '1 second'
+        WHERE j.updated_at > resumed.at
           AND (j.status = 'SUCCEEDED' OR (j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
                AND COALESCE(j.last_error_code, '') <> ALL (string_to_array(:ignoredErrors, ','))))
-          ${if (byChannel) "AND c.id = :channelId" else ""}
     ),
     ended AS (
         SELECT channel_id, type, status, last_error_code,
@@ -43,7 +45,8 @@ internal fun autoPauseSql(byChannel: Boolean) = """
     SELECT channel_id, 'REPEATED_ERROR', count(*), type, min(last_error_code)
     FROM ended WHERE nth <= :repeatedErrors
     GROUP BY channel_id, type
-    HAVING count(*) = :repeatedErrors AND bool_and(status = 'FAILED') AND count(DISTINCT last_error_code) = 1
+    HAVING count(*) = :repeatedErrors AND bool_and(status = 'FAILED') 
+        AND count(last_error_code) = :repeatedErrors AND count(DISTINCT last_error_code) = 1
     ORDER BY channel_id, reason DESC, type
 """
 

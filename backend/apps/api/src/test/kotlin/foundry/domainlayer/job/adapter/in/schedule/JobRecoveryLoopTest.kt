@@ -1,5 +1,8 @@
 package foundry.domainlayer.job.adapter.`in`.schedule
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import foundry.domainlayer.job.adapter.out.metrics.JobMetrics
 import foundry.domainlayer.job.application.port.out.AutoPauseCauses
 import foundry.domainlayer.job.application.port.out.JobStore
@@ -25,6 +28,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.slf4j.LoggerFactory
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.boot.test.system.CapturedOutput
@@ -112,22 +116,26 @@ class JobRecoveryLoopTest {
 
     /** 작업을 바꾼 뒤 outbox 에서 실패하면 묶음이 되돌아가므로 세지 않는다. 열린 결합은 재시도가 아니다. */
     @Test
-    fun `retries and reclaimed leases are counted where they are committed`(output: CapturedOutput) {
+    fun `retries and reclaimed leases are counted where they are committed`() {
+        // 출력의 모양은 먼저 돈 시험이 로그 설정을 바꿨는지에 따라 다르다
+        val logger = LoggerFactory.getLogger(JobRecoveryLoop::class.java) as Logger
+        val logs = ListAppender<ILoggingEvent>().apply { start() }.also(logger::addAppender)
         val loop = started(OFTEN, OFTEN) {
             refusing = calls.size in 4..6
             if (calls.size <= 6) listOf(job()) else emptyList()
         }
         eventually { calls.size >= 7 }
         loop.stop()
+        logger.detachAppender(logs)
         val seen = calls.take(3)
         assertEquals(seen.count { it == DUE }.toDouble(), registry.get("foundry.job.retries").tag("job_type", "discovery_run").counter().count())
         assertEquals(
             seen.count { it == EXPIRED }.toDouble(),
             registry.get("foundry.job.lease.reclaimed").tags("job_type", "discovery_run", "result", "ready").counter().count(),
         )
-        val lines = output.all.lines().filter { "을 처리했습니다" in it }
+        val lines = logs.list.filter { "을 처리했습니다" in it.formattedMessage }
         assertEquals(3, lines.size)
-        assertTrue(lines.all { "[traceId=trace jobId=" in it && "status=READY generation=2" in it }, lines.joinToString("\n"))
+        assertTrue(lines.all { it.mdcPropertyMap["traceId"] == "trace" && "jobId" in it.mdcPropertyMap && "status=READY generation=2" in it.formattedMessage }, "$lines")
     }
 
     @Test
