@@ -54,7 +54,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     if (!job) return null;
     const valid = production!.evidence === evidence.approvalId && Object.values(approved).every(Boolean);
     // 앱 음성만 바뀌면 앞의 제작은 유효한 채로 남는다
-    return { productionId: uuid(600), productionNo: production!.no, valid, finished: made || state === 'REVIEW_REQUIRED', jobId: job.jobId, jobStatus: job.status };
+    return { productionId: uuid(600), productionNo: production!.no, valid, finished: made || state === 'REVIEW_REQUIRED', jobId: job.jobId, jobStatus: job.status, scenes: [] };
   };
   const review = () => {
     const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved: boolean, n: number) => (
@@ -67,7 +67,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
       productionSettingsVersion: server.settings, voiceSource: server.voiceSource, captionPresetId: 'caption-bold-01',
       scenes: revision().scenes.map(({ sceneId, seq }, index) => {
         const assetId = server.clips[index]!;
-        return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark };
+        return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark, willGenerate: false };
       }),
       problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, currentProduction: current(), acceptanceEnabled: server.enabled,
     };
