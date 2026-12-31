@@ -3,6 +3,7 @@ package foundry.domainlayer.budget.application.service
 import foundry.domainlayer.budget.domain.model.BudgetRequest
 import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.budget.domain.model.ReserveCommand
+import foundry.domainlayer.job.application.port.out.ProviderSubmissionGate
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.provider.application.port.out.ProviderPort
@@ -13,6 +14,7 @@ import foundry.domainlayer.provider.domain.model.ProviderRequest
 import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.ProviderResult
 import foundry.domainlayer.provider.domain.model.ProviderStatus
+import foundry.domainlayer.provider.domain.model.Submission
 import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
@@ -40,6 +42,7 @@ class ProviderRequestUnresolvedException(requestId: UUID) :
 class ProviderCalls(
     private val ledger: BudgetLedger,
     private val provider: ProviderPort,
+    private val pauses: ProviderSubmissionGate,
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -49,7 +52,7 @@ class ProviderCalls(
      * 이미 값을 치른 같은 입력의 결과를 다시 받을 수 있으면 그것을 쓴다.
      *
      * @throws PermanentJobException 예산이 허락하지 않아 보내지 않았다
-     * @throws RetryableJobException 공급사가 접수하지 않았다. 예약은 풀었다
+     * @throws RetryableJobException 제작이 정지됐거나 공급사가 접수하지 않았다. 예약은 풀었다
      * @throws ProviderRequestUnresolvedException 앞 요청이 어떻게 됐는지 알 수 없다
      */
     fun submit(call: ProviderCall): OpenRequest {
@@ -67,22 +70,43 @@ class ProviderCalls(
             estimatedMax = prepared.estimatedMax,
             inputHash = prepared.inputHash,
         )
-        var reservation = ledger.reserve(command, clock.instant())
-        if (reservation is Reservation.Paid) {
-            val paid = reservation.request
-            if (paid.accountId == call.accountId) {
-                findPaid(paid)?.let { return it }
-            } else if (paid.costSomething()) {
-                // 다른 계정이 치른 결과는 이 공급사에 물을 수 없다. 새로 사면 같은 것을 두 번 산다
-                throw ProviderRequestUnresolvedException(paid.id)
-            }
-            reservation = ledger.reserve(command.copy(replaces = paid.id), clock.instant())
-        }
+        return execute(prepared, command)
+    }
+
+    private fun execute(prepared: PreparedRequest, command: ReserveCommand): OpenRequest {
+        var outcome: Result<Submission>? = null
+        val reservation = pauses.withSubmission(
+            command.jobId, command.provider,
+            reserve = { allowed ->
+                val decision = ledger.reserve(command, clock.instant())
+                // 정지 중에도 Pending과 Paid는 이어 간다. 새 예약과 한도 알림은 함께 롤백한다.
+                if (!allowed && (decision is Reservation.Held || decision is Reservation.Refused)) {
+                    throw RetryableJobException("PRODUCTION_PAUSED")
+                }
+                if (decision is Reservation.Held && !ledger.markSubmitting(decision.request.id, clock.instant())) {
+                    throw ProviderRequestUnresolvedException(decision.request.id)
+                }
+                decision
+            },
+            submit = { decision ->
+                if (decision is Reservation.Held) outcome = runCatching { provider.submit(prepared) }
+            },
+        )
         return when (reservation) {
-            is Reservation.Held -> send(prepared, reservation.request.id)
+            is Reservation.Held -> record(reservation.request.id, checkNotNull(outcome))
             is Reservation.Pending -> resume(reservation.request, command)
-            // 묻는 사이에 다른 실행이 새 요청을 정산했다
-            is Reservation.Paid -> throw ProviderRequestUnresolvedException(reservation.request.id)
+            is Reservation.Paid -> {
+                val paid = reservation.request
+                // 묻는 사이에 다른 실행이 새 요청을 정산했다.
+                if (command.replaces != null) throw ProviderRequestUnresolvedException(paid.id)
+                if (paid.accountId == command.accountId) {
+                    findPaid(paid)?.let { return it }
+                } else if (paid.costSomething()) {
+                    throw ProviderRequestUnresolvedException(paid.id)
+                }
+                // 앞 결과를 쓸 수 없을 때의 대체 예약도 정지 판정부터 다시 한다.
+                execute(prepared, command.copy(replaces = paid.id))
+            }
             is Reservation.Refused -> throw PermanentJobException("BUDGET_${reservation.reason}")
         }
     }
@@ -103,11 +127,9 @@ class ProviderCalls(
         return result
     }
 
-    private fun send(prepared: PreparedRequest, requestId: UUID): OpenRequest {
-        // 표시를 커밋한 실행 하나만 보낸다
-        if (!ledger.markSubmitting(requestId, clock.instant())) throw ProviderRequestUnresolvedException(requestId)
+    private fun record(requestId: UUID, result: Result<Submission>): OpenRequest {
         val submission = try {
-            provider.submit(prepared)
+            result.getOrThrow()
         } catch (failure: ProviderRejectedException) {
             ledger.release(requestId, clock.instant())
             throw RetryableJobException("PROVIDER_REJECTED", failure.retryAfter, failure)
