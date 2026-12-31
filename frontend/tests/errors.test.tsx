@@ -59,6 +59,8 @@ describe('ErrorNotice', () => {
     const details = [{ path: '/slug', reason: '이유' }];
     render(<ErrorNotice error={new ApiError(status, { code, message: '서버 설명', traceId: TRACE_ID, details })} />);
     const text = screen.getByRole('alert').textContent;
+    expect(screen.getByText('오류 정보').closest('details')?.open).toBe(false);
+    expect(screen.getByText('서버 설명').closest('details')).toBeNull();
     for (const part of [title, '서버 설명', '/slug 이유', `HTTP ${status} · ${code}`, TRACE_ID]) expect(text).toContain(part);
   });
 

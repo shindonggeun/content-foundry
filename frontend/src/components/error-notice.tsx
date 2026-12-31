@@ -44,13 +44,16 @@ export function ErrorNotice({ error, children }: { error: ApiError; children?: R
         </ul>
       )}
       {children}
-      <p className="text-sm text-muted">
-        {status === null ? '응답 없음' : `HTTP ${status}`}
-        {code !== null && ` · ${code}`}
-      </p>
-      <p className="text-sm break-all text-muted">
-        traceId {traceId === null ? '없음' : <code className="select-all">{traceId}</code>}
-      </p>
+      <details className="text-sm text-muted">
+        <summary className="min-h-11 cursor-pointer content-center underline">오류 정보</summary>
+        <p>
+          {status === null ? '응답 없음' : `HTTP ${status}`}
+          {code !== null && ` · ${code}`}
+        </p>
+        <p className="break-all">
+          traceId {traceId === null ? '없음' : <code className="select-all">{traceId}</code>}
+        </p>
+      </details>
     </div>
   );
 }

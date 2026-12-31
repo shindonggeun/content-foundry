@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import ScriptsPage from '@/app/scripts/page';
 import { forgetDrafts, readDraft, writeDraft } from '@/conversations/drafts';
 import { handoffKey, outlineForRevision, readHandoffs } from '@/prompts/outline-handoff';
-import { keepSourceNewlines, mergeScenes, seedPaste, splitScene } from '@/prompts/paste-script-draft';
+import { keepSourceNewlines, mergeScenes, preparePaste, seedPaste, splitScene } from '@/prompts/paste-script-draft';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
 import { CHANNEL_ID, channel, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
 
@@ -166,7 +166,9 @@ it('저장하지 않았다는 상태 충돌은 최신 버전 검토 없이 같�
   await openContent();
   seed();
   fireEvent.click(save());
-  await screen.findByText('CONTENT_STATE_CONFLICT 설명');
+  const alert = (await screen.findByText('CONTENT_STATE_CONFLICT 설명')).closest('[role=alert]')!;
+  const next = screen.getByText(/원문과 편집한 내용은 그대로 있습니다. 콘텐츠 화면에서 현재 상태를 확인하세요/);
+  expect(next.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.queryByRole('button', { name: '최신 대본 확인' })).toBeNull();
   expect(save().disabled).toBe(false);
   api.routes[patch] = () => reply(200, withScript('내 소재', { version: 12 }));
@@ -182,6 +184,7 @@ it('응답을 받지 못했다는 상태를 다시 열어도 PATCH를 재전송�
   seed('보낸 대본');
   fireEvent.click(save());
   await screen.findByText(/저장 결과를 확인하지 못했습니다/);
+  expect(screen.queryByText(/다시 저장하세요/)).toBeNull();
   cleanup();
   renderApp(<ScriptsPage />);
   await screen.findByText(/저장 결과를 확인하지 못했습니다/);
@@ -244,6 +247,8 @@ it('독립된 JSON만 구조화하고 JSON을 인용한 산문은 편집에 모�
   const fenced = ['```json', json, '```'].join('\n');
   expect(seedPaste(fenced, '소재 제목').title).toBe('제목');
   const quoted = ['앞 설명', fenced, '뒤 설명'].join('\n');
+  expect(preparePaste(quoted, '소재 제목').problem).toMatch(/JSON만 남기면/);
+  expect(preparePaste('일반 글', '소재 제목').problem).toBeUndefined();
   expect(seedPaste(quoted, '소재 제목').scenes.map(scene => scene.narration)).toEqual([quoted]);
 });
 

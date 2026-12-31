@@ -6,6 +6,7 @@ import { ErrorNotice } from '@/components/error-notice';
 import { button, input, primaryButton, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
+import { nextStep } from './next-step';
 import { useRequestKey } from './request-key';
 
 type Props = {
@@ -95,6 +96,7 @@ function Save({ contentId, conversationId, messageId, onRewrite, onSaved, latest
       <p className="text-sm text-muted">새 초안은 승인되지 않은 대본입니다. 내용이 달라지면 이전 승인은 무효가 됩니다.</p>
       <button className={primaryButton} disabled={!messageId || conflict || save.isPending || (!!sceneId && !scene)}
         onClick={() => save.mutate(undefined, { onSuccess: onSaved })}>{sceneId ? '이 장면만 초안으로 저장' : '답변을 초안으로 저장'}</button>
+      {save.error && !conflict && save.error.code !== 'VERSION_CONFLICT' && <p role="status">가져온 답변은 그대로 있습니다. {nextStep(save.error, '저장하세요')}</p>}
       {save.error && <ErrorNotice error={save.error} />}
       {save.data && <p role="status">버전 {save.data.revisionNo} · {save.data.created ? '초안 저장 완료' : '내용이 같아 기존 버전을 유지했습니다'} · {save.data.state}</p>}
       {conflict && <div role="alert" className="flex flex-col gap-3">

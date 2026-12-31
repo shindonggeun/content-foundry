@@ -13,11 +13,11 @@ import { useChannels } from '@/components/use-channels';
 import { chatGptQuery } from '@/components/use-chatgpt';
 import { editPolicy } from '@/contents/revisions';
 import { threadQuery, useAnswers } from '@/conversations/answers';
-import { useDraft } from '@/conversations/drafts';
+import { readDraft, useDraft, writeDraft } from '@/conversations/drafts';
 import { isStreaming } from '@/conversations/thread';
 import { DraftEditor } from '@/prompts/draft-editor';
 import { PromptExchange } from '@/prompts/exchange';
-import { PasteScript } from '@/prompts/paste-script';
+import { pasteHeadingId, PasteScript, pasteSourceKey, pasteWorkKey } from '@/prompts/paste-script';
 import { ExistingScriptSources, ScriptSourceReview, eligibleAnswer } from '@/prompts/script-source-chooser';
 import { useRequestKey } from '@/prompts/request-key';
 import { readScript, ScenePreview } from '@/prompts/scene-preview';
@@ -234,6 +234,18 @@ function Writing({ method, target, workflow }: { method: Method; target: Content
   const reason = last?.answer?.reason;
   const limited = reason === 'LIMIT_REACHED' || activity?.error?.code === 'PROVIDER_LIMIT_REACHED';
   const saved = answer && progress.savedMessage === answer.messageId;
+  function editPasted() {
+    const source = pasteSourceKey(contentId);
+    const before = readDraft(user.userId, source).text;
+    const editing = !!readDraft(user.userId, pasteWorkKey(contentId)).text;
+    if (before !== pasted.text && (before.trim() || editing) && !window.confirm(
+      '대본 붙여넣기에 쓰던 글이 있습니다. 원문을 이 답변으로 바꿀까요?' +
+      (editing ? ' 편집 중인 장면은 이전 원문의 것으로 남습니다. 옮긴 뒤 새 원문으로 다시 만들 수 있습니다.' : ''),
+    )) return;
+    writeDraft(user.userId, source, pasted.text);
+    update({ ...progress, method: 'paste' });
+    requestAnimationFrame(() => document.getElementById(pasteHeadingId)?.focus());
+  }
   return <>
     <section className={section}>
       <h2 className={sectionHeading}>3. 대본 받기</h2>
@@ -242,7 +254,8 @@ function Writing({ method, target, workflow }: { method: Method; target: Content
       <PromptExchange key={method} method={method} conversation={conversation} busy={busy} alreadyImported={samePaste}
         pasteHint={limited ? '사용 한도에 닿았습니다.' :
           reason === 'NOT_CONNECTED' || reason === 'TOKEN_UNAVAILABLE' ? '연결을 확인할 수 없습니다.' : undefined}
-        onPaste={() => update({ ...progress, method: 'paste' })} />
+        onPaste={() => update({ ...progress, method: 'paste' })}
+        onEdit={method === 'external' ? editPasted : undefined} />
       <Link className="underline" href={`/conversations/view?id=${id}`}>전체 대화 보기</Link>
       {busy && <p role="status">답변 받는 중입니다.</p>}
       {!busy && last?.answer && !answer && <p role="alert">답변이 완료되지 않았습니다. 전체 대화를 확인하거나 ChatGPT에서 직접 받아 오세요.</p>}

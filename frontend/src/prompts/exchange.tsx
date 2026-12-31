@@ -11,6 +11,7 @@ import { addMessages } from '@/conversations/thread';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
 import { draftKey, dropSent, useDraft, writeDraft } from '@/conversations/drafts';
+import { nextStep } from './next-step';
 import { readScript, ScenePreview } from './scene-preview';
 import type { Method } from './script-progress';
 import { useRequestKey } from './request-key';
@@ -25,9 +26,11 @@ type Props = {
   onClear?: () => void;
   pasteHint?: string;
   onPaste?: () => void;
+  /** 붙여넣은 답변을 대본 붙여넣기의 원문으로 옮긴다. */
+  onEdit?: () => void;
 };
 
-export function PromptExchange({ conversation, busy, method, alreadyImported, rewrite, onAnswer, onClear, pasteHint, onPaste }: Props) {
+export function PromptExchange({ conversation, busy, method, alreadyImported, rewrite, onAnswer, onClear, pasteHint, onPaste, onEdit }: Props) {
   const { channelId, conversationId: id } = conversation;
   const { user } = useSession();
   const client = useQueryClient();
@@ -192,8 +195,14 @@ export function PromptExchange({ conversation, busy, method, alreadyImported, re
           }} />
         </label>
         {result && <ScenePreview result={result} />}
+        {onEdit && answer.trim() && (typeof result === 'string' || imported.error?.status === 422 || imported.error?.status === 400) && <div className="grid gap-2">
+          <p>형식을 고치지 않아도 이 글을 대본 붙여넣기로 옮겨 장면을 직접 나눌 수 있습니다. 여기에 붙여넣은 답변도 그대로 남습니다.
+            옮겨서 저장하면 이 대화는 대본의 출처로 기록되지 않습니다.</p>
+          <button type="button" className={button} disabled={imported.isPending} onClick={onEdit}>붙여넣은 글을 편집해서 저장</button>
+        </div>}
         <button className={button} disabled={alreadyImported || typeof result === 'string' || disabled || !prompt || exported.isFetching || !question.trim() || !answer.trim() || imported.isSuccess}
           onClick={() => imported.mutate(format)}>대화에 가져오기</button>
+        {externalOnly && imported.error && <p role="status">붙여넣은 답변은 그대로 있습니다. {nextStep(imported.error, '가져오세요')}</p>}
         {imported.error && <ErrorNotice error={imported.error} />}
         {(alreadyImported || imported.isSuccess) && <p role="status">대화에 가져왔습니다. 아래에서 {imported.variables === 'RESEARCH_DRAFT'
           ? '조사 회차로 저장하세요. 이 대화에서 GPT가 먼저 읽은 원문의 인용만 저장됩니다.' : '초안으로 저장하세요.'}</p>}
