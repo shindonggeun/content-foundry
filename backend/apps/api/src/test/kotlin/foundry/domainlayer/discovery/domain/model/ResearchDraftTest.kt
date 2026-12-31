@@ -22,7 +22,8 @@ class ResearchDraftTest {
     @Test
     fun `every problem has a code and a place`() {
         val fine = claim("괜찮은 주장")
-        val wrong = claim("두\n줄", scope = "", evidence = listOf(evidence(url = "ftp://example.org/"), evidence(quote = "짧다"), evidence(), evidence()))
+        val cited = listOf(evidence(url = "ftp://example.org/"), evidence(quote = "짧다"), evidence(), evidence())
+        val wrong = claim("두\n줄", scope = "", evidence = cited)
         val many = claim("많은 주장", evidence = List(51) { evidence(url = "$URL/$it") })
         assertEquals(
             listOf(
@@ -38,10 +39,10 @@ class ResearchDraftTest {
     /** 반박이나 배경만 적은 사실도 지지하는 근거가 없는 것이다. 의견에는 근거가 없어도 된다. */
     @Test
     fun `only facts need support`() {
+        val others = listOf(EvidenceRelation.REFUTES, EvidenceRelation.CONTEXT).map { evidence(relation = it) }
         val draft = ResearchDraft(
             listOf(
-                claim("사실"), claim("근거 없는 사실", evidence = emptyList()),
-                claim("반박과 배경만 있는 사실", evidence = listOf(EvidenceRelation.REFUTES, EvidenceRelation.CONTEXT).map { evidence(relation = it) }),
+                claim("사실"), claim("근거 없는 사실", evidence = emptyList()), claim("반박과 배경만 있는 사실", evidence = others),
                 claim("의견", type = ClaimType.OPINION, evidence = emptyList()),
             ),
         )

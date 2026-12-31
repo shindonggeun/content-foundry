@@ -736,9 +736,8 @@ class ResearchHandlerTest @Autowired constructor(
         save(1)
         text.answer = { done(MIXED) }
         val waiting = Work(base = 1)
-        waiting.die(handler(steps = stepsWhen({ it.stage == ResearchStage.REWRITE && it.rewriteCount == 2 }) { throw WorkerDied() }).also {
-            text.rewrite = { done(MIXED) }
-        })
+        text.rewrite = text.answer
+        waiting.die(handler(steps = stepsWhen({ it.stage == ResearchStage.REWRITE && it.rewriteCount == 2 }) { throw WorkerDied() }))
         assertEquals("REWRITE" to 2, waiting.row().let { it["stage"] to it["rewrite_count"] })
         change.apply(this)
         waiting.redispatch()
@@ -757,6 +756,18 @@ class ResearchHandlerTest @Autowired constructor(
         assertEquals("SUCCEEDED", work.run())
         assertEquals(listOf("HELD", change.reason, null, null), HELD_FIELDS.map(work.row()::get))
         assertEquals(null to 2, work.row()["held_claims"] to text.rewrites.size)
+    }
+
+    /** 문제를 찾는 규칙이 다른 버전이 이어받았을 때만 생긴다. 고칠 것이 없는 질문을 보내거나 성공으로 끝내지 않는다. */
+    @Test
+    fun `a rewrite with nothing to fix is not sent`() {
+        val work = Work()
+        work.die(handler(steps = stepsWhen({ it.stage == ResearchStage.VERIFY }) { throw WorkerDied() }))
+        runs.startRewrite(work.id)
+        work.redispatch()
+        assertEquals("RETRY_WAIT/RESEARCH_UNAVAILABLE", work.run())
+        assertEquals(1 to 0, text.questions to text.rewrites.size)
+        assertEquals("REWRITE" to null, work.row().let { it["stage"] to it["open_message_id"] })
     }
 
     /** 확인한 결과는 다음 단계와 함께 한 번에 커밋한다. 적지 못하면 다시 확인해 같은 결론을 낸다. */

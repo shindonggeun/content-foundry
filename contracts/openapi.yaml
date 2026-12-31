@@ -2052,7 +2052,7 @@ paths:
       summary: 주제의 조사 실행 목록. 최근에 접수한 것부터
       description: |
         채널의 모든 멤버가 볼 수 있다. 조사 작업을 접수하면 실행이 하나씩 생긴다. 실행의 행이 없는 작업은 빠진다.
-        지금은 조사 회차를 저장한 뒤 DRAFT 에서, 근거가 모자라면 REWRITE 에서 멈춘다. 그때 작업은 FAILED 이고 결과는 null 이다.
+        지금은 조사 회차를 저장한 뒤 DRAFT 에서 멈춘다. 그때 작업은 FAILED 이고 결과는 null 이다.
         보류(HELD)는 실행에만 있다. 작업은 SUCCEEDED 이고 주제의 상태는 그대로다. 실행을 끝내지 못한 작업은 FAILED 나 CANCELLED 로 끝나도 outcome 이 null 로 남는다.
         실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 outcome 이 있어도 status 가 SUCCEEDED 가 아닐 수 있다.
       x-phase: P2
@@ -5675,7 +5675,7 @@ components:
         holdReason:
           description: |
             보류한 이유. HELD 가 아니면 null. 닫힌 목록이 아니다. 모르는 값도 받는다.
-            UNSUPPORTED_CLAIMS 는 다시 써도 근거 없는 주장이 남음(heldClaims), RESEARCH_CHANGED 는 그 사이 다른 조사 회차가 생김, EVIDENCE_APPROVED 는 그 사이 근거를 승인함, TOPIC_CLOSED 는 주제를 보류하거나 반려함, DRAFT_INVALID 는 초안의 형식이 틀림, RESEARCH_INVALID 는 조사 답변의 형식이 틀리거나 잘렸거나 모델이 거절함
+            UNSUPPORTED_CLAIMS 는 두 번 다시 써도, 또는 답변이 길어 다시 쓰게 하지 못해 확인되지 않은 주장이 남음(heldClaims), RESEARCH_CHANGED 는 그 사이 다른 조사 회차가 생김, EVIDENCE_APPROVED 는 그 사이 근거를 승인함, TOPIC_CLOSED 는 주제를 보류하거나 반려함, DRAFT_INVALID 는 초안의 형식이 틀림, RESEARCH_INVALID 는 조사 답변의 형식이 틀리거나 주장이 없거나 잘렸거나 모델이 거절함
           type: [string, 'null']
           maxLength: 32
           pattern: '^[A-Z][A-Z0-9_]+$'
@@ -5697,8 +5697,22 @@ components:
       properties:
         claim: { description: 답변 속 주장의 순서. 0부터, type: integer, minimum: 0 }
         evidence: { description: 주장 속 근거의 순서. 0부터. 주장 전체의 문제면 null, type: [integer, 'null'], minimum: 0 }
-        reason: { description: 확인하지 못한 이유. 닫힌 목록이 아니다. 모르는 값도 받는다, type: string, pattern: '^[A-Z][A-Z0-9_]+$', examples: [QUOTE_NOT_FOUND] }
-        statement: { description: 주장의 문장, type: string }
+        reason:
+          description: 확인하지 못한 이유. 뜻은 docs/contracts.md 에 있다. 닫힌 목록이 아니다. 모르는 값도 받는다
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]+$'
+          examples:
+            - QUOTE_NOT_FOUND
+            - SOURCE_NOT_READ
+            - SUPPORT_MISSING
+            - CLAIM_DUPLICATED
+            - EVIDENCE_DUPLICATED
+            - STATEMENT_INVALID
+            - SCOPE_INVALID
+            - QUOTE_INVALID
+            - URL_INVALID
+            - EVIDENCE_TOO_MANY
+        statement: { description: 주장의 문장. 한 줄로 바꾸고 2000자에서 자른 글이다, type: string }
     ResearchRunPage:
       type: object
       required: [items, nextCursor]
