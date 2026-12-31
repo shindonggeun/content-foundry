@@ -9,8 +9,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "render-spike": "node scripts/render-spike.mjs && npm run render-scenes",
+    "render-spike": "node scripts/render-spike.mjs && npm run render-job-check && npm run render-scenes",
     "render-scenes": "node scripts/render-scenes.mjs",
+    "render-job-check": "node scripts/render-job-check.mjs",
     "measure-audio": "node scripts/measure-audio.mjs"
   },
   "dependencies": {
