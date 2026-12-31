@@ -21,6 +21,7 @@ fun startWithH2(profiles: String, vararg args: String, handler: JobHandler? = nu
         "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
         "--KAFKA_ENV=test",
         "--WORKER_TYPES=",
+        "--RENDER_WORKER_DIR=",
         "--foundry.relay.poll-interval=1h",
         "--foundry.recovery.poll-interval=1h",
         "--foundry.recovery.join-interval=1h",

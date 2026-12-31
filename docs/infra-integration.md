@@ -167,7 +167,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 [담당 경로와 선행 조건](infra-ownership.md#배포와-공유-자원)을 기준으로 기존 설정과 필요한 차이만 요청한다.
 
-- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API·worker 각 4개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 23개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
+- PostgreSQL은 앱 서버에서 전용 DB에만 접속하도록 제한한다. API 4개, worker 9개, orchestrator 7개, 명령과 점검용 각 4개로 runtime 연결 예산은 총 28개다. 기동 중 migration 연결과 역할 증설분은 따로 산정한다.
 - API와 화면만 신뢰 프록시 대역을 공유한다. API는 호스트에 공개하지 않고, 화면 포트는 nginx에서만 닿아야 한다. 같은 서버의 다른 컨테이너에서도 차단을 확인한다. 우회 접속은 로그인 시도 제한에 쓰는 주소를 위조할 수 있다. 내부 구간을 신뢰할 수 없으면 VPN이나 TLS가 필요하다. 토큰 볼륨은 UID 10001로 제한하고 백업에서 제외한다.
 - 구독 웹 검색은 V26으로 `web_searches_provider` 제약을 확장하고 모든 API를 새 버전으로 교체한 뒤 운영자 승인으로 켠다. 기존 API는 새 제공자 값을 읽지 못한다. 중단할 때는 새 버전에서 `SEARCH_PROVIDER=off`로 재기동하고 기록과 제약을 유지한다. [모델 정책과 호출 한도](chatgpt-connection.md#웹-검색-선택)를 확인한다.
 - `searxng`를 켜려면 내부 SearXNG의 JSON 응답과 API 접근이 필요하다. 원문 읽기는 DNS와 외부 HTTP·HTTPS만 허용하고 내부망과 자기 공인 주소를 차단한다. DB, 저장소와 검색 등 필요한 내부 목적지만 예외로 요청한다.
@@ -310,7 +310,7 @@ DB 백업에는 파일 버킷이 포함되지 않는다. 복원은 별도 승인
 
 **아직 공유 Kafka에는 연결할 수 없다.** 공유 Kafka는 SASL_SSL과 SCRAM으로만 받는데, 앱은 `KAFKA_BOOTSTRAP_SERVERS`와 `KAFKA_ENV`만 읽고 인증과 TLS 설정은 읽지 않는다. 앱에 이 설정이 생기기 전에는 배포하지 않는다. 권한 없는 연결을 받는 리스너를 새로 열어 우회하지 않는다.
 
-**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47)과 줄 음성(`NARRATION_LINE`, #51)이다. 줄 음성은 저장소를 설정한 worker만 받고, 이 작업을 만드는 API는 아직 없다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
+**orchestrator만 오래 띄우지 않는다.** worker가 없으면 명령이 Kafka로 나가 보존 기간 7일 뒤 사라지고, DB에는 보낸 것으로 남아 다시 나가지 않는다. worker가 실행하는 작업은 소재 수집(`DISCOVERY_RUN`, #47), 줄 음성(`NARRATION_LINE`, #51), 완성본 합성(`RENDER_FINAL`, #53)이다. 줄 음성은 저장소를 설정한 worker만, 합성은 [렌더 실행기](#렌더-이미지)까지 설정한 worker만 받는다. 두 작업을 만드는 API는 아직 없다. worker를 처음 올리면 그동안 접수한 수집 명령도 실행된다. 수집만 하고 소재를 고르지는 않지만, 원하지 않으면 올리기 전에 작업을 취소한다.
 
 ### 구성
 
@@ -353,8 +353,9 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | `KAFKA_ENV` | | O | O | 토픽과 그룹 이름의 환경 자리. 운영은 `prod`. 두 역할이 다르면 보낸 명령을 아무도 읽지 않는다 |
 | `PUSH_VAPID_PUBLIC_KEY`, `PUSH_VAPID_PRIVATE_KEY`, `PUSH_VAPID_SUBJECT` | 개인 키만 O | O | | 셋을 모두 비우면 푸시만 꺼지고, 일부만 적으면 기동하지 않는다. [만드는 방법](recovery-runbook.md#vapid-키-만들기와-교체) |
 | `PROVIDER_MODE` | | | O | 지금 가능한 값은 `fake` 하나다 |
-| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
+| `STORAGE_ENDPOINT`, `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` | 키 두 개만 O | | O | API와 같은 버킷, worker 전용 계정. 넷을 모두 비우면 worker는 뜨지만 줄 음성과 합성 작업을 받지 않는다. 일부만 적으면 기동하지 않는다. 저장소가 답하지 않아도 뜬다 |
 | `WORKER_TYPES` | | | 선택 | 받을 작업 종류를 쉼표로 잇는다(예: `DISCOVERY_RUN`). 비우면 이 버전이 실행할 수 있는 모든 종류를 받는다. 모르는 종류이거나 실행할 코드가 없는 종류를 적으면 기동하지 않는다. 지금은 비워 둔다. 저장소를 비운 worker에 `NARRATION_LINE`을 적어도 기동하지 않는다. 권한은 [받는 종류의 토픽과 그룹](#필요한-권한)에만 준다 |
+| `RENDER_WORKER_DIR`, `RENDER_WORK_ROOT`, `REMOTION_BROWSER_EXECUTABLE` | | | | 완성본 합성에 쓴다. 지금 배포하는 이미지에는 렌더 실행기가 없고 compose도 넘기지 않아 이 구성으로는 합성을 켤 수 없다. 조건은 [렌더 이미지](#렌더-이미지)에 있다 |
 
 두 역할 모두 ChatGPT 토큰 볼륨을 붙이지 않는다. 첫 작업인 소재 수집은 토큰을 쓰지 않아 worker에서 뺐다. worker는 채널 `OWNER`가 등록한 피드의 443 포트로 직접 접속한다. 토큰을 쓰는 작업(#48)이 볼륨 `content-foundry-chatgpt`와 `CHATGPT_TOKEN_DIR`을 API와 같은 값으로 다시 더한다. 토큰 갱신을 파일 잠금으로 묶으므로 그때 worker는 API와 같은 서버에 있어야 한다.
 
@@ -367,7 +368,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | 임시 디스크 | `/tmp` 64MiB | `/tmp` 64MiB | 메모리(tmpfs)이며 위 메모리 한도에 들어간다. 지금은 두 역할 모두 여기에 파일을 만들지 않는다. 줄 음성은 메모리에서 바로 MinIO로 보낸다. 큰 파일을 다루는 작업이 생기면 디스크 볼륨을 따로 붙인다 |
 | 프로세스 | 256 | 256 | 스레드까지 센 값이 27개와 14개였다 |
 | 종료 대기 | 90초 | 90초 | orchestrator는 발행, 푸시, 복구, 예약 수집을 최대 10초씩, 이어서 구독 둘을 함께 최대 30초 기다린다. worker는 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다린다. 두 역할 모두 그 뒤에 DB와 Kafka 연결을 정리하는 시간이 더 든다. 작업 종류가 넷이면 60초이므로 그보다 많아지면 늘린다. 실행 중인 작업이 없을 때는 둘 다 1초 안에 끝났다 |
-| DB 연결 | 7 | 6 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 2 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 17이다 |
+| DB 연결 | 7 | 9 | orchestrator는 스레드 일곱 개가 하나씩 쓴다. worker는 작업 종류 3 × (수락 1 + 자리 1 × 2)이고 종류를 더하면 늘려야 한다. API의 4까지 더하면 20이다 |
 
 네 컨테이너의 메모리 한도를 더하면 약 2.1GiB다(API 768MiB, 화면 서버 384MiB, 두 역할 512MiB씩).
 
@@ -391,7 +392,7 @@ env 파일은 역할마다 따로 만든다. API의 파일에는 migration 계�
 | --- | --- | --- |
 | orchestrator | 토픽 `Write` | `topics.txt`의 13개 토픽. 다른 역할이 남긴 이벤트도 orchestrator만 발행한다. 아직 쓰지 않는 토픽까지 미리 주는 것은, 하나라도 빠지면 다른 명령의 발행까지 늦어지기 때문이다 |
 | orchestrator | 토픽 `Read`, 그룹 `Read` | `workflow.events.v1`은 그룹 `orchestrator-v1`, `workflow.notifications.v1`은 그룹 `notification-v1` |
-| worker | 토픽 `Read`, 그룹 `Read` | `job.discovery.v1`과 `discovery-v1`, `job.speech.v1`과 `speech-v1`. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
+| worker | 토픽 `Read`, 그룹 `Read` | `job.discovery.v1`과 `discovery-v1`, `job.speech.v1`과 `speech-v1`. 렌더 실행기를 켠 worker는 `job.render.v1`과 `render-v1`도. 아래 나머지 조합은 해당 handler가 생기면 추가한다 |
 | API, 화면 서버, 렌더 | 없음 | Kafka에 접속하지 않는다 |
 
 | 작업 토픽 | 그룹 | 작업 토픽 | 그룹 |

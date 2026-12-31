@@ -62,8 +62,8 @@ class StoredRender internal constructor(
  * 실패한다. [record] 앞에는 같은 트랜잭션에서 lease 와 작업을 만든 승인이 지금도 유효한지 확인하고, 스레드에
  * interrupt 표시가 있으면 적지 않는다.
  *
- * 외부에 요청을 보내지 않으므로 던지는 예외는 모두 다시 실행할 수 있는지를 확정한 것이다. 부르는 작업 종류가 아직 없어
- * 빈으로 등록하지 않는다. 그 작업의 설정이 저장소, 실행기와 함께 만든다.
+ * 외부에 요청을 보내지 않으므로 던지는 예외는 모두 다시 실행할 수 있는지를 확정한 것이다. 실행기가 있는 worker 에서만 쓰므로
+ * [FinalRenderHandler] 의 설정이 저장소, 실행기와 함께 만든다.
  */
 class VideoRenders(
     private val inputs: RenderInputReader,

@@ -20,6 +20,7 @@ import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionApprovals
 import foundry.domainlayer.production.domain.model.ProductionReview
 import foundry.domainlayer.production.domain.model.ProductionStop
+import foundry.global.hash.sha256Hex
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -80,7 +81,7 @@ class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val chann
         return UUID.fromString(response.body)
     }
 
-    /** 장면의 영상을 새 파일로 바꾸고 그 파일의 ID 를 돌려준다. */
+    /** 장면의 영상을 새 파일로 바꾸고 그 파일의 ID 를 돌려준다. 행만 넣는다. 저장소가 필요하면 [CLIP] 을 그 자리에 둔다. */
     fun link(scene: UUID, voiceChecked: Boolean = true): UUID {
         val asset = UUID.randomUUID()
         jdbc.sql(
@@ -88,9 +89,10 @@ class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val chann
             INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
                                 rights_status, status, ready_at, expires_at)
             VALUES (:id, :channel, 'VIDEO', 'video/mp4', 'channels/' || :channel || '/assets/' || :id || '/original.mp4',
-                    repeat('a', 64), 1, 8000, 'LOCAL', 'REVIEW_REQUIRED', 'READY', now(), now() + interval '1 day')
+                    :sha256, :size, 8000, 'MANUAL_IMPORT', 'REVIEW_REQUIRED', 'READY', now(), now() + interval '1 day')
             """,
-        ).param("id", asset).param("channel", channel).update()
+        ).param("id", asset).param("channel", channel).param("sha256", sha256Hex(CLIP)).param("size", CLIP.size)
+            .update()
         jdbc.sql(
             """
             INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms,
@@ -136,5 +138,10 @@ class ReviewedProduction(beans: BeanFactory, private val actor: Actor, val chann
         return decisions.append(
             channel, subject, target.id, target.version, target.hash, decision, notes = null, actor.userId, "trace",
         ).id
+    }
+
+    companion object {
+        /** 연결한 모든 영상의 내용. */
+        val CLIP = "\u0000\u0000\u0000\u0018ftypisom장면 영상".toByteArray()
     }
 }

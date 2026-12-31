@@ -39,7 +39,7 @@
 
 ## 제작과 완성본의 저장
 
-V37이 표와 제약을 만든다([ADR-083](decisions.md)). 승인 대상의 해시, 결정과 제작의 저장, 유효 판정은 `production` 도메인의 `Productions`가 맡는다([ADR-085](decisions.md)). 이것을 부르는 운영 코드는 아직 없다. 접수와 합성 작업은 #53의 다음 PR이 더한다.
+V37이 표와 제약을 만든다([ADR-083](decisions.md)). 승인 대상의 해시, 결정과 제작의 저장, 유효 판정은 `production` 도메인의 `Productions`가 맡는다([ADR-085](decisions.md)). [합성 작업](#합성-작업)이 이것으로 확인하고 완성본을 적는다. 제작을 접수하는 코드는 아직 없다. #53의 다음 PR이 더한다.
 
 - `approvals`에 `TOPIC`과 `PRODUCTION`을 더했다. 주제 승인은 `approved_topic_id`로 주제를 가리키고, 주제에는 버전이 없어 `subject_version`이 언제나 1이다. `topic_id`는 봉인한 조사 회차를 가리키는 근거 승인만 쓴다. 제작 승인은 대본 승인처럼 revision을 가리키고, 무엇을 확인했는지는 `subject_hash`가 묶는다.
 - `productions`는 1차 확인 한 번으로 묶은 승인 네 건이다. 콘텐츠에서 `production_no`가 가장 큰 것이 지금 제작이다.
@@ -77,6 +77,30 @@ V37이 표와 제약을 만든다([ADR-083](decisions.md)). 승인 대상의 해
 - 앞 제작의 작업은 끝나지 않은 상태만 골라 잠근다. 재시도하던 작업을 먼저 잠그면 교착한다.
 
 V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과하고, `approved_topic_id`를 모르는 이전 앱의 승인도 그대로 저장된다. `jobs`, `topics`, `contents`, `content_revisions`, `assets`의 쓰기와 `approvals`의 읽기·쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 모두 되돌리고 앱이 뜨지 않으므로 다시 기동한다. 이전 앱이 대본을 승인하는 중이면 교착으로 실패할 수도 있고, 이때도 다시 기동한다. 드물게 이전 앱의 요청이 대신 실패하면 그 요청을 다시 보낸다. 되돌릴 때는 이전 이미지만 배포하고 스키마는 남긴다.
+
+## 합성 작업
+
+`RENDER_FINAL`의 입력은 `productionId`와 몇 번째 작업인지다. `FinalRenderHandler`가 제작 하나를 완성본 하나로 만든다. 렌더는 트랜잭션 밖에서 하고 앞뒤의 짧은 트랜잭션이 유효한지 확인한다.
+
+1. `renders`에 이 제작이 있으면 만든 것이 있으므로 성공으로 끝낸다.
+2. `contents`, `topics`를 잠그고 `findStop`과 lease를 확인한다. `RENDER_READY`를 `RENDERING`으로 옮기고, 확인한 그 영상으로 타임라인을 만든다.
+3. 렌더하고 저장소에 올린다. 합성 키가 `final-v1:<제작 ID>`라 다시 실행해도 같은 파일 자리를 쓴다.
+4. 2번과 같은 잠금과 확인을 다시 하고 `REVIEW_REQUIRED`로 옮기면서 `assets`와 `renders`를 함께 적는다.
+
+| 멈추거나 바뀐 때 | 결과 |
+| --- | --- |
+| 렌더 도중 worker가 죽음 | lease 만료 뒤 다시 실행한다. 올린 파일이 없으면 처음부터 렌더한다 |
+| 파일을 올리고 4번을 커밋하기 전에 죽거나 DB가 실패 | 다시 실행해 올린 파일을 검사하고 쓴다. 다시 인코딩하지 않는다. DB 실패는 `RENDER_NOT_SAVED`로 재시도한다 |
+| 4번을 커밋하고 작업을 끝내기 전에 죽음 | 다시 실행하면 1번에서 끝난다. 시도를 다 썼으면 작업은 `FAILED`, 그 사이 대본 승인이 바뀌었으면 수락에서 `BLOCKED`로 남지만 완성본은 그대로다. 그래서 완성됐는지는 작업의 상태가 아니라 `renders`로 본다 |
+| 렌더 전이나 도중에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 실패하고 완성본을 적지 않는다. 다시 실행하지 않는다 |
+| 실패한 작업을 다시 접수한 뒤 그 앞 작업을 재시도함 | 다음 `round`의 작업이 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다. 한 제작을 둘이 합성하지 않는다 |
+| 접수나 사람이 작업을 취소하거나 lease를 잃음 | 아무것도 적지 않는다. 콘텐츠는 `RENDERING`에 남고, 다음 작업이 `RENDERING`에서도 시작한다 |
+| 실행기가 입력이나 결과를 거절 | `RENDER_INPUT_REJECTED`나 `RENDER_CHECK_FAILED`로 끝낸다. 이유는 그 worker의 `last-failure.log`에만 있다 |
+| 이 장면으로는 배치를 만들 수 없음 | `TIMELINE_REJECTED`. 접수가 같은 계산으로 먼저 막는다. 로그에는 장면 번호만 남긴다 |
+
+적지 못한 파일은 저장소에 남는다. 행이 없어 화면과 삭제 대상에 나오지 않는다. 완성본의 파일과 제작이 있는 채널의 영상은 [수동 업로드 삭제](asset-retention-preflight.md)가 `RENDER_OUTPUT`, `RENDER_INPUT_UNVERIFIED`, `ACTIVE_RENDER`로 막는다. 화면이나 완성본 검사를 바꿔 배포할 때는 키의 `final-v1`을 올린다.
+
+`RENDER_WORKER_DIR`(`workers/render`의 절대 경로)가 비어 있거나 저장소가 꺼진 worker는 합성을 구독하지 않는다. `RENDER_WORK_ROOT`와 `REMOTION_BROWSER_EXECUTABLE`은 선택이다. 운영에 켜는 조건은 [렌더 이미지](infra-integration.md#렌더-이미지)에 있다.
 
 ## 검증과 후속 연결
 

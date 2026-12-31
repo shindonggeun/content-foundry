@@ -66,7 +66,7 @@ private val ABANDONED_AFTER: Duration = Duration.ofHours(24)
 /**
  * `workers/render` 의 실행기를 하위 프로세스로 돌린다. 폴더와 종료 코드의 약속은 `docs/media-and-publication.md` 에 있다.
  *
- * 부르는 작업 종류가 아직 없어 빈으로 등록하지 않는다. [RemotionSettings.concurrency] 는 이 객체를 나눠 쓸 때만 지켜진다.
+ * [RemotionSettings.concurrency] 는 이 객체를 나눠 쓸 때만 지켜진다.
  *
  * @param pollInterval 메모리를 재고 자손을 기억하는 간격
  * @param stopGrace 멈추라고 한 뒤 강제로 끝내기까지 기다리는 시간
@@ -171,26 +171,26 @@ class RemotionEngine(
                 if (exitCode != 0) throw RenderFailedException("렌더가 종료 코드 ${exitCode}로 끝났습니다")
                 return inspect(sha256Hex(timelineJson.toByteArray()), soundPlanId)
             } catch (failure: RenderException) {
-                if (failure !is RenderRejectedException) keepOutput(failure)
+                keepCause(failure)
                 throw failure
             }
         }
 
         override fun open(): InputStream = readingResult { Files.newInputStream(video, NOFOLLOW_LINKS) }
 
-        /** 폴더와 함께 지우면 원인을 찾을 수 없다. 남기지 못해도 원래의 실패를 알린다. */
-        private fun keepOutput(failure: RenderException) {
+        /** 폴더와 함께 지우면 원인을 찾을 수 없다. 거절은 이유를, 나머지는 실행기의 출력을 남긴다. 남기지 못해도 원래의 실패를 알린다. */
+        private fun keepCause(failure: RenderException) {
             try {
-                val tail = Files.newByteChannel(output, READ, NOFOLLOW_LINKS).use { channel ->
+                val tail = if (failure is RenderRejectedException) "${failure.reason}\n".toByteArray() else Files.newByteChannel(output, READ, NOFOLLOW_LINKS).use { channel ->
                     channel.position(maxOf(0, channel.size() - KEPT_OUTPUT_BYTES))
                     Channels.newInputStream(channel).readNBytes(KEPT_OUTPUT_BYTES)
                 }
                 val kept = settings.workRoot.resolve(FAILURE_LOG)
                 Files.deleteIfExists(kept)
                 Files.newByteChannel(kept, setOf(CREATE_NEW, WRITE), *ownerOnly("rw-------")).use { it.write(ByteBuffer.wrap(tail)) }
-                log.warn("렌더가 실패했습니다: {} 실행기의 출력은 {} 에 있습니다", failure.message, FAILURE_LOG)
+                log.warn("렌더가 실패했습니다: {} 이유는 {} 에 있습니다", failure.message, FAILURE_LOG)
             } catch (unsaved: IOException) {
-                log.warn("렌더가 실패했습니다: {} 실행기의 출력은 남기지 못했습니다 cause={}", failure.message, unsaved.kinds())
+                log.warn("렌더가 실패했습니다: {} 이유를 남기지 못했습니다 cause={}", failure.message, unsaved.kinds())
             }
         }
 
