@@ -89,8 +89,8 @@ test.each<[string, RegExp, RegExp | null]>([
   expect(screen.queryByRole('link', { name: '장면 영상 만들기' }) !== null).toBe(['SCENE', 'FILE'].includes(RENDER_REASONS[code]?.todo ?? ''));
 });
 
-const attempts: Job['attempts'] = [{ attemptNo: 1, startedAt: '2026-12-01T01:00:00Z', endedAt: '2026-12-01T01:05:00Z', outcome: 'RETRYABLE_ERROR', errorCode: 'RENDER_TIMEOUT' }];
-const second = [...attempts, { attemptNo: 2, startedAt: '2026-12-01T02:00:00Z', endedAt: null, outcome: null, errorCode: null }];
+const attempts: Job['attempts'] = [{ attemptNo: 1, startedAt: '2026-12-01T01:00:00Z', endedAt: '2026-12-01T01:05:00Z', outcome: 'RETRYABLE_ERROR', errorCode: 'RENDER_TIMEOUT', problems: [] }];
+const second = [...attempts, { attemptNo: 2, startedAt: '2026-12-01T02:00:00Z', endedAt: null, outcome: null, errorCode: null, problems: [] }];
 test.each<[string, Job, RegExp[], RegExp | null]>([
   ['처음 기다린다', jobOf('READY'), [/^합성 작업 · 실행 대기/, /접수 2026/, /아직 이 작업을 받지 않았습니다/, /worker가 떠 있는지, 제작을 멈춰 두었는지/], /직전 시도|다시 기다리기/],
   ['회수돼 다시 기다린다', jobOf('READY', 'LEASE_EXPIRED', { attempts }), [/다시 기다리기 시작/, /직전 시도가 멈췄습니다. worker가 도중에/], null],

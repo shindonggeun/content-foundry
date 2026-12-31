@@ -1457,7 +1457,7 @@ async function follow(values: Partial<View['server']> = RUNNING) {
   return view;
 }
 const attempt = (attemptNo: number, errorCode: string | null = null): Job['attempts'][number] => (
-  { attemptNo, startedAt: '2026-12-01T01:00:00Z', endedAt: errorCode && '2026-12-01T01:05:00Z', outcome: errorCode && 'RETRYABLE_ERROR', errorCode });
+  { attemptNo, startedAt: '2026-12-01T01:00:00Z', endedAt: errorCode && '2026-12-01T01:05:00Z', outcome: errorCode && 'RETRYABLE_ERROR', errorCode, problems: [] });
 
 test('진행 중이면 작업 하나만 다시 읽어 바뀐 상태를 보이고, 끝나면 전체를 한 번만 읽는다', async () => {
   const { api, server } = await follow({ ...RUNNING, state: 'RENDER_READY', jobs: [render(1, 'READY')] });

@@ -21,7 +21,7 @@ const jobOf = (jobId: string, status: Job['status'], values: Partial<Job> = {}):
   lastErrorCode: null, nextRunAt: null, createdAt: at, updatedAt: at, ...values,
 });
 const attempt = (attemptNo: number, errorCode: string | null = null) => (
-  { attemptNo, startedAt: '2026-11-01T01:00:00Z', endedAt: errorCode && '2026-11-01T01:05:00Z', outcome: errorCode && ('RETRYABLE_ERROR' as const), errorCode });
+  { attemptNo, startedAt: '2026-11-01T01:00:00Z', endedAt: errorCode && '2026-11-01T01:05:00Z', outcome: errorCode && ('RETRYABLE_ERROR' as const), errorCode, problems: [] });
 
 async function open(page: Page) {
   const server = { state: 'AWAITING_SCRIPT_REVIEW' as ContentState, approved: false, jobs: [] as Job[], down: false };

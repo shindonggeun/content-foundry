@@ -160,7 +160,7 @@ for (const width of [360, 1280]) {
         channelId, jobId, type: 'DISCOVERY_RUN', subjectType: 'CHANNEL', contentId: null, revisionId: null,
         status: 'FAILED', dispatchGeneration: 1, createdAt, updatedAt: createdAt, nextRunAt: null,
         lastErrorCode: 'FEED_TIMEOUT', actions: retryOnly,
-        attempts: [{ attemptNo: 1, startedAt: createdAt, endedAt: createdAt, outcome: 'PERMANENT_ERROR', errorCode: 'FEED_TIMEOUT' }],
+        attempts: [{ attemptNo: 1, startedAt: createdAt, endedAt: createdAt, outcome: 'PERMANENT_ERROR', errorCode: 'FEED_TIMEOUT', problems: [] }],
       };
       const keys: string[] = [];
       await page.route(`**/channels/${channelId}/jobs`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
