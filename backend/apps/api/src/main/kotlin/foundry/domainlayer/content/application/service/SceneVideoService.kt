@@ -25,6 +25,7 @@ class SceneVideoService(
     private val access: ChannelAccess,
     private val settings: ProductionSettingsStore,
     private val choices: SceneToolStore,
+    private val voiceSources: RevisionVoiceSource,
     private val audit: AuditStore,
 ) {
     @Transactional
@@ -41,15 +42,16 @@ class SceneVideoService(
         val defaults = checkNotNull(settings.findCurrent(channel))
         val choice = choices.find(sceneId)
         val selected = SceneTool(sceneId, choice?.tool ?: defaults.values.defaultVideoTool, choice?.version ?: 0, defaults.version)
-        if (change == null) return selected.prompt(scene.content)
+        val voice = voiceSources.find(channel, revisionId)
+        if (change == null) return selected.prompt(scene.content, voice)
         if (change.tag != selected.tag()) throw VersionConflictException()
         videoTools.getValue(change.tool).problem(scene.content.durationMs)?.let {
             throw UnprocessableRequestException(mapOf("tool" to it))
         }
-        if (choice?.tool == change.tool) return selected.prompt(scene.content)
+        if (choice?.tool == change.tool) return selected.prompt(scene.content, voice)
         choices.save(sceneId, change.tool)
         audit.record(AuditEvent(actor.userId, channel, "SCENE_VIDEO_TOOL_CHANGED", "SCENE", sceneId, change.traceId))
-        return selected.copy(tool = change.tool, version = selected.version + 1).prompt(scene.content)
+        return selected.copy(tool = change.tool, version = selected.version + 1).prompt(scene.content, voice)
     }
 }
 

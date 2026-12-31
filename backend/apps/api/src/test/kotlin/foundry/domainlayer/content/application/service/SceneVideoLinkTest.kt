@@ -2,6 +2,8 @@ package foundry.domainlayer.content.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.support.AssetClient
@@ -12,7 +14,9 @@ import foundry.support.TestSession
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.asset
+import foundry.support.assertError
 import foundry.support.concurrently
+import foundry.support.count
 import foundry.support.errorWithoutTraceId
 import foundry.support.json
 import foundry.support.newChannel
@@ -30,6 +34,7 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
+import tools.jackson.databind.JsonNode
 import java.io.File
 import java.net.http.HttpResponse
 import java.util.UUID
@@ -45,12 +50,14 @@ class SceneVideoLinkTest @Autowired constructor(
     private val approvals: ScriptApprovals,
     private val service: ContentService,
     private val transaction: TransactionTemplate,
+    private val settings: ProductionSettingsService,
 ) {
     private val owner = jdbc.addUser(passwords, admin = true)
     private val session = owner.openSession(port)
     private val files = AssetClient(port, session)
     private val channel = newChannel(port, session)
-    private val script = ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = true), channel)
+    private val actor = Actor(owner.id, owner.loginId, admin = true)
+    private val script = ReviewedScript(beans, actor, channel)
     private val revision = script.edit()
     private val scenes = checkNotNull(contents.findRevisionByMember(script.content, 1, owner.id)).scenes
     private val base = "/api/v1/revisions/${revision.id}"
@@ -74,10 +81,116 @@ class SceneVideoLinkTest @Autowired constructor(
     private fun delete(tag: String, user: TestSession = session) =
         request(port, "DELETE", path, *user.headers, "If-Match", tag)
 
+    /** [fields] 를 더한 연결 요청. 소리를 모르는 화면은 [body] 만 보낸다. */
+    private fun sound(id: UUID, fields: String) = body(id, duration = 7000).replace("{", "{$fields,")
+    private fun HttpResponse<String>.video(): JsonNode = json("SceneVideos").at("/scenes/0/video")
+
+    /** 소리 있음, 확인함, 완성본에 쓰는지를 차례로. */
+    private fun HttpResponse<String>.voice() =
+        listOf("hasAudio", "voiceChecked", "includeSourceAudio").map { video()[it].asBoolean() }
+
+    private fun checks() = jdbc.count("audit_log WHERE channel_id = ? AND action = 'SCENE_VIDEO_VOICE_CHECKED'", channel)
+
+    private fun choose(source: VoiceSource) {
+        val saved = settings.get(actor, channel)
+        settings.save(actor, channel, saved.version, saved.values.copy(chosenVoiceSource = source, voiceId = "fake-ko"), "voice")
+    }
+
+    /** P3-37. 소리와 확인은 파일에 묶인다. */
+    @Test
+    fun `the sound record follows the file and is kept when it is not sent`() {
+        val first = files.imported(channel, longClip)
+        val second = files.imported(channel, longClip)
+        val silent = put(first, get().tag(), json = body(first, duration = 7000))
+        assertEquals(listOf(false, false, false), silent.voice())
+        val audible = put(first, silent.tag(), json = sound(first, "\"hasAudio\":true"))
+        assertEquals(listOf(true, false, false), audible.voice())
+        assertEquals(0, checks())
+
+        // 확인만 바뀌어도 완성본이 달라진다
+        jdbc.setContentState(script.content, ContentState.APPROVED)
+        val checked = put(first, audible.tag(), json = sound(first, "\"voiceChecked\":true"))
+        assertEquals(listOf(true, true, true), checked.voice())
+        assertEquals(ContentState.ASSETS_PENDING, contents.findByMember(script.content, owner.id)?.state)
+        assertEquals(1, checks())
+        assertEquals(1, jdbc.count("audit_log WHERE action = 'SCENE_VIDEO_VOICE_CHECKED' AND safe_details ->> 'assetId' = ?", "$first"))
+        assertEquals(checked.body(), get().body())
+
+        // 소리를 모르는 화면이 같은 파일을 다시 저장한다. 다른 값을 고쳐도 확인은 남고 다시 확인한 것으로 적지 않는다
+        assertEquals(checked.tag(), put(first, checked.tag(), json = body(first, duration = 7000)).tag())
+        val edited = put(first, checked.tag(), json = body(first, duration = 7000, watermark = false))
+        assertEquals(listOf(true, true, true), edited.voice())
+        assertEquals(1, checks())
+
+        // 다른 파일은 아직 듣지 않았다
+        val replaced = put(second, edited.tag(), json = body(second, duration = 7000))
+        assertEquals(listOf(false, false, false), replaced.voice())
+        val both = put(second, replaced.tag(), json = sound(second, "\"hasAudio\":true,\"voiceChecked\":true"))
+        assertEquals(listOf(true, true, true), both.voice())
+        val back = put(first, both.tag(), json = sound(first, "\"hasAudio\":true,\"voiceChecked\":true"))
+        assertEquals(listOf(true, true, true), back.voice())
+        assertEquals(3, checks())
+
+        // 소리가 없다고 고치면 확인도 거둔다
+        val muted = put(first, back.tag(), json = sound(first, "\"hasAudio\":false"))
+        assertEquals(listOf(false, false, false), muted.voice())
+        assertEquals(listOf(true, false, false), put(first, muted.tag(), json = sound(first, "\"hasAudio\":true")).voice())
+    }
+
+    @Test
+    fun `a check without sound is refused and leaves nothing`() {
+        val id = files.imported(channel, longClip)
+        val other = files.imported(channel, longClip)
+        val empty = get()
+        assertError(422, "UNPROCESSABLE_REQUEST", put(id, empty.tag(), json = sound(id, "\"voiceChecked\":true")), "/voiceChecked")
+        val linked = put(id, empty.tag(), json = sound(id, "\"hasAudio\":true,\"voiceChecked\":true"))
+        val silent = "\"hasAudio\":false,\"voiceChecked\":true"
+        assertError(422, "UNPROCESSABLE_REQUEST", put(id, linked.tag(), json = sound(id, silent)), "/voiceChecked")
+        // 앞 파일에 소리가 있었어도 새 파일에 대해서는 적은 것이 없다
+        assertError(422, "UNPROCESSABLE_REQUEST", put(other, linked.tag(), json = sound(other, "\"voiceChecked\":true")), "/voiceChecked")
+        for (field in listOf("hasAudio", "voiceChecked")) {
+            for (value in listOf("null", "\"true\"", "1")) {
+                assertError(400, "VALIDATION_FAILED", put(id, linked.tag(), json = sound(id, "\"$field\":$value")), "/$field")
+            }
+        }
+        assertEquals(linked.body(), get().body())
+        assertEquals(linked.tag(), get().tag())
+        assertEquals(1, checks())
+    }
+
+    /** V36 의 컬럼을 모르는 앱은 파일만 바꾼다. 새 앱에서 다시 듣고 확인할 때까지 쓰지 않는다. */
+    @Test
+    fun `a file swapped by the previous version is unchecked until it is heard again`() {
+        val id = files.imported(channel, longClip)
+        val other = files.imported(channel, longClip)
+        val fields = "\"hasAudio\":true,\"voiceChecked\":true"
+        val linked = put(id, get().tag(), json = sound(id, fields))
+        jdbc.sql("UPDATE scene_videos SET asset_id = ? WHERE scene_id = ?").params(other, scenes.first().id).update()
+        assertEquals(other.toString(), get().video()["assetId"].asString())
+        assertEquals(listOf(false, false, false), get().voice())
+        assertEquals(listOf(true, true, true), put(other, linked.tag(), json = sound(other, fields)).voice())
+        assertEquals(2, checks())
+    }
+
+    @Test
+    fun `the final video uses the sound only while the script follows the voice of its clips`() {
+        val id = files.imported(channel, longClip)
+        val linked = put(id, get().tag(), json = sound(id, "\"hasAudio\":true,\"voiceChecked\":true"))
+        fun answer() = get().let { it.json("SceneVideos")["voiceSource"].asString() to it.voice() }
+        assertEquals("SCENE_VIDEO" to listOf(true, true, true), answer())
+        choose(VoiceSource.APP_SPEECH)
+        assertEquals("APP_SPEECH" to listOf(true, true, false), answer())
+        val kept = put(id, linked.tag(), json = body(id, duration = 7000))
+        assertEquals(linked.tag(), kept.tag())
+        assertEquals(get().body(), kept.body())
+        choose(VoiceSource.SCENE_VIDEO)
+        assertEquals("SCENE_VIDEO" to listOf(true, true, true), answer())
+    }
+
     @Test
     fun `replacing one scene carries over only the other video`() {
         val id = files.imported(channel, longClip)
-        val first = put(id, get().tag(), json = body(id, duration = 7000))
+        val first = put(id, get().tag(), json = sound(id, "\"hasAudio\":true,\"voiceChecked\":true"))
         val second = "$base/scenes/${scenes.last().id}/video"
         val linked = request(port, "PUT", second, *session.headers, "If-Match", first.tag(), body = body(id, duration = 7000))
         val source = jdbc.answerOf(port, session, channel)
@@ -91,7 +204,8 @@ class SceneVideoLinkTest @Autowired constructor(
         val next = "/api/v1/revisions/${checkNotNull(updated.currentRevision).id}/scene-videos"
         val result = request(port, "GET", next, *session.headers).json("SceneVideos")
         assertEquals(1, result["remainingScenes"].asInt())
-        assertEquals(linked.json("SceneVideos").at("/scenes/0/video"), result.at("/scenes/0/video"))
+        assertEquals(linked.video(), result.at("/scenes/0/video"))
+        assertTrue(result.at("/scenes/0/video/voiceChecked").asBoolean())
         assertTrue(result.at("/scenes/1/video").isNull)
         assertEquals(404, get().statusCode())
     }
