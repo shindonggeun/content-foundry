@@ -119,7 +119,6 @@ test('다시 승인할 것이 없으면 구역도 해시 조회도 없다', asyn
 
 test.each([
   [{ state: 'AWAITING_SCRIPT_REVIEW' }],
-  [{ state: 'SCRIPT_READY' }],
   [{ state: 'UPLOAD_PRIVATE_PENDING' }],
   [{ state: 'RENDER_READY', archivedAt: '2026-10-05T00:00:00Z' }],
   [{ state: 'RENDER_READY', currentRevision: null }],
@@ -131,26 +130,53 @@ test.each([
   expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
 });
 
+test('반려했거나 고친 대본은 마지막 반려만 확인하고 다시 승인하게 하지 않는다', async () => {
+  const { api } = open(voiceChanged(), { state: 'SCRIPT_READY' });
+  await waitFor(() => expect(api.callsTo(READ)).toHaveLength(1));
+  await screen.findByRole('region', { name: '대본 검수 요청' });
+  expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
+});
+
 test('유효한 승인이 없으면 알리고, 확인할 영향과 메모를 받아 반려한다', async () => {
   const { user, sent } = open(noApproval({ voiceSource: 'SCENE_VIDEO', voiceId: null }));
   const again = within(await region());
   again.getByText(/지금 유효한 승인이 없습니다.*까닭은 이 화면에서 알 수 없습니다/);
   again.getByText('장면 영상에 든 목소리');
+  again.getByText(/서버가 사실을 확인하지 않습니다.*승인하는 사람이/);
   expect(again.queryByRole('link')).toBeNull();
   await press(APPROVE);
   await user.click(await press(REJECT));
-  within(group(REJECT)).getByText(/검수를 다시 요청하는 기능은 아직 없어/);
+  within(group(REJECT)).getByText(/다시 승인하려면 대본 아래에서 검수를 먼저 요청해야 합니다/);
   const notes = screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)');
   expect(notes.maxLength).toBe(2000);
   // 서버는 NFC 가 아닌 글을 거절한다. macOS 에서 붙여 넣은 한글은 풀어져 있을 수 있다
   await user.type(notes, '  도입이 깁니다 '.normalize('NFD'));
   await user.click(submit(REJECT));
   await screen.findByText('대본 준비됨');
-  within(await region()).getByText(/^대본을 반려했습니다/);
+  within(await region()).getByText(/^대본을 반려했습니다.*대본 아래에서 검수를 다시 요청할 수 있습니다/);
   expect(document.activeElement).toBe(await region());
   expect(sent()[0]!.body).toEqual({
     decision: 'REJECT', subjectVersion: 3, subjectHash: OLD, productionSettingsVersion: 7, notes: '도입이 깁니다',
   });
+});
+
+test.each([[false], [true]])('반려한 뒤 검수를 다시 요청했으면 다시 요청하라는 안내를 남기지 않는다(응답 유실 %s)', async (lost) => {
+  const { user, api, client, server, save } = open(noApproval());
+  if (lost) {
+    api.routes[DECIDE] = () => {
+      save('REJECT');
+      return networkError();
+    };
+  }
+  await user.click(await press(REJECT));
+  await user.click(submit(REJECT));
+  await screen.findByText(/검수를 다시 요청할 수 있습니다/);
+  server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
+  act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await screen.findByText('1차 확인 대기');
+  if (lost) await screen.findByText(/같은 결정\(반려\)이 저장돼 있습니다/);
+  else await waitFor(() => expect(screen.queryByRole('region', { name: APPROVE })).toBeNull());
+  expect(screen.queryByText(/검수를 다시 요청할 수 있습니다/)).toBeNull();
 });
 
 test('메모를 비우거나 빈칸만 적으면 보내지 않는다', async () => {

@@ -7,6 +7,10 @@ import { useSession } from '@/session/auth-gate';
 
 export const modes = { IMAGE_CENTRIC: '이미지 중심', AI_VIDEO_INCLUDED: 'AI 영상 포함' };
 
+/** 연결이 있는지 화면이 모르므로 어느 대본에서나 맞는 말로 적는다. */
+export const UNLINKED_NOTICE =
+  '주장과 연결되지 않은 대본은 서버가 사실을 확인하지 않습니다. 이 대본도 연결이 없을 수 있으니, 요청하거나 승인하는 사람이 사실이 맞는지 직접 확인해야 합니다.';
+
 function ChannelPriority({ channelId }: { channelId: string }) {
   const { data, error, isPending, isFetching } = useSettings(channelId, true);
   if (isPending || isFetching) return '채널 설정 확인 중';
@@ -67,6 +71,7 @@ export function ApprovalContext({ revision }: { revision: Revision }) {
             검증된 근거는 이 화면에서 확인할 수 없습니다.{' '}
             {linked ? '위의 ‘문장별 근거 살펴보기’에서 원문 후보를 확인하세요.' : '이 버전에서 대조할 원문 후보를 조회할 수 없습니다.'}
           </dd>
+          <dd className="mt-1 font-medium">{UNLINKED_NOTICE}</dd>
         </div>
         <div className="py-3">
           <dt className="font-semibold">채널 제작 우선순위</dt>
