@@ -246,7 +246,7 @@ class ContentController(
         title = summary.title,
         sceneCount = summary.sceneCount,
         contentHash = summary.contentHash,
-        scriptSubjectHash = scriptSubjectHash(summary.id, summary.contentHash),
+        scriptSubjectHash = scriptSubjectHash(summary),
         createdAt = summary.createdAt,
         scenes = scenes.map { it.toResponse() },
         source = source?.toResponse(replacedSeq),

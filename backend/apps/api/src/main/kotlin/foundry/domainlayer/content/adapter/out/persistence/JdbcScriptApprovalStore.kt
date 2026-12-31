@@ -73,14 +73,14 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
     override fun findByRevision(channelId: UUID, revisionId: UUID, limit: Int): List<ScriptApproval> = jdbc
         .sql(
             """
-            SELECT a.id, a.revision_id, a.subject_version, a.subject_hash, a.decision, a.notes, a.decided_at,
+            SELECT a.id, a.subject_hash, a.decision, a.notes, a.decided_at,
                    a.production_settings_version, a.production_zone_id, a.production_using_defaults,
                    a.voice_id, a.caption_preset_id, a.target_duration_seconds, a.target_scene_count,
                    array_to_string(a.production_mode_priority, ',') AS modes, a.discovery_time,
                    a.daily_topic_count, a.default_publish_time, a.default_video_tool,
-                   r.content_hash, c.current_revision_id = r.id AS on_current_revision
+                   $REVISION_COLUMNS, c.current_revision_id = r.id AS on_current_revision
             FROM approvals a
-            JOIN content_revisions r ON r.id = a.revision_id
+            JOIN content_revisions r ON r.id = a.revision_id $CLAIM_SET_JOIN
             JOIN contents c ON c.id = r.content_id
             WHERE a.kind = 'SCRIPT' AND a.subject_id = :revisionId AND a.channel_id = :channelId
             ORDER BY a.decision_no DESC
@@ -95,13 +95,11 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
 
     private fun ResultSet.toApproval() = ScriptApproval(
         id = uuid("id"),
-        revisionId = uuid("revision_id"),
-        revisionNo = getInt("subject_version"),
+        revision = toRevisionSummary(),
         subjectHash = getString("subject_hash"),
         decision = ApprovalDecision.valueOf(getString("decision")),
         notes = getString("notes"),
         decidedAt = instant("decided_at"),
-        contentHash = getString("content_hash"),
         onCurrentRevision = getBoolean("on_current_revision"),
         productionSettings = approvedSettings(),
     )

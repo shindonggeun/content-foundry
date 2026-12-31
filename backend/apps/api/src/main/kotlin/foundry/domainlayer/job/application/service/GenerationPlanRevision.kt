@@ -44,9 +44,9 @@ internal class GenerationPlanRevision(
         if (content.archivedAt != null || content.state != ContentState.ASSETS_PENDING) {
             throw ContentStateConflictException(content.state)
         }
-        val revision = contents.findRevisionByMember(content.id, approval.revisionNo, actor.userId)
+        val revision = contents.findRevisionByMember(content.id, approval.revision.revisionNo, actor.userId)
             ?: throw ResourceNotFoundException()
-        if (revision.summary.id != revisionId || revision.summary.contentHash != approval.contentHash) {
+        if (revision.summary.id != revisionId || revision.summary.contentHash != approval.revision.contentHash) {
             throw ApprovalStaleException()
         }
         return PlanRevision(

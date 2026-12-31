@@ -3,7 +3,7 @@ package foundry.domainlayer.content.application.service
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.RevisionDraft
-import foundry.domainlayer.content.domain.model.scriptSubjectHash
+import foundry.global.hash.stableHash
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.TestSession
@@ -71,7 +71,9 @@ class ContentEditPostgresTest @Autowired constructor(
         val revision = request(port, "GET", "/api/v1/contents/$content/revisions/1", *session.headers).json("Revision")
         assertEquals(sampleDraft.scenes.map { it.narration }, revision["scenes"].values().map { it["narration"].asString() })
         val id = UUID.fromString(revision["revisionId"].asString())
-        assertEquals(scriptSubjectHash(id, revision["contentHash"].asString()), revision["scriptSubjectHash"].asString())
+        // 연결 묶음이 없으면 approval-script-v1 이다
+        val hash = stableHash("approval-script-v1", "revisionId", "$id", "contentHash", revision["contentHash"].asString())
+        assertEquals(hash, revision["scriptSubjectHash"].asString())
         val audit = "audit_log WHERE action = 'CONTENT_REVISION_CREATED' AND entity_id = ? AND actor_id = ?"
         assertEquals(1, jdbc.count(audit, id, owner.id))
 

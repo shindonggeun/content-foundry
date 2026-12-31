@@ -221,7 +221,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
     private fun approve(draft: RevisionDraft): Pair<RevisionSummary, UUID> = edit(draft).let { it to script.decide(it) }
 
     private fun decide(revision: RevisionSummary, no: Int, decision: String) = jdbc.insertDecision(
-        channel, revision.id, revision.revisionNo, scriptSubjectHash(revision.id, revision.contentHash), no, decision, owner.id,
+        channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no, decision, owner.id,
     )
 
     private fun assertStale(channel: UUID, revision: UUID) {

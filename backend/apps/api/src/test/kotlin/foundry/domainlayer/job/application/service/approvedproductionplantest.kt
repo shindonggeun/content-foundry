@@ -2,6 +2,7 @@ package foundry.domainlayer.job.application.service
 
 import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimSetDigest
 import foundry.domainlayer.content.domain.model.Revision
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
@@ -9,7 +10,6 @@ import foundry.domainlayer.content.domain.model.Scene
 import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.domainlayer.content.domain.model.SceneTool
 import foundry.domainlayer.content.domain.model.contentHash
-import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.job.application.service.ProductionStepKind.CAPTIONS
 import foundry.domainlayer.job.application.service.ProductionStepKind.IMAGE
 import foundry.domainlayer.job.application.service.ProductionStepKind.MANUAL_VIDEO
@@ -48,9 +48,10 @@ class ApprovedProductionPlanTest {
         digest: String = hash,
         revisionId: UUID = revision,
         expiresAt: Instant = at.plusSeconds(60),
+        claims: ClaimSetDigest? = null,
     ) = ProductionReview(
         channel,
-        Revision(content, RevisionSummary(revisionId, 2, "제목", rows.size, digest, at), rows, null, null),
+        Revision(content, RevisionSummary(revisionId, 2, "제목", rows.size, digest, at, claims), rows, null, null),
         SubjectVersion(id(20), 1, stableHash("topic")),
         SubjectVersion(id(21), 2, stableHash("bundle")),
         SubjectVersion(id(22), 3, stableHash("generation")),
@@ -68,7 +69,10 @@ class ApprovedProductionPlanTest {
 
     @Test
     fun `each approval must be present exactly once and match the current scope identity version and hash`() {
-        assertEquals(scriptSubjectHash(revision, hash), current.targets.getValue(FirstSubject.SCRIPT).hash)
+        val scriptHash = stableHash("approval-script-v1", "revisionId", "$revision", "contentHash", hash)
+        assertEquals(scriptHash, current.targets.getValue(FirstSubject.SCRIPT).hash)
+        // 연결이 바뀌면 앞의 대본 승인으로 제작하지 않는다
+        assertThrows<IllegalArgumentException> { plan(review(claims = ClaimSetDigest(1, stableHash("links")))) }
         for (original in approvals) {
             val rest = approvals - original
             val target = original.target

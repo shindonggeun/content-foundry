@@ -994,6 +994,17 @@ P2-46. 대본의 제목, 내레이션, 자막을 조사 회차의 주장에 잇�
 | RevisionClaimsTest | 받은 순서와 관계없이 해시가 같다. 되풀이되는 문구가 있는 장면을 지우거나 끼워 넣거나 맞바꿔도 다른 문구의 연결이 붙지 않는다 |
 | 미실행 | 공유 DB에 V34 적용. 저장 서비스, 승인 해시와의 결합은 다음 단계 |
 
+## 2026-12-31 · 주장 연결의 저장과 승인 결합 (#48)
+
+P2-47~49. 연결을 저장하고, 새 revision에 잇고, 연결 묶음이 있는 revision의 승인 해시를 `approval-script-v2`로 계산한다. 연결을 저장하는 REST는 아직 없다. 기준 main `f47f656`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | 3,946건 통과(API 모듈 3,868건), 실패와 건너뜀 0건 |
+| RevisionClaimServicePostgresTest, ContentHashTest | 연결을 붙임, 바꿈, 비움, 되돌림에서 이전 승인이 무효이고 같은 연결의 재저장은 승인을 유지한다. 연결 전에 v1으로 적은 승인은 그대로 유효하다. 연결, 편집, 승인이 겹치면 하나만 저장한다 |
+| JobApprovalPostgresTest | 연결이 바뀐 승인을 적은 `READY` 작업은 시도 없이 `BLOCKED`와 `APPROVAL_STALE`이 된다 |
+| 미실행 | 연결 묶음이 있는 상태에서 이전 이미지로 되돌리는 절차 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

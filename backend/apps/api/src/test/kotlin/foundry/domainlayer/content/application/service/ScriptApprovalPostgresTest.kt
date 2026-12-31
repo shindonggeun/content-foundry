@@ -14,13 +14,11 @@ import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.VersionConflictException
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
-import foundry.support.TestPostgres
 import foundry.support.TestSession
 import foundry.support.TestUser
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.assertError
-import foundry.support.blocksAnother
 import foundry.support.count
 import foundry.support.decideScript
 import foundry.support.editContent
@@ -36,6 +34,7 @@ import foundry.support.sampleDraft
 import foundry.support.setContentState
 import foundry.support.toBody
 import foundry.support.whileFailing
+import foundry.support.whileLocked
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -306,7 +305,7 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     fun `decision and edit at once let one through`(decideFirst: Boolean) {
         val decide = { decide() }
         val edit = { editContent(port, session, content, changed.toBody(), "\"2\"") }
-        val results = whileLocked { waiting ->
+        val results = jdbc.whileLocked(content) { waiting ->
             val order = if (decideFirst) listOf(decide, edit) else listOf(edit, decide)
             order.mapIndexed { index, send ->
                 CompletableFuture.supplyAsync(send).also { waiting(index + 1) }
@@ -334,7 +333,7 @@ class ScriptApprovalPostgresTest @Autowired constructor(
 
     @Test
     fun `opposite decisions at once let the first through`() {
-        val results = whileLocked { waiting ->
+        val results = jdbc.whileLocked(content) { waiting ->
             listOf("REJECT", "APPROVE").mapIndexed { index, decision ->
                 CompletableFuture.supplyAsync { decide(revision.fields("decision" to decision)) }.also { waiting(index + 1) }
             }
@@ -418,25 +417,11 @@ class ScriptApprovalPostgresTest @Autowired constructor(
     @Test
     fun `reading the effective approval waits for nobody`() {
         val approved = decide().approvalId()
-        whileLocked {
+        jdbc.whileLocked(content) {
             val read = CompletableFuture.supplyAsync { effective() }.get(5, TimeUnit.SECONDS)
             assertEquals(approved, "${read?.id}")
         }
         assertNull(approvals.findEffective(newChannel(port, session), revision.id))
-    }
-
-    /** 콘텐츠를 다른 연결에서 잠근 채 [block] 을 부른다. `waiting(n)` 은 잠금을 기다리는 연결이 n 개가 될 때까지 기다린다. */
-    private fun <T> whileLocked(block: (waiting: (Int) -> Unit) -> T): T = TestPostgres.connect().use { holder ->
-        holder.autoCommit = false
-        holder.createStatement().execute("SELECT 1 FROM contents WHERE id = '$content' FOR UPDATE")
-        val result = block { count ->
-            await().atMost(Duration.ofSeconds(10)).until {
-                val waiting = "pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-                holder.blocksAnother() && jdbc.count(waiting) == count
-            }
-        }
-        holder.commit()
-        result
     }
 
     private fun effective() = approvals.findEffective(channel, revision.id)

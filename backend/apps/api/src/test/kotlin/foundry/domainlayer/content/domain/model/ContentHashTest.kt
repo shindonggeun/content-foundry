@@ -3,8 +3,8 @@ package foundry.domainlayer.content.domain.model
 import foundry.support.sampleDraft
 import foundry.support.withScene
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.util.UUID
 
 class ContentHashTest {
@@ -28,12 +28,21 @@ class ContentHashTest {
         )
     }
 
-    /** 저장된 승인이 이 값으로 유효한지 정해진다. 바꾸려면 approval-script-v2 로 올린다. 모든 승인이 무효가 된다. */
+    /** 저장된 승인이 이 값으로 유효한지 정해진다. 바꾸려면 접두어를 올린다. 그 접두어의 승인이 모두 무효가 된다. */
     @Test
     fun `stored approvals stay valid`() {
-        val revision = UUID.fromString("3f2b9c1e-8a4d-4c5f-9b7a-1d2e3f405162")
-        assertEquals("f977f428a4e0dccf5390bfb1e1ff1d9fc3d60aed33f3aa5578fc5df64f69b0c9", scriptSubjectHash(revision, base))
-        assertNotEquals(scriptSubjectHash(revision, base), scriptSubjectHash(UUID.randomUUID(), base))
+        val id = UUID.fromString("3f2b9c1e-8a4d-4c5f-9b7a-1d2e3f405162")
+        fun subject(claims: ClaimSetDigest?, revision: UUID = id) =
+            scriptSubjectHash(RevisionSummary(revision, 1, sampleDraft.title, 2, base, Instant.EPOCH, claims))
+        assertEquals("f977f428a4e0dccf5390bfb1e1ff1d9fc3d60aed33f3aa5578fc5df64f69b0c9", subject(claims = null))
+        val links = ClaimSetDigest(2, "eb08c29a63eeeee1f13dd7d7990d323106626a9a30e9d00761f0e294e35469d0")
+        assertEquals("6d166a1a8b59650b74d00e8c6e029ae634e6c3fac3c2588355dcbba3b89e59e5", subject(links))
+        // 다른 revision, 앞의 연결로 되돌린 묶음, 다른 연결
+        val others = listOf(
+            subject(claims = null, UUID.randomUUID()), subject(links, UUID.randomUUID()),
+            subject(links.copy(setNo = 3)), subject(links.copy(linksHash = base)),
+        )
+        assertEquals(6, (others + subject(claims = null) + subject(links)).toSet().size)
     }
 
     @Test

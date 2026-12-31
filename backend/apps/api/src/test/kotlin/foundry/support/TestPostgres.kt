@@ -2,6 +2,7 @@ package foundry.support
 
 import foundry.ContentFoundryApplication
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import org.awaitility.Awaitility.await
 import org.flywaydb.core.Flyway
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.boot.test.context.SpringBootTest
@@ -15,6 +16,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.postgresql.PostgreSQLContainer
 import java.sql.Connection
 import java.sql.DriverManager
+import java.time.Duration
 import java.util.UUID
 
 /**
@@ -147,6 +149,23 @@ fun <T> JdbcClient.whileFailing(event: String, table: String, condition: String,
 fun Connection.blocksAnother(): Boolean = createStatement().use { statement ->
     val sql = "SELECT count(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid))"
     statement.executeQuery(sql).use { it.next() && it.getInt(1) > 0 }
+}
+
+/**
+ * [content] 를 다른 연결에서 잠근 채 [block] 을 부른 뒤 커밋한다. `waiting(n)` 은 잠금을 기다리는 연결이 n 개가 될 때까지
+ * 기다린다. 그래서 기다리는 순서를 정할 수 있다.
+ */
+fun <T> JdbcClient.whileLocked(content: UUID, block: (waiting: (Int) -> Unit) -> T): T = TestPostgres.connect().use { holder ->
+    holder.autoCommit = false
+    holder.createStatement().execute("SELECT 1 FROM contents WHERE id = '$content' FOR UPDATE")
+    val result = block { expected ->
+        await().atMost(Duration.ofSeconds(10)).until {
+            val waiting = "pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            holder.blocksAnother() && count(waiting) == expected
+        }
+    }
+    holder.commit()
+    result
 }
 
 fun JdbcClient.count(sql: String, vararg params: Any): Int =

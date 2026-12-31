@@ -96,8 +96,8 @@ class ScriptApprovalController(private val approvals: ScriptApprovals, private v
     }
 
     private fun ScriptApproval.toResponse() =
-        ApprovalResponse(id, revisionId, revisionNo, subjectHash, decision, decidedAt)
+        ApprovalResponse(id, revision.id, revision.revisionNo, subjectHash, decision, decidedAt)
 
     private fun ScriptApproval.toDecision() =
-        ScriptDecisionResponse(id, revisionId, revisionNo, subjectHash, decision, decidedAt, notes)
+        ScriptDecisionResponse(id, revision.id, revision.revisionNo, subjectHash, decision, decidedAt, notes)
 }

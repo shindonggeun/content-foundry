@@ -19,15 +19,13 @@ data class ApprovedProductionSettings(
 /** 대본과 장면에 내린 결정 하나. 저장한 결정은 바뀌지 않고 새 결정만 쌓인다(ADR-058). */
 class ScriptApproval(
     val id: UUID,
-    val revisionId: UUID,
-    val revisionNo: Int,
+    /** 결정한 revision 을 읽은 때의 값. 내용은 그대로지만 연결은 결정한 뒤에도 바뀐다. */
+    val revision: RevisionSummary,
     /** 결정할 때의 [scriptSubjectHash]. */
     val subjectHash: String,
     val decision: ApprovalDecision,
     val notes: String?,
     val decidedAt: Instant,
-    /** 결정한 revision 의 내용 해시. */
-    val contentHash: String,
     /** 읽은 때 이 revision 이 콘텐츠의 현재 revision 이었다. */
     val onCurrentRevision: Boolean,
     /** 반려 또는 스냅샷 도입 전 결정이면 null. 현재 설정으로 보충하지 않는다. */
@@ -43,9 +41,14 @@ class NewScriptDecision(
 )
 
 /**
- * 대본 승인이 묶이는 해시 `approval-script-v1`. 규칙을 바꾸면 접두어를 올린다. 그러면 저장된 승인은 모두 무효가 된다.
+ * 대본 승인이 묶이는 해시. 연결 묶음이 있는 revision 은 `approval-script-v2`, 없으면 `approval-script-v1` 이다.
+ * 규칙을 바꾸면 접두어를 올린다. 그러면 그 접두어로 저장된 승인은 모두 무효가 된다.
  *
- * revision ID 를 넣어, 다른 revision 에 내린 승인은 내용이 같아도 쓰지 못한다.
+ * revision ID 를 넣어, 다른 revision 에 내린 승인은 내용이 같아도 쓰지 못한다. 묶음 번호도 넣어, 앞의 연결로 되돌려도 다시
+ * 검수한다. 묶음은 지워지지 않으므로 v2 가 된 revision 이 v1 로 돌아가지 않는다.
  */
-fun scriptSubjectHash(revisionId: UUID, contentHash: String): String =
-    stableHash("approval-script-v1", "revisionId", "$revisionId", "contentHash", contentHash)
+fun scriptSubjectHash(revision: RevisionSummary): String {
+    val script = arrayOf("revisionId", "${revision.id}", "contentHash", revision.contentHash)
+    val claims = revision.claims ?: return stableHash("approval-script-v1", *script)
+    return stableHash("approval-script-v2", *script, "claimSetNo", "${claims.setNo}", "claimLinksHash", claims.linksHash)
+}

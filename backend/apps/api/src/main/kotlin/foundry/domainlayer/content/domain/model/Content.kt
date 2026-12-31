@@ -17,6 +17,7 @@ class Content(
     val archivedAt: Instant? = null,
 )
 
+/** [claims] 가 [scriptSubjectHash] 를 정하므로 기본값을 두지 않는다. 읽지 않고 만들면 연결을 빠뜨린 승인이 유효해진다. */
 class RevisionSummary(
     val id: UUID,
     val revisionNo: Int,
@@ -24,6 +25,8 @@ class RevisionSummary(
     val sceneCount: Int,
     val contentHash: String,
     val createdAt: Instant,
+    /** 읽은 때의 연결 묶음. 붙인 적이 없으면 null. */
+    val claims: ClaimSetDigest?,
 )
 
 /**
