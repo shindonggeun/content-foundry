@@ -133,8 +133,9 @@ class ScriptClaimController(private val service: ScriptClaimService) {
 @Configuration(proxyBeanMethods = false)
 @Profile("api")
 class ScriptClaimConfig {
+    /** 비어 있으면 꺼진 것이다. true 나 false 로 읽을 수 없으면 기동하지 않는다. */
     @Bean
-    fun claimLinkSettings(@Value("\${foundry.claim-links.save-enabled:false}") enabled: Boolean) = ClaimLinkSettings(enabled)
+    fun claimLinkSettings(@Value("\${foundry.claim-links.save-enabled:}") enabled: Boolean?) = ClaimLinkSettings(enabled == true)
 }
 
 private inline fun <reified T : Enum<T>> nameOf(field: String) = CheckedTextField(field) { value ->
