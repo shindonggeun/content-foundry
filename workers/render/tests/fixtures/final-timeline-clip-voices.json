@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "captionPresetId": "default",
+  "target": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "durationMs": 9000
+  },
+  "assets": [
+    {
+      "id": "00000000-0000-0000-0000-00000000000b",
+      "kind": "VIDEO",
+      "file": "00000000-0000-0000-0000-00000000000b.mp4",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "durationMs": 5400,
+      "rightsStatus": "REVIEW_REQUIRED"
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000c",
+      "kind": "VIDEO",
+      "file": "00000000-0000-0000-0000-00000000000c.mp4",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "durationMs": 4000,
+      "rightsStatus": "REVIEW_REQUIRED"
+    }
+  ],
+  "tracks": {
+    "scenes": [
+      {
+        "startMs": 0,
+        "endMs": 5000,
+        "assetId": "00000000-0000-0000-0000-00000000000b",
+        "sourceAudio": {
+          "gainDb": 0
+        }
+      },
+      {
+        "startMs": 5000,
+        "endMs": 9000,
+        "assetId": "00000000-0000-0000-0000-00000000000c",
+        "sourceAudio": {
+          "gainDb": 0
+        }
+      }
+    ],
+    "captions": [
+      {
+        "startMs": 0,
+        "endMs": 5000,
+        "text": "바다 밑\n케이블"
+      },
+      {
+        "startMs": 5000,
+        "endMs": 7000,
+        "text": "수리선"
+      },
+      {
+        "startMs": 7000,
+        "endMs": 8000,
+        "text": "도착"
+      },
+      {
+        "startMs": 8000,
+        "endMs": 9000,
+        "text": "끝"
+      }
+    ]
+  }
+}

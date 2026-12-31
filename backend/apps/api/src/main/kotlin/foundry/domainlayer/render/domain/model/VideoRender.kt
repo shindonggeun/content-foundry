@@ -48,6 +48,9 @@ class RenderInput(
     val rightsStatus: RightsStatus,
 ) {
     val extension: String get() = objectKey.extension
+
+    fun withRights(rightsStatus: RightsStatus) =
+        RenderInput(assetId, kind, objectKey, sha256, sizeBytes, durationMs, sourceMode, rightsStatus)
 }
 
 /** 작업 폴더 밖을 가리킬 수 없는 이름만 받는다. */

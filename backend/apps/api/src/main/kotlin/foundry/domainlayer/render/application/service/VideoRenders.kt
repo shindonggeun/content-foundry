@@ -115,7 +115,8 @@ class VideoRenders(
 
     /**
      * 타임라인이 가리키는 파일. 이름으로 찾는다. 타임라인은 이 실행이 쓰는 필드만 읽고 나머지는 실행기가 검사한다.
-     * 적힌 값이 저장 기록과 다르면 다른 채널의 파일이거나 권리가 바뀐 것이다.
+     * 적힌 값이 저장 기록과 다르면 다른 채널의 파일이거나 권리가 바뀐 것이다. 권리는 저장 기록보다 나쁘게 적을 수 있고,
+     * 그러면 적은 값을 쓴다. 상업 이용이 안 되는 음성은 파일의 권리를 확인했어도 공개할 수 없다.
      */
     private fun findSources(request: RenderRequest): Map<String, RenderInput> {
         val declared = try {
@@ -134,8 +135,10 @@ class VideoRenders(
         val sources = declared.associate { asset ->
             val name = asset.text("file").orEmpty()
             val source = ready[asset.text("id")]
-            if (source == null || !isRenderInputName(name) || !asset.describes(source, name)) rejectInput()
-            name to source
+            val rights = RightsStatus.entries.find { it.name == asset.text("rightsStatus") }
+            if (source == null || rights == null || !isRenderInputName(name) || !asset.describes(source, name)) rejectInput()
+            if (worst(listOf(rights, source.rightsStatus)) != rights) rejectInput()
+            name to source.withRights(rights)
         }
         if (ids.toSet().size != declared.size || sources.size != declared.size) rejectInput()
         return sources
@@ -144,7 +147,7 @@ class VideoRenders(
     private fun JsonNode.describes(source: RenderInput, name: String): Boolean {
         val duration = path("durationMs")
         return text("kind") == source.kind.name && text("sha256") == source.sha256 &&
-            text("rightsStatus") == source.rightsStatus.name && name.substringAfterLast('.') == source.extension &&
+            name.substringAfterLast('.') == source.extension &&
             (if (duration.isMissingNode) null else duration.longValue(-1)) == source.durationMs?.toLong()
     }
 
