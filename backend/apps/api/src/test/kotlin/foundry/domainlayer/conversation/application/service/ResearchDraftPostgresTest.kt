@@ -1,9 +1,12 @@
 package foundry.domainlayer.conversation.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.conversation.application.port.out.ConversationStore
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAssetReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
+import foundry.domainlayer.discovery.application.service.ReadScope
+import foundry.domainlayer.discovery.application.service.ResearchRecorder
 import foundry.domainlayer.discovery.domain.model.Claim
 import foundry.domainlayer.discovery.domain.model.ClaimEvidence
 import foundry.domainlayer.discovery.domain.model.ClaimPack
@@ -22,6 +25,7 @@ import foundry.domainlayer.search.domain.model.ToolFailure
 import foundry.domainlayer.search.domain.model.WebPage
 import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.domainlayer.text.domain.model.TextEvent
+import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
 import foundry.support.PostgresSettings
@@ -66,6 +70,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.context.annotation.Import
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.test.context.ContextConfiguration
 import tools.jackson.databind.JsonNode
 import java.net.http.HttpResponse
@@ -97,6 +102,10 @@ class ResearchDraftPostgresTest @Autowired constructor(
     private val writer: ClaimPackWriter,
     private val assets: ClaimEvidenceAssetReader,
     private val text: ScriptedText,
+    private val recorder: ResearchRecorder,
+    private val conversations: ConversationStore,
+    private val topics: TopicReader,
+    private val transactions: TransactionTemplate,
 ) {
     private lateinit var session: TestSession
     private lateinit var channel: UUID
@@ -364,9 +373,18 @@ class ResearchDraftPostgresTest @Autowired constructor(
         val refuting = evidence(quote = sentences.last(), relation = "REFUTES")
         save(answer(draft(claim(refuting)))).json("ResearchDraftSaved", 201)
         fun citing(count: Int) = claim(*sentences.take(count).map { evidence(quote = it) }.toTypedArray())
-        val refused = save(answer(draft(claim(scope = "다른 범위"), citing(50))))
-        assertRefused(refused, "/answer/claims/1/evidence")
+        val crowded = answer(draft(claim(scope = "다른 범위", type = "OPINION"), citing(50)))
+        assertRefused(save(crowded), "/answer/claims/1/evidence")
         assertSaved(1)
+        // 조사 작업에는 같은 문제를 던지지 않고 돌려준다
+        val picked = checkNotNull(conversations.findMessage(conversation, UUID.fromString(crowded)))
+        val problems = checkNotNull(
+            transactions.execute {
+                val locked = checkNotNull(topics.lock(channel, topic))
+                recorder.inspect(locked, researchDraftIn(picked.text), ReadScope(conversation, 1..picked.seq)).problems
+            },
+        )
+        assertEquals(listOf("EVIDENCE_TOO_MANY" to "claims/1/evidence"), problems.map { it.code.name to it.path })
         val full = save(answer(draft(citing(49)))).json("ResearchDraftSaved", 201)
         assertEquals(50 to 1, full["evidenceCount"].asInt() to full["carriedEvidenceCount"].asInt())
     }

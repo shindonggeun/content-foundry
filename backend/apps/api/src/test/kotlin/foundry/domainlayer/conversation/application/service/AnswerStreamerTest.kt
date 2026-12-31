@@ -367,6 +367,21 @@ class AnswerStreamerTest {
         assertEquals(emptyList<String>(), limits.pauses)
     }
 
+    /** 검색하는 서버라도 도구를 주지 않기로 한 답변에는 규칙도, 내장 검색도 보내지 않는다. */
+    @Test
+    fun `an answer without tools gets none`() {
+        withTools { NOTHING_FOUND }
+        run(text("답"), event(TextEvent.Completed))
+        assertEquals(listOf("search_web", "read_page"), sent.tools.map { it.name })
+        run(text("답"), event(TextEvent.Completed), offered = AnswerTools.NONE)
+        assertEquals(Triple("지시", 0, 0), Triple(sent.instructions, sent.tools.size, sent.webSearchLimit))
+        assertEnded(AnswerState.COMPLETED, null, "답")
+        // 주지 않은 도구를 불러도 실행하지 않는다
+        run(search, text("답"), offered = AnswerTools.NONE)
+        assertEnded(AnswerState.FAILED, AnswerReason.PROVIDER_ERROR, "")
+        assertEquals(3, starts)
+    }
+
     /** 도구를 쓰기 전의 글만 남은 답변을 완료로 보이지 않는다. */
     @Test
     fun `completion without new text after a tool is a provider error`() {
@@ -504,10 +519,12 @@ class AnswerStreamerTest {
         override val model = "scripted"
         override fun start(request: TextRequest): TextStream {
             starts++
+            sent = request
             closed = false
             return Script()
         }
     }
+    private lateinit var sent: TextRequest
     private var streamer = AnswerStreamer(store, limits, provider, time)
     private var steps = ArrayDeque<() -> TextEvent?>()
     private var elapsed = kotlin.time.Duration.ZERO
@@ -541,14 +558,14 @@ class AnswerStreamerTest {
         null
     }
 
-    private fun run(vararg script: () -> TextEvent?, isHeld: () -> Boolean = { false }) {
+    private fun run(vararg script: () -> TextEvent?, offered: AnswerTools = AnswerTools.ALL, isHeld: () -> Boolean = { false }) {
         steps = ArrayDeque(script.toList())
         closed = false
         val turn = store.appendTurn(conversation, Question("질문", "질문", template = null), TextProvider.FAKE, "scripted", 0)
         val startsBefore = starts
         val startedAt = time.markNow()
         val request = TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", emptyList())
-        streamer.stream(turn, request, client, isHeld = isHeld)
+        streamer.stream(turn, request, client, offered, isHeld)
         elapsed = startedAt.elapsedNow()
         assertEquals(starts > startsBefore, closed, "시작한 호출은 어떻게 끝나도 닫는다")
     }
