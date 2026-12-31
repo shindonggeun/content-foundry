@@ -5930,7 +5930,7 @@ components:
       required: [code, sceneNo]
       properties:
         code: { description: 모르는 코드가 올 수 있다. 뜻은 docs/media-and-publication.md 의 거절 이유에 있다, type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
-        sceneNo: { description: 1부터 센 장면 번호. 작업 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
+        sceneNo: { description: 1부터 센 장면 번호. 작업 전체의 문제거나 장면을 모르면 null, type: [integer, 'null'], minimum: 1 }
 
     AssetKind:
       type: string

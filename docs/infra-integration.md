@@ -486,7 +486,7 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 
 ### 합성 작업 켜기와 끄기
 
-migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orchestrator는 따로 올린다.
+API는 `main`에 머지되면 배포되고 worker와 orchestrator는 따로 올린다. 새 버전의 API가 V45를 적용한 뒤에 worker를 올린다. 순서를 바꾸면 거절된 합성이 이유 없이 `LEASE_EXPIRED`로 끝난다. V45를 적용하는 동안 `job_attempts`의 읽기와 쓰기가 기다린다. 잠금을 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
 
 1. orchestrator를 먼저 새 버전으로 올린다. 이전 orchestrator는 명령은 보내지만 만료된 `RENDER_FINAL`을 회수하지 않고 재시도도 내지 않는다.
 2. 토픽 `workflow.notifications.v1`과 orchestrator의 `Write`가 있는지 확인한다. `STORAGE_*`와 `RENDER_WORKER_DIR`이 모두 있는 worker를 올리고 그룹 `render-v1`에 멤버가 있는지 확인한다.

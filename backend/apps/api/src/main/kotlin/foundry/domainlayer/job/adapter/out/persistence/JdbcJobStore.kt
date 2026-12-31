@@ -652,6 +652,6 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     }
 
     private fun problems(saved: String): List<JobProblem> = json.readTree(saved).values().map {
-        JobProblem(it.required("code").stringValue(), it.path("sceneNo").takeIf { no -> no.isInt }?.intValue())
+        JobProblem(it.required("code").stringValue(), it.path("sceneNo").takeIf { no -> no.isNumber }?.intValue())
     }
 }

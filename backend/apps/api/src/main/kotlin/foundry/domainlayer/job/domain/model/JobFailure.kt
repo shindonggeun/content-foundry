@@ -31,7 +31,7 @@ class RetryableJobException(
  * 실패한 이유 하나와 고칠 곳. 화면에 보이므로 코드와 번호만 둔다.
  *
  * @param code 뜻은 작업 종류가 정한다. 형식은 `errorCode` 와 같다
- * @param sceneNo 1부터 센 장면 번호. 작업 전체의 문제면 null
+ * @param sceneNo 1부터 센 장면 번호. 작업 전체의 문제거나 장면을 모르면 null
  */
 data class JobProblem(val code: String, val sceneNo: Int? = null) {
     init {

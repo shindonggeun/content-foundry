@@ -81,7 +81,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 
 실행기는 `problems`에 하나 이상 적는다. 장면 번호는 1부터 세고, 음악처럼 영상 전체의 문제거나 장면을 모르면 없다. 여러 장면이 쓰는 파일은 첫 장면만 적는다. 문제가 있는 검사에서 멈추고, 그 검사가 찾은 것만 담는다. 파일과 자막은 처음 하나에서 멈춘다. 고친 뒤에 다른 이유로 다시 거절될 수 있다. 코드를 더하면 `workers/render/src/problems.ts`와 `RenderProblemCode`를 함께 고친다.
 
-`배치`는 실행기를 부르기 전에 앱이 장면과 자막의 시각을 정하는 단계다. 찾은 것을 모두 담는다. 1차 확인이 같은 계산으로 먼저 막고 문장으로 답한다. 코드는 `TimelineProblemCode`에 있다.
+`배치`는 실행기를 부르기 전에 앱이 장면과 자막의 시각을 정하는 단계다. 찾은 것을 모두 담는다. 다만 앱 음성에 문제가 있으면 그것만 담고 화면과 자막은 보지 않는다. 1차 확인이 같은 계산으로 먼저 막고 문장으로 답한다. 코드는 `TimelineProblemCode`에 있다.
 
 | 코드 | 단계 | 뜻 |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 | `BLACK_SCREEN` | `CHECK` | 검은 화면이 길다 |
 | `OUTPUT_INVALID` | `CHECK` | 영상의 형식이나 길이가 다르다. 앱의 결함일 수 있다 |
 
-작업은 배치면 `TIMELINE_REJECTED`, `INPUT`이면 `RENDER_INPUT_REJECTED`, `CHECK`이면 `RENDER_CHECK_FAILED`로 끝나고, 그 시도의 `job_attempts.problems`에 코드와 장면 번호를 적는다. 이유 문장, 파일 경로, 자막, `shortLu`는 적지 않는다. [작업 조회](contracts.md#작업-조회)가 그대로 답한다. 관리 화면에 보이는 일은 아직 하지 않았다.
+작업은 배치면 `TIMELINE_REJECTED`, `INPUT`이면 `RENDER_INPUT_REJECTED`, `CHECK`이면 `RENDER_CHECK_FAILED`로 끝나고, 그 시도의 `job_attempts.problems`에 코드와 장면 번호를 적는다. 이유 문장, 파일 경로, 자막, `shortLu`는 적지 않는다. 앱이 실행기를 부르기 전에 막으면 이유가 비어 있다. 저장한 입력 파일이 없거나 바뀐 `RENDER_INPUT_CORRUPTED`와, 타임라인을 만든 뒤 파일의 권리가 바뀐 `RENDER_INPUT_REJECTED`다. [작업 조회](contracts.md#작업-조회)가 그대로 답한다. 관리 화면에 보이는 일은 아직 하지 않았다.
 
 ## 발행 상태와 정정
 
