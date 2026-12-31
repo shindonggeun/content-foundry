@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import type { ContentState } from '@/api/contents';
 import type { Job } from '@/api/jobs';
 import { expectNoOverflow } from './support';
@@ -28,6 +28,16 @@ async function open(page: Page) {
   const reviews: string[] = [];
   const target = (subjectId: string, subjectVersion: number, letter: string, approved = server.approved) => (
     { subjectId, subjectVersion, subjectHash: hash(letter), approvalId: approved ? evidenceId : null });
+  // 응답을 다 받지 않은 작업 조회
+  const reading = new Set<Request>();
+  page.on('requestfinished', (request) => reading.delete(request));
+  page.on('requestfailed', (request) => reading.delete(request));
+  /** 5초마다 읽는 조회를 앞당긴다. 앞의 조회가 끝나지 않았으면 그 회차를 건너뛰어 실제로 5초를 더 기다리므로, 끝난 뒤에 앞당긴다. */
+  const tick = async () => {
+    await expect.poll(() => reading.size).toBe(0);
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.clock.fastForward(5000);
+  };
   await page.clock.install();
   await page.route('**/api/v1/**', (route) => {
     const request = route.request();
@@ -42,6 +52,7 @@ async function open(page: Page) {
       { channelId, slug: 'history', name: '역사 채널', language: 'ko', timezone: 'Asia/Seoul', platform: 'YOUTUBE', mode: 'SEMI_AUTO', archivedAt: null, version: 1 }] } });
     if (path === `/channels/${channelId}/jobs`) return route.fulfill({ json: { items: server.jobs, nextCursor: null } });
     const job = server.jobs.find(({ jobId }) => path === `/jobs/${jobId}`);
+    if (job) reading.add(request);
     if (job) return server.down ? fail(400, 'VALIDATION_FAILED') : route.fulfill({ json: job });
     // 끊긴 것으로 보고 다시 붙는다. 이 시험은 조회로 바뀌는 것을 본다
     if (path === `/contents/${contentId}/events`) return route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\n\n' });
@@ -70,7 +81,7 @@ async function open(page: Page) {
     }
     return fail(404, 'RESOURCE_NOT_FOUND');
   });
-  return { server, reviews };
+  return { server, reviews, tick };
 }
 
 const area = (page: Page) => page.locator('#approval');
@@ -93,7 +104,7 @@ const shoot = async (page: Page, name: string) => {
 for (const width of [360, 1280]) {
   test(`접수한 뒤 진행, 멈춘 이유와 할 일, 완성까지 새로 고치지 않고 보인다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
-    const { server, reviews } = await open(page);
+    const { server, reviews, tick } = await open(page);
     await page.goto(`/contents/first-review?id=${contentId}`);
     await approve(page);
     await expect(state(page)).toHaveText('합성 작업 · 실행 대기');
@@ -104,28 +115,28 @@ for (const width of [360, 1280]) {
     const read = reviews.length;
 
     Object.assign(server, { state: 'RENDERING', jobs: [jobOf(first, 'RUNNING', { attempts: [attempt(1)], updatedAt: '2026-11-01T01:00:00Z' })] });
-    await page.clock.fastForward(5000);
+    await tick();
     await expect(state(page)).toHaveText('합성 작업 · 실행 중');
     await expect(area(page)).toContainText('1번째 시도');
     await expect(area(page)).toBeFocused();
     await shoot(page, '2-running');
 
     server.jobs = [jobOf(first, 'RETRY_WAIT', { attempts: [attempt(1, 'RENDER_TIMEOUT')], lastErrorCode: 'RENDER_TIMEOUT', nextRunAt: '2026-11-01T01:06:00Z', updatedAt: '2026-11-01T01:05:00Z' })];
-    await page.clock.fastForward(5000);
+    await tick();
     await expect(state(page)).toHaveText('합성 작업 · 자동 재시도 대기');
     await expect(area(page)).toContainText('자동으로 다시 실행합니다. 지금 할 일은 없습니다');
     await fits(page);
     await shoot(page, '3-retry-wait');
 
     server.down = true;
-    await page.clock.fastForward(5000);
+    await tick();
     await expect(area(page)).toContainText('작업의 지금 상태를 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.');
     await shoot(page, '4-unread');
     server.down = false;
     expect(reviews).toHaveLength(read);
 
     server.jobs = [jobOf(first, 'FAILED', { attempts: [attempt(1, 'RENDER_TIMEOUT')], lastErrorCode: 'RENDER_INPUT_REJECTED', updatedAt: '2026-11-01T01:10:00Z' })];
-    await page.clock.fastForward(5000);
+    await tick();
     await expect(state(page)).toHaveText('합성 작업 · 실패');
     await expect(area(page)).toContainText('그 장면의 영상을 바꾼 뒤 이 화면에서 다시 접수하세요');
     await expect(area(page).getByRole('link', { name: '장면 영상 만들기' })).toHaveAttribute('href', `/scene-videos?id=${contentId}`);
@@ -138,7 +149,7 @@ for (const width of [360, 1280]) {
     await expect(state(page)).toHaveText('합성 작업 · 실행 대기');
     // 완성본을 적은 뒤 작업을 끝내지 못하면 작업은 실패로 남는다
     Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [jobOf(second, 'FAILED', { lastErrorCode: 'LEASE_EXPIRED', createdAt: server.jobs[0]!.createdAt }), server.jobs[1]!] });
-    await page.clock.fastForward(5000);
+    await tick();
     await expect(state(page)).toHaveText('완성본이 있습니다');
     await expect(area(page)).toContainText('완성본을 보는 화면은 아직 없습니다');
     await expect(area(page)).not.toContainText('재시도하세요');
