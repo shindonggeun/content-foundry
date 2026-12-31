@@ -35,9 +35,15 @@ class SceneJobsRefusedException(val problems: List<ProductionProblem>) :
     RuntimeException("장면 작업을 만들 수 없습니다. 장면 ${problems.size}개")
 
 /**
- * 영상을 연결하지 않은 장면의 그림과 영상 작업을 접수한다(ADR-095). 규칙은 `docs/first-approval-production-plan.md` 의 "장면 작업의 접수" 다.
+ * 앱이 만드는 장면 하나의 지금. [jobs] 는 단계마다 마지막 차례의 작업이다.
+ * @param regenerated 공급사가 실패로 끝내 스스로 한 번 다시 만들었거나 만들기로 했다. 그림과 영상을 합쳐 한 번이다
+ */
+class SceneProgress(val scene: ProductionScene, val regenerated: Boolean, val jobs: Map<SceneStep, Job>)
+
+/**
+ * 영상을 연결하지 않은 장면의 그림과 영상 작업을 접수하고 그 진행을 읽는다(ADR-095). 규칙은 `docs/first-approval-production-plan.md` 의 "장면 작업의 접수" 다.
  *
- * [Productions.lock] 으로 콘텐츠와 주제를 잠근 트랜잭션에서만 부른다. 그래서 같은 제작의 차례는 하나씩 정해지고 번호를 건너뛰지
+ * 접수는 [Productions.lock] 으로 콘텐츠와 주제를 잠근 트랜잭션에서만 부른다. 그래서 같은 제작의 차례는 하나씩 정해지고 번호를 건너뛰지
  * 않는다. 실행하는 쪽([SceneAssetHandler])도 보내기 전에 같은 것을 잠그고 다음 차례가 있으면 물러난다.
  */
 @Service
@@ -68,6 +74,17 @@ class SceneJobs internal constructor(
         /** 만든 차례대로다. */
         fun rounds(scene: ProductionScene, step: SceneStep): List<Job> = generateSequence(1) { it + 1 }
             .map { jobs[sceneAssetJobId(production.id, scene.id, step, it)] }.takeWhile { it != null }.filterNotNull().toList()
+    }
+
+    /** [production] 이 앱에게 만들게 한 장면의 진행. 장면 순서이고, 작업이 없는 장면은 없다. 잠그지 않는다. */
+    fun progress(production: Production): List<SceneProgress> {
+        val progress = read(production)
+        val scenes = productions.findScenes(production).associateWith { scene ->
+            SceneStep.entries.mapNotNull { step -> progress.rounds(scene, step).lastOrNull()?.let { step to it } }.toMap()
+        }.filterValues { it.isNotEmpty() }
+        if (scenes.isEmpty()) return emptyList()
+        val regenerated = assets.findRegenerated(production)
+        return scenes.map { (scene, jobs) -> SceneProgress(scene, scene.id in regenerated, jobs) }
     }
 
     /**
