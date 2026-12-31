@@ -1,9 +1,9 @@
 package foundry.domainlayer.channel.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
-import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.ChannelNameStore
 import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.MemberChannel
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.channel.domain.model.ChannelRole
@@ -23,7 +23,7 @@ import java.util.Locale
 import java.util.UUID
 
 /** [nextCursor] 는 이 쪽의 마지막 slug 다. 다음 쪽이 없으면 null. */
-class ChannelPage(val items: List<Channel>, val nextCursor: String?)
+class ChannelPage(val items: List<MemberChannel>, val nextCursor: String?)
 
 @Service
 class ChannelService(
@@ -40,7 +40,7 @@ class ChannelService(
         channel: NewChannel,
         request: IdempotentRequest,
         traceId: String,
-        respond: (Channel) -> StoredResponse,
+        respond: (MemberChannel) -> StoredResponse,
     ): StoredResponse {
         if (!actor.admin) throw ActionNotAllowedException()
         return requests.run(RequestScope(actor.userId, channelId = null), request) {
@@ -49,7 +49,7 @@ class ChannelService(
                 ?: throw UnprocessableRequestException(mapOf("slug" to "이미 쓰는 slug 입니다"))
             channels.addMember(created.id, actor.userId, ChannelRole.OWNER)
             audit.record(AuditEvent(actor.userId, created.id, "CHANNEL_CREATED", "CHANNEL", created.id, traceId))
-            respond(created)
+            respond(MemberChannel(created, ChannelRole.OWNER))
         }
     }
 
@@ -60,19 +60,19 @@ class ChannelService(
             channels.findByMember(actor.userId, after, limit + 1)
         }
         val items = found.take(limit)
-        return ChannelPage(items, if (found.size > limit) items.last().slug else null)
+        return ChannelPage(items, if (found.size > limit) items.last().channel.slug else null)
     }
 
     /** 이름만 바꾼다. 지금 이름과 같으면 아무것도 쓰지 않는다. 동시에 바꾸면 나중에 커밋한 이름이 남는다. */
     @Transactional
-    fun rename(actor: Actor, channelId: UUID, name: String, traceId: String): Channel {
-        access.require(actor, channelId, ChannelAction.MANAGE_SETTINGS)
+    fun rename(actor: Actor, channelId: UUID, name: String, traceId: String): MemberChannel {
+        val role = access.require(actor, channelId, ChannelAction.MANAGE_SETTINGS)
         val before = names.lock(channelId) ?: throw ResourceNotFoundException()
-        if (before.name == name) return before
+        if (before.name == name) return MemberChannel(before, role)
         val renamed = names.rename(channelId, name)
         val details = mapOf("from" to before.name, "to" to renamed.name)
         audit.record(AuditEvent(actor.userId, channelId, "CHANNEL_RENAMED", "CHANNEL", channelId, traceId, details))
-        return renamed
+        return MemberChannel(renamed, role)
     }
 
     private fun requireKnown(channel: NewChannel) {
