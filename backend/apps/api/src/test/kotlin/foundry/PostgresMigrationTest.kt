@@ -35,7 +35,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -582,6 +582,29 @@ class PostgresMigrationTest @Autowired constructor(
             "AND table_name IN ('approvals', 'jobs')"
         assertEquals(0, jdbc.count(added, schema))
         assertEquals(1, jdbc.count("$schema.approvals"))
+    }
+
+    /** 이미 정한 한도를 말없이 낮추지 않는다. 다른 단위의 큰 한도는 그대로 둔다. */
+    @Test
+    fun `V33 stops when a character limit is already over the cap`() = inSchema { schema, migrate ->
+        migrate("32")
+        val account = mapOf("id" to UUID.randomUUID(), "provider" to "FAKE", "label" to "시험", "source_mode" to "MOCK")
+        using(schema) {
+            insert("provider_accounts", account)
+            val pool = mapOf(
+                "account_id" to account["id"], "pool_kind" to "TOTAL", "period_key" to "all", "starts_at" to EPOCH,
+                "ends_at" to EPOCH.plusYears(99), "period_unit" to "NONE", "reset_timezone" to "UTC", "app_limit" to 500_001,
+                "created_at" to EPOCH,
+            )
+            listOf("CHARACTERS", "IMAGES").forEach { insert("quota_pools", pool + ("id" to UUID.randomUUID()) + ("unit" to it)) }
+        }
+        val failure = assertThrows(FlywayException::class.java) { migrate("33") }
+        assertTrue("CHARACTERS 한도를 정리한 뒤" in failure.message.orEmpty(), failure.message)
+        assertEquals(2, jdbc.count("$schema.quota_pools WHERE app_limit = 500001"))
+
+        jdbc.sql("UPDATE $schema.quota_pools SET app_limit = 500000 WHERE unit = 'CHARACTERS'").update()
+        migrate("33")
+        assertEquals(1, jdbc.count("$schema.quota_pools WHERE unit = 'IMAGES' AND app_limit = 500001"))
     }
 
     @Test

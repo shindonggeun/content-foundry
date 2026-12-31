@@ -232,6 +232,28 @@ class BudgetLedgerPostgresTest @Autowired constructor(private val jdbc: JdbcClie
         assertEquals("999999999999.999999999/0", jdbc.poolUsage(pool))
     }
 
+    /** P3-24. 첫 행은 SQL 로 넣고 그 뒤는 정책으로 바꾼다. 어느 쪽으로도 상한을 넘지 못한다. */
+    @Test
+    fun `a character limit stops at the cap and other units do not`() {
+        val account = TestAccount(jdbc)
+        val pool = account.pool("500000", unit = UsageUnit.CHARACTERS)
+        val cap = "quota_pools_characters_cap"
+        listOf("500001", "500000.000000001").forEach { over ->
+            assertRejected(cap) { TestAccount(jdbc).pool(over, unit = UsageUnit.CHARACTERS) }
+            assertRejected(cap) { jdbc.sql("UPDATE quota_pools SET app_limit = ? WHERE id = ?").params(BigDecimal(over), pool).update() }
+            val refused = assertThrows(UnprocessableRequestException::class.java) {
+                ledger.changePolicy(pool, 1, BigDecimal(over), blocked = false)
+            }
+            assertEquals(setOf("appLimit"), refused.reasons.keys)
+        }
+        // 하루 한도는 날마다 새로 차서 한 달 상한을 넘긴다
+        assertRejected(cap) { TestAccount(jdbc).pool("1", PeriodUnit.DAY, UsageUnit.CHARACTERS) }
+        assertEquals(2, ledger.changePolicy(pool, 1, BigDecimal("499999"), blocked = false).version)
+        assertEquals(3, ledger.changePolicy(pool, 2, BigDecimal("500000"), blocked = false).version)
+        val images = account.pool("500001")
+        assertEquals(2, ledger.changePolicy(images, 1, BigDecimal("500002"), blocked = false).version)
+    }
+
     /** P1-19. 같은 정산 둘이 겹쳐도 하나만 적힌다. */
     @Test
     fun `the same settlement delivered twice is recorded once`() {

@@ -3,6 +3,7 @@ package foundry.domainlayer.budget.application.service
 import foundry.domainlayer.budget.application.port.out.BudgetStore
 import foundry.domainlayer.budget.domain.model.BlockReason
 import foundry.domainlayer.budget.domain.model.BudgetRequest
+import foundry.domainlayer.budget.domain.model.MAX_CHARACTERS_LIMIT
 import foundry.domainlayer.budget.domain.model.PoolUsage
 import foundry.domainlayer.budget.domain.model.ProviderAccount
 import foundry.domainlayer.budget.domain.model.QuotaObservation
@@ -17,6 +18,7 @@ import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.global.error.ResourceNotFoundException
 import foundry.global.error.UnprocessableRequestException
 import foundry.global.error.VersionConflictException
@@ -206,11 +208,15 @@ class BudgetLedger(private val store: BudgetStore, private val notifications: No
 
     /**
      * 앱의 상한과 차단을 바꾼다. 다음 기간이 이어받는다. 현재 값과 같으면 아무것도 쓰지 않는다.
+     * @throws UnprocessableRequestException 저장할 수 없거나 CHARACTERS 한도의 상한을 넘는 값이다
      * @throws VersionConflictException [expectedVersion] 을 읽은 뒤 바뀌었거나 다음 기간이 시작했다
      */
     fun changePolicy(poolId: UUID, expectedVersion: Int, appLimit: BigDecimal, blocked: Boolean): QuotaPool {
         if (!appLimit.isStorable()) throw UnprocessableRequestException(mapOf("appLimit" to "저장할 수 없는 값입니다"))
         val pool = store.lockAccountAndPool(poolId).second
+        if (pool.unit == UsageUnit.CHARACTERS && appLimit > MAX_CHARACTERS_LIMIT) {
+            throw UnprocessableRequestException(mapOf("appLimit" to "글자 수 한도는 ${MAX_CHARACTERS_LIMIT.plainText()} 이하여야 합니다"))
+        }
         // 지난 기간을 바꾸면 성공으로 보이지만 지금의 한도는 그대로다
         if (pool.version != expectedVersion || store.hasLaterPeriod(poolId)) throw VersionConflictException()
         val reason = if (blocked) pool.blockedReason ?: BlockReason.MANUAL else null
