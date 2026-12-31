@@ -1,6 +1,7 @@
 package foundry.domainlayer.job.adapter.out.persistence
 
 import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.AttemptEnd
 import foundry.domainlayer.job.domain.model.AttemptOutcome
@@ -53,12 +54,12 @@ private const val HOLDS_LEASE =
     "j.id = :jobId AND j.status = 'RUNNING' AND j.dispatch_generation = :generation " +
         "AND j.lease_token = :leaseToken AND j.lease_until > clock_timestamp()"
 
-private const val WAITS_FOR =
-    "j.status = 'WAITING_DEPENDENCY' AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
-        "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
-
 /** 이 빌드가 아는 종류. 종류 목록은 비어 있을 수 있어 쉼표로 이은 값으로 넘긴다. IN 은 빈 목록에서 문법 오류가 난다. */
 internal const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
+
+private const val WAITS_FOR =
+    "j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
+        "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
 
 internal fun typeNames(types: Collection<JobType>) = types.joinToString(",") { it.name }
 
@@ -89,7 +90,7 @@ internal const val RELEASE_DUE_SQL = """
     WITH due AS (
         SELECT j.id FROM jobs j
         WHERE j.status = 'RETRY_WAIT' AND j.next_run_at <= CURRENT_TIMESTAMP AND $KNOWN_TYPE
-        ORDER BY j.next_run_at, j.created_at LIMIT :limit FOR UPDATE SKIP LOCKED
+        ORDER BY j.next_run_at, j.created_at LIMIT :limit FOR NO KEY UPDATE SKIP LOCKED
     )
     UPDATE jobs AS j
     SET status = 'READY', dispatch_generation = j.dispatch_generation + 1, updated_at = clock_timestamp()
@@ -105,7 +106,7 @@ internal const val RECLAIM_EXPIRED_SQL = """
                  ELSE 'READY' END AS next_status
         FROM jobs j
         WHERE j.status = 'RUNNING' AND j.lease_until < CURRENT_TIMESTAMP AND $KNOWN_TYPE
-        ORDER BY j.lease_until LIMIT :limit FOR UPDATE SKIP LOCKED
+        ORDER BY j.lease_until LIMIT :limit FOR NO KEY UPDATE SKIP LOCKED
     )
     UPDATE jobs AS j
     SET status = expired.next_status,
@@ -129,26 +130,50 @@ internal const val RELEASE_WAITING_SQL = """
           AND (SELECT bool_and(p.status = 'SUCCEEDED'
                        AND p.updated_at < CURRENT_TIMESTAMP - :graceMillis * INTERVAL '1 millisecond')
                FROM job_dependencies d JOIN jobs p ON p.id = d.depends_on_job_id WHERE d.job_id = j.id)
-        LIMIT :limit FOR UPDATE SKIP LOCKED
+        LIMIT :limit FOR NO KEY UPDATE SKIP LOCKED
     )
     UPDATE jobs AS j SET status = 'READY', updated_at = clock_timestamp()
     FROM open WHERE j.id = open.id
     RETURNING $JOB_COLUMNS
 """
 
-/** `jobs`, `job_attempts`, `job_dependencies` */
+/**
+ * `jobs`, `job_attempts`, `job_dependencies`
+ *
+ * 작업 행은 FOR NO KEY UPDATE 로 잠근다. FOR UPDATE 는 이 작업을 참조하는 행을 넣는 트랜잭션도 막는다. 재시도는 작업을
+ * 잠근 채 콘텐츠를 기다리므로, 콘텐츠를 잠근 접수가 그 작업에 의존 행을 넣으면 교착이 된다. 콘텐츠를 기다리지 않는
+ * [finish] 만 일부러 FOR UPDATE 를 쓴다.
+ */
 @Repository
 class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) : JobStore {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    override fun insertReady(job: NewJob): Job = jdbc
+    override fun insertReady(job: NewJob): Job = insert(job, JobStatus.READY)
+
+    override fun insertAfter(job: NewJob, dependencies: Set<UUID>): Job {
+        require(dependencies.isNotEmpty()) { "기다릴 작업이 없으면 열어 줄 이벤트가 오지 않습니다" }
+        val inserted = insert(job, JobStatus.WAITING_DEPENDENCY)
+        dependencies.forEach {
+            jdbc.sql("INSERT INTO job_dependencies (channel_id, job_id, depends_on_job_id) VALUES (?, ?, ?)")
+                .params(job.channelId, job.id, it).update()
+        }
+        // 의존 행의 외래 키가 앞 작업을 잠가, 이 뒤에 끝나는 작업(finish)은 커밋을 기다린다. 그래서 그 이벤트가 연다
+        val statuses = jdbc.sql("SELECT DISTINCT status FROM jobs WHERE id IN (:ids)").param("ids", dependencies)
+            .query { rs, _ -> JobStatus.valueOf(rs.getString(1)) }.list()
+        if (JobStatus.CANCELLED in statuses) throw JobStateConflictException()
+        if (statuses != listOf(JobStatus.SUCCEEDED)) return inserted
+        return jdbc.sql("UPDATE jobs AS j SET status = 'READY' WHERE j.id = :jobId RETURNING $JOB_COLUMNS")
+            .param("jobId", job.id).query { rs, _ -> rs.toJob() }.single()
+    }
+
+    private fun insert(job: NewJob, status: JobStatus): Job = jdbc
         .sql(
             """
             INSERT INTO jobs AS j
                 (id, channel_id, subject_type, subject_id, subject_version, revision_id, script_approval_id,
                  type, parameter_hash, input, status, trace_id)
             VALUES (:id, :channelId, :subjectType, :subjectId, :subjectVersion, :revisionId, :approvalId,
-                    :type, :hash, CAST(:input AS jsonb), 'READY', :traceId)
+                    :type, :hash, CAST(:input AS jsonb), :status, :traceId)
             RETURNING $JOB_COLUMNS
             """,
         )
@@ -162,6 +187,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .param("type", job.type.name)
         .param("hash", job.parameterHash)
         .param("input", json.writeValueAsString(job.input))
+        .param("status", status.name)
         .param("traceId", job.traceId)
         .query { rs, _ -> rs.toJob() }
         .single()
@@ -222,7 +248,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             """
             SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
                 next_run_at <= CURRENT_TIMESTAMP AS due, last_error_code, revision_id, script_approval_id
-            FROM jobs WHERE $condition FOR UPDATE
+            FROM jobs WHERE $condition FOR NO KEY UPDATE
             """,
         )
         .let(bind)
@@ -313,6 +339,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     }
 
     override fun finish(job: AcceptedJob, end: AttemptEnd): Job? {
+        // 이 작업을 기다릴 작업을 넣는 접수와는 서로 막는다(insertAfter)
         lock(job.id, "UPDATE")
         val ended = jdbc
             .sql(
@@ -395,7 +422,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     /** 같은 작업을 두 이벤트가 함께 열어도, 뒤의 것은 잠금을 기다린 뒤 상태를 다시 보고 지나간다. */
     override fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job> {
         // UPDATE 가 잠그는 순서는 실행 계획에 달려 있어, 후속이 여럿이면 두 결합이 서로를 기다릴 수 있다
-        jdbc.sql("SELECT 1 FROM jobs j WHERE $WAITS_FOR ORDER BY j.id FOR UPDATE")
+        jdbc.sql("SELECT 1 FROM jobs j WHERE $WAITS_FOR ORDER BY j.id FOR NO KEY UPDATE")
+            .param("types", typeNames(JobType.entries))
             .param("completedJobId", completedJobId)
             .param("channelId", channelId)
             .query().listOfRows()
@@ -409,6 +437,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 RETURNING $JOB_COLUMNS
                 """,
             )
+            .param("types", typeNames(JobType.entries))
             .param("completedJobId", completedJobId)
             .param("channelId", channelId)
             .query { rs, _ -> rs.toJob() }

@@ -39,6 +39,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.ApplicationContext
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceUtils
@@ -121,6 +122,44 @@ class JobIntakePostgresTest @Autowired constructor(
         assertEquals(first, intake.find(channel, first.id))
     }
 
+    @ParameterizedTest
+    @CsvSource("SUCCEEDED, SUCCEEDED, READY", "SUCCEEDED, READY, WAITING_DEPENDENCY", "SUCCEEDED, FAILED, WAITING_DEPENDENCY")
+    fun `a job gets its command only when everything before it has succeeded`(one: JobStatus, two: JobStatus, expected: JobStatus) {
+        val before = listOf(one, two).map { status -> enqueue().also { move(it, status) } }
+        val job = enqueue(after = before)
+        assertEquals(expected, job.status)
+        assertEquals("$expected", status(job))
+        assertEquals(if (expected == JobStatus.READY) 1 else 0, jdbc.count("outbox_events WHERE job_id = ?", job.id))
+        assertEquals(before.map { it.id }.toSet(), dependencies(job))
+        assertEquals(listOf(emptyMap<String, String>()), audits(job.id, "JOB_REQUESTED"))
+    }
+
+    /** 취소된 작업은 다시 실행되지 않아 후속 작업이 영영 열리지 않는다. */
+    @Test
+    fun `a job cannot wait for a cancelled job`() {
+        val before = enqueue().also { move(it, JobStatus.CANCELLED) }
+        assertThrows(JobStateConflictException::class.java) { enqueue(after = listOf(before)) }
+        assertRows(1)
+    }
+
+    /** 없는 작업을 조용히 빼면 기다려야 할 것을 기다리지 않는다. */
+    @Test
+    fun `a job cannot wait for a job that is not in its channel`() {
+        val other = jdbc.addChannel()
+        val theirs = checkNotNull(
+            transactions.execute {
+                jobs.insertReady(NewJob(UUID.randomUUID(), other, JobType.DISCOVERY_RUN, mapOf("requestId" to "1"), "trace"))
+            },
+        )
+        for (dependency in listOf(theirs.id, UUID.randomUUID())) {
+            val failure = assertThrows(DataIntegrityViolationException::class.java) {
+                transactions.execute { intake.enqueue(actor.userId, newJob(), setOf(dependency)) }
+            }
+            assertTrue("job_dependencies_depends_on_fk" in failure.message.orEmpty(), "$failure")
+        }
+        assertRows(0)
+    }
+
     @Test
     fun `writes need the transaction of the caller`() {
         val job = enqueue()
@@ -156,6 +195,7 @@ class JobIntakePostgresTest @Autowired constructor(
                 intake.enqueue(actor.userId, newJob())
             }
         }
+        assertThrows(JobStateConflictException::class.java) { enqueue(after = listOf(before)) }
         assertRows(1)
         assertEquals("READY", status(before))
     }
@@ -220,9 +260,12 @@ class JobIntakePostgresTest @Autowired constructor(
         assertEquals("READY", status(job))
     }
 
-    /** 재시도는 FAILED 작업을 잠근 채 콘텐츠를 기다린다. 콘텐츠를 잠근 접수가 그 작업을 기다리면 교착이다. */
+    /**
+     * 재시도는 FAILED 작업을 잠근 채 콘텐츠를 기다린다. 콘텐츠를 잠근 접수가 그 작업을 기다리면 교착이다.
+     * 의존 행의 외래 키도 앞 작업의 행을 잠근다.
+     */
     @Test
-    fun `cancelling does not wait for a failed job that is being retried`() {
+    fun `intake does not wait for a failed job that is being retried`() {
         val failed = enqueue().also { move(it, JobStatus.FAILED) }
         val retrying = checkNotNull(
             transactions.execute {
@@ -230,13 +273,13 @@ class JobIntakePostgresTest @Autowired constructor(
                 val retrying = CompletableFuture.supplyAsync { retry(failed) }
                 awaitWaiter()
                 assertEquals(emptyList<Job>(), intake.cancelUnfinished(actor.userId, channel, listOf(failed.id), "trace"))
-                intake.enqueue(actor.userId, newJob())
+                intake.enqueue(actor.userId, newJob(), after = setOf(failed.id))
                 retrying
             },
         )
         retrying.get(10, TimeUnit.SECONDS)
         assertEquals("READY", status(failed))
-        assertEquals(2, jdbc.count("jobs WHERE channel_id = ? AND status = 'READY'", channel))
+        assertEquals(1, jdbc.count("jobs WHERE channel_id = ? AND status = 'WAITING_DEPENDENCY'", channel))
     }
 
     /** 외부 요청을 보내는 쪽도 작업을 잠근 채 콘텐츠를 기다릴 수 있다. */
@@ -284,8 +327,13 @@ class JobIntakePostgresTest @Autowired constructor(
         JobRevision(script.content, revision.id, revision.revisionNo, approval),
     )
 
-    private fun enqueue(input: Map<String, String> = mapOf("productionId" to "${UUID.randomUUID()}")): Job =
-        checkNotNull(transactions.execute { intake.enqueue(actor.userId, newJob(input)) })
+    private fun enqueue(
+        input: Map<String, String> = mapOf("productionId" to "${UUID.randomUUID()}"), after: List<Job> = emptyList(),
+    ): Job = checkNotNull(transactions.execute { intake.enqueue(actor.userId, newJob(input), after.map { it.id }.toSet()) })
+
+    private fun dependencies(job: Job): Set<UUID> =
+        jdbc.sql("SELECT depends_on_job_id FROM job_dependencies WHERE channel_id = ? AND job_id = ?")
+            .params(channel, job.id).query { rs, _ -> rs.getObject(1, UUID::class.java) }.list().toSet()
 
     private fun cancel(vararg made: Job, extra: List<UUID> = emptyList(), target: JobIntake = intake): List<Job> =
         checkNotNull(transactions.execute { target.cancelUnfinished(actor.userId, channel, made.map { it.id } + extra, "trace") })

@@ -25,11 +25,12 @@ internal class JobChanges(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
-    fun enqueue(actorId: UUID, new: NewJob): Job {
-        val job = jobs.insertReady(new)
-        outbox.appendCommand(job)
+    /** [after] 가 남아 있으면 명령을 만들지 않는다. 모두 성공했을 때 orchestrator 가 만든다. */
+    fun enqueue(actorId: UUID, new: NewJob, after: Set<UUID> = emptySet()): Job {
+        val job = if (after.isEmpty()) jobs.insertReady(new) else jobs.insertAfter(new, after)
+        if (job.status == JobStatus.READY) outbox.appendCommand(job)
         audit.record(AuditEvent(actorId, job.channelId, "JOB_REQUESTED", "JOB", job.id, job.traceId))
-        logAfterCommit(job) { log.info("작업을 접수했습니다 type={}", job.type) }
+        logAfterCommit(job) { log.info("작업을 접수했습니다 type={} status={}", job.type, job.status) }
         return job
     }
 

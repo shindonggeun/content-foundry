@@ -1,5 +1,6 @@
 package foundry.domainlayer.job.application.port.out
 
+import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.AttemptEnd
 import foundry.domainlayer.job.domain.model.EventEnvelope
@@ -23,6 +24,14 @@ import java.util.UUID
 interface JobStore {
     /** 바로 실행할 수 있는 작업을 만든다. */
     fun insertReady(job: NewJob): Job
+
+    /**
+     * [dependencies] 가 모두 성공해야 실행하는 작업을 만든다. 이미 모두 성공했으면 READY, 아니면 WAITING_DEPENDENCY 다.
+     * 비어 있거나 같은 채널에 없는 작업이 있으면 거절하고, 취소된 작업이 있으면 [JobStateConflictException] 이다.
+     *
+     * 이 트랜잭션이 커밋할 때까지 필요한 작업은 끝나지 못한다([finish]). 그래서 마지막 결과 이벤트를 놓치지 않는다.
+     */
+    fun insertAfter(job: NewJob, dependencies: Set<UUID>): Job
 
     /** 시도 이력까지 읽는다. 작업이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(jobId: UUID, userId: UUID): Job?
@@ -63,7 +72,7 @@ interface JobStore {
      */
     fun stop(jobId: UUID, from: JobStatus, to: JobStatus, errorCode: String? = null): Job
 
-    /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. */
+    /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. 이 빌드가 모르는 종류는 그대로 둔다. */
     fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job>
 
     /** 다시 시도할 시각이 된 작업을 새 generation 의 READY 로 바꾼다. */
