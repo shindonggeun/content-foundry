@@ -63,6 +63,12 @@ interface JobStore {
     /** revision 의 대본 승인 [approvalId] 로 만든 [type] 의 작업. 순서는 정하지 않고 시도 이력은 읽지 않는다. 잠그지 않는다. */
     fun findByApproval(channelId: UUID, type: JobType, revisionId: UUID, approvalId: UUID): List<Job>
 
+    /** [jobIds] 의 작업이 기다리도록 접수한 앞 작업. 이미 끝난 것도 있다. */
+    fun findDependencies(channelId: UUID, jobIds: Collection<UUID>): Set<UUID>
+
+    /** [jobIds] 가운데 실행 중에 취소했고 앞의 lease 가 끝나지 않은 것. [hasUnfinished] 가 끝나지 않은 것으로 보는 취소와 같다. */
+    fun findCancelledButLeased(channelId: UUID, jobIds: Collection<UUID>): Set<UUID>
+
     /**
      * 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. 콘텐츠나 주제도 잠그는 트랜잭션만 `contents`,
      * `topics` 를 먼저 잠근다. 접수가 그 순서로 잠그므로 거꾸로 잠그면 교착한다.

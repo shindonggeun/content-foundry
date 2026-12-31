@@ -161,7 +161,7 @@ class SceneAssetHandler(
         val file = GeneratedFile(
             production.channelId, sceneAssetId(production.id, scene.id, SceneStep.IMAGE), SceneStep.IMAGE.format,
         )
-        val image = files.find(file).takeIf { scenes.exists(production, scene.id, SceneStep.IMAGE) } ?: stop("SCENE_IMAGE_MISSING")
+        val image = files.find(file).takeIf { scenes.exists(production, scene.id, SceneStep.IMAGE) } ?: stop(SceneFailure.IMAGE_MISSING)
         return VideoInput(prompt, Artifact(file.format.mediaType, image.bytes), SCENE_WIDTH, SCENE_HEIGHT, target.job.sceneMs)
     }
 

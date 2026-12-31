@@ -72,6 +72,13 @@ private const val NOT_PAUSED = """
     AND j.channel_id NOT IN (SELECT channel_id FROM production_pause_state WHERE scope = 'CHANNEL' AND paused)
 """
 
+/** 실행 중에 취소했고 앞의 lease 가 끝나지 않았다. 앞의 실행은 그때까지 취소된 줄 모르고 요청을 보낼 수 있다. */
+private const val CANCELLED_BUT_LEASED = """
+    j.status = 'CANCELLED' AND j.next_run_at > clock_timestamp()
+    -- next_run_at 은 실행 중에 취소했으면 앞 lease 의 끝이다
+    AND (SELECT a.outcome FROM job_attempts a WHERE a.job_id = j.id ORDER BY a.attempt_no DESC LIMIT 1) = 'CANCELLED'
+"""
+
 private const val WAITS_FOR =
     "j.status = 'WAITING_DEPENDENCY' AND $KNOWN_TYPE AND j.id IN (SELECT d.job_id FROM job_dependencies d " +
         "WHERE d.depends_on_job_id = :completedJobId AND d.channel_id = :channelId)"
@@ -172,10 +179,12 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     override fun insertAfter(job: NewJob, dependencies: Set<UUID>): Job {
         require(dependencies.isNotEmpty()) { "기다릴 작업이 없으면 열어 줄 이벤트가 오지 않습니다" }
         val inserted = insert(job, JobStatus.WAITING_DEPENDENCY)
-        dependencies.forEach {
-            jdbc.sql("INSERT INTO job_dependencies (channel_id, job_id, depends_on_job_id) VALUES (?, ?, ?)")
-                .params(job.channelId, job.id, it).update()
-        }
+        jdbc.sql(
+            """
+            INSERT INTO job_dependencies (channel_id, job_id, depends_on_job_id)
+            SELECT :channelId, :jobId, dependency FROM unnest(CAST(:ids AS uuid[])) AS dependency
+            """,
+        ).param("channelId", job.channelId).param("jobId", job.id).param("ids", dependencies.toTypedArray()).update()
         // 의존 행의 외래 키가 앞 작업을 잠가, 이 뒤에 끝나는 작업(finish)은 커밋을 기다린다. 그래서 그 이벤트가 연다
         val statuses = jdbc.sql("SELECT DISTINCT status FROM jobs WHERE id IN (:ids)").param("ids", dependencies)
             .query { rs, _ -> JobStatus.valueOf(rs.getString(1)) }.list()
@@ -272,11 +281,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             """
             SELECT EXISTS (SELECT 1 FROM jobs j
                 WHERE j.channel_id = :channelId AND j.topic_id = :topicId AND j.type = :type
-                  AND (j.status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
-                       -- next_run_at 은 실행 중에 취소했으면 앞 lease 의 끝이다
-                       OR j.status = 'CANCELLED' AND j.next_run_at > clock_timestamp()
-                          AND (SELECT a.outcome FROM job_attempts a WHERE a.job_id = j.id
-                               ORDER BY a.attempt_no DESC LIMIT 1) = 'CANCELLED'))
+                  AND (j.status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') OR $CANCELLED_BUT_LEASED))
             """,
         )
         .param("channelId", channelId)
@@ -313,6 +318,20 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .param("type", type.name)
         .query { rs, _ -> rs.toJob() }
         .list()
+
+    override fun findDependencies(channelId: UUID, jobIds: Collection<UUID>): Set<UUID> {
+        if (jobIds.isEmpty()) return emptySet()
+        return jdbc.sql("SELECT depends_on_job_id FROM job_dependencies WHERE job_id IN (:jobIds) AND channel_id = :channelId")
+            .param("jobIds", jobIds).param("channelId", channelId)
+            .query { rs, _ -> rs.uuid("depends_on_job_id") }.list().toSet()
+    }
+
+    override fun findCancelledButLeased(channelId: UUID, jobIds: Collection<UUID>): Set<UUID> {
+        if (jobIds.isEmpty()) return emptySet()
+        return jdbc.sql("SELECT j.id FROM jobs j WHERE j.id IN (:jobIds) AND j.channel_id = :channelId AND $CANCELLED_BUT_LEASED")
+            .param("jobIds", jobIds).param("channelId", channelId)
+            .query { rs, _ -> rs.uuid("id") }.list().toSet()
+    }
 
     override fun lock(jobId: UUID): LockedJob? = lockWhere("id = :jobId") { it.param("jobId", jobId) }
 

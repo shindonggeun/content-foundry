@@ -172,7 +172,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 - 외부 효과가 있는 작업의 `FAILED`는 retry로 열지 않는다. 공급사가 접수한 뒤 실패로 끝낸 요청일 수 있어 다시 보내면 비용이 또 든다. OWNER가 외부 상태를 확인하고 `REDISPATCH`한다.
 - `reconcile`은 DB로 알 수 없는 사실을 OWNER가 확인하고 책임지는 요청이다. `NEEDS_RECONCILIATION`은 그 작업의 `provider_requests`에 적힌 `request_key`와 `external_id`를 공급사에서 찾는다. 작업의 지금 generation으로 키를 만들지 않는다. 앞에서 이미 다시 냈으면 열린 요청은 이전 generation의 것일 수 있다. 접수됐고 결과가 필요하면 `REDISPATCH`가 새로 사지 않고 이어 받는다. 접수되지 않았으면 그 요청을 먼저 닫고 `REDISPATCH`한다. `TOPIC_RESEARCH`는 예외다. ChatGPT 구독에 보낸 요청은 `provider_requests`에 없고 조회할 방법도 없어 `REDISPATCH`가 새로 보낸다. 결과가 필요 없을 때만 `ABANDON`이다. `READY`는 명령이 토픽에 없는 것을 확인했을 때만 `REDISPATCH`한다. 명령이 밀려 있을 뿐이어도 앞의 명령은 `STALE_GENERATION`으로 무시되므로 두 번 실행되지는 않는다.
 - `reconcile`은 확인할 때 본 `status`와 `dispatchGeneration`을 함께 받고, 잠근 행의 값과 하나라도 다르면 409다. generation만으로는 모자란다. `READY`를 보고 결정하는 사이에 밀린 명령이 실행돼 응답을 잃으면, generation은 그대로인 채 `NEEDS_RECONCILIATION`이 된다. 그 결정으로 다시 내면 공급사를 확인하지 않은 채 요청이 두 번 나간다.
-- 실행 중에 취소한 외부 작업은 앞의 lease가 끝날 때까지(최대 60초) `REDISPATCH`가 409다. 앞의 실행은 그때까지 취소된 줄 모르고 요청을 보낼 수 있다. 60초 뒤에 공급사 기록부터 다시 확인하고 보낸다. `ABANDON`은 바로 받는다. 조사 작업은 그 뒤에도 앞의 lease가 끝날 때까지 같은 주제의 새 접수가 409다. interrupt를 무시하는 handler는 그 뒤에도 요청을 보낼 수 있으므로, worker 로그에서 그 실행이 끝난 것도 확인한다.
+- 실행 중에 취소한 외부 작업은 앞의 lease가 끝날 때까지(최대 60초) `REDISPATCH`가 409다. 앞의 실행은 그때까지 취소된 줄 모르고 요청을 보낼 수 있다. 60초 뒤에 공급사 기록부터 다시 확인하고 보낸다. `ABANDON`은 바로 받는다. 그 뒤에도 앞의 lease가 끝날 때까지, 조사 작업은 같은 주제의 새 접수가 409이고 장면 작업은 그 장면을 새로 만드는 [1차 확인의 접수](first-approval-production-plan.md#장면-작업의-접수)가 422다. interrupt를 무시하는 handler는 그 뒤에도 요청을 보낼 수 있으므로, worker 로그에서 그 실행이 끝난 것도 확인한다.
 - 취소는 결과 이벤트를 만들지 않는다. 취소한 작업을 기다리던 후속 작업은 `WAITING_DEPENDENCY`로 남으므로 필요 없으면 따로 취소한다. `CANCELLED`에서 나가는 전이는 없다.
 
 ### 봉투 결함과 DLT

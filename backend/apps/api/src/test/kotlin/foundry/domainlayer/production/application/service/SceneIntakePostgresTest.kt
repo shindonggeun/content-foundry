@@ -5,10 +5,17 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.budget.application.service.BudgetLedger
 import foundry.domainlayer.budget.application.service.Reservation
 import foundry.domainlayer.budget.domain.model.ReserveCommand
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.SceneDraft
+import foundry.domainlayer.job.application.port.out.InboxStore
+import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
+import foundry.domainlayer.job.application.service.JobAcceptance
+import foundry.domainlayer.job.domain.model.AcceptResult
+import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.RenderJob
@@ -43,6 +50,7 @@ import foundry.support.startApi
 import foundry.support.toFirstApproval
 import foundry.support.withScene
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
@@ -55,8 +63,10 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -70,6 +80,7 @@ class SceneIntakePostgresTest @Autowired constructor(
     private val ledger: BudgetLedger,
     private val pauses: ProductionPauseStore,
     private val beans: BeanFactory,
+    private val transactions: TransactionTemplate,
     passwords: PasswordHasher,
 ) {
     /** 장면마다 한 줄이라 줄 음성의 길이가 곧 장면의 길이다. */
@@ -260,6 +271,8 @@ class SceneIntakePostgresTest @Autowired constructor(
         PICTURE_STORED("FAILED/SCENE_NOT_SAVED", WAITING, WAITING, ALL_NEW, "VIDEO1 RENDER1", paying = IMAGE to Paying.PAID),
         PICTURE_ABANDONED("CANCELLED/LEASE_EXPIRED", WAITING, WAITING, ALL_NEW, "VIDEO1 RENDER1", paying = IMAGE to Paying.PAID),
         PICTURE_BLOCKED("BLOCKED", WAITING, WAITING, ALL_NEW, "IMAGE1 VIDEO1 RENDER1"),
+        // 다시 낸 뒤 막혔고 앞에 치른 값이 남았다. 사람이 취소해야 새로 만든다
+        PICTURE_BLOCKED_PAID("BLOCKED/APPROVAL_STALE", WAITING, WAITING, SAME, paying = IMAGE to Paying.PAID),
 
         // 있는 결과는 다시 만들지 않는다
         CLIP_CANCELLED("SUCCEEDED", "CANCELLED", WAITING, "VIDEO2 RENDER2<VIDEO2", "RENDER1", made = setOf(IMAGE)),
@@ -276,11 +289,26 @@ class SceneIntakePostgresTest @Autowired constructor(
             "SUCCEEDED", "FAILED/SCENE_UNAVAILABLE", "CANCELLED", "RENDER2<VIDEO1", paying = VIDEO to Paying.OPEN, made = setOf(IMAGE),
         ),
         RENDER_BLOCKED("SUCCEEDED", "BLOCKED", "BLOCKED", "VIDEO2 RENDER2<VIDEO2", "VIDEO1 RENDER1", made = setOf(IMAGE)),
+        RENDER_BLOCKED_CLIP_PAID(
+            "SUCCEEDED", "BLOCKED/APPROVAL_STALE", "BLOCKED", "RENDER2<VIDEO1", "RENDER1", paying = VIDEO to Paying.PAID, made = setOf(IMAGE),
+        ),
         RENDER_FAILED("SUCCEEDED", "SUCCEEDED", "FAILED/TIMELINE_REJECTED", "RENDER2", made = setOf(IMAGE, VIDEO)),
 
         // 결과를 적고 작업을 끝내기 전에 멈췄다. 그 작업은 사람이 다시 내야 끝나므로 기다리지 않는다
         PICTURE_MADE_JOB_UNKNOWN("NEEDS_RECONCILIATION", WAITING, "CANCELLED", "VIDEO2 RENDER2<VIDEO2", "VIDEO1", made = setOf(IMAGE)),
         CLIP_MADE_JOB_UNKNOWN("SUCCEEDED", "NEEDS_RECONCILIATION", "CANCELLED", "RENDER2", made = setOf(IMAGE, VIDEO)),
+
+        // 그 작업을 사람이 닫았거나 실패로 끝났다. 기다리던 작업은 열리지 않으므로 있는 결과로 이어 간다
+        PICTURE_MADE_JOB_CANCELLED(
+            "CANCELLED/LEASE_EXPIRED", WAITING, WAITING, "VIDEO2 RENDER2<VIDEO2", "VIDEO1 RENDER1", paying = IMAGE to Paying.PAID,
+            made = setOf(IMAGE),
+        ),
+        CLIP_MADE_JOB_CANCELLED(
+            "SUCCEEDED", "CANCELLED/LEASE_EXPIRED", WAITING, "RENDER2", "RENDER1", paying = VIDEO to Paying.PAID, made = setOf(IMAGE, VIDEO),
+        ),
+        CLIP_MADE_JOB_FAILED(
+            "SUCCEEDED", "FAILED/SCENE_UNAVAILABLE", WAITING, "RENDER2", "RENDER1", paying = VIDEO to Paying.PAID, made = setOf(IMAGE, VIDEO),
+        ),
 
         // 새로 만들어도 풀리지 않는다
         PICTURE_CANCELLED_OPEN("CANCELLED", WAITING, WAITING, "$REFUSED 앞 작업이 보낸 요청", paying = IMAGE to Paying.OPEN),
@@ -294,6 +322,7 @@ class SceneIntakePostgresTest @Autowired constructor(
         CLIP_UNREADABLE(
             "SUCCEEDED", "CANCELLED/SCENE_FILE_UNREADABLE", WAITING, "$REFUSED 앱이 만든 파일을 쓸 수 없고", made = setOf(IMAGE),
         ),
+        PICTURE_FILE_GONE("SUCCEEDED", "FAILED/SCENE_IMAGE_MISSING", WAITING, "$REFUSED 앱이 만든 그림의 파일이 없어", made = setOf(IMAGE)),
     }
 
     /** 작업이 보낸 요청의 지금 상태. FREE 는 정산했지만 쓴 것이 없는 요청이다. */
@@ -364,6 +393,48 @@ class SceneIntakePostgresTest @Autowired constructor(
         )
     }
 
+    /** 새 합성은 결과가 있는 장면을 기다리지 않는다. 그 장면의 취소된 작업을 보고 누를 때마다 새로 만들지 않는다. */
+    @Test
+    fun `a cancelled job with a result stops the render only once`() {
+        useScript(draft, without = setOf(0, 1))
+        val production = production(accept())
+        SceneStep.entries.forEach { mine.generate(production, mine.scenes[0], step = it) }
+        put(id(production, 0, IMAGE), "SUCCEEDED")
+        put(id(production, 0, VIDEO), "CANCELLED/LEASE_EXPIRED")
+        put(id(production, 1, IMAGE), "RUNNING")
+        val before = graph(production)
+        accept()
+        val after = graph(production)
+        assertEquals(setOf("1:VIDEO2<1:IMAGE1", "RENDER2<1:VIDEO2"), (after - before.keys).keys)
+        accept()
+        assertEquals(after, graph(production))
+    }
+
+    /** 앞의 실행은 lease 가 끝날 때까지 취소된 줄 모르고 요청을 보내거나, 산 파일을 아직 올리지 않았을 수 있다. */
+    @Test
+    fun `a scene cancelled while it runs is made again only after the lease ends`() {
+        useScript(draft, without = setOf(0))
+        val production = production(accept())
+        val image = id(production, 0, IMAGE)
+        start(image)
+        control(image, "cancel")
+        val waiting = graph(production)
+        assertEquals("NEEDS_RECONCILIATION", waiting["0:IMAGE1"])
+        accept()
+        assertEquals(waiting, graph(production))
+
+        control(image, "reconcile", """{"resolution":"ABANDON","status":"NEEDS_RECONCILIATION","dispatchGeneration":1}""")
+        val abandoned = graph(production)
+        val refused = approve(review().toFirstApproval())
+        assertError(422, "UNPROCESSABLE_REQUEST", refused, "/scenes/1")
+        assertEquals(true, "1분쯤 뒤에" in refused.body(), refused.body())
+        assertEquals(abandoned, graph(production))
+
+        jdbc.sql("UPDATE jobs SET next_run_at = now() - interval '1 second' WHERE id = ?").param(image).update()
+        accept()
+        assertEquals(ALL_NEW, (graph(production) - abandoned.keys).keys.joinToString(" ") { it.replace("0:", "") })
+    }
+
     /** 결과를 모르는 외부 요청은 사람이 대조하도록 남긴다. 새 제작은 앞 제작의 결과를 쓰지 않는다. */
     @Test
     fun `another content of the review cancels every job of the production before it`() {
@@ -408,12 +479,22 @@ class SceneIntakePostgresTest @Autowired constructor(
             listOf("1 false IMAGE1 READY null VIDEO1 $WAITING null", "3 false IMAGE1 READY null VIDEO1 $WAITING null"), progress(production),
         )
 
-        // 첫 장면의 그림은 스스로 한 번 다시 만들었다가 실패했고, 셋째 장면의 그림은 다시 만들기를 기다린다
+        // 첫 장면의 그림은 스스로 다시 만들기를 기다리고, 셋째 장면의 그림은 공급사 장애로 재시도를 기다린다
         val failed = id(production, 0, IMAGE)
-        put(failed, "FAILED/SCENE_GENERATION_FAILED")
+        put(failed, "RETRY_WAIT/SCENE_GENERATION_FAILED")
         jdbc.sql("INSERT INTO scene_regenerations (production_id, scene_id, channel_id, job_id) VALUES (?, ?, ?, ?)")
             .params(production.id, mine.scenes[0], channel, failed).update()
         put(id(production, 2, IMAGE), "RETRY_WAIT/PROVIDER_UNAVAILABLE")
+        assertEquals(
+            listOf(
+                "1 true IMAGE1 RETRY_WAIT SCENE_GENERATION_FAILED VIDEO1 $WAITING null",
+                "3 false IMAGE1 RETRY_WAIT PROVIDER_UNAVAILABLE VIDEO1 $WAITING null",
+            ),
+            progress(production),
+        )
+
+        // 다시 만든 것도 실패했다
+        put(failed, "FAILED/SCENE_GENERATION_FAILED")
         val before = everything()
         assertEquals(
             listOf(
@@ -521,6 +602,20 @@ class SceneIntakePostgresTest @Autowired constructor(
         ).param("status", status).param("error", error).param("id", job).update()
         assertEquals(1, changed)
     }
+
+    /** worker 가 명령을 받아 실행을 시작한 것과 같다. */
+    private fun start(job: UUID) {
+        val approvals = beans.getBean(ScriptApprovals::class.java)
+        val acceptance = JobAcceptance(
+            beans.getBean(JobStore::class.java), beans.getBean(InboxStore::class.java), approvals, "test-worker", Duration.ofMinutes(1),
+        )
+        val command = JobCommand(UUID.randomUUID(), "trace", channel, mine.revision.revisionNo, job, 1, JobType.SCENE_ASSET)
+        assertInstanceOf(AcceptResult.Accepted::class.java, transactions.execute { acceptance.accept(command) })
+    }
+
+    private fun control(job: UUID, action: String, body: String? = null) = request(
+        port, "POST", "/api/v1/jobs/$job/$action", *session.headers, "Idempotency-Key", randomKey(), body = body,
+    ).json("JobAccepted", 202)
 
     private fun pay(job: UUID, step: SceneStep, paying: Paying) {
         val (capability, unit) = if (step == IMAGE) Capability.IMAGE to UsageUnit.IMAGES else Capability.VIDEO to UsageUnit.SECONDS
