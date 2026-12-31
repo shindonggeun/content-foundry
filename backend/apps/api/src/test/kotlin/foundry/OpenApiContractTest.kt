@@ -97,6 +97,8 @@ class OpenApiContractTest @Autowired constructor(
             "ApprovalRequest/properties/decision" to ApprovalDecision.entries,
             "ScriptDecision/properties/decision" to ApprovalDecision.entries,
             "ScriptReapproval/properties/reason" to ReapprovalReason.entries,
+            "EvidenceApprovalRequest/properties/decision" to ApprovalDecision.entries,
+            "EvidenceDecision/properties/decision" to ApprovalDecision.entries,
         )
         enums.forEach { (schema, entries) ->
             val states = document.at("/components/schemas/$schema/enum").values().map { it.asString() }

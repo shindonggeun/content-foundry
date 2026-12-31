@@ -1,6 +1,8 @@
 package foundry.domainlayer.discovery.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.EvidenceDecision
 import foundry.domainlayer.discovery.application.service.CheckedClaim
 import foundry.domainlayer.discovery.application.service.CheckedEvidence
 import foundry.domainlayer.discovery.application.service.CheckedResearch
@@ -12,6 +14,7 @@ import foundry.domainlayer.discovery.domain.model.OmittedRefutation
 import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.search.domain.model.PageProvider
+import foundry.global.web.ErrorDetail
 import foundry.global.web.invalid
 import foundry.global.web.parseUuid
 import org.springframework.context.annotation.Profile
@@ -23,15 +26,32 @@ import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 import java.util.UUID
 
-/** 조사한 적이 없으면 둘 다 null 이다. */
-class TopicResearchResponse(val topicId: UUID, val latestRevision: Int?, val research: ResearchResponse?)
+/** 조사한 적이 없으면 [topicId] 말고는 모두 null 이다. */
+class TopicResearchResponse(
+    val topicId: UUID,
+    val latestRevision: Int?,
+    val lastDecision: LastEvidenceDecisionResponse?,
+    val research: ResearchResponse?,
+)
 
+/** [approvalId] 를 승인 요청의 `lastDecisionId` 로 보낸다. */
+class LastEvidenceDecisionResponse(
+    val approvalId: UUID,
+    val researchRevision: Int,
+    val decision: ApprovalDecision,
+    val decidedAt: Instant,
+)
+
+/** [approvalProblems] 는 지난 회차면 null 이고, 최근 회차인데 비어 있으면 승인할 수 있다. */
 class ResearchResponse(
     val researchRevision: Int,
     val checkedAt: Instant,
     val claims: List<ResearchClaimResponse>,
     val omittedRefutationCount: Int,
     val omittedRefutations: List<OmittedRefutationResponse>,
+    val evidenceSubjectHash: String,
+    val approvalProblems: List<ErrorDetail>?,
+    val effectiveApprovalId: UUID?,
 )
 
 /** [researchRevision] 은 이 주장이 마지막으로 있던 회차다. */
@@ -87,7 +107,9 @@ class TopicResearchController(private val service: TopicResearchService) {
     ): TopicResearchResponse {
         val topic = parseUuid("topicId", topicId)
         val result = service.get(session.actor, topic, researchRevision?.let(::parseRevision))
-        return TopicResearchResponse(result.topicId, result.latestRevision, result.research?.toResponse())
+        return TopicResearchResponse(
+            result.topicId, result.latestRevision, result.lastDecision?.toResponse(), result.research?.toResponse(),
+        )
     }
 
     /** +1 이나 01 은 받지 않는다. */
@@ -97,7 +119,13 @@ class TopicResearchController(private val service: TopicResearchService) {
     private fun CheckedResearch.toResponse() = ResearchResponse(
         researchRevision, checkedAt, claims.map { it.toResponse() },
         omittedRefutations.total, omittedRefutations.claims.map { it.toResponse() },
+        evidenceSubjectHash = subjectHash,
+        // 승인할 때의 422 와 같은 위치다. 경로 매개변수만 이름 그대로 적는다
+        approvalProblems = approval?.problems?.map { (name, reason) -> ErrorDetail(if (name == "topicId") name else "/$name", reason) },
+        effectiveApprovalId = approval?.effective?.id,
     )
+
+    private fun EvidenceDecision.toResponse() = LastEvidenceDecisionResponse(id, researchRevision, decision, decidedAt)
 
     private fun OmittedRefutation.toResponse() = OmittedRefutationResponse(
         researchRevision, subject.claimId, subject.version, subject.statement, subject.scope, refutingEvidenceCount,

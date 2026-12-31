@@ -27,6 +27,7 @@ import foundry.global.idempotency.StoredResponse
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -43,6 +44,12 @@ class NewEvidenceDecision(
     val lastDecisionId: UUID?,
     val notes: String? = null,
 )
+
+/**
+ * 가장 최근 회차를 지금 승인할 수 있는지. [problems] 는 승인할 수 없는 이유이고 없으면 비어 있다. 이름은 승인할 때의 422 와 같다.
+ * [effective] 는 지금 유효한 승인이다.
+ */
+class EvidenceApprovalStatus(val problems: Map<String, String>, val effective: EvidenceDecision?)
 
 /**
  * 조사 회차의 근거 승인(ADR-079). 작업, 이벤트를 만들지 않고 주제의 상태도 바꾸지 않는다.
@@ -112,6 +119,17 @@ class EvidenceApprovals(
         return last.takeIf { it.isEffective(latest) }
     }
 
+    /**
+     * 조회가 검수할 사람에게 보이는 판정. [decide] 와 [findEffective] 가 쓰는 규칙 그대로다. [latest] 는 [topic] 의 가장 최근
+     * 회차이고 [last] 는 주제에 마지막으로 내린 결정이다. 아무것도 잠그지 않고 채널의 보관은 보지 않는다.
+     */
+    fun status(topic: Topic, latest: SealedResearch, last: EvidenceDecision?, now: Instant): EvidenceApprovalStatus {
+        // isEffective 와 같은 순서로 본다
+        val problems = problems(latest, now)
+        val effective = last?.takeIf { problems.isEmpty() && it.stillApproves(latest) }
+        return EvidenceApprovalStatus(topic.closedProblems() + problems, effective)
+    }
+
     override fun findEffectiveId(channelId: UUID, topicId: UUID, researchRevision: Int): UUID? =
         findEffective(channelId, topicId, researchRevision)?.id
 
@@ -158,9 +176,9 @@ class EvidenceApprovals(
         return sealed.find(ResearchRevision(channelId, topicId, number))?.takeIf { it.subjectHash == subjectHash }
     }
 
-    private fun problems(latest: SealedResearch): Map<String, String> = latest.run {
+    private fun problems(latest: SealedResearch, now: Instant = clock.instant()): Map<String, String> = latest.run {
         val current = pages.findCurrent(pack.revision.channelId, addresses())
-        pack.evidenceProblems(reviews, omittedRefutations, current, clock.instant())
+        pack.evidenceProblems(reviews, omittedRefutations, current, now)
     }
 
     /**

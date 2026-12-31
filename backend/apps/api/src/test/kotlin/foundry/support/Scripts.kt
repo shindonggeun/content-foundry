@@ -33,6 +33,16 @@ fun decideScript(
     port, "POST", "/api/v1/revisions/$revision/script-approvals", *session.headers, "Idempotency-Key", key, body = body,
 )
 
+fun decideEvidence(
+    port: Int,
+    session: TestSession,
+    topic: Any,
+    body: String,
+    key: String = randomKey(),
+): HttpResponse<String> = request(
+    port, "POST", "/api/v1/topics/$topic/evidence-approvals", *session.headers, "Idempotency-Key", key, body = body,
+)
+
 /** 아직 API 로 만들 수 없는 상태로 바꾼다. version 은 그대로다. */
 fun JdbcClient.setContentState(content: UUID, state: ContentState) {
     sql("UPDATE contents SET state = ? WHERE id = ?").params(state.name, content).update()
