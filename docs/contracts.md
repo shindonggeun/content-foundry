@@ -215,7 +215,7 @@
 
 ### 1차 확인의 접수
 
-`GET /api/v1/contents/{contentId}/first-review`가 주제, 근거, 대본, 제작의 버전과 해시, 지금 유효한 승인, 제작 설정, 완성본을 만들 수 없는 이유(`problems`)를 준다. `topic`의 `title`과 `brief`는 주제의 해시가 묶은 글이다. `scenes`는 해시에 든 장면 영상이다. 화면이 재생해 준 영상과 `assetId`가 다르거나 들려준 줄 계획과 `narrationTrackId`가 다르면 다시 보여 준다. 화면은 이 값을 사람에게 보여 준 뒤 그대로 `POST /api/v1/contents/{contentId}/first-approvals`에 보낸다. 접수하기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. 설계는 [1차 확인의 접수](first-approval-production-plan.md#1차-확인의-접수)에 있다.
+`GET /api/v1/contents/{contentId}/first-review`가 주제, 근거, 대본, 제작의 버전과 해시, 지금 유효한 승인, 제작 설정, 완성본을 만들 수 없는 이유(`problems`)를 준다. `topic`의 `title`과 `brief`는 주제의 해시가 묶은 글이다. `scenes`는 해시에 든 장면 영상이다. `willGenerate`만 해시에 없다. 화면이 재생해 준 영상과 `assetId`가 다르거나 들려준 줄 계획과 `narrationTrackId`가 다르면 다시 보여 준다. 화면은 이 값을 사람에게 보여 준 뒤 그대로 `POST /api/v1/contents/{contentId}/first-approvals`에 보낸다. 접수하기 직전에 다시 읽어 채우면 보지 않은 내용을 승인하게 된다. 설계는 [1차 확인의 접수](first-approval-production-plan.md#1차-확인의-접수)에 있다.
 
 - 조회는 채널의 멤버면 할 수 있다. 접수는 근거와 대본을 모두 승인할 수 있는 역할만 할 수 있다.
 - `currentProduction`은 가장 새 제작이다. `valid`는 접수한 네 승인이 지금도 유효한지이고 합성이 보는 판정과 같다. 접수한 뒤 근거의 승인이 새 것으로 바뀌면 `false`다. 주장을 연결하지 않은 대본이면 이때 네 대상의 `approvalId`가 모두 있을 수 있다. 근거의 유효한 승인이 없으면 조회가 409라 지금 제작도 주지 않는다. `valid`여도 콘텐츠가 `ASSETS_PENDING`으로 돌아갔으면 다시 접수할 때 앞의 완성본을 쓰지 않고 새로 만든다. `APP_SPEECH`에서 새 음성을 확인하면 앞 제작이 `valid`여도 새로 만들고, 이때 `production.approvalId`는 null이다.
@@ -225,7 +225,10 @@
 - `lastScriptDecisionId`는 현재 대본의 마지막 결정이고, 접수의 선택 필드로 그대로 보낸다. 대본을 함께 승인할 때 지금의 마지막 결정과 다르면 409 `APPROVAL_STALE`이다. 반려한 대본을 고치지 않고 다시 요청하면 해시가 같아, 못 본 반려는 이 값으로만 막는다. 화면은 `null`도 빼지 않고 보낸다. 보내지 않으면 비교하지 않는다. 승인할 때 비교하므로 아래의 `problems`와 접수 꺼짐보다 뒤에 본다. 조회의 `script.approvalId`가 없는데 이 값이 있으면 반려했거나 무효가 된 승인이다. 화면은 `listScriptApprovals`의 첫 항목을 함께 보여 주고, 그 ID가 이 값과 다르면 다시 읽는다. 유효한 대본 승인을 그대로 묶거나 이미 접수한 제작을 답할 때도 비교하지 않는다. 이 필드를 보내는 화면은 이 API보다 나중에 배포한다.
 - `APP_SPEECH`면 대본도 먼저 승인하고 줄 음성을 만들어야 한다. 유효한 대본 승인이 없거나, 그 승인과 지금 발음 사전으로 계획한 트랙이 없으면 제작 전체의 문제(`sceneNo`가 null)다. 줄 음성이 없거나, 사전 때문에 읽을 수 없는 줄이 있거나, 연결한 영상이 음성보다 짧으면 그 장면의 문제다. 조회는 트랙을 저장하지 않는다. 장면 영상의 목소리는 쓰지 않으므로 `voiceChecked`를 보지 않는다.
 - 접수한 뒤에 발음 사전을 고쳐도 그 제작은 확인한 음성으로 완성된다. 새 음성을 확인해 다시 접수하면 새 제작이다.
-- 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 제작 정지 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
+- `scenes[].willGenerate`가 `true`인 장면은 연결한 영상이 없어, 접수하면 [앱이 그림과 영상을 만든다](first-approval-production-plan.md#장면-작업의-접수). `FIRST_REVIEW_GENERATE`를 [켠 환경](infra-integration.md#장면-작업-켜기와-끄기)의 `APP_SPEECH` 제작만이고, 화면은 접수하기 전에 이것을 알린다. 만들 문구가 비었거나 음성이 정한 길이가 15초를 넘으면 `problems`에 그 장면의 이유가 있다. 켜지 않은 환경에서는 연결한 영상이 없는 장면이 지금처럼 `problems`에 든다. 시험용 공급사만 쓴다.
+- 만들 장면이 있는 접수의 `jobStatus`는 `WAITING_DEPENDENCY`다. 새로 만들 장면이 있는데 쓸 수 있는 계정, 가격, 한도가 없으면 422이고 `path`는 `/providerAccount`다. 그 공급사를 정지했으면 409 `JOB_STATE_CONFLICT`다.
+- 합성이 기다리는 장면 작업이 취소되거나 실패해 멈췄으면 다시 접수한다. 같은 제작을 답하고, 만들지 못한 장면만 새로 만든다. 앞에 보낸 요청의 결과를 모르거나 만든 파일을 쓸 수 없는 장면은 새로 만들지 않고 422의 `/scenes/{장면 번호}`로 답한다. 그 장면에 영상을 연결하면 새 제작으로 접수할 수 있다.
+- 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 제작 정지, 만들 장면의 계정 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
 - 답은 202이고 `productionId`, `productionNo`, `finished`, `jobId`, `jobStatus`다. `finished`면 완성본이 있으므로 `jobStatus`로 진행을 판단하지 않는다. 새 키로 다시 보내도 유효한 제작이 합성 중이거나 완성됐으면 그 제작을 답한다.
 
 ### 2차 확인의 조회

@@ -161,6 +161,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 | `PUSH_VAPID_PUBLIC_KEY` | | 웹 푸시 공개 키. 비우면 기기를 등록할 수 없다. orchestrator의 값과 같아야 한다 |
 | `SEARCH_PROVIDER`, `SEARXNG_URL` | | GPT 대화의 검색(#58, #167). 비우면 가짜 검색이고, `TEXT_PROVIDER`가 `chatgpt`면 도구를 주지 않는다. `searxng`면 `http(s)://호스트[:포트]` 모양의 주소도 있어야 기동한다. `chatgpt`는 `TEXT_PROVIDER=chatgpt`가 필요하고 SearXNG 주소를 쓰지 않는다. `off`는 도구를 끈다 |
 | `FIRST_REVIEW_ACCEPT` | | 1차 확인의 접수(#53). `true`일 때만 받는다. [합성할 worker를 올린 뒤](#합성-작업-켜기와-끄기) 켠다 |
+| `FIRST_REVIEW_GENERATE` | | 1차 확인이 영상을 연결하지 않은 장면도 받아 시험용 공급사로 만든다(#53). `true`일 때만 받는다. `FIRST_REVIEW_ACCEPT`도 켜야 한다. [장면을 만들 worker를 올린 뒤](#장면-작업-켜기와-끄기) 켠다. 지금 compose는 이 값을 넘기지 않는다 |
 | `RESEARCH_JOB_ACCEPT` | | 주제의 조사 작업 접수(#48). `true`일 때만 받는다. 조사를 끝까지 하는 worker가 아직 없으므로 [적지 않는다](#조사-작업을-켜기-전에). 지금 compose는 이 값을 넘기지 않는다 |
 | `WEB_PUBLIC_HOST` | | 폰에서 접속할 이름. 스킴과 포트 없이 적는다 |
 | `WEB_BIND_ADDRESS`, `WEB_PORT` | | 화면 서버를 열 주소와 포트. 기본값은 `127.0.0.1`과 `3000` |
@@ -471,15 +472,17 @@ migration은 없다. 앱보다 자원을 먼저 만든다.
 
 ### 장면 작업 켜기와 끄기
 
-저장소를 설정한 worker는 새 버전이 뜨면 바로 `job.asset.v1`을 구독한다. 켜는 설정이 따로 없다. 이 작업을 만드는 API는 아직 없어 명령은 오지 않는다.
+저장소를 설정한 worker는 새 버전이 뜨면 바로 `job.asset.v1`을 구독한다. 켜는 설정이 따로 없다. 작업은 API의 `FIRST_REVIEW_GENERATE`를 켜야 생긴다.
 
 1. 새 버전의 API가 V40을 적용한다. `jobs`, `productions`, `scenes`, `assets`의 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
 2. worker를 올리기 전에 Infra에서 `job.asset.v1`과 `job.asset.v1.dlt`, 그룹 `asset-v1`의 [권한](#필요한-권한)을 만들고 worker의 DB 연결을 16개까지 허용한다. 권한이 없어도 다른 작업은 계속되지만 30초마다 구독을 다시 시도한다.
 3. orchestrator, worker 순서로 새 버전으로 바꾼다. 이전 orchestrator는 이 종류를 몰라 만료된 작업을 회수하지 않고 재시도도 내지 않는다.
-4. 장면 작업의 접수를 켜기 전에 worker가 만든 영상을 합성에 쓰는 버전([P3-53](verification-plan.md))인지 확인한다. 이전 worker는 승인한 길이로 영상을 만들고, 연결한 영상이 없는 장면의 합성을 `TIMELINE_REJECTED`로 끝낸다.
+4. 접수를 켜기 전에 worker가 만든 영상을 합성에 쓰는 버전([P3-53](verification-plan.md))인지 확인한다. 이전 worker는 승인한 길이로 영상을 만들고, 연결한 영상이 없는 장면의 합성을 `TIMELINE_REJECTED`로 끝낸다.
 5. 그룹 `asset-v1`에 멤버가 있는지 확인한다. worker 로그에 `저장소가 설정되지 않아 장면 작업을 받지 않습니다`가 있으면 `STORAGE_*`가 비어 있는 것이다.
+6. 켜진 `FAKE`, `MOCK` 공급사 계정을 하나만 두고, 모델 `fake`의 `IMAGE`(단위 `IMAGES`)와 `VIDEO`(단위 `SECONDS`)에 현금이 들지 않는 가격과 이번 기간의 한도를 넣는다. 첫 행은 SQL로만 넣는다. 없으면 접수가 422다.
+7. [합성](#합성-작업-켜기와-끄기)과 [줄 음성](#줄-음성-작업-켜기와-끄기)의 접수를 켠 API에 `FIRST_REVIEW_GENERATE=true`를 넣고 다시 띄운다. 기본값은 꺼짐이라 그 전에는 연결한 영상이 없는 장면을 422로 거절한다. **지금 `docker-compose-api.yml`은 이 이름을 넘기지 않아 env 파일에 적어도 꺼진 채다.** 켜기 전에 compose를 함께 고친다.
 
-끄거나 되돌릴 때는 [줄 음성](#줄-음성-작업-켜기와-끄기)과 같다. 이전 이미지로 되돌려도 V40의 표와 만든 파일은 지우지 않는다.
+끌 때는 API의 `FIRST_REVIEW_GENERATE`를 먼저 비우고 다시 띄운다. 접수한 제작은 끝까지 진행되지만, 그 뒤에 멈춘 제작은 다시 켜거나 장면마다 영상을 연결해야 다시 접수할 수 있다. worker까지 멈추거나 되돌리는 것은 장면 작업이 끝난 뒤에 [줄 음성](#줄-음성-작업-켜기와-끄기)과 같은 순서로 한다. 켠 채 worker만 내리면 장면 작업은 `READY`, 합성은 `WAITING_DEPENDENCY`로 남는다. 이전 이미지로 되돌려도 V40의 표와 만든 파일은 지우지 않는다.
 
 ### 합성 작업 켜기와 끄기
 

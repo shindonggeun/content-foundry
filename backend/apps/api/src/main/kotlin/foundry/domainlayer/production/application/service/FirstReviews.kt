@@ -23,6 +23,7 @@ import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.production.application.port.out.AcceptanceSwitch
+import foundry.domainlayer.production.application.port.out.GenerationSwitch
 import foundry.domainlayer.production.application.port.out.ProductionRendering
 import foundry.domainlayer.production.application.port.out.ProductionStore
 import foundry.domainlayer.production.domain.model.ApprovalTarget
@@ -95,6 +96,8 @@ class FirstReviews(
     private val jobs: JobIntake,
     private val audit: AuditStore,
     private val acceptance: AcceptanceSwitch,
+    private val generation: GenerationSwitch,
+    private val sceneJobs: SceneJobs,
 ) {
     /**
      * 지금 확인하면 승인할 것. 여러 문장으로 읽으므로 한 시점의 값을 본다.
@@ -115,16 +118,17 @@ class FirstReviews(
     }
 
     /**
-     * 네 승인, 제작, 합성 작업과 명령을 한 트랜잭션에 적는다. 하나라도 본 것과 다르면 아무것도 적지 않는다.
+     * 네 승인, 제작, 장면과 합성 작업, 명령을 한 트랜잭션에 적는다. 하나라도 본 것과 다르면 아무것도 적지 않는다.
      *
      * 유효한 승인은 그대로 묶고 없는 것만 적는다. 근거는 따로 승인하고 와야 한다. 지금 확인한 것과 같은 앞
-     * 제작이 유효하고 완성본을 만드는 중이거나 만들었으면 그 제작을 돌려준다. 아니면 앞 제작의 작업을 취소하고 새 제작을 만든다.
+     * 제작이 유효하고 완성본을 만드는 중이거나 만들었으면 그 제작을 돌려준다. 멈췄으면 그 제작에 새 작업을 만들고, 내용이 바뀌었으면
+     * 앞 제작의 작업을 취소하고 새 제작을 만든다.
      * @throws foundry.global.error.ResourceNotFoundException 콘텐츠가 없거나 채널의 멤버가 아니다
      * @throws foundry.global.error.ActionNotAllowedException 승인할 수 있는 역할이 아니다
      * @throws ApprovalStaleException 확인한 뒤 네 대상이나 제작 설정이 바뀌었거나, 유효한 근거 승인이 없다. 대본을 함께 승인하는데
      *   본 뒤에 내린 대본 결정이 있는 것도 같다
      * @throws ContentStateConflictException 대본 검수를 요청하지 않았거나 최종 승인을 지났다. 보관했으면 DB 가 거절한다
-     * @throws UnprocessableRequestException 이대로는 완성본을 만들 수 없다
+     * @throws UnprocessableRequestException 이대로는 완성본을 만들 수 없거나, 장면을 만들 계정이 없다
      * @throws JobStateConflictException 제작을 정지했거나 이 환경이 아직 합성을 받지 않는다
      */
     @Transactional
@@ -155,7 +159,7 @@ class FirstReviews(
         val lastJobs = last?.let(::jobsOf).orEmpty()
         // 영상을 바꿨다가 되돌리면 승인은 다시 맞지만 콘텐츠는 ASSETS_PENDING 으로 돌아가 있어 앞의 합성을 잇지 않는다
         if (valid != null && content.state != ContentState.ASSETS_PENDING) {
-            lastJobs.lastOrNull()?.takeIf { finished || it.status.isMoving }?.let { return AcceptedProduction(valid, it, finished) }
+            lastJobs.lastOrNull()?.takeIf { finished || it.isMoving(valid, review) }?.let { return AcceptedProduction(valid, it, finished) }
         }
 
         if (!acceptance.isOn()) throw JobStateConflictException()
@@ -164,7 +168,9 @@ class FirstReviews(
         val reused = valid?.takeIf { !finished }
         val script = review.scriptApprovalId ?: approveScript(actor, content, reviewed, traceId)
         states.prepare(channelId, contentId)
-        jobs.cancelUnfinished(actor.userId, channelId, lastJobs.map { it.id }, traceId)
+        // 잠그는 순서가 하나가 되게 합성과 장면 작업을 한 번에 넘긴다
+        val replaced = lastJobs.map { it.id } + last?.let { sceneJobs.replacedJobs(it, continued = reused != null) }.orEmpty()
+        jobs.cancelUnfinished(actor.userId, channelId, replaced, traceId)
         fun approve(subject: FirstReviewSubject, target: ApprovalTarget) = decisions.append(
             channelId, subject, target.id, target.version, target.hash, ApprovalDecision.APPROVE, notes = null, actor.userId, traceId,
         ).id
@@ -190,9 +196,13 @@ class FirstReviews(
         if (content.state != ContentState.AWAITING_SCRIPT_REVIEW && content.state.afterFirstReview() == null) {
             throw ContentStateConflictException(content.state)
         }
-        val review = productions.review(content.channelId, content.id, revision, settings.get(actor, content.channelId))
+        val current = settings.get(actor, content.channelId)
+        val review = productions.review(content.channelId, content.id, revision, current, canGenerate = generation.isOn())
         if (review.problems.isNotEmpty()) return review
-        val problems = rendering.findProblems(content.channelId, review.scenes, review.captionPresetId, review.narrationTrackId)
+        val problems = rendering.findProblems(
+            content.channelId, review.scenes, review.captionPresetId, review.narrationTrackId,
+            maxGeneratedMs = SceneJobs.MAX_VIDEO_MS.takeIf { review.generates },
+        )
         return review.copy(problems = problems)
     }
 
@@ -214,8 +224,15 @@ class FirstReviews(
         val revision = JobRevision(
             production.contentId, production.revisionId, review.targets.script.version, production.approvals.script,
         )
+        val videos = try {
+            sceneJobs.enqueue(actor.userId, production, review.generatedScenes, revision, traceId)
+        } catch (refused: SceneJobsRefusedException) {
+            throw UnprocessableRequestException(refused.problems.reasons())
+        }
+        // 기다릴 영상이 없으면 바로 실행한다. 의존이 없는 WAITING_DEPENDENCY 는 아무도 열지 않는다
         return jobs.enqueue(
             actor.userId, NewJob(render.id, production.channelId, JobType.RENDER_FINAL, render.toInput(), traceId, revision),
+            after = videos,
         )
     }
 
@@ -224,9 +241,12 @@ class FirstReviews(
         generateSequence(1) { it + 1 }.map { jobs.find(production.channelId, RenderJob(production.id, it).id) }.takeWhile { it != null }
             .filterNotNull().toList()
 
-    /** 끝까지 갈 수 있는 작업인지. 막히거나 실패한 작업은 다시 접수하면 새 작업으로 바꾼다. */
-    private val JobStatus.isMoving: Boolean
-        get() = this in setOf(JobStatus.WAITING_DEPENDENCY, JobStatus.READY, JobStatus.RUNNING, JobStatus.RETRY_WAIT)
+    /** 끝까지 갈 수 있는 합성 작업인지. 막히거나 실패한 작업은 다시 접수하면 새 작업으로 바꾼다. 장면을 기다리는 작업은 그 장면도 본다. */
+    private fun Job.isMoving(production: Production, review: ProductionReview): Boolean = when (status) {
+        JobStatus.READY, JobStatus.RUNNING, JobStatus.RETRY_WAIT -> true
+        JobStatus.WAITING_DEPENDENCY -> !sceneJobs.isStuck(production, review.generatedScenes)
+        else -> false
+    }
 
     /** 근거, 대본, 주제와 제작을 함께 승인하므로 두 권한이 모두 있어야 한다. */
     private fun requireApprover(actor: Actor, channelId: UUID) {

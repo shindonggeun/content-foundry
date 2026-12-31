@@ -48,8 +48,13 @@ data class ProductionReview(
     val narrationTrackId: UUID?,
     /** 해시를 계산한 장면. 장면 순서다. */
     val scenes: List<ProductionScene>,
+    /** 영상을 연결하지 않은 장면을 접수한 뒤에 만든다. 해시에는 넣지 않는다. */
+    val generates: Boolean,
     val problems: List<ProductionProblem>,
-)
+) {
+    /** 접수하면 앱이 영상을 만들 장면. */
+    val generatedScenes: List<ProductionScene> get() = if (generates) scenes.filter { it.clip == null } else emptyList()
+}
 
 /** 주제에서 1차 확인이 보는 것. */
 class ReviewedTopic(val id: UUID, val title: String, val brief: String?, val status: TopicStatus) {
@@ -86,19 +91,31 @@ fun productionSubjectHash(
     return stableHash(*parts.toTypedArray())
 }
 
-/** 이 대상으로는 제작을 접수하지 않는 이유. 음성의 계획은 부르는 쪽이, 파일을 재거나 배치를 계산해야 아는 것은 render 가 본다. */
-fun productionProblems(topic: ReviewedTopic, voiceSource: VoiceSource, scenes: List<ProductionScene>): List<ProductionProblem> =
+/**
+ * 이 대상으로는 제작을 접수하지 않는 이유. 음성의 계획은 부르는 쪽이, 파일을 재거나 배치를 계산해야 아는 것은 render 가 본다.
+ * @param generates 영상을 연결하지 않은 장면을 접수한 뒤에 만든다. 소리 없는 영상이라 앱이 만든 음성을 쓸 때만 true 다
+ */
+fun productionProblems(
+    topic: ReviewedTopic, voiceSource: VoiceSource, scenes: List<ProductionScene>, generates: Boolean = false,
+): List<ProductionProblem> =
     buildList {
         if (!topic.status.allowsContent) add(ProductionProblem(null, "보류하거나 반려한 주제입니다"))
         val clipVoice = voiceSource == VoiceSource.SCENE_VIDEO
         for (scene in scenes) {
             when {
+                scene.clip == null && generates -> scene.missingPrompts()?.let { add(ProductionProblem(scene.seq, it)) }
                 scene.clip == null -> add(ProductionProblem(scene.seq, "장면에 연결한 영상이 없습니다"))
                 clipVoice && !scene.clip.voiceChecked ->
                     add(ProductionProblem(scene.seq, "연결한 영상의 목소리를 확인하지 않았습니다"))
             }
         }
     }
+
+/** 그림과 영상을 만들 문구가 모두 있으면 null. */
+private fun ProductionScene.missingPrompts(): String? = listOf("그림" to imagePrompt, "영상" to videoPrompt)
+    .filter { (_, prompt) -> prompt.isNullOrBlank() }.map { (name, _) -> name }
+    .ifEmpty { return null }
+    .let { "장면에 연결한 영상이 없고, 만들 ${it.joinToString("과 ")} 문구도 없습니다" }
 
 /** 이 결정이 [target] 을 본 대로 승인한 것인지. 대상의 마지막 결정에만 묻는다. 앞의 결정은 같은 내용이어도 쓰지 않는다. */
 fun FirstReviewDecision.approves(target: ApprovalTarget): Boolean =

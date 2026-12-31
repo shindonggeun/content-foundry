@@ -91,12 +91,14 @@ class Productions(
     /**
      * 콘텐츠를 지금 1차 확인하면 승인할 대상 넷. 아무것도 잠그지 않아 읽은 뒤에 바뀔 수 있다. 보여 줄 때 쓴다.
      * 유효한 대본 승인이 없으면 [revision] 을 [current] 설정으로 승인할 때의 대상이다. 대본을 승인할 수 있는 상태인지는 보지 않는다.
+     * @param canGenerate 이 환경이 영상을 연결하지 않은 장면을 만드는지. 앱이 만든 음성을 쓰는 제작의 [ProductionReview.problems] 만
+     *   달라지고 대상과 해시는 같다
      * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니다
      * @throws ApprovalStaleException 유효한 근거 승인이 없다. 대본에 연결한 조사 회차를 승인하지 않은 것도 같다. [revision] 이 현재
      *   revision 이 아닌 것도 같다
      */
     fun review(
-        channelId: UUID, contentId: UUID, revision: RevisionSummary, current: ProductionSettings,
+        channelId: UUID, contentId: UUID, revision: RevisionSummary, current: ProductionSettings, canGenerate: Boolean = false,
     ): ProductionReview {
         val content = sources.findContent(channelId, contentId) ?: throw ResourceNotFoundException()
         if (content.revisionId != revision.id) throw ApprovalStaleException()
@@ -108,7 +110,9 @@ class Productions(
         if (script != null && script.subjectHash != scriptHash) throw ApprovalStaleException()
         val settings = script?.productionSettings?.values ?: current.values
         val scenes = sources.findScenes(channelId, revision.id)
-        val narration = if (settings.voiceSource == VoiceSource.APP_SPEECH) findNarration(channelId, script) else null
+        val appSpeech = settings.voiceSource == VoiceSource.APP_SPEECH
+        val narration = if (appSpeech) findNarration(channelId, script) else null
+        val generates = appSpeech && canGenerate
         val targets = ProductionTargets(
             topic = content.topic.target(),
             evidence = approvedEvidence.run { ApprovalTarget(topicId, researchRevision, subjectHash) },
@@ -121,8 +125,8 @@ class Productions(
             productionApprovalId = findApproval(channelId, FirstReviewSubject.PRODUCTION, targets.production),
             settingsVersion = script?.productionSettings?.version ?: current.version,
             voiceSource = settings.voiceSource, captionPresetId = settings.captionPresetId, narrationTrackId = narration?.trackId,
-            scenes = scenes,
-            problems = (productionProblems(content.topic, settings.voiceSource, scenes) + narration?.problems.orEmpty())
+            scenes = scenes, generates = generates,
+            problems = (productionProblems(content.topic, settings.voiceSource, scenes, generates) + narration?.problems.orEmpty())
                 .sortedBy { it.sceneNo ?: 0 },
         )
     }

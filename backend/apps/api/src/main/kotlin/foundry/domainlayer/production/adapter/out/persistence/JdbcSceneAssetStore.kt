@@ -28,6 +28,13 @@ class JdbcSceneAssetStore(private val jdbc: JdbcClient) : SceneAssetStore {
         .query(Boolean::class.java)
         .single()
 
+    override fun findSteps(production: Production): Map<UUID, Set<SceneStep>> = jdbc
+        .sql("SELECT scene_id, step FROM scene_assets WHERE channel_id = :channelId AND production_id = :productionId")
+        .param("channelId", production.channelId)
+        .param("productionId", production.id)
+        .query { rs, _ -> rs.uuid("scene_id") to SceneStep.valueOf(rs.getString("step")) }
+        .list().groupBy({ it.first }, { it.second }).mapValues { (_, steps) -> steps.toSet() }
+
     override fun findVideos(production: Production): Map<UUID, UUID> = jdbc
         .sql(
             """

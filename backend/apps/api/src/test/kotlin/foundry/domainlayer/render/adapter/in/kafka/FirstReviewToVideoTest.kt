@@ -2,6 +2,9 @@ package foundry.domainlayer.render.adapter.`in`.kafka
 
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
+import foundry.domainlayer.provider.domain.model.Capability
+import foundry.domainlayer.provider.domain.model.UsageUnit
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.support.AppNarration
 import foundry.support.Contracts
@@ -9,6 +12,7 @@ import foundry.support.FakeRenderer
 import foundry.support.KafkaEnv
 import foundry.support.NARRATION_WAV
 import foundry.support.ReviewedProduction
+import foundry.support.TestAccount
 import foundry.support.TestMinio
 import foundry.support.TestSession
 import foundry.support.TestUser
@@ -21,6 +25,7 @@ import foundry.support.count
 import foundry.support.eventually
 import foundry.support.randomKey
 import foundry.support.request
+import foundry.support.scenePromptDraft
 import foundry.support.startRole
 import foundry.support.startWorkflowApi
 import foundry.support.toFirstApproval
@@ -34,6 +39,7 @@ import org.springframework.context.ConfigurableApplicationContext
 import tools.jackson.databind.JsonNode
 import java.nio.file.Path
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
@@ -47,7 +53,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
     @TempDir
     lateinit var root: Path
 
-    private val env = KafkaEnv("job.discovery.v1", "job.render.v1", "workflow.events.v1")
+    private val env = KafkaEnv("job.discovery.v1", "job.asset.v1", "job.render.v1", "workflow.events.v1")
     private val storage = TestMinio.storage()
     private lateinit var reviewed: ReviewedProduction
     private lateinit var user: TestUser
@@ -104,11 +110,55 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
             startWorker(fakeRender()).use { eventually { status(api, session, job) == "SUCCEEDED" } }
         }
         assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
-        val used = workflow.jdbc.sql(
-            "SELECT split_part(input, '.', 1)::uuid FROM renders r, jsonb_array_elements_text(r.check_record -> 'inputs') input WHERE r.job_id = ?",
-        ).param(job).query(UUID::class.java).list()
-        assertEquals((reviewed.clips + voices).toSet(), used.toSet())
+        assertEquals((reviewed.clips + voices).toSet(), inputs(job))
     }
+
+    /**
+     * 연결한 영상이 없는 장면은 앱이 그림과 영상을 만들어 넣는다(P3-54). 그림, 영상, 합성은 앞의 것이 끝나야 시작하고, 장면을 만드는
+     * worker 와 합성하는 worker 가 따로 있어도 된다.
+     */
+    @Test
+    fun `scenes without a video are made and end up in the video`() = startWorkflowApi(
+        "FIRST_REVIEW_ACCEPT=true", "FIRST_REVIEW_GENERATE=true", *TestMinio.settings.toTypedArray(),
+    ) { api ->
+        val account = TestAccount(workflow.jdbc, model = "fake").apply {
+            leaveAlone()
+            price(UsageUnit.SECONDS, capability = Capability.VIDEO)
+            listOf(UsageUnit.IMAGES, UsageUnit.SECONDS).forEach { pool("100", unit = it, at = Instant.now()) }
+        }
+        val narration = AppNarration(beans, actor, workflow.channel)
+        reviewed = ReviewedProduction(beans, actor, workflow.channel, scenePromptDraft(), voiceChecked = false)
+        reviewed.unlink(reviewed.scenes[1])
+        val linked = reviewed.clips[0].also { upload(it, "mp4", "video/mp4", ReviewedProduction.CLIP) }
+        val voices = narration.speak(narration.plan(reviewed.revision.id))
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+
+        val session = user.openSession(api.apiPort)
+        val job = accept(api, session)
+        assertEquals("WAITING_DEPENDENCY", status(api, session, job))
+        startRole(env, "orchestrator", *FAST).use {
+            startWorker(fakeRender(), "--WORKER_TYPES=RENDER_FINAL").use {
+                startRole(env, "worker", *STORAGE, "--WORKER_TYPES=SCENE_ASSET", provider = FakeProvider()).use {
+                    eventually { status(api, session, job) == "SUCCEEDED" }
+                }
+            }
+        }
+        assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
+        val made = workflow.jdbc.sql(
+            """
+            SELECT a.asset_id FROM scene_assets a JOIN renders r ON r.production_id = a.production_id
+            WHERE r.job_id = ? AND a.scene_id = ? AND a.step = 'VIDEO'
+            """,
+        ).params(job, reviewed.scenes[1]).query(UUID::class.java).single()
+        assertEquals((voices + linked + made).toSet(), inputs(job))
+        assertEquals(listOf("SETTLED", "SETTLED"), account.states())
+        assertEquals(3, workflow.jdbc.count("job_attempts a JOIN jobs j ON j.id = a.job_id WHERE j.channel_id = ?", workflow.channel))
+    }
+
+    /** 완성본에 넣은 파일. */
+    private fun inputs(job: UUID): Set<UUID> = workflow.jdbc.sql(
+        "SELECT split_part(input, '.', 1)::uuid FROM renders r, jsonb_array_elements_text(r.check_record -> 'inputs') input WHERE r.job_id = ?",
+    ).param(job).query(UUID::class.java).list().filterNotNull().toSet()
 
     private fun upload(asset: UUID, extension: String, mediaType: String, bytes: ByteArray) = storage.putIfAbsent(
         FinalKey(workflow.channel, asset, extension), bytes.inputStream(), bytes.size.toLong(), mediaType, Duration.ofSeconds(10),
@@ -135,12 +185,12 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         }
 
     /** [script] 를 실행기로 쓰는 worker. */
-    private fun startWorker(script: String): ConfigurableApplicationContext {
+    private fun startWorker(script: String, vararg args: String): ConfigurableApplicationContext {
         val workerDir = root.resolve("worker-${UUID.randomUUID()}").toAbsolutePath()
         workerDir.resolve("scripts").createDirectories().resolve("render-job.mjs").writeText(script)
         return startRole(
             env, "worker", *STORAGE, "--RENDER_WORKER_DIR=$workerDir", "--RENDER_WORK_ROOT=${root.resolve("jobs").toAbsolutePath()}",
-            "--foundry.worker.heartbeat-interval=200ms",
+            "--foundry.worker.heartbeat-interval=200ms", *args,
         )
     }
 

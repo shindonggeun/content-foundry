@@ -50,6 +50,7 @@ import java.util.UUID
         "SEARCH_PROVIDER=fake",
         "SEARXNG_URL=",
         "FIRST_REVIEW_ACCEPT=true",
+        "FIRST_REVIEW_GENERATE=",
         "RESEARCH_JOB_ACCEPT=true",
         "NARRATION_JOBS_ENABLED=",
     ],
@@ -104,6 +105,7 @@ fun <T> startApi(vararg settings: String, check: (ConfigurableApplicationContext
         "CHATGPT_MODEL=",
         "SEARCH_PROVIDER=fake",
         "SEARXNG_URL=",
+        "FIRST_REVIEW_GENERATE=",
         "NARRATION_JOBS_ENABLED=",
     )
     // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다

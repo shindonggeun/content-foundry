@@ -299,6 +299,21 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .query { rs, _ -> rs.uuid("id") to JobStatus.valueOf(rs.getString("status")) }
         .list().toMap()
 
+    override fun findByApproval(channelId: UUID, type: JobType, revisionId: UUID, approvalId: UUID): List<Job> = jdbc
+        .sql(
+            """
+            SELECT $JOB_COLUMNS FROM jobs j
+            WHERE j.revision_id = :revisionId AND j.channel_id = :channelId AND j.script_approval_id = :approvalId
+              AND j.type = :type
+            """,
+        )
+        .param("revisionId", revisionId)
+        .param("channelId", channelId)
+        .param("approvalId", approvalId)
+        .param("type", type.name)
+        .query { rs, _ -> rs.toJob() }
+        .list()
+
     override fun lock(jobId: UUID): LockedJob? = lockWhere("id = :jobId") { it.param("jobId", jobId) }
 
     /** 상태가 다른 행은 잠그기 전에 걸러진다. 잠금을 기다렸으면 PostgreSQL 이 바뀐 행의 상태를 다시 본다. */

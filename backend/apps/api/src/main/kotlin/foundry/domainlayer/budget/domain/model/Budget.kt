@@ -121,4 +121,10 @@ class BudgetRequest(
     val cashAmount: BigDecimal?,
     val cashCurrency: String?,
     val createdAt: Instant,
-)
+) {
+    /** 공급사가 받았는지, 얼마를 썼는지 아직 정해지지 않았다. */
+    val open: Boolean get() = state != RequestState.SETTLED && state != RequestState.RELEASED
+
+    /** 한도나 현금을 썼다. 정산하기 전에는 false 다. */
+    val costSomething: Boolean get() = listOfNotNull(actual, cashAmount).any { it.signum() > 0 }
+}

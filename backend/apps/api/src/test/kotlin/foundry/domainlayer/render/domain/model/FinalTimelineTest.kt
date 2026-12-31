@@ -68,14 +68,20 @@ class FinalTimelineTest {
     /** 장면 60개와 줄 200개의 상한을 지켜도 파일은 200개를 넘을 수 있다. */
     @Test
     fun `파일 수의 한도를 넘기지 않는다`() {
-        fun build(lines: Int): FinalTimeline {
+        fun build(lines: Int, pending: Int = 0): FinalTimeline {
             val captions = List(lines) { TimedCaption(CaptionCue(it + 1, it * 300, it * 300 + 300, "말"), voice(100 + it, 260)) }
             val ends = List(60) { if (it == 59) lines * 300 else (it + 1) * 300 }
             val timing = NarrationTiming(captions, ends.mapIndexed { i, end -> TimedScene(id(i), i * 300, end, 300) })
-            return timelineWithNarration(List(60) { scene(it, 300, "말", image(400 + it)) }, timing, "default")
+            val scenes = List(60) {
+                if (it < pending) FinalScene(id(it), 300, "말", "말", visual = null, maxGeneratedMs = 300) else scene(it, 300, "말", image(400 + it))
+            }
+            return timelineWithNarration(scenes, timing, "default")
         }
         assertEquals(200, build(140).files.size)
         assertRejected(TimelineProblem(null, "파일은 200개까지입니다. 지금 201개입니다")) { build(141) }
+        // 앞으로 만들 영상도 파일이다
+        assertEquals(190, build(140, pending = 10).files.size)
+        assertRejected(TimelineProblem(null, "파일은 200개까지입니다. 지금 201개입니다")) { build(141, pending = 10) }
     }
 
     @Test
@@ -99,6 +105,18 @@ class FinalTimelineTest {
         rejected("영상의 길이를 알 수 없습니다", file(11, AssetKind.VIDEO, "mp4", null))
         // 음성에 맞춰 1,000ms 에서 늘어난 장면이다
         rejected("영상이 2068ms로 장면 2069ms보다 짧습니다", clip(11, 2_068))
+    }
+
+    /** 음성에 맞춰 늘어난 길이로 잰다. 접수의 판정에만 쓰므로 배치에는 자리가 없다. */
+    @Test
+    fun `앞으로 만들 장면은 만들 수 있는 길이만 본다`() {
+        fun build(maxGeneratedMs: Int?) = timelineWithNarration(
+            listOf(FinalScene(id(1), 1_000, "하나", "하나", visual = null, maxGeneratedMs = maxGeneratedMs), scene(2, 1_000, "둘", image(12))),
+            narration(), "default",
+        )
+        assertEquals(listOf(id(12)), build(2_069).scenes.map { it.assetId })
+        assertRejected(TimelineProblem(1, "장면 2069ms가 앱이 만들 수 있는 영상 2068ms보다 깁니다. 영상을 연결해야 합니다")) { build(2_068) }
+        assertRejected(TimelineProblem(1, "장면에 쓸 그림이나 영상이 없습니다")) { build(null) }
     }
 
     @Test

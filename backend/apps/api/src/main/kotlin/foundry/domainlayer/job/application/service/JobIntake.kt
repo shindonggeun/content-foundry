@@ -52,6 +52,10 @@ class JobIntake(
     fun statuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus> =
         jobs.findStatuses(channelId, type, target)
 
+    /** revision 의 대본 승인 [approvalId] 로 만든 [type] 의 작업을 한 번에 읽는다. 순서는 정하지 않는다. 잠그지 않는다. */
+    fun findByApproval(channelId: UUID, type: JobType, revisionId: UUID, approvalId: UUID): List<Job> =
+        jobs.findByApproval(channelId, type, revisionId, approvalId)
+
     /**
      * 새 작업으로 갈아 끼울 앞 작업을 취소하고, 취소한 것을 돌려준다. 끝났거나 이 채널의 것이 아닌 작업은 그대로 둔다.
      *

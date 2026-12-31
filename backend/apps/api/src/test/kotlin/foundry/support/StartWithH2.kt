@@ -42,6 +42,7 @@ fun startWithH2(profiles: String, vararg args: String, handler: JobHandler? = nu
         "--SEARCH_PROVIDER=fake",
         "--RESEARCH_RUN_ON=",
         "--SEARXNG_URL=",
+        "--FIRST_REVIEW_GENERATE=",
         "--NARRATION_JOBS_ENABLED=",
     )
     // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
