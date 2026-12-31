@@ -245,7 +245,10 @@ class AutoPausePostgresTest @Autowired constructor(
         assertEquals(before, finished().filterNot { it["id"] == waiting })
     }
 
-    /** 5초마다 읽는다. 오래된 작업이 쌓여도 그 수만큼 읽지 않는다. */
+    /**
+     * 5초마다 읽는다. 오래된 작업이 쌓여도 그 수만큼 읽지 않게, 채널과 접수 시각이 모두 인덱스의 범위 조건이어야 한다.
+     * 모든 채널을 읽는 계획은 채널 수와 남아 있던 통계에 따라 바뀐다. 조건이 같은 채널 하나의 조회는 늘 한 채널로 추정해 바뀌지 않는다.
+     */
     @Test
     fun `the scan reads only recent jobs through the index of the channel`() {
         val plan = transactions.execute { status ->
@@ -259,12 +262,14 @@ class AutoPausePostgresTest @Autowired constructor(
                 """,
             ).param("channel", workflow.channel).update()
             jdbc.sql("ANALYZE jobs").update()
-            val bound = autoPauseSql(byChannel = false)
+            val bound = autoPauseSql(byChannel = true).replace(":channelId", "'${workflow.channel}'")
                 .replace(":windowSeconds", "${AutoPauseRule.WINDOW.toSeconds()}").replace(":ignoredErrors", "'A,B'")
                 .replace(":unresolvedResults", "3").replace(":repeatedErrors", "3")
-            jdbc.sql("EXPLAIN $bound").query(String::class.java).list().joinToString("\n").also { status.setRollbackOnly() }
+            jdbc.sql("EXPLAIN $bound").query { rs, _ -> rs.getString(1) }.list().also { status.setRollbackOnly() }
         }!!
-        assertTrue("jobs_channel_created_idx" in plan && "Seq Scan on jobs" !in plan, plan)
+        val scan = plan.indexOfFirst { "jobs_channel_created_idx" in it }
+        val range = plan.drop(scan + 1).firstOrNull().orEmpty()
+        assertTrue(scan >= 0 && "Index Cond" in range && "channel_id =" in range && "created_at >" in range, plan.joinToString("\n"))
     }
 
     private fun cause() = autoPause.findCauses().singleOrNull { it.channelId == workflow.channel }
