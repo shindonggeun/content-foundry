@@ -87,8 +87,8 @@ class SearchPostgresTest @Autowired constructor(
         assertEquals("CHATGPT", body.at("/searches/0/provider").asString())
         assertEquals("인용", body.at("/searches/0/results/0/title").asString())
         assertEquals(url.value, body.at("/searches/0/results/0/url").asString())
-        assertTrue(log.wasFound(newAnswer(), url))
-        assertFalse(log.wasFound(newAnswer(newConversation(port, session, channel)), url))
+        assertTrue(log.wasFound(newAnswer(), url, wholeConversation = true))
+        assertFalse(log.wasFound(newAnswer(newConversation(port, session, channel)), url, wholeConversation = true))
         assertEquals(0, count("web_page_versions"))
     }
 
@@ -116,12 +116,14 @@ class SearchPostgresTest @Autowired constructor(
     fun `results are known to the whole conversation only`() {
         log.addSearch(answer, SearchProvider.FAKE, query, SearchOutcome.Found(listOf(SearchResult(url, "제목", "", null))))
         val next = newAnswer()
-        assertTrue(log.wasFound(answer, url))
-        assertTrue(log.wasFound(next, WebUrl.parse("https://A.example.test/글#x")!!))
-        assertFalse(log.wasFound(answer, WebUrl.parse("https://a.example.test/")!!))
+        assertTrue(log.wasFound(answer, url, wholeConversation = true))
+        assertTrue(log.wasFound(next, WebUrl.parse("https://A.example.test/글#x")!!, wholeConversation = true))
+        assertFalse(log.wasFound(answer, WebUrl.parse("https://a.example.test/")!!, wholeConversation = true))
+        assertTrue(log.wasFound(answer, url, wholeConversation = false))
+        assertFalse(log.wasFound(next, url, wholeConversation = false), "같은 대화의 다른 답변")
         val elsewhere = newAnswer(newConversation(port, session, channel))
-        assertFalse(log.wasFound(elsewhere, url), "같은 채널의 다른 대화")
-        assertFalse(log.wasFound(UUID.randomUUID(), url))
+        assertFalse(log.wasFound(elsewhere, url, wholeConversation = true), "같은 채널의 다른 대화")
+        assertFalse(log.wasFound(UUID.randomUUID(), url, wholeConversation = true))
     }
 
     @Test

@@ -53,8 +53,9 @@ class MemorySearchLog : SearchLog {
     }
 
     @Synchronized
-    override fun wasFound(answerId: UUID, url: WebUrl) =
-        searches.any { (_, search) -> search.results.any { it.url == url.value } }
+    override fun wasFound(answerId: UUID, url: WebUrl, wholeConversation: Boolean) = searches.any { (answer, search) ->
+        (wholeConversation || answer == answerId) && search.results.any { it.url == url.value }
+    }
 
     @Synchronized
     override fun findByAnswer(conversationId: UUID, answerId: UUID) = WebActivity(

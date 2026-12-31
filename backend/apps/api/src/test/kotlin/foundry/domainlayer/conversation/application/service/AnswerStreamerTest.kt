@@ -438,6 +438,28 @@ class AnswerStreamerTest {
         assertEquals(1, starts)
     }
 
+    /** 이미 보낸 요청은 끝까지 받고, 다음 요청의 직전에만 묻는다. */
+    @Test
+    fun `next round is not sent while the caller holds it`() {
+        withTools { NOTHING_FOUND }
+        var asked = 0
+        run(text("부분"), search, text("답"), search, text("끝"), event(TextEvent.Completed)) { ++asked == 2 }
+        assertEnded(AnswerState.INTERRUPTED, AnswerReason.SERVER_STOPPED, "부분\n\n답")
+        assertEquals(2 to 2, starts to asked)
+    }
+
+    @Test
+    fun `next round waits until the caller can say whether it is held`() {
+        withTools { NOTHING_FOUND }
+        var asked = 0
+        run(text("부분"), search, text("답"), event(TextEvent.Completed)) {
+            if (++asked < 3) throw DataAccessResourceFailureException("테스트 장애")
+            false
+        }
+        assertEnded(AnswerState.COMPLETED, null, "부분\n\n답")
+        assertEquals(2 to 3, starts to asked)
+    }
+
     private val searching = CountDownLatch(1)
 
     /** 끝나지 않는 검색을 하는 답변. 검색하는 동안 시계는 실제보다 20배 빠르게 간다. */
@@ -519,13 +541,14 @@ class AnswerStreamerTest {
         null
     }
 
-    private fun run(vararg script: () -> TextEvent?) {
+    private fun run(vararg script: () -> TextEvent?, isHeld: () -> Boolean = { false }) {
         steps = ArrayDeque(script.toList())
         closed = false
         val turn = store.appendTurn(conversation, Question("질문", "질문", template = null), TextProvider.FAKE, "scripted", 0)
         val startsBefore = starts
         val startedAt = time.markNow()
-        streamer.stream(turn, TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", emptyList()), client)
+        val request = TextRequest(UUID.randomUUID(), UsePurpose.USER_REQUEST, "지시", emptyList())
+        streamer.stream(turn, request, client, isHeld = isHeld)
         elapsed = startedAt.elapsedNow()
         assertEquals(starts > startsBefore, closed, "시작한 호출은 어떻게 끝나도 닫는다")
     }

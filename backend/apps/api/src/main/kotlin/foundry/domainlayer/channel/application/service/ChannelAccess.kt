@@ -24,4 +24,8 @@ class ChannelAccess(private val channels: ChannelStore) {
         val role = channels.roleOf(channelId, actor.userId) ?: throw ResourceNotFoundException()
         if (role < action.minimumRole) throw ActionNotAllowedException()
     }
+
+    /** 접수한 뒤에 도는 작업이, 그 일을 시킨 사람이 지금도 시킬 수 있는지 본다. 멤버가 아니면 false. */
+    fun allows(userId: UUID, channelId: UUID, action: ChannelAction): Boolean =
+        channels.roleOf(channelId, userId).let { it != null && it >= action.minimumRole }
 }

@@ -117,7 +117,7 @@ class AutoPausePostgresTest @Autowired constructor(
             "A A", "A A 성공 A", "A A B", "A B A", "음성/A A A", "옛/A A A", "?A ?A", "?A ?A A A",
             "PRODUCTION_PAUSED PRODUCTION_PAUSED PRODUCTION_PAUSED", "APPROVAL_STALE APPROVAL_STALE APPROVAL_STALE",
             "?CANCEL_REQUESTED ?CANCEL_REQUESTED ?CANCEL_REQUESTED", "A 성공 ?A ?A A", "A A 모름", "A A 대기/A", "조사/A A 조사/A",
-            "BUDGET_EXHAUSTED BUDGET_EXHAUSTED BUDGET_EXHAUSTED",
+            "BUDGET_EXHAUSTED BUDGET_EXHAUSTED BUDGET_EXHAUSTED", "TEXT_LIMIT_REACHED TEXT_LIMIT_REACHED TEXT_LIMIT_REACHED",
         ],
     )
     fun `fewer or interrupted failures do not pause`(ends: String) {
@@ -146,8 +146,10 @@ class AutoPausePostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `neither a stopped production nor a refused budget is a fault`() {
-        val expected = ProductionStop.entries.map { it.name } + BudgetRefusal.entries.map { "BUDGET_$it" }
+    fun `what a person or a limit stopped is not a fault`() {
+        val research = listOf("ANSWER_STOPPED", "CONVERSATION_ARCHIVED", "CONVERSATION_BUSY", "REQUESTER_NOT_ALLOWED")
+        val expected = ProductionStop.entries.map { it.name } + BudgetRefusal.entries.map { "BUDGET_$it" } +
+            research.map { "RESEARCH_$it" } + "TEXT_LIMIT_REACHED"
         assertEquals(emptySet<String>(), expected.toSet() - AutoPauseRule.IGNORED_ERRORS)
     }
 

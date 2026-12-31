@@ -55,13 +55,16 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
     }
 
     /**
-     * 답변 하나의 실행과 한도. [request] 는 사용자가 적은 주소를 찾는 데 쓴다. [writtenUrls] 가 false 면 질문에 적힌 주소도
-     * 검색 결과에 있어야 읽는다. 사람이 쓰지 않은 질문에 쓴다.
+     * 답변 하나의 실행과 한도. [writtenUrls] 면 사용자가 적은 주소와 이 대화의 검색에 나온 주소를 읽는다. false 면 이 답변의
+     * 검색에 나온 주소만 읽는다. 사람이 쓰지 않은 질문에 쓴다. 공급사가 직접 검색하면 질문에 적힌 주소를 모델이 그대로 인용할
+     * 수 있어, 그 주소는 인용에 나와도 읽지 않는다.
      */
     fun session(answerId: UUID, request: TextRequest, writtenUrls: Boolean = true): ToolSession =
-        Session(answerId, if (writtenUrls) request.messages else emptyList())
+        Session(answerId, request.messages, writtenUrls)
 
-    private inner class Session(private val answerId: UUID, messages: List<TextMessage>) : ToolSession {
+    private inner class Session(
+        private val answerId: UUID, messages: List<TextMessage>, private val writtenUrls: Boolean,
+    ) : ToolSession {
         private val written by lazy {
             messages.filter { it.role == TextRole.USER }.flatMap { WebUrl.findIn(it.text) }.toSet()
         }
@@ -113,7 +116,7 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
         private fun read(raw: String, started: (String) -> Unit): Ending {
             val url = WebUrl.parse(raw) ?: return failed(oneLine(raw, MAX_SHOWN_CHARS), ToolFailure.INVALID_ARGUMENT)
             if (readsLeft-- <= 0) return failed(url.value, ToolFailure.LIMIT_EXCEEDED)
-            val known = url in written || records { log.wasFound(answerId, url) } ?: return failed(url.value, ToolFailure.TOOL_ERROR)
+            val known = mayRead(url) ?: return failed(url.value, ToolFailure.TOOL_ERROR)
             val outcome = if (known) {
                 started(url.value)
                 pages.read(url)
@@ -125,6 +128,13 @@ class SearchTools(private val search: SearchSource, private val pages: PagePort,
                 is PageOutcome.Failed -> failed(url.value, outcome.reason)
                 is PageOutcome.Read -> Ending(url.value, outcome.page.toOutput(url))
             }
+        }
+
+        /** 기록을 읽지 못하면 null. */
+        private fun mayRead(url: WebUrl): Boolean? = when {
+            url in written && writtenUrls -> true
+            url in written && this@SearchTools.search is HostedSearch -> false
+            else -> records { log.wasFound(answerId, url, wholeConversation = writtenUrls) }
         }
 
         /** 기록하지 못하면 null 이고, 그 결과는 모델에도 주지 않는다. 모델이 본 것은 모두 기록에 있어야 한다. */

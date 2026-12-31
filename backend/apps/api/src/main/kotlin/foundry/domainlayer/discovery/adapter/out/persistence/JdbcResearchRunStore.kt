@@ -26,6 +26,7 @@ import kotlin.jvm.optionals.getOrNull
 private val START = ResearchRunPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
 
 private const val NOTHING_OPEN = "open_message_id = NULL, open_generation = NULL"
+private const val VERIFYING = "stage = 'VERIFY'"
 
 /** `research_runs` */
 @Repository
@@ -60,21 +61,27 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
 
     override fun clearOpen(id: UUID) = change(id, NOTHING_OPEN)
 
-    override fun saveCollected(id: UUID) = change(id, "stage = 'VERIFY', claims_message_id = open_message_id, $NOTHING_OPEN")
+    override fun saveCollected(id: UUID) = change(
+        id, "stage = 'VERIFY', claims_message_id = open_message_id, $NOTHING_OPEN",
+        from = "stage = 'COLLECT' AND open_message_id IS NOT NULL",
+    )
 
-    override fun saveRecorded(id: UUID, researchRevision: Int) =
-        change(id, "stage = 'DRAFT', research_revision = :researchRevision", "researchRevision" to researchRevision)
+    override fun saveRecorded(id: UUID, researchRevision: Int) = change(
+        id, "stage = 'DRAFT', research_revision = :researchRevision", "researchRevision" to researchRevision, from = VERIFYING,
+    )
 
-    override fun startRewrite(id: UUID) = change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1")
+    override fun startRewrite(id: UUID) =
+        change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1", from = VERIFYING)
 
     override fun hold(id: UUID, reason: ResearchHold) = change(
         id, "outcome = 'HELD', hold_reason = :reason, ended_at = clock_timestamp(), $NOTHING_OPEN", "reason" to reason.name,
     )
 
-    private fun change(id: UUID, set: String, vararg params: Pair<String, Any>) {
-        val changed = jdbc.sql("UPDATE research_runs SET $set, updated_at = clock_timestamp() WHERE id = :id")
+    /** [from] 은 앞 단계의 조건이다. 어긋나면 아무것도 고치지 않고 던진다. */
+    private fun change(id: UUID, set: String, vararg params: Pair<String, Any>, from: String = "TRUE") {
+        val changed = jdbc.sql("UPDATE research_runs SET $set, updated_at = clock_timestamp() WHERE id = :id AND $from")
             .params(mapOf(*params)).param("id", id).update()
-        check(changed == 1) { "조사 실행이 없습니다: $id" }
+        check(changed == 1) { "조사 실행이 없거나 앞 단계가 아닙니다: $id" }
     }
 
     /** 실행과 작업의 상태를 나눠 읽으면 그 사이 끝난 작업이 어긋나 보인다. */

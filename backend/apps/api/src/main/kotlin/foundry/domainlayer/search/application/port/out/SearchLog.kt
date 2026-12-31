@@ -16,8 +16,8 @@ interface SearchLog {
     /** 읽었으면 본문도 저장한다. 이 채널이 같은 주소에서 같은 본문을 읽은 적이 있으면 그 버전을 다시 가리킨다. */
     fun addRead(answerId: UUID, provider: PageProvider, url: WebUrl, outcome: PageOutcome)
 
-    /** [answerId] 가 있는 대화의 검색 결과에 [url] 이 있었는가. */
-    fun wasFound(answerId: UUID, url: WebUrl): Boolean
+    /** [answerId] 의 검색 결과에 [url] 이 있었는가. [wholeConversation] 이면 같은 대화의 다른 답변이 찾은 것도 본다. */
+    fun wasFound(answerId: UUID, url: WebUrl, wholeConversation: Boolean): Boolean
 
     /** 답변 하나의 기록을 오래된 것부터. [conversationId] 의 답변이 아니면 null. */
     fun findByAnswer(conversationId: UUID, answerId: UUID): WebActivity?
