@@ -38,7 +38,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import tools.jackson.databind.JsonNode
 import java.util.UUID
 
-/** P3-52: 앱이 만든 음성으로 하는 제작의 1차 확인. 확인한 줄 계획이 승인의 해시에 묶이고 제작은 그것만 쓴다. */
+/** P3-57: 앱이 만든 음성으로 하는 제작의 1차 확인. 확인한 줄 계획이 승인의 해시에 묶이고 제작은 그것만 쓴다. */
 @PostgresApiTest
 class NarratedReviewPostgresTest @Autowired constructor(
     @param:LocalServerPort private val port: Int,

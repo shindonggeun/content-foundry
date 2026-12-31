@@ -501,7 +501,7 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
     }
 
-    /** P3-52. 렌더하는 동안 발음 사전을 고치고 새로 계획해도 확인한 음성으로 만든 완성본이 남는다. */
+    /** P3-57. 렌더하는 동안 발음 사전을 고치고 새로 계획해도 확인한 음성으로 만든 완성본이 남는다. */
     @Test
     fun `the confirmed voices are used even if the dictionary changes while rendering`() {
         val narration = narrated()

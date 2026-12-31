@@ -259,4 +259,4 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **확인한 뒤 발음 사전이 바뀌면**: 앞 제작은 확인한 음성으로 끝까지 간다. 새 사전으로 만들려면 음성을 만들고 다시 확인한다. 그래서 접수는 앞 제작이 유효한지만 보지 않고, 지금 확인한 제작 승인을 묶은 것인지도 본다.
 - **영향**: production이 speech를 참조한다. speech는 production을 참조하지 않아 순환이 없다. 새 환경 변수와 스키마 변경은 없고 `FIRST_REVIEW_ACCEPT`를 켠 환경만 받는다. 줄 음성을 접수하는 API가 생기기 전에는 트랙이 없어 켠 환경에서도 접수되는 앱 음성 제작이 없다. 접수를 켠 환경은 worker를 먼저 올린다. 이전 worker는 앱 음성 제작을 `PRODUCTION_SUPERSEDED`로 끝내며, 올린 뒤 작업을 재시도하면 된다. 이전 버전으로 되돌리면 앱 음성으로 접수한 제작은 해시가 맞지 않아 합성이 `PRODUCTION_SUPERSEDED`로 끝난다. 완성본은 남는다.
 
-증거: `NarratedReviewPostgresTest`, `FinalRenderHandlerTest`, `FirstReviewToVideoTest`. [앱이 만든 음성](first-approval-production-plan.md#앱이-만든-음성) · [P3-52](verification-plan.md)
+증거: `NarratedReviewPostgresTest`, `FinalRenderHandlerTest`, `FirstReviewToVideoTest`. [앱이 만든 음성](first-approval-production-plan.md#앱이-만든-음성) · [P3-57](verification-plan.md)
