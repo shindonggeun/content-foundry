@@ -59,7 +59,11 @@ internal class Http(connectTimeout: Duration) {
         HttpClient.newBuilder().connectTimeout(connectTimeout).followRedirects(HttpClient.Redirect.NEVER).build()
     }
 
-    fun get(uri: URI, timeout: Duration): Reply = send(request(uri).GET().build(), timeout)
+    fun get(uri: URI, timeout: Duration, bearer: String? = null): Reply {
+        val request = request(uri).GET()
+        if (bearer != null) request.header("Authorization", "Bearer $bearer")
+        return send(request.build(), timeout)
+    }
 
     fun postForm(uri: URI, form: Map<String, String>, timeout: Duration): Reply = send(
         request(uri).header("Content-Type", "application/x-www-form-urlencoded")

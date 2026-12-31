@@ -3,6 +3,7 @@ package foundry.domainlayer.connection.application.port.out
 import foundry.domainlayer.connection.domain.model.SealedSecret
 import foundry.domainlayer.connection.domain.model.YouTubeChannel
 import foundry.domainlayer.connection.domain.model.YouTubeConnection
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -60,6 +61,38 @@ interface YouTubeConnectionStore {
     fun disconnect(connectionId: UUID)
 
     fun confirmRevocation(connectionId: UUID): Boolean
+}
+
+/** 시작한 승인의 주소와 비밀값. [authorizeUri] 에도 [state] 가 들어 있다. 문자열로 새지 않게 data class 로 두지 않는다. */
+class YouTubeSignIn(val authorizeUri: URI, val state: String, val verifier: String)
+
+/** code 를 토큰으로 바꾼 결과. */
+sealed interface ExchangeResult {
+    /** [scopes] 는 사용자가 실제로 허락한 것이다. 일부만 허락할 수 있다. */
+    class Issued(val accessToken: String, val refreshToken: String?, val scopes: Set<String>) : ExchangeResult
+
+    /** 보내지 못했거나 거절됐다. 토큰은 없다. */
+    data object Refused : ExchangeResult
+
+    /** 토큰이 발급됐는지 모른다. code 는 한 번만 쓸 수 있어 다시 보내지 않는다. */
+    data object Lost : ExchangeResult
+}
+
+/** Google 의 인증 서버와 YouTube API. 요청은 모두 한 번만 보내고, 실패는 예외가 아니라 값으로 답한다. */
+interface GoogleAuth {
+    /** 설정이 모두 있는지. */
+    val enabled: Boolean
+
+    /** 네트워크를 쓰지 않는다. */
+    fun begin(): YouTubeSignIn
+
+    fun exchange(code: String, verifier: String): ExchangeResult
+
+    /** 승인한 계정의 채널. 읽지 못했으면 null. */
+    fun myChannels(accessToken: String): List<YouTubeChannel>?
+
+    /** Google 이 취소했다고 답했으면 true. 이 토큰만이 아니라 앱에 준 승인 전체가 취소될 수 있다. */
+    fun revoke(refreshToken: String): Boolean
 }
 
 /** DB 에 둘 비밀값을 암호화한다. 키는 설정에서 받는다. */

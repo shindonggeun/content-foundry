@@ -765,7 +765,8 @@ Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보�
 | POST /api/v1/jobs/{id}/reconcile | OWNER가 결과 불명 작업, 사라진 명령을 확인한 뒤 재발행 또는 종료 |
 | GET /api/v1/contents/{id}/events | SSE progress (권한/재연결) |
 | POST /api/v1/renders/{id}/approvals | 검수 및 output hash 승인 |
-| POST /api/v1/channels/{id}/connections/youtube | OAuth 연결 시작 |
+| GET/POST/DELETE /api/v1/channels/{id}/connections/youtube | OAuth 연결 조회, 시작, 해제 |
+| PUT /api/v1/channels/{id}/connections/youtube/confirmation | 승인한 채널이 맞는지 확인 |
 | GET /api/v1/oauth/google/callback | OAuth callback; one-time state 검증 |
 | POST /api/v1/renders/{id}/private-uploads | private upload 등록 |
 | POST /api/v1/publications/{id}/publish-approvals | 별도 공개 승인 + 예약시각 |
@@ -794,8 +795,8 @@ Remotion은 브라우저 frame/compositing + encoding이므로 단순 FFmpeg보�
 
 기존 개인 Google AI Pro 계정은 Flow 생성용. 신규 Gmail은 콘텐츠 운영 전용, 그 아래 브랜드 채널. 계정 생성, OAuth 동의, Cloud 프로젝트/API 활성화는 사용자 직접 진행. 모든 외부 계정은 새 연결 시 예상 채널명/ID 표시. multi-channel을 위한 독립 connection per channel; 일반 사용자 API에 content-owner 파라미터 사용 금지.
 - Google OAuth 2.0 authorization code flow, state/PKCE(지원 시 S256), 등록 redirect URI 정확히 일치, 최소 scopes. Upload에 youtube.upload, analytics read-only와 revenue 권한은 실제 기능이 필요할 때 각각 추가. 실제 조회 API에 필요한 read-only scope를 별도로 검토.
-- Refresh token은 서버의 encrypted secret store 또는 OS keychain/Vault, 암호화 키는 DB 밖. secret/token/resumable upload URI를 로그나 클라이언트에 노출하지 않음. token revoke/reauth UI와 오류 상태. OAuth consent testing mode의 refresh token 제약 및 verified app 권한을 실제 프로젝트에서 검증.
-- 채널 연결 시 공식 API로 인증된 channel id를 확인해 DB 매핑, 업로드 요청 전 해당 channel id 일치 검사. API가 account 전환 중인 다른 채널로 업로드하지 않도록 검증.
+- Refresh token은 DB에 암호문으로 두고(ADR-102) 암호화 키는 DB 밖. secret/token/resumable upload URI를 로그나 클라이언트에 노출하지 않음. token revoke/reauth UI와 오류 상태. OAuth consent testing mode의 refresh token 제약 및 verified app 권한을 실제 프로젝트에서 검증.
+- 채널 연결 시 공식 API로 인증된 channel id와 이름을 읽어 두고, 사람이 맞는 채널이라고 확인한 뒤에만 쓴다(ADR-102). 업로드 요청 전 해당 channel id 일치 검사. API가 account 전환 중인 다른 채널로 업로드하지 않도록 검증.
 - 업로드: videos.insert multipart/resumable 업로드, snippet title/description, privacyStatus='private' 명시, 업로드 segment persistence, 처리 상태 poll. network timeout 시 새 upload 대신 기존 resume session/remote id 확인. quota 오류시 일시 정지. 새 API 프로젝트의 public/unlisted 지원과 심사/verification을 Google 최신 안내에서 확인(구버전 정책을 하드코딩하지 않음). 플랫폼 요구 시 수동 publish fallback.
 - 공개 전 승인: role ADMIN, channel_id, exact render hash, title/description hash, AI disclosure, privacy, timezone/publishAt, 사용자 승인 timestamp를 기록. 승인 이후 변경 시 다시 승인. 예약 조건과 API field validation은 현재 공식 문서 확인.
 - 사실처럼 보이는 AI 생성·수정물이 있는지 자체 판단+인간 검수 후 필요한 표시 사용. YouTube API field(예: status.containsSyntheticMedia)의 현재 유효 여부와 작성 가능 여부 확인 후 매핑. 미지원 시 Studio에서 수동 표시 후 공개.

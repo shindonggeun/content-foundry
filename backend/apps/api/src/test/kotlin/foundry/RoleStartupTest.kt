@@ -6,6 +6,7 @@ import foundry.domainlayer.auth.adapter.`in`.web.AuthProperties
 import foundry.domainlayer.auth.application.service.RecentMfa
 import foundry.domainlayer.connection.adapter.out.chatgpt.CredentialFile
 import foundry.domainlayer.connection.adapter.out.chatgpt.Endpoints
+import foundry.domainlayer.connection.adapter.out.youtube.GoogleEndpoints
 import foundry.domainlayer.connection.adapter.out.youtube.YouTubeProperties
 import foundry.domainlayer.connection.application.port.out.TokenCipher
 import foundry.domainlayer.connection.application.port.out.TokenFile
@@ -568,6 +569,14 @@ class RoleStartupTest {
             assertStops("빠진 이름: $rest", "api", one)
         }
     }
+
+    @Test
+    fun `tests never use the real google server`() =
+        start("api", "--spring.flyway.enabled=false", *YOUTUBE.toTypedArray()).use { context ->
+            val endpoints = context.getBean(GoogleEndpoints::class.java)
+            listOf(endpoints.authorize, endpoints.token, endpoints.revoke, endpoints.myChannels)
+                .forEach { assertEquals("127.0.0.1", it.host) }
+        }
 
     @Test
     fun `broken youtube settings stop before the database`() {

@@ -187,6 +187,7 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 - 화면 서버를 거쳐 업무 API만 전달한다. `/actuator`와 `/metrics`는 외부에서 읽을 수 없어야 한다. 내부 주소가 든 응답 헤더도 노출하지 않는다.
 - SSE를 버퍼링하거나 압축·캐시하지 않는다. 대화 답변 경로는 `POST /api/v1/conversations/{conversationId}/messages`다. API가 `accepted`를 먼저 보내고, 글이 없어도 약 10초마다 heartbeat를 흘려보낸다. 화면 서버 프록시의 30초는 응답 바이트 사이의 무응답 제한이다([ADR-030](decisions.md)).
 - Infra의 대화 경로에는 `proxy_http_version 1.1`, `proxy_buffering off`를 적용하고 `proxy_read_timeout`은 60초 이상으로 둔다. 이 값은 읽기 사이의 제한이다. 앞단에 전체 요청 시간 제한이 있으면 앱의 답변 한도인 15분과 마지막 상태 전달 시간을 합쳐 16분 이상을 확보한다.
+- `GET /api/v1/oauth/google/callback`의 접근 로그에 쿼리와 응답의 `x-middleware-rewrite` 헤더를 남기지 않는다. 일회용 `code`와 `state`가 들어 있다. `YOUTUBE_OAUTH_REDIRECT_URI`의 호스트는 `WEB_PUBLIC_HOST`와 같아야 한다. 다르면 돌아올 때 세션 쿠키가 오지 않아 401이 보인다.
 - 대화 POST를 프록시에서 재시도하지 않는다. 스트림이 열리기 전 JSON 오류와 `Retry-After`를 그대로 전달한다. 열린 뒤에 끊기면 화면은 저장된 상태를 조회한다. 공급사 이벤트가 5분 동안 없거나 전체 15분을 넘으면 API는 받은 글과 실패 상태를 저장한다.
 - Infra에서 모의 응답으로 첫 글자 전의 heartbeat, 쪼개진 답변과 마지막 상태가 차례로 도착하는지 확인한다. 수집은 경로 템플릿, HTTP 상태와 요청 시간으로 확인한다. SSE의 HTTP 200은 스트림 접수만 뜻하므로 답변의 완료 여부는 마지막 `finished` 이벤트나 저장된 답변 상태로 판단한다. 프롬프트·답변 본문, 인증 헤더와 공급사 토큰은 수집 대상에서 뺀다.
 - 답변 가져오기와 콘텐츠 편집은 1MiB, 파일은 512MiB까지 받는다. 파일 본문은 디스크에 모으지 않고 전달하며 확정 요청의 읽기 제한은 API의 10분보다 길어야 한다([ADR-033](decisions.md)).

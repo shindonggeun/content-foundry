@@ -1,6 +1,7 @@
 package foundry.domainlayer.connection.adapter.out.youtube
 
 import foundry.domainlayer.connection.adapter.out.security.AesGcmTokenCipher
+import foundry.domainlayer.connection.application.port.out.GoogleAuth
 import foundry.domainlayer.connection.application.port.out.TokenCipher
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
@@ -48,6 +49,12 @@ class YouTubeProperties(
 @Profile("api")
 @EnableConfigurationProperties(YouTubeProperties::class)
 class YouTubeConfig {
+    @Bean
+    fun googleEndpoints() = GoogleEndpoints.GOOGLE
+
+    @Bean
+    fun googleAuth(endpoints: GoogleEndpoints, properties: YouTubeProperties): GoogleAuth = GoogleOAuthClient(endpoints, properties)
+
     /** 형식은 [YouTubeSettingsGuard] 가 먼저 확인한다. */
     @Bean
     fun tokenCipher(properties: YouTubeProperties): TokenCipher = AesGcmTokenCipher(

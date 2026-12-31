@@ -41,7 +41,7 @@
 - 요청 해시 v1은 `idem-v1`, 메서드, 경로, 본문 필드의 (이름, 값) 쌍을 순서대로 넣고 값마다 길이를 붙인 SHA-256이다. 각 값은 `길이:값` 모양으로 구분자 없이 잇는다. 길이는 UTF-16 코드 단위이고, 이어 붙인 문자열을 UTF-8 바이트로 바꿔 해시한다. 경로는 받은 URI가 아니라 검증한 ID로 다시 만들고 쿼리는 넣지 않는다. 경로를 빼면 다른 작업에 보낸 재시도가 같은 요청으로 보인다.
 - 필드는 JSON Pointer 이름순으로 넣는다. 값은 다듬지 않고 받은 그대로, 정수는 10진 문자열로 넣는다. 값이 없는 선택 필드는 보내지 않은 것과 같다. [대본 승인](#대본-승인)의 `lastDecisionId`와 [1차 확인의 접수](#1차-확인의-접수)의 `lastScriptDecisionId`만 `null`이 생략과 다르고, 해시에는 글자 `null`로 넣는다. 모르는 필드와 중복 키는 해시를 만들기 전에 400이다. 키 이름이 1,000바이트를 넘거나 값, 키, 괄호를 합쳐 10,000개를 넘는 본문도 같다. 그래서 키 순서와 공백, escape만 다른 본문은 같은 요청이다.
 - `If-Match`를 함께 받는 `POST`([답변을 초안으로 저장](#답변을-초안으로-저장), [제작 계획 미리보기](#제작-계획-미리보기))는 기대 버전을 `If-Match`라는 이름의 필드로 해시에 넣는다. `draft`가 있을 때만 검증한 대본의 내용 해시를 `contentHash` 필드로 추가한다. 필드 순서가 달라도 같은 요청이고, 같은 키로 편집 내용을 바꾸면 409다. 같은 키를 다른 버전에 다시 쓰면 지난 응답이 아니라 409 `IDEMPOTENCY_CONFLICT`를 받는다.
-- 쓰기가 없는 `POST`(템플릿 미리보기)는 `Idempotency-Key`를 받지 않는다. 값이 URL과 접근 로그에 남지 않게 본문으로 받을 뿐이다. ChatGPT 로그인의 시작과 마치기도 받지 않는다. 이유는 [ChatGPT 연결](#chatgpt-연결)에 있다.
+- 쓰기가 없는 `POST`(템플릿 미리보기)는 `Idempotency-Key`를 받지 않는다. 값이 URL과 접근 로그에 남지 않게 본문으로 받을 뿐이다. ChatGPT 로그인의 시작과 마치기, YouTube 연결의 시작도 받지 않는다. 이유는 [ChatGPT 연결](#chatgpt-연결)과 [YouTube 연결](#youtube-연결)에 있다.
 - 검사 순서는 401, 403(CSRF), 400(형식), 404·403(멤버십·역할·관리자), 멱등 기록, 422(업무 규칙), 쓰기다. 권한을 먼저 보므로 권한이 회수된 뒤의 재요청은 저장된 응답을 받지 못한다.
 - 파일 본문 올리기, 답변 가져오기, 콘텐츠 편집, 대본 초안 저장(`/drafts`)은 예외로 404·403을 본문의 400보다 먼저 확인한다. 본문을 받는 동안 동시 처리 자리를 잡으므로, 권한이 없는 요청이 자리를 차지하지 못하게 한다. 경로의 ID와 헤더가 틀린 400은 그대로 먼저다.
 - [자동 제작 정지 변경](#자동-제작-정지-관리자-api)은 인증과 CSRF 확인 뒤 관리자 여부를 헤더·본문 검증보다 먼저 확인한다. 트랜잭션에서 세션과 관리자 권한을 다시 읽은 뒤 조회와 쓰기를 진행한다.
@@ -381,6 +381,7 @@
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려, 최종 영상의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |
 | ChatGPT 연결 | `GET/DELETE /api/v1/provider-connections/chatgpt`, `POST .../chatgpt/sign-in`, `POST .../chatgpt/sign-in/complete`, `PUT/DELETE .../chatgpt/scheduled-use-consent` | 관리자만. 상태 조회, 로그인, 연결 해제, 예약 작업 동의. 토큰과 계정 정보는 응답에 없음 |
+| YouTube 연결 | `GET/POST/DELETE /api/v1/channels/{id}/connections/youtube`, `PUT .../connections/youtube/confirmation`, `GET /api/v1/oauth/google/callback` | 콘텐츠 채널마다 YouTube 채널 하나. 조회는 멤버, 시작·확인·해제는 `OWNER`와 최근 2단계 인증. 규칙은 아래 [YouTube 연결](#youtube-연결) |
 | 프롬프트 내보내기와 답변 가져오기 | `GET /api/v1/conversations/{id}/prompt-export`, `POST /api/v1/conversations/{id}/imports` | 공급사를 쓸 수 없을 때 다른 서비스에서 받은 답변으로 대화를 이음. 공급사를 부르지 않음. 규칙은 아래 [GPT 대화](#gpt-대화) |
 | GPT 대화 | `POST/GET /api/v1/channels/{id}/conversations`, `GET /api/v1/conversations/{id}`, `POST /api/v1/conversations/{id}/messages`, `PUT /api/v1/conversations/{id}/messages/{messageId}/stop`, `GET /api/v1/conversations/{id}/messages/{messageId}/web-activity` | 대화는 채널에 속하고 콘텐츠에 연결하거나 자유 메모로 둠. 메시지의 응답은 SSE. 같은 키는 메시지와 답변이 한 번. 중지는 여러 번 보내도 같음. 검색과 읽기의 기록은 대화를 읽을 수 있는 사람이 봄 |
 | GPT 대화 관리 | `PATCH /api/v1/conversations/{id}`, `PUT/DELETE /api/v1/conversations/{id}/archive` | 편집 권한이 있는 생성자가 제목을 바꾸고 보관하거나 복원함. 목록은 보관 여부와 제목으로 검색. 규칙은 아래 [GPT 대화](#gpt-대화) |
@@ -501,7 +502,7 @@
 - TOTP를 켜거나 해제하면 그 사용자의 다른 세션은 끝난다. 이미 켜진 TOTP를 바꾸려면 코드로 해제한 뒤 다시 등록한다.
 - 시도는 로그인 ID, 접속 주소(IPv6는 /64), 코드 확인은 사용자별로 24시간 동안 센다. 로그인 ID와 사용자는 5번, 주소는 20번째 시도부터 5초에서 두 배씩 늘려 최대 15분을 기다리게 한다. 막힌 동안의 요청은 세지 않는다. 없는 로그인 ID도 똑같이 세므로 응답으로 계정이 있는지 알 수 없다.
 - 접속 주소는 직접 연결한 주소다. 그 주소가 `AUTH_TRUSTED_PROXIES`(CIDR 목록)에 있을 때만 `X-Forwarded-For`를 오른쪽부터 읽어 목록에 없는 첫 주소를 쓴다. 화면 서버(Next.js)는 브라우저가 보낸 `X-Forwarded-For`를 덮어쓰지 않고 그대로 넘긴다. 그래서 화면 서버 주소는, 그 앞에 접속 주소를 이 헤더에 덧붙이거나 덮어쓰는 프록시가 있을 때만 목록에 넣는다. 목록에 넣지 않으면 화면으로 온 모든 로그인을 한 주소로 센다. 이 설정은 Host 검사(`API_ALLOWED_HOSTS`)와 따로 동작하고 `X-Forwarded-Host`는 읽지 않는다.
-- 유튜브 계정 연결, ChatGPT 연결의 해제, 유튜브 공개, 한도 변경, 공급사 요청의 정산은 요청을 접수하는 API에서 `RecentMfa`로 10분 안의 2단계 인증을 확인한다. worker에는 세션이 없으므로 나중에 실행할 때는 저장된 승인만 확인하고, 세션 ID를 작업이나 메시지에 넣지 않는다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다. ChatGPT 로그인에는 요구하지 않는다. 예약 작업 동의 켜기는 TOTP를 등록한 관리자에게만 최근 인증을 요구한다([ADR-065](decisions.md)).
+- YouTube 연결의 시작·확인·해제, ChatGPT 연결의 해제, 유튜브 공개, 한도 변경, 공급사 요청의 정산은 요청을 접수하는 API에서 `RecentMfa`로 10분 안의 2단계 인증을 확인한다. worker에는 세션이 없으므로 나중에 실행할 때는 저장된 승인만 확인하고, 세션 ID를 작업이나 메시지에 넣지 않는다. 없으면 403 `RECENT_MFA_REQUIRED`이고, 화면은 `mfa/verify`로 다시 확인한 뒤 요청을 다시 보낸다. ChatGPT 로그인에는 요구하지 않는다. 예약 작업 동의 켜기는 TOTP를 등록한 관리자에게만 최근 인증을 요구한다([ADR-065](decisions.md)).
 - 인증 요청은 세션 없음(401), `MFA_REQUIRED`(401), CSRF(403), 형식(400), 시도 제한(429), 상태(409), 틀린 값(422) 순서로 검사한다.
 - SSE는 브라우저의 `EventSource`가 쿠키를 그대로 보내므로 별도 토큰이 없다. CORS는 열지 않는다. 브라우저는 관리 화면의 origin만 쓰고 Next.js 서버가 `/api/v1/*`를 API로 넘긴다([ADR-030](decisions.md)).
 - 화면 서버와 API는 허용한 Host 이름으로 온 요청만 받는다. API는 다른 이름이면 경로와 관계없이, 인증보다 먼저 400 `VALIDATION_FAILED`(`details`의 `path`는 `Host`)로 답한다. 이름은 `API_ALLOWED_HOSTS`와 `WEB_ALLOWED_HOSTS`에 적고 기본값은 `127.0.0.1,localhost`다. 포트는 비교하지 않는다.
@@ -696,6 +697,8 @@
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 제작 설정 변경 | 404 | 403 | 403 | 403 | 가능 |
 | 채널 이름 변경 | 404 | 403 | 403 | 403 | 가능 |
+| YouTube 연결 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
+| YouTube 연결의 시작, 확인, 해제 | 404 | 403 | 403 | 403 | 가능 |
 
 편집한 사람이 검수자이면 자기 편집을 승인할 수 있다. 한 사람이 운영하는 것을 전제로 하며, 여러 명이 쓰기 전에 다시 정한다.
 
@@ -728,6 +731,40 @@
 - 예약 작업 동의(`scheduledUseConsentedAt`)는 기본이 꺼짐이고 유효한 연결의 소유자인 관리자만 켠다. 처음 켤 때 동의 시각과 `SCHEDULED_USE_CONSENTED` 감사 이벤트를 한 번 기록한다. 켜진 상태에서 반복해서 요청하면 시각을 유지한다. 관리자가 동의를 끄면 이후 예약 작업에서 구독을 쓸 수 없다. 연결 해제, 재로그인 필요, 새 로그인에서도 동의는 꺼진다. 연결되지 않은 상태에서 켜면 422다.
 - 구독을 쓰는 코드는 `ChatGptAccess`에서만 access token을 받는다. 요청한 사용자와 예약 작업 여부를 넘기며, 연결한 본인이 아니거나 동의가 없으면 받지 못한다. DB 트랜잭션 안에서는 부르지 않는다. 받은 토큰은 저장하거나 이벤트에 넣지 않는다.
 - `PUT`과 `DELETE`는 여러 번 보내도 결과가 같아 `Idempotency-Key`를 받지 않는다.
+
+### YouTube 연결
+
+콘텐츠 채널에 YouTube 채널 하나를 잇는다([ADR-102](decisions.md)). 업로드는 아직 없다. 실제 Google로는 확인하지 않았으므로 P4 전에는 [서버 설정](infra-integration.md#환경-변수)을 비워 둔다.
+
+| 상태 | 뜻 | 다음 |
+| --- | --- | --- |
+| `DISCONNECTED` | 연결한 적이 없거나 해제함 | 승인을 받으면 `PENDING` |
+| `PENDING` | 승인을 받았지만 맞는 채널인지 확인하지 않음. 업로드에 쓰지 못함 | 확인하면 `CONNECTED`, 다시 승인하면 새 `PENDING`, 해제하면 `DISCONNECTED` |
+| `CONNECTED` | 확인한 채널에 쓸 수 있음 | Google이 갱신을 거절하면 `RECONNECT_REQUIRED`, 해제하면 `DISCONNECTED`. 연결한 채로 다시 승인할 수 없음 |
+| `RECONNECT_REQUIRED` | 승인이 취소되거나 만료되어 토큰을 지움 | 승인을 받으면 `PENDING`, 해제하면 `DISCONNECTED` |
+
+- 채널 멤버는 조회만 하고, 시작·확인·해제는 `OWNER`가 10분 안에 2단계 인증을 확인한 뒤에 한다. 로그인에 2단계 인증을 요구하지 않는 예외는 ChatGPT 연결만의 것이다.
+- **시작**은 지금 탭에서 열 `authorizeUrl`을 준다. 일회용 `state`가 들어 있어 저장하지 않으므로 `Idempotency-Key`를 받지 않는다. 다시 시작하면 같은 사용자가 이 채널에서 시작한 앞의 승인은 쓸 수 없다. 시작하지 못하면 422이고 `path`가 `/youtube`면 서버에 설정이 없음, `/connection`이면 이미 연결되어 있어 먼저 해제해야 함이다.
+- **콜백**은 시작한 로그인 세션에서 10분 안에 한 번만 된다. 토큰은 한 번만 요청하고, 결과와 관계없이 303으로 `/channels/settings?id=<콘텐츠 채널 ID>&youtube=<결과>`로 보낸다. 시작한 승인을 찾지 못하면 어느 채널인지 몰라 `/channels?youtube=failed`로 보낸다. 주소에는 콘텐츠 채널의 ID와 아래 코드만 넣는다. Google이 준 값과 채널의 이름은 옮기지 않는다. 화면은 이 값을 안내에만 쓰고 상태는 조회로 읽는다. 누구나 만들 수 있는 주소이기 때문이다.
+
+| `youtube` | 뜻 | 화면이 안내할 다음 일 |
+| --- | --- | --- |
+| `pending` | 승인을 받아 저장함 | 조회한 채널의 이름과 ID를 보여 주고 맞는지 확인받는다. `previousYoutubeChannelId`가 있으면 채널이 바뀐다고 알린다 |
+| `denied` | 동의 화면에서 거부함 | 연결하려면 다시 시작한다 |
+| `scope` | 필요한 권한 일부를 허락하지 않음 | 다시 시작해 두 권한을 모두 허락한다 |
+| `no_refresh_token` | Google이 오래 쓸 수 있는 토큰을 주지 않음 | Google 계정의 연결된 앱에서 이 앱을 지운 뒤 다시 시작한다. 같은 계정으로 이은 다른 콘텐츠 채널도 끊길 수 있다고 알린다 |
+| `no_channel` | 승인한 계정에 YouTube 채널이 없음 | YouTube에서 채널을 만들거나 다른 계정으로 다시 시작한다 |
+| `many_channels` | 채널이 여럿이라 하나로 정할 수 없음 | 동의 화면에서 채널 하나를 골라 다시 시작한다 |
+| `channel_in_use` | 다른 콘텐츠 채널이 이미 연결한 YouTube 채널임 | 그 콘텐츠 채널에서 먼저 해제하거나 다른 채널로 다시 시작한다 |
+| `already_connected` | 승인하는 동안 이 콘텐츠 채널이 연결됨 | 지금 연결을 보여 준다. 바꾸려면 먼저 해제한다 |
+| `unknown` | 토큰을 요청했지만 Google의 답을 확인하지 못함 | 상태를 조회하고 연결되지 않았으면 다시 시작한다. 안 쓰는 승인이 Google 계정에 남을 수 있다 |
+| `failed` | 그 밖의 실패. 만료했거나 이미 쓴 승인, 다른 세션, 보관한 채널, 바뀐 역할, Google의 거절 | 상태를 조회하고 다시 시작한다. 되풀이되면 서버 로그를 확인한다 |
+
+- **확인**은 조회가 준 `connectionId`와 `youtubeChannelId`를 그대로 보낸다. 본 것과 지금이 다르면 409 `VERSION_CONFLICT`이고 다시 조회한다. 같은 값을 다시 보내면 같은 200이다. 저장한 토큰을 서버의 키로 열 수 없으면 422 `/youtube`다.
+- **해제**는 토큰을 먼저 지우고 커밋한 뒤 Google에 취소를 요청한다. 200을 받은 것만 `CONFIRMED`이고, 거절·장애·유실·열 수 없는 토큰은 `UNCONFIRMED`다. `UNCONFIRMED`면 Google 계정의 연결된 앱에서 직접 확인하라고 알린다. 다시 해제해도 취소를 다시 보내지 않는다. 취소는 이 앱에 준 승인 전체를 지울 수 있다. 같은 Google 계정으로 이은 다른 콘텐츠 채널이 있으면 그 연결도 끊길 수 있다고 해제하기 전에 알린다.
+- 보관한 콘텐츠 채널은 시작과 확인이 409 `CONTENT_STATE_CONFLICT`이고 콜백은 `failed`다. 조회와 해제는 보관했거나 서버에 설정이 없어도 된다.
+- 토큰, code, `state`, client secret은 응답, 로그, 감사 기록, 오류 문구에 넣지 않는다. 시작의 응답에 있는 `state`만 예외다. 감사 기록의 `safe_details`에는 YouTube 채널 ID와 결과 코드만 넣는다. 실패했는데 승인이 Google에 남았을 수 있으면 `YOUTUBE_AUTHORIZATION_UNUSED`에 `remoteGrant=MAY_REMAIN`을 적는다.
+
 ### 알림과 푸시
 
 알림은 알림함에 먼저 저장하고 푸시는 그 사실만 알린다. 푸시가 실패하거나 꺼져 있어도 알림함은 쌓인다([ADR-043](decisions.md)).

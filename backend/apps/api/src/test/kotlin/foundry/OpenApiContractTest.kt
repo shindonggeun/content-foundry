@@ -11,6 +11,8 @@ import foundry.domainlayer.auth.adapter.`in`.web.SESSION_COOKIE
 import foundry.domainlayer.budget.domain.model.BlockReason
 import foundry.domainlayer.budget.domain.model.RequestState
 import foundry.domainlayer.channel.domain.model.VoiceSource
+import foundry.domainlayer.connection.domain.model.RemoteRevocation
+import foundry.domainlayer.connection.domain.model.YouTubeConnectionStatus
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ClaimTarget
 import foundry.domainlayer.content.domain.model.ContentState
@@ -199,6 +201,14 @@ class OpenApiContractTest @Autowired constructor(
     }
 
     @Test
+    fun `youtube connection values match the code`() {
+        fun values(field: String) = document.at("/components/schemas/YouTubeConnection/properties/$field/enum").values()
+            .filterNot { it.isNull }.map { it.asString() }
+        assertEquals(YouTubeConnectionStatus.entries.map { it.name }, values("status"))
+        assertEquals(RemoteRevocation.entries.map { it.name }, values("remoteRevocation"))
+    }
+
+    @Test
     fun `budget values match the code`() {
         fun values(pointer: String) = document.at("/components/schemas/$pointer/enum").values().filterNot { it.isNull }.map { it.asString() }
         assertEquals(UsageUnit.entries.map { it.name }, values("UsageUnit"))
@@ -262,13 +272,14 @@ class OpenApiContractTest @Autowired constructor(
 
     /**
      * 로그인과 로그아웃은 여러 번 와도 같은 키로 묶을 일이 없다. 미리보기는 쓰는 것이 없어 다시 보내도 된다.
-     * ChatGPT 로그인은 일회용 주소를 주고받아 저장하지 않는다. 시도를 한 번만 쓰므로 다시 보내도 교환은 하나다.
+     * ChatGPT 로그인과 YouTube 연결은 일회용 주소를 주고받아 저장하지 않는다. 시도를 한 번만 쓰므로 다시 보내도 교환은 하나다.
      */
     @Test
     fun `every POST outside auth that writes requires an idempotency key`() {
         val signIn = "/api/v1/provider-connections/chatgpt/sign-in"
         val withoutKey = setOf(
             "/api/v1/prompt-templates/{templateId}/versions/{version}/preview", signIn, "$signIn/complete",
+            "/api/v1/channels/{channelId}/connections/youtube",
         )
         val key = document.at("/components/parameters/IdempotencyKey")
         assertEquals("Idempotency-Key", key["name"].asString())

@@ -23,6 +23,10 @@ private val BASE64: Base64.Encoder = Base64.getUrlEncoder().withoutPadding()
 
 internal fun randomValue(): String = BASE64.encodeToString(ByteArray(32).also(RANDOM::nextBytes))
 
+/** PKCE 의 S256. */
+internal fun codeChallenge(verifier: String): String =
+    BASE64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
+
 /** 로그인 한 번(authorization code + PKCE). 콜백을 받는 방법만 [OAuthSignIn] 과 [PastedOAuthSignIn] 이 다르다. */
 internal class OAuthAttempt(
     private val endpoints: Endpoints,
@@ -36,7 +40,6 @@ internal class OAuthAttempt(
     private val verifier = randomValue()
 
     fun authorizeUri(redirectUri: String): URI {
-        val challenge = MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray())
         val query = buildMap {
             put("client_id", saved.clientId ?: DYNAMIC_CLIENT)
             if (saved.clientId == null) put("agent_name_hint", AGENT_NAME)
@@ -47,7 +50,7 @@ internal class OAuthAttempt(
             put("resource", endpoints.api)
             put("state", state)
             put("nonce", nonce)
-            put("code_challenge", BASE64.encodeToString(challenge))
+            put("code_challenge", codeChallenge(verifier))
             put("code_challenge_method", "S256")
         }
         return URI("${endpoints.authorize}?${formEncode(query)}")

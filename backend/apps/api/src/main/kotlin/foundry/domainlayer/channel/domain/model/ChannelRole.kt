@@ -11,6 +11,9 @@ enum class ChannelAction(val minimumRole: ChannelRole) {
     /** 채널 이름과 제작 설정, 말투, 발음 사전 변경, 소재 출처 등록 */
     MANAGE_SETTINGS(ChannelRole.OWNER),
 
+    /** YouTube 채널의 연결, 확인, 해제 */
+    MANAGE_CONNECTION(ChannelRole.OWNER),
+
     /** 작업 접수 */
     START_JOB(ChannelRole.EDITOR),
 

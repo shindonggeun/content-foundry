@@ -337,7 +337,18 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **새 테이블을 쓴다**: `provider_connections`는 공급사마다 한 행이라 채널별로 둘 수 없다. YouTube 채널 ID는 `channels`가 아니라 연결의 행에 둔다. 토큰이 있는 연결끼리는 같은 YouTube 채널을 나눠 갖지 못하게 유일 인덱스로 막는다. Google의 취소는 프로젝트에 준 승인 전체를 지운다고 읽혀, 나눠 가지면 한쪽을 해제할 때 다른 쪽도 끊긴다.
 - **상태는 넷이다**: 승인을 받으면 `PENDING`이고 사람이 채널을 확인해야 `CONNECTED`가 된다. Google이 갱신을 거절하면 `RECONNECT_REQUIRED`, 해제하면 `DISCONNECTED`다. 뒤의 둘은 토큰이 없다는 것을 제약으로 지킨다. `connection_id`는 승인을 받을 때마다 바뀌어, 늦게 온 결과가 새 연결을 고치지 못한다.
 - **진행 중인 승인도 DB에 둔다**: ChatGPT의 시도(ADR-065)는 API의 메모리에 있어 재시작하면 사라지고 다른 인스턴스가 모른다. `state`는 해시만, PKCE verifier는 암호문만 두고 10분 안에 한 번만 쓴다. `session_id`에 FK를 걸지 않는다. 비밀번호를 바꾸면 세션의 ID가 바뀌는데 FK가 그 UPDATE를 막는다.
+- **OWNER가 최근 2단계 인증 뒤에 연결, 확인, 해제한다**: ADR-037을 그대로 따른다. ChatGPT 연결이 로그인에 2단계 인증을 요구하지 않는 것(ADR-065)은 그 연결만의 예외라 여기로 넓히지 않는다. connection이 channel의 권한 검사를 부르므로 참조를 더했다.
+- **연결한 채로는 바꾸지 않는다**: 먼저 해제하고 다시 승인받아 확인한다. 전에 확인한 채널과 다르면 조회가 앞의 채널 ID를 함께 준다. 확인은 사람이 본 `connection_id`와 채널 ID가 지금 것과 같을 때만 된다.
+- **scope는 둘이다**: 업로드의 `youtube.upload`와 채널을 읽는 `youtube.readonly`. `channels.list`는 업로드의 scope로 부르지 못한다. 하나라도 허락하지 않았거나 응답에 scope가 없으면 저장하지 않는다.
+- **콜백은 세션이 있어야 한다**: 공개 경로를 늘리지 않는다. Google에서 돌아오는 요청은 다른 사이트에서 온 최상위 GET이라 `SameSite=Lax` 쿠키가 있어야 온다. `Strict`로 바꾸면 연결을 마칠 수 없다. 결과는 정해진 코드로만 화면에 넘긴다.
+- **토큰 요청을 다시 보내지 않는다**: 승인을 먼저 끝내고 한 번만 보낸다. 답을 잃으면 `unknown`으로 알리고 처음부터 다시 승인받는다. 콜백은 작업이 아니라 `NEEDS_RECONCILIATION`이 없고, 잃은 토큰은 어디에도 저장되지 않아 대조할 것도 없다.
+- **실패해도 스스로 취소하지 않는다**: ChatGPT 로그인은 실패하면 받은 토큰을 해지한다. Google의 취소는 승인 전체를 지운다고 읽혀, 같은 계정으로 이은 다른 콘텐츠 채널까지 끊을 수 있다. 승인이 남았을 수 있다고 감사 기록에 적는다.
+- **해제는 토큰을 먼저 지운다**: 지운 것을 커밋한 뒤 취소를 요청하고, 200을 받은 것만 확인으로 적는다. 거꾸로 하면 취소한 뒤 멈췄을 때 끊긴 토큰이 연결된 것으로 남는다.
 - **설정이 없으면 꺼진다**: 넷을 모두 비우면 연결만 꺼지고 앱은 전과 같이 뜬다. 일부만 적거나 형식이 틀리면 DB에 연결하기 전에 멈춘다. Google의 주소는 설정으로 바꿀 수 없다. 부르는 곳이 없는 worker와 orchestrator는 이 설정을 읽지 않는다.
-- **영향**: V46은 새 테이블 둘만 더한다. 이전 버전으로 되돌려도 앱은 그대로 뜨고 행은 쓰이지 않은 채 남는다.
+- **영향**: V46은 새 테이블 둘만 더한다. 이전 버전으로 되돌려도 앱은 그대로 뜨고 행은 쓰이지 않은 채 남는다. 그동안은 앱에서 해제할 수 없으므로 필요하면 Google 계정에서 끊는다.
 
-증거: `AesGcmTokenCipherTest`, `JdbcYouTubeConnectionStorePostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`.
+Google의 공개 문서에서 확인한 것(2026-12-31): `channels.list`의 scope에 `youtube.upload`가 없다. refresh token은 `access_type=offline`에서만 오고 다시 승인할 때는 `prompt=consent`가 있어야 온다. 사용자는 scope 일부만 허락할 수 있다. `redirect_uri`는 글자까지 같아야 한다. 취소의 성공은 200, 오류는 400이다. 앱이 Testing 상태면 refresh token은 7일, 쓰지 않으면 6개월 뒤 끝난다.
+
+P4에서 실제로 확인할 것: 웹 서버 클라이언트에서 PKCE를 검사하는지, 채널이 없을 때 `items`의 모양, 토큰 응답에 `scope`가 언제나 오는지, 갱신이 새 refresh token을 주는지, 브랜드 계정의 승인 단위와 취소의 범위. 확인하기 전에는 운영에 설정을 넣지 않는다.
+
+증거: `YouTubeConnectionApiPostgresTest`, `GoogleOAuthClientTest`, `AesGcmTokenCipherTest`, `JdbcYouTubeConnectionStorePostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`. [YouTube 연결](contracts.md#youtube-연결) · [P3-63](verification-plan.md)
