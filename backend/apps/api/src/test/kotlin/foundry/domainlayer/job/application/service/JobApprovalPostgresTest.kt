@@ -56,7 +56,7 @@ class JobApprovalPostgresTest @Autowired constructor(
     private lateinit var revision: RevisionSummary
 
     /** 승인이 유효하지 않게 되는 길. */
-    enum class Stale { NEW_REVISION, CLAIMS_LINKED, LATER_REJECTION, LATER_APPROVAL }
+    enum class Stale { NEW_REVISION, CLAIMS_LINKED, LATER_REJECTION, LATER_APPROVAL, OTHER_VOICE }
 
     /** 앞의 실행이 끝난 뒤 새 명령이 나오는 길. [attempts] 는 그때까지의 시도다. */
     enum class Redispatch(val attempts: Int) { RETRY_SCAN(1), RECLAIM(1), JOIN(0), PERSON(1) }
@@ -236,6 +236,8 @@ class JobApprovalPostgresTest @Autowired constructor(
             // 상태를 옮기지 않고 결정만 더한다
             Stale.LATER_REJECTION -> insertDecision(no = 2, decision = "REJECT")
             Stale.LATER_APPROVAL -> insertDecision(no = 2)
+            // P3-36
+            Stale.OTHER_VOICE -> script.reapproveWithOtherVoice(revision)
         }
     }
 

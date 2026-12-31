@@ -97,7 +97,7 @@
 
 대본 승인은 revision 하나에 내린 결정이다([ADR-058](decisions.md)). 결정은 고치지 않고 쌓이며, revision마다 순번(`decision_no`)이 1부터 오른다.
 
-승인 해시 `approval-script-v1`은 `approval-script-v1`, `revisionId`, revision ID, `contentHash`, 내용 해시를 이 순서로 넣은 SHA-256이다. 값마다 `길이:값` 모양으로 잇는다. revision 조회의 `scriptSubjectHash`가 이 값이다. 근거 묶음은 아직 없어 넣지 않았고, P2에서 `approval-script-v2`로 더한다. 버전을 올리면 저장된 승인은 모두 무효가 되어 다시 검수한다. 이미 검수를 지난 콘텐츠의 상태를 되돌리는 방법은 그때 함께 정한다.
+승인 해시 `approval-script-v1`은 `approval-script-v1`, `revisionId`, revision ID, `contentHash`, 내용 해시를 이 순서로 넣은 SHA-256이다. 값마다 `길이:값` 모양으로 잇는다. revision 조회의 `scriptSubjectHash`가 이 값이다. 근거 묶음은 아직 없어 넣지 않았고, P2에서 `approval-script-v2`로 더한다. 버전을 올리면 저장된 승인은 모두 무효가 되어 다시 검수한다. 이미 검수를 지난 콘텐츠는 상태를 되돌리지 않고 [고치지 않은 대본의 재승인](#고치지-않은-대본의-재승인)으로 결정한다.
 
 지금 유효한 승인은 아래를 모두 만족하는 것 하나다. 콘텐츠의 상태는 보지 않는다.
 
@@ -105,16 +105,35 @@
 2. 그 결정이 `APPROVE`다.
 3. 저장된 해시가 지금 계산한 해시와 같다.
 
-- 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니면 409 `CONTENT_STATE_CONFLICT`다.
+- 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니고 아래의 재승인도 할 수 없으면 409 `CONTENT_STATE_CONFLICT`다.
+- 검수할 때 본 제작 설정의 `version`을 `productionSettingsVersion`으로 함께 보낼 수 있다. 보내면 승인과 반려, 콘텐츠 상태에 관계없이 해시 다음에 비교하고, 지금 설정과 다르면 409 `APPROVAL_STALE`이다. 비교, 음성 조건, 승인에 고정하는 값은 한 번 읽은 설정을 쓴다. 보내지 않은 요청의 멱등 해시는 이 필드가 생기기 전과 같다.
 - 승인은 그때의 제작 설정과 채널 시간대를 함께 고정한다. `APPROVE`인데 지금 설정의 [음성 방식](#채널-제작-설정)이 `APP_SPEECH`이고 등록된 음색이 없으면 422이고 `path`는 `revisionId`다([ADR-080](decisions.md)). 위의 409를 모두 본 뒤에 본다. 결정, 상태, 감사, 멱등 기록이 모두 남지 않으므로 설정을 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다. `SCENE_VIDEO`면 음색 없이 승인하고, 반려는 음성 방식을 보지 않는다.
 - 음성 방식이 생기기 전(V36 전)의 승인도 그대로 유효하다. 적힌 방식이 없으면 그 승인에 적힌 음색으로 읽으며, 음색이 있으면 `APP_SPEECH`, 없으면 `SCENE_VIDEO`다. 승인한 뒤 설정을 바꿔도 승인의 방식은 바뀌지 않는다.
 - 승인은 `ASSETS_PENDING`, 반려는 `SCRIPT_READY`로 옮기고 `contents.version`을 1 올린다. 결정, 상태, 감사 기록은 한 트랜잭션이다. 메모는 결정에만 남고 감사와 제작 기록에는 넣지 않는다.
 - 새 revision을 저장하면 이전 승인은 무효다. 승인받은 내용으로 되돌려도 새 revision이라 다시 검수한다. 같은 내용을 다시 저장하면 revision이 생기지 않아 승인이 유지된다.
 - 승인이 필요한 첫 작업은 줄 음성 작업이다([줄 음성 작업 접수](#줄-음성-작업-접수)). 승인이 필요한 작업을 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
 - 작업을 만든 뒤에도 승인은 무효가 될 수 있다. worker는 명령을 수락할 때 같은 판정을 다시 하고, 작업에 적힌 승인이 지금 유효한 승인이 아니면 실행하지 않고 `BLOCKED`로 둔다([수락 판정](workflow-design.md#수락-판정)). 수락한 뒤의 변경은 막지 않으므로, 외부에 요청을 보내는 작업은 보내기 직전에 한 번 더 확인해야 한다.
-- 승인을 거두는 요청은 없다. 승인한 뒤에는 새 revision을 저장해야 무효가 된다.
+- 유효한 승인을 거두는 요청은 없다. 승인한 대본을 막으려면 새 revision을 저장한다. 승인을 다른 승인으로 바꾸는 것은 음성이 달라졌을 때만 된다.
 - 같은 `Idempotency-Key`로 다시 보낸 승인은 처음의 201을 그대로 답한다. 지금도 유효한지는 조회의 `effectiveApprovalId`로 본다.
-- `GET /api/v1/revisions/{id}/script-approvals`는 마지막 결정부터 100개와 지금 유효한 승인의 ID를 준다. 결정한 사람은 응답에 없다.
+- `GET /api/v1/revisions/{id}/script-approvals`는 마지막 결정부터 100개, 지금 유효한 승인의 ID, 지금 다시 검수할 수 있는지(`reapproval`)를 한 시점의 값으로 준다. 결정한 사람은 응답에 없다.
+
+#### 고치지 않은 대본의 재승인
+
+검수를 지난 대본을 글자를 고치지 않고 같은 revision으로 다시 결정한다([ADR-080](decisions.md)). 첫 검수와 같은 경로, 권한, 검사를 쓰고 새 상태를 만들지 않는다. 음성을 바꾼 때만이 아니라, 근거 승인이 무효가 되는 것처럼 유효한 대본 승인이 없어진 콘텐츠도 이 길로 다시 승인한다.
+
+| 콘텐츠 상태 | 유효한 승인 | `APPROVE` | `REJECT` | `reapproval.reason` |
+| --- | --- | --- | --- | --- |
+| `ASSETS_PENDING`, `RENDER_READY`, `RENDERING`, `REVIEW_REQUIRED`, `APPROVED` | 없음 | `ASSETS_PENDING` | `SCRIPT_READY` | `NO_EFFECTIVE_APPROVAL` |
+| 위와 같음 | 있고 음성이 다름 | `ASSETS_PENDING` | 409 | `VOICE_CHANGED` |
+| 위와 같음 | 있고 음성도 같음 | 409 | 409 | `reapproval`이 `null` |
+| 그 밖의 상태(`AWAITING_SCRIPT_REVIEW` 제외) | 관계없음 | 409 | 409 | `reapproval`이 `null` |
+
+- 음성은 승인에 고정한 [음성 방식](#채널-제작-설정)과 지금 설정의 방식을 견준다. 음색은 둘 다 `APP_SPEECH`일 때만 견준다. 제작 설정을 적지 않던 때의 승인은 다른 것으로 본다. 자막 프리셋처럼 목소리와 관계없는 설정은 바뀌어도 다시 승인하지 않는다.
+- 이때의 `APPROVE`에는 `productionSettingsVersion`이 반드시 있어야 한다. 없으면 409 `CONTENT_STATE_CONFLICT`다. 재승인을 모르는 화면이나 두 번 누른 승인이 앞의 승인을 바꾸지 않게 한다. `REJECT`에는 없어도 되고, 보냈으면 똑같이 비교한다.
+- `reapproval`은 지금 다시 결정할 수 있을 때만 있고 결정과 같은 함수로 판정한다. `voiceSource`와 `voiceId`는 다시 승인하면 고정될 음성이고 `productionSettingsVersion`은 그 설정의 버전이다. 화면은 이 음성을 보여 준 뒤 그 버전을 그대로 보낸다. `problem`은 그 설정으로는 `APPROVE`가 422인 이유다. 지난 revision과 보관한 콘텐츠는 `null`이다. 호출자의 역할은 보지 않으므로 화면이 권한을 따로 확인한다. 보관한 채널은 결정할 때 409로 막는다.
+- 결정은 `decision_no`를 하나 올려 쌓는다. 해시는 앞의 승인과 같을 수 있고 제작 설정은 새로 고정한다. 콘텐츠의 `version`이 1 오르고, 감사와 제작 기록의 종류는 승인이면 `SCRIPT_REAPPROVED`, 반려면 `SCRIPT_REJECTED`다. 감사에는 까닭(`reapprovalReason`)도 남는다.
+- 새 승인은 ID가 달라 앞의 승인으로 만든 작업은 이어지지 않는다. 아직 시작하지 않은 작업은 [수락할 때](workflow-design.md#수락-판정) `BLOCKED`가 되고 시도를 쓰지 않는다. 유효한 승인이 없어지면 다시 승인하기 전에도 같다. 앞 작업을 기다리는 작업은 `WAITING_DEPENDENCY`로 남는다. 실행 중인 줄 음성은 외부에 보내기 직전에 멈춘다. `NEEDS_RECONCILIATION`인 작업과 비용 예약은 그대로 두고 `OWNER`가 대조한다. 끝나지 않은 앞의 작업은 취소할 때까지 이 revision의 작업 수([콘텐츠 진행 스트림](#콘텐츠-진행-스트림))에 들어가고 보관도 막는다.
+- 동시에 온 재승인은 하나만 받는다. 늦은 쪽은 콘텐츠를 잠근 뒤 앞의 승인과 음성이 같은 것을 보고 409가 된다. 승인이 설정을 읽은 뒤에 저장된 설정은 그 승인에 섞이지 않고, 음성이 다르면 `reapproval`이 다시 나타난다.
 
 ### 제작 계획 미리보기
 
@@ -150,25 +169,25 @@
 
 ### 콘텐츠 상태
 
-| 현재 | 다음 | 새 revision을 저장하면 |
-| --- | --- | --- |
-| `DRAFT` | `RESEARCH_READY` | 그대로 |
-| `RESEARCH_READY` | `CLAIMS_VERIFIED` | 그대로 |
-| `CLAIMS_VERIFIED` | `SCRIPT_READY` | 그대로 |
-| `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW` | 그대로 |
-| `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) | `SCRIPT_READY` |
-| `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` |
-| `RENDER_READY` | `RENDERING` | `SCRIPT_READY` |
-| `RENDERING` | `REVIEW_REQUIRED` | `SCRIPT_READY` |
-| `REVIEW_REQUIRED` | `APPROVED` | `SCRIPT_READY` |
-| `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` |
-| `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 |
-| `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 |
-| `PUBLISH_APPROVAL_REQUIRED` | `SCHEDULED`, `PUBLISHED` | 저장할 수 없음 |
-| `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 |
-| `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 |
+| 현재 | 다음 | 새 revision을 저장하면 | 대본을 고치지 않고 다시 결정하면 |
+| --- | --- | --- | --- |
+| `DRAFT` | `RESEARCH_READY` | 그대로 | 할 수 없음 |
+| `RESEARCH_READY` | `CLAIMS_VERIFIED` | 그대로 | 할 수 없음 |
+| `CLAIMS_VERIFIED` | `SCRIPT_READY` | 그대로 | 할 수 없음 |
+| `SCRIPT_READY` | `AWAITING_SCRIPT_REVIEW` | 그대로 | 할 수 없음 |
+| `AWAITING_SCRIPT_REVIEW` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) | `SCRIPT_READY` | 첫 검수 |
+| `ASSETS_PENDING` | `RENDER_READY` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `RENDER_READY` | `RENDERING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `RENDERING` | `REVIEW_REQUIRED` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `REVIEW_REQUIRED` | `APPROVED` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 | 할 수 없음 |
+| `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 | 할 수 없음 |
+| `PUBLISH_APPROVAL_REQUIRED` | `SCHEDULED`, `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
+| `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
+| `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려다. `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 최종 영상의 반려, 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, 대본의 승인과 반려, 재승인이다. `AWAITING_SCRIPT_REVIEW`로 옮기는 경로는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -207,7 +226,7 @@
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
 | 진행 조회 | `GET /api/v1/contents/{id}/events` | 콘텐츠와 현재 revision의 작업이 바뀔 때마다 지금 상태 전체를 SSE로 보냄. 규칙은 아래 [콘텐츠 진행 스트림](#콘텐츠-진행-스트림) |
 | 콘텐츠 편집 | `PATCH /api/v1/contents/{id}` | 제목과 장면 전체를 새 revision으로 저장. `If-Match` 필수, 버전이 다르면 409. 규칙은 위 [콘텐츠 편집](#콘텐츠-편집) |
-| 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력과 지금 유효한 승인. 규칙은 위 [대본 승인](#대본-승인) |
+| 대본 승인 | `POST/GET /api/v1/revisions/{id}/script-approvals` | 검수한 revision의 버전과 해시로 승인하거나 반려. 조회는 결정 이력, 지금 유효한 승인, 고치지 않고 다시 결정할 수 있는지. 규칙은 위 [대본 승인](#대본-승인) |
 | 그 밖의 승인 | evidence/render/publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
@@ -231,7 +250,7 @@
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
 | `VERSION_CONFLICT` | 409 | `If-Match`로 보낸 버전이 지금과 다름 |
-| `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이 아니거나 버전, 해시가 지금과 다름. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
+| `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
 | `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |

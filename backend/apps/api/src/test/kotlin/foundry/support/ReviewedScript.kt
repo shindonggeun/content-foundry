@@ -1,6 +1,8 @@
 package foundry.support
 
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.application.service.ContentService
 import foundry.domainlayer.content.application.service.EvidenceDecisions
@@ -49,6 +51,7 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
     private val evidence = beans.getBean<EvidenceApprovals>()
     private val evidenceDecisions = beans.getBean<EvidenceDecisions>()
     private val sealed = beans.getBean<SealedResearchReader>()
+    private val settings = beans.getBean<ProductionSettingsService>()
     private val jobs = beans.getBean<JobStore>()
     private val outbox = beans.getBean<OutboxStore>()
     private val transactions = beans.getBean<TransactionTemplate>()
@@ -123,10 +126,24 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         return submit(revision, decision)
     }
 
+    /** 음성 방식을 다른 것으로 바꾸고, 검수를 지난 [revision] 을 고치지 않고 다시 승인한다(P3-36). 결정의 ID 를 돌려준다. */
+    fun reapproveWithOtherVoice(revision: RevisionSummary): UUID {
+        val before = settings.get(actor, channel)
+        val other = VoiceSource.entries.single { it != before.values.voiceSource }
+        val values = before.values.copy(chosenVoiceSource = other, voiceId = "fake-ko")
+        val saved = settings.save(actor, channel, before.version, values, "trace")
+        return submit(revision, productionSettingsVersion = saved.version)
+    }
+
     /** 지금 상태에서 [revision] 을 본 대로 결정한다. 근거 승인은 지금 유효한 것을 본 것으로 한다. */
-    fun submit(revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID {
+    fun submit(
+        revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE, productionSettingsVersion: Int? = null,
+    ): UUID {
         lateinit var decided: UUID
-        val reviewed = NewScriptDecision(decision, revision.revisionNo, approvals.subjectHash(channel, revision))
+        val reviewed = NewScriptDecision(
+            decision, revision.revisionNo, approvals.subjectHash(channel, revision),
+            productionSettingsVersion = productionSettingsVersion,
+        )
         val request = IdempotentRequest("decideScript", randomKey(), stableHash("test"))
         approvals.decide(actor, revision.id, reviewed, request, "trace") {
             decided = it.id

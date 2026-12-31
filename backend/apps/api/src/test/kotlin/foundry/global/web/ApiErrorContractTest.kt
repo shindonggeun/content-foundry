@@ -307,11 +307,15 @@ class ApiErrorContractTest @Autowired constructor(
             """'{"decision":null,"subjectVersion":"1","subjectHash":1}' | '/decision,/subjectVersion,/subjectHash'""",
             """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","notes":" ","revisionId":"a"}' | '/notes,/revisionId'""",
             """'{"decision":"REJECT","subjectVersion":1.5,"subjectHash":"{H}","notes":""}' | '/subjectVersion,/notes'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":0}' | '/productionSettingsVersion'""",
+            """'{"decision":"APPROVE","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":"1"}' | '/productionSettingsVersion'""",
+            """'{"decision":"REJECT","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":null}' | '/productionSettingsVersion'""",
+            """'{"decision":"REJECT","subjectVersion":1,"subjectHash":"{H}","productionSettingsVersion":2147483648}' | '/productionSettingsVersion'""",
         ],
     )
     fun `script decision is checked before it is looked up`(body: String, paths: String) {
         val sent = body.replace("{H}", "0a".repeat(32))
-        val contract = Contracts.violations(Contracts.openApiSchema("ApprovalRequest"), Contracts.json.readTree(sent))
+        val contract = Contracts.violations(Contracts.openApiSchema("ScriptApprovalRequest"), Contracts.json.readTree(sent))
         assertTrue(contract.isNotEmpty(), sent)
         assertError(400, "VALIDATION_FAILED", decideScript(port, admin, UUID.randomUUID(), sent), *paths.split(",").toTypedArray())
     }

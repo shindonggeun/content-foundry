@@ -56,6 +56,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
     private val dictionaries: PronunciationDictionaryService,
     private val tracks: NarrationTrackStore,
     private val plans: NarrationPlanService,
+    private val timings: NarrationTimingService,
 ) {
     private val draft = RevisionDraft(
         "제목",
@@ -104,6 +105,28 @@ class NarrationPlanPostgresTest @Autowired constructor(
         assertEquals(approval, after.scriptApprovalId)
         assertNotEquals(before.id, after.id)
         assertEquals(before.lines, after.lines)
+    }
+
+    /** P3-36. 검수를 지난 대본을 고치지 않고 다시 승인하면 그 승인의 방식을 따른다. 앞의 트랙은 되살아나지 않는다. */
+    @Test
+    fun `approving again with another voice makes a plan of its own`() {
+        val (revision, _) = approve(draft)
+        val before = plan(revision)
+        fun assertOutdated() = assertThrows(ApprovalStaleException::class.java) { timings.time(channel, before.id) }
+
+        script.reapproveWithOtherVoice(revision)
+        assertThrows(NarrationPlanRejectedException::class.java) { plan(revision) }
+        assertOutdated()
+        assertTracks(1)
+
+        // 처음의 방식과 음색으로 돌아와도 새 승인이라 새 트랙이다
+        val approval = script.reapproveWithOtherVoice(revision)
+        val after = plan(revision)
+        assertEquals(approval to "fake-ko", after.scriptApprovalId to after.voiceId)
+        assertNotEquals(before.id, after.id)
+        assertEquals(before.lines, after.lines)
+        assertOutdated()
+        assertTracks(2)
     }
 
     /** 뒤의 요청은 앞의 것이 끝나기를 기다린다. 앞의 것이 커밋하면 그 트랙을, 취소하면 자기 트랙을 돌려준다. */

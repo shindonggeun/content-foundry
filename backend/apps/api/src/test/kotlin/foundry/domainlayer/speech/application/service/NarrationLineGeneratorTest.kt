@@ -471,6 +471,36 @@ class NarrationLineGeneratorTest @Autowired constructor(
         assertNothingStored()
     }
 
+    /** P3-36. 대본을 고치지 않고 다시 승인해도 실행 중이던 줄은 보내지 않는다. */
+    @Test
+    fun `a running line stops before it is sent when the script is approved again`() {
+        val plan = approve()
+        val provider = Counting()
+        val replacing = generator(provider, onOpen { script.reapproveWithOtherVoice(plan.revision) })
+        assertEquals("FAILED/APPROVAL_STALE", Work(plan).run(replacing))
+        assertEquals(emptyList<SpeechInput>() to emptyList<String>(), provider.sent to account.states())
+        assertNothingStored()
+    }
+
+    /** P3-36. 결과를 모르는 요청과 그 예약은 다시 승인해도 사람이 닫는다. 새 승인의 작업이 이어받지 않는다. */
+    @Test
+    fun `approving again leaves an unresolved line and its reservation as they were`() {
+        val plan = approve()
+        val work = Work(plan)
+        work.leave(RequestState.UNKNOWN)
+        fun rows() = listOf("jobs WHERE id = '${work.jobId}'", "provider_requests WHERE account_id = '${account.id}'").map {
+            jdbc.sql("SELECT to_jsonb(r)::text FROM (SELECT * FROM $it) r").query(String::class.java).single()
+        } + jdbc.poolUsage(pool)
+        val before = rows()
+        script.reapproveWithOtherVoice(plan.revision)
+        assertEquals(before, rows())
+
+        // 사람이 다시 내도 앞의 승인이라 보내지 않는다
+        work.redispatch()
+        val next = Counting()
+        assertEquals("NEEDS_RECONCILIATION/UNCLASSIFIED_ERROR" to 0, work.run(generator(next)) to next.sent.size)
+        assertEquals(before.drop(1), rows().drop(1))
+    }
     @Test
     fun `a line that is not in this channel's track is refused`() {
         val plan = approve()
@@ -774,6 +804,7 @@ class NarrationLineGeneratorTest @Autowired constructor(
     ) {
         private val job = script.start(plan.revision, plan.approval, type = JobType.NARRATION_LINE)
         private var generation = 1
+        val jobId: UUID get() = job.id
 
         fun accept(): AcceptedJob =
             locked { jobs.startAttempt(job.id, generation, "test-worker", Duration.ofSeconds(60), UUID.randomUUID()) }

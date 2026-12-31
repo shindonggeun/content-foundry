@@ -61,7 +61,7 @@ data class NarrationTrack(
 /** [sceneSeq] 가 null 이면 대본 전체, [lineNo] 가 null 이면 장면 전체의 문제다. [lineNo] 는 장면 안에서 1부터 센다. */
 data class NarrationProblem(val sceneSeq: Int?, val lineNo: Int?, val reason: String)
 
-/** 지금의 승인과 사전으로는 계획할 수 없다. 사전을 적용한 뒤의 문제가 아니면 대본을 고쳐 다시 승인해야 한다. */
+/** 지금의 승인과 사전으로는 계획할 수 없다. 음성 방식과 음색은 설정을 고쳐 다시 승인하고, 사전으로 풀 수 없는 문제는 대본을 고친다. */
 class NarrationPlanRejectedException(val problems: List<NarrationProblem>) :
     RuntimeException("줄로 나눌 수 없는 대본입니다. 문제 ${problems.size}개")
 

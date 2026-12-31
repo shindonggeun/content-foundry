@@ -1,9 +1,11 @@
 package foundry.domainlayer.content.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.NewScriptDecision
+import foundry.domainlayer.content.domain.model.ReapprovalReason
 import foundry.domainlayer.content.domain.model.ScriptApproval
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -35,6 +37,7 @@ private const val SCRIPT_APPROVALS = "/api/v1/revisions/{revisionId}/script-appr
 private val DECISION = TextField("decision", 1..16, Regex(ApprovalDecision.entries.joinToString("|")))
 private val SUBJECT_VERSION = IntegerField("subjectVersion", 0L..Int.MAX_VALUE)
 private val SUBJECT_HASH = TextField("subjectHash", 64..64, Regex("[0-9a-f]{64}"))
+private val SETTINGS_VERSION = IntegerField("productionSettingsVersion", 1L..Int.MAX_VALUE, required = false)
 private val NOTES = TextField("notes", 1..2000, MULTI_LINE_TEXT.withoutHiddenText(), required = false)
 
 class ApprovalResponse(
@@ -56,7 +59,19 @@ class ScriptDecisionResponse(
     val notes: String?,
 )
 
-class ScriptApprovalHistoryResponse(val items: List<ScriptDecisionResponse>, val effectiveApprovalId: UUID?)
+class ScriptReapprovalResponse(
+    val reason: ReapprovalReason,
+    val productionSettingsVersion: Int,
+    val voiceSource: VoiceSource,
+    val voiceId: String?,
+    val problem: String?,
+)
+
+class ScriptApprovalHistoryResponse(
+    val items: List<ScriptDecisionResponse>,
+    val effectiveApprovalId: UUID?,
+    val reapproval: ScriptReapprovalResponse?,
+)
 
 @RestController
 @Profile("api")
@@ -69,13 +84,15 @@ class ScriptApprovalController(private val approvals: ScriptApprovals, private v
     ): ResponseEntity<String> {
         val revision = parseUuid("revisionId", revisionId)
         val key = request.idempotencyKey()
-        val body = request.readTextFields(DECISION, SUBJECT_VERSION, SUBJECT_HASH, NOTES)
+        val body = request.readTextFields(DECISION, SUBJECT_VERSION, SUBJECT_HASH, SETTINGS_VERSION, NOTES)
         val reviewed = NewScriptDecision(
             decision = ApprovalDecision.valueOf(body.getValue(DECISION.name)),
             revisionNo = body.getValue(SUBJECT_VERSION.name).toInt(),
             subjectHash = body.getValue(SUBJECT_HASH.name),
             notes = body[NOTES.name],
+            productionSettingsVersion = body[SETTINGS_VERSION.name]?.toInt(),
         )
+        // 보내지 않은 필드는 body 에 없어, 그 필드가 생기기 전에 저장한 요청의 해시와 같다
         val hash = requestHash("POST", "/api/v1/revisions/$revision/script-approvals", body)
         return approvals.decide(
             session.actor,
@@ -92,7 +109,11 @@ class ScriptApprovalController(private val approvals: ScriptApprovals, private v
         @PathVariable revisionId: String,
     ): ScriptApprovalHistoryResponse {
         val history = approvals.list(session.actor, parseUuid("revisionId", revisionId))
-        return ScriptApprovalHistoryResponse(history.items.map { it.toDecision() }, history.effective?.id)
+        val reapproval = history.reapproval?.let {
+            val voice = it.settings.values
+            ScriptReapprovalResponse(it.reason, it.settings.version, voice.voiceSource, voice.voiceId, it.problem)
+        }
+        return ScriptApprovalHistoryResponse(history.items.map { it.toDecision() }, history.effective?.id, reapproval)
     }
 
     private fun ScriptApproval.toResponse() =

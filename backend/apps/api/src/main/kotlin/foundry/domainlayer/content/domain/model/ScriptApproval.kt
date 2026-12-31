@@ -32,13 +32,37 @@ class ScriptApproval(
     val productionSettings: ApprovedProductionSettings?,
 )
 
-/** 검수한 사람이 보낸 결정. [revisionNo] 와 [subjectHash] 는 검수할 때 본 값이다. */
+/**
+ * 검수한 사람이 보낸 결정. [revisionNo], [subjectHash], [productionSettingsVersion] 은 검수할 때 본 값이다.
+ * 제작 설정의 버전은 보내지 않을 수 있지만, 검수를 지난 대본을 다시 승인할 때는 있어야 한다.
+ */
 class NewScriptDecision(
     val decision: ApprovalDecision,
     val revisionNo: Int,
     val subjectHash: String,
     val notes: String? = null,
+    val productionSettingsVersion: Int? = null,
 )
+
+/** 검수를 지난 대본을 고치지 않고 다시 검수할 수 있는 까닭. `contracts/openapi.yaml` 의 `ScriptReapproval.reason` 과 같다. */
+enum class ReapprovalReason {
+    /** 유효한 승인이 없다. 승인도 반려도 받는다. */
+    NO_EFFECTIVE_APPROVAL,
+
+    /** 유효한 승인이 있지만 지금 설정의 음성 방식이나 음색이 승인할 때와 다르다. 승인만 받는다. */
+    VOICE_CHANGED,
+}
+
+/**
+ * 지금 다시 검수할 수 있는 까닭. 없으면 null. 검수자가 보는 조회와 결정이 이 함수를 함께 쓴다.
+ * [effective] 는 현재 revision 의 유효한 승인, [current] 는 채널의 지금 제작 설정이다.
+ */
+fun Content.reapprovalReason(effective: ScriptApproval?, current: ProductionSettingsValues): ReapprovalReason? = when {
+    archivedAt != null || !state.canReviewScriptAgain() -> null
+    effective == null -> ReapprovalReason.NO_EFFECTIVE_APPROVAL
+    !current.hasSameVoice(effective.productionSettings?.values) -> ReapprovalReason.VOICE_CHANGED
+    else -> null
+}
 
 /**
  * 대본 승인이 묶이는 해시. 연결 묶음이 있는 revision 은 `approval-script-v3`, 없으면 `approval-script-v1` 이다.
