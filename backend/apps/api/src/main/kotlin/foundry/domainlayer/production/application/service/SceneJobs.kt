@@ -41,7 +41,7 @@ class SceneJobsRefusedException(val problems: List<ProductionProblem>) :
 class SceneProgress(val scene: ProductionScene, val regenerated: Boolean, val jobs: Map<SceneStep, Job>)
 
 /**
- * 영상을 연결하지 않은 장면의 그림과 영상 작업을 접수하고 그 진행을 읽는다(ADR-095). 규칙은 `docs/first-approval-production-plan.md` 의 "장면 작업의 접수" 다.
+ * 영상을 연결하지 않은 장면의 그림과 영상 작업을 접수하고 그 진행을 읽는다(ADR-098). 규칙은 `docs/first-approval-production-plan.md` 의 "장면 작업의 접수" 다.
  *
  * 접수는 [Productions.lock] 으로 콘텐츠와 주제를 잠근 트랜잭션에서만 부른다. 그래서 같은 제작의 차례는 하나씩 정해지고 번호를 건너뛰지
  * 않는다. 실행하는 쪽([SceneAssetHandler])도 보내기 전에 같은 것을 잠그고 다음 차례가 있으면 물러난다.
@@ -241,9 +241,10 @@ class SceneJobs internal constructor(
         /** 스스로 SUCCEEDED 가 되지 않아 기다리는 작업을 열지 못한다. */
         private val STOPPED = setOf(JobStatus.CANCELLED, JobStatus.FAILED, JobStatus.BLOCKED)
 
-        /** 정산한 결과를 더 받을 것이 없는 실패. */
+        /** 정산한 결과를 더 받을 것이 없거나, 다시 내도 받지 못하는 실패. */
         private val SPENT = setOf(
             SceneFailure.GENERATION_FAILED, SceneFailure.RESULT_UNUSABLE, SceneFailure.NOT_SAVED, SceneFailure.FILE_UNREADABLE,
+            SceneFailure.IMAGE_MISSING,
         )
 
         /** 새 차례도 같은 자리의 파일을 읽으므로 이 이유로 끝난 차례가 하나라도 있으면 만들지 않는다. */

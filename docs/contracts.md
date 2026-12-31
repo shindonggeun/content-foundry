@@ -229,7 +229,7 @@
 - `scenes[].willGenerate`가 `true`인 장면은 연결한 영상이 없어, 접수하면 [앱이 그림과 영상을 만든다](first-approval-production-plan.md#장면-작업의-접수). `FIRST_REVIEW_GENERATE`를 [켠 환경](infra-integration.md#장면-작업-켜기와-끄기)의 `APP_SPEECH` 제작만이고, 화면은 접수하기 전에 이것을 알린다. 만들 문구가 비었거나 음성이 정한 길이가 15초를 넘으면 `problems`에 그 장면의 이유가 있다. 켜지 않은 환경에서는 연결한 영상이 없는 장면이 지금처럼 `problems`에 든다. 시험용 공급사만 쓴다.
 - 만들 장면이 있는 접수의 `jobStatus`는 `WAITING_DEPENDENCY`다. 새로 만들 장면이 있는데 쓸 수 있는 계정, 가격, 한도가 없으면 422이고 `path`는 `/providerAccount`다. 그 공급사를 정지했으면 409 `JOB_STATE_CONFLICT`다.
 - 합성이 기다리는 장면 작업이 취소되거나 실패해 멈췄으면 다시 접수한다. 같은 제작을 답하고, 만들지 못한 장면만 새로 만든다. 다음 둘은 새로 만들지 않는다.
-  - 결과를 모르는 작업(`NEEDS_RECONCILIATION`)과 결과를 아직 받을 수 있는 실패는 지금 상태를 202로 답한다. `OWNER`가 요청을 확인하고 그 작업을 [다시 내야](workflow-design.md#사람이-하는-재처리) 이어진다. 받을 수 있는 실패인지는 답에 없으므로, 다시 접수해도 그 장면의 `jobId`가 그대로면 이 경우다.
+  - 결과를 모르는 작업(`NEEDS_RECONCILIATION`)과 결과를 아직 받을 수 있는 실패는 지금 상태를 202로 답한다. `OWNER`가 요청을 확인하고 그 작업을 [다시 내야](workflow-design.md#사람이-하는-재처리) 이어진다. 받을 수 있는 실패인지는 답에 없으므로, 다시 접수해도 영상을 만들지 못한 장면의 `jobId`가 그대로면 이 경우다.
   - 취소한 작업이 보낸 요청의 결과를 모르거나, 만든 파일을 쓸 수 없거나, 실행 중에 취소한 작업의 앞 lease가 끝나지 않은(최대 60초) 장면은 422의 `/scenes/{장면 번호}`로 답한다. 마지막 것은 잠시 뒤 다시 보내면 된다. 그 장면에 영상을 연결하면 새 제작으로 접수할 수 있다.
 - 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 접수를 켜지 않은 환경, 새로 만들 수 없는 장면, 제작 정지, 만들 장면의 계정 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
 - 답은 202이고 `productionId`, `productionNo`, `finished`, `jobId`, `jobStatus`다. `finished`면 완성본이 있으므로 `jobStatus`로 진행을 판단하지 않는다. 새 키로 다시 보내도 유효한 제작이 합성 중이거나 완성됐으면 그 제작을 답한다.
