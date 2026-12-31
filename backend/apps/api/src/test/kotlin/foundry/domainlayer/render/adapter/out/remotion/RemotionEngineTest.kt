@@ -13,6 +13,7 @@ import foundry.support.Contracts
 import foundry.support.FakeRenderer
 import foundry.support.FakeRenderer.Scenario
 import foundry.support.eventually
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -50,10 +51,18 @@ class RemotionEngineTest {
     @TempDir
     lateinit var root: Path
 
+    private val registry = SimpleMeterRegistry()
     private val jobs get() = root.resolve("jobs")
 
     private fun engine(settings: RemotionSettings = FakeRenderer.settings(root)) =
-        RemotionEngine(settings, pollInterval = Duration.ofMillis(50), stopGrace = Duration.ofMillis(300))
+        RemotionEngine(settings, pollInterval = Duration.ofMillis(50), stopGrace = Duration.ofMillis(300), registry = registry)
+
+    private fun assertDuration(outcome: String, attempts: Long = 1) {
+        val timer = registry.find("foundry.render").timers().single()
+        assertEquals(mapOf("outcome" to outcome), timer.id.tags.associate { it.key to it.value })
+        assertEquals(attempts, timer.count())
+        assertTrue(timer.totalTime(TimeUnit.NANOSECONDS) > 0)
+    }
 
     private fun timeline(scenario: Scenario) = """{"scenario":"$scenario"}"""
 
@@ -83,6 +92,7 @@ class RemotionEngineTest {
             assertEquals(listOf(sha256Hex(bytes), bytes.size.toLong(), 1_235), listOf(video.sha256, video.sizeBytes, video.durationMs))
             assertEquals("voice-1.wav:${sha256Hex(voice)}", record(video)["inputs"].single().stringValue())
             assertEquals("--tabs 2", record(video)["options"].stringValue())
+            assertDuration("success")
         }
     }
 
@@ -127,6 +137,7 @@ class RemotionEngineTest {
         val rejected = assertThrows(RenderRejectedException::class.java) { engine().render(scenario) }
         assertEquals(stage to "자막이 화면을 벗어납니다", rejected.stage to rejected.reason)
         assertFalse(rejected.message!!.contains("자막"))
+        assertDuration("failure")
     }
 
     @ParameterizedTest
@@ -138,6 +149,7 @@ class RemotionEngineTest {
     fun `이유를 모르거나 믿을 수 없는 결과는 받지 않는다`(scenario: Scenario, reason: String) {
         val failed = assertThrows(RenderFailedException::class.java) { engine().render(scenario) }
         assertTrue(failed.message!!.contains(reason), failed.message)
+        assertDuration("failure")
     }
 
     @Test
@@ -146,6 +158,7 @@ class RemotionEngineTest {
         assertThrows(RenderRejectedException::class.java) { engine().render(Scenario.REJECT_INPUT) }
         assertFalse(kept.exists())
         repeat(2) { assertThrows(RenderFailedException::class.java) { engine().render(Scenario.CRASH) } }
+        assertDuration("failure", attempts = 3)
         assertTrue(kept.readText().endsWith("실행기가 죽었습니다\n"))
         assertEquals(1024L * 1024, Files.size(kept))
         if (!OS.WINDOWS.isCurrentOs) {
@@ -183,6 +196,7 @@ class RemotionEngineTest {
     fun `제한 시간을 넘기면 신호를 듣지 않는 프로세스와 자손까지 끝낸다`() {
         val settings = FakeRenderer.settings(root, timeout = Duration.ofSeconds(4))
         assertThrows(RenderTimeoutException::class.java) { engine(settings).render(Scenario.HANG) }
+        assertDuration("timeout")
         assertTrue(FakeRenderer.childPid(root) != null)
     }
 
@@ -208,6 +222,7 @@ class RemotionEngineTest {
         worker.interrupt()
         worker.join(20_000)
         assertInstanceOf(InterruptedException::class.java, thrown.get())
+        assertDuration("failure")
     }
 
     @Test
@@ -262,6 +277,7 @@ class RemotionEngineTest {
         val free = Files.getFileStore(root).usableSpace
         assertThrows(RenderDiskFullException::class.java) { engine().use(free / 2) {} }
         engine().use(0) {}
+        assertTrue(registry.find("foundry.render").timers().isEmpty())
     }
 
     @ParameterizedTest
