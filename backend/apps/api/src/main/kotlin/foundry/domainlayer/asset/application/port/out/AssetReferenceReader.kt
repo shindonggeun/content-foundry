@@ -12,6 +12,9 @@ enum class AssetReferenceKind {
     /** 봉인된 조사 회차의 근거와 파일을 잇는 행의 ID다. */
     CLAIM_EVIDENCE,
 
+    /** 앱이 만든 장면의 그림이나 영상을 잇는 행의 ID다. 앞 제작의 것도 센다. */
+    SCENE_ASSET,
+
     /** 완성본 파일이거나 실행/과거 제작에서 입력으로 사용됐는지 확인할 수 없는 파일이다. */
     RENDER_OUTPUT, ACTIVE_RENDER, RENDER_INPUT_UNVERIFIED, APPROVED_MEDIA_UNVERIFIED,
 

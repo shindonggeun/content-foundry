@@ -33,6 +33,9 @@ enum class JobType(
 
     /** 승인한 revision 의 완성본을 합성한다. 저장은 같은 객체를 덮어쓰지 않는 자체 저장소라 다시 실행해도 된다. */
     RENDER_FINAL("job.render.v1", "RENDER_FINAL_REQUESTED", "render-v1", externalEffect = false),
+
+    /** 접수한 제작의 장면 하나에서 그림이나 영상 하나를 사서 저장한다. */
+    SCENE_ASSET("job.asset.v1", "SCENE_ASSET_REQUESTED", "asset-v1", externalEffect = true),
 }
 
 /**

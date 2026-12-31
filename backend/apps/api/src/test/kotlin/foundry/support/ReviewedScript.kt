@@ -159,9 +159,10 @@ class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val c
         approval: UUID,
         input: Map<String, String> = mapOf("requestId" to "${UUID.randomUUID()}"),
         type: JobType = JobType.DISCOVERY_RUN,
+        id: UUID = UUID.randomUUID(),
     ): Job {
         val target = JobRevision(content, revision.id, revision.revisionNo, approval)
-        val job = NewJob(UUID.randomUUID(), channel, type, input, "trace-${UUID.randomUUID()}", target)
+        val job = NewJob(id, channel, type, input, "trace-${UUID.randomUUID()}", target)
         return checkNotNull(transactions.execute { jobs.insertReady(job).also { outbox.appendCommand(it) } })
     }
 }

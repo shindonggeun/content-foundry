@@ -14,14 +14,18 @@ data class RenderJob(val productionId: UUID, val round: Int) {
     companion object {
         /** [toInput] 이 만든 값이 아니면 null. */
         fun parse(input: Map<String, String>): RenderJob? {
-            // fromString 은 자리가 모자란 값도 채워 읽는다
-            val id = try {
-                input["productionId"]?.let(UUID::fromString)?.takeIf { "$it" == input["productionId"] }
-            } catch (_: IllegalArgumentException) {
-                null
-            }
-            val round = input["round"]?.toIntOrNull()?.takeIf { it > 0 && "$it" == input["round"] }
-            return if (id == null || round == null) null else RenderJob(id, round)
+            return RenderJob(input.uuid("productionId") ?: return null, input.round() ?: return null)
         }
     }
 }
+
+/** 작업 입력에 적은 모양 그대로인 UUID. 아니면 null. */
+internal fun Map<String, String>.uuid(name: String): UUID? = try {
+    // fromString 은 자리가 모자란 값도 채워 읽는다
+    this[name]?.let(UUID::fromString)?.takeIf { "$it" == this[name] }
+} catch (_: IllegalArgumentException) {
+    null
+}
+
+/** 작업 입력에 적은 모양 그대로인 차례. 아니면 null. */
+internal fun Map<String, String>.round(): Int? = this["round"]?.toIntOrNull()?.takeIf { it > 0 && "$it" == this["round"] }

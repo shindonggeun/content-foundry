@@ -30,6 +30,7 @@ import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.service.NotificationRequests
 import foundry.domainlayer.production.application.service.Productions
+import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
@@ -133,13 +134,13 @@ class RoleStartupTest {
         assertEquals(
             0, context.count<OutboxRelayLoop>() + context.count<JobRecoveryLoop>() + context.count<DiscoveryScheduleLoop>(),
         )
-        // 운영 구성에 가짜 작업이 없고, 저장소가 없으면 줄 음성을 받지 않는다
+        // 운영 구성에 가짜 작업이 없고, 저장소가 없으면 줄 음성과 장면을 받지 않는다
         assertEquals(false, context.getBean(ObjectStorage::class.java).enabled)
         assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
         assertEquals(0, context.count<JobIntake>(), "다른 도메인의 접수는 API 만 한다")
         assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
-        // 작업 종류 3 × (수락 1 + 자리 1 × 2)
-        assertEquals(9, context.getBean(HikariDataSource::class.java).maximumPoolSize)
+        // 작업 종류 4 × (수락 1 + 자리 1 × 2)
+        assertEquals(12, context.getBean(HikariDataSource::class.java).maximumPoolSize)
         assertEquals(
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
@@ -154,13 +155,14 @@ class RoleStartupTest {
 
     /** 저장소가 답하지 않아도 뜬다. */
     @Test
-    fun `worker with a storage also makes narration lines`() =
+    fun `worker with a storage also makes narration lines and scenes`() =
         start("worker", "--PROVIDER_MODE=fake", *STORAGE.toTypedArray()).use { context ->
             assertEquals(true, context.getBean(ObjectStorage::class.java).enabled)
             assertHandles(
                 context,
                 DiscoveryHandler::class to "content-foundry.test.job.discovery.v1",
                 NarrationLineHandler::class to "content-foundry.test.job.speech.v1",
+                SceneAssetHandler::class to "content-foundry.test.job.asset.v1",
             )
         }
 

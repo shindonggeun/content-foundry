@@ -100,7 +100,7 @@ sequenceDiagram
 
 - **handler의 쓰기**: 완료 전에 산출물을 저장하는 handler는 그 트랜잭션의 첫 문장으로 `JobCompletion.heartbeat`를 부르고, 거절되면 되돌린다. 콘텐츠도 잠가야 하는 handler는 `contents`를 먼저 잠그고 바로 다음에 부른다. 새 접수가 `contents`를 잠근 채 `RUNNING` 작업을 취소하므로, 작업을 먼저 잠그면 교착한다. heartbeat가 받아들이기 전에는 아무것도 쓰지 않는다. 작업 행을 커밋까지 잠그므로 lease를 잃은 실행은 아무것도 쓰지 못한다. 취소는 이 트랜잭션을 기다리고 회수는 건너뛴다. 새 트랜잭션(`REQUIRES_NEW`)으로 부르면 잠금이 먼저 풀려, 저장하기 전에 lease를 잃어도 막지 못하므로 쓰지 않는다. 종료 유예가 지나면 lease는 남은 채 interrupt만 걸리므로, interrupt 표시가 있어도 저장하지 않는다. 다시 실행돼도 결과가 같아야 한다.
 
-DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다. 막힌 heartbeat는 작업이 끝난 뒤에도 최대 25초 동안 하나를 더 잡는다. 지금은 종류 3 × (수락 1 + 자리 1 × 2)로 `maximum-pool-size`가 9다. 자리나 종류를 늘리면 함께 올린다. `orchestrator`는 relay, 결과 이벤트, 알림 요청, 푸시, 복구, 상태 지표, 예약 소재 수집의 스레드 일곱이 하나씩 쓰므로 7로 올려 둔다. 스레드를 더하면 함께 올린다. 푸시를 보내는 동안에는 연결을 잡지 않는다.
+DB 연결은 작업 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다. 막힌 heartbeat는 작업이 끝난 뒤에도 최대 25초 동안 하나를 더 잡는다. 지금은 종류 4 × (수락 1 + 자리 1 × 2)로 `maximum-pool-size`가 12다. 자리나 종류를 늘리면 함께 올린다. `orchestrator`는 relay, 결과 이벤트, 알림 요청, 푸시, 복구, 상태 지표, 예약 소재 수집의 스레드 일곱이 하나씩 쓰므로 7로 올려 둔다. 스레드를 더하면 함께 올린다. 푸시를 보내는 동안에는 연결을 잡지 않는다.
 
 ### 실패 기록
 
@@ -114,6 +114,7 @@ handler는 던지는 예외로 실패를 분류한다. 외부 효과가 있는 �
 | `PermanentJobException`. 다시 해도 같은 실패. 외부 요청의 결과가 확정됐을 때만 던짐 | `FAILED` | `FAILED` | `PERMANENT_ERROR` |
 | 그 밖. 결과를 모름 | `RETRY_WAIT` | `NEEDS_RECONCILIATION` | `RETRYABLE_ERROR` / `OUTCOME_UNKNOWN` |
 
+- 예외는 하나다. `SCENE_ASSET`은 공급사가 접수한 뒤 실패로 끝내고 정산까지 됐을 때도 제작의 장면마다 한 번 `RetryableJobException`을 던진다([ADR-088](decisions.md)). 썼다는 기록은 예외의 `onRetry`에 넣고, `JobCompletion`이 `RETRY_WAIT`를 적는 트랜잭션에서만 부른다. 다른 종류로 넓히지 않는다.
 - `RETRY_WAIT`로 갈 작업이 시도를 다 썼으면(`attempt >= max_attempts`, 기본 3) `FAILED`로 닫는다. 결과를 모르는 외부 효과는 시도를 다 썼어도 `NEEDS_RECONCILIATION`이다.
 - 다음 시도는 첫 실패 10초, 두 번째 30초, 그 뒤 2분 뒤다. 공급사가 알려 준 시간이 더 길면 24시간까지 따른다. 그보다 긴 대기는 사람이 볼 일이라, 24시간마다 다시 해 보다 시도를 다 쓰면 `FAILED`로 끝낸다. 작업 종류마다 자리가 하나라 시각을 흩뜨리지 않는다.
 - `last_error_code`에는 예외가 가진 코드나 `UNCLASSIFIED_ERROR`를 적고, 성공하면 지운다. 예외 메시지는 DB와 로그 어디에도 남기지 않는다.
@@ -242,14 +243,15 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 ### 지금 구현된 범위
 
 - 알림을 요청하는 코드는 예산의 `QUOTA_OR_CREDIT` 하나다. 다른 종류의 요청은 각 기능의 이슈가 넣는다.
-- worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL` 셋이다. `NARRATION_LINE`은 [저장소를 설정한 worker만 받는다](speech-narration.md#작업). `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `NARRATION_LINE`을 만드는 API는 아직 없다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
+- worker는 handler가 등록된 작업 종류의 토픽만 구독한다. 지금은 `DISCOVERY_RUN`, `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET` 넷이다. `NARRATION_LINE`([줄 음성](speech-narration.md#작업))과 `SCENE_ASSET`([장면 작업](first-approval-production-plan.md#장면-작업))은 저장소를 설정한 worker만 받는다. `RENDER_FINAL`은 저장소와 `RENDER_WORKER_DIR`를 설정한 worker만 받는다. `NARRATION_LINE`과 `SCENE_ASSET`을 만드는 API는 아직 없다. `WORKER_TYPES`(`foundry.worker.types`)를 적은 프로세스는 그 가운데 적은 종류만 구독한다. 모르는 종류이거나 handler가 없는 종류를 적으면 기동하지 않는다. 아무 명령도 받지 않으면서 떠 있는 worker를 막기 위해서다. 후속 작업을 만드는 운영 fan-out은 없다. 처음 구독하는 그룹은 가장 오래된 레코드부터 읽는다. 보존 기간 7일이 지난 명령은 사라지고 작업은 `READY`로 남는다.
 - 일시 오류는 5초 간격으로 횟수 제한 없이 다시 시도한다. 대기는 consumer thread가 하므로 그동안 같은 consumer의 다른 파티션도 5초씩 늦어진다. 한 번에 레코드 하나만 읽는다(`max.poll.records=1`). 여러 개를 읽으면 실패가 함께 읽은 다른 파티션의 레코드까지 되돌려 재시도하는 동안 하나도 처리되지 않는다.
-- 외부 효과가 있는 작업 종류는 `NARRATION_LINE` 하나다. 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.
+- 외부 효과가 있는 작업 종류는 `NARRATION_LINE`과 `SCENE_ASSET`이다. 공급사 요청의 예약, 제출, 이어 받기, 정산은 `ProviderCalls`가 맡고([ADR-059](decisions.md)), worker의 공급사는 가짜뿐이라 실제 공급사로 나가는 요청은 없다.
 - 완성본을 합성하는 `RENDER_FINAL`의 대상은 revision이고 명령은 `job.render.v1`의 `RENDER_FINAL_REQUESTED`다. 외부 효과는 없다. 렌더 실행기(`RENDER_WORKER_DIR`)와 저장소가 모두 있는 worker만 구독한다. [멈춘 지점마다의 동작](first-approval-production-plan.md#합성-작업)은 제작 문서에 있다. [1차 확인의 접수](contracts.md#1차-확인의-접수)가 만든다.
+- 장면의 그림이나 영상 하나를 만드는 `SCENE_ASSET`의 대상도 revision이고 명령은 `job.asset.v1`의 `SCENE_ASSET_REQUESTED`다. [멈춘 지점마다의 동작](first-approval-production-plan.md#장면-작업)은 제작 문서에 있다.
 - 다른 도메인이 자기 변경과 함께 작업을 접수할 때는 `JobIntake`를 쓴다. 지금은 1차 확인의 접수가 부른다. 부르는 쪽의 트랜잭션에서만 쓸 수 있고, 작업과 명령과 감사를 함께 남긴다. 다른 작업을 [기다리는 작업](#완료-결합)이면 명령은 남기지 않는다. 앞 작업을 바꿔 끼울 때는 취소할 수 있는 상태의 작업만 [사람의 취소](#사람이-하는-재처리)와 같은 규칙으로 닫는다. 외부 효과가 있는 `RUNNING`과 `NEEDS_RECONCILIATION`은 사람이 대조하도록 그대로 둔다. 잠그는 순서는 `contents`, `jobs`(ID 순서), 제작 정지다. `FAILED`를 재시도하는 트랜잭션은 작업을 잠근 채 콘텐츠를 기다리므로 접수는 `FAILED` 행을 기다리지 않는다. `FAILED`로 남은 앞 작업은 새 접수 뒤에도 재시도할 수 있고, 대본 승인이 그대로면 수락도 된다. 그래서 handler는 시작할 때와 결과를 저장할 때 `contents`를 잠그고 자기 작업의 입력이 지금 것인지 확인해, 아니면 다시 시도하지 않는 실패로 끝내야 한다.
 - 명령을 잃은 `READY` 작업은 자동으로 되살리지 않는다. 토픽에 밀려 있는 것과 DB에서 구분할 수 없어 사람이 확인하고 [다시 낸다](#사람이-하는-재처리).
 - offset 확정이 예외로 끝나면 실행하지 않는다. 다시 온 명령은 중복이라 실행되지 않으므로 이 작업도 lease 회수가 되살린다. 파티션 재분배 중에는 확정이 예외 없이 미뤄져 실행이 먼저 시작될 수 있지만, 다시 온 명령이 중복이라 두 번 실행되지는 않는다.
-- 결합은 승인과 revision을 보지 않고 연다. 승인이 무효면 그 명령을 [수락](#수락-판정)할 때 막는다. 대상이 revision인 종류는 `NARRATION_LINE`과 `RENDER_FINAL`이다.
+- 결합은 승인과 revision을 보지 않고 연다. 승인이 무효면 그 명령을 [수락](#수락-판정)할 때 막는다. 대상이 revision인 종류는 `NARRATION_LINE`, `RENDER_FINAL`, `SCENE_ASSET`이다.
 - 이벤트별 `payload` 검사는 아직 없다.
 - 구독은 Kafka 기본 assignor와 `group.protocol`을 쓴다. 바꾸면 rebalance 중의 offset 확정과 재전달을 다시 확인해야 한다.
 - 구독 재개가 진행 중인 poll과 겹치면 다음 레코드의 offset 확정이 한 번 조용히 빠질 수 있다(spring-kafka가 poll을 깨우는 신호를 확정 중에 받으면 무시한다). 같은 파티션의 뒤 레코드가 함께 확정하고, 그 전에 다시 받아도 inbox가 중복으로 거른다. 앞 레코드를 건너뛰지는 않는다.

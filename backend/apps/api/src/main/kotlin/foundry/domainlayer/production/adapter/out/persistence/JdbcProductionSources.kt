@@ -55,7 +55,7 @@ class JdbcProductionSources(private val jdbc: JdbcClient) : ProductionSources {
     override fun findScenes(channelId: UUID, revisionId: UUID): List<ProductionScene> = jdbc
         .sql(
             """
-            SELECT s.id, s.seq, s.duration_ms, s.caption, s.narration,
+            SELECT s.id, s.seq, s.duration_ms, s.caption, s.narration, s.image_prompt, s.video_prompt,
                    v.asset_id, v.voice_checked_asset_id IS NOT DISTINCT FROM v.asset_id AS voice_checked, v.tool,
                    v.visible_watermark, v.width, v.height, v.duration_ms AS clip_duration_ms
             FROM scenes s
@@ -74,6 +74,8 @@ class JdbcProductionSources(private val jdbc: JdbcClient) : ProductionSources {
                 caption = rs.getString("caption"),
                 narration = rs.getString("narration"),
                 clip = rs.toClip(),
+                imagePrompt = rs.getString("image_prompt"),
+                videoPrompt = rs.getString("video_prompt"),
             )
         }
         .list()

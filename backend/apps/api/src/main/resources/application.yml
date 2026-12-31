@@ -80,7 +80,7 @@ foundry:
       login-id: ${BOOTSTRAP_ADMIN_LOGIN_ID:}
       password: ${BOOTSTRAP_ADMIN_PASSWORD:}
   # MinIO. API 와 worker 가 읽는다. region 을 뺀 넷이 모두 비어 있으면 파일 기능만 꺼지고, 일부만 있으면 기동하지 않는다.
-  # 꺼진 worker 는 줄 음성 작업을 받지 않는다(NarrationWorkerConfig)
+  # 꺼진 worker 는 줄 음성과 장면 작업을 받지 않는다(NarrationWorkerConfig, SceneAssetWorkerConfig)
   storage:
     endpoint: ${STORAGE_ENDPOINT:}
     region: ${STORAGE_REGION:us-east-1}
@@ -207,8 +207,8 @@ spring:
     hikari:
       # 기본값 30초를 기다리면 heartbeat 를 다시 보내기 전에 lease 가 만료될 수 있다
       connection-timeout: 5000
-      # 작업 종류 3 × (수락 1 + 자리 1 × 2). 근거는 아래 slots 에 있다
-      maximum-pool-size: 9
+      # 작업 종류 4 × (수락 1 + 자리 1 × 2). 근거는 아래 slots 에 있다
+      maximum-pool-size: 12
 foundry:
   provider:
     # 기본값을 두지 않는다. 없거나 모르는 값이면 기동하지 않는다

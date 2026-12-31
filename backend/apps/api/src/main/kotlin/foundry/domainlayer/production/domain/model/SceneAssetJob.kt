@@ -1,0 +1,49 @@
+package foundry.domainlayer.production.domain.model
+
+import foundry.domainlayer.asset.domain.model.ImportFormat
+import java.util.UUID
+
+/** 장면 하나에서 만드는 것. [VIDEO] 는 같은 장면의 [IMAGE] 결과에서 시작한다. */
+enum class SceneStep(val format: ImportFormat) { IMAGE(ImportFormat.PNG), VIDEO(ImportFormat.MP4) }
+
+/** 그림과 영상에 요청하는 크기. */
+const val SCENE_WIDTH = 720
+const val SCENE_HEIGHT = 1280
+
+/**
+ * 제작의 장면 하나에서 [step] 하나를 만드는 작업의 입력. 멈춘 작업을 다시 접수하면 [round] 가 1씩 오른다.
+ * [accountId] 는 접수할 때 정한 예산 계정이다.
+ */
+data class SceneAssetJob(
+    val productionId: UUID, val sceneId: UUID, val step: SceneStep, val round: Int, val accountId: UUID,
+) {
+    /** 같은 장면과 단계의 같은 차례는 언제나 같은 작업이다. */
+    val id: UUID get() = UUID.nameUUIDFromBytes("scene-asset-job-v1:$productionId:$sceneId:$step:$round".toByteArray())
+
+    /** 차례와 상관없이 같은 파일이다. 뒤 작업이 앞 작업이 저장만 하고 멈춘 파일을 찾는다. */
+    val assetId: UUID get() = sceneAssetId(productionId, sceneId, step)
+
+    val next: SceneAssetJob get() = copy(round = round + 1)
+
+    fun toInput(): Map<String, String> = mapOf(
+        "productionId" to "$productionId", "sceneId" to "$sceneId", "step" to step.name, "round" to "$round",
+        "accountId" to "$accountId",
+    )
+
+    companion object {
+        /** [toInput] 이 만든 값이 아니면 null. */
+        fun parse(input: Map<String, String>): SceneAssetJob? {
+            return SceneAssetJob(
+                productionId = input.uuid("productionId") ?: return null,
+                sceneId = input.uuid("sceneId") ?: return null,
+                step = SceneStep.entries.find { it.name == input["step"] } ?: return null,
+                round = input.round() ?: return null,
+                accountId = input.uuid("accountId") ?: return null,
+            )
+        }
+    }
+}
+
+/** 제작의 장면마다 단계 하나에 파일 하나다. */
+fun sceneAssetId(productionId: UUID, sceneId: UUID, step: SceneStep): UUID =
+    UUID.nameUUIDFromBytes("scene-asset-v1:$productionId:$sceneId:$step".toByteArray())

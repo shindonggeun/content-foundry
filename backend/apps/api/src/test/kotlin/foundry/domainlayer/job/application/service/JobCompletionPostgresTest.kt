@@ -3,6 +3,7 @@ package foundry.domainlayer.job.application.service
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.Job
+import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.support.Contracts
@@ -15,6 +16,7 @@ import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -177,6 +179,31 @@ class JobCompletionPostgresTest @Autowired constructor(
         val job = workflow.startRun()
         assertNotNull(completion.fail(accept(job), RetryableJobException("PROVIDER_BUSY", Duration.ofMinutes(7))))
         assertEquals(420, waitSeconds(job))
+    }
+
+    /** 다시 시도하기로 한 기록이 그 상태와 어긋나지 않는다. 시도를 다 썼거나 lease 를 잃었으면 다시 시도하지 않는다. */
+    @Test
+    fun `what goes with a retry is written only together with it`() {
+        val job = workflow.startRun()
+        fun JobCompletion.retry(running: AcceptedJob, write: () -> Unit) =
+            fail(running, RetryableJobException("PROVIDER_BUSY", onRetry = write))
+        fun note() = workflow.jdbc.sql("UPDATE channels SET slug = slug || '-r' WHERE id = ?").param(job.channelId).update()
+        fun notes() = workflow.jdbc.count("channels WHERE id = ? AND slug LIKE '%-r'", job.channelId)
+
+        val first = accept(job)
+        val before = state(job)
+        assertThrows(IllegalStateException::class.java) { completion.retry(first) { note(); error("쓰지 못함") } }
+        assertEquals(before to 0, state(job) to notes())
+        assertEquals(JobStatus.RETRY_WAIT, completion.retry(first) { note() })
+        assertEquals(1, notes())
+        assertNull(completion.retry(first) { error("lease 를 잃었는데 불렀다") })
+
+        listOf(2, 3).forEach { generation ->
+            workflow.makeDue(job)
+            recovery.releaseDueRetries()
+            val status = completion.retry(accept(job, generation)) { check(generation == 2) { "시도를 다 썼는데 불렀다" } }
+            assertEquals(if (generation == 2) JobStatus.RETRY_WAIT else JobStatus.FAILED, status)
+        }
     }
 
     /** 조건을 하나씩만 어긴다. */
