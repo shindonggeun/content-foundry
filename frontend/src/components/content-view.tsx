@@ -126,6 +126,9 @@ function Details({ content, review, jobs }: { content: Content; review: ReviewPr
       {!readOnly && <VideoGuide content={content} />}
       <Facts facts={facts} />
       <ContentArchive content={content} state={archive} jobs={jobs} />
+      <Link href={`/topics/research?id=${content.topic.topicId}&content=${contentId}`} className={button}>
+        근거 확인
+      </Link>
       <section id="script" tabIndex={-1} className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={sectionHeading}>대본</h2>

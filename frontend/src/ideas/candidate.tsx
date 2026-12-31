@@ -1,4 +1,5 @@
 import type { Candidate, Detail } from '@/api/topics';
+import { ExternalLink, safeLink } from '@/components/external-link';
 import { localTime } from '@/components/file-parts';
 import { badge } from '@/components/styles';
 
@@ -13,16 +14,6 @@ export function Score({ score }: Pick<Candidate, 'score'>) {
   return <span className="text-sm font-medium tabular-nums text-muted">
     {score.knownMaximum ? `확인 점수 ${score.points} / ${score.knownMaximum}점` : '점수 미확인'}
   </span>;
-}
-
-function safeLink(value: string | null) {
-  if (!value || !/^https?:\/\//i.test(value)) return;
-  try {
-    const url = new URL(value);
-    if (!url.username && !url.password) return url;
-  } catch {
-    return;
-  }
 }
 
 export function Breakdown({ candidate, signals }: Detail) {
@@ -53,8 +44,7 @@ export function Breakdown({ candidate, signals }: Detail) {
           return <li key={signal.signalId} className="space-y-1">
             <p className="font-medium">{kinds[signal.kind]} {signal.source?.name}</p>
             <p>{signal.title}</p>
-            {url && <a href={url.href} rel="noopener noreferrer" target="_blank"
-              className="inline-flex min-h-11 max-w-full items-center text-accent underline">{url.host} ↗</a>}
+            {url && <ExternalLink url={url} />}
             <p className="text-muted">수집 {localTime(signal.observedAt)}</p>
           </li>;
         })}
