@@ -26,6 +26,7 @@ import foundry.domainlayer.job.application.service.JobRunner
 import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.service.NotificationRequests
+import foundry.domainlayer.production.application.service.Productions
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
@@ -136,6 +137,7 @@ class RoleStartupTest {
             0, context.count<JobJoin>() + context.count<KafkaMessageListenerContainer<*, *>>(), "orchestrator 의 구독이 없다",
         )
         assertEquals(1, context.count<NotificationRequests>(), "worker 가 알림을 요청할 수 있어야 한다")
+        assertEquals(1, context.count<Productions>(), "worker 도 제작이 유효한지 판정할 수 있어야 한다")
         assertEquals(1, context.count<DeadLetterPublisher>())
         assertEquals(
             listOf(FakeProvider::class),
