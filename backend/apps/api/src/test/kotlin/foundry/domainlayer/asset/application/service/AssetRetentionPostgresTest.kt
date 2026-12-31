@@ -4,8 +4,17 @@ import foundry.domainlayer.asset.application.port.out.AssetReference
 import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
+import foundry.domainlayer.discovery.domain.model.Claim
+import foundry.domainlayer.discovery.domain.model.ClaimEvidence
+import foundry.domainlayer.discovery.domain.model.ClaimPack
+import foundry.domainlayer.discovery.domain.model.ClaimSubject
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.hash.sha256Hex
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
 import foundry.support.TestSession
@@ -20,6 +29,7 @@ import foundry.support.count
 import foundry.support.createAudioTrack
 import foundry.support.effect
 import foundry.support.newChannel
+import foundry.support.newTopic
 import foundry.support.trackId
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -135,6 +145,44 @@ class AssetRetentionPostgresTest @Autowired constructor(
         val refs = check.inspect(owner, channel, asset).references
         assertEquals(2, refs.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
         assertEquals(approval, refs.single { it.kind == AssetReferenceKind.SCRIPT_APPROVAL_CONTEXT }.id)
+    }
+
+    @Test
+    fun `a claim source version sharing an asset UUID is not a file reference or permission to delete`() {
+        val other = jdbc.addAsset(channel, kind = "IMAGE")
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        val track = createAudioTrack(port, session, channel, jdbc.addAsset(channel)).audioTrack(201).trackId
+        confirmRights(port, session, track, cleared(evidence)).audioTrack(201)
+
+        // V29의 근거는 웹 원문 버전을 참조한다. 같은 채널에서 두 테이블의 UUID가 같아도 파일 연결이 아니다.
+        val url = "https://example.org/report"
+        val body = "합성 원문"
+        jdbc.sql(
+            """
+            INSERT INTO web_page_versions
+                (id, channel_id, url, url_hash, version_no, content_hash, provider, media_type, body, truncated)
+            VALUES (?, ?, ?, ?, 1, ?, 'HTTP', 'text/plain', ?, false)
+            """,
+        ).params(other, channel, url, sha256Hex(url.toByteArray()), sha256Hex(body.toByteArray()), body).update()
+        val revision = ResearchRevision(channel, newTopic(port, session, channel), 1)
+        val subject = ClaimSubject(UUID.randomUUID(), 1, "시험 주장", "시험 범위", ClaimType.FACT)
+        val source = ClaimEvidence(other, "첫 문단", EvidenceRelation.SUPPORTS, url)
+        beans.getBean(ClaimPackWriter::class.java).save(ClaimPack(revision, listOf(Claim(subject, listOf(source)))), emptyList())
+
+        val rights = check.inspect(owner, channel, evidence).references.single()
+        assertEquals(AssetReferenceKind.RIGHTS_EVIDENCE, rights.kind)
+        transactions.executeWithoutResult {
+            val linked = check.recheck(owner, channel, evidence)
+            assertEquals(setOf(rights), linked.references)
+            assertEquals(RetentionStatus.REFERENCED, linked.status)
+            assertFalse(linked.eligibleForDeletion)
+
+            val unknown = check.recheck(owner, channel, other)
+            assertEquals(emptySet<AssetReference>(), unknown.references)
+            assertEquals(RetentionStatus.UNVERIFIED, unknown.status)
+            assertEquals(UnverifiedReference.entries.toSet(), unknown.unverified)
+            assertFalse(unknown.eligibleForDeletion)
+        }
     }
 
     @Test
