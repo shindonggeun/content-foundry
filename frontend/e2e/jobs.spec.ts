@@ -264,6 +264,11 @@ for (const width of [360, 1280]) {
           scenes: [{ sceneId: randomUUID(), seq: 1, durationMs: 2000, narration: '문장 ' + no, caption: '', imagePrompt: null, videoPrompt: null }],
         } });
       });
+      // 승인 화면이 고정될 음성을 읽는다. 가짜 세션이라 실제 API 로 가면 401 을 받아 로그인 화면으로 바뀐다
+      await page.route(`**/api/v1/channels/${channelId}/production-settings`, (route) => route.fulfill({ json: {
+        channelId, version: 1, usingDefaults: true, voiceSourceChosen: false, zoneId: 'Asia/Seoul', updatedAt: createdAt,
+        settings: { voiceId: null, voiceSource: 'SCENE_VIDEO', productionModePriority: ['IMAGE_CENTRIC'] },
+      } }));
       let sends = 0;
       await page.route('**/api/v1/revisions/*/script-approvals', (route) => {
         const request = route.request();
