@@ -49,6 +49,6 @@ interface TopicCandidateStore {
     /** 먼저 잠그고 상태를 확인한 뒤에 부른다. */
     fun changeStatus(candidateId: UUID, status: CandidateStatus): TopicCandidate
 
-    /** 상태가 [contentStates] 인 콘텐츠와, 골랐지만 아직 콘텐츠가 없는 후보의 수. */
+    /** 상태가 [contentStates] 이고 보관하지 않은 콘텐츠와, 골랐지만 콘텐츠를 만든 적이 없는 후보의 수. */
     fun countWaiting(channelId: UUID, contentStates: Set<ContentState>): Int
 }
