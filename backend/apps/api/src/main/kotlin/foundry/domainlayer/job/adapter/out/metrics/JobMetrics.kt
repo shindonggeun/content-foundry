@@ -3,7 +3,7 @@ package foundry.domainlayer.job.adapter.out.metrics
 import foundry.domainlayer.job.application.port.out.EventPublisher
 import foundry.domainlayer.job.application.port.out.JobHandler
 import foundry.domainlayer.job.application.port.out.Lease
-import foundry.domainlayer.job.application.service.JobAcceptance.Companion.PRODUCTION_PAUSED
+import foundry.domainlayer.job.application.service.JobAcceptance.Companion.PRODUCTION_HELD
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.DeadLetterReason
@@ -110,12 +110,12 @@ class JobMetrics(private val registry: MeterRegistry) {
         }
     }
 
-    /** 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도와, 정지해서 미뤘다가 재개한 작업은 장애가 아니라 세지 않는다. */
+    /** 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도와, 정지해서 보류했다가 재개한 작업은 장애가 아니라 세지 않는다. */
     fun retrying(release: () -> List<Job>): () -> List<Job> {
         fun counter(type: JobType) = registry.counter("foundry.job.retries", "job_type", type.label)
         JobType.entries.forEach(::counter)
         return {
-            release().onEach { if (it.lastErrorCode != PRODUCTION_PAUSED) recording { counter(it.type).increment() } }
+            release().onEach { if (it.lastErrorCode != PRODUCTION_HELD) recording { counter(it.type).increment() } }
         }
     }
 

@@ -5801,7 +5801,7 @@ components:
         dispatchGeneration: { description: 실행 명령의 번호. 다시 배정할 때마다 1 오른다, type: integer, minimum: 1 }
         lastErrorCode: { description: 마지막 실패나 막힌 이유의 코드. 뜻은 docs/contracts.md 에 있다, type: [string, 'null'] }
         nextRunAt:
-          description: RETRY_WAIT 일 때 다음 실행 시각. 제작을 정지한 동안에는 지나도 실행하지 않는다
+          description: RETRY_WAIT 일 때 다음 실행 시각. 전체나 그 채널을 정지한 동안에는 지나도 실행하지 않는다
           oneOf:
             - $ref: '#/components/schemas/UtcInstant'
             - type: 'null'
