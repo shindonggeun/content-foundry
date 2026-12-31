@@ -115,6 +115,7 @@ class ChannelNamePostgresTest @Autowired constructor(
         after.forEach { assertEquals("오늘의 과학", it.name) }
         fun JsonNode.others() = properties().filter { it.key != "name" }.associate { it.key to it.value }
         after.forEach { assertEquals(before.others(), it.others()) }
+        assertEquals("OWNER", after.last()["myRole"].asString())
         assertEquals(after.first(), listed().single())
         assertEquals(members, members(before.id))
         assertEquals(listOf("과학" to "오늘의 과학"), renames(before.id))

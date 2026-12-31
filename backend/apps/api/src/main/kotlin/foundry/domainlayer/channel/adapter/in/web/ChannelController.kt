@@ -1,9 +1,10 @@
 package foundry.domainlayer.channel.adapter.`in`.web
 
 import foundry.domainlayer.auth.domain.model.Session
-import foundry.domainlayer.channel.application.port.out.Channel
+import foundry.domainlayer.channel.application.port.out.MemberChannel
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.application.service.ChannelService
+import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.domainlayer.channel.domain.model.channelNameProblem
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -49,7 +50,8 @@ class ChannelResponse(
     val locale: String,
     val zoneId: String,
     val createdAt: Instant,
-    val archivedAt: Instant? = null,
+    val archivedAt: Instant?,
+    val myRole: ChannelRole,
 )
 
 class ChannelPageResponse(val items: List<ChannelResponse>, val nextCursor: String?)
@@ -99,7 +101,9 @@ class ChannelController(private val channels: ChannelService, private val json: 
         return channels.rename(session.actor, id, name, request.traceId).toResponse()
     }
 
-    private fun Channel.toResponse() = ChannelResponse(id, slug, name, locale, zoneId, createdAt, archivedAt)
+    private fun MemberChannel.toResponse() = channel.run {
+        ChannelResponse(id, slug, name, locale, zoneId, createdAt, archivedAt, role)
+    }
 }
 
 private fun requireChannelName(name: String) {
