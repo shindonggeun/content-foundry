@@ -4034,6 +4034,7 @@ components:
               seq: { type: integer, minimum: 1 }
               durationMs: { type: integer, minimum: 1, description: 장면의 목표 길이 }
               ready: { type: boolean }
+              remake: { type: boolean, description: 응답에는 항상 있다. 운영자가 이 장면의 연결을 푼 뒤 새 영상을 연결하지 않았으면 true다. ready가 true면 항상 false다. 새 대본 버전의 장면은 false에서 시작한다 }
               video:
                 oneOf:
                   - $ref: '#/components/schemas/LinkedSceneVideo'

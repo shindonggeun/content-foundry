@@ -13,25 +13,38 @@ import java.sql.ResultSet
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
+/**
+ * 다시 만들 장면은 지금 연결이 없고 운영자가 푼 감사 기록이 있는 장면이다. 연결은 운영자가 풀 때만 지워지므로
+ * 기록의 순서는 보지 않는다. `audit_log` 는 추가만 하는 테이블이라 기록이 뒤에 사라지지 않는다.
+ * 새 revision 은 장면 ID 가 바뀌어 앞 revision 의 기록을 잇지 않는다.
+ */
+internal const val FIND_SCENE_VIDEOS_SQL = """
+    SELECT c.channel_id, c.version, s.id AS scene_id, s.seq, s.duration_ms,
+           v.asset_id, v.tool, v.visible_watermark, v.width, v.height, v.duration_ms AS video_duration_ms,
+           v.audio_asset_id = v.asset_id AS has_audio, v.voice_checked_asset_id = v.asset_id AS voice_checked,
+           v.scene_id IS NULL AND EXISTS (
+               SELECT 1 FROM audit_log a
+               WHERE a.entity_type = 'SCENE' AND a.entity_id = s.id AND a.channel_id = s.channel_id
+                 AND a.action = 'SCENE_VIDEO_UNLINKED'
+           ) AS remake
+    FROM content_revisions r
+    JOIN contents c ON c.channel_id = r.channel_id AND c.id = r.content_id AND c.current_revision_id = r.id
+    JOIN channel_members m ON m.channel_id = c.channel_id AND m.user_id = :userId
+    JOIN scenes s ON s.channel_id = r.channel_id AND s.revision_id = r.id
+    LEFT JOIN scene_videos v ON v.channel_id = s.channel_id AND v.scene_id = s.id
+    WHERE r.id = :revisionId
+    ORDER BY s.seq
+"""
+
 @Repository
 class JdbcSceneVideoStore(private val jdbc: JdbcClient) : SceneVideoStore {
     override fun findCurrentByMember(revisionId: UUID, userId: UUID): RevisionSceneVideos? {
-        val rows = jdbc.sql(
-            """
-            SELECT c.channel_id, c.version, s.id AS scene_id, s.seq, s.duration_ms,
-                   v.asset_id, v.tool, v.visible_watermark, v.width, v.height, v.duration_ms AS video_duration_ms,
-                   v.audio_asset_id = v.asset_id AS has_audio, v.voice_checked_asset_id = v.asset_id AS voice_checked
-            FROM content_revisions r
-            JOIN contents c ON c.channel_id = r.channel_id AND c.id = r.content_id AND c.current_revision_id = r.id
-            JOIN channel_members m ON m.channel_id = c.channel_id AND m.user_id = :userId
-            JOIN scenes s ON s.channel_id = r.channel_id AND s.revision_id = r.id
-            LEFT JOIN scene_videos v ON v.channel_id = s.channel_id AND v.scene_id = s.id
-            WHERE r.id = :revisionId
-            ORDER BY s.seq
-            """,
-        ).param("revisionId", revisionId).param("userId", userId)
+        val rows = jdbc.sql(FIND_SCENE_VIDEOS_SQL)
+            .param("revisionId", revisionId).param("userId", userId)
             .query { rs, _ ->
-                val scene = SceneVideoStatus(rs.uuid("scene_id"), rs.getInt("seq"), rs.getInt("duration_ms"), rs.toVideo())
+                val scene = SceneVideoStatus(
+                    rs.uuid("scene_id"), rs.getInt("seq"), rs.getInt("duration_ms"), rs.toVideo(), rs.getBoolean("remake"),
+                )
                 Triple(rs.uuid("channel_id"), rs.getInt("version"), scene)
             }.list()
         return rows.firstOrNull()?.let { (channelId, version) ->

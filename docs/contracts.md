@@ -430,7 +430,7 @@
 
 ### 장면 영상 연결
 
-채널 멤버는 `GET /api/v1/revisions/{revisionId}/scene-videos`로 현재 대본의 장면을 순서대로 읽는다. 각 장면의 `durationMs`는 목표 길이이고 `video.durationMs`는 운영자가 확인한 영상 길이다. 연결이 없으면 `video`는 null이고 `ready`는 false다. `remainingScenes`는 연결이 없는 장면 수다. 모두 연결해도 권리 확인, 합성, 최종 승인은 따로 필요하다.
+채널 멤버는 `GET /api/v1/revisions/{revisionId}/scene-videos`로 현재 대본의 장면을 순서대로 읽는다. 각 장면의 `durationMs`는 목표 길이이고 `video.durationMs`는 운영자가 확인한 영상 길이다. 연결이 없으면 `video`는 null이고 `ready`는 false다. `remainingScenes`는 연결이 없는 장면 수다. `remake`는 운영자가 연결을 푼 뒤 새 영상을 연결하지 않은 장면이면 true다. 감사 기록 `SCENE_VIDEO_UNLINKED`로 판단하며, 새 revision의 장면은 앞 revision의 값을 잇지 않고 false에서 시작한다. 모두 연결해도 권리 확인, 합성, 최종 승인은 따로 필요하다.
 
 `voiceSource`는 이 대본이 따르는 음성 방식이다. [유효한 대본 승인](#대본-승인)이 있으면 승인에 고정한 방식, 없거나 승인에 제작 설정이 없으면 지금 [제작 설정](#채널-제작-설정)의 방식이다. 설정만 바뀌거나, 근거 승인이 끝나 대본 승인이 무효가 되면 콘텐츠 버전이 오르지 않아 `voiceSource`와 `includeSourceAudio`가 달라져도 ETag는 그대로다. 합성은 승인에 고정한 방식만 쓴다.
 

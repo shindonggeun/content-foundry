@@ -47,7 +47,14 @@ class SceneVideoInput(
     }
 }
 
-class SceneVideoStatus(val sceneId: UUID, val seq: Int, val durationMs: Int, val video: SceneVideo?) {
+class SceneVideoStatus(
+    val sceneId: UUID,
+    val seq: Int,
+    val durationMs: Int,
+    val video: SceneVideo?,
+    /** 운영자가 이 장면의 연결을 푼 뒤 새 영상을 연결하지 않았다. */
+    val remake: Boolean,
+) {
     val ready: Boolean get() = video != null
 }
 

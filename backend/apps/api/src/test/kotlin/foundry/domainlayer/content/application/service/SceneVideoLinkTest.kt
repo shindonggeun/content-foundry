@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.VoiceSource
+import foundry.domainlayer.content.adapter.out.persistence.FIND_SCENE_VIDEOS_SQL
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.support.AssetClient
@@ -21,9 +22,11 @@ import foundry.support.errorWithoutTraceId
 import foundry.support.json
 import foundry.support.newChannel
 import foundry.support.request
+import foundry.support.sampleDraft
 import foundry.support.setContentState
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -187,6 +190,95 @@ class SceneVideoLinkTest @Autowired constructor(
         assertEquals("SCENE_VIDEO" to listOf(true, true, true), answer())
     }
 
+    private fun JsonNode.remakes() = this["scenes"].toList().map { it["remake"].booleanValue() }
+
+    /** P3-47. 푼 적이 있고 지금 비어 있는 장면만 다시 만들 장면이다. */
+    @Test
+    fun `only a scene left empty after the operator unlinked it is marked for remake`() {
+        val id = files.imported(channel, clip)
+        val other = files.imported(channel, longClip)
+        fun remakes() = get().json("SceneVideos").remakes()
+        assertEquals(listOf(false, false), remakes(), "연결한 적 없는 장면")
+        // 도구를 바꾼 감사 기록도 같은 장면에 남는다
+        val tool = "$base/scenes/${scenes.first().id}"
+        val prompt = request(port, "GET", "$tool/video-prompt", *session.headers)
+        val chosen = request(
+            port, "PUT", "$tool/video-tool", *session.headers, "If-Match", prompt.tag(), body = """{"tool":"GOOGLE_FLOW"}""",
+        )
+        assertEquals(200, chosen.statusCode(), chosen.body())
+        assertEquals(1, jdbc.count("audit_log WHERE entity_type = 'SCENE' AND entity_id = ?", scenes.first().id))
+        assertEquals(listOf(false, false), remakes(), "도구만 바꾼 장면")
+        // 빈 장면을 풀어도 연결을 푼 것이 아니다
+        assertEquals(listOf(false, false), delete(get().tag()).json("SceneVideos").remakes())
+
+        val linked = put(id, get().tag())
+        assertEquals(listOf(false, false), linked.json("SceneVideos").remakes(), "연결한 장면")
+        val replaced = put(other, linked.tag(), json = body(other, duration = 7000))
+        assertEquals(listOf(false, false), replaced.json("SceneVideos").remakes(), "파일만 바꾼 장면")
+
+        val removed = delete(replaced.tag()).json("SceneVideos")
+        assertEquals(listOf(true, false), removed.remakes(), "푼 장면")
+        assertEquals(removed, get().json("SceneVideos"))
+        val again = put(id, get().tag())
+        assertEquals(listOf(false, false), again.json("SceneVideos").remakes(), "다시 연결한 장면")
+        assertEquals(listOf(true, false), delete(again.tag()).json("SceneVideos").remakes(), "또 푼 장면")
+    }
+
+    /** 새 대본 버전은 장면을 새로 만든다. 그래서 풀린 장면은 운영자가 푼 것이 아니고, 앞 버전에서 푼 것도 잇지 않는다. */
+    @Test
+    fun `a new revision starts without scenes to remake`() {
+        val id = files.imported(channel, longClip)
+        val linked = put(id, get().tag(), json = body(id, duration = 7000))
+        val removed = delete(linked.tag())
+        assertEquals(listOf(true, false), removed.json("SceneVideos").remakes())
+        fun videos(revision: UUID) = request(port, "GET", "/api/v1/revisions/$revision/scene-videos", *session.headers)
+        fun HttpResponse<String>.etagVersion() = tag().trim('"').toInt()
+
+        // 둘째 장면만 고쳐도 첫 장면의 ID 가 바뀐다
+        val source = jdbc.answerOf(port, session, channel)
+        val scene = scenes.last()
+        val replaced = script.change {
+            service.replaceScene(
+                channel, script.content, removed.etagVersion(), scene.id,
+                scene.content.copy(caption = "새 자막"), owner.id, "trace", source,
+            )
+        }
+        val copied = videos(replaced.id)
+        assertEquals(listOf(false, false), copied.json("SceneVideos").remakes())
+
+        // 연결한 채로 대본 전체를 고친다
+        val first = copied.json("SceneVideos").at("/scenes/0/sceneId").asString()
+        val path = "/api/v1/revisions/${replaced.id}/scenes/$first/video"
+        request(port, "PUT", path, *session.headers, "If-Match", copied.tag(), body = body(id, duration = 7000))
+            .also { assertEquals(1, it.json("SceneVideos")["remainingScenes"].asInt()) }
+        val dropped = videos(script.change {
+            val version = videos(replaced.id).etagVersion()
+            service.addRevision(channel, script.content, version, sampleDraft.copy(title = "새 제목"), owner.id, "trace")
+        }.id).json("SceneVideos")
+        assertEquals(2, dropped["remainingScenes"].asInt())
+        assertEquals(listOf(false, false), dropped.remakes())
+    }
+
+    /** 감사 기록이 쌓여도 이 장면의 행만 읽는다. 채운 행은 되돌린다. */
+    @Test
+    fun `scenes to remake are found through the entity index`() {
+        val plan = transaction.execute { status ->
+            status.setRollbackOnly()
+            jdbc.sql(
+                """
+                INSERT INTO audit_log (id, channel_id, action, entity_type, entity_id, trace_id)
+                SELECT gen_random_uuid(), ?, 'SCENE_VIDEO_UNLINKED', 'SCENE', gen_random_uuid(), 'filler'
+                FROM generate_series(1, 10000)
+                """,
+            ).param(channel).update()
+            jdbc.sql("ANALYZE audit_log").update()
+            jdbc.sql("EXPLAIN $FIND_SCENE_VIDEOS_SQL").param("revisionId", revision.id).param("userId", owner.id)
+                .query(String::class.java).list().joinToString("\n")
+        }
+        assertTrue(Regex("audit_log_entity_idx.*\\n.*Index Cond: .*entity_type.*entity_id = s\\.id").containsMatchIn(plan), plan)
+        assertFalse("Seq Scan on audit_log" in plan, plan)
+    }
+
     @Test
     fun `replacing one scene carries over only the other video`() {
         val id = files.imported(channel, longClip)
@@ -283,7 +375,10 @@ class SceneVideoLinkTest @Autowired constructor(
         assertEquals(other.toString(), get().json("SceneVideos").at("/scenes/0/video/assetId").asString())
         jdbc.setContentState(script.content, ContentState.APPROVED)
         val removed = delete(changed.tag(), edit)
-        assertEquals(empty, removed.json("SceneVideos"))
+        val left = removed.json("SceneVideos")
+        assertEquals(2, left["remainingScenes"].asInt())
+        assertTrue(left.at("/scenes/0/video").isNull)
+        assertEquals(empty.at("/scenes/1"), left.at("/scenes/1"))
         assertEquals(ContentState.ASSETS_PENDING, state())
         assertEquals(removed.tag(), delete(removed.tag()).tag())
         assertNotEquals(initial.tag(), removed.tag())
