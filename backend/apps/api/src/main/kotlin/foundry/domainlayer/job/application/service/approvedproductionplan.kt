@@ -42,6 +42,16 @@ internal data class SceneProduction(val sceneId: UUID, val route: VisualRoute, v
     }
 }
 
+/** 줄 계획의 한 줄. lineKey가 같으면 같은 음성을 쓴다. */
+internal data class SpokenLine(val sceneId: UUID, val lineKey: String) {
+    init {
+        require(lineKey.matches(Regex("[0-9a-f]{64}")))
+    }
+}
+
+/** 저장된 줄 계획(트랙). lines는 트랙의 줄 순서다. */
+internal data class NarrationLines(val trackId: UUID, val lines: List<SpokenLine>)
+
 /** 현재 채널에서 다시 읽은 대상들. generation은 #46에서 다시 확인한 계획의 버전과 해시다. */
 internal class ProductionReview(
     val channelId: UUID,
@@ -51,9 +61,11 @@ internal class ProductionReview(
     generation: SubjectVersion,
     val expiresAt: Instant,
     choices: List<SceneProduction>,
+    narration: NarrationLines,
 ) {
     val contentId = revision.contentId
     val scenes: List<SceneProduction>
+    val lineKeys: Map<UUID, List<String>>
     val targets: Map<FirstSubject, SubjectVersion>
 
     init {
@@ -67,12 +79,17 @@ internal class ProductionReview(
         val byId = choices.associateBy { it.sceneId }
         require(byId.size == choices.size && choices.size == ordered.size)
         scenes = Collections.unmodifiableList(ordered.map { requireNotNull(byId[it.id]) })
-        // 대본 해시에 들어가지 않는 장면 ID와 제작 선택도 검토 시점에 고정한다.
+        val lines = narration.lines.toList()
+        lineKeys = Collections.unmodifiableMap(lines.groupBy({ it.sceneId }, { it.lineKey }))
+        require(lineKeys.keys == byId.keys) { "모든 장면에 줄이 있고 줄의 장면이 이 대본에 있어야 합니다" }
+        // 대본 해시에 들어가지 않는 장면 ID와 제작 선택, 줄 계획도 검토 시점에 고정한다.
         val productionHash = stableHash(
-            "first-production-v1", summary.id.toString(), generation.hash, expiresAt.toString(),
+            "first-production-v2", summary.id.toString(), generation.hash, expiresAt.toString(),
             *scenes.flatMap {
                 listOf(it.sceneId.toString(), it.route.name, it.manual?.tool?.name.orEmpty(), it.manual?.tag().orEmpty())
             }.toTypedArray(),
+            narration.trackId.toString(),
+            *lines.flatMap { listOf(it.sceneId.toString(), it.lineKey) }.toTypedArray(),
         )
         targets = Collections.unmodifiableMap(mapOf(
             FirstSubject.TOPIC to topic,
@@ -85,10 +102,12 @@ internal class ProductionReview(
 
 internal enum class ProductionStepKind { IMAGE, VIDEO, MANUAL_VIDEO, SPEECH, CAPTIONS, RENDER, QC }
 
+/** SPEECH는 여러 장면이 함께 쓸 수 있어 sceneId 대신 lineKey를 가진다. RENDER와 QC는 둘 다 없다. */
 internal data class ProductionTask(
     val key: String,
     val kind: ProductionStepKind,
     val sceneId: UUID?,
+    val lineKey: String?,
     val dependencies: Set<String>,
 )
 
@@ -134,13 +153,21 @@ internal class ApprovedProductionPlan private constructor(val key: String, val t
                 }.toTypedArray(),
             )
             val tasks = buildList {
-                fun addTask(kind: ProductionStepKind, sceneId: UUID?, dependencies: Set<String> = emptySet()): String {
-                    val taskKey = stableHash("production-step-v1", key, kind.name, sceneId?.toString().orEmpty())
-                    add(ProductionTask(taskKey, kind, sceneId, dependencies))
+                fun addTask(
+                    kind: ProductionStepKind,
+                    sceneId: UUID?,
+                    dependencies: Set<String> = emptySet(),
+                    lineKey: String? = null,
+                ): String {
+                    val taskKey = stableHash(
+                        "production-step-v2", key, kind.name, sceneId?.toString().orEmpty(), lineKey.orEmpty(),
+                    )
+                    add(ProductionTask(taskKey, kind, sceneId, lineKey, dependencies))
                     return taskKey
                 }
 
                 val inputs = mutableSetOf<String>()
+                val speeches = mutableMapOf<String, String>()
                 for ((id, route) in current.scenes) {
                     inputs += when (route) {
                         VisualRoute.IMAGE -> addTask(ProductionStepKind.IMAGE, id)
@@ -151,8 +178,10 @@ internal class ApprovedProductionPlan private constructor(val key: String, val t
                         }
                         VisualRoute.MANUAL_VIDEO -> addTask(ProductionStepKind.MANUAL_VIDEO, id)
                     }
-                    val speech = addTask(ProductionStepKind.SPEECH, id)
-                    inputs += addTask(ProductionStepKind.CAPTIONS, id, setOf(speech))
+                    val spoken = current.lineKeys.getValue(id).map { lineKey ->
+                        speeches.getOrPut(lineKey) { addTask(ProductionStepKind.SPEECH, null, lineKey = lineKey) }
+                    }
+                    inputs += addTask(ProductionStepKind.CAPTIONS, id, Collections.unmodifiableSet(spoken.toSet()))
                 }
                 val render = addTask(ProductionStepKind.RENDER, null, Collections.unmodifiableSet(inputs))
                 addTask(ProductionStepKind.QC, null, setOf(render))

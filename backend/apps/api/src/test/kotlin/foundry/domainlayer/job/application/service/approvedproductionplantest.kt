@@ -42,6 +42,9 @@ class ApprovedProductionPlanTest {
     )
     private val hash = contentHash(RevisionDraft("제목", scenes.map { it.content }))
 
+    private fun line(scene: Int, text: String) = SpokenLine(id(scene), stableHash(text))
+    private val narration = NarrationLines(id(40), (1..4).map { line(it, "문장 $it") })
+
     private fun review(
         rows: List<Scene> = scenes,
         routes: List<SceneProduction> = choices,
@@ -49,6 +52,7 @@ class ApprovedProductionPlanTest {
         revisionId: UUID = revision,
         expiresAt: Instant = at.plusSeconds(60),
         claims: ClaimSetDigest? = null,
+        lines: NarrationLines = narration,
     ) = ProductionReview(
         channel,
         Revision(content, RevisionSummary(revisionId, 2, "제목", rows.size, digest, at, claims), rows, null, null),
@@ -57,6 +61,7 @@ class ApprovedProductionPlanTest {
         SubjectVersion(id(22), 3, stableHash("generation")),
         expiresAt,
         routes,
+        lines,
     )
 
     private val current = review()
@@ -66,6 +71,10 @@ class ApprovedProductionPlanTest {
 
     private fun plan(input: ProductionReview = current, decisions: List<FirstApproval> = approvals) =
         ApprovedProductionPlan.build(input, decisions, at)
+
+    /** 바뀐 검토를 같은 기록 ID로 승인한다. 키의 차이는 대상의 차이에서만 온다. */
+    private fun approved(input: ProductionReview) =
+        plan(input, approvals.map { it.copy(target = input.targets.getValue(it.subject)) })
 
     @Test
     fun `each approval must be present exactly once and match the current scope identity version and hash`() {
@@ -154,7 +163,8 @@ class ApprovedProductionPlanTest {
         val completed = ready.map { it.key }.toSet()
         val next = plan.ready(completed)
         for (scene in scenes) {
-            val speech = ready.single { it.sceneId == scene.id && it.kind == SPEECH }
+            val speech = ready.single { it.kind == SPEECH && it.lineKey == stableHash("문장 ${scene.seq}") }
+            assertEquals(null, speech.sceneId)
             assertEquals(setOf(speech.key), next.single { it.sceneId == scene.id && it.kind == CAPTIONS }.dependencies)
         }
         val image = ready.single { it.sceneId == id(3) && it.kind == IMAGE }
@@ -168,8 +178,7 @@ class ApprovedProductionPlanTest {
     @Test
     fun `automatic scenes reach one render then QC using only fake completion keys`() {
         val automatic = review(routes = choices.dropLast(1) + SceneProduction(id(4), VisualRoute.VIDEO))
-        val decisions = approvals.map { it.copy(target = automatic.targets.getValue(it.subject)) }
-        val plan = plan(automatic, decisions)
+        val plan = approved(automatic)
         val done = mutableSetOf<String>()
         assertTrue(plan.waitingForVideo(done).isEmpty())
         val rounds = buildList {
@@ -195,7 +204,8 @@ class ApprovedProductionPlanTest {
             val done = mutableSetOf<String>()
             for (scene in order) {
                 assertTrue(plan.ready(done).none { it.kind == RENDER })
-                done += plan.tasks.filter { it.sceneId == scene.id }.map { it.key }
+                val lineKey = stableHash("문장 ${scene.seq}")
+                done += plan.tasks.filter { it.sceneId == scene.id || it.lineKey == lineKey }.map { it.key }
             }
             repeat(2) { assertEquals(listOf(render), plan.ready(done)) }
             assertTrue(plan.ready(done, setOf(render.key)).isEmpty())
@@ -206,5 +216,72 @@ class ApprovedProductionPlanTest {
                 assertTrue(plan.ready(done - key + render.key).none { it.kind == QC || it.kind == RENDER })
             }
         }
+    }
+
+    @Test
+    fun `every distinct line gets one speech and captions wait for all speech of their scene`() {
+        // 장면 1은 세 줄이고 그 안에서 한 문구가 되풀이된다. 장면 3은 장면 1의 문구를 함께 쓴다.
+        val lines = listOf(
+            line(1, "가"), line(1, "나"), line(1, "가"), line(2, "다"), line(3, "나"), line(3, "라"), line(4, "마"),
+        )
+        val plan = approved(review(lines = NarrationLines(id(40), lines)))
+        val speeches = plan.tasks.filter { it.kind == SPEECH }
+        assertEquals(listOf("가", "나", "다", "라", "마").map { stableHash(it) }, speeches.map { it.lineKey })
+        assertTrue(speeches.all { it.sceneId == null && it.dependencies.isEmpty() })
+        assertTrue(plan.tasks.filter { it.kind != SPEECH }.all { it.lineKey == null })
+        assertEquals(plan.tasks.size, plan.tasks.map { it.key }.distinct().size)
+        for (speech in speeches) {
+            assertEquals(stableHash("production-step-v2", plan.key, "SPEECH", "", speech.lineKey!!), speech.key)
+        }
+
+        fun speech(text: String) = speeches.single { it.lineKey == stableHash(text) }.key
+        val captions = plan.tasks.filter { it.kind == CAPTIONS }.associate { it.sceneId to it.dependencies }
+        assertEquals(
+            mapOf(
+                id(1) to setOf(speech("가"), speech("나")),
+                id(2) to setOf(speech("다")),
+                id(3) to setOf(speech("나"), speech("라")),
+                id(4) to setOf(speech("마")),
+            ),
+            captions,
+        )
+
+        fun openCaptions(vararg done: String) =
+            plan.ready(done.map { speech(it) }.toSet()).filter { it.kind == CAPTIONS }.map { it.sceneId }
+        assertEquals(emptyList<UUID>(), openCaptions("가", "라"))
+        assertEquals(listOf(id(1)), openCaptions("가", "나"))
+        assertEquals(listOf(id(3)), openCaptions("나", "라"))
+        assertEquals(listOf(id(1), id(3)), openCaptions("가", "나", "라"))
+    }
+
+    @Test
+    fun `changing only the narration lines invalidates the approval and every step key`() {
+        val before = plan()
+        val lines = narration.lines
+        for (changed in listOf(
+            narration.copy(trackId = id(41)),
+            narration.copy(lines = lines.dropLast(1) + line(4, "다르게 읽기")),
+            narration.copy(lines = lines + line(4, "더한 줄")),
+            narration.copy(lines = lines + lines.last()),
+            narration.copy(lines = lines.reversed()),
+        )) {
+            val input = review(lines = changed)
+            for (subject in FirstSubject.entries - FirstSubject.PRODUCTION) {
+                assertEquals(current.targets.getValue(subject), input.targets.getValue(subject))
+            }
+            assertThrows<IllegalArgumentException> { plan(input) }
+            val after = approved(input)
+            assertNotEquals(before.key, after.key)
+            assertTrue(before.tasks.map { it.key }.intersect(after.tasks.map { it.key }.toSet()).isEmpty())
+        }
+    }
+
+    @Test
+    fun `scenes without lines and lines of unknown scenes are rejected`() {
+        val lines = narration.lines
+        for (invalid in listOf(emptyList(), lines.dropLast(1), lines + line(99, "모르는 장면"), lines.dropLast(1) + line(99, "문장 4"))) {
+            assertThrows<IllegalArgumentException> { review(lines = NarrationLines(id(40), invalid)) }
+        }
+        assertThrows<IllegalArgumentException> { SpokenLine(id(1), "wrong") }
     }
 }
