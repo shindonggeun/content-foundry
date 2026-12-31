@@ -1,13 +1,16 @@
 package foundry.domainlayer.speech.application.service
 
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.speech.application.port.out.NarrationTrackStore
 import foundry.domainlayer.speech.application.port.out.PronunciationDictionaryStore
+import foundry.domainlayer.speech.domain.model.NarrationLine
 import foundry.domainlayer.speech.domain.model.NarrationPlanRejectedException
 import foundry.domainlayer.speech.domain.model.NarrationProblem
 import foundry.domainlayer.speech.domain.model.NarrationTrack
 import foundry.domainlayer.speech.domain.model.PronunciationDictionary
+import foundry.domainlayer.speech.domain.model.PronunciationDictionaryVersion
 import foundry.domainlayer.speech.domain.model.SpeechVoice
 import foundry.domainlayer.speech.domain.model.planNarration
 import foundry.global.error.ApprovalStaleException
@@ -36,14 +39,27 @@ class NarrationPlanService(
     fun plan(channelId: UUID, revisionId: UUID): NarrationTrack {
         val approval = approvals.findEffective(channelId, revisionId) ?: throw ApprovalStaleException()
         val settings = approval.productionSettings?.values ?: throw ApprovalStaleException()
-        // 장면 영상의 목소리를 쓰기로 한 승인에도 음색이 적혀 있을 수 있다
-        if (settings.voiceSource != VoiceSource.APP_SPEECH) throw rejected("승인한 음성 방식이 장면 영상의 목소리입니다")
-        val voiceId = settings.voiceId ?: throw rejected("승인에 음색이 없습니다")
-        val voice = SpeechVoice.find(voiceId) ?: throw rejected("등록되지 않은 음색입니다")
         val dictionary = dictionaries.findLatest(channelId)
-        val lines = planNarration(tracks.findScenes(channelId, revisionId), dictionary?.dictionary ?: PronunciationDictionary(), voice)
-        val track = NarrationTrack(UUID.randomUUID(), revisionId, approval.id, voice.id, dictionary?.version, lines)
+        val lines = split(channelId, revisionId, settings, dictionary)
+        val track = NarrationTrack(
+            UUID.randomUUID(), revisionId, approval.id, checkNotNull(settings.voiceId), dictionary?.version, lines,
+        )
         return checkNotNull(tracks.find(channelId, tracks.insertOrFind(channelId, track)))
+    }
+
+    /**
+     * 승인이 [settings] 를 고정했을 때의 줄. 아무것도 저장하지 않는다. 승인하기 전의 대본에도 쓴다.
+     *
+     * @throws NarrationPlanRejectedException 앱이 음성을 만들지 않는 방식이거나, 음색이 없거나, 줄로 나눌 수 없다
+     */
+    internal fun split(
+        channelId: UUID, revisionId: UUID, settings: ProductionSettingsValues, dictionary: PronunciationDictionaryVersion?,
+    ): List<NarrationLine> {
+        // 장면 영상의 목소리를 쓰는 설정에도 음색이 적혀 있을 수 있다
+        if (settings.voiceSource != VoiceSource.APP_SPEECH) throw rejected("음성 방식이 장면 영상의 목소리입니다")
+        val voiceId = settings.voiceId ?: throw rejected("음색을 고르지 않았습니다")
+        val voice = SpeechVoice.find(voiceId) ?: throw rejected("등록되지 않은 음색입니다")
+        return planNarration(tracks.findScenes(channelId, revisionId), dictionary?.dictionary ?: PronunciationDictionary(), voice)
     }
 
     private fun rejected(reason: String) = NarrationPlanRejectedException(listOf(NarrationProblem(null, null, reason)))

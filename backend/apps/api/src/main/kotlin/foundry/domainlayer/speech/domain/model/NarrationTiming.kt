@@ -145,5 +145,8 @@ fun commercialBlocks(track: NarrationTrack, audios: Map<String, NarrationAudio>)
     }
 
 /** DB 는 키가 내용과 맞는지 보지 않으므로 음색과 문구도 같아야 그 줄의 음성이다. */
-private fun NarrationTrack.voiceOf(line: NarrationLine, audios: Map<String, NarrationAudio>): NarrationAudio? =
-    audios[line.lineKey]?.takeIf { it.voiceId == voiceId && it.spokenText == line.spokenText }
+internal fun NarrationTrack.voiceOf(line: NarrationLine, audios: Map<String, NarrationAudio>): NarrationAudio? =
+    line.voiceIn(audios, voiceId)
+
+internal fun NarrationLine.voiceIn(audios: Map<String, NarrationAudio>, voiceId: String): NarrationAudio? =
+    audios[lineKey]?.takeIf { it.voiceId == voiceId && it.spokenText == spokenText }
