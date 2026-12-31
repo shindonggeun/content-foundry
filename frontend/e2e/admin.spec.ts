@@ -10,6 +10,7 @@ import {
   loginId,
   newSlug,
   notice,
+  openLoggedIn,
   password,
   submitChannel,
 } from './support';
@@ -71,7 +72,7 @@ test.describe('등록 응답을 잃음', () => {
   }
 
   test('그대로 다시 누르면 채널이 하나만 생긴다', async ({ page }) => {
-    await logIn(page, '/channels/new');
+    await openLoggedIn(page, '/channels/new');
     await loseFirstResponse(page);
     const slug = newSlug();
     await submitChannel(page, slug);
@@ -83,7 +84,7 @@ test.describe('등록 응답을 잃음', () => {
   });
 
   test('고쳐서 보내면 앞 요청이 처리됐다고 알린다', async ({ page }) => {
-    await logIn(page, '/channels/new');
+    await openLoggedIn(page, '/channels/new');
     await loseFirstResponse(page);
     const slug = newSlug();
     await submitChannel(page, slug);
@@ -132,7 +133,7 @@ test('이미 쓰는 영문 주소 이름의 이유를 보이고 traceId 를 펼�
 
 test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async ({ page }) => {
   const slug = newSlug();
-  await logIn(page);
+  await openLoggedIn(page);
   const channelName = await createChannel(page, slug);
   await page.getByRole('link', { name: `${channelName} 파일 보관함` }).click();
   await expect(page.getByText('확정한 파일이 없습니다')).toBeVisible();
@@ -142,7 +143,7 @@ test('새 채널의 파일 보관함은 비어 있고 용량이 0 이다', async
 
 // CI 의 API 는 저장소가 꺼져 있다. 켜진 흐름은 files.spec.ts 가 본다
 test('저장소가 꺼져 있으면 가져오기를 완료로 보이지 않고 안내한다', async ({ page }) => {
-  await logIn(page);
+  await openLoggedIn(page);
   const slug = newSlug();
   const channelName = await createChannel(page, slug);
   await page.goto('/files');
@@ -178,7 +179,7 @@ test('다른 기기를 로그아웃하면 그 기기는 끝나고 이 기기는 
 });
 
 test('연결한 적이 없으면 로그인할 수 있고 서버 명령은 접어 두며, 보안과 연결 화면이 360px 안에 들어간다', async ({ page }) => {
-  await logIn(page, '/connections');
+  await openLoggedIn(page, '/connections');
   await expect(page.getByText('연결한 적이 없습니다')).toBeVisible();
   // 실제 API 는 OpenAI 에 묻는다. 여기서는 로그인을 시작하지 않는다
   await expect(page.getByRole('button', { name: 'ChatGPT 연결', exact: true })).toBeVisible();

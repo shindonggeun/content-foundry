@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { channelNamed, createChannel, expectNoOverflow, logIn, newSlug } from './support';
+import { channelNamed, createChannel, expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 for (const width of [360, 1280]) {
   test(`대본을 유지하며 콘텐츠와 채널을 따로 보관하고 복원한다 · ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const name = await createChannel(page, newSlug());
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const link = (name: string) => page.getByRole('link', { name, exact: true });

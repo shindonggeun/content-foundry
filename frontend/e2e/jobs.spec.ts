@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import type { Job } from '@/api/jobs';
-import { createChannel, expectNoOverflow, logIn, newSlug } from './support';
+import { createChannel, expectNoOverflow, fakeClock, newSlug, openLoggedIn } from './support';
 
 const channelId = randomUUID();
 const jobId = randomUUID();
@@ -16,7 +16,7 @@ const session = {
 
 test('로컬 API에 새 채널의 발굴을 접수하고 취소한 뒤 목록에서 확인한다', async ({ page }) => {
   const slug = newSlug();
-  await logIn(page);
+  await openLoggedIn(page);
   const channelName = await createChannel(page, slug);
   await page.goto('/jobs');
   await page.getByRole('link', { name: channelName, exact: true }).click();
@@ -76,6 +76,7 @@ for (const width of [360, 1280]) {
           return route.fulfill(conflict('JOB_STATE_CONFLICT'));
         });
         await page.route(`**/channels/${channelId}/jobs`, route => route.fulfill({ json: { items: [job], nextCursor: null } }));
+        const forward = await fakeClock(page);
         await page.goto(`/channels/jobs?id=${channelId}`);
         await expect(page.getByText(scenario.label + ' 가능', { exact: true })).toBeVisible();
         await page.getByRole('link', { name: /소재 발굴 ·/ }).click();
@@ -87,9 +88,9 @@ for (const width of [360, 1280]) {
         if (width === 1280) {
           await button.click();
           await expect(page.getByText(/요청을 보내지 않았습니다/)).toBeVisible();
-        }
+        } else await forward(3000);
         const message = scenario.label + ' 불가 · ' + scenario.reason;
-        await expect(page.getByText(message)).toBeVisible({ timeout: 10000 });
+        await expect(page.getByText(message)).toBeVisible();
         await expect(page.getByRole('button', { name: /^작업 (취소|재시도)$/ })).toHaveCount(0);
         await page.keyboard.press('Enter');
         await expectNoOverflow(page);
@@ -116,6 +117,7 @@ for (const width of [360, 1280]) {
         unavailable = true;
         return route.fulfill({ status: 403, json: { code: 'CHANNEL_ACCESS_DENIED', message: '권한 변경', details: [], traceId: 'test' } });
       });
+      const forward = await fakeClock(page);
       await page.goto(`/jobs/view?id=${jobId}`);
       const retry = page.getByRole('button', { name: '작업 재시도', exact: true });
       await retry.click();
@@ -124,10 +126,11 @@ for (const width of [360, 1280]) {
       await expect(page.getByText(/요청을 보내지 않았습니다/)).toBeVisible();
       expect(writes).toBe(0);
       await confirm(page, '작업 재시도');
-      await expect(page.getByText('조회 중단')).toBeVisible({ timeout: 10000 });
+      await expect(page.getByText('조회 중단')).toBeVisible();
       await expect(retry).toHaveCount(0);
       unavailable = false;
-      await expect(retry).toBeVisible({ timeout: 10000 });
+      await forward(3000);
+      await expect(retry).toBeVisible();
       expect(writes).toBe(1);
     });
 
@@ -183,6 +186,7 @@ for (const width of [360, 1280]) {
           return route.fulfill({ status: 202, json: { jobId, status: 'READY', statusUrl: `/api/v1/jobs/${jobId}` } });
         });
       }
+      const forward = await fakeClock(page);
       await page.goto('/jobs');
       await page.getByRole('link', { name: 'history' }).click();
       await confirm(page, '소재 발굴 시작');
@@ -191,6 +195,7 @@ for (const width of [360, 1280]) {
       await expect(page.getByText('실행 중', { exact: true })).toBeVisible();
       job.status = 'SUCCEEDED';
       job.actions = { retry: wrongState, cancel: wrongState };
+      await forward(3000);
       await expect(page.getByText('완료', { exact: true })).toBeVisible();
       await expectNoOverflow(page);
       job.status = 'RUNNING';

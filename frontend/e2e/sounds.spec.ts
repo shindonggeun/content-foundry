@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { createChannel, expectNoOverflow, logIn, newSlug, notice } from './support';
+import { createChannel, expectNoOverflow, newSlug, notice, openLoggedIn } from './support';
 
 test('새 채널의 소리 목록은 비어 있다', async ({ page }) => {
   const slug = newSlug().padEnd(80, 'x');
-  await logIn(page);
+  await openLoggedIn(page);
   const channelName = await createChannel(page, slug);
   await page.getByRole('link', { name: `${channelName} 음악과 효과음` }).click();
   await expect(page.getByRole('heading', { name: `음악과 효과음 ${channelName}` })).toBeVisible();

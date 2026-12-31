@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { createChannel, expectNoOverflow, logIn, newSlug } from './support';
+import { createChannel, expectNoOverflow, newSlug, openLoggedIn } from './support';
 
 for (const width of [360, 1280]) {
   test(`직접 대본 만들기, 장면 편집, 충돌과 이전 버전 복사 · ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
-    await logIn(page);
+    await openLoggedIn(page);
     const name = await createChannel(page, newSlug());
     await page.getByRole('link', { name: `${name} 콘텐츠` }).click();
     await page.getByRole('link', { name: '콘텐츠 만들기' }).click();

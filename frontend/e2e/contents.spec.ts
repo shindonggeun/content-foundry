@@ -1,12 +1,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import { channelNamed, createChannel, expectNoOverflow, logIn, newSlug, notice } from './support';
+import { channelNamed, createChannel, expectNoOverflow, logIn, newSlug, notice, openLoggedIn } from './support';
 
 const TITLE = '훈민정음은 왜 백성에게 필요했나';
 
 /** 새 채널의 콘텐츠 목록을 연다. */
 async function openContents(page: Page) {
   const slug = newSlug();
-  await logIn(page);
+  await openLoggedIn(page);
   const channelName = await createChannel(page, slug);
   await page.getByRole('link', { name: `${channelName} 콘텐츠` }).click();
   await expect(page.getByText('콘텐츠가 없습니다', { exact: true })).toBeVisible();
@@ -160,7 +160,7 @@ for (const width of [360, 1280]) {
     });
 
     test('처리 중, 차단, 수정 필요 상태와 쓰기 권한 부족을 구분한다', async ({ page }) => {
-      await logIn(page);
+      await openLoggedIn(page);
       const slug = newSlug();
       const channelName = await createChannel(page, slug);
       await page.getByRole('link', { name: `${channelName} 주제 입력` }).click();

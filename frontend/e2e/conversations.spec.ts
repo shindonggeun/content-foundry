@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
-import { createChannel, expectNoOverflow, loginHeading, logIn, newSlug, notice } from './support';
+import { createChannel, expectNoOverflow, fakeClock, loginHeading, logIn, newSlug, notice, openLoggedIn } from './support';
 
 const PHONE = { width: 360, height: 740 };
 const PC = { width: 1280, height: 800 };
@@ -33,7 +33,7 @@ async function startConversation(page: Page) {
 
 test('폰에서 묻고 답을 받은 뒤 PC 에서 같은 대화를 이어 간다', async ({ page, browser }) => {
   const posts = countPosts(page);
-  await logIn(page);
+  await openLoggedIn(page);
   await startConversation(page);
   const html = '첫 질문 <img src=x onerror="document.title=\'실행됨\'"><script>document.title="실행됨"</script>';
   await box(page).fill(html);
@@ -74,7 +74,7 @@ test('폰에서 묻고 답을 받은 뒤 PC 에서 같은 대화를 이어 간�
 test('PC 에서도 새 대화를 시작해 답을 받는다', async ({ page }) => {
   await page.setViewportSize(PC);
   const posts = countPosts(page);
-  await logIn(page);
+  await openLoggedIn(page);
   await startConversation(page);
   await box(page).fill('PC 에서 시작한 질문');
   await sendButton(page).click();
@@ -115,7 +115,8 @@ test('쓰던 글은 새로고침해도 남고, 키보드가 올라와도 입력�
 
 test('답변 중에 끊기면 완료로 보이지 않고, 다시 보내지 않으며, 저장된 상태를 읽어 보인다', async ({ page }) => {
   const posts = countPosts(page);
-  await logIn(page);
+  const forward = await fakeClock(page);
+  await openLoggedIn(page);
   await startConversation(page);
   await page.route(
     ({ pathname }) => pathname.endsWith('/messages'),
@@ -138,13 +139,14 @@ test('답변 중에 끊기면 완료로 보이지 않고, 다시 보내지 않�
   await expect(messages(page).last()).toContainText('가짜 공급사의 답변입니다');
   await expect(completed(page)).toHaveCount(0);
   blocked = false;
+  await forward(2000);
   await expect(completed(page)).toHaveCount(1);
   expect(posts).toHaveLength(1);
 });
 
 test('보내기의 응답을 잃으면 글이 남고, 사람이 다시 눌러도 메시지는 하나다', async ({ page }) => {
   const posts = countPosts(page);
-  await logIn(page);
+  await openLoggedIn(page);
   await startConversation(page);
   const isMessages = ({ pathname }: URL) => pathname.endsWith('/messages');
   await page.route(isMessages, async (route) => {
@@ -354,7 +356,7 @@ test.describe('화면 서버를 거친 조각', () => {
 for (const viewport of [PHONE, PC]) {
   test(`초안 작업실 ${viewport.width}px · 템플릿에서 장면 수정까지`, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await logIn(page);
+    await openLoggedIn(page);
     const slug = newSlug();
     const channelName = await createChannel(page, slug);
     await page.getByRole('link', { name: `${channelName} GPT 작업실` }).click();
@@ -424,7 +426,7 @@ for (const viewport of [PHONE, PC]) {
 
 test('초안 작업실에서 말투가 바뀌면 비교하고 전송 응답이 유실돼도 한 번만 접수한다', async ({ page }) => {
   const posts = countPosts(page);
-  await logIn(page);
+  await openLoggedIn(page);
   await startConversation(page);
   await page.getByRole('link', { name: '대화 목록' }).click();
   await expect(page).toHaveURL(/\/channels\/conversations\?id=/);
