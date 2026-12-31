@@ -18,9 +18,13 @@ import foundry.domainlayer.conversation.domain.model.AnswerReason
 import foundry.domainlayer.conversation.domain.model.AnswerState
 import foundry.domainlayer.conversation.domain.model.ImportedFrom
 import foundry.domainlayer.discovery.domain.model.CandidateStatus
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceFinding
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
 import foundry.domainlayer.discovery.domain.model.PickOutcome
 import foundry.domainlayer.discovery.domain.model.ScoreItem
 import foundry.domainlayer.discovery.domain.model.SignalKind
+import foundry.domainlayer.discovery.domain.model.VerificationStatus
 import foundry.domainlayer.job.application.service.PauseReason
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.notification.domain.model.NotificationKind
@@ -82,6 +86,11 @@ class OpenApiContractTest @Autowired constructor(
             "SignalKind" to SignalKind.entries,
             "ScoreItem" to ScoreItem.entries,
             "PickOutcome" to PickOutcome.entries,
+            "ClaimType" to ClaimType.entries,
+            "EvidenceRelation" to EvidenceRelation.entries,
+            "EvidenceFinding" to EvidenceFinding.entries,
+            "VerificationStatus" to VerificationStatus.entries,
+            "ResearchEvidence/properties/provider" to PageProvider.entries,
             "ApprovalRequest/properties/decision" to ApprovalDecision.entries,
             "ScriptDecision/properties/decision" to ApprovalDecision.entries,
         )

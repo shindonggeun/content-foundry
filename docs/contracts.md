@@ -179,6 +179,7 @@
 | 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
+| 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
 | 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`와 `contentId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
@@ -643,6 +644,15 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - 수집이 끝나면 `dailyTopicCount`만큼 고른다. 확인을 기다리는 것이 3건이면 고르지 않고 `WAITING_LIMIT`, 고를 후보가 없으면 `NO_CANDIDATE`, 더 늦은 날짜의 실행이 이미 있으면 `SUPERSEDED`다.
 - 확인을 기다리는 것은 `AWAITING_SCRIPT_REVIEW`, `REVIEW_REQUIRED`, `PUBLISH_APPROVAL_REQUIRED`인 콘텐츠와, 선택했지만 아직 콘텐츠가 없는 후보를 더한 수다. 뒤의 것을 세지 않으면 조사(#48)가 생기기 전까지 주제가 날마다 쌓인다. 사람의 선택은 이 수로 막지 않는다.
 - 사람이 접수한 실행은 모으기만 하고 고르지 않는다.
+
+### 조사 결과 조회
+
+`GET /api/v1/topics/{id}/research`는 저장된 조사 회차 하나를 읽는다(#48). 조사를 시작하거나 근거를 승인하지 않는다. 채널의 모든 멤버가 볼 수 있고, 주제가 없거나 멤버가 아니면 같은 404다.
+
+- `researchRevision`이 없으면 가장 최근 회차다. 없는 회차는 404, 1 이상의 정수가 아니면 400이다. 조사한 적이 없는 주제를 회차 없이 읽으면 200이고 `latestRevision`과 `research`가 null이다.
+- `verificationStatus`는 저장하지 않는다. 조회한 시각(`checkedAt`)에 [판정 순서](claim-evidence-validation.md#판정-순서)로 계산하므로, 근거가 만료되면 같은 회차도 다음 조회부터 달라진다. 모델이 제안한 상태는 쓰지 않는다.
+- `relation`은 제출한 관계이고 `review.finding`은 검토한 결과다. 둘은 다를 수 있다. 검토한 기록이 없으면 `review`가 null이다.
+- `url`, `provider`, `versionNo`, `fetchedAt`은 저장된 원문 버전의 값이다. 가짜 원문은 `provider`가 `FAKE`다. 원문의 본문은 응답에 없다.
 
 ## Kafka envelope
 

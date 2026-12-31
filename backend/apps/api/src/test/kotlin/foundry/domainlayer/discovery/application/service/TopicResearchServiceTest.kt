@@ -1,0 +1,193 @@
+package foundry.domainlayer.discovery.application.service
+
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.auth.domain.model.MfaStatus
+import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.discovery.adapter.`in`.web.TopicResearchController
+import foundry.domainlayer.discovery.application.port.out.ResearchReader
+import foundry.domainlayer.discovery.application.port.out.SourcePage
+import foundry.domainlayer.discovery.domain.model.Claim
+import foundry.domainlayer.discovery.domain.model.ClaimEvidence
+import foundry.domainlayer.discovery.domain.model.ClaimPack
+import foundry.domainlayer.discovery.domain.model.ClaimSubject
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceFinding
+import foundry.domainlayer.discovery.domain.model.EvidenceKey
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
+import foundry.domainlayer.discovery.domain.model.SourceReview
+import foundry.domainlayer.discovery.domain.model.SourceVersion
+import foundry.domainlayer.discovery.domain.model.VerificationStatus
+import foundry.domainlayer.search.domain.model.PageProvider
+import foundry.domainlayer.search.domain.model.WebUrl
+import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.domain.model.NewTopic
+import foundry.domainlayer.topic.domain.model.Topic
+import foundry.domainlayer.topic.domain.model.TopicStatus
+import foundry.global.error.ResourceNotFoundException
+import foundry.global.web.InvalidRequestException
+import foundry.support.Contracts
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.UUID
+
+private const val SAVED_URL = "https://example.org/report"
+
+/** DB 없이 회차 고르기와 조회 시각의 판정을 본다. SQL 은 [TopicResearchPostgresTest] 가 본다. */
+class TopicResearchServiceTest {
+    private val now = Instant.parse("2026-12-30T00:00:00Z")
+    private val member = Actor(UUID.randomUUID(), "member", admin = false)
+    private val topic = Topic(UUID.randomUUID(), UUID.randomUUID(), "통신", null, TopicStatus.RESEARCHING, now)
+    private val subject = ClaimSubject(UUID.randomUUID(), 2, "해저 케이블을 수리한다.", "선박", ClaimType.FACT)
+    private val source = UUID.randomUUID()
+
+    private val packs = mutableMapOf<ResearchRevision, ClaimPack>()
+    private val reviews = mutableListOf<SourceReview>()
+    private var provider = PageProvider.HTTP
+
+    private val topics = object : TopicStore {
+        override fun findByMember(topicId: UUID, userId: UUID) =
+            topic.takeIf { topicId == it.id && userId == member.userId }
+
+        override fun insert(id: UUID, channelId: UUID, topic: NewTopic, status: TopicStatus) = error("쓰지 않는다")
+        override fun rejectUnused(topicId: UUID) = error("쓰지 않는다")
+    }
+
+    private val research = object : ResearchReader {
+        override fun latestRevision(channelId: UUID, topicId: UUID) = packs.keys
+            .filter { it.channelId == channelId && it.topicId == topicId }.maxOfOrNull { it.researchRevision }
+
+        override fun findPages(revision: ResearchRevision) = packs.getValue(revision).claims.flatMap { it.evidence }
+            .associate { it.sourceVersionId to SourcePage(SAVED_URL, provider, versionNo = 3, fetchedAt = now) }
+    }
+
+    private fun service(at: Instant = now) = TopicResearchService(
+        topics, research, packs::get,
+        { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } },
+        Clock.fixed(at, ZoneOffset.UTC),
+    )
+
+    private fun get(revisionNo: Int? = null, at: Instant = now) = service(at).get(member, topic.id, revisionNo)
+
+    private fun evidence(url: String? = null, locator: String = "첫 문단") =
+        ClaimEvidence(source, locator, EvidenceRelation.SUPPORTS, url)
+
+    private fun save(number: Int, vararg evidence: ClaimEvidence) {
+        val revision = ResearchRevision(topic.channelId, topic.id, number)
+        packs[revision] = ClaimPack(revision, listOf(Claim(subject, evidence.toList())))
+    }
+
+    private fun review(number: Int, item: ClaimEvidence, expiresAt: Instant? = null) {
+        val saved = SourceVersion(PageProvider.HTTP, checkNotNull(WebUrl.parse(SAVED_URL)), UUID.randomUUID(), superseded = false)
+        reviews += SourceReview(
+            ResearchRevision(topic.channelId, topic.id, number), EvidenceKey(subject, item.sourceVersionId, item.locator),
+            saved, locatorConfirmed = true, rightsConfirmed = true, expiresAt, EvidenceFinding.AUTHORITATIVE,
+        )
+    }
+
+    private fun TopicResearch.claim() = checkNotNull(research).claims.single()
+
+    @Test
+    fun `the latest revision is read unless one is chosen`() {
+        listOf(1, 2, 4).forEach { save(it, evidence()) }
+        assertEquals(4 to 4, get().let { it.latestRevision to it.research?.researchRevision })
+        assertEquals(4 to 1, get(1).let { it.latestRevision to it.research?.researchRevision })
+        listOf(3, 5).forEach { missing -> assertThrows(ResourceNotFoundException::class.java) { get(missing) } }
+    }
+
+    @Test
+    fun `a topic without research is not an error but a chosen revision is missing`() {
+        val result = get()
+        assertEquals(topic.id, result.topicId)
+        assertNull(result.latestRevision)
+        assertNull(result.research)
+        assertThrows(ResourceNotFoundException::class.java) { get(1) }
+    }
+
+    @Test
+    fun `an outsider and an unknown topic get the same refusal`() {
+        save(1, evidence())
+        val outsider = Actor(UUID.randomUUID(), "outsider", admin = true)
+        assertThrows(ResourceNotFoundException::class.java) { service().get(outsider, topic.id, null) }
+        assertThrows(ResourceNotFoundException::class.java) { service().get(member, UUID.randomUUID(), null) }
+    }
+
+    @Test
+    fun `the same revision becomes stale when its evidence expires`() {
+        val item = evidence()
+        val expiry = now.plusSeconds(60)
+        save(1, item)
+        review(1, item, expiresAt = expiry)
+        assertEquals(VerificationStatus.SUPPORTED, get(at = expiry.minusNanos(1)).claim().status)
+        val expired = get(at = expiry)
+        assertEquals(VerificationStatus.STALE, expired.claim().status)
+        assertEquals(expiry, expired.research?.checkedAt)
+    }
+
+    @Test
+    fun `the saved address is shown and a different proposed one is unavailable`() {
+        val item = evidence(url = "https://example.net/proposed")
+        save(1, item)
+        review(1, item)
+        val claim = get().claim()
+        assertEquals(VerificationStatus.UNAVAILABLE, claim.status)
+        assertEquals(SAVED_URL, claim.evidence.single().page.url)
+    }
+
+    @Test
+    fun `evidence without a review keeps its place and claims nothing`() {
+        val checked = evidence(locator = "첫 문단")
+        val unchecked = evidence(locator = "둘째 문단")
+        save(1, unchecked, checked, checked)
+        review(1, checked)
+        val claim = get().claim()
+        assertEquals(VerificationStatus.UNAVAILABLE, claim.status)
+        assertEquals(listOf(false, true, true), claim.evidence.map { it.review != null })
+        assertEquals(listOf("둘째 문단", "첫 문단", "첫 문단"), claim.evidence.map { it.item.locator })
+    }
+
+    @Test
+    fun `a claim without evidence is read as insufficient`() {
+        save(1)
+        assertEquals(VerificationStatus.INSUFFICIENT, get().claim().status)
+        assertEquals(emptyList<CheckedEvidence>(), get().claim().evidence)
+    }
+
+    @Test
+    fun `every shape of the response matches the document`() {
+        assertEquals(emptySet<String>(), violations())
+        save(1, evidence())
+        provider = PageProvider.FAKE
+        assertEquals(emptySet<String>(), violations())
+        provider = PageProvider.HTTP
+        val limited = evidence(locator = "둘째 문단")
+        save(2, evidence(), limited)
+        review(2, evidence())
+        review(2, limited, expiresAt = now.plusSeconds(60))
+        assertEquals(emptySet<String>(), violations())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["", "0", "-1", "+1", "01", "1.0", " 1", "1,2", "2147483648", "latest"])
+    fun `a revision that is not a positive integer is refused`(value: String) {
+        val error = assertThrows(InvalidRequestException::class.java) { respond(value) }
+        assertEquals(listOf("researchRevision"), error.details.map { it.path })
+    }
+
+    private fun violations() = Contracts.violations(
+        Contracts.openApiSchema("TopicResearch"),
+        Contracts.json.readTree(Contracts.json.writeValueAsString(respond(null))),
+    )
+
+    private fun respond(revision: String?) = TopicResearchController(service()).get(
+        Session(UUID.randomUUID(), member, "", "", now, MfaStatus(enrolled = false, pending = false, verifiedAt = null)),
+        "${topic.id}", revision,
+    )
+}

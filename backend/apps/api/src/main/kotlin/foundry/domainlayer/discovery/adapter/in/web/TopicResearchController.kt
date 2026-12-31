@@ -1,0 +1,110 @@
+package foundry.domainlayer.discovery.adapter.`in`.web
+
+import foundry.domainlayer.auth.domain.model.Session
+import foundry.domainlayer.discovery.application.service.CheckedClaim
+import foundry.domainlayer.discovery.application.service.CheckedEvidence
+import foundry.domainlayer.discovery.application.service.CheckedResearch
+import foundry.domainlayer.discovery.application.service.TopicResearchService
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceFinding
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.SourceReview
+import foundry.domainlayer.discovery.domain.model.VerificationStatus
+import foundry.domainlayer.search.domain.model.PageProvider
+import foundry.global.web.invalid
+import foundry.global.web.parseUuid
+import org.springframework.context.annotation.Profile
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import java.time.Instant
+import java.util.UUID
+
+/** 조사한 적이 없으면 둘 다 null 이다. */
+class TopicResearchResponse(val topicId: UUID, val latestRevision: Int?, val research: ResearchResponse?)
+
+class ResearchResponse(val researchRevision: Int, val checkedAt: Instant, val claims: List<ResearchClaimResponse>)
+
+class ResearchClaimResponse(
+    val claimId: UUID,
+    val version: Int,
+    val statement: String,
+    val scope: String,
+    val type: ClaimType,
+    val verificationStatus: VerificationStatus,
+    val evidence: List<ResearchEvidenceResponse>,
+)
+
+/** [url] 부터는 근거가 제안한 값이 아니라 저장된 원문 버전의 값이다. */
+class ResearchEvidenceResponse(
+    val sourceVersionId: UUID,
+    val locator: String,
+    val relation: EvidenceRelation,
+    val url: String,
+    val provider: PageProvider,
+    val versionNo: Int,
+    val fetchedAt: Instant,
+    val review: EvidenceReviewResponse?,
+)
+
+class EvidenceReviewResponse(
+    val finding: EvidenceFinding,
+    val locatorConfirmed: Boolean,
+    val rightsConfirmed: Boolean,
+    val superseded: Boolean,
+    val originId: UUID,
+    val expiresAt: Instant?,
+)
+
+@RestController
+@Profile("api")
+class TopicResearchController(private val service: TopicResearchService) {
+    @GetMapping("/api/v1/topics/{topicId}/research")
+    fun get(
+        @AuthenticationPrincipal session: Session,
+        @PathVariable topicId: String,
+        @RequestParam(required = false) researchRevision: String?,
+    ): TopicResearchResponse {
+        val topic = parseUuid("topicId", topicId)
+        val result = service.get(session.actor, topic, researchRevision?.let(::parseRevision))
+        return TopicResearchResponse(result.topicId, result.latestRevision, result.research?.toResponse())
+    }
+
+    /** +1 이나 01 은 받지 않는다. */
+    private fun parseRevision(value: String): Int =
+        value.toIntOrNull()?.takeIf { it >= 1 && "$it" == value } ?: invalid("researchRevision", "1 이상의 정수여야 합니다")
+
+    private fun CheckedResearch.toResponse() = ResearchResponse(researchRevision, checkedAt, claims.map { it.toResponse() })
+
+    private fun CheckedClaim.toResponse() = ResearchClaimResponse(
+        claimId = subject.claimId,
+        version = subject.version,
+        statement = subject.statement,
+        scope = subject.scope,
+        type = subject.type,
+        verificationStatus = status,
+        evidence = evidence.map { it.toResponse() },
+    )
+
+    private fun CheckedEvidence.toResponse() = ResearchEvidenceResponse(
+        sourceVersionId = item.sourceVersionId,
+        locator = item.locator,
+        relation = item.relation,
+        url = page.url,
+        provider = page.provider,
+        versionNo = page.versionNo,
+        fetchedAt = page.fetchedAt,
+        review = review?.toResponse(),
+    )
+
+    private fun SourceReview.toResponse() = EvidenceReviewResponse(
+        finding = finding,
+        locatorConfirmed = locatorConfirmed,
+        rightsConfirmed = rightsConfirmed,
+        superseded = source.superseded,
+        originId = source.originId,
+        expiresAt = expiresAt,
+    )
+}
