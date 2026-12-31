@@ -23,7 +23,7 @@ import {
   acceptedOf, changesOf, clipOf, EVIDENCE, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TOPIC, withAccepted, type Read, type Seen,
 } from './first-review-data';
 import { clipKey, ReviewScenes, type Clips } from './first-review-scenes';
-import { statuses } from './progress';
+import { RenderProgress, useLiveRender } from './render-progress';
 import { readNow, SettingsLink } from './script-review';
 
 export function FirstReviewView() {
@@ -201,6 +201,11 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const isReady = useRef(ready);
   useEffect(() => void (isReady.current = ready));
   const focus = useKeptFocus();
+  const live = useLiveRender(render, sending, refresh);
+  useEffect(() => {
+    // 다른 화면이 진행 자리로 이었을 때 그 자리는 이제야 생긴다
+    if (window.location.hash === '#approval') document.getElementById('approval')?.focus();
+  }, []);
 
   async function readTarget() {
     await readNow(client, query);
@@ -339,8 +344,10 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             <button type="button" className={button} onClick={refresh}>다시 읽기</button>
           </>
         )}
+        {live.ended && !behind && <p>{failed ? '작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. 아래는 그 전의 상태입니다.' : '작업이 끝나거나 멈춰 결과를 읽고 있습니다.'}</p>}
+        {live.job && !behind && <RenderProgress job={live.job} read={read} stale={live.unread} />}
         {accepted && !behind && (
-          <p>{accepted === 'FINISHED' ? '완성본이 있고 2차 확인을 기다립니다. 지금 다시 접수할 것은 없습니다.' : '접수된 제작의 완성본을 만들고 있습니다. 끝나거나 멈출 때까지 다시 접수할 것은 없습니다.'}</p>
+          <p>{accepted === 'FINISHED' ? '지금 다시 접수할 것은 없습니다.' : '끝나거나 멈출 때까지 다시 접수할 것은 없습니다. 바뀐 상태는 이 화면에 저절로 보입니다.'}</p>
         )}
         {!accepted && !behind && target && <Previous read={read} />}
         {jobId && <Link href={`/jobs/view?id=${jobId}`} className={button}>합성 작업 보기</Link>}
@@ -466,19 +473,16 @@ function Confirmation({ review, read }: { review: FirstReview; read: Read }) {
 
 const REUSED = '앞의 제작이 진행 중이거나 완성됐고 지금도 유효하면 서버가 새로 만들지 않고 그 제작을 알려 줍니다.';
 
-/** 접수된 것으로 보지 않을 때 앞에서 접수한 것. */
+/** 접수된 것으로 보지 않을 때, 앞에서 접수한 작업의 상태 말고 접수하기 전에 알 것. */
 function Previous({ read }: { read: Read }) {
   const { render, target } = read;
   const standing = standingOf(read);
-  if (render === null && standing === null) return null;
+  if (standing === 'STALE' || (render === null && standing === null)) return null;
   return (
     <p>
       {[
         render === undefined ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
-          : render === null ? '앞에서 접수한 합성 작업을 찾지 못했습니다.'
-          : `앞에서 접수한 합성 작업이 있습니다. 상태는 ‘${statuses[render.status] ?? render.status}’입니다.`,
-        standing === 'STALE' && '접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다.',
-        standing === 'UNKNOWN' && render && '지금의 근거 승인으로 접수한 것인지는 알 수 없습니다.',
+          : render === null && '앞에서 접수한 합성 작업을 찾지 못했습니다.',
         standing === 'UNKNOWN' ? REUSED : render && target!.review.problems.length === 0 && '다시 접수하면 새 작업이 생깁니다.',
       ].filter(Boolean).join(' ')}
     </p>

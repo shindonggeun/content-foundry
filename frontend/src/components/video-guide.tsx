@@ -9,6 +9,7 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
   const jobs = `/channels/jobs?id=${channelId}`;
   const draft = `/channels/conversations?id=${channelId}&draft=1&content=${contentId}`;
   const check = (step: Step, note: string): Guide => ({ step, note, label: '작업 내역 확인', href: jobs });
+  const making = { step: '영상 제작 중' as const, label: '진행 상황 확인', href: `/contents/first-review?id=${contentId}#approval` };
   switch (state) {
     case 'DRAFT':
     case 'RESEARCH_READY':
@@ -30,9 +31,9 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
     case 'ASSETS_PENDING':
       return check('영상 제작 준비', '대본을 승인했습니다. 영상에 필요한 파일을 준비하는 단계입니다. 대본 승인만으로 시작되는 작업은 없습니다.');
     case 'RENDER_READY':
-      return check('영상 제작 중', '장면을 합칠 준비가 끝났습니다. 영상 제작이 시작됐는지 확인하세요.');
+      return { ...making, note: '완성본 제작을 접수했습니다. 합성이 시작됐는지, 멈췄으면 무엇을 해야 하는지 확인하세요.' };
     case 'RENDERING':
-      return check('영상 제작 중', '장면을 한 편의 영상으로 합치고 있습니다. 작업이 끝날 때까지 기다리거나 진행 상황을 확인하세요.');
+      return { ...making, note: '장면을 한 편의 영상으로 합치는 단계입니다. 합성이 멈춰도 이 상태로 남으니 진행 상황을 확인하세요.' };
     case 'REVIEW_REQUIRED':
       return check('영상 검수', '완성된 영상을 확인할 차례입니다. 영상 검수 화면은 아직 제공되지 않습니다. 먼저 제작 결과를 확인하세요.');
     case 'APPROVED':

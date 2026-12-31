@@ -1,0 +1,213 @@
+import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useEffect, useEffectEvent, useState } from 'react';
+import type { ContentState } from '@/api/contents';
+import { denied, getJob, type Job } from '@/api/jobs';
+import { localTime } from '@/components/file-parts';
+import { Meta } from '@/components/meta';
+import { button } from '@/components/styles';
+import { useSession } from '@/session/auth-gate';
+import { MOVING, standingOf, type Read } from './first-review-data';
+import { statuses } from './progress';
+
+/** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
+type Reason = { why: string; todo: 'REACCEPT' | 'REVIEW' | 'REPORT' | 'SCENE' | 'FILE' | 'RETRY'; ask?: string };
+
+/** 합성 작업의 오류 코드. 뜻은 서버의 FinalRenderHandler, VideoRenders, ProductionStop 과 작업의 공통 코드에서 왔다. */
+export const RENDER_REASONS: Record<string, Reason> = {
+  APPROVAL_STALE: {
+    why: '접수할 때의 대본 승인이 유효하지 않습니다. 대본을 새로 저장했거나, 반려하거나 다시 승인했거나, 대본에 연결한 근거의 승인이 바뀌었습니다.', todo: 'REACCEPT',
+  },
+  PRODUCTION_SUPERSEDED: {
+    why: '새로 접수한 것이 있거나, 접수한 뒤 주제, 근거, 제작의 승인이나 장면 영상이 바뀌어 이 제작을 더 만들지 않습니다.', todo: 'REACCEPT',
+  },
+  RENDER_PRODUCTION_INVALID: { why: '작업이 가리키는 제작을 찾지 못했습니다. 앱의 결함일 수 있습니다.', todo: 'REPORT' },
+  TIMELINE_REJECTED: { why: '대본과 연결한 장면 영상으로 완성본의 배치를 만들 수 없습니다.', todo: 'REVIEW' },
+  RENDER_INPUT_REJECTED: {
+    why: '장면 영상이나 자막이 조건에 맞지 않아 합성하기 전에 거절됐습니다. 영상이 장면보다 짧거나, 목소리가 없거나 잘리거나, 자막이 넘칠 때 그렇습니다. 앱의 결함일 수도 있습니다.',
+    todo: 'SCENE',
+  },
+  RENDER_CHECK_FAILED: {
+    why: '만든 영상이 검사를 통과하지 못해 저장하지 않았습니다. 소리가 없거나 너무 크거나, 검은 화면이 길거나, 자막이 넘칠 때 그렇습니다. 앱의 결함일 수도 있습니다.',
+    todo: 'SCENE',
+  },
+  RENDER_INPUT_CORRUPTED: { why: '저장소의 장면 영상이 없어졌거나 저장할 때와 다릅니다.', todo: 'FILE' },
+  RENDER_TIMEOUT: { why: '합성이 제한 시간 안에 끝나지 않았습니다.', todo: 'RETRY', ask: '합성하는 서버의 부하를' },
+  RENDER_MEMORY_EXCEEDED: { why: '합성이 메모리 한도를 넘었습니다.', todo: 'RETRY', ask: '합성하는 서버의 메모리를' },
+  RENDER_DISK_FULL: { why: '합성하는 서버의 디스크 공간이 모자라거나 작업 폴더에 쓰지 못했습니다.', todo: 'RETRY', ask: '합성하는 서버의 디스크를' },
+  RENDER_STORAGE_UNAVAILABLE: { why: '파일 저장소에서 읽거나 저장하지 못했습니다.', todo: 'RETRY', ask: '파일 저장소를' },
+  RENDER_DATABASE_UNAVAILABLE: { why: '데이터베이스에서 장면 영상의 기록을 읽지 못했습니다.', todo: 'RETRY' },
+  RENDER_NOT_SAVED: { why: '만든 영상을 저장소에 올렸지만 완성본으로 적지 못했습니다. 다시 실행하면 올린 영상을 씁니다.', todo: 'RETRY' },
+  RENDER_STORED_BY_ANOTHER_RUN: { why: '다른 실행과 저장이 겹쳐 완성본을 저장하지 못했습니다.', todo: 'RETRY' },
+  RENDER_FAILED: { why: '합성이 끝까지 되지 않았습니다. 자세한 이유는 작업에 남지 않습니다.', todo: 'RETRY', ask: 'worker의 로그를' },
+  UNCLASSIFIED_ERROR: { why: '서버가 분류하지 못한 오류로 멈췄습니다.', todo: 'RETRY', ask: 'worker의 로그를' },
+  LEASE_EXPIRED: { why: 'worker가 도중에 멈췄거나 연결이 끊겨 결과를 적지 못했습니다.', todo: 'RETRY', ask: 'worker가 떠 있는지와 로그를' },
+};
+
+const BEFORE: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY', 'AWAITING_SCRIPT_REVIEW', 'ASSETS_PENDING'];
+
+/** 작업이 지금 내용의 것인지. CHANGED 면 그대로는 완성되지 않아 재시도할 것이 없다. */
+function fitOf(job: Job, read: Read) {
+  const { content: { state, currentRevision }, render, refusal, target } = read;
+  if (render && render.jobId !== job.jobId) return 'NEWER';
+  if (BEFORE.includes(state) || refusal?.code === 'APPROVAL_STALE' || currentRevision?.revisionId !== job.revisionId) return 'CHANGED';
+  const standing = standingOf(read);
+  if (standing || !target) return standing;
+  const { topic, evidence, script, production, problems } = target.review;
+  return problems.length > 0 || [topic, evidence, script, production].some(({ approvalId }) => approvalId === null) ? 'CHANGED' : null;
+}
+
+type Props = {
+  job: Job;
+  /** 1차 확인에서 읽은 것. undefined 면 읽는 중이고 null 이면 읽지 못했다. */
+  read: Read | null | undefined;
+  /** 작업의 지금 상태를 읽지 못했다. */
+  stale: boolean;
+  onJobPage?: boolean;
+};
+
+/** 합성 작업의 상태, 멈춘 이유와 할 일. 완성됐는지는 작업의 상태가 아니라 콘텐츠의 상태로 말한다. */
+export function RenderProgress({ job, read, stale, onJobPage = false }: Props) {
+  const { status, lastErrorCode, attempts, contentId } = job;
+  const fit = read ? fitOf(job, read) : null;
+  const made = status === 'SUCCEEDED' || (fit !== 'NEWER' && read?.content.state === 'REVIEW_REQUIRED');
+  const attempt = attempts.at(-1);
+  const waitsAgain = status === 'READY' && attempt !== undefined;
+  // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
+  const code = !made && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
+  const { lines, scenes } = explain(job, fit, made, read === undefined, onJobPage);
+  const name = statuses[status] ?? status;
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-4 wrap-anywhere">
+      {stale && <p className="text-danger">작업의 지금 상태를 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.</p>}
+      {/* 상태가 바뀔 때만 글이 바뀌어 한 번만 낭독된다 */}
+      <p role="status" className="font-semibold">
+        {fit === 'STALE' ? '앞의 제작을 쓸 수 없습니다' : made ? '완성본이 있습니다' : `합성 작업 · ${name}`}
+      </p>
+      <Meta items={[
+        (fit === 'STALE' || made) && !onJobPage && status !== 'SUCCEEDED' && fit !== 'FINISHED' && `작업 상태 ${name}`,
+        `접수 ${localTime(job.createdAt)}`,
+        status === 'RUNNING' && attempt && `${attempt.attemptNo}번째 시도`,
+        status === 'RUNNING' && attempt && `시작 ${localTime(attempt.startedAt)}`,
+        waitsAgain && `다시 기다리기 시작 ${localTime(job.updatedAt)}`,
+        code && `오류 코드 ${code}`,
+        // 관리자가 로그에서 찾을 때 쓴다. 작업 화면은 따로 보인다
+        !onJobPage && !made && !MOVING.includes(status) && `작업 ID ${job.jobId}`,
+      ]} />
+      {lines.map((line) => line && <p key={line}>{line}</p>)}
+      {scenes && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
+      {fit === 'NEWER' && <Link href={`/jobs/view?id=${read!.render!.jobId}`} className={button}>새 합성 작업 보기</Link>}
+      {onJobPage && contentId && <Link href={`/contents/first-review?id=${contentId}#approval`} className={button}>1차 확인 열기</Link>}
+    </div>
+  );
+}
+
+const NO_SCREEN = '완성본을 보는 화면은 아직 없습니다.';
+
+function explain(job: Job, fit: ReturnType<typeof fitOf>, made: boolean, loading: boolean, onJobPage: boolean): { lines: (string | false)[]; scenes?: boolean } {
+  const { status, lastErrorCode, nextRunAt } = job;
+  const moving = MOVING.includes(status);
+  const here = onJobPage ? '1차 확인에서' : '이 화면에서';
+  const reaccept = `${here} 지금 내용을 확인하고 다시 접수하세요.`;
+  const reason = lastErrorCode !== null && Object.hasOwn(RENDER_REASONS, lastErrorCode) ? RENDER_REASONS[lastErrorCode]! : null;
+  const why = reason?.why ?? (lastErrorCode === null ? '멈춘 이유가 적혀 있지 않습니다.' : `이 화면이 모르는 이유입니다: ${lastErrorCode}`);
+  const stopped = status === 'FAILED' || status === 'BLOCKED';
+
+  if (fit === 'NEWER') {
+    return { lines: [
+      stopped && why,
+      `이 작업 뒤에 새로 접수한 합성 작업이 있습니다.${status === 'FAILED' ? ' 이 작업은 재시도해도 완성본을 새로 만들지 않고 물러납니다.' : ''}`,
+    ] };
+  }
+  if (fit === 'STALE') {
+    return { lines: [
+      '접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다. 다시 접수하면 새 작업이 생깁니다.',
+      moving && '작업이 진행 중으로 보여도 완성본을 저장하지 않고 곧 멈춥니다.',
+      made && '이미 만든 완성본도 지금 내용의 것이 아닙니다.',
+      onJobPage && reaccept,
+    ] };
+  }
+  if (made) {
+    const after = !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.';
+    if (fit === 'CHANGED') return { lines: [`완성본을 만든 뒤 내용이나 승인이 바뀌었습니다. 지금 내용의 완성본이 필요하면 ${reaccept}`] };
+    if (fit === 'FINISHED') return { lines: [`완성본이 있고 2차 확인을 기다립니다. ${NO_SCREEN}`, after] };
+    return { lines: [`${loading ? '' : '지금 내용으로 만든 것인지는 확인하지 못했습니다. '}${NO_SCREEN}`, after] };
+  }
+  if (moving) {
+    const doubt = fit === 'CHANGED'
+      ? `접수한 뒤 내용이나 승인이 바뀌었거나 승인할 수 없는 이유가 생겼습니다. 이 작업은 완성본을 저장하지 않고 멈출 수 있습니다. ${reaccept}`
+      : fit === 'UNKNOWN' && '지금 내용으로 접수한 것인지 확인하지 못했습니다. 아니면 완성본을 저장하지 않고 멈춥니다.';
+    switch (status) {
+      case 'RUNNING': return { lines: [doubt, '완성본을 만들고 있습니다. 얼마나 남았는지는 서버가 알려 주지 않습니다.'] };
+      case 'RETRY_WAIT': return { lines: [
+        doubt, `직전 시도가 멈췄습니다. ${why}`,
+        `${nextRunAt ? `${localTime(nextRunAt)}에 ` : ''}자동으로 다시 실행합니다. 지금 할 일은 없습니다. 그 시각이 한참 지나도 그대로면 서버 관리자에게 알려 주세요.`,
+      ] };
+      case 'READY': return { lines: [
+        doubt, job.attempts.length > 0 && lastErrorCode !== null && `직전 시도가 멈췄습니다. ${why}`,
+        '합성을 맡은 worker가 아직 이 작업을 받지 않았습니다. 다른 작업을 하고 있으면 끝날 때까지 기다립니다.',
+        '오래 그대로면 서버 관리자에게 합성을 맡은 worker가 떠 있는지, 제작을 멈춰 두었는지 확인해 달라고 하세요.',
+      ] };
+      default: return { lines: [doubt, '먼저 끝나야 하는 작업을 기다립니다.'] };
+    }
+  }
+  if (status === 'CANCELLED') {
+    return { lines: [`사람이 취소했거나 다시 접수하면서 취소됐습니다. 이 작업은 완성본을 만들지 않습니다. 완성본이 필요하면 ${reaccept}`] };
+  }
+  if (!stopped) return { lines: ['합성 작업에서는 쓰지 않는 상태입니다. 서버 관리자에게 작업 ID와 이 상태를 알려 주세요.'] };
+  // 완성본이 이미 있을 수 있다. 읽기 전에 할 일을 재촉하지 않는다
+  if (loading) return { lines: [why, '지금 할 일을 확인하고 있습니다.'] };
+  if (fit === 'CHANGED') {
+    return { lines: [why, `지금 내용으로는 이 작업을 이어서 할 수 없습니다. ${status === 'FAILED' ? '재시도하지 말고 ' : ''}${reaccept}`] };
+  }
+  switch (reason?.todo) {
+    case 'REACCEPT': return { lines: [why, reaccept] };
+    case 'REVIEW': return { lines: [
+      why, `${here} 승인할 수 없는 이유와 장면을 확인해 고친 뒤 다시 접수하세요. 이유가 보이지 않으면 서버 관리자에게 작업 ID를 알려 주세요.`,
+    ] };
+    case 'REPORT': return { lines: [why, `서버 관리자에게 작업 ID를 알리고, ${reaccept}`] };
+    case 'SCENE': return { scenes: true, lines: [
+      why, '어느 장면이 왜 거절됐는지는 작업에 남지 않고 worker의 로그에만 있습니다. 서버 관리자에게 작업 ID로 찾아 달라고 하세요.',
+      `그 장면의 영상이나 자막을 고친 뒤 ${here} 다시 접수하세요. 그대로 다시 하면 같은 이유로 멈춥니다. 자막을 고치면 대본의 새 버전이 되어 대본 승인부터 다시 받습니다.`,
+    ] };
+    case 'FILE': return { scenes: true, lines: [
+      why, '어느 장면인지는 작업에 남지 않습니다. 서버 관리자에게 저장소의 파일을 확인해 달라고 하세요.',
+      `그 장면의 영상을 다시 올려 연결한 뒤 ${here} 다시 접수하세요. 그대로 다시 하면 같은 이유로 멈춥니다.`,
+    ] };
+    case 'RETRY': return { lines: [
+      why, `자동 재시도를 다 썼습니다. ${reason.ask ? `서버 관리자에게 ${reason.ask} 확인해 달라고 한 뒤 ` : '잠시 뒤 '}${onJobPage ? '아래에서' : '합성 작업 화면에서'} 재시도하세요.`,
+      `그사이 승인한 내용이 바뀌었으면 재시도해도 멈춥니다. 그때는 ${here} 다시 접수하세요.`,
+    ] };
+    default: return { lines: [why, '무엇을 해야 하는지는 알 수 없습니다. 서버 관리자에게 작업 ID와 오류 코드를 알려 주세요.'] };
+  }
+}
+
+/**
+ * 진행 중인 작업 하나만 다시 읽는다. 1차 확인 전체는 요청이 여러 개라, 작업이 끝나거나 멈췄을 때 refresh 로 한 번 읽는다.
+ * 화면이 감춰진 동안에는 묻지 않는다. ended 면 끝났지만 아직 전체를 다시 읽지 못했다. 그동안은 앞의 상태를 보인다.
+ */
+export function useLiveRender(render: Job | null | undefined, paused: boolean, refresh: () => void) {
+  const { user } = useSession();
+  const moving = !!render && MOVING.includes(render.status);
+  const { data, error } = useQuery({
+    queryKey: ['job', user.userId, render?.jobId],
+    queryFn: ({ signal }) => getJob(render!.jobId, signal),
+    enabled: ({ state }) => moving && !paused && !denied(state.error),
+    gcTime: 0,
+    refetchInterval: 5000,
+  });
+  const latest = moving && data && Date.parse(data.updatedAt) >= Date.parse(render.updatedAt) ? data : null;
+  const ended = latest !== null && !MOVING.includes(latest.status);
+  // 끝난 것을 안 뒤 전체를 읽을 때까지 처음 읽은 상태로 돌아가지 않는다
+  const [shown, setShown] = useState<Job | null>(null);
+  if (latest && !ended && latest !== shown) setShown(latest);
+  const gone = moving && denied(error);
+  // 승인을 보내는 동안은 읽지 않는다. 응답을 받으면 화면이 전체를 다시 읽는다
+  const reread = useEffectEvent(() => {
+    if (!paused) refresh();
+  });
+  useEffect(() => {
+    if (ended || gone) reread();
+  }, [ended, gone]);
+  return { job: !ended ? latest ?? render : shown?.jobId === latest.jobId ? shown : render, ended, unread: moving && error !== null };
+}
