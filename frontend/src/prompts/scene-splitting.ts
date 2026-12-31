@@ -1,7 +1,8 @@
 import type { Edit } from '@/api/revisions';
 
 // 표제와 원래 한 문장이었던 경계는 편집기에만 둔다.
-export type Marker = { label: string; continuation?: boolean; captionJoin?: 'direct' | 'generated' };
+// autoCaption 은 자막이 아직 내레이션에서 만든 초안이라는 표시다. 자막을 직접 고치면 지운다.
+export type Marker = { label: string; continuation?: boolean; captionJoin?: 'direct' | 'generated'; autoCaption?: boolean };
 export type Frame = { scenes: Edit['scenes']; markers: Marker[] };
 
 const numbered = /^장면[ \t]*\d+(?:[ \t.:：·–—-]|$)/u;
@@ -65,9 +66,14 @@ export function plainSections(text: string, fallbackTitle: string) {
   return result(parts);
 }
 
-// 제작안 미리보기와 같은 속도와 쉼 기준이다. 사용자가 입력한 길이는 바꾸지 않는다.
+// 제작안 미리보기와 같은 속도와 쉼 기준이다.
 export function readingTenths(text: string) {
   return [...text.replace(/\s/gu, '')].length * 2 + (text.match(/[.,!?;:…。，！？；：]/gu)?.length ?? 0) * 3;
+}
+
+/** 처음 넣을 장면 길이. 서버가 받는 60초를 넘지 않고, 너무 짧은 장면은 1초로 둔다. */
+export function suggestedDurationMs(text: string) {
+  return text.trim() ? Math.min(60_000, Math.max(1000, readingTenths(text) * 100)) : 5000;
 }
 
 /** 긴 글에서 가운데에 가까운 문단 또는 문장 끝을 제안한다. 공백도 양쪽 중 하나에 남긴다. */
@@ -89,6 +95,8 @@ export function spliceFrame(frame: Frame, index: number, count: number, scenes: 
   result.scenes.splice(index, count, ...scenes);
   result.markers.splice(index, count, ...markers);
   // 삭제한 장면의 뒷조각은 앞의 다른 장면과 이어진 문장이 아니다.
-  if (!scenes.length && result.markers[index]) result.markers[index] = { label: result.markers[index].label };
+  if (!scenes.length && result.markers[index]) {
+    result.markers[index] = { ...result.markers[index], continuation: undefined, captionJoin: undefined };
+  }
   return result;
 }

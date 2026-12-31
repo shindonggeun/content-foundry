@@ -336,6 +336,7 @@ for (const width of [360, 1280]) {
     const title = page.getByRole('textbox', { name: '대본 제목', exact: true });
     const narration = page.getByRole('textbox', { name: '내레이션', exact: true });
     const caption = page.getByRole('textbox', { name: '자막', exact: true });
+    const details = page.getByText('자막·길이 조정', { exact: true });
     const toggle = page.getByRole('button', { name: '이전 요청과 양식 참고' });
     const conversation = page.getByRole('combobox', { name: '참고할 대화' });
     const request = page.getByRole('combobox', { name: '이전 요청' });
@@ -350,6 +351,7 @@ for (const width of [360, 1280]) {
     await page.getByRole('button', { name: '다음 · 장면 검토하기' }).click();
     await title.fill('고친 제목');
     await narration.fill('고친 문장');
+    await details.click();
     await caption.fill('고친 자막');
     const expectDraft = async () => {
       await expect(raw).toHaveValue(original);
@@ -391,6 +393,8 @@ for (const width of [360, 1280]) {
     await expect(narration).toHaveValue('별을 봅니다.');
     await expectNoOverflow(page);
     await picker.selectOption(contents[0].contentId);
+    await expect(narration).toHaveValue('고친 문장');
+    await details.click();
     await expectDraft();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(unexpected).toEqual([]);

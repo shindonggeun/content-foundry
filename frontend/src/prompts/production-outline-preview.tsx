@@ -49,7 +49,7 @@ export function ProductionOutlinePreview({ outline, disabled, onReview, resume, 
           return missing.length > 0 && <li key={index}>장면 {scene.number} · {missing.join(', ')}</li>;
         })}
       </ul>
-      <p className="text-sm">다음 단계에서 빠진 시간은 길이(ms)로 입력하세요. 새로 쓴 내레이션은 자막 초안에도 반영됩니다.
+      <p className="text-sm">다음 단계에서 빠진 시간은 장면 길이(초)에 입력하세요. 새로 쓴 내레이션은 자막 초안에도 반영됩니다.
         원문은 그대로 남습니다.</p>
     </div>}
     {titles.length > 0 && <div>

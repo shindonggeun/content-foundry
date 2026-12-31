@@ -59,7 +59,7 @@ export function validation(body: Edit) {
       if (text != null) check(text, `장면 ${i + 1} · ${label}`, max);
     }
     if (!Number.isInteger(s.durationMs) || s.durationMs < 1 || s.durationMs > 60000)
-      errors.push(`장면 ${i + 1}의 길이는 1~60,000밀리초 사이의 정수로 입력하세요.`);
+      errors.push(`장면 ${i + 1}의 길이는 0.001~60초(1~60,000밀리초) 사이로 입력하세요.`);
   });
   if (new TextEncoder().encode(JSON.stringify(body)).length > 1048576) errors.push('전체 내용이 1MiB를 넘습니다. 글을 줄여 주세요.');
   return errors;

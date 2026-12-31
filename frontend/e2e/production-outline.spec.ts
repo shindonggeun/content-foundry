@@ -81,6 +81,9 @@ for (const width of [360, 1280]) {
     await expect(title).toHaveCount(1);
     await expect(title).toBeFocused();
     await expect(title).toHaveValue('우주에서 바라본 지구');
+    const firstScene = page.getByRole('group', { name: '장면 1', exact: true });
+    await expect(firstScene.getByText('장면 길이 8초')).toBeVisible();
+    await expect(firstScene.getByRole('textbox')).toHaveCount(1);
     await title.fill('내가 정한 제목');
     await page.reload();
     await expect(raw).toHaveValue(outline);
