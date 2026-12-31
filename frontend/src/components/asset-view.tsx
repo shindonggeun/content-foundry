@@ -11,6 +11,7 @@ import { getSceneVideos, linkSceneVideo, type VideoInput } from '@/api/scene-vid
 import { currentCsrfToken, currentUserId } from '@/session/session';
 import { KIND_NAMES } from '@/files/formats';
 import { useSession } from '@/session/auth-gate';
+import { AssetDelete, AssetGone, type Gone } from './asset-delete';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
 import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
@@ -45,6 +46,12 @@ export function AssetView() {
 }
 
 function Details({ assetId }: { assetId: string }) {
+  const [ended, setEnded] = useState<{ gone: Gone; channelId: string } | null>(null);
+  // 지운 뒤에는 조회를 두지 않는다. 다시 읽으면 404 가 결과를 가린다
+  return ended ? <AssetGone {...ended} /> : <Loaded assetId={assetId} onGone={setEnded} />;
+}
+
+function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: Gone; channelId: string }) => void }) {
   const { user } = useSession();
   const { data: asset, error, refetch } = useQuery({
     queryKey: ['asset', user.userId, assetId],
@@ -109,6 +116,7 @@ function Details({ assetId }: { assetId: string }) {
           </div>
         ))}
       </dl>
+      {status === 'READY' && <AssetDelete asset={asset} onGone={(gone) => onGone({ gone, channelId: asset.channelId })} />}
       <Link href={`/channels/files?id=${asset.channelId}`} className={button}>
         이 채널의 파일 보관함
       </Link>

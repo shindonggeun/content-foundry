@@ -60,7 +60,16 @@ export class VideoUploads {
   ) {
     const key = channelId + ':' + hash;
     let slot = this.slots.get(key);
-    let asset = slot?.assetId ? check(await getAsset(slot.assetId, signal)) : null;
+    let asset: Asset | null = null;
+    if (slot?.assetId) {
+      try {
+        asset = check(await getAsset(slot.assetId, signal));
+      } catch (error) {
+        // 올린 뒤 파일 화면에서 지웠다. 같은 접수 키는 지운 파일을 돌려주므로 새로 접수한다.
+        if (!(error instanceof ApiError) || error.code !== 'RESOURCE_NOT_FOUND') throw error;
+        slot = undefined;
+      }
+    }
     if (asset && asset.assetId !== slot?.assetId) throw new ApiError(404, null);
     if (!slot || asset?.status === 'EXPIRED') {
       slot = { key: newKey() };
