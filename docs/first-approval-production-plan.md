@@ -90,7 +90,7 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 | 앞 `round`의 실패한 작업을 사람이 재시도함 | 다음 `round`가 있으면 앞 작업은 `PRODUCTION_SUPERSEDED`로 물러난다 |
 | 제작이 더는 유효하지 않음 | 앞 작업을 취소하고 새 제작을 만든다 |
 
-콘텐츠는 `RENDER_READY`가 된다. 취소하거나 실패한 합성이 남긴 `RENDERING`에서도 접수할 수 있다. 대본은 [검수를 요청](contracts.md#대본-검수-요청)한 뒤부터 받는다. 유효한 대본 승인이 없으면 `ScriptApprovals.record`로 함께 승인하지만, 근거는 따로 승인하고 와야 한다.
+콘텐츠는 `RENDER_READY`가 된다. 취소하거나 실패한 합성이 남긴 `RENDERING`에서도 접수할 수 있다. 대본은 [검수를 요청](contracts.md#대본-검수-요청)한 뒤부터 받는다. 유효한 대본 승인이 없으면 `ScriptApprovals.record`로 함께 승인하지만, 근거는 따로 승인하고 와야 한다. 화면이 본 마지막 대본 결정을 보내면 그 뒤의 반려를 덮지 않는다. 보내지 않으면 비교하지 않는다.
 
 접수부터 완성본까지는 `FirstReviewToVideoTest`가 세 역할을 따로 띄워 잇는다. 시험의 실행기는 가짜이고, 실제 Remotion으로 확인한 결과는 그 PR에 적는다([P3-46](verification-plan.md)).
 

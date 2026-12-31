@@ -3,18 +3,19 @@ package foundry.domainlayer.production.adapter.`in`.web
 import foundry.domainlayer.auth.domain.model.Session
 import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.domainlayer.channel.domain.model.VoiceSource
+import foundry.domainlayer.content.domain.model.SeenDecision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.production.application.service.AcceptedProduction
 import foundry.domainlayer.production.application.service.FirstReviewView
 import foundry.domainlayer.production.application.service.FirstReviews
 import foundry.domainlayer.production.application.service.ReviewedTargets
 import foundry.domainlayer.production.domain.model.ApprovalTarget
-import foundry.domainlayer.production.domain.model.ProductionReview
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
+import foundry.global.web.UUID_TEXT
 import foundry.global.web.idempotencyKey
 import foundry.global.web.parseUuid
 import foundry.global.web.readTextFields
@@ -40,6 +41,10 @@ private val REVISION_NO = IntegerField("revisionNo", 1L..Int.MAX_VALUE)
 private val SCRIPT_HASH = hashField("scriptHash")
 private val PRODUCTION_HASH = hashField("productionHash")
 private val SETTINGS_VERSION = IntegerField("productionSettingsVersion", 1L..Int.MAX_VALUE)
+
+/** null 은 대본의 결정이 없는 것을 봤다는 뜻이라, 보내지 않은 것과 구별한다. */
+private const val NO_DECISION = "null"
+private val LAST_SCRIPT_DECISION_ID = TextField("lastScriptDecisionId", 36..36, UUID_TEXT, required = false, nullText = NO_DECISION)
 
 private fun hashField(name: String) = TextField(name, 64..64, Regex("[0-9a-f]{64}"))
 
@@ -73,6 +78,7 @@ class FirstReviewResponse(
     val captionPresetId: String,
     val scenes: List<ReviewSceneResponse>,
     val problems: List<ReviewProblemResponse>,
+    val lastScriptDecisionId: UUID?,
     val currentProduction: CurrentProductionResponse?,
     val acceptanceEnabled: Boolean,
 )
@@ -98,6 +104,7 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         val key = request.idempotencyKey()
         val body = request.readTextFields(
             TOPIC_HASH, RESEARCH_REVISION, EVIDENCE_HASH, REVISION_NO, SCRIPT_HASH, PRODUCTION_HASH, SETTINGS_VERSION,
+            LAST_SCRIPT_DECISION_ID,
         )
         val reviewed = ReviewedTargets(
             topicHash = body.getValue(TOPIC_HASH.name),
@@ -107,7 +114,11 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
             scriptHash = body.getValue(SCRIPT_HASH.name),
             productionHash = body.getValue(PRODUCTION_HASH.name),
             productionSettingsVersion = body.getValue(SETTINGS_VERSION.name).toInt(),
+            lastScriptDecision = body[LAST_SCRIPT_DECISION_ID.name]?.let { id ->
+                SeenDecision(id.takeUnless { it == NO_DECISION }?.let(UUID::fromString))
+            },
         )
+        // 보내지 않은 필드는 body 에 없어, 그 필드가 생기기 전에 저장한 요청의 해시와 같다
         val hash = requestHash("POST", "/api/v1/contents/$content/first-approvals", body)
         val accepted = IdempotentRequest("approveFirstReview", key, hash)
         return reviews.approve(session.actor, content, reviewed, accepted, request.traceId) {
@@ -115,25 +126,26 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         }.toResponseEntity()
     }
 
-    private fun FirstReviewView.toResponse() = review.toResponse(
-        current?.run { CurrentProductionResponse(production.id, production.productionNo, valid, finished, job.id, job.status) }, acceptanceOn,
-    )
-
-    private fun ProductionReview.toResponse(current: CurrentProductionResponse?, acceptanceOn: Boolean) = FirstReviewResponse(
-        topic = targets.topic.run { ReviewTopicResponse(id, version, hash, topicApprovalId, topic.title, topic.brief) },
-        evidence = targets.evidence.toResponse(evidenceApprovalId),
-        script = targets.script.toResponse(scriptApprovalId),
-        production = targets.production.toResponse(productionApprovalId),
-        productionSettingsVersion = settingsVersion,
-        voiceSource = voiceSource,
-        captionPresetId = captionPresetId,
-        scenes = scenes.map {
+    private fun FirstReviewView.toResponse() = FirstReviewResponse(
+        topic = review.targets.topic.run {
+            ReviewTopicResponse(id, version, hash, review.topicApprovalId, review.topic.title, review.topic.brief)
+        },
+        evidence = review.targets.evidence.toResponse(review.evidenceApprovalId),
+        script = review.targets.script.toResponse(review.scriptApprovalId),
+        production = review.targets.production.toResponse(review.productionApprovalId),
+        productionSettingsVersion = review.settingsVersion,
+        voiceSource = review.voiceSource,
+        captionPresetId = review.captionPresetId,
+        scenes = review.scenes.map {
             ReviewSceneResponse(
                 it.id, it.seq, it.clip?.assetId, it.clip?.voiceChecked == true, it.clip?.tool, it.clip?.visibleWatermark,
             )
         },
-        problems = problems.map { ReviewProblemResponse(it.sceneNo, it.reason) },
-        currentProduction = current,
+        problems = review.problems.map { ReviewProblemResponse(it.sceneNo, it.reason) },
+        lastScriptDecisionId = lastScriptDecisionId,
+        currentProduction = current?.run {
+            CurrentProductionResponse(production.id, production.productionNo, valid, finished, job.id, job.status)
+        },
         acceptanceEnabled = acceptanceOn,
     )
 
