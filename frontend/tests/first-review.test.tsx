@@ -36,7 +36,7 @@ const bytes = (assetId: string) => `GET /api/v1/assets/${assetId}/content`;
 
 const render = (n: number, status: Job['status'], values: Partial<Job> = {}): Job => ({
   jobId: uuid(700 + n), channelId: CHANNEL_ID, subjectType: 'REVISION', topicId: null, contentId: CONTENT_ID, revisionId, type: 'RENDER_FINAL', status,
-  actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
+  actions: { retry: { allowed: status === 'FAILED', reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
   lastErrorCode: null, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', ...values,
 });
 
@@ -1088,16 +1088,19 @@ test('작업을 다시 읽지 못하면 앞에서 읽은 상태라고 하고, �
   await waitFor(() => expect(screen.queryByText(/앞에서 읽은 상태입니다/)).toBeNull());
 });
 
-test('작업은 끝났는데 전체를 읽지 못하면 결과를 모른다고 한다', async () => {
+test('작업은 끝났는데 전체를 읽지 못하면 결과를 모른다고 하고, 끝난 작업을 더 묻지 않는다', async () => {
   const { api, server, user } = await follow();
   const answer = api.routes[REVIEW]!;
   api.routes[REVIEW] = () => failure(400, 'VALIDATION_FAILED');
   Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'SUCCEEDED')] });
   await tick();
-  await screen.findByText('작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. 아래는 그 전의 상태입니다.');
+  await screen.findByText('작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. ‘다시 읽기’를 누르세요. 아래는 그 전의 상태입니다.');
   expect(line()).toBe('합성 작업 · 실행 중');
+  expect(screen.queryByText(/저절로 보입니다/)).toBeNull();
+  const asked = api.callsTo(JOB).length;
   await tick();
-  expect(api.callsTo(REVIEW)).toHaveLength(2);
+  await tick();
+  expect([api.callsTo(REVIEW).length, api.callsTo(JOB).length]).toEqual([2, asked]);
   api.routes[REVIEW] = answer;
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));
   await waitFor(() => expect(line()).toBe('완성본이 있습니다'));
@@ -1154,19 +1157,21 @@ test('작업이 보내는 사이 끝났어도 승인의 응답을 받은 뒤에 
   const before = api.callsTo(REVIEW).length;
   server.jobs = [render(1, 'FAILED', { lastErrorCode: 'PRODUCTION_SUPERSEDED' })];
   await job();
+  // 작업이 끝난 것을 화면이 안 뒤에도 읽지 않는다
+  await screen.findByText('작업이 끝나거나 멈춰 결과를 읽고 있습니다.');
   expect(api.callsTo(REVIEW)).toHaveLength(before);
   await release();
   await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
   expect(screen.queryByText(/바뀐 것/)).toBeNull();
 });
 
-test('근거를 다시 승인했으면 진행 중이어도 곧 멈춘다고 먼저 말한다', async () => {
+test('근거를 다시 승인했으면 진행 중이어도 저장하지 않는다고 먼저 말한다', async () => {
   const { server } = await follow();
   reapprove(server);
   await comeBack();
   await waitFor(() => expect(line()).toBe('앞의 제작을 쓸 수 없습니다'));
   screen.getByText('작업 상태 실행 중');
-  screen.getByText('작업이 진행 중으로 보여도 완성본을 저장하지 않고 곧 멈춥니다.');
+  screen.getByText('지금 작업은 완성본을 저장하지 않습니다. 합성이 끝날 때까지 진행 중으로 보일 수 있습니다.');
   expect(screen.queryByText(/얼마나 남았는지는/)).toBeNull();
   expect(canApprove()).toBe(true);
 });
@@ -1180,4 +1185,120 @@ test('다른 사람이 다시 접수해 지켜보던 작업이 취소되면 새 
   await tick();
   await waitFor(() => expect(line()).toBe('합성 작업 · 실행 중'));
   expect(api.callsTo(`GET /api/v1/jobs/${uuid(702)}`).length).toBeGreaterThan(0);
+});
+
+const at = (second: number) => ({ updatedAt: `2026-12-01T01:00:0${second}Z` });
+test('앞의 상태가 늦게 닿아도 뒤로 가지 않고, 끝난 직후에는 둘 가운데 나중 것을 보인다', async () => {
+  const { api, server } = await follow({ ...RUNNING, jobs: [render(1, 'READY', at(1))] });
+  await tick();
+  server.jobs = [render(1, 'RUNNING', at(3))];
+  const answer = api.routes[JOB]!;
+  api.routes[JOB] = () => reply(200, render(1, 'READY', at(1)));
+  await comeBack();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 중'));
+  await tick();
+  expect(line()).toBe('합성 작업 · 실행 중');
+
+  api.routes[JOB] = answer;
+  const release = hold(api, REVIEW);
+  server.jobs = [render(1, 'FAILED', { lastErrorCode: 'RENDER_TIMEOUT', ...at(5) })];
+  await tick();
+  await screen.findByText('작업이 끝나거나 멈춰 결과를 읽고 있습니다.');
+  expect(line()).toBe('합성 작업 · 실행 중');
+  await release();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실패'));
+});
+
+test('이어서 보던 새 작업이 끝난 직후에 앞 작업의 상태를 보이지 않는다', async () => {
+  const { api, server } = await follow();
+  await tick();
+  server.jobs = [render(2, 'READY'), render(1, 'CANCELLED')];
+  // 새 작업을 처음 물은 답이 이미 끝난 것이다
+  const job = hold(api, `GET /api/v1/jobs/${uuid(702)}`);
+  await tick();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+  const release = hold(api, REVIEW);
+  server.jobs = [render(2, 'FAILED', { lastErrorCode: 'RENDER_TIMEOUT' }), render(1, 'CANCELLED')];
+  await job();
+  await screen.findByText('작업이 끝나거나 멈춰 결과를 읽고 있습니다.');
+  expect(line()).toBe('합성 작업 · 실행 대기');
+  await release();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실패'));
+});
+
+test('승인이 접수된 뒤 지금 상태를 읽을 때까지 앞 작업의 할 일을 보이지 않는다', async () => {
+  const { user, api } = open({ ...FAILED, jobs: [render(1, 'FAILED', { lastErrorCode: 'RENDER_TIMEOUT' })] });
+  await screen.findByText('합성 작업 · 실패');
+  const accept = hold(api, APPROVE);
+  await approve(user);
+  await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
+  const read = hold(api, REVIEW);
+  await accept();
+  await screen.findByText(/지금 상태를 다시 읽고 있습니다/);
+  expect(screen.queryByText(/^합성 작업 · |재시도하세요/)).toBeNull();
+  await read();
+  await waitFor(() => expect(line()).toBe('합성 작업 · 실행 대기'));
+});
+
+test('접수한 뒤 장면 영상을 바꿨다 되돌려 접수 전으로 돌아갔으면 달라진 내용으로 알린다', async () => {
+  const { server } = open(FAILED);
+  await opener();
+  server.state = 'ASSETS_PENDING';
+  await comeBack();
+  await screen.findByText(/바뀐 것: 콘텐츠의 상태/);
+  expect(canApprove()).toBe(false);
+});
+
+test('콘텐츠를 읽은 뒤 접수됐으면 한 번 더 읽고, 접수 전으로 돌아온 것이면 그대로 둔다', async () => {
+  const pending = { state: 'ASSETS_PENDING' as const, approved: ALL, jobs: [render(1, 'READY')] };
+  const first = open(pending);
+  const answer = first.api.routes[CONTENT]!;
+  first.api.routes[CONTENT] = (init) => {
+    const before = answer(init);
+    first.server.state = 'RENDER_READY';
+    return before;
+  };
+  await screen.findByText(/끝나거나 멈출 때까지 다시 접수할 것은 없습니다/);
+  expect(first.api.callsTo(REVIEW)).toHaveLength(2);
+  expect(canApprove()).toBe(false);
+  cleanup();
+
+  const { api } = open(pending);
+  api.routes[CONTENT] = () => reply(200, withScript('주제', { state: 'ASSETS_PENDING', updatedAt: '2026-12-02T00:00:00Z' }));
+  await opener();
+  expect(api.callsTo(REVIEW)).toHaveLength(1);
+  screen.getByText(/이 작업은 완성본을 저장하지 않고 멈출 수 있습니다/);
+});
+
+test('진행 자리로 이은 주소면 그 자리로 옮기고, 사람이 이미 둔 초점은 빼앗지 않는다', async () => {
+  window.location.hash = '#approval';
+  const other = document.body.appendChild(document.createElement('button'));
+  try {
+    open(RUNNING);
+    const place = await screen.findByRole('region', { name: '접수된 제작' });
+    expect(document.activeElement).toBe(place);
+    cleanup();
+    other.focus();
+    open(RUNNING);
+    await screen.findByRole('region', { name: '접수된 제작' });
+    expect(document.activeElement).toBe(other);
+  } finally {
+    other.remove();
+    window.location.hash = '';
+  }
+});
+
+test('막힌 이유가 있으면 바로 접수하라고 하지 않고, 빈 문단을 그리지 않는다', async () => {
+  open({ ...FAILED, jobs: [render(1, 'CANCELLED')], problems: [{ sceneNo: 1, reason: '짧습니다' }] });
+  await screen.findByText('지금은 접수할 수 없습니다. 이 화면에서 막힌 이유를 보고 먼저 해결하세요.');
+  expect(screen.queryByText(/다시 접수하세요|다시 접수하면 새/)).toBeNull();
+  expect([...document.querySelectorAll('p')].filter(({ textContent }) => !textContent)).toEqual([]);
+});
+
+test('보관한 채널이면 앞 작업의 할 일도 복원이 먼저다', async () => {
+  const { api } = open(FAILED);
+  api.routes['GET /api/v1/channels'] = () => reply(200, { items: [], nextCursor: null });
+  api.routes['GET /api/v1/channels?archived=true'] = () => reply(200, {
+    items: [{ ...channel('history'), channelId: CHANNEL_ID, archivedAt: '2026-12-01T00:00:00Z' }], nextCursor: null });
+  await screen.findByText('보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.');
 });

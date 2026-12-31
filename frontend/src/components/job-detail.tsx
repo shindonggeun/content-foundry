@@ -3,10 +3,10 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newKey } from '@/api/client';
 import { actionLabels, blockReason, denied, getJob, jobActions, submitJob, type Job, type JobAction } from '@/api/jobs';
-import { readFirstReview } from '@/jobs/first-review-data';
+import { MOVING, readFirstReview } from '@/jobs/first-review-data';
 import { jobName, statuses, useProgress } from '@/jobs/progress';
 import { RenderProgress } from '@/jobs/render-progress';
 import { useSession } from '@/session/auth-gate';
@@ -42,7 +42,7 @@ function Loaded({ id }: { id: string }) {
     refetchInterval: 3000,
   });
   const hidden = blocked || denied(error);
-  useProgress(hidden ? null : job?.contentId ?? null, refetch, setBlocked);
+  const snapshot = useProgress(hidden ? null : job?.contentId ?? null, refetch, setBlocked);
   if (hidden) return <p role="alert">작업을 볼 수 없습니다</p>;
   if (!job) return error ? <ErrorNotice error={error} /> : <p role="status">작업을 불러오는 중입니다</p>;
 
@@ -55,7 +55,7 @@ function Loaded({ id }: { id: string }) {
         ['상태', statuses[status]], ['접수', localTime(job.createdAt)], ['마지막 변경', localTime(job.updatedAt)],
         ['실행 명령', dispatchGeneration], ['작업 ID', id],
       ]} />
-      {job.type === 'RENDER_FINAL' && contentId ? <Render job={job} contentId={contentId} stale={error !== null} /> : (
+      {job.type === 'RENDER_FINAL' && contentId ? <Render job={job} contentId={contentId} stale={error !== null} version={snapshot?.version} /> : (
         <>
           {lastErrorCode && lastErrorCode !== 'PRODUCTION_HELD' && <p className="break-all text-danger">오류 · {lastErrorCode}</p>}
           {lastErrorCode === 'APPROVAL_STALE' && <p>승인이 유효하지 않습니다. 현재 대본을 다시 검수하세요.</p>}
@@ -120,14 +120,21 @@ function Loaded({ id }: { id: string }) {
   );
 }
 
-/** 완성본이 있는지, 뒤에 새 작업이 있는지는 작업의 응답에 없다. 여러 번 묻지 않게 작업의 상태가 바뀔 때만 읽는다. */
-function Render({ job, contentId, stale }: { job: Job; contentId: string; stale: boolean }) {
+/** 완성본이 있는지, 뒤에 새 작업이 있는지는 작업의 응답에 없다. 여러 번 묻지 않게 작업의 상태나 콘텐츠의 버전이 바뀔 때만 읽는다. */
+function Render({ job, contentId, stale, version }: { job: Job; contentId: string; stale: boolean; version: number | undefined }) {
   const { user } = useSession();
-  const { data, isPending } = useQuery({
+  const { data, isPending, isPlaceholderData, refetch } = useQuery({
     queryKey: ['render-fit', user.userId, job.jobId, job.status, job.dispatchGeneration],
     queryFn: ({ signal }) => readFirstReview(contentId, signal),
     enabled: ({ state }) => !denied(state.error),
     gcTime: 0,
+    placeholderData: (last) => last,
   });
-  return <RenderProgress job={job} read={isPending ? undefined : data ?? null} stale={stale} onJobPage />;
+  const behind = !!data && !isPlaceholderData && version !== undefined && version > data.content.version;
+  useEffect(() => {
+    if (behind) void refetch();
+  }, [behind, version, refetch]);
+  // 진행 중에는 앞에서 읽은 것을 두어 할 일이 사라졌다 나타나지 않게 한다. 끝났으면 앞의 것으로 말하지 않는다
+  const reading = isPending || (isPlaceholderData && !MOVING.includes(job.status));
+  return <RenderProgress job={job} read={reading ? undefined : data ?? null} stale={stale} onJobPage />;
 }
