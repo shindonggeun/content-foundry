@@ -1,12 +1,14 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { denied } from '@/api/jobs';
 import { statuses, useProgress } from '@/jobs/progress';
 import { ScriptReview } from '@/jobs/script-review';
+import { GenerationPlan } from '@/jobs/generation-plan';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import type { ApiError } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
 import { SentenceReview } from '@/contents/sentence-review';
@@ -45,12 +47,21 @@ export function ContentView() {
 
 type Conflict = { code: string; revisionNo: number; message: string };
 type ReviewProps = { compareFrom?: number; onRefresh: (conflict?: Conflict) => void; onDenied: () => void };
+type PlanProps = {
+  refused: ApiError | null;
+  onRefused: (error: ApiError | null) => void;
+  pressedRef: RefObject<HTMLButtonElement | null>;
+};
+/** seen 은 거절된 뒤 처음 다시 읽은 콘텐츠다. 그 뒤에 또 바뀌면 지난 이유라 지운다. */
+type Refused = { error: ApiError; at: number; seen: string | null };
 
 function Loaded({ contentId }: { contentId: string }) {
   const { user } = useSession();
   const [blocked, setBlocked] = useState(false);
   const [conflict, setConflict] = useState<Conflict>();
-  const { data, error, refetch } = useQuery({
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const pressedRef = useRef<HTMLButtonElement>(null);
+  const { data, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['content', user.userId, contentId],
     queryFn: ({ signal }) => getContent(contentId, signal),
     enabled: (query) => !blocked && !denied(query.state.error),
@@ -61,6 +72,10 @@ function Loaded({ contentId }: { contentId: string }) {
     },
   });
   const content = denied(error) || blocked ? undefined : data;
+  // 보관은 버전을 올리지 않는다
+  const seen = content && `${content.version}/${content.archivedAt ?? ''}`;
+  if (seen && refused && refused.seen === null && dataUpdatedAt >= refused.at) setRefused({ ...refused, seen });
+  if (seen && refused && refused.seen !== null && refused.seen !== seen) setRefused(null);
   const snapshot = useProgress(content ? contentId : null, refetch, setBlocked);
   const behind = content && snapshot && snapshot.version > content.version;
   useEffect(() => {
@@ -75,6 +90,15 @@ function Loaded({ contentId }: { contentId: string }) {
     onRefresh: (reason?: Conflict) => {
       setConflict(reason);
       void refetch();
+    },
+  };
+
+  const plan = {
+    pressedRef,
+    refused: refused?.error ?? null,
+    onRefused: (reason: ApiError | null) => {
+      setRefused(reason && { error: reason, at: Date.now(), seen: null });
+      if (reason) void refetch();
     },
   };
 
@@ -101,14 +125,14 @@ function Loaded({ contentId }: { contentId: string }) {
               <span key={state}> · {statuses[state as keyof typeof statuses]} {count}건</span>
             ))}
           </p>
-          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
+          {behind ? <p>최신 콘텐츠를 불러오는 중입니다</p> : <Details content={content} review={review} plan={plan} jobs={snapshot?.version === content.version ? snapshot.jobs : undefined} />}
         </>
       )}
     </>
   );
 }
 
-function Details({ content, review, jobs }: { content: Content; review: ReviewProps; jobs?: Snapshot['jobs'] }) {
+function Details({ content, review, plan, jobs }: { content: Content; review: ReviewProps; plan: PlanProps; jobs?: Snapshot['jobs'] }) {
   const { contentId, channelId, state, currentRevision, createdAt, updatedAt } = content;
   const archive = useContentArchive(content);
   const { readOnly, channel } = archive;
@@ -129,6 +153,12 @@ function Details({ content, review, jobs }: { content: Content; review: ReviewPr
       <Link href={`/topics/research?id=${content.topic.topicId}&content=${contentId}`} className={button}>
         근거 확인
       </Link>
+      <GenerationPlan
+        target={!readOnly && state === 'ASSETS_PENDING' && currentRevision ? { revisionId: currentRevision.revisionId, version: content.version } : null}
+        onDenied={review.onDenied}
+        {...plan}
+        refused={channel.archived ? null : plan.refused}
+      />
       <section id="script" tabIndex={-1} className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className={sectionHeading}>대본</h2>

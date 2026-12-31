@@ -5,7 +5,7 @@ import { useSettings } from '@/components/setup-readiness';
 import { seconds } from '@/components/sound-parts';
 import { useSession } from '@/session/auth-gate';
 
-const modes = { IMAGE_CENTRIC: '이미지 중심', AI_VIDEO_INCLUDED: 'AI 영상 포함' };
+export const modes = { IMAGE_CENTRIC: '이미지 중심', AI_VIDEO_INCLUDED: 'AI 영상 포함' };
 
 function ChannelPriority({ channelId }: { channelId: string }) {
   const { data, error, isPending, isFetching } = useSettings(channelId, true);
@@ -72,12 +72,12 @@ export function ApprovalContext({ revision }: { revision: Revision }) {
           <dt className="font-semibold">채널 제작 우선순위</dt>
           <dd>{content ? <ChannelPriority channelId={content.channelId} /> : '채널을 확인할 수 없습니다.'}</dd>
           <dt className="mt-2 font-semibold">제작 계획</dt>
-          <dd>이 대본의 확정 제작 방식은 제공되지 않습니다.</dd>
+          <dd>승인하면 위의 제작 우선순위가 이 대본에 고정됩니다. 두 제작안의 예상 사용량은 승인한 뒤 견줘 볼 수 있습니다.</dd>
           <dt className="mt-2 font-semibold">사용 한도</dt>
-          <dd>예상 사용량과 잔여 한도는 제공되지 않습니다.</dd>
+          <dd>승인한 뒤 대본 위의 ‘제작 계획 미리보기’에서 두 제작안이 지금 한도에 맞는지 확인할 수 있습니다.</dd>
         </div>
       </dl>
-      <p className="border-t border-line pt-3 font-medium">대본과 장면만 승인합니다. 자동 제작이나 공개를 시작하지 않습니다.</p>
+      <p className="border-t border-line pt-3 font-medium">대본과 장면만 승인합니다. 대본 승인만으로 제작이나 공개가 시작되지 않습니다.</p>
     </section>
   );
 }
