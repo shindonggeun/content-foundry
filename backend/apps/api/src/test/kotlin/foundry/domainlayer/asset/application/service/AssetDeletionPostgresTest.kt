@@ -14,23 +14,32 @@ import foundry.support.TestUser
 import foundry.support.addAsset
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.addVideo
 import foundry.support.assertError
+import foundry.support.assetRights
 import foundry.support.audioTrack
+import foundry.support.clearedVideo
+import foundry.support.confirmAssetRights
 import foundry.support.count
 import foundry.support.createAudioTrack
 import foundry.support.music
 import foundry.support.newChannel
 import foundry.support.request
+import foundry.support.whileLocked
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.TestPropertySource
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 @StorageApiTest
 @TestPropertySource(properties = ["foundry.storage.final-delete-enabled=true"])
@@ -110,6 +119,30 @@ class AssetDeletionPostgresTest @Autowired constructor(
             assertEquals(1, jdbc.count("assets WHERE id = ?", id))
             assertEquals(0, jdbc.count("asset_deletions WHERE asset_id = ?", id))
         }
+    }
+
+    /** 영상을 기다리는 순서대로 하나만 이긴다. 기록이 먼저면 지우지 않고, 삭제가 먼저면 없는 파일이다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a rights record and a deletion of the same video never both succeed`(recordedFirst: Boolean) {
+        val video = jdbc.addVideo(channel)
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        val record = { confirmAssetRights(port, session, video, clearedVideo(evidence)) }
+        val order = if (recordedFirst) listOf(record, { delete(video) }) else listOf({ delete(video) }, record)
+        val (first, second) = jdbc.whileLocked(video, "assets") { waiting ->
+            order.mapIndexed { index, send -> CompletableFuture.supplyAsync(send).also { waiting(index + 1) } }
+        }.map { it.get(10, TimeUnit.SECONDS) }
+        if (recordedFirst) {
+            first.assetRights(201)
+            assertError(409, "ASSET_STATE_CONFLICT", second, "/references/ASSET_RIGHTS")
+            assertError(409, "ASSET_STATE_CONFLICT", delete(evidence), "/references/ASSET_RIGHTS_EVIDENCE")
+        } else {
+            assertEquals(204, first.statusCode(), first.body())
+            assertError(404, "RESOURCE_NOT_FOUND", second)
+        }
+        val kept = if (recordedFirst) 1 else 0
+        assertEquals(kept, jdbc.count("assets WHERE id = ?", video))
+        assertEquals(kept, jdbc.count("asset_rights WHERE asset_id = ?", video))
     }
 
     private fun makeDue(id: UUID) {

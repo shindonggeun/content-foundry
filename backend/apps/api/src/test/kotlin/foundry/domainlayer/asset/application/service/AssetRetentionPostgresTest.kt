@@ -26,15 +26,20 @@ import foundry.support.TestUser
 import foundry.support.addAsset
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.addVideo
 import foundry.support.assertError
+import foundry.support.assetRights
 import foundry.support.audioTrack
 import foundry.support.cleared
+import foundry.support.clearedVideo
+import foundry.support.confirmAssetRights
 import foundry.support.confirmRights
 import foundry.support.count
 import foundry.support.createAudioTrack
 import foundry.support.effect
 import foundry.support.newChannel
 import foundry.support.newTopic
+import foundry.support.rightsId
 import foundry.support.trackId
 import foundry.support.whileDeleting
 import org.awaitility.Awaitility.await
@@ -275,6 +280,22 @@ class AssetRetentionPostgresTest @Autowired constructor(
         )
     }
 
+    /** 영상은 마지막 기록 하나로, 증빙은 앞 기록까지 센다. 거둔 뒤에도 둘 다 붙잡는다. */
+    @Test
+    fun `videos with a rights record and their evidence remain in use after a withdrawal`() {
+        val video = jdbc.addVideo(channel)
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        val cleared = confirmAssetRights(port, session, video, clearedVideo(evidence)).assetRights(201).rightsId
+        val withdrawn = confirmAssetRights(port, session, video).assetRights(201).rightsId
+        assertEquals(
+            setOf(AssetReference(AssetReferenceKind.ASSET_RIGHTS, withdrawn)), check.inspect(owner, channel, video).references,
+        )
+        assertEquals(
+            setOf(AssetReference(AssetReferenceKind.ASSET_RIGHTS_EVIDENCE, cleared)),
+            check.inspect(owner, channel, evidence).references,
+        )
+    }
+
     @Test
     fun `recheck waits for an uncommitted scene link and reads it after the lock is granted`() {
         val revision = ReviewedScript(beans, owner, channel).edit()
@@ -330,6 +351,13 @@ class AssetRetentionPostgresTest @Autowired constructor(
         val rights = whileDeleting("assets", evidence) { confirmRights(port, session, track, cleared(evidence)) }
         assertError(422, "UNPROCESSABLE_REQUEST", rights, "/evidenceAssetId")
         assertEquals(0, jdbc.count("audio_track_rights WHERE channel_id = ?", channel))
+
+        val (kept, removed) = List(2) { jdbc.addVideo(channel) }
+        val terms = jdbc.addAsset(channel, kind = "IMAGE")
+        val unproven = whileDeleting("assets", terms) { confirmAssetRights(port, session, kept, clearedVideo(terms)) }
+        assertError(422, "UNPROCESSABLE_REQUEST", unproven, "/evidenceAssetId")
+        assertError(404, "RESOURCE_NOT_FOUND", whileDeleting("assets", removed) { confirmAssetRights(port, session, removed) })
+        assertEquals(0, jdbc.count("asset_rights WHERE channel_id = ?", channel))
     }
 
     /** 앞 트랜잭션이 뒤 연결의 실제 차단자임을 확인한 뒤에만 커밋한다. */

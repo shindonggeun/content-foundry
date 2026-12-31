@@ -42,7 +42,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43, V44: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -802,6 +802,27 @@ class PostgresMigrationTest @Autowired constructor(
         assertEquals(listOf(2, 2, 2, 0), tables.map { jdbc.count("$schema.$it") })
     }
 
+    /** V44 는 새 테이블만 더한다. 이전 앱은 영상의 권리를 기록하지 않고, 음원의 기록과 파일의 상태는 그대로 쓴다. */
+    @Test
+    fun `rows written by the previous version still fit after V44`() = inSchema { schema, migrate ->
+        migrate("42")
+        fun writePrevious() = using(schema) {
+            val channel = channel()
+            sceneAsset(channel)
+            val row = trackRow(channel).also { insert("audio_tracks", it) }
+            insert("audio_track_rights", rightsRow(channel, row["id"] as UUID))
+            jdbc.sql("UPDATE assets SET rights_status = 'CLEARED' WHERE id = ?").param(row["asset_id"]).update()
+        }
+        writePrevious()
+        migrate("44")
+        writePrevious()
+        val tables = listOf(
+            "audio_track_rights", "assets WHERE rights_status = 'CLEARED'",
+            "assets WHERE kind = 'VIDEO' AND rights_status = 'REVIEW_REQUIRED'", "asset_rights",
+        )
+        assertEquals(listOf(2, 2, 2, 0), tables.map { jdbc.count("$schema.$it") })
+    }
+
     /** 롤백한 이전 앱과 새 schema 가 함께 도는 동안에도 발굴 작업이 만들어져야 한다. */
     @Test
     fun `jobs written by the previous version still fit after V20`() = inSchema { schema, migrate ->
@@ -1537,6 +1558,78 @@ class PostgresMigrationTest @Autowired constructor(
     }
 
     @Test
+    fun `video rights records are checked`() {
+        val (channel, other) = List(2) { channel() }
+        val row = videoRightsRow(channel)
+        fun rejected(constraint: String, vararg changes: Pair<String, Any?>) =
+            assertRejected("asset_rights_$constraint") { insert("asset_rights", row + changes) }
+        rejected("decision", "decision" to "REVIEW_REQUIRED")
+        rejected("seq", "seq" to 0)
+        listOf("tool_name", "license_name", "source", "attribution_text", "note").forEach {
+            rejected("text_not_blank", it to " ")
+        }
+        val required = listOf("tool_name", "license_name", "source", "evidence_asset_id")
+        required.forEach { rejected("decision_fields", it to null) }
+        val withdrawn = mapOf("decision" to "NOT_PUBLISHABLE") + required.associateWith { null }
+        val leftovers = required.map { it to row[it] } +
+            listOf("attribution_text" to "문구", "expires_at" to OffsetDateTime.now().plusDays(1))
+        leftovers.forEach { rejected("decision_fields", *(withdrawn + it).toList().toTypedArray()) }
+        rejected("expiry", "expires_at" to EPOCH, "confirmed_at" to EPOCH)
+        rejected("confirmed_by_fkey", "confirmed_by" to UUID.randomUUID())
+        rejected("asset_fk", "asset_id" to sceneAsset(other))
+        rejected("evidence_fk", "evidence_asset_id" to readyAsset(other, "IMAGE"))
+
+        insert("asset_rights", row)
+        rejected("asset_seq_key", "id" to UUID.randomUUID())
+        insert("asset_rights", row + withdrawn + mapOf("id" to UUID.randomUUID(), "seq" to 2))
+        // 증빙 하나를 여러 영상에 쓴다
+        insert("asset_rights", row + mapOf("id" to UUID.randomUUID(), "asset_id" to sceneAsset(channel)))
+    }
+
+    /** 앱을 거치지 않아도 모의 영상과 완성본은 권리를 기록할 수 없고, 모의 이미지는 증빙이 아니다. */
+    @Test
+    fun `video rights point at an imported video and a real image`() {
+        val channel = channel()
+        val row = videoRightsRow(channel)
+        val withdrawn = mapOf("decision" to "NOT_PUBLISHABLE") +
+            listOf("tool_name", "license_name", "source", "evidence_asset_id").associateWith { null }
+        val ready = mapOf("status" to "READY", "ready_at" to EPOCH)
+        val mock = mapOf("source_mode" to "MOCK", "rights_status" to "NOT_PUBLISHABLE")
+        fun file(changes: Map<String, Any?>): Any? = asset(channel).let { insert("assets", it + changes); it["id"] }
+
+        listOf(
+            file(ready + mock), file(ready + ("source_mode" to "LOCAL")), file(ready + ("source_mode" to "OFFICIAL_API")),
+            file(emptyMap()), file(mapOf("status" to "EXPIRED")), readyAsset(channel, "AUDIO"), readyAsset(channel, "IMAGE"),
+            UUID.randomUUID(),
+        ).forEach { video ->
+            listOf(row, row + withdrawn).forEach {
+                assertRejected("asset_rights_asset_imported_video") { insert("asset_rights", it + ("asset_id" to video)) }
+            }
+        }
+        listOf(file(IMAGE), file(IMAGE + ready + mock), readyAsset(channel, "AUDIO"), row["asset_id"], UUID.randomUUID()).forEach {
+            assertRejected("asset_rights_evidence_ready_image") { insert("asset_rights", row + ("evidence_asset_id" to it)) }
+        }
+        insert("asset_rights", row)
+    }
+
+    @Test
+    fun `video rights are append only and keep their files`() {
+        val channel = channel()
+        val row = videoRightsRow(channel)
+        insert("asset_rights", row)
+        assertRejected("append-only table: asset_rights") {
+            jdbc.sql("UPDATE asset_rights SET note = 'changed' WHERE channel_id = ?").param(channel).update()
+        }
+        assertRejected("append-only table: asset_rights") {
+            jdbc.sql("DELETE FROM asset_rights WHERE channel_id = ?").param(channel).update()
+        }
+        assertRejected("append-only table: asset_rights") { jdbc.sql("TRUNCATE asset_rights").update() }
+        mapOf("asset_id" to "asset_rights_asset_fk", "evidence_asset_id" to "asset_rights_evidence_fk").forEach { (column, constraint) ->
+            assertRejected(constraint) { jdbc.sql("DELETE FROM assets WHERE id = ?").param(row[column]).update() }
+        }
+    }
+
+    @Test
     fun `sound plans belong to one content and use its own sounds`() {
         val (channel, other) = List(2) { channel() }
         val content = content(channel)
@@ -1963,6 +2056,12 @@ class PostgresMigrationTest @Autowired constructor(
         "id" to UUID.randomUUID(), "channel_id" to channel, "track_id" to track, "seq" to 1, "decision" to "CLEARED",
         "license_name" to "CC0", "source" to "직접 녹음", "evidence_asset_id" to readyAsset(channel, "IMAGE"),
         "confirmed_by" to user(),
+    )
+
+    private fun videoRightsRow(channel: UUID): Map<String, Any?> = mapOf(
+        "id" to UUID.randomUUID(), "channel_id" to channel, "asset_id" to sceneAsset(channel), "seq" to 1, "decision" to "CLEARED",
+        "tool_name" to "시험 도구", "license_name" to "시험 조건", "source" to "https://example.com/terms",
+        "evidence_asset_id" to readyAsset(channel, "IMAGE"), "confirmed_by" to user(),
     )
 
     private fun planRow(channel: UUID, content: UUID, revision: UUID): Map<String, Any?> = mapOf(

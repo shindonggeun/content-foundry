@@ -1,6 +1,7 @@
 package foundry
 
 import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.asset.domain.model.AssetRightsDecision
 import foundry.domainlayer.asset.domain.model.AssetStatus
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.audio.domain.model.AudioTrackKind
@@ -166,6 +167,7 @@ class OpenApiContractTest @Autowired constructor(
         assertEquals(AudioTrackKind.entries.map { it.name }, values("AudioTrackKind"))
         assertEquals(EffectPurpose.entries.map { it.name }, values("EffectPurpose"))
         assertEquals(RightsDecision.entries.map { it.name }, values("RightsDecision"))
+        assertEquals(AssetRightsDecision.entries.map { it.name }, values("RightsDecision"))
     }
 
     @Test

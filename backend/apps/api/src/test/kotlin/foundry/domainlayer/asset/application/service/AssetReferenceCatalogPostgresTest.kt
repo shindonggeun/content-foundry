@@ -19,6 +19,8 @@ class AssetReferenceCatalogPostgresTest @Autowired constructor(private val jdbc:
         "scene_videos.asset_id",
         "audio_tracks.asset_id",
         "audio_track_rights.evidence_asset_id",
+        "asset_rights.asset_id",
+        "asset_rights.evidence_asset_id",
         "narration_lines.asset_id",
         "claim_evidence_assets.asset_id",
         "renders.asset_id",
