@@ -205,7 +205,33 @@ Vault에서 만든 env 파일을 `--env-file`로 넘긴다. 파일은 배포 계
 
 Infra의 [Jenkins 작업 정의](https://github.com/8llow8llowMe/Infra/blob/main/jenkins/README.md)를 따른다. 앱 저장소의 [기존 파이프라인과 Compose](infra-ownership.md#content-foundry에-남기는-파일과-사용처)는 해당 작업이 읽는 입력이다. PR 브랜치는 운영 agent에서 실행하지 않는다.
 
-API는 `backend-ci`와 `web-ci`, 화면은 `web-ci` 결과를 확인한다. 경로가 같은 선행 실행을 인정하는 조건은 [CI 판정 스크립트](../scripts/jenkins/wait-ci.sh)에 있다. 배포 계정은 역할별 Vault 경로에서 필요한 변수만 읽고 임시 파일을 지운다. 확인 실패 시 직전 이미지로 복귀하며 첫 배포라면 해당 컨테이너를 중지한다.
+**자동 배포는 기본적으로 꺼져 있다.** [Infra #127](https://github.com/8llow8llowMe/Infra/issues/127)에서 `jenkins/README.md`의 API·웹 멀티브랜치 작업 정의와 원본 저장소 push 트리거를 검토한다. 실제 전환과 [운영 검증 #229](https://github.com/shindonggeun/content-foundry/issues/229)는 별도 승인이 필요하다.
+
+- Infra에서 신뢰한 원본 저장소의 `main`만 발견하고, 포크·PR 코드는 운영 노드와 credential에 접근할 수 없게 한다. 저장소 안의 Jenkinsfile 검사만으로 이 경계를 대신할 수 없다. 두 작업 모두 문서 변경까지 포함해 push를 받아야 한다. 오래된 작업이 생략돼도 새 push의 후속 실행이 큐에 남는지 확인한다.
+- 승인 뒤 작업 환경에 `CF_AUTO_DEPLOY=true`를 설정한 경우 단일 `jenkins.branch.BranchEventCause`만 자동으로 받는다. 인덱싱, 혼합 원인, 태그, 다른 브랜치와 자동 실행의 수동 파라미터는 거부한다. 전환 전 실제 SCM URL·시작 원인, 전체 Git 이력, 배포 노드의 공개 Git 및 GitHub Actions 읽기, curl·jq와 Vault 권한을 확인한다. 자동 실행을 끌 때는 설정을 해제하고 대기 목록을 확인한다. 교체 중인 실행을 강제 중단하지 않는다.
+- API와 웹이 함께 바뀔 때 공통 잠금은 동시 교체만 막는다. 서로의 이전 버전과 호환되지 않거나 API 선행이 필수인 변경은 자동 실행을 끈 채 기존 수동 순서를 따른다. 401 응답으로 계약 호환성까지 확인할 수 없다.
+
+#### 후보와 CI 판정
+
+1. 빌드가 시작되면 원격 `main`을 가져온다. 대기 중 Jenkinsfile이나 배포 스크립트가 바뀌었다면 최신 작업에 맡긴다. API는 `backend-ci`와 `web-ci`, 웹은 `web-ci`가 필요하다.
+2. [CI 검사](../scripts/jenkins/wait-ci.sh)는 해당 SHA의 원본 저장소 `main` push 실행을 우선한다. 실행이 없고 후보의 `push.paths` 입력이 바뀌지 않았을 때만 첫 부모 이력에서 해당 입력을 마지막으로 바꾼 커밋을 찾는다. 워크플로 파일까지 diff가 비었는지 확인하고 선행 SHA와 비교 경로를 기록한다. PR 성공, 더 오래된 동일 트리 성공, 실패·취소·건너뜀·불명·상충 결과는 대체 근거가 아니다. 조회 장애와 시간 초과도 중단한다. 대기 상한은 45분이며 90초마다 확인한다.
+3. 공통 잠금 `content-foundry-prod-deploy` 안에서 [서비스별 판정](../scripts/jenkins/plan.sh)을 한다. 실행 컨테이너의 이미지 ID에서 `org.opencontainers.image.revision` 전체 SHA를 읽는다. 이력이 없거나 모호하면 중단한다. 자동 배포는 그 SHA부터 후보까지 API의 `backend/`, 웹의 `frontend/`와 `contracts/openapi.yaml`, 공통 `.dockerignore`를 비교한다. 동일 SHA나 누적 변경이 없으면 백업과 교체를 생략한다. 끝 커밋이 문서여도 앞의 미배포 변경은 포함된다.
+4. 교체 대상이면 잠금 안에서 백엔드 노드가 기존 암호화 백업과 저장 크기 확인을 수행한다. 예약 잡을 중첩 호출하지 않는다. 백업 실패 시 교체하지 않는다. 백업 뒤 재판정하며 배포 계정은 역할별 Vault 값만 임시 파일로 받아 작업 뒤 지운다. API는 orchestrator 또는 worker가 실행 중이면 중단한다.
+5. CI 대기 중과 잠금 획득 뒤, 빌드 후 교체 직전에 원격 SHA를 확인한다. 마지막 CI 재조회는 기다리지 않는다. 뒤처지면 `NOT_BUILT`로 끝내며 실행 로그에 대상과 SHA, CI 근거, 생략 사유를 남긴다. 교체가 시작되면 새 push와 관계없이 기동·이미지 라벨·401 응답을 확인한다. 실패하면 빌드 전 이미지 ID에 붙인 복귀 태그로 되돌리고 원래 ID와 접근을 확인한다. 직전 이미지가 없으면 중지한다.
+
+#### 수동 실행과 격리 검증
+
+운영자는 자동 트리거를 멈추고 대기 작업을 확인한 뒤 `Build with Parameters`에서 `DEPLOY_COMMIT`에 main 이력의 이전 SHA를 지정한다. 빈 값은 최신 main이다. 수동 실행은 누적 변경과 무관하게 교체하며, 지정 SHA에 한해 최신성 검사만 면제한다. CI, 공통 잠금, 백업, 작업 역할 및 기동 보호는 유지한다. `ROLLBACK_DRILL`은 수동 복귀 훈련용이다. 빌드 실패 시 로그에서 백업·역할·CI·기동·복귀 결과를 먼저 확인한다. 직전 이미지 복귀도 실패하면 [되돌리기](#되돌리기) 절차를 따른다.
+
+저장소 루트에서 Bash, Git, jq, Groovy 3으로 아래 시험을 실행한다. 임시 Git 이력, 가짜 GitHub 응답·Docker 명령과 Jenkins DSL을 사용한다. 실제 트리거, Jenkins 플러그인과 운영 연결은 검증하지 않는다.
+
+```sh
+bash -n scripts/jenkins/wait-ci.sh
+bash -n scripts/jenkins/deploy.sh
+bash scripts/jenkins/test-ci.sh
+bash scripts/jenkins/test-deploy.sh
+groovy scripts/jenkins/test-pipeline.groovy
+```
 
 ### 배포
 
