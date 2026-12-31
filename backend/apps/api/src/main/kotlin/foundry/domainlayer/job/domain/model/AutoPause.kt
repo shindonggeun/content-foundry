@@ -30,10 +30,11 @@ object AutoPauseRule {
     /** 접수한 지 이보다 오래된 작업은 보지 않는다. Kafka 가 명령을 보관하는 기간과 같다. */
     val WINDOW: Duration = Duration.ofDays(7)
 
-    /** 사람이 정지하거나 고치거나 취소한 결과. 이미 아는 일이라 멈춘 제작으로 알리지도 않는다(`StopNotices`). */
-    val HUMAN_CAUSED_ERRORS = setOf(
-        "PRODUCTION_PAUSED", "APPROVAL_STALE", "PRODUCTION_SUPERSEDED", "NARRATION_PLAN_OUTDATED", "CANCEL_REQUESTED",
-    )
+    /**
+     * 사람이 고치거나 취소한 결과. 이미 아는 일이라 멈춘 제작으로 알리지도 않는다(`StopNotices`). `PRODUCTION_PAUSED` 는 다르다.
+     * 시도를 다 쓰고 끝난 것이라 제작을 재개해도 이어지지 않아, 사람이 다시 내야 한다.
+     */
+    val HUMAN_CAUSED_ERRORS = setOf("APPROVAL_STALE", "PRODUCTION_SUPERSEDED", "NARRATION_PLAN_OUTDATED", "CANCEL_REQUESTED")
 
     /**
      * 사람이 정지하거나 고치거나 취소했거나, 예산이나 공급사 한도가 막았거나, 작업을 시작한 사람의 구독을 쓸 수 없는 결과.
@@ -41,6 +42,7 @@ object AutoPauseRule {
      * 채널을 정지하면 다른 사람의 작업과 비용이 들지 않는 작업까지 사람이 재개할 때까지 멈춘다.
      */
     val IGNORED_ERRORS = HUMAN_CAUSED_ERRORS + setOf(
+        "PRODUCTION_PAUSED",
         "BUDGET_ACCOUNT_MISMATCH", "BUDGET_ACCOUNT_DISABLED", "BUDGET_PRICE_UNKNOWN", "BUDGET_CASH_NOT_ALLOWED", "BUDGET_NO_POOL",
         "BUDGET_POOL_BLOCKED", "BUDGET_OBSERVATION_MISSING", "BUDGET_OBSERVATION_STALE", "BUDGET_EXHAUSTED",
         "RESEARCH_ANSWER_STOPPED", "RESEARCH_CONVERSATION_ARCHIVED", "RESEARCH_CONVERSATION_BUSY",

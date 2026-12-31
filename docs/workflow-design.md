@@ -237,11 +237,11 @@ DB에 닿지 못한 경우가 아니면 커밋한 뒤 offset을 확정하고 다
 
 | 알리는 것 | 기준 | 대상 |
 | --- | --- | --- |
-| 콘텐츠의 멈춤 | revision이 대상인 작업이 `FAILED`나 `NEEDS_RECONCILIATION`. 접수한 지 7일, 멈춘 지 24시간 안 | `CONTENT` |
+| 콘텐츠의 멈춤 | revision이 대상인 작업이 `FAILED`나 `NEEDS_RECONCILIATION`. 멈춘 지 24시간 안. 접수한 시각은 보지 않는다 | `CONTENT` |
 | 채널의 자동 정지 | [스스로 정지한](production-pause-policy.md#스스로-정지하는-기준) 채널이 아직 정지 중. 정지한 지 24시간 안 | `NONE` |
 
 - **묶기**: 콘텐츠마다 앞 알림 뒤에 멈춘 것을 모아 한 건을 적는다. 마지막으로 멈춘 지 60초가 지났거나, 처음 멈춘 지 5분이 지났을 때다.
-- **알리지 않는 것**: 사람이 한 일의 결과(`AutoPauseRule.HUMAN_CAUSED_ERRORS`의 다섯 코드), 멈춘 뒤 같은 콘텐츠에 revision 작업을 새로 접수한 것, 완성본(`renders`)을 적고 끝내지 못한 합성, 보관한 콘텐츠와 채널, 사람이 한 정지. `BUDGET_*`로 실패한 작업은 사람이 다시 내야 해서 알린다. `BLOCKED`, `CANCELLED`, `RETRY_WAIT`은 멈춤으로 보지 않는다.
+- **알리지 않는 것**: 사람이 고치거나 취소한 결과(`AutoPauseRule.HUMAN_CAUSED_ERRORS`의 네 코드), 멈춘 뒤 같은 콘텐츠에 revision 작업을 새로 접수한 것, 완성본(`renders`)을 적고 끝내지 못한 합성, 보관한 콘텐츠와 채널, 사람이 한 정지. `BUDGET_*`나 `PRODUCTION_PAUSED`로 실패한 작업은 한도가 돌아오거나 제작을 재개해도 이어지지 않아 알린다. `PRODUCTION_PAUSED`는 공급사만 정지한 동안 시도를 다 쓰거나, 마지막 시도에서 정지를 만나면 남는다. `BLOCKED`, `CANCELLED`, `RETRY_WAIT`은 멈춤으로 보지 않는다.
 - **한 번만**: `eventId`를 콘텐츠와 앞 알림의 ID, 또는 정지 상태의 ID와 revision에서 만든다. 스캔이 겹쳐도 `notifications.event_id`가 한 건만 받는다. 앞 알림을 적는 동안 커밋된 멈춤은 그 알림에 든 것으로 보고 다시 알리지 않는다.
 - **시각**: `occurredAt`은 묶은 것 가운데 마지막으로 멈춘 시각이나 정지한 시각이다. 그래서 `orchestrator`가 꺼져 있다가 늦게 알려도 푸시는 멈춘 지 24시간까지만 나간다.
 

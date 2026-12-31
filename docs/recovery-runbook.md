@@ -92,7 +92,7 @@ DB에서 직접 고치는 작업이다. 본인인지 다른 방법으로 확인�
 
 `PRODUCTION_STOPPED`는 Kafka를 거치지 않으므로 위 표의 outbox와 lag에는 나타나지 않는다. 오지 않으면 `orchestrator`가 떠 있는지, `push` 스레드의 WARN이 있는지, [기준](workflow-design.md#알림-요청)에 드는 멈춤인지 본다.
 
-이 기능을 넣은 `orchestrator`를 처음 띄우면 지난 24시간에 멈춘 콘텐츠마다, 그 사이 스스로 정지해 아직 정지 중인 채널마다 알림이 한 건씩 나간다. 배포하기 전에 아래로 본다. 읽기만 한다. 줄 수가 콘텐츠의 알림 수다.
+이 기능을 넣은 `orchestrator`를 처음 띄우면 지난 24시간에 멈춘 콘텐츠마다, 그 사이 스스로 정지해 아직 정지 중인 채널마다 알림이 한 건씩 나간다. 배포하기 전에 아래로 본다. 읽기만 한다. 줄 수가 콘텐츠의 알림 수다. 앞서 보낸 알림은 보지 않으므로, 이전 버전으로 되돌렸다가 다시 올릴 때는 실제보다 많이 나온다.
 
 ```sql
 SELECT j.channel_id, r.content_id, count(*), min(j.updated_at), max(j.updated_at),
@@ -100,9 +100,9 @@ SELECT j.channel_id, r.content_id, count(*), min(j.updated_at), max(j.updated_at
 FROM jobs j JOIN content_revisions r ON r.id = j.revision_id
      JOIN contents t ON t.id = r.content_id JOIN channels c ON c.id = j.channel_id
 WHERE c.archived_at IS NULL AND t.archived_at IS NULL AND j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
-  AND j.created_at > CURRENT_TIMESTAMP - INTERVAL '7 days' AND j.updated_at > CURRENT_TIMESTAMP - INTERVAL '24 hours'
+  AND j.updated_at > CURRENT_TIMESTAMP - INTERVAL '24 hours'
   AND COALESCE(j.last_error_code, '') NOT IN
-      ('PRODUCTION_PAUSED', 'APPROVAL_STALE', 'PRODUCTION_SUPERSEDED', 'NARRATION_PLAN_OUTDATED', 'CANCEL_REQUESTED')
+      ('APPROVAL_STALE', 'PRODUCTION_SUPERSEDED', 'NARRATION_PLAN_OUTDATED', 'CANCEL_REQUESTED')
   AND NOT EXISTS (SELECT 1 FROM renders f WHERE f.job_id = j.id)
   AND NOT EXISTS (SELECT 1 FROM content_revisions o JOIN jobs later ON later.revision_id = o.id
                   WHERE o.content_id = r.content_id AND later.created_at > j.updated_at)

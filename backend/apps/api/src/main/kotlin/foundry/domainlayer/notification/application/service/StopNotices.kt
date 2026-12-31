@@ -38,9 +38,7 @@ class StopNotices(
 
     fun scan() {
         orLog("멈춘 콘텐츠를 찾지 못했습니다") {
-            notifications.findStoppedContents(
-                AutoPauseRule.WINDOW, PUSH_TTL, AutoPauseRule.HUMAN_CAUSED_ERRORS, QUIET, MAX_WAIT,
-            ).forEach {
+            notifications.findStoppedContents(PUSH_TTL, AutoPauseRule.HUMAN_CAUSED_ERRORS, QUIET, MAX_WAIT).forEach {
                 // 앞 알림마다 다음 알림이 하나뿐이다
                 val key = "production-stopped:${it.contentId}:${it.previousId ?: "first"}"
                 notify(key, it.channelId, SubjectType.CONTENT, it.contentId, it.stoppedAt)
