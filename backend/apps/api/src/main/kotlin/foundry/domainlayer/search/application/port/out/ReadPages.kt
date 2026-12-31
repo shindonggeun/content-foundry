@@ -1,6 +1,7 @@
 package foundry.domainlayer.search.application.port.out
 
 import foundry.domainlayer.search.domain.model.WebUrl
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -19,6 +20,12 @@ interface ReadPages {
      * 본문이 앞의 버전으로 돌아올 수 있어 가장 큰 번호가 최근에 읽은 버전은 아니다.
      */
     fun findCurrent(channelId: UUID, urls: Set<WebUrl>): Map<WebUrl, UUID>
+
+    /**
+     * 이 채널이 [urls] 에서 [since] 부터 본 원문 버전 모두. [since] 까지 가장 최근에 읽은 것과 그 뒤에 읽은 것이다. 둘 이상이면
+     * 그사이 본문이 바뀌었다. 읽은 기록이 없는 주소는 빠진다. [since] 는 DB 의 시각이다.
+     */
+    fun findSeenSince(channelId: UUID, urls: Set<WebUrl>, since: Instant): Map<WebUrl, Set<UUID>>
 
     /** [findLatest] 로 찾은 버전의 저장된 본문. */
     fun body(channelId: UUID, versionId: UUID): String

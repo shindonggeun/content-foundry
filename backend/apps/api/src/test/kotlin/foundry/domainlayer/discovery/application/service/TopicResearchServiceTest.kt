@@ -77,8 +77,8 @@ class TopicResearchServiceTest {
     }
 
     private fun service(at: Instant = now) = TopicResearchService(
-        TopicReader(topics), research, packs::get,
-        { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } },
+        TopicReader(topics), research,
+        SealedResearchReader(packs::get, { revision, keys -> reviews.filter { it.revision == revision && it.key in keys } }, research),
         Clock.fixed(at, ZoneOffset.UTC),
     )
 

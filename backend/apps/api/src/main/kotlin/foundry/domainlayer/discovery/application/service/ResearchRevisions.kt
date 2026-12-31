@@ -30,6 +30,11 @@ class LatestResearch(
     val number: Int get() = pack?.revision?.researchRevision ?: 0
 }
 
+/** @throws UnprocessableRequestException 보류하거나 반려한 주제다 */
+internal fun Topic.requireOpen() {
+    if (!status.allowsContent) throw UnprocessableRequestException(mapOf("topicId" to "보류하거나 반려한 주제입니다"))
+}
+
 /**
  * 주제의 다음 조사 회차를 만드는 규칙(ADR-074). 답변을 저장할 때와 검토를 저장할 때 함께 쓴다.
  * 봉인된 회차는 고치지 않는다. 권한, 멱등, 감사는 부르는 쪽이 같은 트랜잭션에서 한다.
@@ -55,9 +60,7 @@ class ResearchRevisions(
      */
     @Transactional(propagation = Propagation.MANDATORY)
     fun latest(topic: Topic): LatestResearch {
-        if (!topic.status.allowsContent) {
-            throw UnprocessableRequestException(mapOf("topicId" to "보류하거나 반려한 주제입니다"))
-        }
+        topic.requireOpen()
         val number = research.latestRevision(topic.channelId, topic.id)
             ?: return LatestResearch(topic, null, emptyMap(), emptyList())
         val pack = checkNotNull(packs.find(ResearchRevision(topic.channelId, topic.id, number)))

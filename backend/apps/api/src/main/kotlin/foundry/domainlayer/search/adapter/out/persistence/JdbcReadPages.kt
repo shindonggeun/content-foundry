@@ -5,7 +5,24 @@ import foundry.domainlayer.search.domain.model.WebUrl
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
+
+/** 주소마다 두 조회 모두 `web_page_reads_latest_idx` 를 쓴다. */
+internal const val FIND_SEEN_SINCE_SQL =
+    """
+    SELECT DISTINCT page.url_hash, seen.version_id
+    FROM unnest(CAST(:hashes AS text[])) AS page (url_hash)
+    CROSS JOIN LATERAL (
+        (SELECT version_id FROM web_page_reads
+         WHERE channel_id = :channelId AND url_hash = page.url_hash AND outcome = 'OK' AND created_at <= :since
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1)
+        UNION ALL
+        SELECT version_id FROM web_page_reads
+        WHERE channel_id = :channelId AND url_hash = page.url_hash AND outcome = 'OK' AND created_at > :since) AS seen
+    """
 
 /** `web_page_reads`, `web_page_versions` */
 @Repository
@@ -67,6 +84,17 @@ class JdbcReadPages(private val jdbc: JdbcClient) : ReadPages {
             .param("hashes", hashes)
             .query { rs, _ -> rs.getString("url_hash") to rs.uuid("version_id") }
             .list().toMap()
+    }
+
+    override fun findSeenSince(channelId: UUID, urls: Set<WebUrl>, since: Instant): Map<WebUrl, Set<UUID>> {
+        if (urls.isEmpty()) return emptyMap()
+        val byHash = urls.associateBy { it.hash }
+        return jdbc.sql(FIND_SEEN_SINCE_SQL)
+            .param("channelId", channelId)
+            .param("hashes", byHash.keys.toTypedArray())
+            .param("since", since.atOffset(ZoneOffset.UTC))
+            .query { rs, _ -> byHash.getValue(rs.getString("url_hash")) to rs.uuid("version_id") }
+            .list().groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
     }
 
     override fun body(channelId: UUID, versionId: UUID): String = jdbc
