@@ -54,6 +54,9 @@ sealed interface AcceptResult {
     /** 다시 와도 결과가 같은 명령. 이유를 inbox 에 남기고, [IgnoreReason.APPROVAL_STALE] 이 아니면 작업은 바꾸지 않는다. */
     data class Ignored(val reason: IgnoreReason) : AcceptResult
 
+    /** 정지한 채널의 명령. 작업은 시도를 쓰지 않고 `RETRY_WAIT` 가 되며, 재개한 뒤 새 명령으로 실행한다. */
+    data object Held : AcceptResult
+
     /** 이미 처리한 이벤트. 아무것도 쓰지 않는다. */
     data object Duplicate : AcceptResult
 }

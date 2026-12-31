@@ -34,7 +34,7 @@ class JobMetrics(private val registry: MeterRegistry) {
     /** 결과와 대기 시간을 재고 로그에 남긴다. 컨테이너가 남기는 재시도 로그에는 traceId 가 없다. */
     fun accepting(accept: (JobCommand) -> AcceptResult): (JobCommand) -> AcceptResult {
         JobType.entries.forEach { type ->
-            listOf("accepted", "duplicate", "error").forEach { commands(type, it) }
+            listOf("accepted", "held", "duplicate", "error").forEach { commands(type, it) }
             IgnoreReason.entries.forEach { commands(type, "ignored", it.label) }
             queueWait(type)
         }
@@ -56,6 +56,7 @@ class JobMetrics(private val registry: MeterRegistry) {
                         }
                     }
                     is AcceptResult.Ignored -> commands(command.type, "ignored", result.reason.label).increment()
+                    AcceptResult.Held -> commands(command.type, "held").increment()
                     AcceptResult.Duplicate -> commands(command.type, "duplicate").increment()
                 }
             }
@@ -108,7 +109,7 @@ class JobMetrics(private val registry: MeterRegistry) {
         }
     }
 
-    /** 때가 된 재시도에 새 명령을 낸 수. 사람이 낸 재시도는 세지 않는다. */
+    /** 때가 된 재시도와 정지로 보류했던 작업에 새 명령을 낸 수. 사람이 낸 재시도는 세지 않는다. */
     fun retrying(release: () -> List<Job>): () -> List<Job> {
         fun counter(type: JobType) = registry.counter("foundry.job.retries", "job_type", type.label)
         JobType.entries.forEach(::counter)

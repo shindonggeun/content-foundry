@@ -48,6 +48,7 @@ class JobCommandListener(
                 when (result) {
                     is AcceptResult.Accepted -> started = start(command, result.job, slot)
                     is AcceptResult.Ignored -> log.warn("명령을 무시했습니다 {} {}", result.reason, command)
+                    AcceptResult.Held -> log.info("정지한 채널이라 재개할 때까지 보류했습니다 {}", command)
                     AcceptResult.Duplicate -> log.info("이미 처리한 명령입니다 {}", command)
                 }
             } finally {

@@ -30,6 +30,7 @@ import foundry.domainlayer.discovery.domain.model.SourceReview
 import foundry.domainlayer.discovery.domain.model.SourceVersion
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobAcceptance
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.IgnoreReason
@@ -134,7 +135,10 @@ class ScriptEvidencePostgresTest @Autowired constructor(
     /** 대본의 승인을 보는 곳 가운데 작업의 수락과 음성 계획. */
     private inner class Judges(val approvals: ScriptApprovals) {
         private val acceptance =
-            JobAcceptance(beans.getBean<JobStore>(), beans.getBean<InboxStore>(), approvals, "worker", Duration.ofMinutes(1))
+            JobAcceptance(
+                beans.getBean<JobStore>(), beans.getBean<InboxStore>(), approvals, beans.getBean<ProductionPauseStore>(),
+                "worker", Duration.ofMinutes(1),
+            )
         private val plans =
             NarrationPlanService(approvals, beans.getBean<PronunciationDictionaryStore>(), beans.getBean<NarrationTrackStore>())
 

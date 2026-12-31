@@ -71,6 +71,9 @@ interface JobStore {
         jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration, commandEventId: UUID,
     ): AcceptedJob
 
+    /** [lock] 으로 잠근 READY 작업을 실행하지 않고 [delay] 뒤의 `RETRY_WAIT` 로 바꾼다. 시도와 generation 은 그대로다. */
+    fun hold(jobId: UUID, reason: String, delay: Duration)
+
     /** [job] 이 lease 를 아직 갖고 있으면 지금부터 [leaseTtl] 까지 늘린다. 잃었으면 아무것도 바꾸지 않고 false. */
     fun extendLease(job: AcceptedJob, leaseTtl: Duration): Boolean
 
@@ -93,7 +96,7 @@ interface JobStore {
     /** [completedJobId] 를 기다리던 작업 중 필요한 작업이 모두 성공한 것을 READY 로 바꾼다. 이 빌드가 모르는 종류는 그대로 둔다. */
     fun releaseDependents(completedJobId: UUID, channelId: UUID): List<Job>
 
-    /** 다시 시도할 시각이 된 작업을 새 generation 의 READY 로 바꾼다. */
+    /** 다시 시도할 시각이 된 작업을 새 generation 의 READY 로 바꾼다. 정지한 채널의 작업은 재개할 때까지 그대로 둔다. */
     fun releaseDueRetries(limit: Int): List<Job>
 
     /**
@@ -102,7 +105,7 @@ interface JobStore {
      */
     fun reclaimExpired(externalEffects: Set<JobType>, limit: Int): List<Job>
 
-    /** 필요한 작업이 모두 성공한 지 [grace] 가 지났는데도 기다리는 작업을 READY 로 바꾼다. */
+    /** 필요한 작업이 모두 성공한 지 [grace] 가 지났는데도 기다리는 작업을 READY 로 바꾼다. 정지한 채널은 건너뛴다. */
     fun releaseWaiting(grace: Duration, limit: Int): List<Job>
 }
 
