@@ -130,7 +130,8 @@ function Loaded({ contentId }: { contentId: string }) {
 
   const plan = { pressedRef, ...planRefused };
   const again = { ...againRefused, onRefresh: reread, memory, onMemory: setMemory, focusedRef };
-  const ask = { ...askRefused, onRefresh: () => review.onRefresh(), memory: asked, onMemory: setAsked, focusedRef: askedRef };
+  // 승인 충돌의 기록은 지우지 않는다. 지우면 검수하는 사람이 보지 못한 버전의 변경이 비교에서 빠진다
+  const ask = { ...askRefused, onRefresh: () => void refetch(), memory: asked, onMemory: setAsked, focusedRef: askedRef };
 
   if (blocked) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   return (

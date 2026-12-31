@@ -30,6 +30,8 @@ type Props<T> = {
   alwaysRead?: boolean;
   /** 사람이 확인 단계를 열었다. */
   onOpen?: () => void;
+  /** 사람이 보내지 않고 닫았다. */
+  onCancel?: () => void;
   send: (csrfToken: string) => Promise<T>;
   onSuccess: (result: T) => void;
   onError: (error: ApiError) => void;
@@ -43,7 +45,7 @@ type Props<T> = {
  * 아무것도 바꾸지 않음) 그 자리에서 코드를 받아, 이미 확인받은 이 동작만 한 번 이어서 보낸다
  */
 export function ConfirmedAction<T>(props: Props<T>) {
-  const { label, describedBy, children, available = true, ready = true, target = '', readTarget, alwaysRead, onOpen, send, onSuccess, onError, hint, onBusyChange } = props;
+  const { label, describedBy, children, available = true, ready = true, target = '', readTarget, alwaysRead, onOpen, onCancel, send, onSuccess, onError, hint, onBusyChange } = props;
   const client = useQueryClient();
   const { csrfToken, mfa } = useSession();
   const [opened, setOpened] = useState<{ step: 'confirm' | 'code'; target: string } | null>(null);
@@ -135,6 +137,7 @@ export function ConfirmedAction<T>(props: Props<T>) {
   const cancel = () => {
     setOpened(null);
     clear();
+    onCancel?.();
   };
 
   return (

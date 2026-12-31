@@ -118,7 +118,6 @@ test('다시 승인할 것이 없으면 구역도 해시 조회도 없다', asyn
 });
 
 test.each([
-  [{ state: 'AWAITING_SCRIPT_REVIEW' }],
   [{ state: 'UPLOAD_PRIVATE_PENDING' }],
   [{ state: 'RENDER_READY', archivedAt: '2026-10-05T00:00:00Z' }],
   [{ state: 'RENDER_READY', currentRevision: null }],
@@ -130,10 +129,13 @@ test.each([
   expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
 });
 
-test('반려했거나 고친 대본은 마지막 반려만 확인하고 다시 승인하게 하지 않는다', async () => {
-  const { api } = open(voiceChanged(), { state: 'SCRIPT_READY' });
+test.each([
+  ['SCRIPT_READY', '대본 검수 요청'],
+  ['AWAITING_SCRIPT_REVIEW', '승인 전 확인'],
+] as const)('%s 에서는 마지막 반려만 확인하고 다시 승인하게 하지 않는다', async (state, name) => {
+  const { api } = open(voiceChanged(), { state });
   await waitFor(() => expect(api.callsTo(READ)).toHaveLength(1));
-  await screen.findByRole('region', { name: '대본 검수 요청' });
+  await screen.findByRole('region', { name });
   expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
 });
 
@@ -174,9 +176,28 @@ test.each([[false], [true]])('반려한 뒤 검수를 다시 요청했으면 다
   server.content = { ...server.content, version: 6, state: 'AWAITING_SCRIPT_REVIEW' };
   act(() => void client.invalidateQueries({ queryKey: ['content'] }));
   await screen.findByText('1차 확인 대기');
-  if (lost) await screen.findByText(/같은 결정\(반려\)이 저장돼 있습니다/);
-  else await waitFor(() => expect(screen.queryByRole('region', { name: APPROVE })).toBeNull());
-  expect(screen.queryByText(/검수를 다시 요청할 수 있습니다/)).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('region', { name: APPROVE })).toBeNull());
+
+  // 승인된 뒤 결정 목록이 다 온 뒤에도 지난 반려를 다시 알리지 않는다
+  const reads = api.callsTo(READ).length;
+  save('APPROVE');
+  act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await screen.findByText('파일 준비 중');
+  await waitFor(() => expect(api.callsTo(READ).length).toBeGreaterThan(reads));
+  await act(() => client.refetchQueries({ queryKey: ['script-reapproval'] }));
+  expect(screen.queryByRole('region', { name: APPROVE })).toBeNull();
+});
+
+test('검수를 기다리는 것을 보지 못한 채 승인됐으면, 결정 목록을 읽는 동안 지난 반려를 알리지 않는다', async () => {
+  const { user, api, client, save } = open(noApproval());
+  await user.click(await press(REJECT));
+  await user.click(submit(REJECT));
+  await screen.findByText(/^대본을 반려했습니다.*검수를 다시 요청할 수 있습니다/);
+  save('APPROVE');
+  api.routes[READ] = () => new Promise(() => {});
+  act(() => void client.invalidateQueries({ queryKey: ['content'] }));
+  await screen.findByText('파일 준비 중');
+  expect(screen.queryByText(/대본을 반려했습니다/)).toBeNull();
 });
 
 test('메모를 비우거나 빈칸만 적으면 보내지 않는다', async () => {

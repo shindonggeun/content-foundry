@@ -60,6 +60,8 @@ const opener = () => screen.findByRole('button', { name: NAME });
 const group = () => screen.queryByRole('group', { name: `${NAME} 확인` });
 const submit = () => within(group()!).getByRole('button', { name: NAME });
 const status = async () => within(await region()).getByRole('status').textContent;
+const reload = (client: ReturnType<typeof open>['client'], key = 'content') =>
+  act(() => void client.invalidateQueries({ queryKey: [key] }));
 const approve = () => screen.findByRole('button', { name: '대본과 장면 승인' });
 
 test.each(READY)('%s 이면 대본을 읽은 뒤 사실 확인을 알리고 검수를 요청하게 한다', async (state) => {
@@ -96,7 +98,7 @@ test('본 버전과 해시를 한 번 보내고, 다시 읽어 승인 구역과 
   const { user, api, sent } = open();
   await user.click(await opener());
   within(group()!).getByText(/버전 3의 대본과 장면 2개.*‘1차 확인 대기’/);
-  within(group()!).getByText(/요청은 승인이 아닙니다. 검수하는 사람이 승인하거나 반려합니다/);
+  within(group()!).getByText(/요청은 승인이 아닙니다. 검수하는 사람이 대본을 확인하고 승인해야 다음 단계로/);
   expect(document.getElementById(group()!.getAttribute('aria-describedby')!)!.textContent).toMatch(/서버가 사실을 확인하지 않습니다/);
   const answer = api.routes[REQUEST]!;
   let finish = () => {};
@@ -107,7 +109,7 @@ test('본 버전과 해시를 한 번 보내고, 다시 읽어 승인 구역과 
   await user.click(button);
   await act(async () => finish());
   await approve();
-  expect(await status()).toBe('대본 검수를 요청했습니다. 아직 승인되지 않았습니다. 검수하는 사람이 대본을 확인하고 승인하거나 반려합니다.');
+  expect(await status()).toBe('대본 검수를 요청했습니다. 아직 승인되지 않았습니다. 검수하는 사람이 대본을 확인하고 승인해야 다음 단계로 넘어갑니다.');
   expect(screen.queryByRole('button', { name: NAME })).toBeNull();
   expect(document.activeElement).toBe(await region());
   // 승인하는 자리에도 같은 고지가 있다
@@ -353,7 +355,152 @@ test('마지막 결정이 반려가 아니면 반려를 알리지 않고, 읽지
   await screen.findByText(/반려된 적이 있는지 확인하지 못했습니다/);
   await user.click(await opener());
   await user.click(submit());
+  await waitFor(async () => expect(await status()).toMatch(/아직 승인되지 않았습니다/));
+});
+
+test('마지막 반려는 대본 준비됨에서만 묻고, 배경에서 다시 반려되면 새 메모를 보인다', async () => {
+  const { api, client, server, move } = open({ state: 'DRAFT' });
+  const reject = (notes: string) => ({ approvalId: notes, decision: 'REJECT', notes, decidedAt: '2026-10-04T03:04:05Z' });
+  server.items = [reject('첫 메모')];
+  await opener();
+  expect(api.callsTo(DECISIONS)).toHaveLength(0);
+  expect(screen.queryByText(/반려 메모/)).toBeNull();
+  move('SCRIPT_READY');
+  reload(client);
+  await screen.findByText('반려 메모: 첫 메모');
+  server.items = [reject('둘째 메모'), ...server.items];
+  move('SCRIPT_READY');
+  reload(client);
+  await screen.findByText('반려 메모: 둘째 메모');
+});
+
+test('응답을 잃은 뒤 취소하고 확인을 다시 열어도, 나중에 저장되면 보내지 않았다고 하지 않는다', async () => {
+  const { user, api, client, move } = open();
+  api.routes[REQUEST] = networkError;
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  await user.click(within(group()!).getByRole('button', { name: '취소' }));
+  await user.click(await opener());
+  move('AWAITING_SCRIPT_REVIEW');
+  reload(client);
   await approve();
+  expect(await status()).toMatch(/^응답을 받지 못했지만/);
+});
+
+test('검수를 요청해도 승인하다 만난 충돌부터의 변경을 그대로 비교한다', async () => {
+  const { user, api, server } = open({ state: 'AWAITING_SCRIPT_REVIEW' });
+  const next = { ...server.content.currentRevision!, revisionId: '9d8c7b6a-5555-4666-8777-eeeeffff0000', revisionNo: 5 };
+  for (const revisionNo of [4, 5]) {
+    api.routes[`${VIEW}/revisions/${revisionNo}`] = () => reply(200, { ...revision(), ...next, revisionNo });
+  }
+  api.routes[DECISIONS.replace(revision().revisionId, next.revisionId)] = api.routes[DECISIONS]!;
+  api.routes[REQUEST.replace(revision().revisionId, next.revisionId)] = api.routes[REQUEST]!;
+  api.routes[DECISIONS.replace('GET', 'POST')] = () => {
+    server.content = { ...server.content, version: 6, state: 'SCRIPT_READY', currentRevision: next };
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(await approve());
+  await user.click(within(screen.getByRole('group', { name: '대본과 장면 승인 확인' })).getByRole('button', { name: '대본과 장면 승인' }));
+  await screen.findByText('버전 3 이후 변경 사항이 없습니다');
+  await user.click(await opener());
+  await user.click(submit());
+  await approve();
+  screen.getByText('버전 3 이후 변경 사항이 없습니다');
+});
+
+test('확인을 취소한 뒤 다른 사람이 요청했으면 보내지 않았다고 알리지 않는다', async () => {
+  const { user, client, move } = open();
+  await user.click(await opener());
+  await user.click(within(group()!).getByRole('button', { name: '취소' }));
+  move('AWAITING_SCRIPT_REVIEW');
+  reload(client);
+  await approve();
+  expect(screen.queryByRole('region', { name: NAME })).toBeNull();
+});
+
+test('확인을 연 뒤 배경에서 두 번 바뀌어도 다시 열 때까지 보내지 않았다고 알린다', async () => {
+  const { user, client, move } = open();
+  await user.click(await opener());
+  for (const version of [5, 6]) {
+    move('CLAIMS_VERIFIED');
+    reload(client);
+    await screen.findByText(`진행 버전 ${version}`);
+    expect(await status()).toMatch(/바뀌어 검수 요청을 보내지 않았습니다/);
+  }
+  await user.click(await opener());
+  expect(await status()).toBe('');
+});
+
+test('해시가 먼저 바뀌어 보인 뒤 콘텐츠가 바뀌어도 잃은 요청의 결과를 알린다', async () => {
+  const { user, api, client, server, move } = open();
+  api.routes[REQUEST] = networkError;
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  server.hash = NEW;
+  reload(client, 'content-revision');
+  await waitFor(async () => expect(await status()).toMatch(/요청이 저장됐는지 알 수 없습니다. 지금 상태는 ‘초안’입니다/));
+  move('AWAITING_SCRIPT_REVIEW');
+  reload(client);
+  await approve();
+  expect(await status()).toMatch(/^응답을 받지 못했지만/);
+});
+
+test('확인하는 동안 보관됐으면 버전이 같아도 보내지 않는다', async () => {
+  const { user, server, sent } = open();
+  await user.click(await opener());
+  server.content = { ...server.content, archivedAt: '2026-10-05T00:00:00Z' };
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toMatch(/보내지 않았습니다. 지금 상태는 ‘보관됨’입니다/));
+  expect(sent()).toHaveLength(0);
+});
+
+test('다시 보내면 앞의 거절을 지운다', async () => {
+  const { user, api } = open();
+  api.routes[REQUEST] = () => failure(409, 'APPROVAL_STALE');
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/검수를 요청하지 못했습니다/);
+  api.routes[REQUEST] = () => new Promise(() => {});
+  await user.click(await opener());
+  await user.click(submit());
+  await waitFor(() => expect(api.callsTo(REQUEST)).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByText(/검수를 요청하지 못했습니다/)).toBeNull());
+});
+
+test.each([
+  [403, 'CSRF_TOKEN_INVALID', true],
+  [409, 'APPROVAL_STALE', true],
+  [409, 'IDEMPOTENCY_CONFLICT', false],
+] as const)('%s %s 뒤 같은 대상을 다시 보낼 때 같은 키인지 %s', async (code, name, same) => {
+  const { user, api, sent } = open();
+  const answer = api.routes[REQUEST]!;
+  api.routes[REQUEST] = () => failure(code, name);
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(`${name} 설명`);
+  api.routes[REQUEST] = answer;
+  if (!group()) await user.click(await opener());
+  await user.click(submit());
+  await approve();
+  const [first, second] = sent();
+  expect(second!.key === first!.key).toBe(same);
+});
+
+test('응답을 잃은 뒤 다시 보낸 것이 권한으로 거절돼도 앞의 요청을 모른다는 것은 남긴다', async () => {
+  const { user, api, client, move } = open();
+  api.routes[REQUEST] = networkError;
+  await user.click(await opener());
+  await user.click(submit());
+  await screen.findByText(/처리됐는지 알 수 없습니다/);
+  api.routes[REQUEST] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+  await user.click(submit());
+  await screen.findByText(/EDITOR 이상만 할 수 있습니다/);
+  move('AWAITING_SCRIPT_REVIEW');
+  reload(client);
+  await approve();
+  expect(await status()).toMatch(/^응답을 받지 못했지만/);
 });
 
 test('제작 기록에 검수 요청의 이름을 보인다', async () => {
