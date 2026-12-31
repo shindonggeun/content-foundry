@@ -28,6 +28,17 @@ class ProductionPauseAcceptanceTest {
         assertThrows(JobStateConflictException::class.java) { global.requireJobStart(other) }
     }
 
+    /** 명령에는 공급사가 없어 보류는 공급사의 정지를 보지 않는다. 그 정지는 제출 직전에 막는다. */
+    @Test
+    fun `a paused provider blocks only the request that already chose it`() {
+        val channel = UUID.randomUUID()
+        val fake = ProductionPause.Provider("FAKE")
+        val paused = ProductionPausePolicy(setOf(fake))
+        assertThrows(JobStateConflictException::class.java) { paused.requireJobStart(channel, fake) }
+        paused.requireJobStart(channel, ProductionPause.Provider("OTHER"))
+        assertEquals(false, paused.blocksJobStart(channel))
+    }
+
     @Test
     fun `an empty pause list cannot make finished or unresolved jobs eligible again`() {
         val channel = UUID.randomUUID()

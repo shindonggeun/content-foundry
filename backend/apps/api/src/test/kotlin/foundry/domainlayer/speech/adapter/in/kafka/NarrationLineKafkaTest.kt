@@ -6,9 +6,11 @@ import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.SceneDraft
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobService
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.provider.domain.model.Capability
@@ -47,6 +49,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
+import tools.jackson.databind.JsonNode
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
@@ -59,6 +62,7 @@ class NarrationLineKafkaTest @Autowired constructor(
     private val settings: ProductionSettingsStore,
     private val plans: NarrationPlanService,
     private val jobs: JobService,
+    private val pauses: ProductionPauseStore,
 ) {
     private val env = KafkaEnv("job.discovery.v1", "job.speech.v1", "workflow.events.v1")
     private lateinit var script: ReviewedScript
@@ -112,15 +116,7 @@ class NarrationLineKafkaTest @Autowired constructor(
     /** P3-27. 접수가 적은 입력을 worker 가 그대로 실행한다. 다 만들면 같은 요청이 새 작업 없이 끝난다. */
     @Test
     fun `accepted jobs make every line of the script`() {
-        val user = workflow.jdbc.addUser(BcryptPasswordHasher())
-        workflow.jdbc.addMember(workflow.channel, user, "EDITOR")
         account.leaveAlone()
-        fun ask() = startWorkflowApi("NARRATION_JOBS_ENABLED=true") { api ->
-            request(
-                api.apiPort, "POST", "/api/v1/revisions/${revision.id}/narration-jobs", *user.openSession(api.apiPort).headers,
-                "If-Match", "\"${script.version}\"", "Idempotency-Key", randomKey(),
-            ).json("NarrationJobsAccepted", 202)
-        }
         val accepted = ask()
         assertEquals("${track.id}", accepted["trackId"].asString())
         val ids = accepted["jobs"].values().map { UUID.fromString(it["jobId"].asString()) }
@@ -139,6 +135,34 @@ class NarrationLineKafkaTest @Autowired constructor(
         val again = ask()
         assertEquals(listOf(2, 2, 0), listOf(again["lineCount"].asInt(), again["readyCount"].asInt(), again["jobs"].size()))
         assertEquals(2, workflow.jdbc.count("jobs WHERE channel_id = ?", workflow.channel))
+    }
+
+    /** 접수가 만든 작업도 정지하면 보류한다. 그동안 다시 접수해도 새 작업을 만들거나 거절하지 않는다. */
+    @Test
+    fun `accepted jobs held by a pause are not made again and run once after resume`() {
+        account.leaveAlone()
+        val ids = ask()["jobs"].values().map { it["jobId"] }
+        val provider = Holding()
+        val channel = ProductionPause.Channel(workflow.channel)
+        fun count(where: String) = workflow.jdbc.count("jobs WHERE channel_id = ? AND $where", workflow.channel)
+        startRole(env, "orchestrator", *FAST).use {
+            pauses.change(channel, true)
+            startRole(env, "worker", *STORAGE, provider = provider).use {
+                eventually { count("status = 'RETRY_WAIT' AND last_error_code = 'PRODUCTION_HELD' AND attempt = 0") == 2 }
+                val again = ask()["jobs"].values()
+                assertEquals(ids, again.map { it["jobId"] })
+                assertEquals(setOf("RETRY_WAIT" to false), again.map { it["status"].asString() to it["created"].asBoolean() }.toSet())
+                assertEquals(2 to emptyList<String>(), count("true") to provider.sent)
+
+                pauses.change(channel, false)
+                // 재개 직전에 보류한 작업은 최대 60초를 기다린다
+                workflow.jdbc.sql("UPDATE jobs SET next_run_at = clock_timestamp() WHERE channel_id = ? AND status = 'RETRY_WAIT'")
+                    .param(workflow.channel).update()
+                eventually { count("status = 'SUCCEEDED' AND attempt = 1") == 2 }
+            }
+        }
+        assertEquals(track.lines.map { it.spokenText }.sorted(), provider.sent.sorted())
+        assertEquals(2, count("true"))
     }
 
     /** 산 음성이 올 수 있어 사람이 대조할 때까지 멈춘다. 그 실행은 자리를 돌려주어 다른 줄은 계속 만든다. */
@@ -166,6 +190,17 @@ class NarrationLineKafkaTest @Autowired constructor(
         assertEquals(listOf("SUBMITTED", "SETTLED"), account.states())
         assertEquals("${held.length}/${next.length}", workflow.jdbc.poolUsage(pool))
         assertEquals(listOf(next), savedTexts())
+    }
+
+    private fun ask(): JsonNode {
+        val user = workflow.jdbc.addUser(BcryptPasswordHasher())
+        workflow.jdbc.addMember(workflow.channel, user, "EDITOR")
+        return startWorkflowApi("NARRATION_JOBS_ENABLED=true") { api ->
+            request(
+                api.apiPort, "POST", "/api/v1/revisions/${revision.id}/narration-jobs", *user.openSession(api.apiPort).headers,
+                "If-Match", "\"${script.version}\"", "Idempotency-Key", randomKey(),
+            ).json("NarrationJobsAccepted", 202)
+        }
     }
 
     private fun start(lineNo: Int): Job {
