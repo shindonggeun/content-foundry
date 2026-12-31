@@ -117,7 +117,7 @@ orchestrator가 작업 표본을 읽은 뒤 같은 스레드에서 한도를 읽
 | `FoundryStateSampleStale` | 상태를 120초 넘게 읽지 못함 | warning | orchestrator 로그, DB 연결. 이때 아래 상태 경고는 울리지 않는다 |
 | `FoundryStateSampleMissing` | 상태 지표가 5분 동안 없음 | warning | orchestrator 실행 여부, scrape 설정 |
 | `FoundryOutboxDelayed` | 가장 오래된 이벤트가 60초를 넘음 | warning | 발행 실패 로그, broker 상태 |
-| `FoundryOutboxStuck` | 가장 오래된 이벤트가 300초를 넘음 | critical | 위와 같음. 새 작업이 시작되지 않는다 |
+| `FoundryOutboxStuck` | 가장 오래된 이벤트가 300초를 넘음 | critical | 위와 같음. 새 작업이 시작되지 않는다. 막힌 행의 `topic_suffix`가 알림 토픽뿐이면 작업은 이어지고, 토픽과 `Write` 권한을 확인한다 |
 | `FoundryJobReadyTooLong` | `READY`가 120초를 넘음 | warning | worker 실행 여부, 빈 자리, 두 역할의 `KAFKA_ENV`가 같은지 |
 | `FoundryJobLeaseExpired` | 만료된 lease가 2분 넘게 회수되지 않음 | warning | orchestrator 로그의 "lease 가 만료된 작업을 처리하지 못했습니다" |
 | `FoundryJobLeaseReclaimed` | 15분에 같은 종류의 lease를 3번 이상 회수함 | warning | worker 종료 여부와 메모리, 같은 `traceId`의 마지막 로그 |
