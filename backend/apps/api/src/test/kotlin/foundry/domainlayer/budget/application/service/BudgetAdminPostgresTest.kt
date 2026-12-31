@@ -385,6 +385,11 @@ class BudgetAdminPostgresTest @Autowired constructor(
             ),
             audited("QUOTA_POOL_POLICY_CHANGED", pool),
         )
+
+        // P3-24. DB 의 상한과 같은 값에서 500 이 아니라 422 다
+        val characters = account.pool("5", unit = UsageUnit.CHARACTERS, at = now)
+        assertError(422, "UNPROCESSABLE_REQUEST", policy(characters, 1, "500001"), "/appLimit")
+        assertEquals("\"2\"", etag(policy(characters, 1, "500000")))
     }
 
     /** 다음 기간이 시작한 뒤에 지난 기간을 바꾸면 지금 한도는 그대로인데 성공으로 보인다. */

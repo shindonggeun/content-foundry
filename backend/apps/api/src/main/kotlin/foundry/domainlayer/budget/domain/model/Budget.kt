@@ -56,6 +56,12 @@ class ProviderPrice(
     val sourceUrl: String?,
 )
 
+/**
+ * CHARACTERS 한도에 둘 수 있는 가장 큰 앱 상한. DB 의 `quota_pools_characters_cap`(V33) 과 같다.
+ * 공급사가 아니라 단위에 걸리므로, 더 큰 한도가 필요하면 새 migration 과 함께 올린다(ADR-073).
+ */
+internal val MAX_CHARACTERS_LIMIT = BigDecimal(500_000)
+
 /** 한도 하나의 기간 하나. 기간이 바뀌면 새 행이 [appLimit] 과 [blockedReason] 을 이어받는다. */
 class QuotaPool(
     val id: UUID,
