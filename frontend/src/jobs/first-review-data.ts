@@ -3,6 +3,7 @@ import { getRevision, type ContentState, type Revision } from '@/api/contents';
 import { getContent, type Content } from '@/api/conversations';
 import { getFirstReview, type FirstReview } from '@/api/first-review';
 import { latestRender, type Job } from '@/api/jobs';
+import { getResearch, type Research } from '@/api/research';
 import { UUID } from '@/components/asset-view';
 import { settle } from '@/components/confirm-step';
 
@@ -15,6 +16,8 @@ export type Read = {
   target: Target | null;
   /** 가장 최근 합성 작업. 없으면 null, 읽지 못했으면 undefined 다. */
   render: Job | null | undefined;
+  /** 이 주제의 마지막 근거 결정. 접수된 것으로 보일 때만 읽는다. 읽지 않았거나 읽지 못했으면 undefined 다. */
+  decision?: Research['lastDecision'];
 };
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -45,7 +48,11 @@ async function readOnce(contentId: string, signal: AbortSignal): Promise<Read> {
     review && getRevision(contentId, review.script.subjectVersion, signal),
     latestRender(content.channelId, contentId, signal).catch(() => undefined),
   ]);
-  return { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision } : null, render };
+  const read: Read = { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision } : null, render };
+  if (!render || standingOf(read) !== 'UNKNOWN') return read;
+  // 조사 회차는 본문이 커서 필요할 때만 읽는다. 읽지 못해도 화면은 보인다
+  const research = await getResearch(content.topic.topicId, null, signal).catch(() => null);
+  return { ...read, decision: research?.lastDecision };
 }
 
 /** 한 번에 읽는 조회가 없어 그 사이 대본이 바뀌면 서로 맞지 않는다. 그때는 한 번 더 읽는다. */
@@ -95,16 +102,29 @@ export function changesOf(seen: Seen, now: Seen) {
 /** 접수하면 콘텐츠의 상태와 승인된 대상도 바뀐다. 이것은 다시 확인받을 변경이 아니다. */
 export const withAccepted = (seen: Seen, now: Seen): Seen => ({ ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED] });
 
-const RENDER_STATES: ContentState[] = ['RENDER_READY', 'RENDERING'];
+const ACCEPTED: ContentState[] = ['RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
 const MOVING: Job['status'][] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT'];
 
-/** 지금 내용으로 이미 접수됐는지. 승인이 하나라도 빠졌으면 앞의 제작은 지금 내용의 것이 아니다. */
-export function acceptedOf({ content: { state }, target, render }: Read): 'FINISHED' | 'MOVING' | null {
-  if (!target) return null;
-  const { topic, evidence, script, production } = target.review;
-  if ([topic, evidence, script, production].some(({ approvalId }) => approvalId === null)) return null;
-  if (state === 'REVIEW_REQUIRED') return 'FINISHED';
-  if (!RENDER_STATES.includes(state) || render?.revisionId !== script.subjectId) return null;
-  // 콘텐츠를 읽은 뒤 작업을 읽는 사이에 완성됐다
-  return render.status === 'SUCCEEDED' ? 'FINISHED' : MOVING.includes(render.status) ? 'MOVING' : null;
+/**
+ * 앞에서 접수한 제작이 지금 내용의 것인지. FINISHED 와 MOVING 이면 다시 접수할 것이 없다. STALE 은 접수한 뒤 근거를 다시 승인해
+ * 무효가 된 것이고, UNKNOWN 은 제작이 묶은 근거 승인을 견줄 수 없는 것이다. null 이면 접수할 때 새 작업이 생긴다.
+ */
+export function standingOf({ content: { state }, target, render, decision }: Read): 'FINISHED' | 'MOVING' | 'STALE' | 'UNKNOWN' | null {
+  if (!target || !ACCEPTED.includes(state)) return null;
+  const { topic, evidence, script, production, problems } = target.review;
+  // 서버도 앞의 제작을 찾기 전에 문제를 보고 거절한다
+  if (problems.length > 0 || [topic, evidence, script, production].some(({ approvalId }) => approvalId === null)) return null;
+  if (render?.revisionId !== script.subjectId) return 'UNKNOWN';
+  // 콘텐츠를 읽은 뒤 작업을 읽는 사이에 완성되면 SUCCEEDED 다
+  const finished = state === 'REVIEW_REQUIRED' || render.status === 'SUCCEEDED';
+  if (!finished && !MOVING.includes(render.status)) return null;
+  if (decision?.approvalId !== evidence.approvalId) return 'UNKNOWN';
+  if (Date.parse(decision.decidedAt) > Date.parse(render.createdAt)) return 'STALE';
+  return finished ? 'FINISHED' : 'MOVING';
+}
+
+/** 다시 접수할 것이 없으면 그 제작의 상태. */
+export function acceptedOf(read: Read) {
+  const standing = standingOf(read);
+  return standing === 'FINISHED' || standing === 'MOVING' ? standing : null;
 }

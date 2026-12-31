@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { ApiError, newKey } from '@/api/client';
 import { approveFirstReview, type AcceptedProduction, type FirstApproval, type FirstReview } from '@/api/first-review';
-import { denied, type Job } from '@/api/jobs';
+import { denied } from '@/api/jobs';
 import type { Content } from '@/api/conversations';
 import { UUID } from '@/components/asset-view';
 import { ConfirmedAction } from '@/components/confirmed-action';
@@ -20,7 +20,7 @@ import { alertBox, badge, button, dangerBadge, heading, section, sectionHeading 
 import { FIRST_REVIEW, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import {
-  acceptedOf, changesOf, clipOf, EVIDENCE, readFirstReview, SCRIPT, seenOf, SETTINGS, TOPIC, withAccepted, type Read, type Seen,
+  acceptedOf, changesOf, clipOf, EVIDENCE, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TOPIC, withAccepted, type Read, type Seen,
 } from './first-review-data';
 import { clipKey, ReviewScenes, type Clips } from './first-review-scenes';
 import { statuses } from './progress';
@@ -90,11 +90,12 @@ function useKeptFocus() {
 
 /** 마지막으로 보낸 승인. read 는 보낼 때 알던 것이라, 화면의 것이 이와 다르면 그 뒤에 다시 읽었다는 뜻이다. */
 type Sent =
-  | { state: 'done'; read: Read; result: AcceptedProduction; settled: boolean }
+  /** replayed 면 응답을 잃은 앞의 요청에 저장된 답일 수 있다. */
+  | { state: 'done'; read: Read; result: AcceptedProduction; replayed: boolean; settled: boolean }
   /** before 는 보내기 전에 알던 가장 최근 합성 작업이다. 읽지 못했으면 undefined 다. */
-  | { state: 'lost'; read: Read; before: string | null | undefined };
-/** 확인한 뒤 보내지 않은 까닭. */
-type Unsent = 'CHANGED' | 'ACCEPTED' | 'BLOCKED';
+  | { state: 'lost'; read: Read; before: string | null | undefined; settled: boolean };
+/** 확인한 뒤 보내지 않은 까닭. at 은 그때 읽은 내용과 막힌 상태이고, 달라지면 지난 까닭이라 지운다. */
+type Unsent = { why: keyof typeof UNSENT; read: Read; at: string | null };
 /** after 는 거절된 뒤 처음 다시 읽은 내용이다. 그 뒤에 또 바뀌면 지난 이유라 보이지 않는다. */
 type Refusal = { error: ApiError; read: Read; after: string | null };
 
@@ -108,11 +109,14 @@ const bodyOf = ({ topic, evidence, script, production, productionSettingsVersion
   productionSettingsVersion,
 });
 
-const UNSENT: Record<Unsent, string> = {
+const UNSENT = {
   CHANGED: '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다.',
   ACCEPTED: '확인하는 사이 접수된 제작이 생겨 승인을 보내지 않았습니다.',
   BLOCKED: '확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.',
 };
+
+/** 응답을 잃은 뒤 새 작업이 보인다. 이때부터는 같은 요청으로 다시 보내지 않는다. */
+const foundNew = (sent: Sent | null, render: Read['render']) => sent?.state === 'lost' && !sent.settled && !!render && render.jobId !== sent.before;
 
 /** 앞에서 보낸 승인이 어떻게 됐는지. 말할 것이 없으면 null 이다. */
 function resultOf(sent: Sent | null, read: Read, failed: boolean) {
@@ -121,13 +125,18 @@ function resultOf(sent: Sent | null, read: Read, failed: boolean) {
   const reread = read !== sent.read;
   if (sent.state === 'done') {
     const { productionNo, finished, jobId } = sent.result;
-    if (reread && render && render.jobId !== jobId) return null;
-    return `${finished ? `제작 ${productionNo}번의 완성본이 이미 있어 새로 만들지 않았습니다.` : `제작 ${productionNo}번을 접수했습니다.`}` +
+    if (!sent.replayed && reread && render && render.jobId !== jobId) return null;
+    // 새로 접수한 것인지 진행 중이던 제작을 돌려준 것인지는 응답으로 가를 수 없다
+    return (finished ? `제작 ${productionNo}번의 완성본이 이미 있어 새로 만들지 않았습니다.` : `제작 ${productionNo}번이 접수돼 있습니다.`) +
+      (sent.replayed ? ' 앞에서 보낸 승인의 결과일 수 있으니 지금 상태는 합성 작업에서 확인하세요.' : '') +
       (reread ? '' : failed ? ' 지금 상태는 읽지 못했습니다.' : ' 지금 상태를 다시 읽고 있습니다.');
   }
   if (!reread && !failed) return '응답을 받지 못했습니다. 접수됐는지 다시 읽고 있습니다.';
   if (!reread || render === undefined) return '응답을 받지 못했고 합성 작업도 읽지 못해, 접수됐는지 알 수 없습니다.';
-  if (render === null || render.jobId === sent.before) return '응답을 받지 못했습니다. 다시 읽어 보니 접수된 제작은 아직 보이지 않습니다.';
+  if (render?.jobId === sent.before && acceptedOf(read)) {
+    return '응답을 받지 못했지만 다시 읽어 보니 앞에서 접수한 제작이 진행 중이거나 완성돼 있습니다. 보낸 승인이 접수됐는지는 알 수 없습니다.';
+  }
+  if (render === null || render.jobId === sent.before) return '응답을 받지 못했습니다. 다시 읽어 보니 새로 접수된 제작은 아직 보이지 않습니다.';
   return sent.before === undefined
     ? '응답을 받지 못했습니다. 합성 작업이 있지만, 보내기 전에 작업을 읽지 못해 이번에 접수된 것인지 알 수 없습니다.'
     : '응답을 받지 못했지만 다시 읽어 보니 새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다.';
@@ -157,8 +166,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const [forbidden, setForbidden] = useState(false);
   // 거절되면 확인 단계를 닫아, 지금 내용을 보고 처음부터 확인받는다
   const [round, setRound] = useState(0);
-  /** 본문마다 쓴 멱등 키와 그때 알던 합성 작업. */
-  const keys = useRef(new Map<string, { key: string; before: string | null | undefined }>());
+  /** 본문마다 쓴 멱등 키와 그때 알던 합성 작업. lost 면 응답을 잃어 서버에 저장된 답이 있을 수 있다. */
+  const keys = useRef(new Map<string, { key: string; before: string | null | undefined; lost: boolean }>());
 
   const now = target && seenOf(content, target);
   const id = now ? JSON.stringify(now) : '';
@@ -168,6 +177,11 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     const next = !seen ? now : accepted || mine ? withAccepted(seen, now) : seen;
     if (JSON.stringify(next) !== JSON.stringify(seen)) setSeen(next);
     if (mine) setSent({ ...sent, settled: true });
+  }
+  if (sent?.state === 'lost' && foundNew(sent, render)) {
+    // 같은 요청으로 다시 보낸다고 안내한 확인 단계를 닫는다
+    setSent({ ...sent, settled: true });
+    setRound((last) => last + 1);
   }
   if (refused && refused.after === null && read !== refused.read) setRefused({ ...refused, after: id });
 
@@ -181,16 +195,20 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     return scene.assetId && changes.includes(clipOf(scene.sceneNo)) && !played && !vouched;
   }) ?? [];
   const ready = !!review && !readOnly && !forbidden && !accepted && !behind && changes.length + review.problems.length + unplayable.length === 0;
+  const here = JSON.stringify([id, accepted, ready]);
+  if (unsent && unsent.at === null && read === unsent.read) setUnsent({ ...unsent, at: here });
+  else if (unsent && unsent.at !== null && unsent.at !== here) setUnsent(null);
   const isReady = useRef(ready);
   useEffect(() => void (isReady.current = ready));
   const focus = useKeptFocus();
 
   async function readTarget() {
-    const latest = await readNow(client, query);
-    const taken = acceptedOf(latest) !== null;
+    await readNow(client, query);
+    const latest = client.getQueryData<Read>(query.queryKey)!;
+    const taken = acceptedOf(latest) !== null || foundNew(sent, latest.render);
     const same = latest.target && seen && changesOf(seen, seenOf(latest.content, latest.target)).length === 0;
     if (!taken && same && isReady.current) return id;
-    setUnsent(taken ? 'ACCEPTED' : latest.target && !same ? 'CHANGED' : 'BLOCKED');
+    setUnsent({ why: taken ? 'ACCEPTED' : latest.target && !same ? 'CHANGED' : 'BLOCKED', read: latest, at: null });
     return '';
   }
 
@@ -202,7 +220,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     const used = keys.current.get(bodyId);
     // 그 뒤에 새 작업이 생겼으면 앞의 요청이 접수됐을 수 있다. 같은 키로 보내면 그때의 응답만 다시 받는다
     const retried = used && (!latest.render || latest.render.jobId === used.before) ? used : null;
-    const attempt = retried ?? { key: newKey(), before: latest.render === undefined ? undefined : latest.render?.jobId ?? null };
+    const attempt = retried ?? { key: newKey(), before: latest.render === undefined ? undefined : latest.render?.jobId ?? null, lost: false };
     keys.current.set(bodyId, attempt);
     onSending(true);
     setUnsent(null);
@@ -211,13 +229,19 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     try {
       const result = await approveFirstReview(contentId, body, token, attempt.key);
       keys.current.clear();
-      setSent({ state: 'done', read: latest, result, settled: false });
+      // 합성 작업이 하나도 없던 것을 읽었으면 앞의 요청은 접수되지 않았다. 읽지 못했으면 모른다
+      setSent({ state: 'done', read: latest, result, replayed: attempt.lost && latest.render !== null, settled: false });
     } catch (failure) {
       const { outcomeUnknown, status, code } = failure as ApiError;
-      if (outcomeUnknown) setSent({ state: 'lost', read: latest, before: attempt.before });
-      else if (code === 'IDEMPOTENCY_CONFLICT') keys.current.clear();
+      if (outcomeUnknown) {
+        attempt.lost = true;
+        setSent({ state: 'lost', read: latest, before: attempt.before, settled: false });
+      } else if (code === 'IDEMPOTENCY_CONFLICT') keys.current.clear();
       // 같은 키를 지금 판정해 거절했으니 앞의 요청도 접수되지 않았다. 그 밖의 거절은 앞의 요청이 어떻게 됐는지 말해 주지 않는다
-      else if (retried && (status === 409 || status === 422)) setSent(null);
+      else if (retried && (status === 409 || status === 422)) {
+        attempt.lost = false;
+        setSent(null);
+      }
       throw failure;
     } finally {
       onSending(false);
@@ -301,7 +325,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             {result && <p>{result}</p>}
             {(unsent || moved) && (
               <p className="rounded-lg bg-surface p-4">
-                {[unsent && UNSENT[unsent], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 위의 새 내용을 확인하세요.`].filter(Boolean).join(' ')}
+                {[unsent && UNSENT[unsent.why], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 위의 새 내용을 확인하세요.`].filter(Boolean).join(' ')}
               </p>
             )}
           </div>
@@ -318,8 +342,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
         {accepted && !behind && (
           <p>{accepted === 'FINISHED' ? '완성본이 있고 2차 확인을 기다립니다. 지금 다시 접수할 것은 없습니다.' : '접수된 제작의 완성본을 만들고 있습니다. 끝나거나 멈출 때까지 다시 접수할 것은 없습니다.'}</p>
         )}
-        {!accepted && !behind && target && <Previous render={render} />}
-        {accepted === 'FINISHED' && !render && <p>합성 작업은 {render === null ? '찾지 못했습니다.' : '읽지 못했습니다.'}</p>}
+        {!accepted && !behind && target && <Previous read={read} />}
         {jobId && <Link href={`/jobs/view?id=${jobId}`} className={button}>합성 작업 보기</Link>}
         {review && !accepted && review.problems.length > 0 && <Problems content={content} review={review} researchHref={researchHref} />}
         {review && !accepted && !behind && (
@@ -365,8 +388,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             )}
           </>
         )}
-        {/* 막히면 없앤다. 감추기만 하면 풀릴 때 확인 단계가 저절로 다시 열린다 */}
-        {review && ready && (
+        {/* 막히면 없앤다. 감추기만 하면 풀릴 때 확인 단계가 저절로 다시 열린다. 보내는 동안 없애면 다시 생긴 것이 한 번 더 보낼 수 있다 */}
+        {review && (ready || sending) && (
           <ConfirmedAction
             key={round}
             label="1차 확인 승인하고 제작 시작"
@@ -380,11 +403,11 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             hint={({ outcomeUnknown, status }) => (
               <>
                 {outcomeUnknown && <p>자동으로 다시 보내지 않습니다. 같은 내용으로 다시 누르면 같은 요청으로 보내, 앞의 승인이 접수됐으면 그 결과를 받습니다.</p>}
-                {status === 404 && <p>저장된 것은 없습니다. 이 화면이 그대로 보이면 서버를 새 버전으로 바꾸는 중일 수 있습니다. 잠시 뒤 다시 누르세요.</p>}
+                {status === 404 && <p>이번 요청으로 저장된 것은 없습니다. 이 화면이 그대로 보이면 서버를 새 버전으로 바꾸는 중일 수 있습니다. 잠시 뒤 다시 누르세요.</p>}
               </>
             )}
           >
-            <Confirmation review={review} render={render} />
+            <Confirmation review={review} read={read} />
           </ConfirmedAction>
         )}
       </section>
@@ -417,35 +440,47 @@ const namesOf = ({ topic, evidence, script, production }: FirstReview, approved:
   Object.entries({ 주제: topic, 근거: evidence, 대본: script, 제작: production })
     .filter(([, { approvalId }]) => (approvalId !== null) === approved).map(([name]) => name).join(', ');
 
-function Confirmation({ review, render }: { review: FirstReview; render: Read['render'] }) {
-  const { script, productionSettingsVersion, voiceSource, captionPresetId, scenes } = review;
+function Confirmation({ review, read }: { review: FirstReview; read: Read }) {
+  const { topic, script, productionSettingsVersion, voiceSource, captionPresetId, scenes } = review;
+  // 완성본이 있던 제작을 이어 쓰지 않는 상태다. 완성본이 있었는지는 응답에 없다
+  const again = read.content.state === 'ASSETS_PENDING' ? '없음. 완성본이 있던 제작이면 제작을 다시 승인하고 새로 만듭니다' : '없음';
   return (
     <>
       <p>위의 내용으로 완성본 합성을 시작합니다. 장면 {scenes.length}개의 영상을 이어 붙입니다.</p>
-      <Facts facts={[['이번에 승인', namesOf(review, false) || '없음'], ['이미 승인됨', namesOf(review, true)]]} />
+      <Facts facts={[['이번에 승인', namesOf(review, false) || again], ['이미 승인됨', namesOf(review, true)]]} />
       <ul className="list-disc space-y-1 pl-5 text-sm">
+        {topic.approvalId === null && <li>주제는 제목과 설명을 함께 승인합니다. 설명은 이 화면에서 보지 못한 채 승인됩니다.</li>}
         {script.approvalId === null && (
           <li>
             대본에 제작 설정 버전 {productionSettingsVersion}번(음성 방식 {VOICES[voiceSource] ?? voiceSource}, 자막 모양 {captionPresetId})이 고정됩니다.
             나중에 바꾼 제작 설정은 이 승인에 적용되지 않습니다.
           </li>
         )}
-        {render === undefined && <li>앞에서 접수한 작업을 읽지 못했습니다. 같은 내용의 제작이 이미 진행 중이면 서버가 새로 만들지 않고 그 제작을 알려 줍니다.</li>}
-        {render && <li>접수하면 새 합성 작업이 생깁니다. 끝나지 않은 앞의 작업은 취소됩니다.</li>}
+        {standingOf(read) === 'UNKNOWN' ? <li>{REUSED} 아니면 끝나지 않은 앞의 작업은 취소되고 새 합성 작업이 생깁니다.</li>
+          : read.render !== null && <li>끝나지 않은 앞의 작업이 있으면 취소되고 새 합성 작업이 생깁니다.</li>}
         <li>완성본은 2차 확인을 따로 받습니다. 이 승인으로 올리거나 공개하지 않습니다.</li>
       </ul>
     </>
   );
 }
 
-/** 지금 내용으로 접수된 제작이 아닌 앞의 합성 작업. */
-function Previous({ render }: { render: Job | null | undefined }) {
-  if (render === null) return null;
+const REUSED = '앞의 제작이 진행 중이거나 완성됐고 지금도 유효하면 서버가 새로 만들지 않고 그 제작을 알려 줍니다.';
+
+/** 접수된 것으로 보지 않을 때 앞에서 접수한 것. */
+function Previous({ read }: { read: Read }) {
+  const { render, target } = read;
+  const standing = standingOf(read);
+  if (render === null && standing === null) return null;
   return (
     <p>
-      {render === undefined
-        ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
-        : `앞에서 접수한 합성 작업이 있습니다. 상태는 ‘${statuses[render.status] ?? render.status}’입니다. 다시 접수하면 새 작업이 생깁니다.`}
+      {[
+        render === undefined ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
+          : render === null ? '앞에서 접수한 합성 작업을 찾지 못했습니다.'
+          : `앞에서 접수한 합성 작업이 있습니다. 상태는 ‘${statuses[render.status] ?? render.status}’입니다.`,
+        standing === 'STALE' && '접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다.',
+        standing === 'UNKNOWN' && render && '지금의 근거 승인으로 접수한 것인지는 알 수 없습니다.',
+        standing === 'UNKNOWN' ? REUSED : render && target!.review.problems.length === 0 && '다시 접수하면 새 작업이 생깁니다.',
+      ].filter(Boolean).join(' ')}
     </p>
   );
 }
