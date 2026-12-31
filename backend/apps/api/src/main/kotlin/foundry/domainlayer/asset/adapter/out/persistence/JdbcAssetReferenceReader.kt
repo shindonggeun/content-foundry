@@ -47,6 +47,9 @@ class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceRea
                 SELECT 'RIGHTS_EVIDENCE', r.id
                 FROM target a JOIN audio_track_rights r ON r.channel_id = a.channel_id AND r.evidence_asset_id = a.id
                 UNION ALL
+                SELECT 'CLAIM_EVIDENCE', e.id
+                FROM target a JOIN claim_evidence_assets e ON e.channel_id = a.channel_id AND e.asset_id = a.id
+                UNION ALL
                 SELECT DISTINCT 'SCRIPT_APPROVAL_CONTEXT', a.id
                 FROM linked l JOIN approvals a ON a.channel_id = l.channel_id AND a.revision_id = l.revision_id
                 WHERE a.kind = 'SCRIPT' AND a.decision = 'APPROVE'

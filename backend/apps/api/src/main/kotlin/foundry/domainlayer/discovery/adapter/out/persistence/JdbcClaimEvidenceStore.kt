@@ -1,5 +1,7 @@
 package foundry.domainlayer.discovery.adapter.out.persistence
 
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAssetReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.application.port.out.EvidenceReviewReader
@@ -36,10 +38,13 @@ import java.util.UUID
 class JdbcClaimEvidenceStore(
     private val jdbc: JdbcClient,
     private val batches: NamedParameterJdbcTemplate,
-) : ClaimPackReader, EvidenceReviewReader, ClaimPackWriter {
+) : ClaimPackReader, EvidenceReviewReader, ClaimPackWriter, ClaimEvidenceAssetReader {
 
     @Transactional
-    override fun save(pack: ClaimPack, reviews: Collection<SourceReview>) {
+    override fun save(pack: ClaimPack, reviews: Collection<SourceReview>) = save(pack, reviews, emptyList())
+
+    @Transactional
+    override fun save(pack: ClaimPack, reviews: Collection<SourceReview>, assets: Collection<ClaimEvidenceAsset>) {
         val revision = pack.revision
         // PostgreSQL의 text는 NUL을 받을 수 없고, 짝 없는 surrogate는 전송 중 다른 글자로 바뀔 수 있다.
         for (claim in pack.claims) {
@@ -159,6 +164,21 @@ class JdbcClaimEvidenceStore(
             },
         )
 
+        batch(
+            """
+            INSERT INTO claim_evidence_assets
+                (id, channel_id, topic_id, research_revision, claim_position, evidence_position, asset_id)
+            VALUES (:id, :channelId, :topicId, :researchRevision, :claimPosition, :evidencePosition, :assetId)
+            """,
+            assets.sortedBy { it.assetId }.map { link ->
+                revision.parameters()
+                    .addValue("id", link.id)
+                    .addValue("claimPosition", link.claimPosition)
+                    .addValue("evidencePosition", link.evidencePosition)
+                    .addValue("assetId", link.assetId)
+            },
+        )
+
         jdbc.sql(
             """
             INSERT INTO claim_pack_seals (channel_id, topic_id, research_revision)
@@ -166,6 +186,19 @@ class JdbcClaimEvidenceStore(
             """,
         ).paramSource(revision.parameters()).update()
     }
+
+    override fun findAssets(revision: ResearchRevision): List<ClaimEvidenceAsset> = jdbc.sql(
+        """
+        SELECT a.id, a.claim_position, a.evidence_position, a.asset_id
+        FROM claim_evidence_assets a
+        JOIN claim_pack_seals USING (channel_id, topic_id, research_revision)
+        WHERE (channel_id, topic_id, research_revision) = (:channelId, :topicId, :researchRevision)
+        ORDER BY a.claim_position, a.evidence_position, a.id
+        """,
+    ).paramSource(revision.parameters())
+        .query { row, _ ->
+            ClaimEvidenceAsset(row.uuid("id"), row.getInt("claim_position"), row.getInt("evidence_position"), row.uuid("asset_id"))
+        }.list()
 
     // 한 주장을 50개 위치에서 반복 인용해도 긴 문장과 범위를 한 번만 읽는다.
     private fun subjects(revision: ResearchRevision): Map<Int, ClaimSubject> =

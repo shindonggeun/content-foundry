@@ -4,6 +4,7 @@ import foundry.domainlayer.asset.application.port.out.AssetReference
 import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.domain.model.Claim
 import foundry.domainlayer.discovery.domain.model.ClaimEvidence
@@ -154,20 +155,9 @@ class AssetRetentionPostgresTest @Autowired constructor(
         val track = createAudioTrack(port, session, channel, jdbc.addAsset(channel)).audioTrack(201).trackId
         confirmRights(port, session, track, cleared(evidence)).audioTrack(201)
 
-        // V29의 근거는 웹 원문 버전을 참조한다. 같은 채널에서 두 테이블의 UUID가 같아도 파일 연결이 아니다.
-        val url = "https://example.org/report"
-        val body = "합성 원문"
-        jdbc.sql(
-            """
-            INSERT INTO web_page_versions
-                (id, channel_id, url, url_hash, version_no, content_hash, provider, media_type, body, truncated)
-            VALUES (?, ?, ?, ?, 1, ?, 'HTTP', 'text/plain', ?, false)
-            """,
-        ).params(other, channel, url, sha256Hex(url.toByteArray()), sha256Hex(body.toByteArray()), body).update()
-        val revision = ResearchRevision(channel, newTopic(port, session, channel), 1)
-        val subject = ClaimSubject(UUID.randomUUID(), 1, "시험 주장", "시험 범위", ClaimType.FACT)
-        val source = ClaimEvidence(other, "첫 문단", EvidenceRelation.SUPPORTS, url)
-        beans.getBean(ClaimPackWriter::class.java).save(ClaimPack(revision, listOf(Claim(subject, listOf(source)))), emptyList())
+        // 웹 원문 버전과 같은 UUID를 가진 파일에도 명시적인 연결은 없다.
+        val pack = claimPack(sourceVersion = other)
+        beans.getBean(ClaimPackWriter::class.java).save(pack, emptyList())
 
         val rights = check.inspect(owner, channel, evidence).references.single()
         assertEquals(AssetReferenceKind.RIGHTS_EVIDENCE, rights.kind)
@@ -183,6 +173,62 @@ class AssetRetentionPostgresTest @Autowired constructor(
             assertEquals(UnverifiedReference.entries.toSet(), unknown.unverified)
             assertFalse(unknown.eligibleForDeletion)
         }
+    }
+
+    @Test
+    fun `recheck waits for a claim pack and sees its explicit file links after commit`() {
+        val asset = jdbc.addAsset(channel, kind = "IMAGE")
+        val pack = claimPack()
+        val link = ClaimEvidenceAsset(UUID.randomUUID(), 1, 1, asset)
+        val reference = AssetReference(AssetReferenceKind.CLAIM_EVIDENCE, link.id)
+        val writer = beans.getBean(ClaimPackWriter::class.java)
+
+        val report = afterCommit(
+            first = { writer.save(pack, emptyList(), listOf(link)) },
+            second = { check.recheck(owner, channel, asset) },
+        )
+        assertEquals(setOf(reference), report.references)
+        assertEquals(RetentionStatus.REFERENCED, report.status)
+        assertFalse(report.eligibleForDeletion)
+        assertEquals(setOf(reference), check.inspect(owner, channel, asset).references)
+    }
+
+    @Test
+    fun `claim pack cannot link a file until a locked retention recheck finishes`() {
+        val asset = jdbc.addAsset(channel, kind = "IMAGE")
+        val pack = claimPack()
+        val link = ClaimEvidenceAsset(UUID.randomUUID(), 1, 1, asset)
+        val writer = beans.getBean(ClaimPackWriter::class.java)
+
+        afterCommit(
+            first = {
+                val report = check.recheck(owner, channel, asset)
+                assertEquals(emptySet<AssetReference>(), report.references)
+                assertEquals(RetentionStatus.UNVERIFIED, report.status)
+                assertFalse(report.eligibleForDeletion)
+            },
+            second = { writer.save(pack, emptyList(), listOf(link)) },
+        )
+        assertEquals(
+            setOf(AssetReference(AssetReferenceKind.CLAIM_EVIDENCE, link.id)),
+            check.inspect(owner, channel, asset).references,
+        )
+    }
+
+    private fun claimPack(sourceVersion: UUID = UUID.randomUUID()): ClaimPack {
+        val url = "https://example.org/report"
+        val body = "합성 원문"
+        jdbc.sql(
+            """
+            INSERT INTO web_page_versions
+                (id, channel_id, url, url_hash, version_no, content_hash, provider, media_type, body, truncated)
+            VALUES (?, ?, ?, ?, 1, ?, 'HTTP', 'text/plain', ?, false)
+            """,
+        ).params(sourceVersion, channel, url, sha256Hex(url.toByteArray()), sha256Hex(body.toByteArray()), body).update()
+        val revision = ResearchRevision(channel, newTopic(port, session, channel), 1)
+        val subject = ClaimSubject(UUID.randomUUID(), 1, "시험 주장", "시험 범위", ClaimType.FACT)
+        val source = ClaimEvidence(sourceVersion, "첫 문단", EvidenceRelation.SUPPORTS, url)
+        return ClaimPack(revision, listOf(Claim(subject, listOf(source))))
     }
 
     @Test
