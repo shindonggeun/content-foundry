@@ -2,6 +2,7 @@ package foundry.domainlayer.provider.adapter.out.fake
 
 import com.fasterxml.jackson.annotation.JsonFormat
 import foundry.domainlayer.provider.adapter.out.fake.FakeProvider.Scenario
+import foundry.domainlayer.provider.domain.model.Artifact
 import foundry.domainlayer.provider.domain.model.Capability
 import foundry.domainlayer.provider.domain.model.ImageInput
 import foundry.domainlayer.provider.domain.model.ProviderInput
@@ -17,6 +18,7 @@ import foundry.domainlayer.provider.domain.model.SpeechInput
 import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.domainlayer.provider.domain.model.UsageReceipt
 import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.domainlayer.provider.domain.model.VideoInput
 import foundry.domainlayer.speech.adapter.out.fake.FakeSpeech
 import foundry.support.Contracts
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -29,13 +31,16 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.node.ObjectNode
+import java.io.ByteArrayInputStream
 import java.math.BigDecimal
+import java.nio.ByteBuffer
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
+import javax.imageio.ImageIO
 
 class FakeProviderTest {
     private val research = ResearchInput(
@@ -43,10 +48,11 @@ class FakeProviderTest {
     )
     private val image = ImageInput("바다 밑 케이블", 1080, 1920)
     private val speech = SpeechInput("fake-ko", "두 초")
+    private val video = VideoInput("케이블이 흔들린다", Artifact("image/png", byteArrayOf(1, 2)), 720, 1280, 6_200)
 
     @Test
     fun `two instances return the same result`() {
-        listOf(research, image, speech).forEach { input ->
+        listOf(research, image, video, speech).forEach { input ->
             val (first, second) = List(2) { FakeProvider().run(request(input)) }
             assertEquals(first.receipt, second.receipt)
             assertEquals(first.artifacts.map { it.sha256 }, second.artifacts.map { it.sha256 })
@@ -88,10 +94,40 @@ class FakeProviderTest {
     }
 
     @Test
+    fun `an image is a png of the requested size`() {
+        val artifact = FakeProvider().run(request(image)).artifacts.single()
+        assertEquals("image/png", artifact.mediaType)
+        assertEquals(1080 to 1920, ImageIO.read(ByteArrayInputStream(artifact.bytes)).let { it.width to it.height })
+        val refused = listOf(image.copy(width = 0), image.copy(height = 4_097))
+        refused.forEach { assertThrows(IllegalArgumentException::class.java) { FakeProvider().prepare(request(it)) } }
+    }
+
+    /** 파일이 15초이므로 그보다 긴 장면은 받지 않는다. 적은 길이가 파일과 다르면 렌더가 거절한다. */
+    @Test
+    fun `a video is a distinct silent clip charged by the second`() {
+        val (first, second) = listOf("request-1", "request-2").map { FakeProvider().run(request(video, key = it)) }
+        val clip = first.artifacts.single()
+        assertEquals("video/mp4" to 15_000, clip.mediaType to clip.durationMs)
+        assertEquals("ftyp", clip.bytes.decodeToString(4, 8))
+        // mvhd 버전 0 은 이름, 버전, 만든 시각, 고친 시각 다음에 timescale 과 길이를 둔다
+        val header = ByteBuffer.wrap(clip.bytes, String(clip.bytes, Charsets.ISO_8859_1).indexOf("mvhd") + 16, 8)
+        val (timescale, length) = header.getInt() to header.getInt()
+        assertEquals(clip.durationMs, length * 1_000 / timescale)
+        assertNotEquals(clip.sha256, second.artifacts.single().sha256)
+        assertEquals(
+            Triple(UsageUnit.SECONDS, BigDecimal(7), BigDecimal(7)),
+            first.receipt.let { Triple(it.unit, it.estimatedMax, it.actual) },
+        )
+        val refused = listOf(video.copy(durationMs = 15_001), video.copy(durationMs = 0), video.copy(width = 1080, height = 1920))
+        refused.forEach { assertThrows(IllegalArgumentException::class.java) { FakeProvider().prepare(request(it)) } }
+        assertEquals(BigDecimal(15), FakeProvider().prepare(request(video.copy(durationMs = 15_000))).estimatedMax)
+    }
+
+    @Test
     fun `receipts match the contract and never cost cash`() {
         val schema = Contracts.schema("usage-receipt.schema.json")
         listOf(Scenario.SUCCEED, Scenario.FAIL).forEach { scenario ->
-            listOf(research, image, speech).forEach { input ->
+            listOf(research, image, video, speech).forEach { input ->
                 val receipt = FakeProvider(scenario).run(request(input)).receipt.toWire()
                 assertEquals(emptySet<String>(), Contracts.violations(schema, receipt))
                 assertEquals("MOCK", receipt["sourceMode"].asString())
@@ -109,7 +145,7 @@ class FakeProviderTest {
         val later = request(research).copy(requestedAt = Instant.parse("2027-01-01T00:00:00Z"))
         assertEquals(prepared.inputHash, provider.prepare(later).inputHash)
         assertNotEquals(prepared.inputHash, provider.prepare(request(research.copy(researchRevision = 2))).inputHash)
-        assertEquals(setOf(Capability.RESEARCH, Capability.IMAGE, Capability.SPEECH), provider.capabilities())
+        assertEquals(setOf(Capability.RESEARCH, Capability.IMAGE, Capability.VIDEO, Capability.SPEECH), provider.capabilities())
         assertEquals(
             Triple("FAKE", SourceMode.MOCK, "other"),
             FakeProvider(model = "other").prepare(request(image)).let { Triple(it.provider, it.sourceMode, it.model) },
@@ -129,7 +165,9 @@ class FakeProviderTest {
     @Test
     fun `input hash keeps field boundaries`() {
         assertNotEquals(ImageInput("a1", 1, 1).inputHash, ImageInput("a", 11, 1).inputHash)
+        assertNotEquals(video.inputHash, video.copy(image = Artifact("image/png", byteArrayOf(1, 3))).inputHash)
         // 값이 바뀌면 저장된 해시와 어긋난다
+        assertEquals("ccb64f44ef3fc59cc4fa281a55489ef143cac8fbf9a6c86923dc271ca7f53ad7", video.inputHash)
         assertEquals("adc78ea50542bc23fb36fabe8115419a239cf689f5314e75b34a6ea1c0a599bc", image.inputHash)
     }
 

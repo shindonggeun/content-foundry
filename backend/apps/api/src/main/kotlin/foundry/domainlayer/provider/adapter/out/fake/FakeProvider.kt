@@ -19,23 +19,29 @@ import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
 import foundry.domainlayer.provider.domain.model.UsageUnit
+import foundry.domainlayer.provider.domain.model.VideoInput
 import foundry.domainlayer.provider.domain.model.requireReadable
 import foundry.domainlayer.provider.domain.model.speechCharacters
 import foundry.global.hash.stableHash
 import tools.jackson.databind.json.JsonMapper
+import java.awt.Color
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.imageio.ImageIO
 
 /** 같은 요청 키로 두 번 제출했다. 호출한 쪽의 버그다. */
 class DuplicateSubmitException(requestKey: String) :
     RuntimeException("같은 요청 키로 다시 제출했습니다: $requestKey")
 
 /**
- * 외부 호출 없이 같은 요청에 항상 같은 결과를 내는 공급사. 시계, 난수, 네트워크, 파일을 쓰지 않는다.
+ * 외부 호출 없이 같은 요청에 항상 같은 결과를 내는 공급사. 시계, 난수, 네트워크를 쓰지 않는다.
  * 접수 기록은 메모리에만 있어 프로세스를 다시 시작하면 사라진다.
  */
 class FakeProvider(
@@ -69,11 +75,23 @@ class FakeProvider(
     /** 거절, 유실, 중복을 포함해 [submit] 이 불린 횟수. */
     fun submitCount(requestKey: String): Int = submits[requestKey] ?: 0
 
-    override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE, Capability.SPEECH)
+    override fun capabilities() = setOf(Capability.RESEARCH, Capability.IMAGE, Capability.VIDEO, Capability.SPEECH)
 
     override fun prepare(request: ProviderRequest): PreparedRequest = when (val input = request.input) {
         is ResearchInput -> prepared(request, BigDecimal(2), UsageUnit.CREDITS)
-        is ImageInput -> prepared(request, BigDecimal(1), UsageUnit.IMAGES)
+        is ImageInput -> {
+            require(input.width in 1..MAX_IMAGE_SIDE && input.height in 1..MAX_IMAGE_SIDE) {
+                "가짜 공급사의 그림은 한 변이 최대 ${MAX_IMAGE_SIDE}px 입니다"
+            }
+            prepared(request, BigDecimal(1), UsageUnit.IMAGES)
+        }
+        is VideoInput -> {
+            require(input.width == VIDEO_WIDTH && input.height == VIDEO_HEIGHT && input.durationMs in 1..MAX_VIDEO_MS) {
+                "가짜 공급사의 영상은 ${VIDEO_WIDTH}x$VIDEO_HEIGHT, 최대 ${MAX_VIDEO_MS}ms 입니다"
+            }
+            val seconds = input.durationMs.toBigDecimal().movePointLeft(3).setScale(0, RoundingMode.CEILING)
+            prepared(request, seconds, UsageUnit.SECONDS)
+        }
         is SpeechInput -> {
             require(input.voiceId == VOICE_ID) { "가짜 공급사에 없는 음색입니다" }
             requireReadable(input.spokenText)
@@ -114,9 +132,11 @@ class FakeProvider(
         val artifact = when (val input = prepared.request.input) {
             is ResearchInput -> claimPack(input, seed(prepared))
             is ImageInput -> image(input, seed(prepared))
+            is VideoInput -> video(seed(prepared))
             is SpeechInput -> silence(input)
         }
-        val actual = if (prepared.unit == UsageUnit.CHARACTERS) prepared.estimatedMax else BigDecimal.ONE
+        val measured = prepared.unit == UsageUnit.CHARACTERS || prepared.unit == UsageUnit.SECONDS
+        val actual = if (measured) prepared.estimatedMax else BigDecimal.ONE
         return ProviderResult(listOf(artifact), receipt(prepared, actual))
     }
 
@@ -147,9 +167,25 @@ class FakeProvider(
 
     /** 요청마다 색이 다른 단색 그림. */
     private fun image(input: ImageInput, seed: String): Artifact {
-        val svg = """<svg xmlns="http://www.w3.org/2000/svg" width="${input.width}" height="${input.height}">""" +
-            """<rect width="100%" height="100%" fill="#${seed.take(6)}"/></svg>"""
-        return Artifact("image/svg+xml", svg.toByteArray())
+        val image = BufferedImage(input.width, input.height, BufferedImage.TYPE_INT_RGB)
+        image.createGraphics().apply {
+            color = Color(seed.take(6).toInt(16))
+            fillRect(0, 0, input.width, input.height)
+            dispose()
+        }
+        val png = ByteArrayOutputStream()
+        check(ImageIO.write(image, "png", png)) { "PNG 를 쓰는 코덱이 없습니다" }
+        return Artifact("image/png", png.toByteArray())
+    }
+
+    /**
+     * 요청한 길이와 관계없이 15초짜리 소리 없는 영상 하나다. 장면은 필요한 만큼만 쓴다. 화면은 모두 같고, 끝에 재생에
+     * 영향이 없는 free 상자로 요청을 적어 파일은 요청마다 다르다. 어느 장면의 파일인지 시험이 가릴 수 있다.
+     */
+    private fun video(seed: String): Artifact {
+        val mark = seed.toByteArray()
+        val free = ByteBuffer.allocate(8 + mark.size).putInt(8 + mark.size).put("free".toByteArray()).put(mark)
+        return Artifact("video/mp4", scene + free.array(), MAX_VIDEO_MS)
     }
 
     /** 48kHz 16비트 모노 무음. 길이는 speech 의 FakeSpeech 와 같게 200ms 에 글자마다 100ms 를 더한다. */
@@ -184,6 +220,16 @@ class FakeProvider(
     private companion object {
         /** channel 의 VOICE_IDS 와 같은 ID 다. 다른 음색을 이것으로 대신하지 않는다. */
         const val VOICE_ID = "fake-ko"
+        const val MAX_IMAGE_SIDE = 4_096
+        const val VIDEO_WIDTH = 720
+        const val VIDEO_HEIGHT = 1280
+        const val MAX_VIDEO_MS = 15_000
+
+        /** 720x1280, 30fps, 15초, H.264, 소리 없음. */
+        val scene: ByteArray by lazy {
+            checkNotNull(FakeProvider::class.java.getResourceAsStream("/fake-scene.mp4")) { "가짜 영상이 없습니다" }
+                .use { it.readBytes() }
+        }
         val RETRY_AFTER: Duration = Duration.ofSeconds(30)
         val json: JsonMapper = JsonMapper.builder().build()
     }

@@ -7,7 +7,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-enum class Capability { RESEARCH, IMAGE, SPEECH }
+enum class Capability { RESEARCH, IMAGE, VIDEO, SPEECH }
 
 /** [inputHash] 는 어댑터와 상관없이 같다. 필드의 종류나 순서를 바꾸면 저장된 해시와 어긋난다. */
 sealed interface ProviderInput {
@@ -25,6 +25,14 @@ data class ResearchInput(val topicId: UUID, val researchRevision: Int, val quest
 data class ImageInput(val prompt: String, val width: Int, val height: Int) : ProviderInput {
     override val capability get() = Capability.IMAGE
     override val inputHash get() = stableHash(capability.name, prompt, width.toString(), height.toString())
+}
+
+/** [image] 에서 시작하는 소리 없는 영상. 해시에는 그림의 바이트 대신 SHA-256 을 넣는다. */
+data class VideoInput(val prompt: String, val image: Artifact, val width: Int, val height: Int, val durationMs: Int) :
+    ProviderInput {
+    override val capability get() = Capability.VIDEO
+    override val inputHash
+        get() = stableHash(capability.name, prompt, image.sha256, width.toString(), height.toString(), durationMs.toString())
 }
 
 /** [voiceId] 는 공급사의 음색 이름이 아니라 우리가 붙인 ID 다. 화면 문구는 넣지 않는다. */
