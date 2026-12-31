@@ -8,6 +8,7 @@ import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.IgnoreReason
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.global.logging.withLogContext
@@ -166,6 +167,28 @@ class JobMetricsTest {
             assertSame(failure, assertThrows(IllegalStateException::class.java) { it() })
         }
         assertEquals(6.0, counted().values.sum(), "되돌아간 묶음은 세지 않는다")
+    }
+
+    @Test
+    fun `reclaimed leases share only job type and result labels across channels contents and jobs`() {
+        val statuses = listOf(JobStatus.READY, JobStatus.FAILED, JobStatus.NEEDS_RECONCILIATION)
+        val batch = statuses.flatMap { status ->
+            List(2) {
+                recovered(status).copy(
+                    id = UUID.randomUUID(), channelId = UUID.randomUUID(), subjectVersion = 1,
+                    revision = JobRevision(UUID.randomUUID(), UUID.randomUUID(), 1, UUID.randomUUID()),
+                )
+            }
+        }
+        metrics.reclaiming { batch }()
+        val counters = registry.get("foundry.job.lease.reclaimed").counters().filter { it.count() > 0 }
+        assertEquals(statuses.size, counters.size)
+        for (status in statuses) {
+            val result = status.name.lowercase()
+            val counter = counters.single { it.id.getTag("result") == result }
+            assertEquals(mapOf("job_type" to "discovery_run", "result" to result), counter.id.tags.associate { it.key to it.value })
+            assertEquals(2.0, counter.count())
+        }
     }
 
     /** 확인하지 못했으면 예외를 그대로 넘겨 offset 을 확정하지 못하게 해야 한다. */

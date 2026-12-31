@@ -1,6 +1,9 @@
 package foundry
 
 import foundry.domainlayer.job.adapter.`in`.kafka.readWorkflowEvent
+import foundry.domainlayer.job.adapter.out.metrics.JobMetrics
+import foundry.domainlayer.job.adapter.out.metrics.WorkflowStateGauges
+import foundry.domainlayer.job.adapter.out.persistence.JdbcWorkflowStats
 import foundry.domainlayer.job.adapter.out.persistence.RECLAIM_EXPIRED_SQL
 import foundry.domainlayer.job.adapter.out.persistence.RELEASE_DUE_SQL
 import foundry.domainlayer.job.adapter.out.persistence.RELEASE_WAITING_SQL
@@ -21,11 +24,13 @@ import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.domain.model.ImageInput
 import foundry.domainlayer.provider.domain.model.ProviderRejectedException
 import foundry.domainlayer.provider.domain.model.ProviderRequest
+import foundry.global.metrics.MetricsSettings
 import foundry.support.Contracts
 import foundry.support.Workflow
 import foundry.support.WorkflowTest
 import foundry.support.concurrently
 import foundry.support.whileFailing
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -57,6 +62,7 @@ class JobRecoveryPostgresTest @Autowired constructor(
     private val acceptance: JobAcceptance,
     private val completion: JobCompletion,
     private val recovery: JobRecovery,
+    private val stats: JdbcWorkflowStats,
     private val join: JobJoin,
     private val json: JsonMapper,
     private val jobs: JobStore,
@@ -166,6 +172,42 @@ class JobRecoveryPostgresTest @Autowired constructor(
         assertEquals(emptyList<Job>(), recovery.reclaimExpired())
         assertEquals(before, state(job))
         assertTrue(completion.succeed(running))
+    }
+
+    /** P5-05, P5-07. 만료 대기 수는 현재값이고 회수 수는 커밋된 작업의 누계다. */
+    @Test
+    fun `lease metrics distinguish live and expired jobs without recounting on the next scan`() {
+        val registry = SimpleMeterRegistry()
+        val gauges = WorkflowStateGauges(
+            MetricsSettings(0, "127.0.0.1", listOf("localhost"), Duration.ofSeconds(15)), registry, stats::read,
+        )
+        val scan = JobMetrics(registry).reclaiming(recovery::reclaimExpired)
+        fun assertLeases(expired: Double, reclaimed: Double) {
+            gauges.sample()
+            val pending = registry.get("foundry.jobs.lease.expired").tag("job_type", "discovery_run").gauge()
+            assertEquals(mapOf("job_type" to "discovery_run"), pending.id.tags.associate { it.key to it.value })
+            assertEquals(expired, pending.value())
+            val counters = registry.get("foundry.job.lease.reclaimed").counters()
+            assertEquals(reclaimed, counters.single { it.id.getTag("result") == "ready" &&
+                it.id.getTag("job_type") == "discovery_run" }.count())
+            assertEquals(reclaimed, counters.sumOf { it.count() })
+        }
+
+        val live = workflow.startRun()
+        val owner = accept(live)
+        val before = state(live)
+        assertEquals(emptyList<Job>(), scan())
+        assertLeases(expired = 0.0, reclaimed = 0.0)
+
+        val expired = stuck(Scan.EXPIRED)
+        assertLeases(expired = 1.0, reclaimed = 0.0)
+        assertEquals(listOf(expired.id), scan().map { it.id })
+        assertLeases(expired = 0.0, reclaimed = 1.0)
+        assertEquals(emptyList<Job>(), scan())
+        assertLeases(expired = 0.0, reclaimed = 1.0)
+        assertEquals(listOf("LEASE_EXPIRED"), workflow.outcomes(expired))
+        assertEquals(before, state(live))
+        assertTrue(completion.succeed(owner))
     }
 
     /** P1-11 */
