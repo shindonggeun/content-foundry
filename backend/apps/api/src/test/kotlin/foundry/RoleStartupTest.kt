@@ -17,6 +17,7 @@ import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
 import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
 import foundry.domainlayer.discovery.application.port.out.FeedPort
 import foundry.domainlayer.discovery.application.port.out.ResearchAcceptance
+import foundry.domainlayer.discovery.application.service.ClaimLinkSettings
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
 import foundry.domainlayer.job.adapter.`in`.kafka.JobHandlers
@@ -309,6 +310,17 @@ class RoleStartupTest {
         }
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.research" in it.message.orEmpty() }, "$failure")
     }
+
+    /** 연결을 모르는 worker 가 남아 있을 때 켜면 승인을 잘못 판정한다. 값이 없거나 비어 있으면 꺼져 있다. */
+    @ParameterizedTest
+    @CsvSource("'', false", "false, false", "true, true")
+    fun `api saves claim links only when it is told to`(value: String, enabled: Boolean) =
+        start("api", "--CLAIM_LINKS_SAVE_ENABLED=$value", "--spring.flyway.enabled=false").use { context ->
+            assertEquals(enabled, context.getBean(ClaimLinkSettings::class.java).saveEnabled)
+            val setting = "foundry.claim-links.save-enabled"
+            val file = context.environment.propertySources.first { "application.yml" in it.name && it.containsProperty(setting) }
+            assertEquals("false", StandardEnvironment().resolvePlaceholders("${file.getProperty(setting)}"))
+        }
 
     /** 로그인 설정이 빠졌거나 틀려도 연결을 해제할 수 있어야 한다. */
     @Test
