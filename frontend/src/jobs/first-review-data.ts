@@ -3,6 +3,7 @@ import { getRevision, type ContentState, type Revision } from '@/api/contents';
 import { getContent, getScriptDecisions, type Content } from '@/api/conversations';
 import { getFirstReview, type FirstReview, type ScriptDecision } from '@/api/first-review';
 import { getJob, latestRender, type Job } from '@/api/jobs';
+import { getNarrationPlan, type NarrationPlan } from '@/api/revisions';
 import { UUID } from '@/components/asset-view';
 import { settle } from '@/components/confirm-step';
 import { statuses } from './progress';
@@ -12,6 +13,8 @@ export type Target = {
   revision: Revision;
   /** 접수하면서 대본도 승인할 때 사람이 먼저 볼 마지막 결정. 없거나 대본이 이미 승인됐으면 null, 읽지 못했으면 undefined 다. */
   decision: ScriptDecision | null | undefined;
+  /** 앱 음성을 쓰는 제작에서 들려줄 줄 계획. 저장한 계획이 없거나 장면 영상의 목소리를 쓰면 null, 읽지 못했으면 undefined 다. */
+  plan: NarrationPlan | null | undefined;
 };
 export type Read = {
   content: Content;
@@ -29,7 +32,7 @@ const nullOr = (type: string, value: unknown) => value === null || typeof value 
 /** 배포하는 동안 앞의 버전이 답하면 필드가 없다. 모르는 것을 문제가 없는 것으로 보지 않는다. */
 function readable({
   topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, currentProduction: current, acceptanceEnabled,
-  lastScriptDecisionId,
+  lastScriptDecisionId, narrationTrackId,
 }: FirstReview) {
   return [topic, evidence, script, production].every((target) => target && UUID.test(target.subjectId) &&
       Number.isInteger(target.subjectVersion) && HASH.test(target.subjectHash) && nullOr('string', target.approvalId)) &&
@@ -41,7 +44,8 @@ function readable({
     Array.isArray(problems) && problems.every((problem) => problem && nullOr('number', problem.sceneNo) && typeof problem.reason === 'string') &&
     (current === null || (!!current && typeof current.valid === 'boolean' && typeof current.finished === 'boolean' &&
       UUID.test(current.jobId) && Object.hasOwn(statuses, current.jobStatus))) &&
-    typeof acceptanceEnabled === 'boolean' && (lastScriptDecisionId === null || UUID.test(lastScriptDecisionId));
+    typeof acceptanceEnabled === 'boolean' && (lastScriptDecisionId === null || UUID.test(lastScriptDecisionId)) &&
+    (voiceSource !== 'APP_SPEECH' || narrationTrackId === null || UUID.test(narrationTrackId));
 }
 
 /** 보이는 대본이 승인할 그 대본인지. */
@@ -67,28 +71,50 @@ async function readDecision(review: FirstReview, signal: AbortSignal) {
   return last;
 }
 
-/** 덮을 결정을 사람에게 보이지 못한 까닭. 못 본 반려를 덮지 않게 그동안 승인을 막는다. */
-export function doubtOf({ review, decision }: Target) {
+/** 저장한 줄 계획의 앱 음성을 쓰는지. */
+const speaks = ({ voiceSource, narrationTrackId }: FirstReview) => voiceSource === 'APP_SPEECH' && narrationTrackId !== null;
+
+/** 승인이 묶을 그 줄 계획이고 모두 들려줄 수 있는지. 음성이 없는 줄은 서버가 승인할 수 없는 이유로 알렸을 때만 있을 수 있다. */
+const fits = ({ trackId, lines }: NarrationPlan, { narrationTrackId, problems, scenes }: FirstReview) =>
+  trackId === narrationTrackId && Array.isArray(lines) && lines.length > 0 && lines.every((line) => line && Number.isInteger(line.lineNo) &&
+    scenes.some(({ sceneId }) => sceneId === line.sceneId) && typeof line.displayText === 'string' && typeof line.spokenText === 'string' &&
+    (line.audio === null ? problems.length > 0 : !!line.audio && UUID.test(line.audio.assetId) && Number.isInteger(line.audio.durationMs)));
+
+/** 승인이 덮을 결정이나 묶을 음성을 사람에게 보이지 못한 까닭. 못 본 반려를 덮거나 못 들은 음성을 승인하지 않게 그동안 승인을 막는다. */
+export function doubtOf({ review, decision, plan }: Target) {
   if (decision === undefined) return 'UNREAD';
-  return covers(review) && decision?.approvalId !== review.lastScriptDecisionId ? 'MISMATCH' : null;
+  if (covers(review) && decision?.approvalId !== review.lastScriptDecisionId) return 'MISMATCH';
+  if (plan === undefined) return 'PLAN_UNREAD';
+  const known = plan ? fits(plan, review) : review.voiceSource !== 'APP_SPEECH' || review.problems.length > 0;
+  return known ? null : 'PLAN_MISMATCH';
+}
+
+export type Voice = NarrationPlan['lines'][number] & { key: string; name: string };
+/** 들려줄 줄. key 는 줄의 자리와 글, 음성이라, 같으면 줄 계획이 바뀌어도 이미 들은 줄이다. */
+export function voicesOf(target: Target): Voice[] {
+  const { plan, review } = target;
+  if (!plan || doubtOf(target)) return [];
+  return review.scenes.flatMap(({ sceneId, sceneNo }) => plan.lines.filter((line) => line.sceneId === sceneId)
+    .map((line, index) => ({ ...line, key: JSON.stringify(line), name: `장면 ${sceneNo}의 ${index + 1}번째 줄` })));
 }
 
 async function readOnce(contentId: string, signal: AbortSignal): Promise<Read> {
   const [content, { value, error }] = await Promise.all([getContent(contentId, signal), settle(getFirstReview(contentId, signal))]);
   if (error && error.status !== 409) throw error;
   const review = value && readable(value) ? value : null;
-  const [revision, render, decision] = await Promise.all([
+  const [revision, render, decision, plan] = await Promise.all([
     review && getRevision(contentId, review.script.subjectVersion, signal),
     readRender(content, review, signal).catch(() => undefined),
     review && readDecision(review, signal).catch(() => undefined),
+    review && speaks(review) ? getNarrationPlan(review.script.subjectId, signal).catch(() => undefined) : null,
   ]);
-  return { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision, decision } : null, render };
+  return { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision, decision, plan } : null, render };
 }
 
-/** 따로 읽는 사이 접수되거나 작업이 끝나거나 대본을 결정해 서로 맞지 않는다. 영상을 바꿨다가 되돌려 접수 전으로 돌아온 것도 이렇게 보이지만, 한 번 더 읽어도 같다. */
+/** 따로 읽는 사이 접수되거나 작업이 끝나거나 대본을 결정하거나 음성이 바뀌어 서로 맞지 않는다. 영상을 바꿨다가 되돌려 접수 전으로 돌아온 것도 이렇게 보이지만, 한 번 더 읽어도 같다. */
 function crossed({ content: { state }, target, render }: Read) {
   if (!target) return false;
-  if (doubtOf(target) === 'MISMATCH') return true;
+  if (['MISMATCH', 'PLAN_MISMATCH'].includes(doubtOf(target) ?? '')) return true;
   const current = target.review.currentProduction;
   if (!current) return ACCEPTED.includes(state);
   return (current.valid && !ACCEPTED.includes(state)) || (!!render && MOVING.includes(render.status) !== MOVING.includes(current.jobStatus));
@@ -106,6 +132,8 @@ const STATE = '콘텐츠의 상태';
 const APPROVED = '이미 승인된 대상';
 const SIZES = '연결한 영상의 크기나 길이';
 const SPEECH = `앱 음성이나 ${SIZES}`;
+/** 승인이 묶을 줄 계획. */
+export const VOICE = '앱 음성';
 export const TOPIC = '주제';
 export const TITLE = '주제의 제목';
 export const BRIEF = '주제의 설명';
@@ -119,7 +147,7 @@ export const clipOf = (sceneNo: number) => `${ofScene(sceneNo)}영상`;
 export const sceneChanged = (changes: string[], sceneNo: number) => changes.some((name) => name.startsWith(ofScene(sceneNo)));
 
 export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen {
-  const { topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, lastScriptDecisionId } = review;
+  const { topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, lastScriptDecisionId, narrationTrackId } = review;
   return {
     // 합성이 시작되고 끝나는 것은 사람이 다시 볼 변경이 아니다
     [STATE]: [ACCEPTED.includes(state) ? 'RENDER_READY' : state, !!archivedAt],
@@ -134,6 +162,7 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
       [clipOf(sceneNo), assetId],
       [`${ofScene(sceneNo)}도구, 워터마크나 목소리 확인`, [tool, visibleWatermark, voiceChecked]],
     ])),
+    ...(speaks(review) && { [VOICE]: narrationTrackId }),
     [voiceSource === 'APP_SPEECH' ? SPEECH : SIZES]: production.subjectHash,
     [APPROVED]: [topic, evidence, script, production].map(({ approvalId }) => approvalId !== null),
     '승인할 수 없는 이유': problems,
@@ -142,9 +171,9 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
 
 export function changesOf(seen: Seen, now: Seen) {
   const names = Object.keys({ ...seen, ...now }).filter((name) => JSON.stringify(seen[name]) !== JSON.stringify(now[name]));
-  // 주제의 해시는 제목과 설명을 묶는다. 제작의 해시는 대본, 설정, 영상이 바뀌어도 달라지고, 크기와 길이, 앱 음성은 응답에서 견주지 않아 다른 까닭이 없을 때만 안다
+  // 주제의 해시는 제목과 설명을 묶는다. 제작의 해시는 대본, 설정, 영상, 줄 계획이 바뀌어도 달라지고, 크기와 길이, 빠졌던 음성이 생긴 것은 응답에서 견주지 않아 다른 까닭이 없을 때만 안다
   const known = (...causes: string[]) => names.some((name) => causes.some((cause) => name.startsWith(cause)));
-  return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (![SIZES, SPEECH].includes(name) || !known(SCRIPT, SETTINGS, '장면 ')));
+  return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (![SIZES, SPEECH].includes(name) || !(names.includes(VOICE) || known(SCRIPT, SETTINGS, '장면 '))));
 }
 
 /** 접수하면 콘텐츠의 상태와 승인된 대상도 바뀐다. 이것은 다시 확인받을 변경이 아니다. */

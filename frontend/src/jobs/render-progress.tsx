@@ -136,14 +136,12 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const here = onJobPage ? '1차 확인에서' : '이 화면에서';
   const retryBlock = job.actions?.retry?.reasonCode;
   const shut = (archived || !!read?.content.archivedAt || retryBlock === 'TARGET_ARCHIVED') && '보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.';
-  const unheard = read?.target?.review.voiceSource === 'APP_SPEECH';
-  const off = isOff(read) || unheard;
+  const off = isOff(read);
   /** 바로 접수할 수 없으면 먼저 할 일을 말한다. 접수가 꺼진 것은 따로 알리므로 비운다. */
   const again = (when = '') => shut ||
     (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
       : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
       : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
-      : unheard ? '앱이 만든 음성을 쓰는 제작은 아직 1차 확인에서 승인할 수 없습니다.'
       : off ? '' : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {

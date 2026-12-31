@@ -6,6 +6,7 @@ import type { ErrorCode } from '@/api/client';
 import type { ContentState } from '@/api/contents';
 import type { FirstApproval, FirstReview, ScriptDecision } from '@/api/first-review';
 import type { Job } from '@/api/jobs';
+import type { NarrationPlan } from '@/api/revisions';
 import { FirstReviewView } from '@/jobs/first-review';
 import { CONTENT_ID, revision, TOPIC_ID, withScript } from './content-helpers';
 import { CHANNEL_ID, channel, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
@@ -28,6 +29,7 @@ const CONTENT = `GET /api/v1/contents/${CONTENT_ID}`;
 const REVIEW = `${CONTENT}/first-review`;
 const REVISION = `${CONTENT}/revisions/3`;
 const JOBS = `GET /api/v1/channels/${CHANNEL_ID}/jobs?contentId=${CONTENT_ID}`;
+const PLAN = `GET /api/v1/revisions/${revisionId}/narration-plan`;
 const DECISIONS = `GET /api/v1/revisions/${revisionId}/script-approvals`;
 const APPROVE = `POST /api/v1/contents/${CONTENT_ID}/first-approvals`;
 const LABEL = '1차 확인 승인하고 제작 시작';
@@ -45,6 +47,13 @@ const decided = (n: number, decision: ScriptDecision['decision'], notes: string 
   { approvalId: uuid(n), subjectId: revisionId, subjectVersion: 3, subjectHash, decision, decidedAt: '2026-12-01T03:00:00Z', notes });
 const MOVING: Job['status'][] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT'];
 const keyOf = (init: RequestInit) => new Headers(init.headers).get('Idempotency-Key');
+
+type Line = NarrationPlan['lines'][number];
+/** 셋째 줄은 발음 사전이 읽는 문구를 바꿨다. */
+const lineOf = (lineNo: number, sceneId: string, audio: number | null = 800 + lineNo): Line => ({
+  lineNo, sceneId, displayText: `자막 줄 ${lineNo}`, narrationText: `자막 줄 ${lineNo}`, spokenText: lineNo === 3 ? '자막 줄 삼' : `자막 줄 ${lineNo}`,
+  audio: audio === null ? null : { assetId: uuid(audio), durationMs: lineNo * 1100 },
+});
 
 /**
  * 접수를 서버처럼 한다. 제작은 그때의 근거 승인에 묶이고, 유효하고 진행 중이거나 완성됐으면 그 제작을 답한다. 접수가 꺼졌으면 새 작업이
@@ -72,7 +81,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
         const assetId = server.clips[index]!;
         return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark, willGenerate: false };
       }),
-      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: server.lastDecision(), currentProduction: current(), acceptanceEnabled: server.enabled,
+      problems: server.problems, narrationTrackId: server.track, lastScriptDecisionId: server.lastDecision(), currentProduction: current(), acceptanceEnabled: server.enabled,
     };
     for (const name of server.strip) delete body[name];
     return reply(200, body);
@@ -84,6 +93,8 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     [REVIEW]: () => (server.refusal ? failure(409, server.refusal) : review()),
     [REVISION]: () => reply(200, { ...revision(), scriptSubjectHash: server.shownHash ?? server.scriptHash }),
     [DECISIONS]: () => reply(200, { items: server.decisions, effectiveApprovalId: null, reapproval: null }),
+    [PLAN]: () => (server.planFail ? failure(500, 'INTERNAL_ERROR') : reply(200, {
+      revisionId, approved: true, voiceSource: 'APP_SPEECH', voiceId: 'fake-ko', dictionaryVersion: 1, problems: [], trackId: server.planTrack ?? server.track, lines: server.lines })),
     [JOBS]: () => (server.jobsFail ? failure(500, 'INTERNAL_ERROR') : reply(200, { items: server.jobs, nextCursor: null })),
     [APPROVE]: (init) => server.answers.get(keyOf(init))?.() ?? (server.reject ? failure(...server.reject) : server.accept(init)),
   });
@@ -135,6 +146,8 @@ const start = () => ({
   made: false,
   /** 접수한 뒤 앱 음성이 바뀌었다. */
   revoiced: false, evidence: { approvalId: uuid(302) },
+  /** 지금 승인으로 저장한 줄 계획과 그 줄. planTrack 은 줄 계획의 조회만 다르게 답할 때 쓴다. */
+  track: null as string | null, planTrack: null as string | null, planFail: false, lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-1'), lineOf(3, 'scene-2')],
   /** 이 대본에 내린 결정. 최근 것부터다. */
   decisions: [] as ScriptDecision[], lastDecision: null as unknown as () => string | null,
   production: null as { no: number; evidence: string } | null, answers: new Map<string | null, () => Response>(),
@@ -1017,51 +1030,6 @@ test('접수된 상태인데 지금 제작이 없으면 접수되는 사이 읽�
   expect(api.callsTo(REVIEW)).toHaveLength(2);
 });
 
-const UNHEARD = '앱이 만든 음성을 쓰는 제작입니다. 이 화면은 아직 그 음성을 들려주지 못해 승인할 수 없습니다.';
-
-test('접수한 뒤 앱 음성이 바뀌었으면 앞의 제작이 유효해도 지금 것으로 보지 않고, 들려주지 못한 음성은 승인하지 못하게 한다', async () => {
-  const { user, server } = open({ ...RUNNING, voiceSource: 'APP_SPEECH' });
-  await screen.findByRole('region', { name: '접수된 제작' });
-  server.revoiced = true;
-  await comeBack();
-  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성이나 연결한 영상의 크기나 길이, 이미 승인된 대상\./));
-  screen.getByText(/이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. 앱이 만든 음성을 쓰는 제작은 아직 1차 확인에서 승인할 수 없습니다/);
-  screen.getByText('합성 작업 · 실행 중');
-  await user.click(ack());
-  screen.getByText(UNHEARD);
-  expect(canApprove()).toBe(false);
-  expect(screen.queryByText('다시 접수하면 새 작업이 생깁니다.')).toBeNull();
-});
-
-test('앱 음성을 쓰는 제작은 서버가 접수할 수 있어도 음성을 들려주지 못해 승인하지 못하게 한다', async () => {
-  const { user, server, api } = open({ voiceSource: 'APP_SPEECH' });
-  await area();
-  screen.getByText(UNHEARD);
-  expect(canApprove()).toBe(false);
-  // 더 앞의 까닭이 있으면 그것만 말한다
-  server.enabled = false;
-  await comeBack();
-  await waitFor(() => expect(screen.queryByText(UNHEARD)).toBeNull());
-  Object.assign(server, { enabled: true, voiceSource: 'SCENE_VIDEO' });
-  await comeBack();
-  await user.click(await waitFor(() => ack()));
-  // 확인 단계를 연 뒤 앱 음성으로 바뀌어도 보내지 않는다
-  await user.click(await opener());
-  server.voiceSource = 'APP_SPEECH';
-  await user.click(submit());
-  await screen.findByText(UNHEARD);
-  expect(canApprove()).toBe(false);
-  expect(api.callsTo(APPROVE)).toHaveLength(0);
-});
-
-test('앱 음성을 쓰는 제작도 영상이 바뀌면 영상만 바뀌었다고 한다', async () => {
-  const { server } = open({ voiceSource: 'APP_SPEECH' });
-  await area();
-  server.clips = [uuid(13), uuid(12)];
-  await comeBack();
-  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 장면 1의 영상\./));
-});
-
 test('승인을 보내는 동안에는 다시 읽게 하지 않는다', async () => {
   const { user, api } = open({ ...FAILED, jobsFail: true });
   const release = hold(api, APPROVE);
@@ -1144,7 +1112,7 @@ test('보이는 대본이 승인할 대본과 다르면 한 번 다시 읽고, �
 test('문제가 하나라도 있으면 승인할 수 없고, 그 장면과 할 일로 잇는다', async () => {
   open({
     clips: [uuid(11), null], voiceSource: 'APP_SPEECH', approved: { ...ALL, topic: false },
-    problems: [{ sceneNo: null, reason: '앱이 만든 음성으로 하는 제작은 아직 지원하지 않습니다' }, { sceneNo: 2, reason: '장면에 연결한 영상이 없습니다' }],
+    problems: [{ sceneNo: null, reason: '승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다' }, { sceneNo: 2, reason: '장면에 연결한 영상이 없습니다' }],
   });
   const here = await area();
   here.getByText(/지금은 승인할 수 없습니다. 이유 2개/);
@@ -1765,4 +1733,471 @@ test('보관한 채널이면 앞 작업의 할 일도 복원이 먼저다', asyn
   api.routes['GET /api/v1/channels?archived=true'] = () => reply(200, {
     items: [{ ...channel('history'), channelId: CHANNEL_ID, archivedAt: '2026-12-01T00:00:00Z' }], nextCursor: null });
   await screen.findByText('보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.');
+});
+
+/** 대본을 먼저 승인하고 줄 음성을 모두 만든 제작. */
+const SPEECH = { state: 'ASSETS_PENDING' as const, approved: { topic: true, script: true, production: false }, voiceSource: 'APP_SPEECH' as const, track: uuid(901) };
+const src = (n: number) => `/api/v1/assets/${uuid(n)}/content`;
+/** 브라우저의 재생을 대신한다. 누른 순서대로 어느 음성을 재생했는지 남긴다. */
+function sound() {
+  const played: (string | null)[] = [];
+  const answer = { play: () => Promise.resolve() };
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) {
+    played.push(this.getAttribute('src'));
+    return answer.play();
+  });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+  return { played, answer, pause };
+}
+const refuse = (name: string) => () => Promise.reject(new DOMException('', name));
+const bar = async () => within(await screen.findByRole('group', { name: '앱 음성 듣기' }));
+const listen = async (user: UserEvent, name = /^(처음부터|이어서|처음부터 다시) 듣기$/) => user.click((await bar()).getByRole('button', { name }));
+const audio = () => document.querySelector('audio')!;
+/** 지금 줄이 끝났다. spans 는 2초짜리 줄에서 실제로 재생한 구간이다. */
+function finish(...spans: [number, number][]) {
+  const ranges = spans.length > 0 ? spans : [[0, 1.2], [1.2, 2]];
+  Object.defineProperties(audio(), {
+    duration: { value: 2, configurable: true },
+    played: { value: { length: ranges.length, start: (n: number) => ranges[n]![0], end: (n: number) => ranges[n]![1] }, configurable: true },
+  });
+  fireEvent.ended(audio());
+}
+async function hearAll(user: UserEvent, count = 3) {
+  await listen(user);
+  for (let n = 0; n < count; n++) finish();
+}
+const lineAt = (n: number) => within(document.getElementById(`line-${n}`)!);
+const heard = () => [1, 2, 3].filter((n) => document.getElementById(`line-${n}`) && lineAt(n).queryByText('들음'));
+const LEFT = /앱 음성을 모두 끝까지 들어야 승인할 수 있습니다/;
+
+test('앱 음성은 안 들은 줄부터 차례로 들려주고, 모두 끝까지 들어야 승인한다', async () => {
+  const { played } = sound();
+  const { user, sent, api } = open(SPEECH);
+  const here = await area();
+  here.getByText(/남은 줄이 3개입니다/);
+  expect(here.getByRole('link', { name: '장면 1의 1번째 줄' }).getAttribute('href')).toBe('#line-1');
+  screen.getByText(/연결한 영상과 앱이 이미 만든 음성만 쓰고 외부 공급사를 부르지 않습니다/);
+  // 사람이 누르기 전에는 재생하지 않는다
+  expect([audio(), played.length]).toEqual([null, 0]);
+  lineAt(3).getByText('자막 줄 3');
+  lineAt(3).getByText('자막 줄 삼');
+  lineAt(3).getByText('3.3초');
+  await listen(user, /^처음부터 듣기$/);
+  const element = audio();
+  expect([element.controls, element.preload]).toEqual([true, 'none']);
+  expect(document.getElementById('line-1')!.getAttribute('aria-current')).toBe('true');
+  finish();
+  expect(document.getElementById('line-1')!.getAttribute('aria-current')).toBeNull();
+  expect((await bar()).getByRole('link', { name: '장면 1의 2번째 줄' }).getAttribute('href')).toBe('#line-2');
+  finish();
+  (await bar()).getByRole('link', { name: '장면 2의 1번째 줄' });
+  (await bar()).getByText('자막 줄 삼');
+  (await bar()).getByText('앱 음성 3줄 가운데 2줄을 들었습니다.');
+  here.getByText(/남은 줄이 1개입니다/);
+  expect(canApprove()).toBe(false);
+  finish();
+  expect(played).toEqual([801, 802, 803].map(src));
+  // 이미 연 음성을 처음부터 다시 받지 않는다
+  expect(load).not.toHaveBeenCalled();
+  // 줄이 바뀌어도 사람이 누른 재생기를 그대로 쓴다
+  expect(audio()).toBe(element);
+  expect(heard()).toEqual([1, 2, 3]);
+  await user.click(await opener());
+  within(group()!).getByText(/영상의 소리 대신 위에서 들은 앱 음성을 씁니다/);
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
+  // 줄 계획의 ID 는 제작의 해시에 들어 있어 따로 보내지 않는다
+  expect(sent().map(({ body }) => body)).toStrictEqual([{ ...BODY, lastScriptDecisionId: uuid(303) }]);
+  expect(api.callsTo(PLAN)).toHaveLength(3);
+  // 다 들은 뒤에는 처음부터 모두 다시 듣는다
+  await listen(user, /^처음부터 다시 듣기$/);
+  finish();
+  expect(played.slice(3)).toEqual([801, 802].map(src));
+});
+
+test('한 줄만 들으면 다음 줄로 넘어가지 않고, 이어 들으면 들은 줄을 건너뛴다', async () => {
+  const { played } = sound();
+  const { user } = open(SPEECH);
+  await user.click(await screen.findByRole('button', { name: '장면 1의 2번째 줄 듣기' }));
+  finish();
+  expect([played, heard()]).toEqual([[src(802)], [2]]);
+  expect(canApprove()).toBe(false);
+  await listen(user, /^이어서 듣기$/);
+  finish();
+  expect(played).toEqual([802, 801, 803].map(src));
+  expect(canApprove()).toBe(false);
+  finish();
+  expect(canApprove()).toBe(true);
+});
+
+test('탐색해 끝으로 가면 들은 것으로 세지 않고, 처음부터 끝까지 들어야 다음 줄로 간다', async () => {
+  const { played } = sound();
+  const { user } = open(SPEECH);
+  await listen(user);
+  finish([0, 0.3], [1.9, 2]);
+  (await bar()).getByText(/건너뛴 부분이 있어 들은 것으로 세지 않았습니다/);
+  expect([played, heard()]).toEqual([[src(801)], []]);
+  await listen(user);
+  expect((await bar()).queryByText(/건너뛴 부분/)).toBeNull();
+  finish();
+  expect([played, heard()]).toEqual([[801, 801, 802].map(src), [1]]);
+});
+
+test('재생하지 못한 줄은 까닭과 함께 승인을 막고, 다시 열어 끝까지 들어야 푼다', async () => {
+  const { played } = sound();
+  const { user, api } = open(SPEECH);
+  api.routes[bytes(uuid(802))] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await listen(user);
+  finish();
+  fireEvent.error(audio());
+  const here = await bar();
+  expect(here.getByRole('status').textContent).toBe('이 줄을 재생하지 못했습니다. 까닭은 그 줄에 있습니다.');
+  await lineAt(2).findByText('찾을 수 없습니다');
+  lineAt(2).getByText('재생하지 못함');
+  expect(lineAt(2).getByRole('link', { name: '내려받기' }).getAttribute('href')).toBe(`${src(802)}?download`);
+  // 다른 방법으로 확인했다는 표시로 풀지 않는다
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  const why = (await area()).getByText(/재생하지 못한 앱 음성이 1줄 있어 승인할 수 없습니다/);
+  expect(within(why).getByRole('link', { name: '장면 1의 2번째 줄' }).getAttribute('href')).toBe('#line-2');
+  // 이어 들으면 그 줄을 두고 나머지를 듣는다
+  await listen(user);
+  finish();
+  expect(played).toEqual([801, 802, 803].map(src));
+  expect([heard(), canApprove()]).toEqual([[1, 3], false]);
+  // 남은 것이 그 줄뿐이면 다시 연다
+  await listen(user);
+  fireEvent.error(audio());
+  Object.defineProperty(audio(), 'error', { value: {}, configurable: true });
+  api.routes[bytes(uuid(802))] = () => new Response('x', { status: 206 });
+  load.mockClear();
+  await user.click(screen.getByRole('button', { name: '장면 1의 2번째 줄 다시 열기' }));
+  expect([load.mock.calls.length, played.slice(3)]).toEqual([1, [src(802), src(802)]]);
+  expect(here.getByRole('status').textContent).toBe('');
+  expect(canApprove()).toBe(false);
+  finish();
+  await opener();
+  // 들은 줄도 다시 듣다 재생하지 못하면 막는다
+  await listen(user);
+  fireEvent.error(audio());
+  expect([heard(), canApprove()]).toEqual([[2, 3], false]);
+});
+
+test('앞에 듣지 않은 줄이 있어도 재생하지 못한 줄로 먼저 잇는다', async () => {
+  sound();
+  const { user, api } = open(SPEECH);
+  api.routes[bytes(uuid(803))] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await user.click(await screen.findByRole('button', { name: '장면 2의 1번째 줄 듣기' }));
+  fireEvent.error(audio());
+  const why = (await area()).getByText(/재생하지 못한 앱 음성이 1줄 있어/);
+  expect(within(why).getByRole('link').getAttribute('href')).toBe('#line-3');
+});
+
+test('바뀐 앱 음성을 읽지 못했으면 위의 새 내용을 확인하라고 하지 않고, 읽은 뒤 듣게 한다', async () => {
+  sound();
+  const { user, server, sent } = open(SPEECH);
+  await hearAll(user);
+  await user.click(await opener());
+  Object.assign(server, { track: uuid(902), lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-2', 812)], planFail: true });
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe(
+    `확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 앱 음성.${UNREAD_PLAN}${NOT_YET}`));
+  expect([sent().length, screen.queryByRole('checkbox'), audio()]).toEqual([0, null, null]);
+  server.planFail = false;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성. 위의 새 내용을 확인하세요\.$/));
+  expect([ack().disabled, heard()]).toEqual([true, [1]]);
+});
+
+test('거절된 뒤 앱 음성을 읽지 못했으면 다시 읽은 내용을 확인하라고 하지 않는다', async () => {
+  sound();
+  const { user, api, server } = open(SPEECH);
+  await hearAll(user);
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    server.planFail = true;
+    return failure(409, 'APPROVAL_STALE');
+  };
+  await user.click(submit());
+  await screen.findByText(/내용이 바뀌었거나.*다시 읽은 뒤 확인하세요/);
+  expect(screen.queryByText(/다시 읽은 내용을 확인하세요/)).toBeNull();
+});
+
+test('재생이 실패한 까닭을 가려, 브라우저가 막은 것은 다시 누르게 하고 멈춘 것은 알리지 않는다', async () => {
+  const { answer } = sound();
+  const { user, api } = open(SPEECH);
+  api.routes[bytes(uuid(801))] = () => new Response('x', { status: 206 });
+  answer.play = refuse('NotAllowedError');
+  await listen(user);
+  await (await bar()).findByText('브라우저가 재생을 막았습니다. 다시 누르세요.');
+  answer.play = refuse('AbortError');
+  await listen(user);
+  expect((await bar()).getByRole('status').textContent).toBe('');
+  expect(lineAt(1).queryByText('재생하지 못함')).toBeNull();
+  answer.play = refuse('NotSupportedError');
+  await listen(user);
+  await lineAt(1).findByText(/파일은 받을 수 있습니다. 이 브라우저가 재생하지 못하는 형식일 수 있습니다/);
+  lineAt(1).getByText('재생하지 못함');
+});
+
+test('장면 영상과 앱 음성은 함께 울리지 않는다', async () => {
+  const { pause } = sound();
+  const { user } = open(SPEECH);
+  await listen(user);
+  fireEvent.play(audio());
+  expect(pause.mock.contexts).toEqual([video(1), video(2)]);
+  pause.mockClear();
+  fireEvent.playing(video(2));
+  expect(pause.mock.contexts).toEqual([audio()]);
+});
+
+const UNREAD_PLAN = '들려줄 앱 음성을 읽지 못했습니다. 다시 읽으세요.';
+const OTHER_PLAN = '읽은 앱 음성이 이 제작의 음성과 맞지 않아 들려주지 못합니다. 읽는 사이 바뀌었을 수 있으니 다시 읽으세요.';
+const NOT_YET = ' 그 전에는 승인할 수 없습니다.';
+
+test('줄 계획이 승인할 음성과 다르면 한 번만 더 읽고, 그래도 다르면 들려주지 않고 막는다', async () => {
+  sound();
+  const { user, server, api } = open({ ...SPEECH, planTrack: uuid(902) });
+  await waitFor(async () => expect(await status()).toBe(OTHER_PLAN + NOT_YET));
+  expect(api.callsTo(PLAN)).toHaveLength(2);
+  expect([audio(), screen.queryByRole('group', { name: '앱 음성 듣기' }), canApprove()]).toEqual([null, null, false]);
+  expect(screen.queryByText(LEFT)).toBeNull();
+  server.planTrack = null;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await hearAll(user);
+  await opener();
+  // 앞에서 읽지 못한 것을 바뀐 것으로 알리지 않는다
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+  expect(api.callsTo(PLAN)).toHaveLength(3);
+});
+
+test('읽는 사이 앱 음성이 바뀌었으면 다시 읽은 것으로 들려준다', async () => {
+  sound();
+  const { api, server } = open(SPEECH);
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = (init) => {
+    const before = answer(init);
+    server.track = uuid(902);
+    return before;
+  };
+  await bar();
+  expect(api.callsTo(PLAN)).toHaveLength(2);
+  expect(await status()).toBe('');
+});
+
+test('줄 계획을 읽지 못하면 막고 다시 읽게 하며, 들은 줄은 그대로 둔다', async () => {
+  sound();
+  const { user, server, api } = open(SPEECH);
+  await listen(user);
+  finish();
+  server.planFail = true;
+  await comeBack();
+  await waitFor(async () => expect(await status()).toBe(UNREAD_PLAN + NOT_YET));
+  expect(api.callsTo(PLAN)).toHaveLength(2);
+  expect(canApprove()).toBe(false);
+  server.planFail = false;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await bar();
+  expect(heard()).toEqual([1]);
+  await hearAll(user, 2);
+  await opener();
+});
+
+test.each<[string, Partial<View['server']>]>([
+  ['음성이 없는 줄이 있다', { lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-2', null)] }],
+  ['줄이 없다', { lines: [] }],
+  ['줄이 목록이 아니다', { lines: null as never }],
+  ['다른 대본의 장면이다', { lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-9')] }],
+  ['음성의 ID 가 ID 가 아니다', { lines: [{ ...lineOf(1, 'scene-1'), audio: { assetId: '../auth', durationMs: 1 } }] }],
+  ['음성의 길이가 없다', { lines: [{ ...lineOf(1, 'scene-1'), audio: { assetId: uuid(801) } as never }] }],
+  ['음성의 필드가 없다', { lines: [{ ...lineOf(1, 'scene-1'), audio: undefined as never }] }],
+  ['자막이 없다', { lines: [{ ...lineOf(1, 'scene-1'), displayText: null as never }] }],
+  ['읽은 문구가 없다', { lines: [{ ...lineOf(1, 'scene-1'), spokenText: undefined as never }] }],
+  ['저장한 줄 계획이 없는데 승인할 수 없는 이유도 없다', { track: null }],
+])('들려줄 수 없는 줄 계획이면 승인할 수 없다: %s', async (_, values) => {
+  open({ ...SPEECH, ...values });
+  await waitFor(async () => expect(await status()).toBe(OTHER_PLAN + NOT_YET));
+  expect([audio(), canApprove()]).toEqual([null, false]);
+});
+
+test('줄 계획의 ID 가 없으면 앱 음성을 쓰는 제작만 승인할 수 있는지 모른다고 한다', async () => {
+  open({ ...SPEECH, strip: ['narrationTrackId'] });
+  await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
+  cleanup();
+  open({ strip: ['narrationTrackId'] });
+  await opener();
+});
+
+test('확인하는 사이 앱 음성이 바뀌면 보내지 않고, 바뀐 줄만 다시 들은 뒤 확인받는다', async () => {
+  const { played } = sound();
+  const { user, server, sent } = open(SPEECH);
+  await hearAll(user);
+  await user.click(await opener());
+  Object.assign(server, { track: uuid(902), revoiced: true, lines: [lineOf(1, 'scene-1'), { ...lineOf(2, 'scene-1', 812), spokenText: '자막 줄 이' }, lineOf(3, 'scene-2')] });
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe(
+    '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 앱 음성. 위의 새 내용을 확인하세요.'));
+  expect([sent().length, heard()]).toEqual([0, [1, 3]]);
+  within(screen.getByRole('region', { name: '제작' })).getByText('바뀜');
+  const why = (await area()).getByText(/남은 줄이 1개입니다. 들은 뒤에 바뀐 내용을 확인했다고 표시할 수 있습니다/);
+  expect([ack().disabled, ack().getAttribute('aria-describedby')]).toEqual([true, why.id]);
+  await listen(user);
+  finish();
+  expect(played.slice(3)).toEqual([src(812)]);
+  expect([ack().disabled, ack().getAttribute('aria-describedby'), canApprove()]).toEqual([false, null, false]);
+  await user.click(ack());
+  await approve(user);
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0]!.body.productionHash).toBe(hash('d1112e'));
+});
+
+test('듣던 줄이 새 줄 계획에 없으면 멈추고, 그대로인 줄은 이어서 듣는다', async () => {
+  const { played } = sound();
+  const { user, server } = open(SPEECH);
+  await listen(user);
+  finish();
+  const element = audio();
+  // 듣는 줄은 그대로이고 다음 줄만 바뀐다
+  Object.assign(server, { track: uuid(902), lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-1'), lineOf(3, 'scene-2', 813)] });
+  await comeBack();
+  await waitFor(() => screen.getByText(/바뀐 것: 앱 음성\./));
+  expect(audio()).toBe(element);
+  finish();
+  expect(played).toEqual([801, 802, 813].map(src));
+  Object.assign(server, { track: uuid(903), lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-1'), lineOf(3, 'scene-2', 823)] });
+  await comeBack();
+  await waitFor(() => expect(audio()).toBeNull());
+  expect([heard(), canApprove()]).toEqual([[1, 2], false]);
+});
+
+test('같은 음성이라도 줄이 다르거나 글이 바뀌었으면 따로 듣는다', async () => {
+  sound();
+  const { user, server } = open({ ...SPEECH, lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-1'), lineOf(3, 'scene-2', 801)] });
+  await listen(user);
+  finish();
+  finish();
+  expect(heard()).toEqual([1, 2]);
+  Object.assign(server, { track: uuid(902), lines: [lineOf(1, 'scene-1'), { ...lineOf(2, 'scene-1'), displayText: '고친 자막' }, lineOf(3, 'scene-2', 801)] });
+  await comeBack();
+  await screen.findByText('고친 자막');
+  expect(heard()).toEqual([1]);
+});
+
+test('보내기 직전에 읽은 줄 가운데 듣지 않은 것이 있으면 보내지 않는다', async () => {
+  sound();
+  const { user, server, sent } = open(SPEECH);
+  await hearAll(user);
+  await user.click(await opener());
+  // 줄 계획의 ID 가 같아도 들은 음성과 다르면 믿지 않는다
+  server.lines = [lineOf(1, 'scene-1'), lineOf(2, 'scene-1', 812), lineOf(3, 'scene-2')];
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe('확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.'));
+  expect([sent().length, canApprove(), group()]).toEqual([0, false, null]);
+});
+
+test('이미 접수된 제작이면 듣지 않아도 되지만 들을 수는 있다', async () => {
+  const { played } = sound();
+  const { user, server } = open({ ...RUNNING, voiceSource: 'APP_SPEECH', track: uuid(901) });
+  await screen.findByRole('region', { name: '접수된 제작' });
+  await listen(user);
+  finish();
+  expect(played).toEqual([801, 802].map(src));
+  expect(screen.queryByText(LEFT)).toBeNull();
+  server.planFail = true;
+  await comeBack();
+  await waitFor(async () => expect(await status()).toBe(UNREAD_PLAN));
+});
+
+test('접수한 뒤 앱 음성이 바뀌었으면 앞의 제작이 유효해도 새 음성을 듣고 다시 접수하게 한다', async () => {
+  sound();
+  const { user, server, sent } = open({ ...RUNNING, voiceSource: 'APP_SPEECH', track: uuid(901) });
+  await screen.findByRole('region', { name: '접수된 제작' });
+  Object.assign(server, { track: uuid(902), revoiced: true, lines: [lineOf(1, 'scene-1', 811), lineOf(2, 'scene-2')] });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성, 이미 승인된 대상\./));
+  screen.getByText(/이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. 지금 음성으로 만들려면 이 화면에서 지금 내용을 확인하고 다시 접수하세요/);
+  await hearAll(user, 2);
+  await user.click(ack());
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 2번이 접수돼 있습니다.'));
+  expect(sent()).toHaveLength(1);
+});
+
+test('접수가 꺼졌거나 다른 까닭이 있으면 그것을 먼저 말하고, 음성은 들을 수 있게 둔다', async () => {
+  const { played } = sound();
+  const { user, server } = open({ ...SPEECH, enabled: false });
+  await bar();
+  expect(await status()).toBe(OFF);
+  expect(screen.queryByText(LEFT)).toBeNull();
+  Object.assign(server, { enabled: true, problems: [{ sceneNo: null, reason: '보류하거나 반려한 주제입니다' }] });
+  await comeBack();
+  await screen.findByText(/이유 1개/);
+  expect(screen.queryByText(LEFT)).toBeNull();
+  // 음성이 모두 있으면 음성을 만들라고 하지 않는다
+  expect(screen.queryByText(/앱 음성을 만드는 화면/)).toBeNull();
+  await listen(user);
+  expect(played).toEqual([src(801)]);
+});
+
+test('음성이 빠진 줄은 그 장면에 보이고, 음성을 만드는 화면이 아직 없다고 한다', async () => {
+  const { played } = sound();
+  const { user, api } = open({
+    ...SPEECH, lines: [lineOf(1, 'scene-1', null), lineOf(2, 'scene-1'), lineOf(3, 'scene-2')], problems: [{ sceneNo: 1, reason: '자막 1: 음성이 없습니다' }],
+  });
+  await bar();
+  expect(api.callsTo(PLAN)).toHaveLength(1);
+  lineAt(1).getByText('음성이 없습니다.');
+  expect(lineAt(1).queryByRole('button')).toBeNull();
+  const here = await area();
+  here.getByText(/앱 음성을 만드는 화면은 아직 없습니다. 장면 영상의 목소리를 쓰려면.*대본을 다시 승인해야 합니다/);
+  here.getByText('영상이 이유이면 장면 영상 만들기에서 연결하세요.');
+  expect(here.queryByRole('link', { name: '콘텐츠 화면에서 대본 승인하기' })).toBeNull();
+  expect(screen.queryByText(LEFT)).toBeNull();
+  await listen(user);
+  finish();
+  finish();
+  expect(played).toEqual([802, 803].map(src));
+  (await bar()).getByText('앱 음성 2줄 가운데 2줄을 들었습니다.');
+  expect(canApprove()).toBe(false);
+});
+
+test('빠졌던 음성이 생기면 바뀐 것으로 알리고 그 줄을 듣게 한다', async () => {
+  sound();
+  const { user, server } = open({ ...SPEECH, lines: [lineOf(1, 'scene-1', null), lineOf(2, 'scene-2')], problems: [{ sceneNo: 1, reason: '자막 1: 음성이 없습니다' }] });
+  await hearAll(user, 1);
+  Object.assign(server, { lines: [lineOf(1, 'scene-1'), lineOf(2, 'scene-2')], problems: [], revoiced: true });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성이나 연결한 영상의 크기나 길이, 승인할 수 없는 이유\./));
+  await user.click(ack());
+  (await area()).getByText(/남은 줄이 1개입니다/);
+  expect(canApprove()).toBe(false);
+  await hearAll(user, 1);
+  await opener();
+});
+
+test('앱 음성을 쓰는 제작의 대본을 아직 승인하지 않았으면 대본 승인으로 잇고, 줄 계획은 읽지 않는다', async () => {
+  const { api } = open({ voiceSource: 'APP_SPEECH', problems: [{ sceneNo: null, reason: '대본을 먼저 승인하고 음성을 만들어야 합니다' }] });
+  const here = await area();
+  here.getByText(/앱 음성은 승인한 대본으로 만듭니다/);
+  expect(here.getByRole('link', { name: '콘텐츠 화면에서 대본 승인하기' }).getAttribute('href')).toBe(`/contents/view?id=${CONTENT_ID}`);
+  expect(here.getByText(/앱 음성을 만드는 화면은 아직 없습니다/).textContent).not.toMatch(/다시 승인/);
+  expect(await status()).toBe('');
+  expect(api.callsTo(PLAN)).toHaveLength(0);
+});
+
+test('장면 영상의 목소리를 쓰면 줄 계획을 읽지 않고 들을 것도 없다', async () => {
+  const { user, api } = open({ track: uuid(901) });
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
+  expect(api.callsTo(PLAN)).toHaveLength(0);
+  expect(screen.queryByRole('group', { name: '앱 음성 듣기' })).toBeNull();
+  screen.getByText(/연결한 영상만 쓰고/);
+});
+
+test('앱 음성을 쓰는 제작도 영상이 바뀌면 영상만 바뀌었다고 한다', async () => {
+  const { server } = open(SPEECH);
+  await bar();
+  server.clips = [uuid(13), uuid(12)];
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 장면 1의 영상\./));
+  expect((await area()).getByText(LEFT).textContent).not.toMatch(/표시할 수 있습니다/);
 });

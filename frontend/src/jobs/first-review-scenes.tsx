@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { assetContentPath, checkAssetContent } from '@/api/client';
 import type { Scene } from '@/api/contents';
 import type { FirstReview } from '@/api/first-review';
@@ -13,7 +13,7 @@ import { useSession } from '@/session/auth-gate';
 import { sceneChanged, type Target } from './first-review-data';
 
 type ReviewScene = FirstReview['scenes'][number];
-/** 장면에 연결한 영상마다 이 화면에서 있었던 일. broken 은 재생하지 못한 것, vouched 는 사람이 다른 방법으로 봤다고 표시한 것이다. */
+/** 장면에 연결한 영상과 앱 음성의 줄마다 이 화면에서 있었던 일. played 는 영상이면 재생을 시작한 것, 줄이면 끝까지 들은 것이다. broken 은 재생하지 못한 것, vouched 는 사람이 영상을 다른 방법으로 봤다고 표시한 것이다. */
 export type Clip = { broken?: boolean; played?: boolean; vouched?: boolean };
 export type Clips = Record<string, Clip>;
 /** 같은 영상이라도 다른 장면으로 옮기면 그 장면에서 다시 본다. */
@@ -27,10 +27,12 @@ type Props = {
   changes: string[];
   clips: Clips;
   onClip: (key: string, clip: Clip) => void;
+  /** 그 장면에서 앱이 읽는 줄. */
+  children: (sceneId: string) => ReactNode;
 };
 
 /** 대본의 모든 장면. 승인할 영상을 그 장면의 글 옆에서 재생한다. */
-export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip }: Props) {
+export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip, children }: Props) {
   return (
     <ol className={rows}>
       {review.scenes.map((scene, index) => {
@@ -55,12 +57,12 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
                   </figcaption>
                 </figure>
               )}
-              <SceneText scene={revision.scenes[index]!} />
+              <SceneText scene={revision.scenes[index]!}>{children(sceneId)}</SceneText>
             </div>
             {reasons.length > 0 && (
               <div className={alertBox}>
                 <ul className="list-disc pl-5">{reasons.map(({ reason }) => <li key={reason}>{reason}</li>)}</ul>
-                <Link href={`/scene-videos?id=${contentId}`} className={openFile}>장면 영상 만들기에서 고치기</Link>
+                <Link href={`/scene-videos?id=${contentId}`} className={openFile}>{review.voiceSource === 'APP_SPEECH' && '영상이 이유이면 '}장면 영상 만들기에서 고치기</Link>
               </div>
             )}
           </li>
@@ -70,7 +72,7 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
   );
 }
 
-function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt } }: { scene: Scene }) {
+function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt }, children }: { scene: Scene; children: ReactNode }) {
   const list = (texts: [string, string | null][]) => (
     <dl className="flex flex-col gap-3">
       {texts.map(([name, text]) => (
@@ -90,6 +92,7 @@ function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt } }: 
           {list([['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]])}
         </details>
       )}
+      {children}
     </div>
   );
 }
