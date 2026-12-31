@@ -1,0 +1,210 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { expectNoOverflow } from './support';
+
+const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
+const [contentId, channelId, topicId, userId, revisionId, evidenceId, other, ...ids] = Array.from({ length: 20 }, () => randomUUID());
+const at = '2026-11-01T00:00:00Z';
+const hash = (letter: string) => letter.repeat(64);
+const long = 'very-long-word'.repeat(20);
+const scenes = [1, 2, 3].map((seq) => ({
+  sceneId: `scene-${seq}`, seq, durationMs: 6000, narration: `장면 ${seq}의 내레이션 세종은 1443년에 글자를 만들었습니다`,
+  caption: seq === 3 ? long : `자막 ${seq}`, imagePrompt: null, videoPrompt: `영상 설명 ${long}`, claims: [],
+}));
+const LABEL = '1차 확인 승인하고 제작 시작';
+
+/** 접수를 서버처럼 한다. lost 는 저장한 뒤 응답을 잃은 것이고, off 는 접수를 켜지 않은 것이다. */
+async function open(page: Page) {
+  const server = {
+    state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as object[], off: false, lost: false,
+    broken: '', problems: [] as { sceneNo: number | null; reason: string }[],
+  };
+  const sent: { key: string | undefined; body: Record<string, unknown> }[] = [];
+  const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved = server.approved) => (
+    { subjectId, subjectVersion, subjectHash, approvalId: approved ? evidenceId : null });
+
+  // 가짜 세션이라 하나라도 실제 API 로 가면 401 을 받아 로그인 화면으로 바뀐다
+  await page.route('**/api/v1/**', (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.slice('/api/v1'.length);
+    const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: '처리할 수 없습니다', details: [], traceId: 'test' } });
+    const asset = /^\/assets\/([^/]+)\/content$/.exec(path)?.[1];
+    if (asset) return asset === server.broken ? fail(503, 'STORAGE_UNAVAILABLE') : route.fulfill({ contentType: 'video/mp4', body: mp4 });
+    if (path === '/auth/session') return route.fulfill({ json: {
+      user: { userId, loginId: 'tester', admin: false }, mfa: { enrolled: false, pending: false, verifiedAt: null },
+      csrfToken: 'b'.repeat(64), expiresAt: '2099-01-01T00:00:00Z',
+    } });
+    if (path === '/channels') return route.fulfill({ json: { nextCursor: null, items: [
+      { channelId, slug: 'history', name: '역사 채널', language: 'ko', timezone: 'Asia/Seoul', platform: 'YOUTUBE', mode: 'SEMI_AUTO', archivedAt: null, version: 1 }] } });
+    if (path === `/channels/${channelId}/jobs`) return route.fulfill({ json: { items: server.jobs, nextCursor: null } });
+    if (path === `/contents/${contentId}`) return route.fulfill({ headers: { ETag: '"3"' }, json: {
+      contentId, channelId, state: server.state, version: 3, createdAt: at, updatedAt: at, archivedAt: null,
+      topic: { topicId, title: `한글은 누가 만들었나 ${long}`, status: 'TRIAGED' },
+      currentRevision: { revisionId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at },
+    } });
+    if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
+      revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
+    if (path === `/contents/${contentId}/first-review`) return route.fulfill({ json: {
+      topic: target(topicId, 1, hash('a')), evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c')),
+      production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
+      scenes: scenes.map(({ sceneId, seq }, index) => ({
+        sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0 })),
+      problems: server.problems,
+    } });
+    if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      sent.push({ key: request.headers()['idempotency-key'], body });
+      if (body.productionHash !== server.production) return fail(409, 'APPROVAL_STALE');
+      if (server.off) return fail(409, 'JOB_STATE_CONFLICT');
+      const jobId = randomUUID();
+      server.jobs.unshift({ jobId, channelId, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
+        actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
+        lastErrorCode: null, nextRunAt: null, createdAt: at, updatedAt: at });
+      Object.assign(server, { approved: true, state: 'RENDER_READY' });
+      return server.lost ? route.abort() : route.fulfill({ status: 202, json: { productionId: other, productionNo: 1, finished: false, jobId, jobStatus: 'READY' } });
+    }
+    return fail(404, 'RESOURCE_NOT_FOUND');
+  });
+  return { server, sent };
+}
+
+const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('b'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d'), productionSettingsVersion: 7 };
+const area = (page: Page) => page.locator('#approval');
+const approve = (page: Page) => area(page).getByRole('button', { name: LABEL });
+/** 재생 버튼 대신 재생한다. 브라우저의 조작 막대는 접근성 이름으로 누를 수 없다. */
+const play = (page: Page, sceneNo: number) => page.getByLabel(`장면 ${sceneNo} 영상`).evaluate((video: HTMLVideoElement) => {
+  video.muted = true;
+  return video.play();
+});
+const fits = async (page: Page) => {
+  for (const control of await page.locator('main').locator('button, a, summary, label:has(input)').all()) {
+    if (await control.isVisible()) expect((await control.boundingBox())!.height, await control.innerText()).toBeGreaterThanOrEqual(44);
+  }
+  await expectNoOverflow(page);
+};
+
+for (const width of [360, 1280]) {
+  test(`모든 장면을 재생해 보고 승인하면 접수한 제작을 보인다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { sent } = await open(page);
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    await expect(approve(page)).toBeVisible();
+    for (const sceneNo of [1, 2, 3]) {
+      await expect(page.locator(`#scene-${sceneNo}`)).toContainText(`장면 ${sceneNo}의 내레이션`);
+      await play(page, sceneNo);
+      await expect.poll(() => page.getByLabel(`장면 ${sceneNo} 영상`).evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0);
+    }
+    await page.getByText('승인이 묶이는 해시 4개').click();
+    await expect(page.getByText(BODY.productionHash)).toBeVisible();
+    await page.locator('#scene-1').getByText('이미지와 영상 프롬프트').click();
+    await page.getByRole('link', { name: '승인으로 가기' }).click();
+    await expect(approve(page)).toBeInViewport();
+    await approve(page).click();
+    const confirmation = page.getByRole('group', { name: `${LABEL} 확인` });
+    await expect(confirmation).toBeFocused();
+    await expect(confirmation).toContainText('대본에 제작 설정 버전 7번');
+    await fits(page);
+    await approve(page).dblclick();
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    await expect(area(page)).toBeFocused();
+    await expect(area(page).getByRole('link', { name: '합성 작업 보기' })).toBeVisible();
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+    expect(sent).toEqual([{ key: expect.stringMatching(/^[0-9a-f]{32}$/), body: BODY }]);
+
+    await page.reload();
+    await expect(area(page)).toContainText('접수된 제작의 완성본을 만들고 있습니다');
+    await expect(approve(page)).toHaveCount(0);
+  });
+
+  test(`확인하는 사이 장면 영상이 바뀌면 보내지 않고 바뀐 영상을 다시 확인받는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, sent } = await open(page);
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    await approve(page).click();
+    Object.assign(server, { clips: [ids[0], ids[5], ids[2]], production: hash('e') });
+    await approve(page).click();
+    await expect(area(page).getByRole('status')).toHaveText(
+      '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 장면 2의 영상. 위의 새 내용을 확인하세요.');
+    await expect(area(page)).toBeFocused();
+    expect(sent).toHaveLength(0);
+    const seen = page.getByRole('checkbox', { name: /^바뀐 내용을 모두 확인했습니다/ });
+    await expect(seen).toBeDisabled();
+    await fits(page);
+    await area(page).getByRole('link', { name: '장면 2' }).click();
+    await expect(page.getByLabel('장면 2 영상')).toBeInViewport();
+    await expect(page.getByLabel('장면 2 영상')).toHaveAttribute('src', new RegExp(ids[5]!));
+    await play(page, 2);
+    // 표시하면 사라져 check() 는 쓸 수 없다
+    await seen.click();
+    await expect(seen).toHaveCount(0);
+    await approve(page).click();
+    await approve(page).click();
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e') }]);
+  });
+
+  test(`접수가 꺼져 있으면 저장된 것이 없다고 하고 같은 요청으로 다시 보낸다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, sent } = await open(page);
+    server.off = true;
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    await approve(page).click();
+    await approve(page).click();
+    await expect(area(page)).toContainText('이번 승인으로 저장된 것은 없습니다.');
+    await expect(area(page)).toContainText('제작을 멈췄거나, 이 환경이 아직 접수를 켜지 않았습니다');
+    await expect(area(page)).toBeFocused();
+    await expect(page.getByRole('group', { name: `${LABEL} 확인` })).toHaveCount(0);
+    await fits(page);
+    server.off = false;
+    await approve(page).click();
+    await approve(page).click();
+    await expect(area(page).getByRole('status')).toHaveText('제작 1번을 접수했습니다.');
+    await expect(area(page)).not.toContainText('저장된 것은 없습니다');
+    expect(new Set(sent.map(({ key }) => key)).size).toBe(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  test(`응답을 잃으면 다시 보내지 않고 접수된 제작이 있는지 읽어 알린다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, sent } = await open(page);
+    server.lost = true;
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    await approve(page).click();
+    await approve(page).click();
+    await expect(area(page).getByRole('status')).toContainText('새로 접수된 제작이 있습니다. 보낸 승인으로 접수됐는지, 다른 사람이 접수했는지는 알 수 없습니다.');
+    await expect(area(page).getByRole('link', { name: '합성 작업 보기' })).toBeVisible();
+    await expect(approve(page)).toHaveCount(0);
+    await expect(area(page)).toBeFocused();
+    await fits(page);
+    expect(sent).toHaveLength(1);
+  });
+
+  test(`영상을 열지 못하거나 승인할 수 없는 이유가 있으면 막는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server } = await open(page);
+    server.broken = ids[1]!;
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const scene = page.locator('#scene-2');
+    await expect(scene).toContainText('장면 2의 영상을 재생하지 못했습니다');
+    await expect(area(page)).toContainText('재생하지 못한 영상이 있어 승인할 수 없습니다');
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+    await scene.getByRole('checkbox').check();
+    await expect(approve(page)).toBeVisible();
+    await scene.getByRole('checkbox').uncheck();
+    await expect(approve(page)).toHaveCount(0);
+    server.broken = '';
+    await scene.getByRole('button', { name: '다시 열기' }).click();
+    await expect(approve(page)).toBeVisible();
+    await expect(scene).toBeFocused();
+
+    server.problems = [{ sceneNo: 2, reason: '영상이 5000ms로 장면 6000ms보다 짧습니다' }, { sceneNo: null, reason: '보류하거나 반려한 주제입니다' }];
+    await page.reload();
+    await expect(area(page)).toContainText('지금은 승인할 수 없습니다. 이유 2개');
+    await expect(scene.getByRole('link', { name: '장면 영상 만들기에서 고치기' })).toBeVisible();
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+  });
+}
