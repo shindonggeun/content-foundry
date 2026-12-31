@@ -610,10 +610,44 @@ class ProviderCallsPostgresTest @Autowired constructor(
         assertEquals("0/1", jdbc.poolUsage(pool))
     }
 
+    /** 기본은 막지 않는다. 같은 것을 다시 묻는 다른 작업도 정상이다. 잃어버린 결과의 대체 요청도 같은 규칙을 따른다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `only an exclusive input waits for the same request of another job`(exclusive: Boolean) {
+        val otherJob = newJob()
+        fun other(generation: Int) = call(generation, job = otherJob, exclusive = exclusive)
+        calls(provider()).run { collect(submit(other(1))) }
+        val fake = provider()
+        val open = calls(fake).submit(call(1))
+        val answer = runCatching { calls(fake).submit(other(2)) }
+        if (!exclusive) {
+            assertTrue(answer.isSuccess, answer.toString())
+            assertEquals("2/1", jdbc.poolUsage(pool))
+            return
+        }
+        val refusal = answer.exceptionOrNull() as? RetryableJobException
+        assertEquals("SAME_INPUT_REQUEST_OPEN" to Duration.ofMinutes(3), refusal?.errorCode to refusal?.retryAfter)
+        assertEquals("1/1" to 0, jdbc.poolUsage(pool) to fake.submitCount(other(2).requestKey))
+        calls(fake).submit(call(1, "산", job = newJob(), exclusive = true))
+        calls(fake).collect(open)
+        calls(fake).submit(other(3))
+        assertEquals("2/2", jdbc.poolUsage(pool))
+    }
+
+    @Test
+    fun `two jobs racing with one exclusive input submit once`() {
+        val fake = provider()
+        val jobs = List(2) { newJob() }
+        val answers = account.race(2) { runCatching { calls(fake).submit(call(1, job = jobs[it], exclusive = true)) } }
+        assertEquals(1 to 1, answers.count { it.isSuccess } to jobs.sumOf { fake.submitCount(call(1, job = it).requestKey) })
+        assertEquals(listOf("SUBMITTED") to "1/0", account.states() to jdbc.poolUsage(pool))
+    }
+
     private fun provider(scenario: Scenario = Scenario.SUCCEED, to: TestAccount = account) = FakeProvider(scenario, to.model)
 
-    private fun call(generation: Int, prompt: String = IMAGE.prompt, to: TestAccount = account, job: UUID = this.job) =
-        ProviderCall(job, generation, to.id, IMAGE.copy(prompt = prompt))
+    private fun call(
+        generation: Int, prompt: String = IMAGE.prompt, to: TestAccount = account, job: UUID = this.job, exclusive: Boolean = false,
+    ) = ProviderCall(job, generation, to.id, IMAGE.copy(prompt = prompt), exclusive)
 
     /** 외부 호출이 모두 트랜잭션 밖인지 본다. [beforeSubmit] 은 공급사가 접수하기 직전에 부른다. */
     private fun calls(provider: ProviderPort, beforeSubmit: () -> Unit = {}) = ProviderCalls(

@@ -127,7 +127,7 @@ class ArchitectureTest {
             "prompt" to setOf("auth", "channel"),
             "publishing" to setOf("discovery"),
             "search" to setOf("connection", "text"),
-            "speech" to setOf("asset", "channel", "content", "provider"),
+            "speech" to setOf("asset", "budget", "channel", "content", "job", "provider"),
             "text" to setOf("connection"),
             "topic" to setOf("auth", "channel"),
         )

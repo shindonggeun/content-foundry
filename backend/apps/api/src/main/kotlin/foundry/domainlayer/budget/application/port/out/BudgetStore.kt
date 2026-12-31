@@ -64,6 +64,12 @@ interface BudgetStore {
     /** 작업의 끝나지 않은 요청. 없으면 가장 늦게 만든 요청이다. */
     fun lockLastRequest(jobId: UUID): BudgetRequest?
 
+    /** 작업이 냈고 해제되지 않은 요청. 끝나지 않은 것이 먼저, 그다음 가장 늦게 만든 것이다. 잠그지 않는다. */
+    fun findUnreleasedRequest(jobId: UUID): BudgetRequest?
+
+    /** [jobId] 가 아닌 작업이 이 계정에 같은 입력으로 냈고 아직 끝나지 않은 요청. */
+    fun findOpenRequestOfAnotherJob(accountId: UUID, inputHash: String, jobId: UUID): UUID?
+
     /** 요청, [poolIds] 마다의 예약, 원장을 함께 넣는다. */
     fun insertRequest(command: ReserveCommand, priceId: UUID, poolIds: List<UUID>, at: Instant): BudgetRequest
 

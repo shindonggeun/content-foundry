@@ -24,7 +24,7 @@
 | 에셋 · 렌더 · 발행 설계 | [미디어 제작과 발행](media-and-publication.md) | 어댑터, 안전한 import, 파일 QC, 비공개 업로드 |
 | 자동 제작과 비용 한도 | [크레딧과 무료 한도 안의 자동 제작](free-tier-automation.md) | 단계별 한도, 확인 두 번, 멈추는 조건 |
 | 음성 선택 | [무료 한국어 음성 후보](voice-options.md) · [Google Chirp 어댑터](speech-google-chirp.md) | 상업 이용 조건, 한도, 청취 시험, 실제 연결 전 조건 |
-| 줄 음성과 발음 사전 저장 | [내레이션 저장](speech-narration.md) | 장면을 줄로 나누는 규칙과 거절 사유, 줄을 다시 쓰는 조건, 제약이 막는 실패, 적용과 되돌리기 |
+| 줄 음성과 발음 사전 저장 | [내레이션 저장](speech-narration.md) | 장면을 줄로 나누는 규칙과 거절 사유, 줄을 다시 쓰는 조건, 음성을 만드는 순서와 멈춘 지점마다의 동작, 제약이 막는 실패, 적용과 되돌리기 |
 | 자막 시각과 상업 이용 판정 | [음성 길이로 자막 시각 맞추기](speech-caption-timing.md) | 음성 길이로 자막과 장면을 잇는 계산, 렌더 전 거절 사유, 최종 승인이 부를 판정 |
 | ChatGPT 연결 운영 | [ChatGPT 연결](chatgpt-connection.md) | 앱에서 로그인하는 순서, 로그인·해제 명령, 토큰 폴더, 재로그인 조건 |
 | ChatGPT 구독 연결 시험 | [시험과 문의 초안](chatgpt-plan-spike.md) | 시험 항목별 성공·실패·미확인, 사용 방식 확정 |

@@ -19,10 +19,21 @@ import foundry.domainlayer.provider.domain.model.UnknownProviderRequestException
 import foundry.global.transaction.requireNoTransaction
 import org.slf4j.LoggerFactory
 import java.time.Clock
+import java.time.Duration
 import java.util.UUID
 
-/** 작업의 한 번의 실행이 공급사에 낼 요청. 요청 키는 실행마다 하나다. toString 에 프롬프트가 나오지 않게 data class 가 아니다. */
-class ProviderCall(val jobId: UUID, val generation: Int, val accountId: UUID, val input: ProviderInput) {
+/** 두 번 다시 기다리면 앞의 작업이 한 실행에서 결과를 기다리는 5분을 넘긴다. 기본 간격이면 1분 안에 시도를 다 쓴다. */
+private val SAME_INPUT_WAIT: Duration = Duration.ofMinutes(3)
+
+/**
+ * 작업의 한 번의 실행이 공급사에 낼 요청. 요청 키는 실행마다 하나다. toString 에 프롬프트가 나오지 않게 data class 가 아니다.
+ *
+ * @param exclusiveInput 결과를 여러 작업이 함께 쓰는 입력이다. 다른 작업의 같은 요청이 열려 있으면 보내지 않는다.
+ *   기본은 막지 않는다. 같은 입력을 여러 번 묻는 작업도 있다
+ */
+class ProviderCall(
+    val jobId: UUID, val generation: Int, val accountId: UUID, val input: ProviderInput, val exclusiveInput: Boolean = false,
+) {
     val requestKey: String get() = "$jobId:$generation"
 }
 
@@ -30,14 +41,15 @@ class ProviderCall(val jobId: UUID, val generation: Int, val accountId: UUID, va
 data class OpenRequest(val requestId: UUID, val ref: ProviderRequestRef)
 
 /** 이 작업이 낸 요청의 결과를 알 수 없어 새로 보내지 않았다. 사람이 대조해 닫아야 한다. */
-class ProviderRequestUnresolvedException(requestId: UUID) :
-    RuntimeException("앞에 낸 요청의 결과를 확인하지 못했습니다: $requestId")
+class ProviderRequestUnresolvedException(requestId: UUID, cause: Throwable? = null) :
+    RuntimeException("앞에 낸 요청의 결과를 확인하지 못했습니다: $requestId", cause)
 
 /**
  * 작업 handler 가 공급사를 부르는 길. 예약과 제출 표시를 커밋한 뒤에만 보낸다. DB 트랜잭션 밖에서 부른다.
  *
  * 던진 예외를 handler 가 그대로 던지면 작업의 다음 상태가 정해진다. [RetryableJobException] 과 [PermanentJobException] 은
- * 보낸 요청이 남지 않은 것이 확실할 때만 던지고, 나머지는 모두 결과 불명이다.
+ * 이 실행이 보낸 요청이 남지 않은 것이 확실할 때만 던지고, 나머지는 모두 결과 불명이다. 앞 실행의 요청까지 보려면
+ * [unreleasedRequest] 로 묻는다.
  */
 class ProviderCalls(
     private val ledger: BudgetLedger,
@@ -52,7 +64,8 @@ class ProviderCalls(
      * 이미 값을 치른 같은 입력의 결과를 다시 받을 수 있으면 그것을 쓴다.
      *
      * @throws PermanentJobException 예산이 허락하지 않아 보내지 않았다
-     * @throws RetryableJobException 제작이 정지됐거나 공급사가 접수하지 않았다. 예약은 풀었다
+     * @throws RetryableJobException 제작이 정지됐거나, 공급사가 접수하지 않았거나, [ProviderCall.exclusiveInput] 인데 다른 작업의
+     *   같은 요청이 열려 있다. 예약은 남지 않는다
      * @throws ProviderRequestUnresolvedException 앞 요청이 어떻게 됐는지 알 수 없다
      */
     fun submit(call: ProviderCall): OpenRequest {
@@ -69,6 +82,7 @@ class ProviderCalls(
             unit = prepared.unit,
             estimatedMax = prepared.estimatedMax,
             inputHash = prepared.inputHash,
+            exclusiveInput = call.exclusiveInput,
         )
         return execute(prepared, command)
     }
@@ -107,9 +121,16 @@ class ProviderCalls(
                 // 앞 결과를 쓸 수 없을 때의 대체 예약도 정지 판정부터 다시 한다.
                 execute(prepared, command.copy(replaces = paid.id))
             }
+            is Reservation.InFlight -> {
+                log.info("다른 작업의 같은 요청이 열려 있어 보내지 않습니다 jobId={} requestId={}", command.jobId, reservation.requestId)
+                throw RetryableJobException("SAME_INPUT_REQUEST_OPEN", retryAfter = SAME_INPUT_WAIT)
+            }
             is Reservation.Refused -> throw PermanentJobException("BUDGET_${reservation.reason}")
         }
     }
+
+    /** 이 작업의 요청 중 접수되지 않은 것이 확인된 것을 뺀 하나. 끝나지 않은 것이 먼저다. */
+    fun unreleasedRequest(jobId: UUID): BudgetRequest? = ledger.findUnreleasedRequest(jobId)
 
     /**
      * 한 번 묻는다. 끝났으면 결과를 받아 정산하고 돌려준다. 실패로 끝난 요청은 결과물이 비어 있다.

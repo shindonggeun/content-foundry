@@ -2,9 +2,12 @@ package foundry.domainlayer.asset.application.port.out
 
 import java.util.UUID
 
-/** 각 ID는 장면, 트랙, 권리 판정, 소리 계획, 대본 승인, 콘텐츠 또는 근거의 파일 연결 ID다. */
+/** 각 ID는 장면, 트랙, 권리 판정, 소리 계획, 줄 음성, 대본 승인, 콘텐츠 또는 근거의 파일 연결 ID다. */
 enum class AssetReferenceKind {
     SCENE_VIDEO, MUSIC, EFFECT, RIGHTS_EVIDENCE, SOUND_PLAN,
+
+    /** 줄 음성의 ID다. 다시 쓰는 트랙은 여럿일 수 있고 지금 쓰는 트랙이 없어도 센다. */
+    NARRATION_LINE,
 
     /** 봉인된 조사 회차의 근거와 파일을 잇는 행의 ID다. */
     CLAIM_EVIDENCE,

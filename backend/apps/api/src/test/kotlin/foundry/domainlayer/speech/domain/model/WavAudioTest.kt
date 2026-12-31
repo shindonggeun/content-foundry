@@ -1,13 +1,16 @@
 package foundry.domainlayer.speech.domain.model
 
 import foundry.domainlayer.speech.adapter.out.fake.FakeSpeech
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import kotlin.math.pow
 
 class WavAudioTest {
     @Test
@@ -75,6 +78,34 @@ class WavAudioTest {
             refused("data $size", whole.withInt(40, size))
             refused("fmt $size", whole.withInt(16, size))
         }
+    }
+
+    /** 낮춘 뒤에도 앞뒤 청크와 길이는 그대로다. 가장 큰 음수는 절댓값이 Short 를 넘는다. */
+    @Test
+    fun `최대치가 -3dBFS 를 넘으면 전체를 같은 비율로 낮춘다`() {
+        for ((loud, limited) in listOf(
+            listOf(32_767, -16_384, 0, 1) to listOf(23_197, -11_598, 0, 0),
+            listOf(Short.MIN_VALUE.toInt(), 23_198) to listOf(-23_197, 16_422),
+            listOf(-23_198, 23_197) to listOf(-23_197, 23_196),
+        )) {
+            assertArrayEquals(samples(limited), limitPeak(samples(loud)), "$loud")
+        }
+        assertEquals(MAX_PEAK, (32_768 / 10.0.pow(3 / 20.0)).toInt())
+    }
+
+    @Test
+    fun `넘지 않으면 바꾸지 않고 조용한 음성을 키우지 않는다`() {
+        for (quiet in listOf(listOf(23_197, -23_197), listOf(3, -2), listOf(0, 0))) {
+            val source = samples(quiet)
+            assertSame(source, limitPeak(source), "$quiet")
+        }
+        assertThrows(IllegalArgumentException::class.java) { limitPeak(ByteArray(0)) }
+    }
+
+    private fun samples(values: List<Int>): ByteArray {
+        val body = ByteBuffer.allocate(values.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        values.forEach { body.putShort(it.toShort()) }
+        return wav(chunk("JUNK", ByteArray(3)), format(), chunk("data", body.array()), chunk("LIST", byteArrayOf(127, 127)))
     }
 
     private val data = chunk("data", ByteArray(48))
