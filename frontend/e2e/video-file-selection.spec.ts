@@ -141,7 +141,7 @@ for (const { name, ...profile } of profiles) {
 }
 
 for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as const) {
-  test(`가짜 API로 ${watch ? '폴더 감시를' : '수동 선택을'} 확인한 뒤 올린 영상만 장면에 연결한다 (${width}px)`, async ({ page }) => {
+  test(`가짜 API로 ${watch ? '폴더 영상은 자동으로 올리고 확인한 뒤에만' : '직접 고른 영상은 확인한 뒤에만 올리고'} 장면에 연결한다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const contentId = randomUUID();
     const channelId = randomUUID();
@@ -166,8 +166,11 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
       sha256: createHash('sha256').update(file.buffer).digest('hex'),
     };
     const writes: string[] = [];
+    const uploads = [`POST ${upload}`, `PUT ${asset}/content`, `POST ${asset}/complete`];
     const visibleWatermark = width === 360;
     const input = { assetId, tool: 'MUSE', visibleWatermark, width: 1080, height: 1920, durationMs: 6000 };
+    const ready = { ...fields, assetId, status: 'READY', uploaded: true, contentUrl: `${asset}/content` };
+    let stored = false;
     let linked = false;
     const status = () => ({
       revisionId, remainingScenes: linked ? 0 : 1,
@@ -188,7 +191,7 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
       if (request.method() === 'GET') {
         if (!pathname.startsWith('/api/')) return route.continue();
         if (pathname === '/api/v1/auth/session') return route.fulfill({ json: session });
-        if (pathname === `/api/v1/channels/${channelId}/assets`) return route.fulfill({ json: { items: [], nextCursor: null } });
+        if (pathname === `/api/v1/channels/${channelId}/assets`) return route.fulfill({ json: { items: stored ? [ready] : [], nextCursor: null } });
         if (pathname === content) return route.fulfill({ json: { contentId, channelId, currentRevision: summary } });
         if (pathname === `${content}/revisions/1`) return route.fulfill({ json: { ...summary, contentId, scenes: [scene] } });
         if (pathname === '/api/v1/video-tools') return route.fulfill({ json: [{
@@ -220,9 +223,10 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
         expect(request.headers()['content-type']).toBe('application/octet-stream');
         return route.fulfill({ status: 204 });
       }
-      if (pathname === `${asset}/complete`) return route.fulfill({ json: {
-        ...fields, assetId, status: 'READY', uploaded: true, contentUrl: `${asset}/content`,
-      } });
+      if (pathname === `${asset}/complete`) {
+        stored = true;
+        return route.fulfill({ json: ready });
+      }
       if (pathname === link) {
         expect(request.headers()['if-match']).toBe('"3"');
         expect(request.postDataJSON()).toEqual(input);
@@ -236,6 +240,7 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
       await page.addInitScript(({ name, base64 }) => {
         const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
         let scans = 0;
+        Object.defineProperty(window, 'folderScans', { get: () => scans });
         Object.defineProperty(window, 'showDirectoryPicker', { value: async () => ({
           name: '장면 영상', queryPermission: async () => 'granted',
           async *values() {
@@ -248,13 +253,19 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
         }) });
       }, { name: file.name, base64: file.buffer.toString('base64') });
     }
+    const moreScans = async () => {
+      const scans = () => page.evaluate(() => (window as Window & { folderScans?: number }).folderScans ?? 0);
+      const before = await scans();
+      await expect.poll(scans, { timeout: 12000 }).toBeGreaterThan(before + 1);
+    };
     await page.goto(`/scene-videos?id=${contentId}`);
     if (watch) {
       await page.getByRole('button', { name: '영상 폴더 선택' }).click();
       await expect(page.getByText('다운로드가 끝났는지 확인 중…')).toBeVisible();
       await expect(page.getByLabel(`${file.name} 제작 도구`)).toBeVisible({ timeout: 12000 });
       await expect(page.getByText('복사본.mp4')).toHaveCount(0);
-      await page.getByRole('button', { name: '폴더 감시 중지' }).click();
+      await expect(page.getByText('업로드 완료')).toBeVisible();
+      await moreScans();
     } else {
       await page.getByLabel('영상 파일 선택', { exact: true }).setInputFiles(file);
     }
@@ -263,10 +274,11 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
     const confirm = page.getByRole('button', { name: '확인하고 연결', exact: true });
     await expect(confirm).toBeEnabled();
     await expectNoOverflow(page);
-    expect(writes).toEqual([]);
+    expect(writes).toEqual(watch ? uploads : []);
     await confirm.click();
     await expect(page.getByText('장면 1 연결 완료')).toBeVisible();
-    expect(writes).toEqual([`POST ${upload}`, `PUT ${asset}/content`, `POST ${asset}/complete`, `PUT ${link}`]);
+    if (watch) await moreScans();
+    expect(writes).toEqual([...uploads, `PUT ${link}`]);
     await expectNoOverflow(page);
   });
 }

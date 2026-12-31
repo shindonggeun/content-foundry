@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError } from '@/api/client';
+import { ApiError, type Asset } from '@/api/client';
 import { getContent } from '@/api/conversations';
 import { getSceneVideos, linkSceneVideo, type VideoInput, type VideoStatus } from '@/api/scene-video-links';
 import { UUID } from '@/components/asset-view';
@@ -11,7 +11,12 @@ export type Media = Pick<VideoInput, 'width' | 'height' | 'durationMs'>;
 export type Candidate = {
   id: number; file: File; identity: string;
   media?: Media; tool?: VideoInput['tool']; watermark?: boolean;
+  /** 폴더 감시로 찾았다. 확인을 기다리지 않고 한 번 올린다. */
+  auto?: boolean;
+  /** 미리보기가 크기와 길이를 읽었거나 읽지 못했다. */
+  checked?: boolean;
 };
+export type Upload = { state: 'sending' | 'done' } | { state: 'failed'; reason: string };
 type Scene = { sceneId: string; seq: number; durationMs: number };
 type Pair = { file: Candidate; scene: Scene };
 
@@ -55,29 +60,99 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
   const [uploads] = useState(() => new VideoUploads());
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<number, string>>({});
+  const [uploaded, setUploaded] = useState<Partial<Record<number, Upload>>>({});
+  const [paused, setPaused] = useState(false);
   const [notice, setNotice] = useState('');
-  const active = useRef<AbortController | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
+  // 연결과 자동 업로드는 동시에 하나만 진행한다. itemId는 업로드만 할 때 있다.
+  const active = useRef<{ controller: AbortController; itemId?: number } | null>(null);
+  useEffect(() => () => active.current?.controller.abort(), []);
+
+  // 한 번 올라간 파일은 그 뒤의 중단이나 실패로 되돌리지 않는다.
+  const mark = (id: number, upload?: Upload) =>
+    setUploaded(old => old[id]?.state === 'done' ? old : { ...old, [id]: upload });
+
+  const csrfFor = (signal: AbortSignal) => () => {
+    signal.throwIfAborted();
+    const token = currentCsrfToken(client);
+    if (!token || currentUserId(client) !== userId) throw new ApiError(401, null);
+    return token;
+  };
+
+  async function currentChannel(signal: AbortSignal) {
+    const content = await getContent(contentId, signal);
+    if (content.contentId !== contentId || content.currentRevision?.revisionId !== revisionId ||
+        !UUID.test(content.channelId)) throw new ApiError(404, null);
+    return content.channelId;
+  }
+
+  async function store(
+    file: File, durationMs: number, channelId: string,
+    videos: Map<string, Asset>, csrf: () => string, signal: AbortSignal,
+  ) {
+    const asset = await uploads.prepare(file, durationMs, channelId, videos, csrf, signal);
+    void client.invalidateQueries({ queryKey: ['assets', userId, channelId] });
+    void client.invalidateQueries({ queryKey: ['storage-usage', userId, channelId] });
+    return asset;
+  }
+
+  async function recheckAccess(error: unknown) {
+    if (!(error instanceof ApiError)) return;
+    // 권한이 없으면 다음 파일도 거절된다. 토큰만 바뀐 경우는 새로 읽고 계속한다.
+    if ((error.status === 401 || error.status === 403) && error.code !== 'CSRF_TOKEN_INVALID') setPaused(true);
+    await recheckSession(client, error);
+    if (error.status === 404 || error.status === 403) {
+      await client.invalidateQueries({ queryKey: ['scene-video-guide', userId, contentId] });
+    }
+  }
+
+  /** 장면에 연결하지 않고 파일 하나만 올린다. 실패해도 스스로 다시 보내지 않는다. */
+  async function upload(item: Candidate) {
+    const { id, media } = item;
+    if (!media || active.current) return;
+    const controller = new AbortController();
+    active.current = { controller, itemId: id };
+    const { signal } = controller;
+    const csrf = csrfFor(signal);
+    mark(id, { state: 'sending' });
+    let result: Upload | undefined;
+    try {
+      csrf();
+      const channelId = await currentChannel(signal);
+      await store(item.file, media.durationMs, channelId, new Map(), csrf, signal);
+      result = { state: 'done' };
+      setPaused(false);
+      // 앞선 확인에서 남은 업로드 오류를 지운다.
+      setErrors(old => ({ ...old, [id]: '' }));
+    } catch (error) {
+      if (!signal.aborted) {
+        result = { state: 'failed', reason: message(error) };
+        await recheckAccess(error);
+      }
+    } finally {
+      // 다음 항목은 이 상태 변경을 보고 시작하므로 active를 먼저 비운다.
+      active.current = null;
+      mark(id, result);
+    }
+  }
+
+  /** id가 없으면 어떤 항목이든 중단한다. 진행 중인 장면 연결은 건드리지 않는다. */
+  function cancelUpload(id?: number) {
+    const current = active.current;
+    if (current?.itemId !== undefined && (id === undefined || current.itemId === id)) current.controller.abort();
+  }
 
   async function confirm(pairs: Pair[], done: (item: Candidate) => void) {
     if (!query.data || query.isFetching || query.error || active.current || !pairs.length) return;
     const controller = new AbortController();
-    active.current = controller;
+    active.current = { controller };
     const { signal } = controller;
-    const csrf = () => {
-      signal.throwIfAborted();
-      const token = currentCsrfToken(client);
-      if (!token || currentUserId(client) !== userId) throw new ApiError(401, null);
-      return token;
-    };
+    const csrf = csrfFor(signal);
     setBusy(true);
     setNotice('');
     const fail = (id: number, reason: string) => setErrors(old => ({ ...old, [id]: reason }));
     try {
       csrf();
-      const content = await getContent(contentId, signal);
-      if (content.contentId !== contentId || content.currentRevision?.revisionId !== revisionId ||
-          !UUID.test(content.channelId)) throw new ApiError(404, null);
+      const channelId = await currentChannel(signal);
       let status = await getSceneVideos(revisionId, signal);
       signal.throwIfAborted();
       client.setQueryData(queryKey, status);
@@ -85,9 +160,9 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
         setNotice('연결 상태가 변경되었습니다. 새 배치를 확인하고 다시 연결하세요.');
         return;
       }
-      const videos = await knownVideos(content.channelId, signal);
+      const videos = await knownVideos(channelId, signal);
       for (const { file: item, scene } of pairs) {
-        const { file, media, tool, watermark, id } = item;
+        const { media, tool, watermark, id } = item;
         const problem = mediaProblem(media, scene);
         if (!isEmpty(status, scene) || !media || problem || !tool || watermark === undefined) {
           fail(id, problem ?? '빈 장면과 제작 도구, 워터마크를 확인하세요.');
@@ -96,9 +171,8 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
         let input: VideoInput | undefined;
         try {
           csrf();
-          const asset = await uploads.prepare(file, media.durationMs, content.channelId, videos, csrf, signal);
-          void client.invalidateQueries({ queryKey: ['assets', userId, content.channelId] });
-          void client.invalidateQueries({ queryKey: ['storage-usage', userId, content.channelId] });
+          const asset = await store(item.file, media.durationMs, channelId, videos, csrf, signal);
+          mark(id, { state: 'done' });
           if (!asset.durationMs || asset.durationMs < scene.durationMs) {
             fail(id, '등록된 영상이 장면보다 짧습니다.');
             continue;
@@ -115,6 +189,8 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
           done(item);
         } catch (error) {
           if (signal.aborted) return;
+          // 멈춘 대기열의 항목은 여기서 처음 올린다. 실패하면 대기열이 재개돼도 스스로 다시 올리지 않는다.
+          if (!input && item.auto) mark(id, { state: 'failed', reason: message(error) });
           if (error instanceof ApiError) {
             if (error.status === 401 || error.status === 403 || (input && error.status === 404)) throw error;
             if (input && (error.status === 409 || error.outcomeUnknown)) {
@@ -136,17 +212,12 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
     } catch (error) {
       if (!signal.aborted) {
         setNotice(message(error));
-        if (error instanceof ApiError) {
-          await recheckSession(client, error);
-          if (error.status === 404 || error.status === 403) {
-            await client.invalidateQueries({ queryKey: ['scene-video-guide', userId, contentId] });
-          }
-        }
+        await recheckAccess(error);
       }
     } finally {
       active.current = null;
       if (!signal.aborted) setBusy(false);
     }
   }
-  return { query, busy, confirm, errors, notice };
+  return { query, busy, confirm, errors, notice, upload, cancelUpload, uploaded, paused };
 }
