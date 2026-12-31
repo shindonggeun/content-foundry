@@ -98,7 +98,7 @@ foundry:
       public-key: ${PUSH_VAPID_PUBLIC_KEY:}
       private-key: ${PUSH_VAPID_PRIVATE_KEY:}
       subject: ${PUSH_VAPID_SUBJECT:}
-  # GPT 대화의 공급사. API 만 읽는다
+  # GPT 대화의 공급사. API 와 조사를 실행하는 worker(research.run-on)가 읽는다
   text:
     # fake 나 chatgpt. 모르는 값이면 기동하지 않는다
     provider: ${TEXT_PROVIDER:fake}
@@ -116,7 +116,7 @@ foundry:
     allowed-hosts: ${METRICS_ALLOWED_HOSTS:127.0.0.1,localhost}
     # orchestrator 가 작업과 outbox 상태를 읽는 간격
     state-interval: 15s
-  # GPT 대화가 쓰는 검색과 원문 읽기. API 만 읽는다
+  # GPT 대화가 쓰는 검색과 원문 읽기. API 와 조사를 실행하는 worker(research.run-on)가 읽는다
   search:
     # off, fake, searxng, chatgpt. 모르는 값이면 기동하지 않는다. fake 는 가짜 글 공급사에만 붙는다
     provider: ${SEARCH_PROVIDER:fake}
@@ -126,10 +126,12 @@ foundry:
   first-review:
     # 완성본을 합성할 worker 를 올린 뒤에 켠다. 꺼져 있으면 조회만 되고 접수는 409 다. 켜 두고 worker 가 없으면 작업이 쌓인다
     accept: ${FIRST_REVIEW_ACCEPT:false}
-  # 주제의 조사 작업 접수. API 만 읽는다
   research:
-    # 조사할 worker 를 올린 뒤에 켠다. 아직 그 handler 가 없어 켜면 작업이 READY 로 남는다. 꺼져 있으면 접수는 409 다
+    # 주제의 조사 작업 접수. API 만 읽는다. 조사할 worker 를 올린 뒤에 켠다. 아직 그 handler 가 없어 켜면 작업이 READY 로 남는다. 꺼져 있으면 접수는 409 다
     accept: ${RESEARCH_JOB_ACCEPT:false}
+    # 조사를 실행하는 곳. off 나 worker 이고 worker 만 읽는다. worker 면 그 worker 에도 위의 글 공급사와 검색을 만든다.
+    # 모르는 값이면 worker 가 기동하지 않는다. 아직 handler 가 없어 적어도 조사 작업을 받지 않는다
+    run-on: ${RESEARCH_RUN_ON:off}
 ---
 # 웹 서버와 DB migration 은 API 만 맡는다
 spring:

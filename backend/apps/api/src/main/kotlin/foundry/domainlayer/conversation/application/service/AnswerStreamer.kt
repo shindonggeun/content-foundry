@@ -22,8 +22,6 @@ import foundry.global.stream.HEARTBEAT_AFTER
 import foundry.global.stream.LongStreams
 import foundry.global.stream.StreamConnection
 import org.slf4j.LoggerFactory
-import org.springframework.context.annotation.Profile
-import org.springframework.stereotype.Service
 import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -56,8 +54,6 @@ interface AnswerClient {
  * 그때마다 직전에 중지, 종료, 공급사의 멈춤을 다시 확인한다.
  * 끝낸 상태를 저장한 뒤에만 `finished` 를 보낸다.
  */
-@Service
-@Profile("api")
 class AnswerStreamer(
     private val conversations: ConversationStore,
     private val limits: TextLimitStore,

@@ -174,9 +174,10 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **주제마다 끝나지 않은 작업은 하나다**: 두 조사가 함께 돌면 뒤에 끝난 쪽이 앞의 회차를 모른 채 새 회차를 만든다. 접수의 확인만으로는 실패한 작업을 다시 여는 경로를 막지 못해 부분 유일 인덱스로 막는다.
 - **유효한 근거 승인이 있으면 받지 않는다**: 조사는 새 회차를 만들고, 새 회차는 그 승인과 그 승인에 기댄 대본의 승인을 무효로 한다. 사람이 먼저 반려해 거두게 한다.
 - **기본은 꺼짐이다**: 실행할 worker 없이 접수하면 작업이 쌓이고 그 주제의 다음 접수도 막힌다. `RESEARCH_JOB_ACCEPT`를 켠 환경만 받는다.
+- **실행하는 곳은 설정으로 정한다**: 글 공급사와 검색은 API에만 있었다. `RESEARCH_RUN_ON=worker`인 worker에도 같은 빈을 만든다. 조건은 `AnswersHere` 한 곳에 있고 조사하는 코드는 자기 역할을 모른다. 기본은 `off`라 worker는 토큰과 검색 설정을 읽지 않는다. 사람이 보낸 메시지에 답하는 `AnswerService`는 API에만 있다. worker에는 답변을 받는 중에 종료를 알리는 코드(`StreamShutdown`)가 없고 종료 시간 90초도 조사까지 더하면 모자랄 수 있다. 둘 다 조사 handler와 함께 정한다.
 - **영향**: V41은 `jobs`에 `topic_id`와 대상 `TOPIC`을 더한다. 이전 앱의 INSERT는 그대로 통과한다. 되돌릴 때는 이전 이미지를 배포하고 컬럼은 남긴다. [되돌리기 전에 할 일](infra-integration.md#조사-작업을-켜기-전에)이 있다.
 
-증거: `ResearchJobApiPostgresTest`, `PostgresMigrationTest`. [접수 규칙](contracts.md#조사-작업의-접수) · [P2-57~58](verification-plan.md)
+증거: `ResearchJobApiPostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`. [접수 규칙](contracts.md#조사-작업의-접수) · [P2-57~58](verification-plan.md)
 
 ## ADR-091 · 대본 검수의 요청 (#53)
 

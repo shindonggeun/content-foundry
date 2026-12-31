@@ -5,11 +5,11 @@ import foundry.domainlayer.connection.application.service.ChatGptAccess
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.global.role.AnswersHere
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Profile
 
 /** 모르는 공급사면 기동하지 않는다. */
 @ConfigurationProperties("foundry.text")
@@ -49,7 +49,7 @@ class TextSettings(
 
 /** 공급사는 설정으로만 바뀐다. 실패나 한도에 다른 공급사로 넘어가는 코드는 두지 않는다. */
 @Configuration(proxyBeanMethods = false)
-@Profile("api")
+@AnswersHere
 @EnableConfigurationProperties(TextSettings::class)
 class TextConfig {
     @Bean

@@ -12,6 +12,7 @@ import foundry.domainlayer.connection.application.service.ChatGptAppSignIn
 import foundry.domainlayer.connection.application.service.ChatGptLogin
 import foundry.domainlayer.connection.application.service.ChatGptOperator
 import foundry.domainlayer.conversation.application.service.AnswerService
+import foundry.domainlayer.conversation.application.service.AnswerStreamer
 import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
 import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
 import foundry.domainlayer.discovery.application.port.out.FeedPort
@@ -36,6 +37,8 @@ import foundry.domainlayer.provider.adapter.out.fake.FakeProvider
 import foundry.domainlayer.provider.adapter.out.metrics.MeteredProvider
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.render.application.service.FinalRenderHandler
+import foundry.domainlayer.search.application.port.out.SearchPort
+import foundry.domainlayer.search.domain.model.SearchProvider
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
@@ -153,6 +156,37 @@ class RoleStartupTest {
             listOf(FakeProvider::class),
             context.getBeansOfType(ProviderPort::class.java).values.map { (it as MeteredProvider).provider::class },
         )
+    }
+
+    /** 사람이 보낸 메시지에 답하는 것은 여전히 API 만 한다. */
+    @Test
+    fun `worker told to run research can ask the text provider and search`() = start(
+        "worker", "--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=worker", "--TEXT_PROVIDER=chatgpt", "--CHATGPT_MODEL=gpt-test-1",
+        "--SEARCH_PROVIDER=searxng", "--SEARXNG_URL=http://127.0.0.1:1",
+    ).use { context ->
+        assertEquals(TextProvider.CHATGPT, context.getBean(TextPort::class.java).provider)
+        assertEquals(1, context.count<AnswerStreamer>())
+        assertEquals(SearchProvider.SEARXNG, context.getBean(SearchPort::class.java).provider)
+        assertEquals(0, context.count<AnswerService>())
+        assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
+    }
+
+    /** worker 의 설정이라 다른 역할은 읽지 않는다. */
+    @ParameterizedTest
+    @CsvSource("worker, off", "worker, ''", "orchestrator, worker", "orchestrator, server")
+    fun `other roles never ask the text provider`(role: String, value: String) =
+        start(role, "--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=$value", "--TEXT_PROVIDER=openai").use { context ->
+            assertEquals(0, context.count<TextPort>() + context.count<SearchPort>() + context.count<AnswerStreamer>())
+        }
+
+    /** 잘못 적은 값을 꺼진 것으로 읽지 않는다. 켰으면 API 와 같은 설정이 필요하다. */
+    @ParameterizedTest
+    @CsvSource("server, fake, foundry.research.run-on", "worker, chatgpt, foundry.text")
+    fun `worker does not start when it cannot tell how to run research`(runOn: String, provider: String, setting: String) {
+        val failure = assertThrows(Exception::class.java) {
+            start("worker", "--PROVIDER_MODE=fake", "--RESEARCH_RUN_ON=$runOn", "--TEXT_PROVIDER=$provider", "--CHATGPT_MODEL=").close()
+        }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { setting in it.message.orEmpty() }, "$failure")
     }
 
     /** 저장소가 답하지 않아도 뜬다. */

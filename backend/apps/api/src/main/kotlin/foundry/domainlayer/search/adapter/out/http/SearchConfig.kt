@@ -10,12 +10,12 @@ import foundry.domainlayer.search.application.service.SearchTools
 import foundry.domainlayer.search.domain.model.SearchProvider
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.global.role.AnswersHere
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.context.annotation.Profile
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -43,7 +43,7 @@ class SearchSettings(val provider: SearchMode, val searxngUrl: String) {
 
 /** 검색과 읽기는 함께 켜지고 함께 꺼진다. 꺼져 있으면 빈이 모두 null 이고 대화는 도구 없이 답한다. */
 @Configuration(proxyBeanMethods = false)
-@Profile("api")
+@AnswersHere
 @EnableConfigurationProperties(SearchSettings::class)
 class SearchConfig {
     @Bean
