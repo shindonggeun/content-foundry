@@ -5,6 +5,17 @@ import java.util.UUID
 
 data class PauseTransition(val id: UUID, val revision: Long)
 
+/** 공급사 호출자가 쓰는 경계. 상태 변경이나 관리자 조회 권한은 노출하지 않는다. */
+interface ProviderSubmissionGate {
+    /** 정지 전환을 막고 예약 판정부터 최초 제출까지 잇는다. 제출은 예약 커밋 뒤 트랜잭션 밖에서만 부른다. */
+    fun <T : Any> withSubmission(
+        jobId: UUID,
+        provider: String,
+        reserve: (allowed: Boolean) -> T,
+        submit: (T) -> Unit,
+    ): T
+}
+
 interface ProductionPauseStore {
     /** 한 SQL 문에서 읽은 현재 정지 범위. */
     fun active(): Set<ProductionPause>

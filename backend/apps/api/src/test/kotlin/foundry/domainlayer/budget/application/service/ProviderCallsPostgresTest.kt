@@ -1,7 +1,10 @@
 package foundry.domainlayer.budget.application.service
 
 import foundry.domainlayer.budget.domain.model.ReserveCommand
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
+import foundry.domainlayer.job.application.port.out.ProviderSubmissionGate
 import foundry.domainlayer.job.domain.model.JobStatus
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.job.domain.model.attemptEnd
@@ -14,14 +17,18 @@ import foundry.domainlayer.provider.domain.model.ProviderRequest
 import foundry.domainlayer.provider.domain.model.ProviderRequestRef
 import foundry.domainlayer.provider.domain.model.ProviderResponseLostException
 import foundry.domainlayer.provider.domain.model.ProviderResult
+import foundry.domainlayer.provider.domain.model.ProviderStatus
 import foundry.domainlayer.provider.domain.model.ProviderUnavailableException
 import foundry.domainlayer.provider.domain.model.SourceMode
 import foundry.domainlayer.provider.domain.model.UsageOutcome
 import foundry.domainlayer.provider.domain.model.UsageReceipt
+import foundry.global.hash.stableHash
 import foundry.support.BUDGET_NOW
 import foundry.support.PostgresApiTest
 import foundry.support.TestAccount
+import foundry.support.addChannel
 import foundry.support.poolUsage
+import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -48,6 +55,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /** 예약, 제출 표시, 제출, 정산의 순서와 중간에 멈춘 실행. P1-20. 실행이 멈춘 것은 앞의 단계만 불러서 만든다. */
@@ -55,10 +65,23 @@ import java.util.concurrent.atomic.AtomicLong
 class ProviderCallsPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val ledger: BudgetLedger,
+    private val pauses: ProductionPauseStore,
+    private val gate: ProviderSubmissionGate,
     transactions: PlatformTransactionManager,
 ) {
     private val transaction = TransactionTemplate(transactions)
-    private val job = UUID.randomUUID()
+    private val channel = jdbc.addChannel()
+    private val job = newJob()
+
+    private fun newJob(): UUID = UUID.randomUUID().also {
+        jdbc.sql(
+            """
+            INSERT INTO jobs (id, channel_id, subject_type, subject_id, subject_version, type, parameter_hash, status, trace_id)
+            VALUES (?, ?, 'CHANNEL', ?, 1, 'GENERATE_IMAGE', ?, 'READY', 'pause-test')
+            """,
+        ).params(it, channel, channel, stableHash(it.toString())).update()
+    }
+
     private lateinit var account: TestAccount
     private lateinit var pool: UUID
 
@@ -66,6 +89,127 @@ class ProviderCallsPostgresTest @Autowired constructor(
     fun openAccount() {
         account = TestAccount(jdbc)
         pool = account.pool("5")
+    }
+
+    private fun change(scope: ProductionPause, paused: Boolean) =
+        transaction.executeWithoutResult { pauses.change(scope, paused) }
+
+    @Test
+    fun `each applicable pause blocks submission without retaining a reservation`() {
+        val fake = provider()
+        val scopes = listOf(ProductionPause.Global, ProductionPause.Channel(channel), ProductionPause.Provider("FAKE"))
+        scopes.forEachIndexed { index, scope ->
+            val request = call(index + 1)
+            change(scope, true)
+            try {
+                val failure = assertThrows(RetryableJobException::class.java) { calls(fake).submit(request) }
+                assertEquals("PRODUCTION_PAUSED", failure.errorCode)
+                assertEquals(0, fake.submitCount(request.requestKey))
+                assertEquals("0/0", jdbc.poolUsage(pool))
+            } finally {
+                change(scope, false)
+            }
+        }
+        assertTrue(account.states().isEmpty())
+        val unrelated = listOf(
+            ProductionPause.Channel(jdbc.addChannel()), ProductionPause.Provider("OTHER"), ProductionPause.Publication,
+        )
+        try {
+            unrelated.forEach { change(it, true) }
+            calls(fake).run { collect(submit(call(4))) }
+            assertEquals(1, fake.submitCount(call(4).requestKey))
+        } finally {
+            unrelated.forEach { change(it, false) }
+        }
+    }
+
+    @Test
+    fun `a pause committing first blocks a waiting submission and duplicate delivery`() {
+        val fake = provider()
+        val scope = ProductionPause.Channel(channel)
+        val request = call(1)
+        try {
+            Executors.newSingleThreadExecutor().use { executor ->
+                val pending = transaction.execute {
+                    pauses.change(scope, true)
+                    val result = executor.submit<Result<OpenRequest>> { runCatching { calls(fake).submit(request) } }
+                    await().pollInSameThread().atMost(Duration.ofSeconds(8)).until {
+                        jdbc.sql(
+                            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted " +
+                                "AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+                        ).query(Boolean::class.java).single()
+                    }
+                    assertEquals(0, fake.submitCount(request.requestKey))
+                    result
+                }!!
+                val failure = pending.get(10, TimeUnit.SECONDS).exceptionOrNull()
+                assertEquals("PRODUCTION_PAUSED", (failure as RetryableJobException).errorCode)
+                assertThrows(RetryableJobException::class.java) { calls(fake).submit(request) }
+                assertEquals(0, fake.submitCount(request.requestKey))
+                assertEquals(emptyList<String>() to "0/0", account.states() to jdbc.poolUsage(pool))
+            }
+        } finally {
+            change(scope, false)
+        }
+        calls(fake).run { collect(submit(call(2))) }
+        assertEquals(1, fake.submitCount(call(2).requestKey))
+    }
+
+    @Test
+    fun `an in flight submit finishes before the pause commits and can settle while paused`() {
+        val fake = provider()
+        val scope = ProductionPause.Provider("FAKE")
+        val pid = CompletableFuture<Int>()
+        try {
+            Executors.newSingleThreadExecutor().use { executor ->
+                val calls = calls(fake) {
+                    executor.submit {
+                        transaction.executeWithoutResult {
+                            pid.complete(jdbc.sql("SELECT pg_backend_pid()").query(Int::class.java).single())
+                            pauses.change(scope, true)
+                        }
+                    }
+                    val changing = pid.get(5, TimeUnit.SECONDS)
+                    await().atMost(Duration.ofSeconds(8)).until {
+                        jdbc.sql("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = ? AND locktype = 'advisory' AND NOT granted)")
+                            .param(changing).query(Boolean::class.java).single()
+                    }
+                    assertFalse(scope in pauses.active())
+                }
+                val open = calls.submit(call(1))
+                await().atMost(Duration.ofSeconds(8)).until { scope in pauses.active() }
+                assertEquals(open, calls.submit(call(1)))
+                assertEquals(1, calls.collect(open)?.artifacts?.size)
+                assertEquals(1, submits(fake))
+                assertEquals("0/1", jdbc.poolUsage(pool))
+            }
+        } finally {
+            change(scope, false)
+        }
+    }
+
+    @Test
+    fun `a paused replacement cannot hide the settled result on resume`() {
+        val fake = provider()
+        val open = calls(fake).submit(call(1))
+        calls(fake).collect(open)
+        val missing = provider()
+        val pausing = object : ProviderPort by missing {
+            override fun poll(ref: ProviderRequestRef): ProviderStatus {
+                // 첫 판정은 허용됐다. 앞 결과를 찾는 사이 정지가 확정되면 대체 예약부터 막아야 한다.
+                change(ProductionPause.Global, true)
+                return missing.poll(ref)
+            }
+        }
+        try {
+            assertThrows(RetryableJobException::class.java) { calls(pausing).submit(call(2)) }
+            assertEquals(0, submits(missing))
+            assertEquals(listOf("SETTLED"), account.states())
+        } finally {
+            change(ProductionPause.Global, false)
+        }
+        assertEquals(open, calls(fake).submit(call(3)))
+        assertEquals(0, fake.submitCount(call(3).requestKey))
     }
 
     @Test
@@ -308,9 +452,17 @@ class ProviderCallsPostgresTest @Autowired constructor(
 
         // 입력이 바뀌었으면 그 결과를 쓸 수 없지만, 열린 요청이 있는 동안은 새로 보내지도 않는다
         assertUnresolved(runCatching { calls(fake).submit(call(2, "산")) })
-        val open = calls(fake).submit(call(2))
-        assertEquals(OpenRequest(stopped, accepted.ref), open)
-        assertEquals(1, calls(fake).collect(open)?.artifacts?.size)
+        change(ProductionPause.Global, true)
+        val open = try {
+            calls(fake).submit(call(2)).also {
+                assertEquals(OpenRequest(stopped, accepted.ref), it)
+                assertEquals(1, calls(fake).collect(it)?.artifacts?.size)
+            }
+        } finally {
+            change(ProductionPause.Global, false)
+        }
+        assertEquals(open, calls(fake).submit(call(3)))
+        assertEquals(0, fake.submitCount(call(3).requestKey))
         assertEquals(listOf("SETTLED") to "0/1", account.states() to jdbc.poolUsage(pool))
         assertEquals(listOf(1, 0), listOf(1, 2).map { fake.submitCount(call(it).requestKey) })
     }
@@ -327,7 +479,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
         assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(call(2)) }
         assertEquals(listOf("SUBMITTED"), account.states())
 
-        val otherJob = UUID.randomUUID()
+        val otherJob = newJob()
         calls(paid).run { collect(submit(call(1, job = otherJob))) }
         assertThrows(ProviderUnavailableException::class.java) { calls(down).submit(call(2, job = otherJob)) }
         assertEquals(listOf("SUBMITTED", "SETTLED"), account.states())
@@ -416,6 +568,7 @@ class ProviderCallsPostgresTest @Autowired constructor(
             override fun collect(ref: ProviderRequestRef) = outside { provider.collect(ref) }
             override fun find(requestKey: String) = outside { provider.find(requestKey) }
         },
+        gate,
         clock,
     )
 
@@ -461,4 +614,10 @@ class ProviderCallsPostgresTest @Autowired constructor(
     private companion object {
         val IMAGE = ImageInput("바다", 1080, 1920)
     }
+}
+
+// 기존 복구 픽스처도 동일한 worker 테스트 컨텍스트의 정지 저장소를 사용한다.
+internal fun ProviderCallRecoveryPostgresTest.ProviderCalls(ledger: BudgetLedger, provider: FakeProvider, clock: Clock): ProviderCalls {
+    val context = org.springframework.test.context.TestContextManager(javaClass).testContext.applicationContext
+    return ProviderCalls(ledger, provider, context.getBean(ProviderSubmissionGate::class.java), clock)
 }
