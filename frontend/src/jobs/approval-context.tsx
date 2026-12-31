@@ -7,9 +7,9 @@ import { useSession } from '@/session/auth-gate';
 
 export const modes = { IMAGE_CENTRIC: '이미지 중심', AI_VIDEO_INCLUDED: 'AI 영상 포함' };
 
-/** 연결이 있는지 화면이 모르므로 어느 대본에서나 맞는 말로 적는다. */
+/** revision 의 claimLinks 는 묶음이 있는지만 알려 주고 이어지지 않은 문구는 알려 주지 않는다. 어느 대본에서나 맞는 말로 적는다. */
 export const UNLINKED_NOTICE =
-  '주장과 연결되지 않은 대본은 서버가 사실을 확인하지 않습니다. 이 대본도 연결이 없을 수 있으니, 요청하거나 승인하는 사람이 사실이 맞는지 직접 확인해야 합니다.';
+  '주장과 연결되지 않은 대본이나 문구는 서버가 사실을 확인하지 않습니다. 이 대본에도 연결되지 않은 문구가 있을 수 있으니, 요청하거나 승인하는 사람이 사실이 맞는지 직접 확인해야 합니다.';
 
 function ChannelPriority({ channelId }: { channelId: string }) {
   const { data, error, isPending, isFetching } = useSettings(channelId, true);

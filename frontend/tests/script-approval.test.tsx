@@ -442,7 +442,7 @@ test('보내기 직전에 설정을 다시 읽는 동안에는 확인한 음성�
 });
 
 const decision = (approvalId: string, notes: string | null, values = {}) =>
-  ({ approvalId, decision: 'REJECT', notes, decidedAt: '2026-10-04T03:04:05Z', ...values });
+  ({ approvalId, decision: 'REJECT', subjectHash: OLD, notes, decidedAt: '2026-10-04T03:04:05Z', ...values });
 const history = (...items: object[]) => () => reply(200, { items, effectiveApprovalId: null, reapproval: null });
 
 test('다시 요청된 대본은 승인하기 전에 마지막 반려와 메모를 보인다', async () => {
@@ -452,6 +452,14 @@ test('다시 요청된 대본은 승인하기 전에 마지막 반려와 메모�
   screen.getByText(/에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다/);
   expect(screen.queryByText(/지난 메모|다시 요청할 수도 있습니다|승인할 대상이 바뀌었습니다/)).toBeNull();
   await opener();
+});
+
+test('반려된 뒤 해시가 달라졌으면 고치지 않았다고 하지 않는다', async () => {
+  const { api, server } = open();
+  server.hash = NEW;
+  api.routes[DECISIONS] = history(decision('a-1', '주장 연결을 고치세요'));
+  await screen.findByText(/그 뒤 글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다/);
+  expect(screen.queryByText(/고치지 않고 다시 검수를/)).toBeNull();
 });
 
 test('확인을 연 뒤 반려되고 다시 요청됐으면 보내지 않고, 새 메모를 보이고 새로 확인받는다', async () => {

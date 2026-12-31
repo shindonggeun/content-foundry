@@ -35,7 +35,7 @@ async function fakeApi(page: Page) {
       scenes: [{ sceneId: channelId, seq: 1, narration: '문장', caption: '자막', durationMs: 3500, imagePrompt: null, videoPrompt: null }],
     });
     if (path === `/revisions/${revisionId}/script-approvals`) return send({
-      items: [{ approvalId: 'a-1', decision: 'REJECT', notes: '도입의 연도를 다시 확인해 주세요', decidedAt: at }],
+      items: [{ approvalId: 'a-1', decision: 'REJECT', subjectHash: hash, notes: '도입의 연도를 다시 확인해 주세요', decidedAt: at }],
       effectiveApprovalId: null, reapproval: null,
     });
     if (path === `/revisions/${revisionId}/script-review-requests`) {
