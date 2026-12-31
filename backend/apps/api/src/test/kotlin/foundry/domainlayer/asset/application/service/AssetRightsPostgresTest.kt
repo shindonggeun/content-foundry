@@ -238,6 +238,9 @@ class AssetRightsPostgresTest @Autowired constructor(
         listOf(
             "decision" to "REVIEW_REQUIRED", "toolName" to "\u3000", "toolName" to "두\n줄", "toolName" to "가".repeat(101),
             "licenseName" to "가".repeat(101), "source" to "가".repeat(501), "attributionText" to "가".repeat(301),
+            // 검수하는 사람이 보지 못한 글자가 설명란으로 나가지 않는다
+            "toolName" to "가\u202E나", "licenseName" to "가\u2066나", "source" to "가\u202E나",
+            "attributionText" to "가\uDB40\uDC41", "note" to "가\u2069나",
             "note" to "탭\t", "note" to "가".repeat(501), "evidenceAssetId" to "1", "lastRightsId" to "$video".uppercase(),
             "expiresAt" to "2126-02-30T00:00:00Z", "expiresAt" to "2126-01-01T00:00:00+09:00",
             // 확인한 사람과 시각은 서버가 적는다
@@ -249,12 +252,14 @@ class AssetRightsPostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `evidence is a finished image of the channel`() {
+    fun `evidence is an imported and finished image of the channel`() {
         val refused = listOf(
             UUID.randomUUID(),
             jdbc.addAsset(newChannel(port, session), kind = "IMAGE"),
             jdbc.addAsset(channel, kind = "IMAGE", status = "PENDING"),
             jdbc.addAsset(channel, kind = "IMAGE", sourceMode = "MOCK"),
+            jdbc.addAsset(channel, kind = "IMAGE", sourceMode = "LOCAL"),
+            jdbc.addAsset(channel, kind = "IMAGE", sourceMode = "OFFICIAL_API"),
             video,
         ).map { confirm(clearedVideo(it)) }
         refused.forEach { assertError(422, "UNPROCESSABLE_REQUEST", it, "/evidenceAssetId") }

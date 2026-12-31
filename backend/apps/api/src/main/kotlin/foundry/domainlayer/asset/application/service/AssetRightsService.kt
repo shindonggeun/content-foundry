@@ -71,7 +71,7 @@ class AssetRightsService(
                 throw ApprovalStaleException()
             }
             if (reviewed.evidenceAssetId?.let { rights.isEvidence(channelId, it) } == false) {
-                unprocessable("evidenceAssetId", "이 채널의 확정한 실제 이미지가 아닙니다")
+                unprocessable("evidenceAssetId", "이 채널에 가져와서 확정한 이미지가 아닙니다")
             }
             val saved = rights.append(asset, last, reviewed, actor.userId)
                 ?: unprocessable("expiresAt", "지금보다 뒤여야 합니다")

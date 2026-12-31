@@ -13,7 +13,7 @@ interface AssetRightsStore {
      */
     fun findLatest(channelId: UUID, assetIds: Collection<UUID>, at: Instant? = null): Map<UUID, AssetRights>
 
-    /** 이 채널의 확정한 이미지이고 시험용(MOCK) 이 아니면 true. 트랜잭션이 끝날 때까지 지울 수 없게 잠근다. */
+    /** 이 채널에 가져와서 확정한 이미지면 true. 트랜잭션이 끝날 때까지 지울 수 없게 잠근다. */
     fun isEvidence(channelId: UUID, assetId: UUID): Boolean
 
     /**

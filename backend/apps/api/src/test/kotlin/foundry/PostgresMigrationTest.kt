@@ -1586,9 +1586,9 @@ class PostgresMigrationTest @Autowired constructor(
         insert("asset_rights", row + mapOf("id" to UUID.randomUUID(), "asset_id" to sceneAsset(channel)))
     }
 
-    /** 앱을 거치지 않아도 모의 영상과 완성본은 권리를 기록할 수 없고, 모의 이미지는 증빙이 아니다. */
+    /** 앱을 거치지 않아도 모의 영상과 완성본은 권리를 기록할 수 없고, 가져온 이미지만 증빙이다. */
     @Test
-    fun `video rights point at an imported video and a real image`() {
+    fun `video rights point at an imported video and an imported image`() {
         val channel = channel()
         val row = videoRightsRow(channel)
         val withdrawn = mapOf("decision" to "NOT_PUBLISHABLE") +
@@ -1606,8 +1606,11 @@ class PostgresMigrationTest @Autowired constructor(
                 assertRejected("asset_rights_asset_imported_video") { insert("asset_rights", it + ("asset_id" to video)) }
             }
         }
-        listOf(file(IMAGE), file(IMAGE + ready + mock), readyAsset(channel, "AUDIO"), row["asset_id"], UUID.randomUUID()).forEach {
-            assertRejected("asset_rights_evidence_ready_image") { insert("asset_rights", row + ("evidence_asset_id" to it)) }
+        listOf(
+            file(IMAGE), file(IMAGE + ready + mock), file(IMAGE + ready + ("source_mode" to "LOCAL")),
+            file(IMAGE + ready + ("source_mode" to "OFFICIAL_API")), readyAsset(channel, "AUDIO"), row["asset_id"], UUID.randomUUID(),
+        ).forEach {
+            assertRejected("asset_rights_evidence_imported_image") { insert("asset_rights", row + ("evidence_asset_id" to it)) }
         }
         insert("asset_rights", row)
     }

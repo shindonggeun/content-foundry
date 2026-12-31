@@ -12,6 +12,7 @@ import foundry.global.idempotency.StoredResponse
 import foundry.global.idempotency.requestHash
 import foundry.global.validation.MULTI_LINE_TEXT
 import foundry.global.validation.ONE_LINE_TEXT
+import foundry.global.validation.withoutHiddenText
 import foundry.global.web.TextField
 import foundry.global.web.UTC_INSTANT
 import foundry.global.web.UUID_TEXT
@@ -36,13 +37,14 @@ import java.time.Instant
 import java.util.UUID
 
 private val DECISION = TextField("decision", 1..16, Regex(AssetRightsDecision.entries.joinToString("|")))
-private val TOOL_NAME = TextField("toolName", 1..100, ONE_LINE_TEXT, required = false)
-private val LICENSE_NAME = TextField("licenseName", 1..100, ONE_LINE_TEXT, required = false)
-private val SOURCE = TextField("source", 1..500, ONE_LINE_TEXT, required = false)
-private val ATTRIBUTION_TEXT = TextField("attributionText", 1..300, ONE_LINE_TEXT, required = false)
+private val LINE = ONE_LINE_TEXT.withoutHiddenText()
+private val TOOL_NAME = TextField("toolName", 1..100, LINE, required = false)
+private val LICENSE_NAME = TextField("licenseName", 1..100, LINE, required = false)
+private val SOURCE = TextField("source", 1..500, LINE, required = false)
+private val ATTRIBUTION_TEXT = TextField("attributionText", 1..300, LINE, required = false)
 private val EVIDENCE_ASSET_ID = TextField("evidenceAssetId", 36..36, UUID_TEXT, required = false)
 private val EXPIRES_AT = TextField("expiresAt", 20..30, UTC_INSTANT, required = false)
-private val NOTE = TextField("note", 1..500, MULTI_LINE_TEXT, required = false)
+private val NOTE = TextField("note", 1..500, MULTI_LINE_TEXT.withoutHiddenText(), required = false)
 private val LAST_RIGHTS_ID = TextField("lastRightsId", 36..36, UUID_TEXT, required = false)
 
 /** `contracts/openapi.yaml` 의 `AssetRights`. */

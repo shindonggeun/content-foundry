@@ -46,7 +46,7 @@ class JdbcAssetRightsStore(private val jdbc: JdbcClient) : AssetRightsStore {
     override fun isEvidence(channelId: UUID, assetId: UUID): Boolean = jdbc.sql(
         """
         SELECT id FROM assets
-        WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY' AND source_mode <> 'MOCK'
+        WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY' AND source_mode = 'MANUAL_IMPORT'
         FOR KEY SHARE
         """,
     ).params(channelId, assetId).query(UUID::class.java).optional().isPresent

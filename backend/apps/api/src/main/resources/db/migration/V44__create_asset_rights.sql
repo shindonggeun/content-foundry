@@ -43,7 +43,7 @@ CREATE TABLE asset_rights (
 -- 증빙 이미지의 사용처. 이미지를 지울 때 FK 검사도 쓴다
 CREATE INDEX asset_rights_evidence_idx ON asset_rights (channel_id, evidence_asset_id) WHERE evidence_asset_id IS NOT NULL;
 
--- 종류, 출처와 READY 는 바뀌지 않으므로(assets_keep_identity) 넣을 때 한 번만 보면 된다. 시험용(MOCK) 이미지는 증빙이 아니다
+-- 종류, 출처와 READY 는 바뀌지 않으므로(assets_keep_identity) 넣을 때 한 번만 보면 된다. 사람이 가져온 이미지만 증빙이다. 앱이 만든 이미지는 이용 조건을 본 화면이 아니다
 CREATE FUNCTION check_asset_rights_files() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (
@@ -54,8 +54,8 @@ BEGIN
     END IF;
     IF NEW.evidence_asset_id IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM assets WHERE id = NEW.evidence_asset_id AND kind = 'IMAGE' AND status = 'READY'
-            AND source_mode <> 'MOCK') THEN
-        RAISE EXCEPTION 'asset_rights_evidence_ready_image: asset % is not a READY IMAGE file', NEW.evidence_asset_id
+            AND source_mode = 'MANUAL_IMPORT') THEN
+        RAISE EXCEPTION 'asset_rights_evidence_imported_image: asset % is not a READY imported IMAGE file', NEW.evidence_asset_id
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

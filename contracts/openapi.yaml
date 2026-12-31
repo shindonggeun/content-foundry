@@ -2395,7 +2395,7 @@ paths:
           description: 같은 요청 키를 다른 본문에 쓰면 IDEMPOTENCY_CONFLICT, 가져와서 확정한 영상이 아니면 ASSET_STATE_CONFLICT, CLEARED 인데 lastRightsId 가 지금의 마지막 기록이 아니면 APPROVAL_STALE
         '422':
           $ref: '#/components/responses/Unprocessable'
-          description: 판정에 맞지 않는 필드, NFC 가 아닌 표시 문구, 이 채널의 확정한 실제 이미지가 아닌 증빙(없는 파일, 다른 채널의 파일, MOCK 파일은 같은 본문), 이미 지난 만료 시각. UNPROCESSABLE_REQUEST
+          description: 판정에 맞지 않는 필드, NFC 가 아닌 표시 문구, 이 채널에 가져와서 확정한 이미지가 아닌 증빙(없는 파일, 다른 채널의 파일, MOCK 파일은 같은 본문), 이미 지난 만료 시각. UNPROCESSABLE_REQUEST
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/assets/{assetId}/content:
@@ -6053,7 +6053,7 @@ components:
       type: object
       additionalProperties: false
       required: [decision]
-      description: note 와 lastRightsId 를 뺀 나머지는 CLEARED 에만 적는다. null 은 보내지 않은 것과 같다
+      description: note 와 lastRightsId 를 뺀 나머지는 CLEARED 에만 적는다. 보이지 않는 태그 문자와 방향 제어 문자는 받지 않는다. null 은 보내지 않은 것과 같다
       properties:
         decision: { $ref: '#/components/schemas/RightsDecision' }
         toolName: { description: '영상을 만든 도구. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 100, pattern: '\S' }
@@ -6061,7 +6061,7 @@ components:
         source: { description: '이용 조건을 본 곳의 주소나 이름. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 500, pattern: '\S' }
         attributionText: { description: '설명란에 적어야 하는 문구. NFC 한 줄이고, 표시 의무가 없으면 적지 않는다', type: [string, 'null'], minLength: 1, maxLength: 300, pattern: '\S' }
         evidenceAssetId:
-          description: 이용 조건을 찍은 확정한(READY) IMAGE 파일. 여러 영상에 같은 파일을 쓸 수 있다. MOCK 파일은 받지 않는다. CLEARED 는 필수
+          description: 이용 조건을 찍어 가져온(MANUAL_IMPORT) 확정한(READY) IMAGE 파일. 여러 영상에 같은 파일을 쓸 수 있다. CLEARED 는 필수
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
