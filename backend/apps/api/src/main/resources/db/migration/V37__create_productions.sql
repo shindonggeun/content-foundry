@@ -1,10 +1,11 @@
 -- 1차 확인 한 번으로 묶는 승인 네 건과 제작, 그 제작의 완성본 (#53, ADR-083). 아직 이 행을 쓰는 앱이 없다.
 -- 이전 앱의 승인 INSERT 는 approved_topic_id 를 적지 않아 그대로 통과한다. 그 앱이 승인을 읽는 쿼리는 kind 로 거른다.
 -- 잠금 하나를 5초 넘게 기다리면 모두 되돌리고 앱이 뜨지 않는다. 다시 기동하면 된다. 5초는 잠금마다 따로 센다.
+-- 이전 앱의 요청과 서로 기다려 교착으로 실패해도 같다. 대본 승인은 approvals 를 쓴 뒤 contents 를 바꾼다.
 -- 커밋할 때까지 approvals 는 읽기까지, 아래 테이블은 쓰기가 막힌다. 새 FK 가 잡을 잠금을 가장 바쁜 jobs 부터 먼저 잡고,
 -- 기다리는 동안 승인을 읽는 요청까지 막지 않게 approvals 를 마지막에 잠근다
 SET LOCAL lock_timeout = '5s';
-LOCK TABLE jobs, channels, topics, contents, content_revisions, assets IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE jobs, topics, contents, content_revisions, assets IN SHARE ROW EXCLUSIVE MODE;
 
 ALTER TABLE approvals
     -- 주제 승인의 대상. topic_id 는 봉인한 조사 회차를 가리키는 approvals_evidence_fk 가 써서 따로 둔다
@@ -55,19 +56,24 @@ CREATE TABLE productions (
         REFERENCES approvals (channel_id, id, revision_id)
 );
 
--- FK 는 승인의 종류와 결정, 주제를 보지 못한다. 그 승인이 마지막 결정인지는 contents 와 topics 를 잠근 앱이 본다.
+-- FK 는 승인의 종류와 결정, 주제, 현재 revision 을 보지 못한다. 그 승인이 마지막 결정인지는 contents 와 topics 를 잠근 앱이 본다.
 -- 있는 승인만 묶는 제작은 approvals 의 active_approval 을 거치지 않으므로 보관도 여기서 막는다
 CREATE FUNCTION check_production_approvals() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM require_active_target(NEW.channel_id, NEW.content_id);
+    IF NEW.production_no <> (
+        SELECT COALESCE(max(production_no), 0) + 1 FROM productions WHERE content_id = NEW.content_id
+    ) THEN
+        RAISE EXCEPTION 'productions_in_order: production_no must be the next one of its content' USING ERRCODE = 'check_violation';
+    END IF;
     IF (SELECT count(*) FROM contents c JOIN approvals a ON a.channel_id = c.channel_id AND a.decision = 'APPROVE'
-        WHERE c.channel_id = NEW.channel_id AND c.id = NEW.content_id AND (
+        WHERE c.channel_id = NEW.channel_id AND c.id = NEW.content_id AND c.current_revision_id = NEW.revision_id AND (
             (a.id = NEW.topic_approval_id AND a.kind = 'TOPIC' AND a.approved_topic_id = c.topic_id)
             OR (a.id = NEW.evidence_approval_id AND a.kind = 'EVIDENCE' AND a.topic_id = c.topic_id)
             OR (a.id = NEW.script_approval_id AND a.kind = 'SCRIPT')
             OR (a.id = NEW.production_approval_id AND a.kind = 'PRODUCTION'))) <> 4
     THEN
-        RAISE EXCEPTION 'productions_follow_approvals: the production needs four approvals of its topic and revision'
+        RAISE EXCEPTION 'productions_follow_approvals: the production needs four approvals of its topic and current revision'
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -100,22 +106,25 @@ CREATE TABLE renders (
     CONSTRAINT renders_asset_fk FOREIGN KEY (channel_id, asset_id) REFERENCES assets (channel_id, id)
 );
 
--- 다른 승인으로 만든 작업의 결과나 확정하지 않은 파일을 완성본으로 적지 못하게 한다. READY 인 파일은 다시 바뀌지 않아 잠그지 않는다.
--- 이 제작이 지금도 유효한지는 contents 를 잠근 앱이 본다
+-- 다른 제작의 작업이 만든 결과나, 렌더가 만들지 않았거나 확정하지 않은 파일을 완성본으로 적지 못하게 한다. 제작은 작업 입력의
+-- productionId 로 안다. 파일을 지우는 중이면 기다렸다가 바뀐 상태로 본다.
+-- 이 제작이 지금도 유효한지는 contents 와 topics 를 잠근 앱이 본다
 CREATE FUNCTION check_render_source() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM productions p JOIN jobs j ON j.channel_id = p.channel_id
         WHERE p.channel_id = NEW.channel_id AND p.id = NEW.production_id AND j.id = NEW.job_id
           AND j.type = 'RENDER_FINAL' AND j.revision_id = p.revision_id AND j.script_approval_id = p.script_approval_id
+          AND j.input ->> 'productionId' = p.id::text
     ) THEN
         RAISE EXCEPTION 'renders_follow_production: the job does not render this production' USING ERRCODE = 'check_violation';
     END IF;
-    IF NOT EXISTS (
-        SELECT 1 FROM assets
-        WHERE channel_id = NEW.channel_id AND id = NEW.asset_id AND media_type = 'video/mp4' AND status = 'READY'
-    ) THEN
-        RAISE EXCEPTION 'renders_asset_is_video: the render needs a READY MP4 file' USING ERRCODE = 'check_violation';
+    PERFORM 1 FROM assets
+    WHERE channel_id = NEW.channel_id AND id = NEW.asset_id AND media_type = 'video/mp4' AND status = 'READY'
+      AND source_mode IN ('LOCAL', 'MOCK')
+    FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'renders_asset_is_video: the render needs a READY MP4 file made by the renderer' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END;
