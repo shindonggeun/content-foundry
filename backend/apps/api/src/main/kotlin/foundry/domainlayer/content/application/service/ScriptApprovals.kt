@@ -45,11 +45,9 @@ class ScriptApprovalHistory(
 
 /**
  * 다시 승인하면 [settings] 가 고정된다. 검수자가 보는 음성과 돌려보낼 버전이 어긋나지 않게 한 번 읽은 값으로 함께 답한다.
- * [problem] 은 이 설정으로는 승인하지 못하는 이유다. 없으면 null.
+ * [problem] 은 지금 승인하지 못하는 이유다. 없으면 null.
  */
-class ScriptReapproval(val reason: ReapprovalReason, val settings: ProductionSettings) {
-    val problem: String? get() = settings.values.voiceProblem()
-}
+class ScriptReapproval(val reason: ReapprovalReason, val settings: ProductionSettings, val problem: String?)
 
 /** 대본과 장면의 승인. API 와 worker 가 같은 판정을 쓰므로 역할에 묶지 않는다. */
 @Service
@@ -113,6 +111,7 @@ class ScriptApprovals(
         // 잠금을 기다리는 사이 역할이 바뀌었을 수 있다
         access.require(actor, channelId, ChannelAction.APPROVE_SCRIPT)
         val revision = content.currentRevision?.takeIf { it.id == revisionId } ?: throw ApprovalStaleException()
+        // 해시와 앞의 승인을 같은 근거로 판정하게 한 번만 읽는다
         val evidenceId = findEvidence(channelId, revision)
         val hash = scriptSubjectHash(revision, evidenceId)
         if (reviewed.revisionNo != revision.revisionNo || reviewed.subjectHash != hash) throw ApprovalStaleException()
@@ -122,7 +121,8 @@ class ScriptApprovals(
         val current = settings.get(actor, channelId)
         val seen = reviewed.productionSettingsVersion
         if (seen != null && seen != current.version) throw ApprovalStaleException()
-        val again = content.reapprovalReason(findEffective(channelId, revisionId), current.values)
+        val effective = approvals.findByRevision(channelId, revisionId, limit = 1).effective(evidenceId)
+        val again = content.reapprovalReason(effective, current.values)
         // 본 설정을 보내지 않으면 재승인을 모르는 화면이거나 두 번 누른 승인이다. 이미 검수를 지났다고 답한다
         if (approve && again != null && seen == null) throw ContentStateConflictException(content.state)
         val next = content.state.afterScriptDecision(reviewed.decision, again)
@@ -152,11 +152,17 @@ class ScriptApprovals(
     fun list(actor: Actor, revisionId: UUID): ScriptApprovalHistory {
         val content = find(actor, revisionId)
         val items = approvals.findByRevision(content.channelId, revisionId, HISTORY_LIMIT)
-        val effective = items.effective(content.channelId)
+        // 지난 revision 은 유효한 승인이 없고 결정할 수도 없다
+        val revision = content.currentRevision?.takeIf { it.id == revisionId } ?: return ScriptApprovalHistory(items, null, null)
+        val evidenceId = findEvidence(content.channelId, revision)
+        val effective = items.effective(evidenceId)
         val current = settings.get(actor, content.channelId)
-        // 지난 revision 은 결정할 수 없다
-        val reason = content.takeIf { it.currentRevision?.id == revisionId }?.reapprovalReason(effective, current.values)
-        return ScriptApprovalHistory(items, effective, reason?.let { ScriptReapproval(it, current) })
+        val reapproval = content.reapprovalReason(effective, current.values)?.let { reason ->
+            // 결정이 거절하는 순서와 같다
+            val problem = "연결한 조사 회차에 유효한 근거 승인이 없습니다".takeIf { !revision.approvableWith(evidenceId) }
+            ScriptReapproval(reason, current, problem ?: current.values.voiceProblem())
+        }
+        return ScriptApprovalHistory(items, effective, reapproval)
     }
 
     /** [revision] 을 지금 검수할 때의 해시. 조회가 검수할 사람에게 준다. 이 값으로 승인까지 할 수 있다는 뜻은 아니다. */
@@ -179,7 +185,9 @@ class ScriptApprovals(
 
     /** revision 의 지금 유효한 승인. 없으면 null. 아무것도 잠그지 않으므로 읽은 뒤에 바뀔 수 있다. */
     fun findEffective(channelId: UUID, revisionId: UUID): ScriptApproval? =
-        approvals.findByRevision(channelId, revisionId, limit = 1).effective(channelId)
+        approvals.findByRevision(channelId, revisionId, limit = 1).let { last ->
+            last.effective(last.firstOrNull()?.let { findEvidence(channelId, it.revision) })
+        }
 
     /** 승인에 고정할 제작 설정. */
     private fun ProductionSettings.approvable(): ApprovedProductionSettings {
@@ -195,16 +203,14 @@ class ScriptApprovals(
         revision.claims?.let { evidence.findEffectiveId(channelId, it.topicId, it.researchRevision) }
 
     /**
-     * 유효한지는 여기서만 정한다. 콘텐츠의 상태는 보지 않는다. 마지막 결정부터 읽은 목록을 받는다.
+     * 유효한지는 여기서만 정한다. 콘텐츠의 상태는 보지 않는다. 마지막 결정부터 읽은 목록을 받는다. [evidenceId] 는 그
+     * revision 의 [findEvidence] 다.
      *
-     * 근거 승인은 목록을 읽은 뒤에 묻는다. 무효가 된 근거 승인은 돌아오지 않으므로, 이때 유효하면 목록을 읽은 때에도 유효했다.
+     * 근거 승인은 목록을 읽은 뒤에 묻거나, 콘텐츠를 잠갔거나 한 시점만 보는 트랜잭션에서 묻는다. 무효가 된 근거 승인은 돌아오지 않으므로, 이때 유효하면 목록을 읽은 때에도 유효했다.
      * 조건을 더하면 [record] 의 승인과 [ScriptReapproval.problem] 에도 같은 조건을 넣는다. 빠지면 저장하자마자 무효인 승인을 되풀이해 받는다.
      */
-    private fun List<ScriptApproval>.effective(channelId: UUID): ScriptApproval? {
-        val last = firstOrNull()?.takeIf { it.onCurrentRevision && it.decision == ApprovalDecision.APPROVE } ?: return null
-        val evidenceId = findEvidence(channelId, last.revision)
-        return last.takeIf {
-            it.revision.approvableWith(evidenceId) && it.subjectHash == scriptSubjectHash(it.revision, evidenceId)
-        }
+    private fun List<ScriptApproval>.effective(evidenceId: UUID?): ScriptApproval? = firstOrNull()?.takeIf {
+        it.onCurrentRevision && it.decision == ApprovalDecision.APPROVE && it.revision.approvableWith(evidenceId) &&
+            it.subjectHash == scriptSubjectHash(it.revision, evidenceId)
     }
 }

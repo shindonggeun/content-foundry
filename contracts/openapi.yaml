@@ -5521,7 +5521,7 @@ components:
           description: 이 version 의 음성 방식. 다시 승인하면 이것이 고정된다
           $ref: '#/components/schemas/VoiceSource'
         voiceId: { description: 이 version 의 음색. voiceSource 가 APP_SPEECH 일 때만 쓴다, type: [string, 'null'] }
-        problem: { description: 지금 제작 설정으로는 APPROVE 가 422 인 이유. 없으면 null, type: [string, 'null'] }
+        problem: { description: "지금 APPROVE 를 받지 못하는 이유. 없으면 null. 연결한 조사 회차에 유효한 근거 승인이 없으면 409 APPROVAL_STALE, 제작 설정으로 음성을 얻을 수 없으면 422 다. REJECT 는 이것과 관계없다", type: [string, 'null'] }
     ScriptApprovalHistory:
       type: object
       required: [items, effectiveApprovalId, reapproval]
