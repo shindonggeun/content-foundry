@@ -119,10 +119,15 @@ class JdbcProductionPauseStore(
         .query(UUID::class.java)
         .optional().isPresent
 
-    @Transactional
-    override fun change(scope: ProductionPause, paused: Boolean): PauseTransition? {
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockChange(scope: ProductionPause) {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")
             .param(scope.lockKey()).query { _, _ -> Unit }.single()
+    }
+
+    @Transactional
+    override fun change(scope: ProductionPause, paused: Boolean): PauseTransition? {
+        lockChange(scope)
         // 최초 재개도 비활성 행을 만든다. 이후에는 같은 행을 잠근 뒤 최신 상태와 비교한다.
         return jdbc.sql(
             """

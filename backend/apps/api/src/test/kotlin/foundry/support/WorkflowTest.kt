@@ -6,10 +6,13 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.DeadLetter
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
+import foundry.domainlayer.job.application.port.out.AutoPauseCauses
 import foundry.domainlayer.job.application.port.out.JobHandler
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.Lease
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
+import foundry.domainlayer.job.application.service.AutoPause
 import foundry.domainlayer.job.application.service.JobJoin
 import foundry.domainlayer.job.application.service.JobRecovery
 import foundry.domainlayer.job.application.service.JobService
@@ -23,6 +26,7 @@ import foundry.domainlayer.job.domain.model.WorkflowEvents
 import foundry.domainlayer.production.application.service.SceneAssetHandler
 import foundry.domainlayer.provider.application.port.out.ProviderPort
 import foundry.domainlayer.speech.application.service.NarrationLineHandler
+import foundry.global.audit.AuditStore
 import foundry.global.hash.stableHash
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.StoredResponse
@@ -91,8 +95,11 @@ private fun ConfigurableApplicationContext.withoutOwnHandlers() = addBeanFactory
         .forEach((factory as BeanDefinitionRegistry)::removeBeanDefinition)
 }
 
-/** worker 역할의 앱에는 없는 복구. 결합 유예는 운영 설정과 같다. */
+/** worker 역할의 앱에는 없는 복구와 자동 정지. 결합 유예는 운영 설정과 같다. */
 class RecoveryBeans {
+    @Bean
+    fun autoPause(causes: AutoPauseCauses, pauses: ProductionPauseStore, audit: AuditStore) = AutoPause(causes, pauses, audit)
+
     @Bean
     fun jobRecovery(jobs: JobStore, outbox: OutboxStore) = JobRecovery(jobs, outbox, joinGrace = Duration.ofMinutes(5))
 }

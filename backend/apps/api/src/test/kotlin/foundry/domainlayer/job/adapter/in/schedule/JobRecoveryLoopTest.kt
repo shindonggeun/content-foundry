@@ -1,12 +1,21 @@
 package foundry.domainlayer.job.adapter.`in`.schedule
 
 import foundry.domainlayer.job.adapter.out.metrics.JobMetrics
+import foundry.domainlayer.job.application.port.out.AutoPauseCauses
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
+import foundry.domainlayer.job.application.port.out.PauseTransition
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
+import foundry.domainlayer.job.application.service.AutoPause
 import foundry.domainlayer.job.application.service.JobRecovery
+import foundry.domainlayer.job.domain.model.AutoPauseCause
+import foundry.domainlayer.job.domain.model.AutoPauseReason
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.ProductionPause
+import foundry.global.audit.AuditStore
+import foundry.support.FakeAuditStore
 import foundry.support.eventually
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,6 +50,7 @@ class JobRecoveryLoopTest {
     private val calls = CopyOnWriteArrayList<String>()
     private var grace: Duration? = null
     private var refusing = false
+    private val paused = CopyOnWriteArrayList<UUID>()
     private val outbox = proxy<OutboxStore> { _, _ -> check(!refusing) { "outbox is down" } }
     private val registry = SimpleMeterRegistry()
 
@@ -52,6 +62,32 @@ class JobRecoveryLoopTest {
         assertTrue(loop.isRunning)
         loop.stop()
         assertFalse(loop.isRunning)
+    }
+
+    /** 긴 제출을 기다리다 시간을 넘긴 채널이 있어도 복구는 돌고, 순서를 섞어 다른 채널도 정지한다. */
+    @Test
+    fun `a channel that cannot be paused holds back neither recovery nor other channels`(output: CapturedOutput) {
+        val (stuck, other) = List(2) { AutoPauseCause(UUID.randomUUID(), AutoPauseReason.UNRESOLVED_RESULTS, 3) }
+        val tried = CopyOnWriteArrayList<UUID>()
+        val causes = proxy<AutoPauseCauses> { name, args ->
+            if (name == "findAll") listOf(stuck, other).filterNot { it.channelId in paused } else listOf(stuck, other).find { it.channelId == args[0] }
+        }
+        val pauses = proxy<ProductionPauseStore> { name, args ->
+            when (name) {
+                "holdChannel" -> true
+                "lockChange" -> {
+                    val channel = (args[0] as ProductionPause.Channel).id
+                    tried += channel
+                    check(channel != stuck.channelId) { "lock timeout" }
+                }
+                else -> PauseTransition(UUID.randomUUID(), 1).also { paused += (args[0] as ProductionPause.Channel).id }
+            }
+        }
+        val loop = started(OFTEN, NEVER, AutoPause(causes, pauses, FakeAuditStore()))
+        eventually { tried.count { it == stuck.channelId } >= 5 && other.channelId in paused && calls.count { it == EXPIRED } >= 3 }
+        loop.stop()
+        assertEquals(1, tried.count { it == other.channelId })
+        assertEquals(1, output.all.lines().count { "자동 제작을 정지했습니다 channelId=${other.channelId} reason=UNRESOLVED_RESULTS" in it })
     }
 
     /** 결합 스캔은 jobs 를 모두 읽는다. 주기가 뒤바뀌면 5초마다 읽고, 재시도는 1분씩 늦는다. */
@@ -106,6 +142,9 @@ class JobRecoveryLoopTest {
             .withBean(JobStore::class.java, { jobs { emptyList() } })
             .withBean(OutboxStore::class.java, { outbox })
             .withBean(JobMetrics::class.java, { JobMetrics(registry) })
+            .withBean(AutoPauseCauses::class.java, { noCauses })
+            .withBean(ProductionPauseStore::class.java, { proxy { name, _ -> error(name) } })
+            .withBean(AuditStore::class.java, { FakeAuditStore() })
             .run { context ->
                 val used = context.getBean(RecoverySettings::class.java)
                 assertEquals(
@@ -117,8 +156,15 @@ class JobRecoveryLoopTest {
             }
     }
 
-    private fun started(pollInterval: Duration, joinInterval: Duration, scan: () -> List<Job> = { emptyList() }) = JobRecoveryLoop(
+    private val noCauses = proxy<AutoPauseCauses> { _, _ -> emptyList<AutoPauseCause>() }
+
+    private fun started(
+        pollInterval: Duration, joinInterval: Duration,
+        autoPause: AutoPause = AutoPause(noCauses, proxy { name, _ -> error(name) }, FakeAuditStore()),
+        scan: () -> List<Job> = { emptyList() },
+    ) = JobRecoveryLoop(
         JobRecovery(jobs(scan), outbox, Duration.ZERO),
+        autoPause,
         RecoverySettings(pollInterval, joinInterval, Duration.ZERO),
         JobMetrics(registry),
     ).apply { start() }

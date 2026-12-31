@@ -15,7 +15,7 @@ V27 다음에 Flyway V28을 적용한다. 새 테이블 `production_pause_state`
 
 PostgreSQL READ COMMITTED에서 조건부 UPSERT가 같은 범위의 동시 변경을 직렬화한다. 처음부터 재개를 요청하면 비활성 행(전환 번호 0)만 만든다. 같은 상태를 다시 요청하면 전환 번호와 감사 이력은 그대로다. 실제 정지 시 홀수, 재개 시 짝수로 번호가 증가한다. 서로 반대인 새 명령은 DB에서 처리된 순서로 적용한다.
 
-상태 행 ID를 `audit_log.entity_id`로 사용한다. `PRODUCTION_PAUSED`와 `PRODUCTION_RESUMED`에는 행위자, 채널, 추적 ID, 범위, 공급사 코드(해당 시), 사유와 전환 번호가 남는다. 범위별 이력은 `safe_details`의 revision을 숫자로 변환해 정렬한다. 요청 선점·전환·감사·응답 저장 중 실패하면 함께 롤백한다. 같은 키로 다시 시도할 수 있다.
+상태 행 ID를 `audit_log.entity_id`로 사용한다. [스스로 정지한](production-pause-policy.md#스스로-정지하는-기준) 기록은 행위자가 NULL이고 사유가 `REPEATED_ERROR`나 `UNRESOLVED_RESULTS`다. 센 작업 수(`jobs`)를 함께 적고, 이어진 오류면 작업 종류(`jobType`)와 오류 코드(`errorCode`)도 적는다. `PRODUCTION_PAUSED`와 `PRODUCTION_RESUMED`에는 행위자, 채널, 추적 ID, 범위, 공급사 코드(해당 시), 사유와 전환 번호가 남는다. 범위별 이력은 `safe_details`의 revision을 숫자로 변환해 정렬한다. 요청 선점·전환·감사·응답 저장 중 실패하면 함께 롤백한다. 같은 키로 다시 시도할 수 있다.
 
 ## 적용 경계와 검증
 
@@ -23,4 +23,4 @@ PostgreSQL READ COMMITTED에서 조건부 UPSERT가 같은 범위의 동시 변�
 
 `ProductionPauseStorePostgresTest`는 로컬 PostgreSQL에서 권한, 부분 재개, 중복·지연 요청, 감사 INSERT 실패, 같은 방향과 반대 방향의 동시 명령을 확인한다. `ProductionPauseApiPostgresTest`는 인증·권한·CSRF, 요청 형식, 실제 HTTP 재전송과 채널별 격리, 감사 기록을 확인한다. 둘 다 로컬에서 실행한다.
 
-관리자 화면, 자동 정지, 작업 수락·실제 제출·공개 연동은 후속이다. 조회한 정책은 한 시점의 값이므로 정지 확정과 전송 시작 사이의 경합을 막지 못한다. 후속 연동에서는 전송 시작과 정지 확정을 직렬화하고 기존 승인·권리·비용 조건을 다시 확인해야 한다. 원격 예약은 별도 목록과 취소 확인이 필요하며 재개가 완료 작업을 다시 실행하지 않아야 한다.
+작업의 접수·수락과 실제 제출은 이 상태를 잠근 뒤 확인한다. 공개 연동은 후속이다. 조회한 정책은 한 시점의 값이므로 공개 연동에서도 정지 확정과 전송 시작을 직렬화하고 기존 승인·권리·비용 조건을 다시 확인해야 한다. 원격 예약은 별도 목록과 취소 확인이 필요하다.
