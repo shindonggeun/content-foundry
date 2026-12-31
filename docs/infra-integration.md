@@ -500,7 +500,7 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 스위치와 관계없이 새 버전의 API가 V41을 적용한다. `jobs`의 읽기와 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
 
-아직 켜지 않는다. 지금 handler는 조사 회차를 저장하는 데까지만 하고 작업을 `FAILED`로 끝낸다. 회차를 저장한 작업의 `RESEARCH_STAGE_UNSUPPORTED`도 [자동 정지](production-pause-policy.md#스스로-정지하는-기준)에서 세므로, 조사 3건이면 그 채널의 제작이 모두 멈춘다. API에만 `RESEARCH_JOB_ACCEPT=true`를 적으면 받을 worker가 없어 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. `DONE`까지 하는 handler가 생기면 아래 순서로 켠다. 스위치와 관계없이 이 버전의 worker는 DB 연결을 16개까지 열므로, 올리기 전에 [연결 예산](#infra-레포에-등록할-작업)을 늘린다.
+아직 켜지 않는다. 지금 handler는 조사 회차를 저장하거나, 두 번 다시 써도 확인되지 않는 주장을 보류하는 데까지만 하고, 회차를 저장한 작업을 `FAILED`로 끝낸다. 회차를 저장한 작업의 `RESEARCH_STAGE_UNSUPPORTED`도 [자동 정지](production-pause-policy.md#스스로-정지하는-기준)에서 세므로, 조사 3건이면 그 채널의 제작이 모두 멈춘다. API에만 `RESEARCH_JOB_ACCEPT=true`를 적으면 받을 worker가 없어 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. `DONE`까지 하는 handler가 생기면 아래 순서로 켠다. 스위치와 관계없이 이 버전의 worker는 DB 연결을 16개까지 열므로, 올리기 전에 [연결 예산](#infra-레포에-등록할-작업)을 늘린다.
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 worker보다 먼저, 이 종류와 [세지 않는 오류](production-pause-policy.md#스스로-정지하는-기준)를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않고, 한도에 닿았거나 사람이 멈춘 조사를 고장으로 세어 채널을 정지할 수 있다.

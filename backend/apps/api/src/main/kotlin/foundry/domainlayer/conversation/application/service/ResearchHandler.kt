@@ -123,10 +123,11 @@ class ResearchHandler(
 
     /** 대화의 앞 메시지는 [Prompt.earlier] 말고는 보내지 않는다. 답을 받지 못한 같은 질문이거나, 사람이 그 사이 물은 것이다. */
     private fun ResearchSteps.Step.send(prompt: Prompt, conversation: Conversation): Next.Send {
-        val messages = listOfNotNull(prompt.earlier?.let { TextMessage(TextRole.ASSISTANT, it.text) }, TextMessage(TextRole.USER, prompt.text))
+        val earlier = prompt.earlier?.let { TextMessage(TextRole.ASSISTANT, it.text) }
+        val messages = listOfNotNull(earlier, TextMessage(TextRole.USER, prompt.text))
         val turn = conversations.appendTurn(
             conversation, Question(prompt.text, titleOf(title), template = null), provider.provider, provider.model,
-            omittedMessages = conversation.messageCount - (messages.size - 1),
+            omittedMessages = conversation.messageCount - (if (earlier == null) 0 else 1),
         )
         ask(conversation.id, turn.answer.id)
         val purpose = if (run.startedByUser) UsePurpose.USER_REQUEST else UsePurpose.SCHEDULED_JOB
@@ -210,7 +211,10 @@ class ResearchHandler(
         return Next.Again
     }
 
-    /** 문제는 저장해 두지 않고 다시 찾는다. 주제의 회차가 같으면 [verify] 가 찾은 것과 같다. */
+    /**
+     * 고칠 답변을 모델의 앞 답변으로 보내고 문제 목록을 묻는다. 확인되지 않은 것을 빼는 일이라 도구를 주지 않는다. 문제는 저장해
+     * 두지 않고 다시 찾는다. 주제의 회차가 같으면 [verify] 가 찾은 것과 같다.
+     */
     private fun ResearchSteps.Step.rewritePrompt(): Prompt {
         val claims = claims()
         val problems = inspect(researchClaimsIn(claims.answer.text), claims.scope).problems

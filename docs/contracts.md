@@ -1016,7 +1016,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `GET /api/v1/topics/{id}/research-runs`는 주제의 조사 실행을 최근에 접수한 것부터 준다([ADR-092](decisions.md)). 채널 멤버면 볼 수 있고 쪽을 넘기는 방법은 다른 목록과 같다. 주제가 없거나 멤버가 아니면 같은 본문의 404다.
 
-**지금 실행은 `DRAFT`나 `REWRITE` 앞에서 멈춘다.** 그때 작업은 `FAILED`이고 결과는 null이며, 저장한 회차는 `researchRevision`에 남는다. 이어 갈 수 없거나 쓸 수 없는 답을 받으면 `HELD`로 끝난다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
+**지금 실행은 `DRAFT` 앞에서 멈춘다.** 그때 작업은 `FAILED`이고 결과는 null이며, 저장한 회차는 `researchRevision`에 남는다. 이어 갈 수 없거나, 쓸 수 없는 답을 받거나, 다시 써도 확인되지 않는 주장이 남으면 `HELD`로 끝난다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
 
 | 필드 | 값 |
 | --- | --- |
@@ -1033,7 +1033,19 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 실행을 끝내지 못한 작업은 `FAILED`나 `CANCELLED`로 끝나도 `outcome`이 null로 남는다. 반대로 실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 `outcome`이 있어도 `status`가 `SUCCEEDED`가 아닐 수 있다.
 - 지금 도는 실행은 순서가 아니라 `status`로 찾는다. 앞서 실패한 작업을 다시 열면 아래쪽 실행이 돈다.
 - `stage`, `holdReason`, `heldClaims`의 `reason`은 닫힌 목록이 아니다. 새 버전을 배포하는 동안 이전 서버가 모르는 값도 적힌 그대로 답한다.
-- 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
+- `heldClaims`의 `reason`은 아래와 같다. 한 주장에 문제가 여럿이면 항목도 여럿이다. 다시 쓰게 할 때 모델에 보내는 문제와 같은 것이다.
+
+  | `reason` | 뜻 |
+  | --- | --- |
+  | `QUOTE_NOT_FOUND` | 인용이 저장된 원문에 없음 |
+  | `SOURCE_NOT_READ` | 이 실행의 조사 답변이 읽지 않은 주소를 인용함 |
+  | `SUPPORT_MISSING` | `FACT`인데 지지하는 근거를 하나도 적지 않음 |
+  | `CLAIM_DUPLICATED`, `EVIDENCE_DUPLICATED` | 앞에 적은 것과 같은 주장, 같은 주장에 이미 있는 인용 |
+  | `STATEMENT_INVALID`, `SCOPE_INVALID`, `QUOTE_INVALID`, `URL_INVALID` | 문장, 범위, 인용의 길이나 글자가 틀림, 서버가 읽을 수 없는 주소 |
+  | `EVIDENCE_TOO_MANY` | 직전 회차의 반박 근거를 이어 붙이면 근거가 50개를 넘음 |
+
+- `UNSUPPORTED_CLAIMS`인데 `rewriteCount`가 2보다 작으면 답변이 30,000자를 넘어 다시 쓰게 하지 못한 것이다.
+- `heldClaims`의 `statement`는 한 줄로 바꾼 글이고 2,000자까지다. 원문, 인용, 주소는 `heldClaims`에 없다. 시작한 사람과 결과를 기다리는 답변은 응답에 넣지 않는다.
 - 실행 행이 없는 작업은 빠진다. V42 전의 버전이 접수한 작업에만 생긴다.
 
 ## Kafka envelope
