@@ -110,7 +110,8 @@ export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, h
   const [first, setFirst] = useState(false);
   const undescribed = !scene.imagePrompt && !scene.videoPrompt && !text;
   // 직접 쓴 초안에는 읽을 내레이션이 없다. 목소리를 넣을 장면은 설명을 저장해 서버의 문구를 받게 한다.
-  const drafting = undescribed && !audio;
+  // 목소리를 넣지 못하는 도구는 audio 가 false 여도 서버가 다른 이유로 막으므로 초안을 열지 않는다.
+  const drafting = undescribed && !audio && (!prompt.problem || prompt.problem === MISSING_VISUAL);
   // 편집 중에 다른 탭이 기록을 바꿔도 채운 초안과 안내를 그대로 둔다.
   const [filled] = useState(() => drafting && imported ? { ...imported, motion: imported.fromImage } : null);
   const [drafts, setDrafts] = useState(() => filled ?? promptDrafts(scene, text ?? ''));
@@ -132,7 +133,7 @@ export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, h
     {hasUnappliedChoice && <p>고른 도구를 적용하면 해당 도구의 프롬프트를 복사할 수 있습니다.</p>}
     {problem && <p>{problem}</p>}
     {undescribed && audio && <>
-      <p>목소리를 넣어 만들 장면입니다. 대본에 이 장면의 영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를 받을 수 있습니다.</p>
+      <p>목소리를 넣어 만들 장면입니다. 내레이션을 읽는 프롬프트는 대본에 저장한 설명으로 만듭니다. 이 장면의 영상 설명을 먼저 저장하세요.</p>
       {/* 별도 문서로 열어 뒤로 가기에서도 저장 전 beforeunload 확인을 받는다. */}
       <a href={`/contents/edit?id=${contentId}`} className={button}>대본에서 영상 설명 저장하기</a>
     </>}
@@ -163,15 +164,18 @@ export function ScenePrompt({ contentId, scene, prompt, imported, tools, busy, h
         <p>2. 만든 이미지를 시작 프레임으로 지정하고 동작과 카메라 움직임을 확인하세요.</p>
       </>}
       {!first && <p>시작 이미지 없이 영상 도구에 바로 붙여넣으세요. 대상의 동작과 카메라 방향을 확인하세요.</p>}
-      <p className="text-sm text-muted">초안의 길이는 저장한 장면 전체 기준입니다. 여러 클립으로 나눌 때는 복사 전 각 클립의 길이와 동작을 따로 적으세요.</p>
+      <p className="text-sm text-muted">초안의 길이는 저장한 장면 전체 기준입니다. 여러 클립으로 나눌 때는 복사 전 각 클립의 길이와 동작{audio && ', 읽을 문장'}을 따로 적으세요.</p>
       <label className="flex flex-col gap-1">영상 프롬프트
         <textarea className={`${input} py-2`} value={video} rows={6}
           placeholder="예시 · 지구 위의 GPS 위성을 중앙에 두고 카메라가 위성 궤도를 따라간다."
           onChange={event => setDrafts({ ...drafts, [mode]: event.target.value })} />
       </label>
       {!valid && <p>주소나 인증 정보 없이 한글, 영문, 숫자와 기본 문장 부호로 장면 설명을 입력하세요.</p>}
-      {!valid && received && <button type="button" className={button}
-        onClick={() => setDrafts({ ...drafts, [mode]: received })}>받은 문구로 되돌리기</button>}
+      {!valid && received && <>
+        {!canCopy(received) && <p>내레이션에 %나 따옴표 같은 기호가 있으면 고친 문구는 복사할 수 없습니다. 받은 문구로 되돌리거나 대본에서 설명을 고치세요.</p>}
+        <button type="button" className={button}
+          onClick={() => setDrafts({ ...drafts, [mode]: received })}>받은 문구로 되돌리기</button>
+      </>}
       <CopyButton key={mode + video} value={video} label="영상 프롬프트 복사" disabled={busy || !valid} />
       {!blank && <details>
         <summary className="min-h-11 cursor-pointer py-2">저장한 원문 확인 및 복사</summary>

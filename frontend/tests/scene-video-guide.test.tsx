@@ -337,6 +337,17 @@ it('제작안의 공통 지침과 고른 장면의 지시만 채우고 저장한
   expect(imported().queryByText('파도')).toBeNull();
 });
 
+it('ETag가 같은 채 Flow의 목소리 방식이 무음으로 바뀌면 제작안 초안을 채운다', async () => {
+  handoff();
+  let problem = '이 장면의 도구를 Muse로 바꿔 주세요';
+  openPlain({ [get(0)]: () => prompt(0, 1, { text: null, problem }) });
+  await screen.findByText(problem);
+  expect(screen.queryByRole('textbox', { name: '영상 프롬프트' })).toBeNull();
+  problem = missing;
+  fireEvent.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  expect((await video()).value).toContain('파도를 따라간다');
+});
+
 it('나눈 장면은 같은 지시를, 합친 장면은 두 지시를 순서대로 쓰고 추가한 장면은 직접 입력한다', async () => {
   handoff(plain, [[0], [0, 1]]);
   const { user } = openPlain();

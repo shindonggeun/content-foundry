@@ -131,6 +131,7 @@ it('서버가 준 문구는 내레이션의 기호가 있어도 그대로 복사
   fireEvent.change(field, { target: { value: spoken + ' https://private.test' } });
   expect(screen.getByRole('button', { name: '영상 프롬프트 복사' }).hasAttribute('disabled')).toBe(true);
   expect(screen.queryByRole('link')).toBeNull();
+  screen.getByText(/%나 따옴표 같은 기호가 있으면 고친 문구는 복사할 수 없습니다/);
   await user.click(screen.getByRole('button', { name: '받은 문구로 되돌리기' }));
   expect(field.value).toBe(spoken);
   expect(screen.getByRole('button', { name: '영상 프롬프트 복사' }).hasAttribute('disabled')).toBe(false);
@@ -153,12 +154,23 @@ it('목소리를 넣을 장면에 설명이 없으면 내레이션이 빠진 초
     prompt={{ ...voiced, text: null, problem }} imported={{ image: '그림', fromImage: '이어 간다', direct: '바로 만든다' }}
     tools={[muse]} busy={false} hasUnappliedChoice={false} />);
   screen.getByText(problem);
-  screen.getByText(/영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를 받을 수 있습니다/);
+  screen.getByText(/이 장면의 영상 설명을 먼저 저장하세요/);
   expect(screen.getByRole('link', { name: '대본에서 영상 설명 저장하기' }).getAttribute('href')).toBe('/contents/edit?id=content-1');
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('link', { name: /직접 열기/ })).toBeNull();
   expect(screen.getByText('프롬프트 복사하고 Muse 열기').hasAttribute('disabled')).toBe(true);
 });
+
+it.each([undefined, { image: '그림', fromImage: '이어 간다', direct: '바로 만든다' }])(
+  '목소리를 넣지 못하는 도구의 장면은 설명이 없어도 무음 초안을 열지 않는다 (제작안 %#)', imported => {
+    const problem = 'Google Flow 프롬프트는 목소리를 넣지 않습니다. 이 장면의 도구를 Muse로 바꿔 주세요';
+    render(<ScenePrompt contentId="content-1" scene={{ ...scene, imagePrompt: null, videoPrompt: null }}
+      prompt={{ ...prompt, text: null, problem }} imported={imported} tools={[flow]} busy={false} hasUnappliedChoice={false} />);
+    screen.getByText(problem);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: '영상 프롬프트 복사' })).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
 
 it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는다', async () => {
   const user = userEvent.setup();
