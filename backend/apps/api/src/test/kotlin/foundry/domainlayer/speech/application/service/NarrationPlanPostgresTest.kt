@@ -3,6 +3,7 @@ package foundry.domainlayer.speech.application.service
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ProductionSettingsService
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
@@ -19,6 +20,7 @@ import foundry.support.ReviewedScript
 import foundry.support.TestUser
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.approvedSettings
 import foundry.support.count
 import foundry.support.insertDecision
 import foundry.support.randomSlug
@@ -165,21 +167,40 @@ class NarrationPlanPostgresTest @Autowired constructor(
         assertTracks(2)
     }
 
-    /** 승인한 뒤 채널 설정을 바꿔도 승인에 적힌 음색을 쓴다. */
+    /** 승인한 뒤 채널 설정을 바꿔도 승인에 적힌 음성 방식과 음색을 쓴다. */
     @Test
     fun `the voice comes from the approval`() {
         val (revision, _) = approve(draft)
-        changeVoice(null)
+        changeVoice(null, VoiceSource.SCENE_VIDEO)
         assertEquals("fake-ko", plan(revision).voiceId)
 
-        val silent = approve(draft).first
-        val rejected = assertThrows(NarrationPlanRejectedException::class.java) { plan(silent) }
-        assertEquals(listOf(NarrationProblem(null, null, "승인에 음색이 없습니다")), rejected.problems)
         // 설정을 적지 않던 때의 승인도 지금 설정으로 채우지 않는다
+        changeVoice("fake-ko", VoiceSource.APP_SPEECH)
         val legacy = edit(draft)
         decide(legacy, no = 1, "APPROVE")
-        assertThrows(NarrationPlanRejectedException::class.java) { plan(legacy) }
+        assertStale(channel, legacy.id)
         assertTracks(1)
+    }
+
+    /** P3-35. 앱이 음성을 만들지 않는 승인은 음색이 적혀 있어도 계획하지 않는다. */
+    @Test
+    fun `scripts voiced by their scene videos are not planned`() {
+        fun assertRejected(revision: RevisionSummary, reason: String) {
+            val rejected = assertThrows(NarrationPlanRejectedException::class.java) { plan(revision) }
+            assertEquals(listOf(NarrationProblem(null, null, reason)), rejected.problems)
+        }
+        val source = "승인한 음성 방식이 장면 영상의 목소리입니다"
+        changeVoice(null)
+        assertRejected(approve(draft).first, source)
+        changeVoice("fake-ko", VoiceSource.SCENE_VIDEO)
+        assertRejected(approve(draft).first, source)
+
+        // 음색 없는 앱 음성은 앱으로 승인할 수 없어 SQL 로 넣는다
+        changeVoice(null, VoiceSource.APP_SPEECH)
+        val silent = edit(draft)
+        decide(silent, no = 1, "APPROVE", jdbc.approvedSettings(channel) + ("voice_source" to "APP_SPEECH"))
+        assertRejected(silent, "승인에 음색이 없습니다")
+        assertTracks(0)
     }
 
     @Test
@@ -220,9 +241,10 @@ class NarrationPlanPostgresTest @Autowired constructor(
 
     private fun approve(draft: RevisionDraft): Pair<RevisionSummary, UUID> = edit(draft).let { it to script.decide(it) }
 
-    private fun decide(revision: RevisionSummary, no: Int, decision: String) = jdbc.insertDecision(
-        channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no, decision, owner.id,
-    )
+    private fun decide(revision: RevisionSummary, no: Int, decision: String, settings: Map<String, Any?> = emptyMap()) =
+        jdbc.insertDecision(
+            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no, decision, owner.id, settings,
+        )
 
     private fun assertStale(channel: UUID, revision: UUID) {
         assertThrows(ApprovalStaleException::class.java) { plans.plan(channel, revision) }
@@ -237,9 +259,11 @@ class NarrationPlanPostgresTest @Autowired constructor(
     private fun dictionary(expected: Int, vararg entries: Pair<String, String>) =
         dictionaries.save(channel, expected, entries.map { PronunciationEntry(it.first, it.second) }, owner.id, "trace")
 
-    private fun changeVoice(voiceId: String?) {
+    /** [source] 를 주지 않으면 고른 방식을 그대로 둔다. */
+    private fun changeVoice(voiceId: String?, source: VoiceSource? = null) {
         val current = settings.get(actor, channel)
-        settings.save(actor, channel, current.version, current.values.copy(voiceId = voiceId), "trace")
+        val values = current.values.copy(voiceId = voiceId, chosenVoiceSource = source)
+        settings.save(actor, channel, current.version, values, "trace")
     }
 
     private fun newChannel(): UUID = UUID.randomUUID().also {

@@ -46,10 +46,6 @@ class JdbcSceneVideoStore(private val jdbc: JdbcClient) : SceneVideoStore {
             SceneVideoAsset(rs.getBoolean("ready_video"), rs.getObject("duration_ms", Int::class.javaObjectType))
         }.optional().getOrNull()
 
-    override fun requireActiveTarget(channelId: UUID, contentId: UUID) {
-        jdbc.sql("SELECT require_active_target(?, ?)").params(channelId, contentId).query { _, _ -> Unit }.single()
-    }
-
     override fun save(channelId: UUID, sceneId: UUID, video: SceneVideo) {
         val changed = jdbc.sql(
             """

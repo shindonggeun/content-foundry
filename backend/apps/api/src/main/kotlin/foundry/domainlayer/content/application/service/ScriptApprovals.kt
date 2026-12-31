@@ -17,6 +17,7 @@ import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.error.UnprocessableRequestException
 import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.IdempotentRequests
 import foundry.global.idempotency.RequestScope
@@ -46,6 +47,7 @@ class ScriptApprovals(
      * @throws ResourceNotFoundException revision 이 없거나 채널의 멤버가 아니다
      * @throws ApprovalStaleException 현재 revision 이 아니거나 검수할 때 본 버전, 해시가 지금과 다르다
      * @throws ContentStateConflictException 대본 검수를 기다리는 상태가 아니다
+     * @throws UnprocessableRequestException 지금 제작 설정으로 승인하면 음성을 얻을 수 없다. 반려는 보지 않는다
      */
     @Transactional
     fun decide(
@@ -66,10 +68,10 @@ class ScriptApprovals(
             if (reviewed.revisionNo != revision.revisionNo || reviewed.subjectHash != hash) throw ApprovalStaleException()
             val next = content.state.afterScriptDecision(reviewed.decision)
                 ?: throw ContentStateConflictException(content.state)
+            // 저장할 때 DB 도 거절하지만, 보관한 대상에 설정을 고치라고 먼저 답하지 않게 한다
+            contents.requireActiveTarget(channelId, content.id)
             val snapshot = when (reviewed.decision) {
-                ApprovalDecision.APPROVE -> settings.get(actor, channelId).let {
-                    ApprovedProductionSettings(it.version, it.values, it.zoneId, it.usingDefaults)
-                }
+                ApprovalDecision.APPROVE -> approvableSettings(actor, channelId)
                 ApprovalDecision.REJECT -> null
             }
             val approval = approvals.append(
@@ -106,6 +108,13 @@ class ScriptApprovals(
     /** revision 의 지금 유효한 승인. 없으면 null. 한 문장으로 읽고 잠그지 않으므로, 읽은 뒤에 바뀔 수 있다. */
     fun findEffective(channelId: UUID, revisionId: UUID): ScriptApproval? =
         approvals.findByRevision(channelId, revisionId, limit = 1).effective()
+
+    /** 승인에 고정할 지금의 제작 설정. 검사한 값과 저장하는 값이 같도록 한 번만 읽는다. */
+    private fun approvableSettings(actor: Actor, channelId: UUID): ApprovedProductionSettings {
+        val current = settings.get(actor, channelId)
+        current.values.voiceProblem()?.let { throw UnprocessableRequestException(mapOf("revisionId" to it)) }
+        return ApprovedProductionSettings(current.version, current.values, current.zoneId, current.usingDefaults)
+    }
 
     private fun find(actor: Actor, revisionId: UUID): Content =
         contents.findByRevisionAndMember(revisionId, actor.userId) ?: throw ResourceNotFoundException()

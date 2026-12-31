@@ -45,7 +45,7 @@ class SceneVideoLinks(
         val current = get(actor, revisionId)
         val scene = current.scenes.find { it.sceneId == sceneId } ?: throw ResourceNotFoundException()
         if (content.version != expectedVersion) throw VersionConflictException()
-        videos.requireActiveTarget(channelId, content.id)
+        contents.requireActiveTarget(channelId, content.id)
         val next = content.state.afterSceneVideoChange() ?: throw ContentStateConflictException(content.state)
         if (scene.video == video) return current
 

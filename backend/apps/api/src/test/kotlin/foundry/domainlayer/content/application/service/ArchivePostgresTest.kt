@@ -3,6 +3,7 @@ package foundry.domainlayer.content.application.service
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.support.AssetClient
 import foundry.support.Contracts
@@ -159,6 +160,9 @@ class ArchivePostgresTest @Autowired constructor(
         val revisionId = revision["revisionId"].asString()
         val hash = revision["scriptSubjectHash"].asString()
         val body = """{"decision":"APPROVE","subjectVersion":1,"subjectHash":"$hash"}"""
+        // 음성을 얻을 길이 없는 설정이어도(P3-35) 보관한 대상에는 409 가 먼저다
+        val settings = beans.getBean(ProductionSettingsStore::class.java)
+        settings.insert(channel, 2, defaultSettings.copy(chosenVoiceSource = VoiceSource.APP_SPEECH), owner.id)
         for (resource in listOf(path, channelPath)) {
             twice(resource, "PUT")
             get(path).json("Content")
@@ -167,6 +171,8 @@ class ArchivePostgresTest @Autowired constructor(
             blocked(decideScript(port, session, revisionId, body))
             twice(resource, "DELETE")
         }
+        assertError(422, "UNPROCESSABLE_REQUEST", decideScript(port, session, revisionId, body), "revisionId")
+        settings.insert(channel, 3, defaultSettings.copy(chosenVoiceSource = VoiceSource.SCENE_VIDEO), owner.id)
         decideScript(port, session, revisionId, body).json("Approval", 201)
     }
 

@@ -3,6 +3,7 @@ package foundry.domainlayer.content.adapter.out.persistence
 import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.port.out.ScriptApprovalStore
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
@@ -37,11 +38,11 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
                 (id, channel_id, kind, subject_id, revision_id, subject_version, subject_hash, decision_no, decision,
                  notes, actor_id, trace_id, production_settings_version, production_zone_id, production_using_defaults,
                  voice_id, caption_preset_id, target_duration_seconds, target_scene_count, production_mode_priority,
-                 discovery_time, daily_topic_count, default_publish_time, default_video_tool)
+                 discovery_time, daily_topic_count, default_publish_time, default_video_tool, voice_source)
             SELECT :id, :channelId, 'SCRIPT', :revisionId, :revisionId, :revisionNo, :subjectHash,
                    COALESCE(max(decision_no), 0) + 1, :decision, :notes, :actorId, :traceId,
                    :settingsVersion, :zoneId, :usingDefaults, :voiceId, :captionPresetId, :duration, :sceneCount,
-                   string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :videoTool
+                   string_to_array(:modes, ','), :discoveryTime, :dailyTopicCount, :publishTime, :videoTool, :voiceSource
             FROM approvals WHERE kind = 'SCRIPT' AND subject_id = :revisionId
             """,
         )
@@ -66,6 +67,7 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
             .param("dailyTopicCount", values?.dailyTopicCount)
             .param("publishTime", values?.defaultPublishTime)
             .param("videoTool", values?.defaultVideoTool?.name)
+            .param("voiceSource", values?.chosenVoiceSource?.name)
             .update()
         return findByRevision(channelId, revision.id, limit = 1).single()
     }
@@ -77,7 +79,7 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
                    a.production_settings_version, a.production_zone_id, a.production_using_defaults,
                    a.voice_id, a.caption_preset_id, a.target_duration_seconds, a.target_scene_count,
                    array_to_string(a.production_mode_priority, ',') AS modes, a.discovery_time,
-                   a.daily_topic_count, a.default_publish_time, a.default_video_tool,
+                   a.daily_topic_count, a.default_publish_time, a.default_video_tool, a.voice_source,
                    $REVISION_COLUMNS, c.current_revision_id = r.id AS on_current_revision
             FROM approvals a
             JOIN content_revisions r ON r.id = a.revision_id $CLAIM_SET_JOIN
@@ -119,6 +121,7 @@ class JdbcScriptApprovalStore(private val jdbc: JdbcClient) : ScriptApprovalStor
                 discoveryTime = getObject("discovery_time", LocalTime::class.java),
                 dailyTopicCount = getInt("daily_topic_count"),
                 defaultPublishTime = getObject("default_publish_time", LocalTime::class.java),
+                chosenVoiceSource = getString("voice_source")?.let(VoiceSource::valueOf),
                 defaultVideoTool = VideoTool.valueOf(getString("default_video_tool")),
             ),
         )

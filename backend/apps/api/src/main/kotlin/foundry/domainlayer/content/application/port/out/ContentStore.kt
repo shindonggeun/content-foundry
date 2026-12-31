@@ -34,6 +34,9 @@ interface ContentStore {
     /** 트랜잭션이 끝날 때까지 콘텐츠를 잠그고 읽는다. 이 채널의 콘텐츠가 아니면 null. */
     fun lock(channelId: UUID, contentId: UUID): Content?
 
+    /** 콘텐츠를 잠근 트랜잭션에서 보관 여부를 확인하고 채널의 보관 변경과 직렬화한다. */
+    fun requireActiveTarget(channelId: UUID, contentId: UUID)
+
     /**
      * [content] 의 다음 revision 과 장면, 출처를 넣고 현재 revision 으로 삼는다. [lock] 으로 읽은 [content] 만 받는다.
      * [replacedSeq] 는 [source] 의 답변으로 바꾼 장면 하나의 자리이고, 전체를 저장하면 null 이다.

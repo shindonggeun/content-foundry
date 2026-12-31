@@ -6,6 +6,7 @@ import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.global.web.IntegerField
 import foundry.global.web.TextField
 import foundry.global.web.expectedVersion
@@ -32,6 +33,7 @@ private val TIME = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
 private val FIELDS = listOf(
     TextField("defaultVideoTool", 1..32, Regex(VideoTool.entries.joinToString("|")), required = false, nullable = false),
+    TextField("voiceSource", 1..32, Regex(VoiceSource.entries.joinToString("|")), required = false, nullable = false),
     TextField("voiceId", 1..64, ID, nullable = true),
     TextField("captionPresetId", 1..64, ID),
     IntegerField("targetDurationSeconds", 30L..60),
@@ -47,12 +49,14 @@ class ProductionSettingsResponse(
     val channelId: UUID,
     val version: Int,
     val usingDefaults: Boolean,
+    /** false 면 [settings] 의 voiceSource 는 고른 것이 아니라 음색 유무로 읽은 것이다. */
+    val voiceSourceChosen: Boolean,
     val updatedAt: Instant,
     val zoneId: String,
     val settings: ProductionSettingsBody,
 )
 
-/** 요청 본문과 같은 모양이다. */
+/** 요청 본문과 같은 모양이다. [voiceSource] 는 고른 적이 없어도 지금 쓰는 방식을 답한다. */
 class ProductionSettingsBody(
     val voiceId: String?,
     val captionPresetId: String,
@@ -63,6 +67,7 @@ class ProductionSettingsBody(
     val dailyTopicCount: Int,
     val defaultPublishTime: String?,
     val defaultVideoTool: VideoTool,
+    val voiceSource: VoiceSource,
 )
 
 @RestController
@@ -97,6 +102,7 @@ class ProductionSettingsController(private val settings: ProductionSettingsServi
     private fun ProductionSettings.toResponse(): ResponseEntity<ProductionSettingsResponse> {
         val body = ProductionSettingsBody(
             defaultVideoTool = values.defaultVideoTool,
+            voiceSource = values.voiceSource,
             voiceId = values.voiceId,
             captionPresetId = values.captionPresetId,
             targetDurationSeconds = values.targetDurationSeconds,
@@ -108,7 +114,11 @@ class ProductionSettingsController(private val settings: ProductionSettingsServi
             defaultPublishTime = values.defaultPublishTime?.toString(),
         )
         return ResponseEntity.ok().eTag("\"$version\"")
-            .body(ProductionSettingsResponse(channelId, version, usingDefaults, updatedAt, zoneId, body))
+            .body(
+                ProductionSettingsResponse(
+                    channelId, version, usingDefaults, values.chosenVoiceSource != null, updatedAt, zoneId, body,
+                ),
+            )
     }
 }
 
@@ -125,6 +135,7 @@ private fun JsonNode.modes(): List<ProductionMode?> =
 /** [CHECKS] 를 통과한 본문만 넘긴다. */
 private fun JsonNode.toValues() = ProductionSettingsValues(
     defaultVideoTool = this["defaultVideoTool"]?.stringValue()?.let(VideoTool::valueOf) ?: VideoTool.MUSE,
+    chosenVoiceSource = this["voiceSource"]?.stringValue()?.let(VoiceSource::valueOf),
     voiceId = this["voiceId"].stringValue(null),
     captionPresetId = this["captionPresetId"].stringValue(),
     targetDurationSeconds = this["targetDurationSeconds"].intValue(),

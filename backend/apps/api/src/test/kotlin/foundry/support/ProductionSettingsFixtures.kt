@@ -16,6 +16,7 @@ val defaultSettings = ProductionSettingsValues(
     discoveryTime = null,
     dailyTopicCount = 1,
     defaultPublishTime = null,
+    chosenVoiceSource = null,
 )
 
 /** 기본값에서 [changes] 의 필드만 바꾼 요청 본문. */
@@ -29,7 +30,10 @@ fun settingsBody(changes: String = "{}"): ObjectNode {
     return body.setAll(Contracts.json.readTree(changes) as ObjectNode) as ObjectNode
 }
 
-/** 채널의 지금 제작 설정을 `approvals` 의 열 이름으로 읽은 것. 이 값을 그대로 적은 대본 승인만 저장된다(V30). */
+/**
+ * 채널의 지금 제작 설정을 `approvals` 의 열 이름으로 읽은 것. 이 값을 그대로 적은 대본 승인만 저장된다(V30).
+ * V36 전의 schema 에서도 읽으므로 `voice_source` 는 없다. 음성 방식을 고른 채널이면 부르는 쪽이 더한다.
+ */
 fun JdbcClient.approvedSettings(channel: UUID): Map<String, Any?> = sql(
     """
     SELECT version AS production_settings_version, 'Asia/Seoul' AS production_zone_id,

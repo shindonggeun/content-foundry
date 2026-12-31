@@ -5,6 +5,7 @@ import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException
@@ -53,6 +54,21 @@ class ProductionSettingsServiceTest {
         assertEquals(1, save(1, defaultSettings).version)
         assertThrows(VersionConflictException::class.java) { save(2, defaultSettings) }
         assertNothingWritten()
+    }
+
+    @Test
+    fun `an omitted voice source is kept and a sent one is chosen`() {
+        // 고른 적이 없으면 음색을 골라도 고르지 않은 채로 남는다
+        assertEquals(changed, save(1, changed).values)
+        assertEquals(defaultSettings, save(2, defaultSettings).values)
+
+        // 지금 쓰는 방식과 같아도 보내면 고른 것이라, 음색을 골라도 바뀌지 않는다
+        val chosen = defaultSettings.copy(chosenVoiceSource = VoiceSource.SCENE_VIDEO)
+        assertEquals(chosen, save(3, chosen).values)
+        assertEquals(4, save(4, chosen).version)
+        assertEquals(changed.copy(chosenVoiceSource = VoiceSource.SCENE_VIDEO), save(4, changed).values)
+        assertEquals(5, save(5, changed).version)
+        assertEquals(5 to 4, rows.size to audited.size)
     }
 
     @Test

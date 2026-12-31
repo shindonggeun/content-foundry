@@ -16,6 +16,7 @@ import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.SceneDraft
+import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.Lease
 import foundry.domainlayer.job.application.port.out.OutboxStore
@@ -67,8 +68,10 @@ import foundry.support.TestAccount
 import foundry.support.TestMinio
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.approvedSettings
 import foundry.support.count
 import foundry.support.eventually
+import foundry.support.insertDecision
 import foundry.support.poolUsage
 import foundry.support.randomSlug
 import foundry.support.whileFailing
@@ -411,7 +414,13 @@ class NarrationLineGeneratorTest @Autowired constructor(
         account = TestAccount(jdbc, SourceMode.OFFICIAL_API, provider = "GOOGLE", model = "chirp3-hd")
         pool = account.openPool("1000")
         useVoice("chirp3-hd-kore")
-        val plan = approve()
+        // 화면에서 고를 수 없는 음색은 승인도 받지 않으므로 결정을 SQL 로 넣는다
+        val plan = approve { revision ->
+            val hash = scriptSubjectHash(revision)
+            jdbc.insertDecision(
+                channel, revision.id, revision.revisionNo, hash, no = 1, "APPROVE", actor.userId, jdbc.approvedSettings(channel),
+            )
+        }
         FakeSpeechServer().use { server ->
             val work = Work(plan)
             val generator = generator(GoogleChirpProvider(server, clock))
@@ -731,9 +740,9 @@ class NarrationLineGeneratorTest @Autowired constructor(
     }
 
     /** 내용이 같으면 새 revision 이 생기지 않아 제목을 매번 바꾼다. */
-    private fun approve(draft: RevisionDraft = this.draft): Plan {
+    private fun approve(draft: RevisionDraft = this.draft, decide: (RevisionSummary) -> UUID = { script.decide(it) }): Plan {
         val revision = script.edit(draft.copy(title = "제목 ${UUID.randomUUID()}"))
-        return Plan(revision, script.decide(revision), plans.plan(channel, revision.id))
+        return Plan(revision, decide(revision), plans.plan(channel, revision.id))
     }
 
     /** 화면에서 아직 고를 수 없는 음색도 넣는다. */

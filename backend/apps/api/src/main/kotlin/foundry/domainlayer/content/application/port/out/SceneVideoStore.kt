@@ -11,9 +11,6 @@ interface SceneVideoStore {
     /** 다른 채널의 파일은 없는 파일과 같다. */
     fun findAsset(channelId: UUID, assetId: UUID): SceneVideoAsset?
 
-    /** 콘텐츠를 잠근 트랜잭션에서 보관 여부를 확인하고 채널의 보관 변경과 직렬화한다. */
-    fun requireActiveTarget(channelId: UUID, contentId: UUID)
-
     /** 콘텐츠를 잠근 뒤 현재 revision의 장면에만 쓴다. */
     fun save(channelId: UUID, sceneId: UUID, video: SceneVideo)
 

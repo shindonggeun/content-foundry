@@ -2,8 +2,11 @@ package foundry.domainlayer.speech.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.domain.model.VoiceSource
+import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ApprovalDecision
 import foundry.domainlayer.content.domain.model.RevisionSummary
+import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.global.hash.stableHash
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedScript
@@ -11,6 +14,7 @@ import foundry.support.TestPostgres
 import foundry.support.TestUser
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.approvedSettings
 import foundry.support.blocksAnother
 import foundry.support.count
 import foundry.support.insertDecision
@@ -21,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
@@ -42,6 +48,7 @@ class NarrationTablesPostgresTest @Autowired constructor(
     private val passwords: PasswordHasher,
     private val beans: BeanFactory,
     private val transactions: TransactionTemplate,
+    private val approvals: ScriptApprovals,
 ) {
     private lateinit var owner: TestUser
     private lateinit var mine: Script
@@ -180,6 +187,41 @@ class NarrationTablesPostgresTest @Autowired constructor(
         val stored = track + ("dictionary_version" to 1)
         insertTrack(stored, mine.lines(stored))
         rejected("narration_tracks_input_key", "id" to UUID.randomUUID())
+    }
+
+    /** 앱의 해석(`ProductionSettingsValues.voiceSource`)과 V36 의 트리거가 같은 승인을 받아야 한다. */
+    @ParameterizedTest
+    @CsvSource(
+        nullValues = ["-"],
+        value = [
+            "-, -, false", "-, fake-ko, true",
+            "SCENE_VIDEO, -, false", "SCENE_VIDEO, fake-ko, false",
+            "APP_SPEECH, -, false", "APP_SPEECH, fake-ko, true",
+        ],
+    )
+    fun `a track is accepted exactly when the app reads the approval as app speech`(
+        source: String?, voice: String?, accepted: Boolean,
+    ) {
+        val channel = mine.channel
+        val chosen = mapOf("voice_source" to source)
+        insert("channel_production_settings", mapOf("channel_id" to channel, "version" to 3, "voice_id" to voice) + chosen)
+        val revision = mine.reviewed.edit()
+        val approval = jdbc.insertDecision(
+            channel, revision.id, revision.revisionNo, scriptSubjectHash(revision), no = 1, "APPROVE", owner.id,
+            jdbc.approvedSettings(channel) + chosen,
+        )
+        val read = checkNotNull(approvals.findEffective(channel, revision.id)?.productionSettings?.values)
+        assertEquals(accepted, read.voiceSource == VoiceSource.APP_SPEECH && read.voiceId == VOICE)
+
+        val track = mine.track() + mapOf("revision_id" to revision.id, "script_approval_id" to approval)
+        val insertion = {
+            transactions.executeWithoutResult {
+                // 줄은 넣지 않으므로 커밋하지 않는다
+                it.setRollbackOnly()
+                insert("narration_tracks", track)
+            }
+        }
+        if (accepted) insertion() else assertRejected("narration_tracks_follow_approval", insertion)
     }
 
     @Test

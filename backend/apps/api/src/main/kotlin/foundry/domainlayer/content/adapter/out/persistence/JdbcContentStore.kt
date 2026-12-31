@@ -180,6 +180,10 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
             .single()
     }
 
+    override fun requireActiveTarget(channelId: UUID, contentId: UUID) {
+        jdbc.sql("SELECT require_active_target(?, ?)").params(channelId, contentId).query { _, _ -> Unit }.single()
+    }
+
     override fun appendRevision(
         content: Content,
         draft: RevisionDraft,

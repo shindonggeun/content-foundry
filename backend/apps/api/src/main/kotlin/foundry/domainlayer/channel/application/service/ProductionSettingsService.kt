@@ -26,6 +26,7 @@ class ProductionSettingsService(
 
     /**
      * 새 버전을 저장한다. 현재 값과 같으면 아무것도 쓰지 않는다. 다시 저장했다고 버전이 오르지 않게 한다.
+     * [values] 에 고른 음성 방식이 없으면 보내지 않은 것으로 보고 저장된 것을 유지한다.
      * @throws UnprocessableRequestException 저장할 수 없는 값이다
      * @throws VersionConflictException [expectedVersion] 을 읽은 뒤 다른 저장이 끝났다
      */
@@ -43,8 +44,13 @@ class ProductionSettingsService(
         val current = checkNotNull(settings.findCurrent(channelId))
         if (current.version != expectedVersion) throw VersionConflictException()
         // 이전 클라이언트는 영상 도구를 보내지 않는다. 같은 버전에서 읽은 선택을 유지한다.
-        val next = if (preserveVideoTool) values.copy(defaultVideoTool = current.values.defaultVideoTool) else values
-        if (current.values == next) return current
+        val saved = current.values
+        val next = values.copy(
+            defaultVideoTool = if (preserveVideoTool) saved.defaultVideoTool else values.defaultVideoTool,
+            chosenVoiceSource = values.chosenVoiceSource ?: saved.chosenVoiceSource,
+        )
+        // 고른 적 없는 채널에 지금 쓰는 방식을 보내도 새로 고른 것이다. 적지 않으면 나중에 음색을 고를 때 방식이 말없이 바뀐다
+        if (next == saved) return current
         val version = expectedVersion + 1
         // 위에서 읽은 뒤 다른 요청이 먼저 저장했으면 여기서 진다
         if (!settings.insert(channelId, version, next, actor.userId)) throw VersionConflictException()
