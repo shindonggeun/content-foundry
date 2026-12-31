@@ -261,6 +261,18 @@ describe('보기', () => {
     expect(facts().some((fact) => fact.startsWith('구분'))).toBe(false);
   });
 
+  it.each<[ContentState, boolean]>([
+    ['SCRIPT_READY', false], ['AWAITING_SCRIPT_REVIEW', true], ['ASSETS_PENDING', true], ['RENDER_READY', true], ['RENDERING', true],
+    ['REVIEW_REQUIRED', true], ['APPROVED', false], ['BLOCKED', false],
+  ])('%s 상태에서 1차 확인으로 가는 링크를 두는지: %s', async (state, linked) => {
+    openView({ [VIEW]: () => reply(200, withScript('한글', { state })), [REVISION]: () => reply(200, revision()) });
+    await screen.findByText('백성을 위해');
+    // 채널이 보관됐는지 안 뒤에 연다
+    await waitFor(() => expect(screen.queryByText(/채널 상태를 확인하고 있습니다/)).toBeNull());
+    if (linked) expect((await screen.findByRole('link', { name: '1차 확인 열기' })).getAttribute('href')).toBe(`/contents/first-review?id=${CONTENT_ID}`);
+    else expect(screen.queryByRole('link', { name: '1차 확인 열기' })).toBeNull();
+  });
+
   it('대본만 읽지 못하면 콘텐츠는 보이고 대본만 다시 읽는다', async () => {
     const { api, user } = openView({ [VIEW]: () => reply(200, withScript('한글')), [REVISION]: networkError });
     const again = await screen.findByRole('button', { name: '대본 다시 시도' }, RETRIED);

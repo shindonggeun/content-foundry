@@ -53,13 +53,13 @@ it('채널이 보관되면 저장된 장면만 읽고 편집이나 콘텐츠 보
     ...base,
     [channels]: () => reply(200, { items: [], nextCursor: null }),
     [channels + '?archived=true']: list,
-    ['GET ' + target]: () => reply(200, withScript('달')),
+    ['GET ' + target]: () => reply(200, withScript('달', { state: 'AWAITING_SCRIPT_REVIEW' })),
     ['GET ' + target + '/revisions/3']: () => reply(200, revision()),
   });
   renderApp(<ContentView />);
   await screen.findByText(/채널 목록에서 먼저 복원/);
   await screen.findByText('백성을 위해');
-  expect(screen.queryByRole('link', { name: /직접 편집|GPT 작업실/ })).toBeNull();
+  expect(screen.queryByRole('link', { name: /직접 편집|GPT 작업실|1차 확인/ })).toBeNull();
   expect(screen.queryByRole('button', { name: '콘텐츠 보관' })).toBeNull();
 });
 

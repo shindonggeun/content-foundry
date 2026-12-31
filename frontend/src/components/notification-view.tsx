@@ -81,7 +81,11 @@ function Details({ notificationId }: { notificationId: string }) {
           읽음, 처음 읽은 시각 <time dateTime={readAt}>{localTime(readAt)}</time>
         </p>
       )}
-      {subjectType !== 'NONE' && (
+      {kind === 'FIRST_REVIEW_READY' && subjectType === 'CONTENT' ? (
+        <Link href={`/contents/first-review?id=${subjectId}`} className={button}>
+          1차 확인 열기
+        </Link>
+      ) : subjectType !== 'NONE' && (
         <p>
           여기서 여는 확인 화면은 아직 없습니다. {SUBJECTS[subjectType]} ID{' '}
           <code className="break-all select-all">{subjectId}</code>
