@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Evidence } from '@/api/research';
 import { ExternalLink, safeLink } from '@/components/external-link';
 import { localTime } from '@/components/file-parts';
@@ -6,8 +7,8 @@ import { badge, dangerBadge } from '@/components/styles';
 
 type Review = NonNullable<Evidence['review']>;
 
-const RELATIONS: Record<Evidence['relation'], string> = { SUPPORTS: '지지', REFUTES: '반박', CONTEXT: '배경' };
-const FINDINGS: Record<Review['finding'], string> = {
+export const RELATIONS: Record<Evidence['relation'], string> = { SUPPORTS: '지지', REFUTES: '반박', CONTEXT: '배경' };
+export const FINDINGS: Record<Review['finding'], string> = {
   UNCHECKED: '검토를 마치지 않음',
   DIRECT: '직접 뒷받침',
   AUTHORITATIVE: '공식 규격',
@@ -15,7 +16,7 @@ const FINDINGS: Record<Review['finding'], string> = {
   REFUTES: '반증',
   CONTEXT: '배경 설명',
 };
-const RELATION_OF: Record<Review['finding'], Evidence['relation'] | null> = {
+export const RELATION_OF: Record<Review['finding'], Evidence['relation'] | null> = {
   UNCHECKED: null, DIRECT: 'SUPPORTS', AUTHORITATIVE: 'SUPPORTS', PARTIAL: 'SUPPORTS', REFUTES: 'REFUTES', CONTEXT: 'CONTEXT',
 };
 
@@ -64,13 +65,16 @@ export function tally(items: Evidence[], all: Evidence[], checkedAt: string) {
   return [...counts].map(([name, count]) => `${name} ${count}`).join(' · ');
 }
 
-export function EvidenceItem({ evidence, overlap, checkedAt }: { evidence: Evidence; overlap: string | null; checkedAt: string }) {
+type Props = { id: string; no: number; evidence: Evidence; overlap: string | null; checkedAt: string; children?: ReactNode };
+
+export function EvidenceItem({ id, no, evidence, overlap, checkedAt, children }: Props) {
   const { relation, review, locator, url, provider, versionNo, fetchedAt } = evidence;
   const link = safeLink(url);
   const checked = review && review.finding !== 'UNCHECKED' ? review : null;
   return (
     <li className={`flex min-w-0 flex-col gap-2 border-l-4 pl-3 wrap-anywhere ${isRefuting(evidence) ? 'border-danger' : 'border-line'}`}>
-      <p className="flex flex-wrap gap-2">
+      <p className="flex flex-wrap items-center gap-2">
+        <span id={id} tabIndex={-1} className="scroll-mt-4 text-sm font-semibold">근거 {no}</span>
         {isRefuting(evidence) && <span className={dangerBadge}>반박 근거</span>}
         {isSettled(evidence) && <span className={badge}>반박으로 제출됨, 검토 결과 다름</span>}
         {problemsOf(evidence, checkedAt).map((problem) => <span key={problem} className={dangerBadge}>{problem}</span>)}
@@ -94,6 +98,7 @@ export function EvidenceItem({ evidence, overlap, checkedAt }: { evidence: Evide
             : checked && '기한 없음',
         ]}
       />
+      {children}
     </li>
   );
 }

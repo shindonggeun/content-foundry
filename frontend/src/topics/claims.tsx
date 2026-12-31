@@ -6,6 +6,8 @@ import { Meta } from '@/components/meta';
 import { openFile } from '@/components/sound-parts';
 import { alertBox, badge, button, dangerBadge, rows, section, sectionHeading } from '@/components/styles';
 import { EvidenceItem, isRefuting, isSettled, overlapOf, tally } from './evidence';
+import { ReviewSlot } from './review-form';
+import { ReviewPanel } from './review-panel';
 
 type Status = Claim['verificationStatus'];
 // 문제부터 보인다. 계약에 상태가 늘면 여기서 타입 검사가 실패한다
@@ -30,15 +32,18 @@ export function Claims({ research, hrefOf }: { research: ResearchRevision; hrefO
   const last = Math.max(0, Math.ceil(claims.length / SIZE) - 1);
   const first = page * SIZE;
 
-  function show(index: number) {
+  function show(index: number, evidence?: number) {
     // 다른 쪽에 있는 주장은 그린 뒤에야 초점을 받을 수 있다
     flushSync(() => setPage(Math.floor(index / SIZE)));
-    document.getElementById(`claim-${index + 1}`)?.focus();
+    const target = document.getElementById(evidence === undefined ? `claim-${index + 1}` : `claim-${index + 1}-evidence-${evidence + 1}`);
+    const folded = target?.closest('details');
+    if (folded) folded.open = true;
+    target?.focus();
   }
 
   return (
     <>
-      <Summary claims={claims} onShow={show} />
+      <Summary claims={claims} onShow={(index) => show(index)} />
       <Omitted research={research} hrefOf={hrefOf} />
       <section aria-label="주장 목록" className={section}>
         <h2 className={sectionHeading}>주장 {claims.length}개</h2>
@@ -56,6 +61,7 @@ export function Claims({ research, hrefOf }: { research: ResearchRevision; hrefO
           </nav>
         )}
       </section>
+      <ReviewPanel onShow={show} />
     </>
   );
 }
@@ -142,7 +148,7 @@ function Omitted({ research, hrefOf }: { research: ResearchRevision; hrefOf: (re
 }
 
 function ClaimItem({ no, claim, checkedAt }: { no: number; claim: Claim; checkedAt: string }) {
-  const { statement, scope, type, verificationStatus, evidence } = claim;
+  const { claimId, statement, scope, type, verificationStatus, evidence } = claim;
   const { name, about, problem } = STATUSES[verificationStatus];
   const numbered = evidence.map((item, index) => ({ item, index }));
   const refuting = numbered.filter(({ item }) => isRefuting(item));
@@ -151,7 +157,10 @@ function ClaimItem({ no, claim, checkedAt }: { no: number; claim: Claim; checked
   const shown = [...refuting, ...settled, ...others.slice(0, FOLD_AFTER)];
   const folded = others.slice(FOLD_AFTER);
   const list = (items: typeof numbered) => items.map(({ item, index }) => (
-    <EvidenceItem key={index} evidence={item} overlap={overlapOf(item, evidence)} checkedAt={checkedAt} />
+    <EvidenceItem key={index} id={`claim-${no}-evidence-${index + 1}`} no={index + 1} evidence={item}
+      overlap={overlapOf(item, evidence)} checkedAt={checkedAt}>
+      <ReviewSlot claimId={claimId} claimNo={no} index={index} evidence={item} />
+    </EvidenceItem>
   ));
   return (
     <li className="flex min-w-0 flex-col gap-3 py-5 wrap-anywhere">
