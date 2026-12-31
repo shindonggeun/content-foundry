@@ -95,3 +95,11 @@ ADR-001~005는 v3.0에서 이어졌고 ADR-006, ADR-007은 v4.0에서 추가됐�
 2026-12-29 채택. GitHub 저장소·Git common directory·로컬 사용자로 범위를 정하고, SQLite에 감독 세대와 운영 기록을 둔다. 세션 ID는 호출한 Codex 런타임에서 읽는다. 기존 대화나 최신 세션 목록 없이 인수할 수 있다. 별도 스케줄러는 동일 범위의 OS 잠금과 세대를 검사한다. 운영에서는 이 장부를 사용하는 명령으로 배정과 머지를 실행한다.
 
 외부 요청의 대상과 세대를 DB에 먼저 커밋한다. OS 잠금 해제 뒤 미완료 요청은 `UNKNOWN`으로 복구하고 원격 증거를 대조하기 전 동일 작업을 다시 보내지 않는다. 등록과 실행 시작을 분리하고, 인수할 때 Cloud 작업자의 기존 ID와 작업을 보존한다. 운영을 되돌릴 때는 감독의 `stop`으로 예약 효과를 먼저 정지하고 장부와 외부 요청 증거를 보존한다. [운영 절차](codex-cloud-supervisor.md) · [검증 계획](verification-plan.md#codex-cloud-감독-인계)
+
+## Antigravity Remote Agents 환경·라우팅·감독 연동 (#316~#319)
+
+2026-12-31 채택. 기존 Codex Cloud와 Claude Code on the Web 운영, 스킬, 서브에이전트, 제품 코드·계약·마이그레이션을 그대로 유지하면서 Google Antigravity CLI(`agy`) 및 Remote Agents 지원을 추가한다.
+
+- **환경 초기화 분리**: 저장소 `.agents/environment.json`이 `bash scripts/setup-antigravity.sh`(공통 `setup-common.sh` + `verify-environment.sh`)를 실행한다. Project Settings의 Setup script는 중복 실행을 막기 위해 비워 두는 것을 기본으로 하며, Codex·Claude는 `.agents/environment.json`을 자동 실행하지 않는다.
+- **스킬 동기화와 공식 서브에이전트 제약**: `scripts/sync_codex_skills.py`의 기존 명령과 `.codex/agents/*.toml` 출력을 바이트 단위로 유지하면서 `.agents/agents/*.md`(공식 frontmatter `model: pro|flash|inherit`, `subagent: true`, `mainAgent: false`, 재귀 위임 도구 제외)와 공급자 공용 `.agents/skills/*/SKILL.md`를 생성하고 `.agents/environment.json`·`cloud-supervisor/SKILL.md`를 보호한다. 미확인 실제 모델·추론 강도는 임의 필드로 가정하지 않고 `UNCONFIRMED`로 구분한다.
+- **공유 감독 장부와 Cloud-Only**: `scripts/antigravity_cloud_supervisor.py`는 기존 `cloud_supervisor_state.py`의 SQLite 장부·OS 잠금·권한 세대·`job`·`effect` 테이블을 공유해 공급자 간 이슈·소유 경로 중복과 동시 자동 예약을 차단한다. `--remote-agent --print` 미지원 제약을 준수해 비대화형 우회나 로컬 개발 워커 자동 실행을 금지하고, `agy usage --json` 기반 운영 모드(`NORMAL`/`CONSERVE`/`CRITICAL`/`UNKNOWN`)와 선택 플러그인 비차단 원칙을 적용한다. 향후 전역 `agent-supervisor` 연동을 위한 최소 교환 계약은 `scripts/supervisor_provider_contract.py`에 둔다. [환경 문서](antigravity-environment.md) · [역할·라우팅](antigravity-agents.md) · [감독·사용량·플러그인](antigravity-cloud-supervisor.md)

@@ -1016,6 +1016,23 @@ P2-51~52. V35로 근거 승인을 남길 자리를 만들고 해시 `approval-ev
 | EvidenceApprovalTest | 승인 대상의 값을 하나씩 바꾸면 해시가 달라지고, 따로 계산한 기준값과 같다. 지지되지 않은 사실 주장과 반증된 주장을 막는다 |
 | 미실행 | 공유 DB에 V35 적용, 운영 자료에서 잠금 시간 |
 
+## 2026-12-31 · Antigravity Remote Agents 환경·라우팅·감독·사용량 정책 (#316~#319)
+
+기준 `origin/main` `43e56ad`, 격리 워크트리 `feat/infra/316-antigravity-remote-agents`. 제품 코드(`backend/`, `frontend/`, `workers/`, `contracts/`)와 기존 Codex·Claude 설정을 변경하지 않고 Antigravity Remote Agents 초기화·검증, 스킬·모델·서브에이전트 라우팅, 공유 장부 기반 감독, 사용량 정책과 플러그인 검증을 추가했다.
+
+| 검증 | 구분 | 결과 |
+| --- | --- | --- |
+| `agy --version`, `agy --help`, `agy models`, `agy usage --json`, `agy plugin list --json`, `agy mcp list` | 로컬 `agy 1.6.7` 실측 | 버전 `1.6.7`, 모델 23개(Carbon `low/medium/high`, Neon/Helium/Hydrogen `low~xhigh`, Orchestrator 2종, Claude 6종), `usage --json` 공유 Gemini 그룹 스키마, 로컬 플러그인(`context7` 1.0.1, `tokeneconomizer` 0.1.0) 및 로컬 stdio MCP(`context-mode`) 확인 |
+| `python -B -X utf8 scripts/antigravity_cloud_supervisor.py capabilities` | 로컬 `agy 1.6.7` 실측 | CLI 능력 매트릭스(`--remote-agent` 지원, `--remote-agent --print` 미지원) JSON 출력 정상 |
+| `python -B -X utf8 scripts/sync_codex_skills.py` (2회) 및 `--check` | 저장소 동기화 | 통과. `.codex/agents/*.toml` 11개 바이트 동일 유지, `.agents/agents/*.md` 11개 생성, `.agents/environment.json`·`cloud-supervisor/SKILL.md` 보존 |
+| `python -B -X utf8 -m unittest discover -s scripts -p "test_antigravity_environment.py"` | 합성 원격 환경 | 5건 통과(2회 멱등 초기화, Java 21 누락, `npm ci` 실패, Docker/FFmpeg/gh 선택 결손 `DEGRADED_OPTIONAL`, 비밀값 비노출, Codex/Claude 미간섭) |
+| `python -B -X utf8 -m unittest discover -s scripts -p "test_antigravity_routing.py"` | 단위·동기화 | 8건 통과(런타임 분리, T0~T3 라우팅, 2회 실패 근거 상향 및 XHigh 승인 차단, 미지원 모델 처리, 재귀 금지, `.agents/agents/*.md` 공식 frontmatter 검증) |
+| `python -B -X utf8 -m unittest discover -s scripts -p "test_antigravity_cloud_supervisor.py"` | 단위·공유 장부 | 11건 통과(headless 원격 차단, 프로젝트 불일치·기본 프로젝트 폴백 차단, 비 Remote Agents 차단, 미검증·사용 중 슬롯 차단, Codex↔AGY 중복 이슈·소유 경로 충돌 차단, `agy:jobs` 격리, `complete_slot` 소유권·미확정 요청 보호, 인계 경합 `STALE_OWNER`, 응답 유실 `UNKNOWN` 동시성 반영, 환경 변경 시 `WORKING` 보존, 동시 스케줄러 차단, 셸 인자 검증, 권한 검증 포함 변화 시 보고·전역 교환 필드) |
+| `python -B -X utf8 -m unittest discover -s scripts -p "test_antigravity_usage_plugins.py"` | 단위·fixture | 8건 통과(40%/15% 경계, 주간 누락, 공유 Gemini 그룹, 실패·노후 `UNKNOWN` + 평탄화된 이전 관측 유지, NaN/비정상 JSON 안전 차단, 기본 2/여유 3/고성능 1 동시성, XHigh·유료 크레딧 승인, 필수 보안 검토 하향 금지, 플러그인 로컬 vs 원격 상태 구분 및 선택 플러그인 비차단) |
+| `python -B -X utf8 -m unittest discover -s scripts -p "test_codex_cloud_supervisor.py"` | 기존 Codex 회귀 | 34건 통과(총 66건 통과, 실패·건너뜀 0건) |
+| 보안·diff 최종 검토 (`research` 리뷰어) | 읽기 전용 검토 | CRITICAL 0건. 발견된 HIGH 1건(Codex `job` 테이블 교차 상태 어긋남)과 MEDIUM 6건(`complete_slot` 보호, `previous_observation` 중첩, 배정 시점 노후 사용량/`UNKNOWN` 슬롯 동시성, 명령 셸 이스케이프, `report --only-if-changed` 권한 검증, 누락 CLI 옵션)을 모두 수정 후 재검증 완료 |
+| 미실행 | 실제 Remote Agents 계정·원격 대화 | 실제 Google 관리 Remote Agents 컨테이너에서의 `.agents/environment.json`·`/env-setup` 실행, GitHub OAuth·Context7 원격 `/plugin list` 실호출, 신규 원격 세션 간 지속성은 사용자 승인 후 실제 원격 세션에서 실측 필요 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

@@ -1,0 +1,221 @@
+provider: antigravity
+version: 1
+source_of_truth: docs/antigravity-agents.md
+agents_dir: .agents/agents
+skills_dir: .agents/skills
+environment_file: .agents/environment.json
+observed_cli_version: "1.6.7"
+supported_models:
+  carbon:
+    family: Gemini Carbon
+    efforts: [low, medium, high]
+    model_ids:
+      low: gemini-4-carbon-low
+      medium: gemini-4-carbon-medium
+      high: gemini-4-carbon-high
+  neon:
+    family: Gemini Neon
+    efforts: [low, medium, high, xhigh]
+    model_ids:
+      low: gemini-4-neon-low
+      medium: gemini-4-neon-medium
+      high: gemini-4-neon-high
+      xhigh: gemini-4-neon-xhigh
+  helium:
+    family: Gemini Helium
+    efforts: [low, medium, high, xhigh]
+    model_ids:
+      low: gemini-helium-low
+      medium: gemini-helium-medium
+      high: gemini-helium-high
+      xhigh: gemini-helium-xhigh
+  hydrogen:
+    family: Gemini Hydrogen
+    efforts: [low, medium, high, xhigh]
+    model_ids:
+      low: gemini-4-hydrogen-low
+      medium: gemini-4-hydrogen-medium
+      high: gemini-4-hydrogen-high
+      xhigh: gemini-4-hydrogen-xhigh
+tiers:
+  ARCHITECTURE:
+    family: carbon
+    default_effort: high
+    model_id: gemini-4-carbon-high
+    subagent_model_tier: pro
+    notes: "복잡한 아키텍처·경계·계약 설계 기본 선호 모델. 구현은 Neon 또는 Helium에 위임."
+  CORE:
+    family: neon
+    default_effort: high
+    low_risk_effort: medium
+    model_id: gemini-4-neon-high
+    low_risk_model_id: gemini-4-neon-medium
+    approval_only_effort: xhigh
+    approval_only_model_id: gemini-4-neon-xhigh
+    subagent_model_tier: pro
+    notes: "치명 버그·정합성·Kafka·동시성·보안·승인·비용·발행 핵심 로직. xhigh는 기본 비활성화(승인 필수)."
+  STANDARD:
+    family: helium
+    default_effort: medium
+    downgrade_effort: low
+    escalation_effort: high
+    model_id: gemini-helium-medium
+    subagent_model_tier: flash
+    notes: "일반 백엔드·프론트엔드·렌더 워커·테스트·일반 리뷰 기본 모델."
+  FAST:
+    family: hydrogen
+    default_effort: low
+    fallback_family: helium
+    fallback_model_id: gemini-helium-low
+    model_id: gemini-4-hydrogen-low
+    subagent_model_tier: flash
+    notes: "탐색·Git/gh·단순 반복 작업. 결정론적 CLI/스크립트 우선. 필요 시 Helium Low로 대체 가능."
+complexity_routing:
+  T0:
+    tier: FAST
+    family: hydrogen
+    effort: low
+    fallback_family: helium
+    fallback_effort: low
+  T1:
+    tier: STANDARD
+    family: helium
+    effort: medium
+  T2:
+    tier: STANDARD
+    family: helium
+    effort: medium
+    escalation_effort: high
+    review_required: true
+  T2_HIGH_RISK:
+    tier: CORE
+    family: neon
+    effort: medium
+    escalation_effort: high
+    review_required: true
+  T3_DESIGN:
+    tier: ARCHITECTURE
+    family: carbon
+    effort: high
+    review_required: true
+  T3_CORE_IMPL:
+    tier: CORE
+    family: neon
+    effort: high
+    review_required: true
+  T3_GENERAL_IMPL:
+    tier: STANDARD
+    family: helium
+    effort: medium
+    review_required: true
+escalation:
+  repeat_failure_threshold: 2
+  require_reproduction_evidence: true
+  max_escalations: 2
+  auto_xhigh: false
+  xhigh_requires_user_approval: true
+  forbid_recursive_agents: true
+  max_subagents_per_session: 2
+builtin_orchestrator:
+  distinct_from_project_skill: true
+  avoid_duplicate_full_design: true
+  presets:
+    general_composite:
+      preset_id: gemini-pro-orchestrator-neon
+      preferred_planner: { family: neon, effort: medium }
+      preferred_executor: { family: helium, effort: medium }
+    complex_architecture:
+      preset_id: gemini-pro-orchestrator
+      preferred_planner: { family: carbon, effort: high }
+      preferred_executor: { family: helium, effort: medium }
+    core_business_logic:
+      preset_id: gemini-pro-orchestrator-neon
+      preferred_planner: { family: neon, effort: high }
+      preferred_executor: { family: helium, effort: medium, core_fallback: neon }
+  custom_selection_supported_surfaces:
+    - ANTIGRAVITY_LOCAL
+    - ANTIGRAVITY_REMOTE_AGENTS_PERSONAL
+  unsupported_custom_surfaces:
+    - ANTIGRAVITY_REMOTE_AGENTS_BUSINESS
+    - ANTIGRAVITY_REMOTE_AGENTS_ENTERPRISE
+roles:
+  architect:
+    requested_family: carbon
+    requested_effort: high
+    requested_model: gemini-4-carbon-high
+    subagent_model_tier: pro
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  explorer:
+    requested_family: hydrogen
+    requested_effort: low
+    requested_model: gemini-4-hydrogen-low
+    subagent_model_tier: flash
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  be-executor:
+    requested_family: helium
+    requested_effort: medium
+    requested_model: gemini-helium-medium
+    high_risk_model: gemini-4-neon-high
+    subagent_model_tier: flash
+    access: write
+    tools: [read_file, write_file, edit_file, run_command, send_message]
+  be-hexagonal-reviewer:
+    requested_family: helium
+    requested_effort: medium
+    requested_model: gemini-helium-medium
+    subagent_model_tier: flash
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  be-db-reviewer:
+    requested_family: neon
+    requested_effort: high
+    low_risk_effort: medium
+    requested_model: gemini-4-neon-high
+    subagent_model_tier: pro
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  be-security-reviewer:
+    requested_family: neon
+    requested_effort: high
+    requested_model: gemini-4-neon-high
+    subagent_model_tier: pro
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  be-workflow-reviewer:
+    requested_family: neon
+    requested_effort: high
+    requested_model: gemini-4-neon-high
+    subagent_model_tier: pro
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  fe-implementer:
+    requested_family: helium
+    requested_effort: medium
+    requested_model: gemini-helium-medium
+    subagent_model_tier: flash
+    access: write
+    tools: [read_file, write_file, edit_file, run_command, send_message]
+  fe-reviewer:
+    requested_family: helium
+    requested_effort: medium
+    requested_model: gemini-helium-medium
+    subagent_model_tier: flash
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  reviewer:
+    requested_family: helium
+    requested_effort: medium
+    requested_model: gemini-helium-medium
+    high_risk_model: gemini-4-neon-high
+    subagent_model_tier: flash
+    access: read-only
+    tools: [read_file, run_command, send_message]
+  git-ops:
+    requested_family: hydrogen
+    requested_effort: low
+    requested_model: gemini-4-hydrogen-low
+    subagent_model_tier: flash
+    access: git-gh-only
+    tools: [read_file, write_file, run_command, send_message]

@@ -1,0 +1,37 @@
+provider: claude
+version: 1
+source_of_truth: docs/claude-agents.md
+agents_dir: .claude/agents
+skills_dir: .claude/skills
+auto_runs_antigravity_environment_json: false
+tiers:
+  ARCHITECTURE:
+    model: fable
+    effort: xhigh
+    max_effort: max
+  CORE:
+    model: opus
+    effort: high
+    low_risk_t2_effort: medium
+    t3_effort: xhigh
+    max_effort: max
+  STANDARD:
+    model: sonnet
+    effort: medium
+    escalation_effort: high
+  FAST:
+    model: haiku
+    effort: low
+    search_effort: medium
+roles:
+  architect: { tier: ARCHITECTURE, model: fable, effort: xhigh, access: read-only }
+  explorer: { tier: FAST, model: haiku, effort: medium, access: read-only }
+  git-ops: { tier: FAST, model: haiku, effort: low, access: git-gh-only }
+  be-executor: { tier: CORE, model: opus, effort: high, access: write }
+  be-hexagonal-reviewer: { tier: CORE, model: opus, effort: high, access: read-only }
+  be-db-reviewer: { tier: CORE, model: opus, effort: high, access: read-only }
+  be-security-reviewer: { tier: CORE, model: opus, effort: high, access: read-only }
+  be-workflow-reviewer: { tier: CORE, model: opus, effort: high, access: read-only }
+  fe-implementer: { tier: CORE, model: opus, effort: high, access: write }
+  fe-reviewer: { tier: CORE, model: opus, effort: high, access: read-only }
+  reviewer: { tier: CORE, model: opus, effort: high, access: read-only }

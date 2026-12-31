@@ -1,6 +1,7 @@
 # 설계 문서 지도
 
 - [Codex 스킬과 역할](codex-agents.md) 및 [Cloud 감독 인계·복구](codex-cloud-supervisor.md)
+- [Antigravity 스킬·모델 라우팅](antigravity-agents.md), [Remote Agents 환경 초기화](antigravity-environment.md) 및 [Antigravity 감독·사용량·플러그인 운영](antigravity-cloud-supervisor.md)
 
 ## 기준 자료
 
