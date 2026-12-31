@@ -215,10 +215,21 @@ export function ScriptSourceReview(props: ReviewProps) {
   return <Review key={`${props.target.contentId}:${props.conversation.conversationId}:${props.answer.messageId}`} {...props} />;
 }
 
-function ScriptReferences({ target, conversation }: Pick<ReviewProps, 'target' | 'conversation'>) {
+type ReferenceProps = { target: Content; conversation?: Conversation };
+
+export function ScriptReferences({ target, conversation }: ReferenceProps) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className={button} aria-expanded={open}
+      onClick={() => setOpen(!open)}>이전 요청과 양식 참고</button>
+    {open && <ReferenceMaterials key={`${target.channelId}:${target.contentId}`} target={target} conversation={conversation} />}
+  </>;
+}
+
+function ReferenceMaterials({ target, conversation }: ReferenceProps) {
   const { user } = useSession();
   const { channelId, contentId } = target;
-  const [conversationId, setConversationId] = useState(conversation.conversationId);
+  const [conversationId, setConversationId] = useState(conversation?.conversationId ?? '');
   const [templateId, setTemplateId] = useState('');
   const list = useInfiniteQuery({
     queryKey: ['script-reference-conversations', user.userId, channelId, contentId],
@@ -226,7 +237,8 @@ function ScriptReferences({ target, conversation }: Pick<ReviewProps, 'target' |
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor,
   });
-  const choices = new Map([[conversation.conversationId, conversation]]);
+  const choices = new Map<string, Conversation>();
+  if (conversation && belongsToTarget(conversation, target)) choices.set(conversation.conversationId, conversation);
   if (list.isFetchedAfterMount && !list.error) {
     for (const item of list.data?.pages.flatMap(page => page.items) ?? []) {
       if (belongsToTarget(item, target)) choices.set(item.conversationId, item);
@@ -250,7 +262,9 @@ function ScriptReferences({ target, conversation }: Pick<ReviewProps, 'target' |
   const template = detail.data;
 
   return <div className="flex min-w-0 flex-col gap-3 rounded-lg bg-surface p-3">
-    <p className="text-sm text-muted">참고 자료를 바꿔도 편집한 대본과 저장할 답변 출처는 그대로 유지됩니다.</p>
+    <p className="text-sm text-muted">{conversation
+      ? '참고 자료를 바꿔도 편집한 대본과 저장할 답변 출처는 그대로 유지됩니다.'
+      : '참고 자료를 열어도 붙여넣은 원문과 편집한 장면은 그대로 유지됩니다. 참고한 대화는 출처로 저장되지 않습니다.'}</p>
     <label>참고할 대화
       <select className={input} value={choices.has(conversationId) ? conversationId : ''}
         onChange={event => setConversationId(event.target.value)}>
@@ -261,6 +275,7 @@ function ScriptReferences({ target, conversation }: Pick<ReviewProps, 'target' |
       </select>
     </label>
     {list.error && <ErrorNotice error={list.error} />}
+    {list.isSuccess && !list.hasNextPage && !choices.size && <p>이 콘텐츠에 연결된 대화가 없습니다.</p>}
     {list.hasNextPage && <button className={button} disabled={list.isFetching}
       onClick={() => void list.fetchNextPage()}>참고 대화 더 보기</button>}
     {choices.has(conversationId) && <PreviousRequests key={conversationId} target={target} conversationId={conversationId} />}
@@ -328,7 +343,6 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
   const receiptKey = scope + '-receipt';
   const sending = useRef(false);
   const mounted = useRef(false);
-  const [references, setReferences] = useState(false);
   const [initialVersion] = useState(target.version);
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
@@ -436,9 +450,7 @@ function Review({ target, conversation, answer, onBack }: ReviewProps) {
       <summary className="cursor-pointer font-medium">답변 원문 보기</summary>
       <p className="mt-3 whitespace-pre-wrap wrap-anywhere">{answer.text}</p>
     </details>
-    <button type="button" className={button} aria-expanded={references}
-      onClick={() => setReferences(!references)}>이전 요청과 양식 참고</button>
-    {references && <ScriptReferences target={target} conversation={conversation} />}
+    <ScriptReferences target={target} conversation={conversation} />
     <ScenePreview result={edit} />
     <form className="flex min-w-0 flex-col gap-4" noValidate onSubmit={event => { event.preventDefault(); submit(); }}>
       <fieldset className="flex min-w-0 flex-col gap-4" disabled={readonly || save.isPending || unknown || !!saved}>
