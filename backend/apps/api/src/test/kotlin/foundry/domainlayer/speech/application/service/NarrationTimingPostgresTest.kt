@@ -19,6 +19,7 @@ import foundry.support.ReviewedScript
 import foundry.support.TestUser
 import foundry.support.addAsset
 import foundry.support.addMember
+import foundry.support.addNarrationVoice
 import foundry.support.addUser
 import foundry.support.assertError
 import foundry.support.audioTrack
@@ -173,27 +174,7 @@ class NarrationTimingPostgresTest @Autowired constructor(
     private fun voice(
         index: Int, durationMs: Int = 700, source: String = "MOCK", commercial: Boolean = false, rights: String = "NOT_PUBLISHABLE",
         voiceId: String = track.voiceId, channelId: UUID = channel,
-    ): UUID {
-        val (asset, line) = UUID.randomUUID() to track.lines[index]
-        jdbc.sql(
-            """
-            INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
-                                rights_status, status, expires_at, ready_at)
-            VALUES (?, ?, 'AUDIO', 'audio/wav', ?, ?, 1, ?, ?, ?, 'READY', now() + interval '1 day', now())
-            """,
-        ).params(asset, channelId, "channels/$channelId/assets/$asset/original.wav", "a".repeat(64), durationMs, source, rights).update()
-        jdbc.sql(
-            """
-            INSERT INTO narration_lines (id, channel_id, line_key, voice_id, provider, model, source_mode, commercial_use,
-                                         spoken_text, character_count, asset_id, duration_ms)
-            VALUES (?, ?, ?, ?, 'FAKE', 'fake', ?, ?, ?, ?, ?, ?)
-            """,
-        ).params(
-            UUID.randomUUID(), channelId, line.lineKey, voiceId, source, commercial, line.spokenText,
-            line.spokenText.codePointCount(0, line.spokenText.length), asset, durationMs,
-        ).update()
-        return asset
-    }
+    ): UUID = jdbc.addNarrationVoice(channelId, track.lines[index], voiceId, durationMs, source, commercial, rights)
 
     private fun newChannel(): UUID = UUID.randomUUID().also {
         jdbc.sql("INSERT INTO channels (id, slug, locale, zone_id) VALUES (?, ?, 'ko-KR', 'Asia/Seoul')").params(it, randomSlug()).update()

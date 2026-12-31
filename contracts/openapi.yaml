@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -3079,6 +3079,30 @@ paths:
           description: VERSION_CONFLICT, APPROVAL_STALE, CONTENT_STATE_CONFLICT 또는 IDEMPOTENCY_CONFLICT
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/revisions/{revisionId}/narration-plan:
+    get:
+      operationId: getNarrationPlan
+      tags: [contents]
+      summary: 현재 대본을 앱 음성으로 만들 때의 줄과 이미 있는 음성, 만들 수 없는 까닭
+      description: |
+        채널 멤버가 조회한다. 아무것도 저장하지 않고 승인하기 전에도 볼 수 있다. 현재 revision 이 아니면 404 다.
+        유효한 대본 승인이 있으면 그 승인에 고정한 음성 방식과 음색으로, 없으면 채널의 지금 제작 설정으로 계산한다.
+        problems 가 비어 있지 않으면 음성을 만들 수 없는 대본이고 lines 는 비어 있다. 규칙은 docs/contracts.md 의 줄 계획 조회에 있다.
+      x-phase: P3
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/RevisionId'
+      responses:
+        '200':
+          description: 지금 계산한 줄 계획
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NarrationPlan' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/revisions/{revisionId}/narration-jobs:
     post:
       operationId: startNarrationJobs
@@ -4206,6 +4230,55 @@ components:
           type: array
           maxItems: 500
           items: { $ref: '#/components/schemas/PronunciationEntry' }
+    NarrationPlan:
+      type: object
+      required: [revisionId, approved, voiceSource, voiceId, dictionaryVersion, trackId, problems, lines]
+      properties:
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        approved: { description: true 면 유효한 대본 승인에 고정한 음성 방식과 음색이고 false 면 다음 승인이 고정할 지금 설정이다, type: boolean }
+        voiceSource: { $ref: '#/components/schemas/VoiceSource' }
+        voiceId: { description: 고르지 않았으면 null. 장면 영상의 목소리를 써도 고른 적이 있으면 남아 있다, type: [string, 'null'] }
+        dictionaryVersion: { description: 계산에 쓴 가장 새 발음 사전의 버전. 저장한 적이 없으면 0 이다, type: integer, minimum: 0 }
+        trackId:
+          description: 이 승인으로 저장한 같은 줄 계획. 음성 작업을 접수한 적이 없거나 그 뒤에 사전이 읽는 문구를 바꿨으면 null
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        problems:
+          description: 앱 음성으로 만들 수 없는 까닭. 앞에서부터 100개까지다. 음성 방식이나 음색이 문제면 그것만 답한다. 비어 있으면 줄로 나눌 수 있다
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/NarrationProblem' }
+        lines:
+          description: 영상에 나오는 순서다. problems 가 있으면 비어 있다
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/NarrationLine' }
+    NarrationProblem:
+      type: object
+      required: [sceneSeq, lineNo, reason]
+      properties:
+        sceneSeq: { description: 1부터 센 장면 번호. 대본 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
+        lineNo: { description: 그 장면 안에서 1부터 센 줄 번호. 장면 전체의 문제면 null, type: [integer, 'null'], minimum: 1 }
+        reason: { type: string }
+    NarrationLine:
+      type: object
+      required: [lineNo, sceneId, displayText, narrationText, spokenText, audio]
+      properties:
+        lineNo: { description: 대본 전체에서 1부터 센 순서, type: integer, minimum: 1 }
+        sceneId: { $ref: '#/components/schemas/Uuid' }
+        displayText: { description: 화면에 나오는 자막. 대본 그대로다, type: string }
+        narrationText: { description: 대본에 적은 읽을 문구, type: string }
+        spokenText: { description: 발음 사전을 적용해 실제로 읽을 문구, type: string }
+        audio:
+          description: 이 문구와 음색으로 이미 만든 음성. 없으면 null. 파일은 /api/v1/assets/{assetId}/content 로 듣는다
+          oneOf:
+            - type: object
+              required: [assetId, durationMs]
+              properties:
+                assetId: { $ref: '#/components/schemas/Uuid' }
+                durationMs: { type: integer, minimum: 1 }
+            - type: 'null'
     ChannelPage:
       type: object
       required: [items, nextCursor]

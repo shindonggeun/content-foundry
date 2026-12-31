@@ -215,7 +215,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
             val rejected = assertThrows(NarrationPlanRejectedException::class.java) { plan(revision) }
             assertEquals(listOf(NarrationProblem(null, null, reason)), rejected.problems)
         }
-        val source = "승인한 음성 방식이 장면 영상의 목소리입니다"
+        val source = "음성 방식이 장면 영상의 목소리입니다"
         changeVoice(null)
         assertRejected(approve(draft).first, source)
         changeVoice("fake-ko", VoiceSource.SCENE_VIDEO)
@@ -225,7 +225,7 @@ class NarrationPlanPostgresTest @Autowired constructor(
         changeVoice(null, VoiceSource.APP_SPEECH)
         val silent = edit(draft)
         decide(silent, no = 1, "APPROVE", jdbc.approvedSettings(channel) + ("voice_source" to "APP_SPEECH"))
-        assertRejected(silent, "승인에 음색이 없습니다")
+        assertRejected(silent, "음색을 고르지 않았습니다")
         assertTracks(0)
     }
 

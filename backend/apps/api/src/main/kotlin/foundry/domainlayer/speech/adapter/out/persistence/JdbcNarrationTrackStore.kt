@@ -42,9 +42,12 @@ class JdbcNarrationTrackStore(private val jdbc: JdbcClient) : NarrationTrackStor
             return track.id
         }
         // READ COMMITTED 라서 위에서 기다리는 동안 커밋된 행이 보인다
-        return jdbc.sql("SELECT id FROM narration_tracks WHERE channel_id = ? AND input_hash = ?")
-            .params(channelId, track.inputHash).query(UUID::class.java).single()
+        return checkNotNull(findId(channelId, track.inputHash))
     }
+
+    override fun findId(channelId: UUID, inputHash: String): UUID? = jdbc
+        .sql("SELECT id FROM narration_tracks WHERE channel_id = ? AND input_hash = ?")
+        .params(channelId, inputHash).query(UUID::class.java).optional().getOrNull()
 
     private fun insertLines(channelId: UUID, track: NarrationTrack) {
         val values = track.lines.flatMap {
