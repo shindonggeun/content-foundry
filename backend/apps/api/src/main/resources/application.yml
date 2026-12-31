@@ -218,5 +218,8 @@ foundry:
     # 작업 종류마다 동시에 실행하는 수. DB 연결은 종류마다 수락 1개와 자리당 2개(실행, heartbeat)까지 쓴다.
     # 자리나 종류를 늘리면 위의 maximum-pool-size 도 올린다
     slots: 1
+    # 받을 작업 종류를 쉼표로 적는다(예: RENDER_FINAL). 비어 있으면 handler 가 있는 모든 종류를 받는다.
+    # 모르는 종류이거나 그 종류의 handler 가 없으면 기동하지 않는다
+    types: ${WORKER_TYPES:}
     # 종료할 때 실행 중인 작업을 기다리는 시간. 구독을 멈추는 데 작업 종류마다 최대 10초가 먼저 걸린다
     shutdown-grace: 20s

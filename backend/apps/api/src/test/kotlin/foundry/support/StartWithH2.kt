@@ -1,11 +1,12 @@
 package foundry.support
 
 import foundry.ContentFoundryApplication
+import foundry.domainlayer.job.application.port.out.JobHandler
 import org.springframework.boot.builder.SpringApplicationBuilder
 import org.springframework.context.ConfigurableApplicationContext
 
-/** Docker 없이 [profiles] 역할로 앱을 띄운다. 테이블과 브로커가 없다. */
-fun startWithH2(profiles: String, vararg args: String): ConfigurableApplicationContext {
+/** Docker 없이 [profiles] 역할로 앱을 띄운다. 테이블과 브로커가 없다. [handler] 는 운영의 handler 에 더한다. */
+fun startWithH2(profiles: String, vararg args: String, handler: JobHandler? = null): ConfigurableApplicationContext {
     val defaults = listOf(
         "--DB_URL=jdbc:h2:mem:role;MODE=PostgreSQL",
         "--DB_USERNAME=sa",
@@ -19,6 +20,7 @@ fun startWithH2(profiles: String, vararg args: String): ConfigurableApplicationC
         // 연결할 브로커가 없고 H2 에는 테이블이 없다. relay, 복구, 푸시, 소재 예약은 첫 주기를 기다리는 동안 끝난다
         "--KAFKA_BOOTSTRAP_SERVERS=127.0.0.1:1",
         "--KAFKA_ENV=test",
+        "--WORKER_TYPES=",
         "--foundry.relay.poll-interval=1h",
         "--foundry.recovery.poll-interval=1h",
         "--foundry.recovery.join-interval=1h",
@@ -41,5 +43,7 @@ fun startWithH2(profiles: String, vararg args: String): ConfigurableApplicationC
     )
     // 같은 이름을 두 번 넘기면 쉼표로 합쳐지므로 뒤의 값만 남긴다
     val merged = (defaults + args).associateBy { it.substringBefore('=') }.values
-    return SpringApplicationBuilder(ContentFoundryApplication::class.java).run(*merged.toTypedArray())
+    return SpringApplicationBuilder(ContentFoundryApplication::class.java)
+        .initializers({ if (handler != null) it.beanFactory.registerSingleton("jobHandler", handler) })
+        .run(*merged.toTypedArray())
 }
