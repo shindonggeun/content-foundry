@@ -150,6 +150,8 @@ class DispatchEnvelopeTest @Autowired constructor(private val json: JsonMapper) 
         val job = job(JobType.TOPIC_RESEARCH).copy(topic = topic)
         val body = json.writeValueAsString(EventEnvelope.requested(job, job.createdAt))
         assertEquals(job.id, json.readJobCommand(body, JobType.TOPIC_RESEARCH).jobId)
+        val result = EventEnvelope.result(job.copy(status = JobStatus.SUCCEEDED), causationId = null)
+        assertEquals(result.eventId, json.readWorkflowEvent(json.writeValueAsString(result)).eventId)
         val broken = mapOf(
             body.replace("\"topicId\":\"${topic.id}\"", "\"topicId\":null") to "topicId",
             body.replace("\"topicId\":\"${topic.id}\"", "\"topicId\":\"${job.channelId}\"") to "aggregateId",

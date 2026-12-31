@@ -95,6 +95,8 @@ class JobListPostgresTest @Autowired constructor(
         assertEquals(listOf("${current.id}"), list("status=READY&contentId=${script.content}").ids())
         assertEquals(emptyList<String>(), list("status=FAILED").ids())
         assertEquals(emptyList<String>(), list("contentId=${UUID.randomUUID()}").ids())
+        // 콘텐츠의 작업은 그 콘텐츠의 주제로 거르면 나오지 않는다
+        assertEquals(emptyList<String>(), list("topicId=${script.topic}").ids())
 
         val items = list().items().associateBy { it["jobId"].asString() }
         fun target(id: UUID) = listOf("subjectType", "contentId", "revisionId").map { name ->

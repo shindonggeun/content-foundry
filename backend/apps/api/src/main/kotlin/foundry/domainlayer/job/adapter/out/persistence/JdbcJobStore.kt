@@ -257,9 +257,13 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
     override fun hasUnfinished(channelId: UUID, topicId: UUID, type: JobType): Boolean = jdbc
         .sql(
             """
-            SELECT EXISTS (SELECT 1 FROM jobs
-                WHERE channel_id = :channelId AND topic_id = :topicId AND type = :type
-                  AND status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED'))
+            SELECT EXISTS (SELECT 1 FROM jobs j
+                WHERE j.channel_id = :channelId AND j.topic_id = :topicId AND j.type = :type
+                  AND (j.status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
+                       -- next_run_at 은 실행 중에 취소했으면 앞 lease 의 끝이고, 재시도를 기다리다 취소했으면 그 예정 시각이다
+                       OR j.status = 'CANCELLED' AND j.next_run_at > clock_timestamp()
+                          AND (SELECT a.outcome FROM job_attempts a WHERE a.job_id = j.id
+                               ORDER BY a.attempt_no DESC LIMIT 1) = 'CANCELLED'))
             """,
         )
         .param("channelId", channelId)

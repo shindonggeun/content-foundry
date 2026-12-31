@@ -490,14 +490,16 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 ### 조사 작업을 켜기 전에
 
+스위치와 관계없이 새 버전의 API가 V41을 적용한다. `jobs`의 읽기와 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
+
 아직 켜지 않는다. `TOPIC_RESEARCH`를 실행할 handler가 없어, API에 `RESEARCH_JOB_ACCEPT=true`를 적으면 접수한 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. handler가 생기면 아래 순서로 켠다.
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 이 종류를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않는다.
-3. handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
+3. 회차, 주제의 상태, 근거 승인을 [다시 확인하는](workflow-design.md#지금-구현된-범위) handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다.
 4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
 
-끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있고 취소할 수 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 취소한다. 이전 API는 이 종류의 작업 조회와 취소를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
+끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
 
 ### 작업 역할 되돌리기
 

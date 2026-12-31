@@ -283,10 +283,10 @@
 | `RESOURCE_NOT_FOUND` | 404 | 자원이 없거나, 호출자가 그 채널의 멤버가 아님 |
 | `VALIDATION_FAILED` | 400 | 요청 형식 불일치 |
 | `UNPROCESSABLE_REQUEST` | 422 | 형식은 맞지만 업무 규칙상 처리할 수 없는 입력. 이미 쓰는 채널 `slug` 포함 |
-| `VERSION_CONFLICT` | 409 | `If-Match`로 보낸 버전이 지금과 다름 |
+| `VERSION_CONFLICT` | 409 | `If-Match`나 조사 작업의 본문(`subjectVersion`)으로 보낸 버전이 지금과 다름 |
 | `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이나 최근 조사 회차가 아니거나 버전, 해시, 함께 보낸 제작 설정의 버전이 지금과 다름. 그사이 내린 다른 근거 결정을 보지 못함. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
-| `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
+| `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 이 환경이 받지 않는 작업의 접수. 끝나지 않은 조사 작업이 있는 주제의 접수와 `REDISPATCH`. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
 | `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
@@ -850,7 +850,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
 2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
 3. 가장 최근 회차가 아니면 409 `VERSION_CONFLICT`다.
-4. 이 주제에 끝나지 않은 조사 작업이 있으면 409 `JOB_STATE_CONFLICT`다. `NEEDS_RECONCILIATION`이나 `BLOCKED`처럼 사람을 기다리는 작업도 끝나지 않은 것이다.
+4. 이 주제에 끝나지 않은 조사 작업이 있으면 409 `JOB_STATE_CONFLICT`다. `NEEDS_RECONCILIATION`이나 `BLOCKED`처럼 사람을 기다리는 작업도 끝나지 않은 것이다. 실행 중에 취소한 작업은 `ABANDON`으로 닫아도 앞의 lease가 끝날 때까지(최대 60초) 끝나지 않은 것으로 본다. 그동안 앞의 실행이 요청을 보낼 수 있다.
 5. `HOLD`나 `REJECTED` 주제이거나 가장 최근 회차의 근거 승인이 유효하면 422(`topicId`)다. 승인한 근거를 다시 조사하려면 먼저 [반려](#근거-승인)로 거둔다. 이미 무효가 된 승인은 막지 않는다.
 6. 제작을 정지했으면 409 `JOB_STATE_CONFLICT`, 보관한 채널이면 409 `CONTENT_STATE_CONFLICT`다.
 
@@ -858,6 +858,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - 접수는 주제의 상태를 바꾸지 않고 조사 회차도 만들지 않는다. 주제 승인도 요구하지 않는다([ADR-027](decisions.md)).
 - `SUCCEEDED`, `FAILED`, `CANCELLED`로 끝났으면 다른 키로 다시 접수한다. 실패한 작업을 둔 채 새로 접수했으면, 새 작업이 끝날 때까지 앞 작업의 `REDISPATCH`는 409 `JOB_STATE_CONFLICT`다.
 - 외부 효과가 있는 작업이라 `retry`는 받지 않는다. 실패한 작업은 OWNER가 [`reconcile`](workflow-design.md#사람이-하는-재처리)로 연다.
+- 접수할 때 본 조건은 그 뒤에 바뀔 수 있다. 접수한 작업이 있어도 근거를 승인하거나 소재 후보를 제외해 주제가 `REJECTED`가 될 수 있고, `REDISPATCH`는 회차와 승인을 다시 보지 않는다. 결과를 저장하는 쪽이 다시 확인한다([워크플로 설계](workflow-design.md#지금-구현된-범위)).
 - 진행은 [작업 조회](#작업-조회)의 `topicId`로 본다.
 
 ## Kafka envelope
