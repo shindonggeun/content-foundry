@@ -30,6 +30,7 @@ const REVISION = `${CONTENT}/revisions/3`;
 const JOBS = `GET /api/v1/channels/${CHANNEL_ID}/jobs?contentId=${CONTENT_ID}`;
 const APPROVE = `POST /api/v1/contents/${CONTENT_ID}/first-approvals`;
 const LABEL = '1차 확인 승인하고 제작 시작';
+const OFF = '이 환경은 지금 접수를 받지 않아 승인할 수 없습니다. 서버 관리자가 켠 뒤 다시 읽으세요.';
 const ALL = { topic: true, script: true, production: true };
 const bytes = (assetId: string) => `GET /api/v1/assets/${assetId}/content`;
 
@@ -52,6 +53,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     const { production, jobs: [job], state, made, approved, evidence } = server;
     if (!job) return null;
     const valid = production!.evidence === evidence.approvalId && Object.values(approved).every(Boolean);
+    // 앱 음성만 바뀌면 앞의 제작은 유효한 채로 남는다
     return { productionId: uuid(600), productionNo: production!.no, valid, finished: made || state === 'REVIEW_REQUIRED', jobId: job.jobId, jobStatus: job.status };
   };
   const review = () => {
@@ -61,7 +63,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
       topic: { ...target(TOPIC_ID, 1, server.topicHash, server.approved.topic, 1), title: server.title, brief: server.brief },
       evidence: { ...target(TOPIC_ID, server.round, hash(`${server.round}`), true, 2), approvalId: server.evidence.approvalId },
       script: target(revisionId, 3, server.scriptHash, server.approved.script, 3),
-      production: target(revisionId, 3, hash(`d${server.clips.map((clip) => clip?.slice(-2)).join('')}`), server.approved.production, 4),
+      production: target(revisionId, 3, hash(`d${server.clips.map((clip) => clip?.slice(-2)).join('')}${server.revoiced ? 'e' : ''}`), server.approved.production && !server.revoiced, 4),
       productionSettingsVersion: server.settings, voiceSource: server.voiceSource, captionPresetId: 'caption-bold-01',
       scenes: revision().scenes.map(({ sceneId, seq }, index) => {
         const assetId = server.clips[index]!;
@@ -92,12 +94,13 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
   server.accept = (init) => {
     const last = current();
     const { jobs, state } = server;
-    const reused = !!last?.valid && !last.finished;
-    if (!last?.valid || state === 'ASSETS_PENDING' || !(last.finished || MOVING.includes(last.jobStatus))) {
+    const same = !!last?.valid && !server.revoiced;
+    const reused = same && !last.finished;
+    if (!same || state === 'ASSETS_PENDING' || !(last.finished || MOVING.includes(last.jobStatus))) {
       if (!server.enabled) return failure(409, 'JOB_STATE_CONFLICT');
       const cancelled = jobs.map((job) => (MOVING.includes(job.status) ? { ...job, status: 'CANCELLED' as const } : job));
       if (last && !reused) server.production = { no: last.productionNo + 1, evidence: server.evidence.approvalId };
-      Object.assign(server, { approved: { ...ALL }, state: 'RENDER_READY', made: false, jobs: [render(jobs.length + 1, 'READY'), ...cancelled] });
+      Object.assign(server, { approved: { ...ALL }, state: 'RENDER_READY', made: false, revoiced: false, jobs: [render(jobs.length + 1, 'READY'), ...cancelled] });
     }
     const { finished } = current()!;
     const { jobId, status: jobStatus } = server.jobs[0]!;
@@ -120,7 +123,9 @@ const start = () => ({
   strip: [] as string[], refusal: null as ErrorCode | null, noScript: false, jobs: [] as Job[], jobsFail: false,
   archivedAt: null as string | null, brief: '글자를 만든 사람과 까닭을 다룹니다.' as string | null, enabled: true,
   /** 완성본이 있는데 콘텐츠가 2차 확인 대기가 아니다. */
-  made: false, evidence: { approvalId: uuid(302) },
+  made: false,
+  /** 접수한 뒤 앱 음성이 바뀌었다. */
+  revoiced: false, evidence: { approvalId: uuid(302) },
   production: null as { no: number; evidence: string } | null, answers: new Map<string | null, () => Response>(),
   reject: null as [number, ErrorCode, { path: string; reason: string }[]?] | null, accept: null as unknown as (init?: RequestInit) => Response,
 });
@@ -380,7 +385,8 @@ test('접수가 켜진 환경이 거절하면 제작을 멈춘 것이라 하고,
 
 test('접수를 켜지 않은 환경이면 누르기 전에 알리고 승인을 열지 않으며, 켜진 뒤 다시 읽으면 풀린다', async () => {
   const { user, server, sent } = open({ enabled: false });
-  await screen.findByText('이 환경은 아직 접수를 켜지 않아 승인해도 접수되지 않습니다. 서버 관리자가 켠 뒤 다시 읽으세요.');
+  // 바뀌면 낭독되는 자리에 둔다
+  expect(await status()).toBe(OFF);
   screen.getByText(/^지금은 승인할 수 없습니다/);
   expect([canApprove(), group(), sent().length]).toEqual([false, null, 0]);
   expect(document.body.textContent).not.toMatch(/FIRST_REVIEW_ACCEPT/);
@@ -388,7 +394,7 @@ test('접수를 켜지 않은 환경이면 누르기 전에 알리고 승인을 
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));
   await opener();
   // 접수를 받는지는 사람이 확인할 내용이 아니다
-  expect([await status(), screen.queryByText(/접수를 켜지 않아/)]).toEqual(['', null]);
+  expect(await status()).toBe('');
   await approve(user);
   await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([BODY]));
 });
@@ -398,8 +404,7 @@ test('보내기 직전에 접수가 꺼졌으면 보내지 않는다', async () 
   await user.click(await opener());
   server.enabled = false;
   await user.click(submit());
-  await waitFor(async () => expect(await status()).toBe('확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.'));
-  screen.getByText(/접수를 켜지 않아/);
+  await waitFor(async () => expect(await status()).toBe(`확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.${OFF}`));
   expect([canApprove(), sent().length]).toEqual([false, 0]);
   server.enabled = true;
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));
@@ -408,22 +413,80 @@ test('보내기 직전에 접수가 꺼졌으면 보내지 않는다', async () 
   expect([group(), await status()]).toEqual([null, '']);
 });
 
-test('보낸 사이 접수가 꺼져 거절되면 제작을 멈췄다고 하지 않는다', async () => {
+test('보낸 사이 접수가 꺼져 거절되면 다시 읽기 전에는 까닭을 정하지 않고, 읽은 뒤에는 꺼진 것만 알린다', async () => {
   const { user, server, api } = open();
   await user.click(await opener());
   const answer = api.routes[APPROVE]!;
+  let read = async () => {};
   api.routes[APPROVE] = (init) => {
     server.enabled = false;
+    read = hold(api, REVIEW);
     return answer(init);
   };
   await user.click(submit());
-  await screen.findByText('확인하는 사이 이 환경의 접수가 꺼졌습니다.');
-  expect(screen.queryByText(/제작을 멈춰/)).toBeNull();
+  await screen.findByText('제작을 멈췄거나 접수가 꺼져 지금은 접수할 수 없습니다. 지금 상태를 다시 읽고 있습니다.');
+  expect(screen.queryByText(/관리자가 제작을 멈춰/)).toBeNull();
+  await read();
+  await waitFor(async () => expect(await status()).toBe(OFF));
+  screen.getByText('이번 승인으로 저장된 것은 없습니다.');
+  expect([screen.queryByText(/제작을 멈/), screen.getAllByText(/접수를 받지 않아|접수가 꺼/).length]).toEqual([null, 1]);
   server.enabled = true;
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));
   await opener();
-  expect(screen.queryByText(/제작을 멈춰/)).toBeNull();
+  expect(screen.queryByText(/제작을 멈|저장된 것은 없습니다/)).toBeNull();
 });
+
+test('제작을 멈춰 거절된 뒤 접수가 꺼지면 꺼진 것만 알리고, 다시 켜져도 지난 거절을 되살리지 않는다', async () => {
+  const { user, server } = open({ reject: [409, 'JOB_STATE_CONFLICT'] });
+  await approve(user);
+  await screen.findByText(/^관리자가 제작을 멈춰 두어/);
+  server.enabled = false;
+  await comeBack();
+  await waitFor(async () => expect(await status()).toBe(OFF));
+  expect(screen.queryByText(/제작을 멈|저장된 것은 없습니다/)).toBeNull();
+  server.enabled = true;
+  await comeBack();
+  await opener();
+  expect(screen.queryByText(/제작을 멈|저장된 것은 없습니다/)).toBeNull();
+});
+
+test.each<[string, () => Response, string]>([
+  ['읽지 못했다', () => failure(400, 'VALIDATION_FAILED'), '지금 상태는 읽지 못했습니다. 다시 읽은 뒤 확인하세요.'],
+  ['확인할 대상을 받지 못했다', () => failure(409, 'APPROVAL_STALE'), '다시 읽은 내용을 확인하세요.'],
+])('접수할 수 없다고 거절된 뒤 접수를 받는지 모르면 제작을 멈췄다고 정하지 않는다: %s', async (_, answer, next) => {
+  const { user, api } = open();
+  await user.click(await opener());
+  api.routes[APPROVE] = () => {
+    api.routes[REVIEW] = answer;
+    return failure(409, 'JOB_STATE_CONFLICT');
+  };
+  await user.click(submit());
+  await screen.findByText(`제작을 멈췄거나 접수가 꺼져 지금은 접수할 수 없습니다. ${next}`);
+  expect(screen.queryByText(/관리자가 제작을 멈춰/)).toBeNull();
+});
+
+test('접수가 꺼진 채 다시 읽으면 읽는 중인 것을 같은 자리에 알리고 한 번만 읽는다', async () => {
+  const { user, api } = open({ enabled: false });
+  await waitFor(async () => expect(await status()).toBe(OFF));
+  const release = hold(api, REVIEW);
+  const button = screen.getByRole('button', { name: '다시 읽기' });
+  await user.click(button);
+  expect(await status()).toBe('지금 상태를 다시 읽고 있습니다.');
+  await user.click(button);
+  expect([api.callsTo(REVIEW).length, document.activeElement]).toEqual([2, button]);
+  await release();
+  await waitFor(async () => expect(await status()).toBe(OFF));
+  expect(document.activeElement).toBe(button);
+});
+
+test.each(['TIMELINE_REJECTED', 'RENDER_INPUT_REJECTED', 'RENDER_INPUT_CORRUPTED', 'RENDER_TIMEOUT', 'APPROVAL_STALE'])(
+  '작업이 멈춘 채 접수가 꺼졌으면 한 번만 알리고 다시 접수하라고 하지 않는다: %s', async (lastErrorCode) => {
+    open({ ...FAILED, jobs: [render(1, 'FAILED', { lastErrorCode })], enabled: false });
+    await screen.findByText('합성 작업 · 실패');
+    const { textContent } = await screen.findByRole('region', { name: '승인' });
+    expect(textContent!.match(/접수를 받지 않아/g)).toHaveLength(1);
+    expect(textContent).not.toMatch(/다시 접수|false/);
+  });
 
 test('거절된 뒤 내용이 또 바뀌면 앞의 거절 이유를 남기지 않는다', async () => {
   const { user, server } = open({ reject: [409, 'JOB_STATE_CONFLICT'] });
@@ -787,7 +850,7 @@ test.each<[string, Partial<View['server']>, boolean]>([
   await waitFor(() => expect(canApprove()).toBe(!accepted));
   expect(screen.queryByRole('region', { name: '접수된 제작' }) !== null).toBe(accepted);
   // 새 작업이 필요 없으면 접수를 받는지는 상관없다
-  expect(screen.queryByText(/접수를 켜지 않아/)).toBeNull();
+  expect(screen.queryByText(/접수를 받지 않아/)).toBeNull();
 });
 
 test('1차 확인을 읽을 수 없으면 목록에서 합성 작업을 찾아 보이고, 제작이 유효한지는 단정하지 않는다', async () => {
@@ -905,6 +968,71 @@ test('확인하는 사이 다른 사람이 접수했으면 보내지 않고 접�
   expect(sent()).toHaveLength(0);
 });
 
+test.each<[string, boolean]>([['화면이 모르는 채', false], ['창으로 돌아와 화면이 안 뒤에도', true]])(
+  '확인하는 사이 다른 사람이 다시 접수한 작업이 또 멈췄으면 보내지 않고 알린다: %s', async (_, noticed) => {
+    const { user, server, sent } = open(FAILED);
+    await user.click(await opener());
+    server.jobs = [render(2, 'FAILED'), render(1, 'FAILED')];
+    if (noticed) {
+      await comeBack();
+      await waitFor(() => expect(screen.getByRole('link', { name: '합성 작업 보기' }).getAttribute('href')).toBe(`/jobs/view?id=${uuid(702)}`));
+    }
+    await user.click(submit());
+    await waitFor(async () => expect(await status()).toBe('확인하는 사이 합성 작업이 새로 생겨 승인을 보내지 않았습니다.'));
+    // 사람이 다시 볼 내용은 바뀌지 않았다
+    expect([sent().length, screen.queryByText(/바뀐 것/)]).toEqual([0, null]);
+    await user.click(submit());
+    await waitFor(() => expect(sent()).toHaveLength(1));
+  });
+
+test('접수된 상태인데 지금 제작이 없으면 접수되는 사이 읽은 것이라 한 번 더 읽는다', async () => {
+  const { api, server } = open({ ...RUNNING, jobs: [] });
+  const answer = api.routes[REVIEW]!;
+  api.routes[REVIEW] = (init) => {
+    const first = answer(init);
+    Object.assign(server, RUNNING);
+    api.routes[REVIEW] = answer;
+    return first;
+  };
+  await screen.findByRole('region', { name: '접수된 제작' });
+  expect(api.callsTo(REVIEW)).toHaveLength(2);
+});
+
+test('접수한 뒤 앱 음성이 바뀌었으면 앞의 제작이 유효해도 다시 접수할 수 있고 새 제작이 된다', async () => {
+  const { user, server, sent } = open({ ...RUNNING, voiceSource: 'APP_SPEECH' });
+  await screen.findByRole('region', { name: '접수된 제작' });
+  server.revoiced = true;
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 앱 음성이나 연결한 영상의 크기나 길이, 이미 승인된 대상\./));
+  screen.getByText(/이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. 지금 음성으로 만들려면 이 화면에서/);
+  screen.getByText('합성 작업 · 실행 중');
+  await user.click(ack());
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 2번이 접수돼 있습니다.'));
+  expect(sent()[0]!.body.productionHash).toBe(hash('d1112e'));
+  expect(screen.queryByText(/앞에서 확인한 음성/)).toBeNull();
+});
+
+test('앱 음성을 쓰는 제작도 영상이 바뀌면 영상만 바뀌었다고 한다', async () => {
+  const { server } = open({ voiceSource: 'APP_SPEECH' });
+  await opener();
+  server.clips = [uuid(13), uuid(12)];
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 장면 1의 영상\./));
+});
+
+test('승인을 보내는 동안에는 다시 읽게 하지 않는다', async () => {
+  const { user, api } = open({ ...FAILED, jobsFail: true });
+  const release = hold(api, APPROVE);
+  await user.click(await opener());
+  screen.getByRole('button', { name: '다시 읽기' });
+  await user.click(submit());
+  await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
+  expect(screen.queryByRole('button', { name: '다시 읽기' })).toBeNull();
+  await release();
+  await screen.findByRole('button', { name: '다시 읽기' });
+});
+
 test('유효한 근거 승인이 없으면 근거 화면으로 안내한다', async () => {
   open({ refusal: 'APPROVAL_STALE' });
   await screen.findByText(/유효한 근거 승인이 없습니다/);
@@ -929,7 +1057,7 @@ test.each(['problems', 'scenes', 'production', 'captionPresetId', 'currentProduc
   await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
   expect(canApprove()).toBe(false);
   // 모르는 것을 정해 말하지 않는다
-  expect(screen.queryByText(/접수를 켜지 않아|이미 접수된|다시 접수하면/)).toBeNull();
+  expect(screen.queryByText(/접수를 받지 않아|이미 접수된|다시 접수하면/)).toBeNull();
   server.strip = [];
   await user.click(screen.getByRole('button', { name: '다시 읽기' }));
   await opener();
@@ -1088,15 +1216,19 @@ test('볼 수 없는 콘텐츠면 그렇게 알린다', async () => {
 
 const JOB = `GET /api/v1/jobs/${uuid(701)}`;
 const line = () => screen.getByText(/^(합성 작업 · |완성본이 있습니다$|앞의 제작을 쓸 수 없습니다$)/).textContent;
-/** 진행 중인 작업을 다시 읽는 주기만큼 보내고, 답이 화면에 닿게 한다. */
-const tick = () => act(async () => {
-  await vi.advanceTimersByTimeAsync(5000);
-  await new Promise((done) => setTimeout(done, 20));
-});
+let followed: View;
+/** 진행 중인 작업을 다시 읽는 주기만큼 보낸다. */
+const turn = () => act(() => vi.advanceTimersByTimeAsync(5000));
+/** 물은 것의 답을 모두 받을 때까지 기다린다. 답을 붙잡아 둔 시험은 turn 을 쓴다. */
+const tick = async () => {
+  await turn();
+  await act(() => vi.waitFor(() => expect(followed.client.isFetching()).toBe(0)));
+};
 async function follow(values: Partial<View['server']> = RUNNING) {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const view = open(values);
   await screen.findByText(/^(합성 작업 · |앞의 제작을)/);
+  followed = view;
   return view;
 }
 const attempt = (attemptNo: number, errorCode: string | null = null): Job['attempts'][number] => (
@@ -1227,7 +1359,7 @@ test('작업이 보내는 사이 끝났어도 승인의 응답을 받은 뒤에 
   // 보내기 전에 물은 작업의 답이 늦는다
   const answer = api.routes[JOB]!;
   const job = hold(api, JOB);
-  await tick();
+  await turn();
   api.routes[JOB] = answer;
   await user.click(submit());
   await waitFor(() => expect(api.callsTo(APPROVE)).toHaveLength(1));
@@ -1288,7 +1420,7 @@ test('앞의 상태가 늦게 닿아도 뒤로 가지 않고, 끝난 직후에�
   Object.assign(api.routes, { [JOB]: answer, [REVISION]: script });
   const release = hold(api, REVIEW);
   server.jobs = [render(1, 'FAILED', { lastErrorCode: 'RENDER_TIMEOUT', ...at(5) })];
-  await tick();
+  await turn();
   await screen.findByText('작업이 끝나거나 멈춰 결과를 읽고 있습니다.');
   expect(line()).toBe('합성 작업 · 실행 중');
   await release();

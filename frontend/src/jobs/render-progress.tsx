@@ -7,7 +7,7 @@ import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
 import { STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
+import { acceptedOf, lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
 import { statuses } from './progress';
 
 /** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
@@ -83,6 +83,8 @@ export function RenderProgress(props: Props) {
   // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
   const code = !made && lastErrorCode !== HELD && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
   const { title, lines, scenes } = explain(props, fit, made, loading);
+  // 1차 확인 화면은 같은 안내를 승인 자리에 보인다
+  const closed = onJobPage && isOff(read) && fit !== 'NEWER' && !acceptedOf(read!);
   const name = statuses[status] ?? status;
   return (
     <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-4 wrap-anywhere">
@@ -102,6 +104,7 @@ export function RenderProgress(props: Props) {
         !onJobPage && !made && !MOVING.includes(status) && `작업 ID ${job.jobId}`,
       ]} />
       {lines.map((line) => line && <p key={line}>{line}</p>)}
+      {closed && <p>이 환경은 지금 접수를 받지 않아 다시 접수할 수 없습니다. 서버 관리자가 켠 뒤에 할 수 있습니다.</p>}
       {scenes && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
       {fit === 'NEWER' && <Link href={`/jobs/view?id=${lastJobOf(read!)}`} className={button}>새 합성 작업 보기</Link>}
       {onJobPage && contentId && <Link href={`/contents/first-review?id=${contentId}#approval`} className={button}>1차 확인 열기</Link>}
@@ -110,6 +113,10 @@ export function RenderProgress(props: Props) {
 }
 
 const NO_SCREEN = '완성본을 보는 화면은 아직 없습니다.';
+const REVOICED = '접수한 뒤 앱 음성이나 발음 사전이 바뀌어, 지금 확인할 음성은 앞의 제작과 다릅니다.';
+
+/** 이 환경이 접수를 받지 않는다. 읽지 못했으면 모르므로 false 다. */
+const isOff = (read: Read | null | undefined) => read?.target?.review.acceptanceEnabled === false;
 
 type Explained = { title?: string; lines: (string | false)[]; scenes?: boolean };
 
@@ -124,13 +131,13 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const here = onJobPage ? '1차 확인에서' : '이 화면에서';
   const retryBlock = job.actions?.retry?.reasonCode;
   const shut = (archived || !!read?.content.archivedAt || retryBlock === 'TARGET_ARCHIVED') && '보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.';
-  /** 바로 접수할 수 없으면 먼저 할 일을 말한다. */
+  const off = isOff(read);
+  /** 바로 접수할 수 없으면 먼저 할 일을 말한다. 접수가 꺼진 것은 따로 알리므로 비운다. */
   const again = (when = '') => shut ||
     (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
       : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
       : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
-      : !read.target.review.acceptanceEnabled ? '이 환경은 아직 접수를 켜지 않아 지금은 다시 접수할 수 없습니다.'
-      : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
+      : off ? '' : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {
     return { lines: [
@@ -150,13 +157,16 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   }
   if (made) {
     return { lines: [
-      `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : '완성본이 있고 2차 확인을 기다립니다.'} ${NO_SCREEN}`,
+      `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : fit === 'REVOICED' ? `${REVOICED} 이 완성본은 앞에서 확인한 음성으로 만들었습니다.`
+        : '완성본이 있고 2차 확인을 기다립니다.'} ${NO_SCREEN}`,
       !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.',
+      fit === 'REVOICED' && again('지금 음성으로 만들려면 '),
     ] };
   }
   if (moving) {
     const doubt = fit === 'BLOCKED'
       ? `접수한 뒤 승인할 수 없는 이유가 생겼습니다. 이 작업은 완성본을 저장하지 않고 멈출 수 있습니다. ${again()}`
+      : fit === 'REVOICED' ? `${REVOICED} 이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다. ${again('지금 음성으로 만들려면 ')}`
       : fit === 'UNKNOWN' && `지금 내용으로 접수한 것인지 확인하지 못했습니다. 아니면 완성본을 저장하지 않고 멈춥니다. ${read?.refusal ? again() : ''}`;
     switch (status) {
       case 'RUNNING': return { lines: [doubt, '완성본을 만들고 있습니다. 얼마나 남았는지는 서버가 알려 주지 않습니다.'] };
@@ -181,21 +191,23 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   if (fit === 'UNKNOWN') return { lines: [cause, `이 작업의 완성본이 이미 있는지 확인하지 못했습니다. ${again()}`] };
   if (!stopped) return { lines: [`${cause} 이 작업은 완성본을 만들지 않습니다.`, again('완성본이 필요하면 ')] };
   if (replaced || fit === 'BLOCKED') return { lines: [why, `지금 내용으로는 이 작업을 이어서 할 수 없습니다.${status === 'FAILED' ? ' 재시도하지 마세요.' : ''}`, again()] };
+  if (fit === 'REVOICED') return { lines: [why, `${REVOICED}${status === 'FAILED' ? ' 재시도하면 앞에서 확인한 음성으로 만듭니다.' : ''}`, again()] };
   if (shut) return { lines: [why, shut] };
   switch (reason?.todo) {
     case 'REACCEPT': return { lines: [why, again()] };
     case 'REVIEW': return { lines: [
-      why, `${here} 막힌 이유가 보이면 해결한 뒤 다시 접수하세요. 보이지 않으면 서버 관리자에게 작업 ID를 알려 주세요. 그대로 다시 접수하면 같은 이유로 멈출 수 있습니다.`,
+      why, `${here} 막힌 이유가 보이면 ${off ? '해결하세요' : '해결한 뒤 다시 접수하세요'}. 보이지 않으면 서버 관리자에게 작업 ID를 알려 주세요.${
+        off ? '' : ' 그대로 다시 접수하면 같은 이유로 멈출 수 있습니다.'}`,
     ] };
     case 'REPORT': return { lines: [why, `서버 관리자에게 작업 ID를 알려 주세요. ${again()}`] };
     case 'SCENE': return { scenes: true, lines: [
       why, '어느 장면이 왜 거절됐는지는 작업에 남지 않고 worker의 로그에만 있습니다. 서버 관리자에게 작업 ID로 찾아 달라고 하세요.',
-      `그 장면의 영상을 바꾼 뒤 ${here} 다시 접수하세요. 그대로 다시 하면 같은 이유로 멈춥니다.`,
+      `그 장면의 영상을 ${off ? '바꾸세요' : `바꾼 뒤 ${here} 다시 접수하세요`}. 그대로 다시 하면 같은 이유로 멈춥니다.`,
       '자막이 이유이면 대본을 고쳐야 합니다. 고치면 새 버전이 되어 검수 전으로 돌아갑니다. 검수를 다시 요청하고 1차 확인을 다시 받아야 하며, 장면 영상도 다시 연결해야 할 수 있습니다.',
     ] };
     case 'FILE': return { scenes: true, lines: [
       why, '어느 장면인지는 작업에 남지 않습니다. 서버 관리자에게 저장소의 파일을 확인해 달라고 하세요.',
-      `그 장면의 영상을 다시 올려 연결한 뒤 ${here} 다시 접수하세요. 그대로 다시 하면 같은 이유로 멈춥니다.`,
+      `그 장면의 영상을 다시 올려 ${off ? '연결하세요' : `연결한 뒤 ${here} 다시 접수하세요`}. 그대로 다시 하면 같은 이유로 멈춥니다.`,
     ] };
     case 'RETRY': {
       const { ask } = reason;
@@ -207,7 +219,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
             : retryBlock === 'CHANNEL_ACCESS_DENIED' ? 'EDITOR 이상인 사람에게 재시도를 요청하세요. 지금 역할로는 재시도할 수 없습니다.'
             : `다시 확인하세요. 지금은 재시도할 수 없습니다. ${block}`}`,
         !ask && '다시 실패하면 서버 관리자에게 worker의 로그를 확인해 달라고 하세요.',
-        `그사이 승인한 내용이 바뀌었으면 재시도해도 멈춥니다. 그때는 ${here} 다시 접수하세요.`,
+        `그사이 승인한 내용이 바뀌었으면 재시도해도 멈춥니다.${off ? '' : ` 그때는 ${here} 다시 접수하세요.`}`,
       ] };
     }
     default: return { lines: [why, '무엇을 해야 하는지는 알 수 없습니다. 서버 관리자에게 작업 ID와 오류 코드를 알려 주세요.'] };

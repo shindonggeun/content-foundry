@@ -61,7 +61,7 @@ function Loaded({ contentId }: { contentId: string }) {
   }
   if (denied(error)) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   if (data && isFetchedAfterMount) {
-    return <Review read={data} query={query} failed={error !== null} sending={sending} onSending={onSending} refresh={() => void refetch()} />;
+    return <Review read={data} query={query} failed={error !== null} sending={sending} onSending={onSending} refresh={() => refetch()} />;
   }
   return error ? (
     <ErrorNotice error={error}><button type="button" className={button} onClick={() => void refetch()}>다시 시도</button></ErrorNotice>
@@ -97,8 +97,8 @@ type Sent =
   | { state: 'lost'; read: Read; before: string | null; settled: boolean };
 /** 확인한 뒤 보내지 않은 까닭. at 은 그때 읽은 내용과 막힌 상태이고, 달라지면 지난 까닭이라 지운다. */
 type Unsent = { why: keyof typeof UNSENT; read: Read; at: string | null };
-/** after 는 거절된 뒤 처음 다시 읽은 내용이다. 그 뒤에 또 바뀌면 지난 이유라 보이지 않는다. off 는 그때 접수가 꺼져 있던 것이다. */
-type Refusal = { error: ApiError; read: Read; after: string | null; off?: boolean };
+/** after 는 거절된 뒤 처음 다시 읽은 내용과 접수 여부다. 그 뒤에 또 바뀌면 지난 이유라 지운다. */
+type Refusal = { error: ApiError; read: Read; after: string | null };
 
 const bodyOf = ({ topic, evidence, script, production, productionSettingsVersion }: FirstReview): FirstApproval => ({
   topicHash: topic.subjectHash,
@@ -114,6 +114,7 @@ const UNSENT = {
   CHANGED: '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다.',
   ACCEPTED: '확인하는 사이 접수된 제작이 생겨 승인을 보내지 않았습니다.',
   BLOCKED: '확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.',
+  REDONE: '확인하는 사이 합성 작업이 새로 생겨 승인을 보내지 않았습니다.',
 };
 
 /** 응답을 잃은 뒤 새 작업이 보인다. 이때부터는 같은 요청으로 다시 보내지 않는다. */
@@ -148,7 +149,7 @@ type Props = {
   failed: boolean;
   sending: boolean;
   onSending: (sending: boolean) => void;
-  refresh: () => void;
+  refresh: () => Promise<unknown>;
 };
 
 function Review({ read, query, failed, sending, onSending, refresh }: Props) {
@@ -165,6 +166,9 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const [forbidden, setForbidden] = useState(false);
   // 거절되면 확인 단계를 닫아, 지금 내용을 보고 처음부터 확인받는다
   const [round, setRound] = useState(0);
+  const [asked, setAsked] = useState(false);
+  /** 확인 단계를 열 때 알던 마지막 합성 작업. */
+  const jobAtOpen = useRef<ReturnType<typeof lastJobOf>>(null);
   /** 본문마다 쓴 멱등 키와 그때 알던 합성 작업. lost 면 응답을 잃어 서버에 저장된 답이 있을 수 있다. */
   const keys = useRef(new Map<string, { key: string; before: string | null; lost: boolean }>());
 
@@ -183,11 +187,11 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     setSent({ ...sent, settled: true });
     setRound((last) => last + 1);
   }
-  if (refused && refused.after === null && read !== refused.read) {
-    setRefused({ ...refused, after: id, off: target?.review.acceptanceEnabled === false });
-  }
-
   const review = target?.review;
+  const judged = JSON.stringify([id, review?.acceptanceEnabled]);
+  if (refused && refused.after === null && read !== refused.read) setRefused({ ...refused, after: judged });
+  else if (refused && refused.after !== null && refused.after !== judged) setRefused(null);
+
   const changes = now && seen ? changesOf(seen, now) : [];
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent?.state === 'done' && read === sent.read;
@@ -204,7 +208,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const isReady = useRef(ready);
   useEffect(() => void (isReady.current = ready));
   const focus = useKeptFocus();
-  const live = useLiveRender(render, sending, refresh);
+  const live = useLiveRender(render, sending, () => void refresh());
   useEffect(() => {
     // 다른 화면이 진행 자리로 이었을 때 그 자리는 이제야 생긴다
     if (window.location.hash === '#approval') recoverFocus(document.getElementById('approval'), null);
@@ -213,10 +217,14 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   async function readTarget() {
     await readNow(client, query);
     const latest = client.getQueryData<Read>(query.queryKey)!;
-    const taken = acceptedOf(latest) !== null || foundNew(sent, lastJobOf(latest));
+    const last = lastJobOf(latest);
     const same = latest.target && seen && changesOf(seen, seenOf(latest.content, latest.target)).length === 0;
-    if (!taken && same && latest.target!.review.acceptanceEnabled && isReady.current) return id;
-    setUnsent({ why: taken ? 'ACCEPTED' : latest.target && !same ? 'CHANGED' : 'BLOCKED', read: latest, at: null });
+    const why = acceptedOf(latest) || foundNew(sent, last) ? 'ACCEPTED' : latest.target && !same ? 'CHANGED'
+      : !latest.target?.review.acceptanceEnabled || !isReady.current ? 'BLOCKED' : last !== jobAtOpen.current ? 'REDONE' : null;
+    if (!why) return id;
+    // 알린 뒤에 다시 누르면 새 작업을 보고 누른 것이다
+    jobAtOpen.current = last;
+    setUnsent({ why, read: latest, at: null });
     return '';
   }
 
@@ -262,6 +270,13 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     else if (error.status !== 409 && error.status !== 422) return;
     setRefused({ error, read: client.getQueryData<Read>(query.queryKey) ?? read, after: null });
     setRound((last) => last + 1);
+  }
+
+  async function reread() {
+    if (asked) return;
+    setAsked(true);
+    await refresh();
+    setAsked(false);
   }
 
   const result = sending ? null : resultOf(sent, read, failed);
@@ -344,18 +359,15 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
                 {[unsent && UNSENT[unsent.why], moved && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 위의 새 내용을 확인하세요.`].filter(Boolean).join(' ')}
               </p>
             )}
+            {asked ? <p>지금 상태를 다시 읽고 있습니다.</p>
+              : shut && <p>이 환경은 지금 접수를 받지 않아 승인할 수 없습니다. 서버 관리자가 켠 뒤 다시 읽으세요.</p>}
           </div>
         </div>
-        {refused && (refused.after === null || refused.after === id) && (
-          <Refused refusal={refused} reread={refused.after !== null} failed={failed} explained={!!review && review.problems.length > 0} />
-        )}
-        {shut && <p>이 환경은 아직 접수를 켜지 않아 승인해도 접수되지 않습니다. 서버 관리자가 켠 뒤 다시 읽으세요.</p>}
+        {refused && <Refused error={refused.error} reread={refused.after !== null} failed={failed} review={review} />}
         {!behind && render === undefined && <p>합성 작업을 읽지 못해 진행 상황이나 멈춘 이유를 보일 수 없습니다.</p>}
-        {(failed || (!behind && (!target || shut || render === undefined))) && (
-          <>
-            {failed && <p>지금 상태를 다시 읽지 못했습니다. 이 화면은 앞에서 읽은 내용입니다.</p>}
-            <button type="button" className={button} onClick={refresh}>다시 읽기</button>
-          </>
+        {failed && <p>지금 상태를 다시 읽지 못했습니다. 이 화면은 앞에서 읽은 내용입니다.</p>}
+        {!sending && (failed || (!behind && (!target || shut || render === undefined))) && (
+          <button type="button" className={`${button} aria-disabled:opacity-60`} aria-disabled={asked} onClick={() => void reread()}>다시 읽기</button>
         )}
         {live.ended && !behind && <p>{failed ? '작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. ‘다시 읽기’를 누르세요. 아래는 그 전의 상태입니다.' : '작업이 끝나거나 멈춰 결과를 읽고 있습니다.'}</p>}
         {live.job && !behind && <RenderProgress job={live.job} read={read} stale={live.unread} archived={archived || channel.archived} />}
@@ -417,7 +429,10 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             alwaysRead
             readTarget={readTarget}
             send={send}
-            onOpen={() => setUnsent(null)}
+            onOpen={() => {
+              setUnsent(null);
+              jobAtOpen.current = lastJob;
+            }}
             onSuccess={() => undefined}
             onError={onError}
             hint={({ outcomeUnknown, status }) => (
@@ -548,7 +563,9 @@ function Problems({ content: { contentId, channelId }, review, researchHref }: {
   );
 }
 
-function Refused({ refusal: { error, off }, reread, failed, explained }: { refusal: Refusal; reread: boolean; failed: boolean; explained: boolean }) {
+type RefusedProps = { error: ApiError; reread: boolean; failed: boolean; review: FirstReview | undefined };
+
+function Refused({ error, reread, failed, review }: RefusedProps) {
   const { status, code, message, traceId, details } = error;
   const next = reread ? '다시 읽은 내용을 확인하세요.' : failed ? '지금 상태는 읽지 못했습니다. 다시 읽은 뒤 확인하세요.' : '지금 상태를 다시 읽고 있습니다.';
   return (
@@ -556,11 +573,11 @@ function Refused({ refusal: { error, off }, reread, failed, explained }: { refus
       <p>이번 승인으로 저장된 것은 없습니다.</p>
       {code === 'APPROVAL_STALE' && <p>확인한 뒤 내용이 바뀌었거나 유효한 근거 승인이 없습니다. {next}</p>}
       {code === 'CONTENT_STATE_CONFLICT' && <p>콘텐츠의 상태가 바뀌었거나, 콘텐츠나 채널을 보관했습니다. {next}</p>}
-      {code === 'JOB_STATE_CONFLICT' && (
-        <p>{off ? '확인하는 사이 이 환경의 접수가 꺼졌습니다.' : '관리자가 제작을 멈춰 두어 지금은 접수할 수 없습니다. 관리자가 제작을 다시 시작한 뒤 승인하세요.'}</p>
-      )}
+      {code === 'JOB_STATE_CONFLICT' && (!reread || !review ? <p>제작을 멈췄거나 접수가 꺼져 지금은 접수할 수 없습니다. {next}</p>
+        // 접수가 꺼졌으면 위의 안내가 까닭이다
+        : review.acceptanceEnabled && <p>관리자가 제작을 멈춰 두어 지금은 접수할 수 없습니다. 관리자가 제작을 다시 시작한 뒤 승인하세요.</p>)}
       {code === 'IDEMPOTENCY_CONFLICT' && <p>같은 요청 번호로 다른 내용을 보낸 기록이 있습니다. 다시 확인하고 누르면 새 요청으로 보냅니다.</p>}
-      {status === 422 && (explained ? <p>아래의 승인할 수 없는 이유를 확인하세요.</p> : (
+      {status === 422 && (review && review.problems.length > 0 ? <p>아래의 승인할 수 없는 이유를 확인하세요.</p> : (
         <>
           <p>이대로는 완성본을 만들 수 없습니다. {next}</p>
           <ul className="list-disc pl-5">
