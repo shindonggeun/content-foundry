@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { expect, test } from '@playwright/test';
+import type { VideoInput } from '../src/api/scene-video-links';
 import { expectNoOverflow } from './support';
 
 // 저장소가 켜진 API 를 흉내 낸다. 프록시와 브라우저는 실제다
@@ -19,12 +20,14 @@ type Stored = { fields: Record<string, unknown>; body: Buffer | null; ready: boo
 let server: Server;
 let assets: Map<string, Stored>;
 let ranges: string[];
+let sceneApi: ReturnType<typeof sceneFixture> | undefined;
 /** 다음 올리기를 이만큼 받고 끊는다. */
 let cutAfter: number | null;
 
 test.beforeEach(async () => {
   assets = new Map();
   ranges = [];
+  sceneApi = undefined;
   cutAfter = null;
   server = createServer((req, res) => void answer(req, res).catch(() => res.destroy()));
   await new Promise<void>((resolve) => server.listen(18081, '127.0.0.1', resolve));
@@ -76,6 +79,9 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
   if (req.url === '/api/v1/auth/session') return json(200, session);
   if (req.url === '/api/v1/channels') return json(200, { items: [channel], nextCursor: null });
   const url = new URL(req.url!, 'http://api');
+  if (sceneApi && !url.pathname.startsWith('/api/v1/assets/')) {
+    return sceneApi.respond(req, res, url.pathname, body, json);
+  }
   const ready = [...assets].filter(([, stored]) => stored.ready).map(([assetId, stored]) => view(assetId, stored) as View);
   if (url.pathname === `/api/v1/channels/${channel.channelId}/assets`) {
     const [kind, rights] = [url.searchParams.get('kind'), url.searchParams.get('rightsStatus')];
@@ -282,3 +288,120 @@ test('보관함에서 거른 조건은 파일을 열었다 돌아와도 남는�
   await expect(page.getByText(note, { exact: true })).toBeVisible();
   await expect(page.getByText('자막 파일')).toHaveCount(0);
 });
+
+function sceneFixture(replacing: boolean) {
+  const body = readFileSync(new URL('./portrait.mp4', import.meta.url));
+  const addVideo = (sourceNote: string) => {
+    const assetId = randomUUID();
+    const fields = {
+      channelId: channel.channelId, kind: 'VIDEO', mediaType: 'video/mp4', sizeBytes: body.length,
+      durationMs: 45000, sourceNote, sha256: sha256(body),
+    };
+    assets.set(assetId, { fields, body, ready: true });
+    return assetId;
+  };
+  const assetId = addVideo('연결할 영상');
+  const previous = replacing ? addVideo('기존 영상') : null;
+  const concurrent = replacing ? addVideo('다른 곳에서 고른 영상') : null;
+  const contentId = randomUUID();
+  const revisionId = randomUUID();
+  const sceneId = randomUUID();
+  const summary = {
+    revisionId, revisionNo: 2, title: '밤하늘 대본', sceneCount: 1, contentHash: 'a'.repeat(64), createdAt: channel.createdAt,
+  };
+  const content = {
+    contentId, channelId: channel.channelId, topic: { topicId: randomUUID(), title: '별 관측' },
+    currentRevision: summary, state: 'DRAFT', version: 5, createdAt: channel.createdAt, updatedAt: channel.createdAt,
+  };
+  const scene = { sceneId, seq: 1, durationMs: 5000, caption: '북쪽 하늘', narration: '먼저 북쪽을 찾습니다.' };
+  const revision = `/api/v1/revisions/${revisionId}`;
+  const dimensions = { width: 180, height: 320, durationMs: 45000 };
+  const input: VideoInput = { assetId, tool: replacing ? 'GOOGLE_FLOW' : 'MUSE', visibleWatermark: replacing, ...dimensions };
+  const existing = (id: string): VideoInput => ({ assetId: id, tool: 'MUSE', visibleWatermark: false, ...dimensions });
+  let linked = previous ? existing(previous) : null;
+  let version = 3;
+  const writes: { etag?: string; csrf?: string | string[]; input: unknown }[] = [];
+
+  function respond(req: IncomingMessage, res: ServerResponse, path: string, bytes: Buffer, json: (code: number, data: unknown) => void) {
+    if (req.method === 'GET' && path === `/api/v1/channels/${channel.channelId}/contents`) {
+      return json(200, { items: [content], nextCursor: null });
+    }
+    if (req.method === 'GET' && path === `/api/v1/contents/${contentId}/revisions/2`) {
+      return json(200, { ...summary, contentId, scenes: [scene] });
+    }
+    if (req.method === 'PUT' && path === `${revision}/scenes/${sceneId}/video`) {
+      const etag = req.headers['if-match'];
+      const submitted = JSON.parse(bytes.toString()) as VideoInput;
+      writes.push({ etag, csrf: req.headers['x-csrf-token'], input: submitted });
+      // 첫 교체 요청 직전에 다른 편집자가 저장했다. 새 연결을 읽고 다시 확인해야 한다.
+      if (concurrent && version === 3) {
+        linked = existing(concurrent);
+        version++;
+      }
+      if (etag !== `"${version}"`) {
+        return json(409, { code: 'VERSION_CONFLICT', message: '연결 상태 변경', traceId: randomUUID(), details: [] });
+      }
+      linked = submitted;
+      version++;
+    } else if (req.method !== 'GET' || path !== `${revision}/scene-videos`) {
+      return json(404, { code: 'RESOURCE_NOT_FOUND', message: '찾을 수 없음', traceId: randomUUID(), details: [] });
+    }
+    res.setHeader('ETag', `"${version}"`);
+    return json(200, {
+      revisionId, remainingScenes: linked ? 0 : 1,
+      scenes: [{ sceneId, seq: 1, durationMs: scene.durationMs, ready: !!linked,
+        video: linked ? { ...linked, includeSourceAudio: false } : null }],
+    });
+  }
+  return { assetId, previous, concurrent, contentId, sceneId, input, writes, respond };
+}
+
+for (const width of [360, 1280]) {
+  for (const replacing of [false, true]) {
+    test(`장면 연결 · ${replacing ? '교체 취소와 충돌 뒤 재확인' : '빈 장면에 보관함 영상 연결'} (${width}px)`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const fixture = sceneFixture(replacing);
+      sceneApi = fixture;
+      const { assetId, contentId, sceneId, input, writes } = fixture;
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const select = (name: string) => page.getByRole('combobox', { name, exact: true });
+      await page.goto(`/files/view?id=${assetId}`);
+      await button('장면에 연결하기').click();
+      await select('콘텐츠').selectOption(contentId);
+      await select('장면').selectOption(sceneId);
+      await select('제작 도구').selectOption(input.tool);
+      await select('보이는 워터마크').selectOption(replacing ? 'yes' : 'no');
+      await expectNoOverflow(page);
+      const first = { etag: '"3"', csrf: session.csrfToken, input };
+      if (replacing) {
+        const preview = page.getByLabel('현재 연결 영상', { exact: true });
+        await expect(preview).toHaveAttribute('src', `/api/v1/assets/${fixture.previous}/content`);
+        await expect(preview).toHaveJSProperty('duration', 45);
+        await button('교체 검토').click();
+        await button('교체 취소').click();
+        await expect(button('교체 검토')).toBeVisible();
+        expect(writes).toEqual([]);
+
+        await button('교체 검토').click();
+        await button('교체 확정').click();
+        await expect(page.getByText(/다른 곳에서 연결 상태가 변경되었습니다\./)).toBeVisible();
+        await expect(preview).toHaveAttribute('src', `/api/v1/assets/${fixture.concurrent}/content`);
+        await expect(select('콘텐츠')).toHaveValue(contentId);
+        await expect(select('장면')).toHaveValue(sceneId);
+        await expect(select('제작 도구')).toHaveValue(input.tool);
+        await expect(select('보이는 워터마크')).toHaveValue('yes');
+        await expect(button('교체 확정')).toHaveCount(0);
+        await expectNoOverflow(page);
+        await button('교체 검토').click();
+        expect(writes).toEqual([first]);
+        await button('교체 확정').click();
+      } else {
+        expect(writes).toEqual([]);
+        await button('이 장면에 연결').click();
+      }
+      await expect(page.getByText('장면 1에 연결했습니다.')).toBeVisible();
+      expect(writes).toEqual(replacing ? [first, { ...first, etag: '"4"' }] : [first]);
+      await expectNoOverflow(page);
+    });
+  }
+}

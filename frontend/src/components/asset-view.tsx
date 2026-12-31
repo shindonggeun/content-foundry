@@ -1,15 +1,19 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { assetContentPath, checkAssetContent, getAsset, type Asset } from '@/api/client';
+import { ApiError, assetContentPath, checkAssetContent, getAsset, type Asset } from '@/api/client';
+import { getRevision, listContentsIn } from '@/api/contents';
+import type { Content } from '@/api/conversations';
+import { getSceneVideos, linkSceneVideo, type VideoInput } from '@/api/scene-video-links';
+import { currentCsrfToken, currentUserId } from '@/session/session';
 import { KIND_NAMES } from '@/files/formats';
 import { useSession } from '@/session/auth-gate';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
-import { button, heading } from './styles';
+import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
 
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -62,6 +66,7 @@ function Details({ assetId }: { assetId: string }) {
   }
   if (!asset) return <p role="status">파일을 불러오는 중입니다</p>;
 
+  if (asset.assetId !== assetId) return <p role="alert">파일을 찾을 수 없습니다.</p>;
   const { status, readyAt, durationMs } = asset;
   const facts: [string, string][] = [
     ['상태', STATUSES[status]],
@@ -152,7 +157,7 @@ function Preview({ asset }: { asset: Asset }) {
           </button>
         </div>
       ) : (
-        <Media kind={asset.kind} path={path} onError={onError} />
+        <Media asset={asset} path={path} onError={onError} />
       )}
       {/* download 가 있으면 503 이 와도 화면이 오류 본문으로 바뀌지 않는다 */}
       <a href={`${path}?download`} download className={button}>
@@ -162,14 +167,14 @@ function Preview({ asset }: { asset: Asset }) {
   );
 }
 
-function Media({ kind, path, onError }: { kind: Asset['kind']; path: string; onError: () => void }) {
-  switch (kind) {
+function Media({ asset, path, onError }: { asset: Asset; path: string; onError: () => void }) {
+  switch (asset.kind) {
     case 'IMAGE':
       // next/image 는 쿠키 없이 서버에서 다시 받아 캐시에 남긴다
       // eslint-disable-next-line @next/next/no-img-element
       return <img src={path} alt="미리보기" className="w-full max-h-[70dvh] rounded-lg object-contain" onError={onError} />;
     case 'VIDEO':
-      return <VideoPreview path={path} onError={onError} />;
+      return <VideoPreview asset={asset} path={path} onError={onError} />;
     case 'AUDIO':
       return <audio src={path} aria-label="미리듣기" className="w-full" onError={onError} controls preload="metadata" />;
     case 'CAPTION':
@@ -177,13 +182,16 @@ function Media({ kind, path, onError }: { kind: Asset['kind']; path: string; onE
   }
 }
 
-function VideoPreview({ path, onError }: { path: string; onError: () => void }) {
+function VideoPreview({ asset, path, onError }: { asset: Asset; path: string; onError: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
-  const [canSeek, setCanSeek] = useState(false);
+  const [media, setMedia] = useState<Measurements | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const canSeek = media !== null;
 
-  const updateCanSeek = () => {
+  const readMetadata = () => {
     const media = video.current;
-    setCanSeek(media !== null && media.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(media.duration) && media.duration > 0);
+    setMedia(media && media.readyState >= HTMLMediaElement.HAVE_METADATA && Number.isFinite(media.duration) && media.duration > 0
+      ? { width: media.videoWidth, height: media.videoHeight, durationMs: Math.ceil(media.duration * 1000) } : null);
   };
   const seek = (seconds: number) => {
     const media = video.current;
@@ -201,9 +209,9 @@ function VideoPreview({ path, onError }: { path: string; onError: () => void }) 
         aria-label="미리보기"
         className="w-full max-h-[60dvh] rounded-lg"
         onError={onError}
-        onLoadedMetadata={updateCanSeek}
-        onDurationChange={updateCanSeek}
-        onEmptied={() => setCanSeek(false)}
+        onLoadedMetadata={readMetadata}
+        onDurationChange={readMetadata}
+        onEmptied={() => setMedia(null)}
         controls
         playsInline
         preload="metadata"
@@ -216,6 +224,214 @@ function VideoPreview({ path, onError }: { path: string; onError: () => void }) 
           10초 앞으로
         </button>
       </div>
+      {asset.mediaType === 'video/mp4' && UUID.test(asset.channelId) && (
+        choosing ? <SceneLinker asset={asset} media={media} close={() => setChoosing(false)} />
+          : <button type="button" className={primaryButton} onClick={() => setChoosing(true)}>장면에 연결하기</button>
+      )}
     </div>
   );
+}
+
+type Measurements = Pick<VideoInput, 'width' | 'height' | 'durationMs'>;
+type LinkProps = { asset: Asset; media: Measurements | null; close: () => void };
+
+function SceneLinker({ asset, media, close }: LinkProps) {
+  const { user } = useSession();
+  const [contentId, setContentId] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const contents = useInfiniteQuery({
+    queryKey: ['library-targets', user.userId, asset.channelId],
+    queryFn: ({ pageParam, signal }) => listContentsIn(asset.channelId, { state: null, cursor: pageParam }, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: page => page.nextCursor,
+    refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0,
+  });
+  const choices = contents.error ? [] : contents.data?.pages.flatMap(page => page.items).filter(item =>
+    item.channelId === asset.channelId && UUID.test(item.contentId) && !item.archivedAt &&
+    item.currentRevision && UUID.test(item.currentRevision.revisionId)) ?? [];
+  const chosen = choices.find(item => item.contentId === contentId);
+  function reloadTargets() {
+    setContentId('');
+    setUnavailable(true);
+    void contents.refetch();
+  }
+
+  return <section className={section} aria-label="영상 연결">
+    <h2 className={sectionHeading}>장면에 연결하기</h2>
+    <p>이 파일과 같은 채널에서 대본을 저장한 콘텐츠를 선택하세요.</p>
+    {unavailable && <p role="alert">파일이나 대본을 찾을 수 없습니다. 최신 목록에서 다시 선택하세요.</p>}
+    {contents.error && <ErrorNotice error={contents.error}>
+      <button type="button" className={button} onClick={() => void contents.refetch()}>목록 다시 불러오기</button>
+    </ErrorNotice>}
+    <label className="grid min-w-0 gap-1">콘텐츠
+      <select className={input} value={contentId} disabled={saving || contents.isFetching || !choices.length}
+        onChange={e => { setUnavailable(false); setContentId(e.target.value); }}>
+        <option value="">콘텐츠 선택</option>
+        {choices.map(item => <option key={item.contentId} value={item.contentId}>
+          {item.currentRevision?.title} · 대본 버전 {item.currentRevision?.revisionNo}
+        </option>)}
+      </select>
+    </label>
+    {contents.isFetching && <p role="status">콘텐츠를 불러오는 중입니다.</p>}
+    {contents.hasNextPage && <button type="button" className={button} disabled={saving || contents.isFetching}
+      onClick={() => void contents.fetchNextPage()}>콘텐츠 더 보기</button>}
+    {contents.isSuccess && !choices.length && !contents.hasNextPage && <p>연결할 대본이 없습니다.</p>}
+    {chosen?.currentRevision && <SceneChoice key={chosen.currentRevision.revisionId} asset={asset} media={media}
+      contentId={chosen.contentId} revision={chosen.currentRevision} setSaving={setSaving} reloadTargets={reloadTargets} />}
+    <button type="button" className={button} disabled={saving} onClick={close}>연결 닫기</button>
+  </section>;
+}
+
+type SceneProps = Pick<LinkProps, 'asset' | 'media'> & {
+  contentId: string;
+  revision: NonNullable<Content['currentRevision']>;
+  reloadTargets: () => void;
+  setSaving: (busy: boolean) => void;
+};
+
+function SceneChoice({ asset, media, contentId, revision, setSaving, reloadTargets }: SceneProps) {
+  const { user: { userId } } = useSession();
+  const client = useQueryClient();
+  const [sceneId, setSceneId] = useState('');
+  const [tool, setTool] = useState<VideoInput['tool'] | ''>('');
+  const [watermark, setWatermark] = useState('');
+  const [review, setReview] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
+  const { revisionId, revisionNo } = revision;
+  const script = useQuery({
+    queryKey: ['content-revision', userId, contentId, revisionNo],
+    queryFn: ({ signal }) => getRevision(contentId, revisionNo, signal),
+    refetchOnWindowFocus: false,
+  });
+  const queryKey = ['scene-video-links', userId, contentId, revisionId];
+  const links = useQuery({
+    queryKey, queryFn: ({ signal }) => getSceneVideos(revisionId, signal),
+    refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false, gcTime: 0,
+  });
+  const status = links.data;
+  const scenes = script.data?.contentId === contentId && script.data.revisionId === revisionId ? script.data.scenes : [];
+  const scene = scenes.find(item => item.sceneId === sceneId);
+  const row = status?.scenes.find(item => item.sceneId === sceneId);
+  const current = row?.video;
+  const same = current?.assetId === asset.assetId;
+  const reviewed = !!current && !!status && review === status.etag;
+
+  const save = useMutation({
+    mutationFn: async (body: VideoInput) => {
+      const csrf = currentCsrfToken(client);
+      if (!csrf || currentUserId(client) !== userId) throw new ApiError(401, null);
+      if (!status || !scene || (current && !reviewed)) throw new ApiError(409, null);
+      const next = await linkSceneVideo(status, sceneId, body, csrf, new AbortController().signal);
+      const updated = next.scenes.find(item => item.sceneId === sceneId);
+      if (!updated?.ready || updated.video?.assetId !== asset.assetId ||
+          updated.video.tool !== body.tool || updated.video.visibleWatermark !== body.visibleWatermark ||
+          updated.video.durationMs !== body.durationMs || updated.video.width !== body.width ||
+          updated.video.height !== body.height) throw new ApiError(200, null);
+      return next;
+    },
+    onSuccess: next => {
+      if (currentUserId(client) !== userId) return;
+      client.setQueryData(queryKey, next);
+      setMessage(`장면 ${scene?.seq}에 연결했습니다.`);
+      for (const key of [['content', userId, contentId], ['contents', userId, asset.channelId], ['scene-video-guide', userId, contentId]]) {
+        void client.invalidateQueries({ queryKey: key });
+      }
+    },
+    onError: async error => {
+      if (currentUserId(client) !== userId) return;
+      if (error.status === 404) {
+        reloadTargets();
+        return;
+      }
+      if (error.code === 'VERSION_CONFLICT' || error.outcomeUnknown) {
+        setMessage(error.code === 'VERSION_CONFLICT' ? '다른 곳에서 연결 상태가 변경되었습니다. 최신 상태를 확인하세요.'
+          : '결과를 확인하지 못했습니다. 다시 연결하기 전에 최신 상태를 확인하세요.');
+        await links.refetch();
+      }
+    },
+    onSettled: () => { setReview(null); setSaving(false); },
+  });
+
+  function resetReview() {
+    setReview(null);
+    setMessage('');
+    save.reset();
+  }
+  function submit() {
+    if (!media || !tool || !watermark || save.isPending) return;
+    setSaving(true);
+    setMessage('');
+    save.mutate({ ...media, assetId: asset.assetId, tool, visibleWatermark: watermark === 'yes' });
+  }
+
+  const error = script.error ?? links.error;
+  if (error) return <ErrorNotice error={error}>
+    <button type="button" className={button} onClick={() => {
+      resetReview();
+      if (error.status === 404) return reloadTargets();
+      void script.refetch();
+      void links.refetch();
+    }}>장면 다시 불러오기</button>
+  </ErrorNotice>;
+  if (!script.data || !status) return <p role="status">장면을 불러오는 중입니다.</p>;
+  if (!scenes.length || scenes.length !== status.scenes.length || scenes.some(item => {
+    const state = status.scenes.find(entry => entry.sceneId === item.sceneId);
+    return !state || state.seq !== item.seq || state.durationMs !== item.durationMs ||
+      (state.ready === true ? !state.video || !UUID.test(state.video.assetId) : state.ready !== false || state.video !== null);
+  })) return <p role="alert">대본과 연결 상태가 일치하지 않습니다. 콘텐츠를 다시 선택하세요.</p>;
+
+  const problem = !media || !media.width || !media.height ? '영상 크기와 길이를 확인할 수 없습니다.'
+    : media.durationMs > 2147483647 ? '영상 길이가 허용 범위를 넘습니다.'
+    : media.width * 16 !== media.height * 9 ? '세로 9:16 영상만 연결할 수 있습니다.'
+    : scene && (!asset.durationMs || Math.min(asset.durationMs, media.durationMs) < scene.durationMs)
+      ? '영상이 장면보다 짧습니다. 더 긴 영상을 선택하세요.' : null;
+  const busy = save.isPending || links.isFetching || script.isFetching;
+  const disabled = busy || !tool || !watermark || !!problem;
+  return <>
+    <fieldset className="grid min-w-0 gap-3" disabled={busy || reviewed}>
+      <label className="grid min-w-0 gap-1">장면
+        <select className={input} value={sceneId} onChange={e => { resetReview(); setSceneId(e.target.value); }}>
+          <option value="">장면 선택</option>
+          {scenes.map(item => <option key={item.sceneId} value={item.sceneId}>
+            장면 {item.seq} · {item.durationMs / 1000}초 · {item.caption}
+          </option>)}
+        </select>
+      </label>
+      {scene && <p className="whitespace-pre-wrap break-words">장면 {scene.seq} · {scene.caption}</p>}
+      {current && <figure className="grid min-w-0 gap-2">
+        <figcaption>현재 연결 영상 · {current.tool === 'MUSE' ? 'Muse' : 'Google Flow'} · {current.durationMs / 1000}초
+          {' · '}워터마크 {current.visibleWatermark ? '있음' : '없음'}</figcaption>
+        {!same && <video key={current.assetId} src={assetContentPath(current.assetId)} aria-label="현재 연결 영상"
+          className="max-h-64 w-full rounded-lg bg-black object-contain" controls playsInline muted preload="metadata" />}
+      </figure>}
+      {scene && !current && <p>아직 연결된 영상이 없습니다.</p>}
+      {scene && !same && <>
+        <label className="grid min-w-0 gap-1">제작 도구
+          <select className={input} value={tool} onChange={e => { resetReview(); setTool(e.target.value as typeof tool); }}>
+            <option value="">도구 선택</option><option value="MUSE">Muse</option><option value="GOOGLE_FLOW">Google Flow</option>
+          </select>
+        </label>
+        <label className="grid min-w-0 gap-1">보이는 워터마크
+          <select className={input} value={watermark} onChange={e => { resetReview(); setWatermark(e.target.value); }}>
+            <option value="">여부 선택</option><option value="yes">있음</option><option value="no">없음</option>
+          </select>
+        </label>
+      </>}
+    </fieldset>
+    {message && <p role="status">{message}</p>}
+    {save.error && !message && <ErrorNotice error={save.error} />}
+    {same && !message && <p>이 영상이 이미 연결되어 있습니다.</p>}
+    {scene && !same && <>
+      {problem && <p role="alert">{problem}</p>}
+      <p>연결하면 대본 승인은 유지되지만 기존 합성 결과와 최종 영상 승인은 무효가 됩니다. 다시 합성하고 최종 검수와 승인을 받아야 합니다.</p>
+      {reviewed ? <div className="grid gap-2 rounded-lg bg-surface p-4">
+        <p>장면 {scene.seq}의 현재 영상을 위의 보관함 영상으로 교체할까요? 기존 파일은 보관함에 남습니다.</p>
+        <button type="button" className={button} disabled={save.isPending} onClick={() => setReview(null)}>교체 취소</button>
+        <button type="button" className={primaryButton} disabled={disabled} onClick={submit}>교체 확정</button>
+      </div> : current ?
+        <button type="button" className={primaryButton} disabled={disabled} onClick={() => setReview(status.etag)}>교체 검토</button>
+        : <button type="button" className={primaryButton} disabled={disabled} onClick={submit}>이 장면에 연결</button>}
+    </>}
+  </>;
 }
