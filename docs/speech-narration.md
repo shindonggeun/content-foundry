@@ -145,7 +145,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 - `line_key`가 문구와 맞는지는 DB가 보지 않는다. 줄 음성을 찾는 코드는 `voice_id`와 `spoken_text`도 같은지 확인한다.
 - 같은 `line_key`를 두 작업이 동시에 만들면 저장은 하나지만 구매는 둘이 될 수 있다. 작업은 서로 다른 `line_key`마다 하나만 만든다. 파일 ID는 채널과 `line_key`로 정하고, 파일 행이나 줄이 이미 있으면 롤백한 뒤 먼저 저장된 줄을 읽는다. 줄의 INSERT 트리거가 `ON CONFLICT`보다 먼저 돌아 준비된 파일 행이 없으면 오류로 끝나기 때문이다.
 - 줄 음성 파일은 음원 등록에서 뺀다. 음색 없이 승인하려 할 때 막거나 알리는 것과, 승인한 뒤 음색만 바꿔 다시 승인하는 길은 콘텐츠 승인 쪽에서 정한다.
-- 줄마다 음성을 만드는 작업, 실제 길이로 자막 시간을 맞추는 단계.
+- 줄마다 음성을 만드는 작업. 만든 음성의 길이로 자막 시각을 정하는 계산은 [음성 길이로 자막 시각 맞추기](speech-caption-timing.md)에 있다.
 - 사전 조회·편집 API. 지금 서비스는 채널 권한과 감사 기록을 다루지 않으므로 HTTP에 바로 연결하지 않는다.
 - 줄 음성을 쓰기 시작하는 PR에서 [파일 사용처 조회](asset-retention-preflight.md)에 `narration_lines`를 더한다. 지금은 이 연결을 사용처로 세지 않는다.
 
