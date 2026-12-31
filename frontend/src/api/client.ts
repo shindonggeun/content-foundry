@@ -141,7 +141,9 @@ export const createChannel = (body: ChannelCreate, csrfToken: string, idempotenc
   );
 
 export type ProductionSettings = Schemas['ProductionSettings'];
-export type ProductionSettingsValues = Schemas['ProductionSettingsValues'];
+/** voiceSource 를 보내면 그 방식을 고른 것이 된다. 바꾸지 않았으면 빼야 서버가 저장된 것을 유지한다. */
+export type ProductionSettingsValues = Schemas['ProductionSettingsValues'] &
+  Pick<Schemas['ChannelProductionSettingsValues'], 'voiceSource'>;
 const productionSettingsPath = (channelId: string) => `/api/v1/channels/${channelId}/production-settings`;
 
 export const getProductionSettings = (channelId: string, signal: AbortSignal) =>

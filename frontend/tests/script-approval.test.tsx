@@ -179,3 +179,88 @@ test('읽기에 실패한 채 탭을 떠났다가 돌아와도 승인을 저절�
     focusManager.setFocused(undefined);
   }
 });
+
+const VOICE = { path: 'revisionId', reason: '앱이 음성을 만드는 방식인데 등록된 음색이 없습니다' };
+
+test('음색이 없어 거절되면 제작 설정으로 안내하고, 고친 뒤 같은 확인에서 같은 키로 다시 승인한다', async () => {
+  const { user, api, sent } = open();
+  const approve = api.routes[APPROVE];
+  api.routes[APPROVE] = () => failure(422, 'UNPROCESSABLE_REQUEST', [VOICE]);
+  await user.click(await opener());
+  await user.click(submit());
+  const notice = within(await screen.findByRole('alert'));
+  notice.getByText(/등록된 음색이 없어 승인하지 못했습니다.*OWNER 만/);
+  const link = notice.getByRole('link', { name: '제작 설정 열기 (새 창)' });
+  // 같은 창이면 이 화면의 멱등 키를 잃는다
+  expect(['href', 'target', 'rel'].map((name) => link.getAttribute(name))).toEqual([
+    `/channels/settings?id=${CHANNEL_ID}`, '_blank', 'noopener',
+  ]);
+  expect(submit().getAttribute('aria-disabled')).toBe('false');
+  expect(sent()).toHaveLength(1);
+
+  api.routes[APPROVE] = approve;
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  const [first, second] = sent();
+  expect(second).toEqual(first);
+});
+
+test.each([
+  [422, 'UNPROCESSABLE_REQUEST', '/notes'],
+  [400, 'VALIDATION_FAILED', 'revisionId'],
+] as const)('%s %s(%s)는 음색 문제로 안내하지 않는다', async (status, code, path) => {
+  const { user, api } = open();
+  api.routes[APPROVE] = () => failure(status, code, [{ path, reason: '다른 이유' }]);
+  await user.click(await opener());
+  await user.click(submit());
+  const notice = within(await screen.findByRole('alert'));
+  notice.getByText(/다른 이유/);
+  expect(notice.queryByText(/음색이 없어/)).toBeNull();
+  expect(notice.queryByRole('link')).toBeNull();
+});
+
+const SETTINGS = `GET /api/v1/channels/${CHANNEL_ID}/production-settings`;
+const voiceOf = (voiceSourceChosen: boolean, voiceSource: string, voiceId: string | null) => () =>
+  reply(200, { channelId: CHANNEL_ID, voiceSourceChosen, settings: { voiceSource, voiceId, productionModePriority: ['IMAGE_CENTRIC'] } });
+const fixedVoice = () => within(confirmation()!).getByText(/이 승인에 함께 고정될 음성/).textContent;
+
+test.each([
+  [false, 'SCENE_VIDEO', null, '장면 영상에 든 목소리 (고르지 않음, 음색이 없어 적용)'],
+  [false, 'APP_SPEECH', 'fake-ko', '앱이 만드는 음성 · 음색 fake-ko (고르지 않음, 음색이 있어 적용)'],
+  [true, 'SCENE_VIDEO', 'fake-ko', '장면 영상에 든 목소리'],
+  [true, 'APP_SPEECH', null, '앱이 만드는 음성 · 음색 없음'],
+])('승인을 확인할 때 고정될 음성을 보인다(고름 %s, %s, 음색 %s)', async (chosen, source, voiceId, text) => {
+  const { user, api } = open();
+  api.routes[SETTINGS] = voiceOf(chosen, source, voiceId);
+  await user.click(await opener());
+  await waitFor(() => expect(fixedVoice()).toBe(`이 승인에 함께 고정될 음성: ${text}`));
+  within(confirmation()!).getByText(/바꾸려면 새로 승인해야 합니다/);
+});
+
+test('다른 창에서 설정을 바꾸고 돌아오면 고정될 음성을 새로 읽고, 그동안 앞의 값을 보이지 않는다', async () => {
+  const { user, api } = open();
+  api.routes[SETTINGS] = voiceOf(true, 'APP_SPEECH', null);
+  await user.click(await opener());
+  await waitFor(() => expect(fixedVoice()).toContain('음색 없음'));
+  let finish: (response: Response) => void = () => {};
+  api.routes[SETTINGS] = () => new Promise((resolve) => (finish = resolve));
+  try {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await waitFor(() => expect(fixedVoice()).toContain('확인 중'));
+    finish(voiceOf(true, 'APP_SPEECH', 'fake-ko')());
+    await waitFor(() => expect(fixedVoice()).toContain('음색 fake-ko'));
+  } finally {
+    focusManager.setFocused(undefined);
+  }
+});
+
+test('제작 설정을 읽지 못하면 확인할 수 없다고 알리고 승인은 막지 않는다', async () => {
+  const { user, api, sent } = open();
+  api.routes[SETTINGS] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  await user.click(await opener());
+  await waitFor(() => expect(fixedVoice()).toBe('이 승인에 함께 고정될 음성: 확인할 수 없음'));
+  await user.click(submit());
+  await screen.findByText('파일 준비 중');
+  expect(sent()).toHaveLength(1);
+});

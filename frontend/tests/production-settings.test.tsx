@@ -34,13 +34,15 @@ const DEFAULTS: ProductionSettingsValues = {
   defaultPublishTime: null,
 };
 
+/** 서버처럼 고른 적이 없으면(values 에 voiceSource 가 없으면) 음색 유무로 읽은 방식을 답한다. */
 const settings = (version: number, values: Partial<ProductionSettingsValues> = {}): ProductionSettings => ({
   channelId: CHANNEL_ID,
   version,
   usingDefaults: version === 1,
+  voiceSourceChosen: values.voiceSource !== undefined,
   updatedAt: '2026-10-01T03:04:05.123456Z',
   zoneId: 'Asia/Tokyo',
-  settings: { ...DEFAULTS, ...values },
+  settings: { defaultVideoTool: 'MUSE', voiceSource: values.voiceId ? 'APP_SPEECH' : 'SCENE_VIDEO', ...DEFAULTS, ...values },
 });
 
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
@@ -263,7 +265,8 @@ describe('저장', () => {
 });
 
 describe('다른 곳에서 먼저 저장함', () => {
-  const theirs = settings(3, { targetDurationSeconds: 60, dailyTopicCount: 3 });
+  const values = { targetDurationSeconds: 60, dailyTopicCount: 3 };
+  const theirs = settings(3, values);
 
   it('고친 것이 없으면 창에 돌아왔을 때 최신 값으로 바뀐다', async () => {
     const { api } = await open();
@@ -320,7 +323,7 @@ describe('다른 곳에서 먼저 저장함', () => {
 
     await press('저장');
     await screen.findByText('저장했습니다');
-    expect(sent()[1]).toEqual({ version: '"3"', body: { ...theirs.settings, dailyTopicCount: 2 } });
+    expect(sent()[1]).toEqual({ version: '"3"', body: { ...DEFAULTS, ...values, dailyTopicCount: 2 } });
   });
 
   it('최신 값으로 바꾸면 내 수정을 버리고 보내지 않는다', async () => {
@@ -385,6 +388,170 @@ describe('저장 응답을 잃음', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(input('하루 소재 수').value).toBe('2');
     expect(input('목표 길이(초)').matches(':disabled')).toBe(false);
+  });
+});
+
+describe('음성 방식', () => {
+  const SCENE = '장면 영상에 든 목소리';
+  const APP = '앱이 만드는 음성';
+  const voices = () => within(screen.getByRole('radiogroup', { name: '음성 방식' }));
+  const radio = (name: string) => voices().getByRole<HTMLInputElement>('radio', { name: new RegExp(`^${name}`) });
+  const checked = () => [SCENE, APP].filter((name) => radio(name).checked);
+  const status = () => voices().getByRole('status').textContent ?? '';
+  const hintOf = (label: string) =>
+    input(label).getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join('');
+  const undo = () => voices().queryByRole('button', { name: '음성 방식 선택 취소' });
+
+  it.each([
+    [null, SCENE, '없어'],
+    ['fake-ko', APP, '있어'],
+  ])('고른 적이 없으면(음색 %s) 아무것도 고른 것으로 보이지 않고 지금 적용되는 방식임을 알린다', async (voiceId, name, has) => {
+    await open(settings(2, { voiceId }));
+    expect(checked()).toEqual([]);
+    expect(status()).toContain(`아직 고르지 않았습니다. 음색이 ${has} 지금 적용되는 방식은 ‘${name}’입니다`);
+    expect(status()).not.toContain('승인할 수 없습니다');
+    voices().getByText(/기능은 아직 없습니다. 바꾼 값은 새로 승인하는 대본부터 적용됩니다. 이미 승인한 대본은/);
+    voices().getByText(/영상 프롬프트는 아직 소리 없는 영상용/);
+    screen.getByText(new RegExp(`음성 방식 고르지 않음 · 지금은 ${name}`));
+  });
+
+  it('고른 적이 없는 채널에서 음색을 적거나 비우면 저장 전에 방식이 따라 바뀐다고 알리고 방식은 보내지 않는다', async () => {
+    const { press, sent } = await open(settings(2), () => reply(200, settings(3, { voiceId: 'fake-ko' })));
+    expect(hintOf('음색 ID')).toContain('적으면 앱이 만드는 음성이 적용됩니다');
+    type('음색 ID', 'fake-ko');
+    expect(status()).toContain(`‘${SCENE}’ 대신 ‘${APP}’ 방식이 적용됩니다`);
+    expect(hintOf('음색 ID')).toContain('비우면 장면 영상에 든 목소리가 적용됩니다');
+    await press('저장');
+    await screen.findByText('저장했습니다');
+    expect(sent()).toEqual([{ version: '"2"', body: { ...DEFAULTS, voiceId: 'fake-ko' } }]);
+    expect(checked()).toEqual([]);
+    expect(status()).toContain(`지금 적용되는 방식은 ‘${APP}’입니다`);
+    type('음색 ID', '');
+    expect(status()).toContain(`‘${APP}’ 대신 ‘${SCENE}’ 방식이 적용됩니다`);
+  });
+
+  it('지금 적용되는 방식을 골라도 저장할 변경이고, 고른 뒤 다른 설정만 바꾸면 방식을 보내지 않는다', async () => {
+    const chosen = { voiceSource: 'SCENE_VIDEO' } as const;
+    const { api, press, sent, user } = await open(settings(2), () => reply(200, settings(3, chosen)));
+    await user.click(radio(SCENE));
+    expect(checked()).toEqual([SCENE]);
+    expect(status()).toContain('고르지 않은 상태로 되돌릴 수 없습니다');
+    expect(hintOf('음색 ID')).toContain('음색을 쓰지 않습니다');
+    await press('저장');
+    await screen.findByText('저장했습니다');
+    expect(checked()).toEqual([SCENE]);
+    expect([status(), undo()]).toEqual(['', null]);
+
+    type('하루 소재 수', '2');
+    api.routes[SAVE] = () => reply(200, settings(4, { ...chosen, dailyTopicCount: 2 }));
+    await press('저장');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()).toEqual([
+      { version: '"2"', body: { ...DEFAULTS, ...chosen } },
+      { version: '"3"', body: { ...DEFAULTS, dailyTopicCount: 2 } },
+    ]);
+  });
+
+  it('저장하기 전에는 선택을 취소할 수 있고 초점을 잃지 않는다', async () => {
+    const { press, sent, user } = await open();
+    await user.click(radio(APP));
+    await user.click(undo()!);
+    expect([checked(), undo()]).toEqual([[], null]);
+    expect(document.activeElement).toBe(radio(SCENE));
+    await press('저장');
+    screen.getByText('바꾼 값이 없어 저장하지 않았습니다');
+    expect(sent()).toHaveLength(0);
+  });
+
+  it('고른 채널에서 취소하면 저장된 방식에 초점을 둬 Space 로 취소한 값이 다시 선택되지 않는다', async () => {
+    const { user } = await open(settings(2, { voiceSource: 'APP_SPEECH', voiceId: 'fake-ko' }));
+    await user.click(radio(SCENE));
+    await user.click(undo()!);
+    expect(document.activeElement).toBe(radio(APP));
+    await user.keyboard(' ');
+    expect([checked(), undo()]).toEqual([[APP], null]);
+  });
+
+  it('앱 음성을 골랐는데 음색이 없으면 승인할 수 없다고 알리되 저장은 막지 않는다', async () => {
+    const chosen = { voiceSource: 'APP_SPEECH' } as const;
+    const { press, sent, user } = await open(settings(2), () => reply(200, settings(3, chosen)));
+    await user.click(radio(APP));
+    expect(status()).toContain('음색을 정하거나 방식을 바꿀 때까지 대본을 승인할 수 없습니다');
+    await press('저장');
+    await screen.findByText('저장했습니다');
+    expect(sent()[0].body).toEqual({ ...DEFAULTS, ...chosen });
+    expect(status()).toContain('음색을 정하거나 방식을 바꿀 때까지 대본을 승인할 수 없습니다');
+    screen.getByText('음색 선택 필요');
+    expect(hintOf('음색 ID')).toContain('대본을 승인하지 않습니다');
+    type('음색 ID', 'fake-ko');
+    expect(status()).toBe('');
+  });
+
+  it('서버가 거절한 이유를 음성 방식에 붙인다', async () => {
+    const { press, user } = await open(settings(2), () =>
+      failure(400, 'VALIDATION_FAILED', [{ path: '/voiceSource', reason: '쓸 수 없는 방식입니다' }]),
+    );
+    await user.click(radio(APP));
+    await press('저장');
+    await screen.findByRole('alert');
+    expect(screen.getByRole('radiogroup', { name: '음성 방식' }).getAttribute('aria-invalid')).toBe('true');
+    voices().getByText('쓸 수 없는 방식입니다');
+  });
+
+  it.each([
+    ['고른 것이 저장됐으면 같다고', { voiceSource: 'SCENE_VIDEO' }, 3, /저장된 값이 보낸 값과 같습니다/],
+    // 값만 보면 저장된 것과 같다
+    ['고른 것이 저장되지 않았으면 저장되지 않았다고', {}, 2, /다시 읽어 보니 저장되지 않았습니다/],
+  ] as const)('응답을 잃은 뒤 %s 알린다', async (_, values, version, message) => {
+    const { api, press, sent, user } = await open();
+    await user.click(radio(SCENE));
+    api.routes[READ] = () => reply(200, settings(version, values));
+    await press('저장');
+    await screen.findByText(message);
+    expect(checked()).toEqual([SCENE]);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('응답을 잃은 사이 다른 창이 다른 것만 바꿨으면 고르지 않은 방식을 저장된 것으로 읽지 않는다', async () => {
+    const { api, press, user } = await open();
+    await user.click(radio(SCENE));
+    api.routes[READ] = () => reply(200, settings(3));
+    await press('저장');
+    expect((await conflict()).textContent).toContain(`음성 방식최신 값: 고르지 않음 (음색에 따라 정해짐)내 값: ${SCENE}`);
+  });
+
+  it('다른 창이 방식을 골랐으면 충돌에 보이고, 내가 고친 값만 남기면 그 방식을 보내지 않는다', async () => {
+    const { api, press, sent } = await open(settings(2), () => failure(409, 'VERSION_CONFLICT'));
+    type('하루 소재 수', '2');
+    // 지금 적용되는 방식과 같은 것을 골랐어도 다르다
+    api.routes[READ] = () => reply(200, settings(3, { voiceSource: 'SCENE_VIDEO' }));
+    await press('저장');
+    const items = within(await conflict()).getAllByRole('listitem').map(({ textContent }) => textContent);
+    // 고치기 시작할 때의 방식을 지금 적용되는 것으로 적지 않는다. 알림 영역은 비어 있어도 남는다
+    expect(status()).toBe('');
+    expect(hintOf('음색 ID')).not.toContain('적용됩니다');
+    expect(items).toEqual([
+      `음성 방식최신 값: ${SCENE}내 값: 고르지 않음 (음색에 따라 정해짐) (내가 고치지 않음)`,
+      '하루 소재 수최신 값: 1내 값: 2',
+    ]);
+    await press('내가 고친 값만 남기기');
+    expect(checked()).toEqual([SCENE]);
+    await press('저장');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toEqual({ version: '"3"', body: { ...DEFAULTS, dailyTopicCount: 2 } });
+  });
+
+  it('둘 다 다른 방식을 골랐으면 두 이름을 보이고, 내 값을 남기면 다시 보낸다', async () => {
+    const { api, press, sent, user } = await open(settings(2), () => failure(409, 'VERSION_CONFLICT'));
+    await user.click(radio(APP));
+    api.routes[READ] = () => reply(200, settings(3, { voiceSource: 'SCENE_VIDEO' }));
+    await press('저장');
+    expect((await conflict()).textContent).toContain(`음성 방식최신 값: ${SCENE}내 값: ${APP}`);
+    await press('내가 고친 값만 남기기');
+    expect(checked()).toEqual([APP]);
+    await press('저장');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toEqual({ version: '"3"', body: { ...DEFAULTS, voiceSource: 'APP_SPEECH' } });
   });
 });
 
