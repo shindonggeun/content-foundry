@@ -1,11 +1,20 @@
 package foundry.domainlayer.content.domain.model
 
+import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
 import foundry.global.hash.stableHash
 import java.time.Instant
 import java.util.UUID
 
 /** `contracts/openapi.yaml` 의 `ApprovalRequest.decision` 과 같다. */
 enum class ApprovalDecision { APPROVE, REJECT }
+
+/** 시간대는 설정 버전과 별도로 바뀔 수 있으므로 승인 당시 값으로 고정한다. */
+data class ApprovedProductionSettings(
+    val version: Int,
+    val values: ProductionSettingsValues,
+    val zoneId: String,
+    val usingDefaults: Boolean,
+)
 
 /** 대본과 장면에 내린 결정 하나. 저장한 결정은 바뀌지 않고 새 결정만 쌓인다(ADR-058). */
 class ScriptApproval(
@@ -21,6 +30,8 @@ class ScriptApproval(
     val contentHash: String,
     /** 읽은 때 이 revision 이 콘텐츠의 현재 revision 이었다. */
     val onCurrentRevision: Boolean,
+    /** 반려 또는 스냅샷 도입 전 결정이면 null. 현재 설정으로 보충하지 않는다. */
+    val productionSettings: ApprovedProductionSettings?,
 )
 
 /** 검수한 사람이 보낸 결정. [revisionNo] 와 [subjectHash] 는 검수할 때 본 값이다. */

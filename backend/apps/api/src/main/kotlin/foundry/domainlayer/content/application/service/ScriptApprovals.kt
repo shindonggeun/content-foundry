@@ -2,10 +2,12 @@ package foundry.domainlayer.content.application.service
 
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
+import foundry.domainlayer.channel.application.service.ProductionSettingsService
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.application.port.out.ScriptApprovalStore
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.NewScriptDecision
@@ -36,6 +38,7 @@ class ScriptApprovals(
     private val requests: IdempotentRequests,
     private val contents: ContentStore,
     private val approvals: ScriptApprovalStore,
+    private val settings: ProductionSettingsService,
     private val audit: AuditStore,
 ) {
     /**
@@ -63,8 +66,15 @@ class ScriptApprovals(
             if (reviewed.revisionNo != revision.revisionNo || reviewed.subjectHash != hash) throw ApprovalStaleException()
             val next = content.state.afterScriptDecision(reviewed.decision)
                 ?: throw ContentStateConflictException(content.state)
-            val approval =
-                approvals.append(channelId, revision, hash, reviewed.decision, reviewed.notes, actor.userId, traceId)
+            val snapshot = when (reviewed.decision) {
+                ApprovalDecision.APPROVE -> settings.get(actor, channelId).let {
+                    ApprovedProductionSettings(it.version, it.values, it.zoneId, it.usingDefaults)
+                }
+                ApprovalDecision.REJECT -> null
+            }
+            val approval = approvals.append(
+                channelId, revision, hash, reviewed.decision, reviewed.notes, actor.userId, traceId, snapshot,
+            )
             contents.changeState(content, next)
             val action = when (reviewed.decision) {
                 ApprovalDecision.APPROVE -> "SCRIPT_APPROVED"
