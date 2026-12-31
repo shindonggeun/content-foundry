@@ -48,7 +48,7 @@ private val START = NotificationPosition(Instant.parse("9999-12-31T23:59:59.9999
 
 /**
  * 끝난 작업의 `updated_at` 은 끝난 시각이다. 다시 시도하면 끝난 상태에서 벗어난다. 완성본을 적은 작업(`renders`)과, 멈춘 뒤에 새 작업을
- * 접수한 콘텐츠는 사람이 볼 것이 없다. 묶음은 앞 알림 뒤에 멈춘 것만 센다.
+ * 접수한 콘텐츠, 보관한 콘텐츠와 채널은 사람이 볼 것이 없다. 묶음은 앞 알림 뒤에 멈춘 것만 센다.
  *
  * 접수한 시각의 경계를 CURRENT_TIMESTAMP 로 두어 `jobs_channel_created_idx` 로 읽는다(`autoPauseSql` 과 같다).
  */
@@ -59,7 +59,9 @@ private const val STOPPED_CONTENTS = """
         JOIN jobs j ON j.channel_id = c.id
             AND j.created_at > CURRENT_TIMESTAMP - :acceptedSeconds * INTERVAL '1 second'
         JOIN content_revisions r ON r.id = j.revision_id
-        WHERE j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
+        JOIN contents t ON t.id = r.content_id
+        WHERE c.archived_at IS NULL AND t.archived_at IS NULL
+          AND j.status IN ('FAILED', 'NEEDS_RECONCILIATION')
           AND j.updated_at > CURRENT_TIMESTAMP - :stoppedSeconds * INTERVAL '1 second'
           AND COALESCE(j.last_error_code, '') <> ALL (string_to_array(:ignoredErrors, ','))
           AND NOT EXISTS (SELECT 1 FROM renders f WHERE f.job_id = j.id)
@@ -86,13 +88,14 @@ private const val AUTO_PAUSED_CHANNELS = """
     FROM production_pause_state s
     JOIN audit_log a ON a.entity_type = 'PRODUCTION_PAUSE' AND a.entity_id = s.id AND a.action = 'PRODUCTION_PAUSED'
         AND a.safe_details ->> 'revision' = s.revision::text
+    JOIN channels c ON c.id = s.channel_id AND c.archived_at IS NULL
     WHERE s.scope = 'CHANNEL' AND s.paused AND a.actor_id IS NULL
       AND a.created_at > CURRENT_TIMESTAMP - :withinSeconds * INTERVAL '1 second'
 """
 
 /**
  * `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours` 와 알림 소비자의 `inbox_events`.
- * 멈춘 제작을 찾을 때만 작업, 완성본, 제작 정지, 감사 기록을 읽는다.
+ * 멈춘 제작을 찾을 때만 채널, 콘텐츠, 작업, 완성본, 제작 정지, 감사 기록을 읽는다.
  */
 @Repository
 class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
