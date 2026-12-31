@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ComponentProps, type Dispatch, type R
 import { denied } from '@/api/jobs';
 import { statuses, useProgress } from '@/jobs/progress';
 import { NOTHING_SENT, ScriptReapproval, type ReapprovalMemory } from '@/jobs/script-reapproval';
-import { ScriptReview } from '@/jobs/script-review';
+import { NOT_REVIEWED, ScriptReview } from '@/jobs/script-review';
 import { NOT_REQUESTED, ScriptReviewRequest } from '@/jobs/script-review-request';
 import { GenerationPlan } from '@/jobs/generation-plan';
 import Link from 'next/link';
@@ -21,6 +21,7 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { recoverFocus } from './focus';
 import { VideoGuide } from './video-guide';
 import { Meta } from './meta';
 import { Facts, seconds, type Fact } from './sound-parts';
@@ -49,7 +50,7 @@ export function ContentView() {
 }
 
 type Conflict = { code: string; revisionNo: number; message: string };
-type ReviewProps = { compareFrom?: number; onRefresh: (conflict?: Conflict) => void; onDenied: () => void };
+type ReviewProps = Omit<ComponentProps<typeof ScriptReview>, 'revision' | 'version' | 'channelId' | 'canApprove'>;
 type PlanProps = {
   refused: ApiError | null;
   onRefused: (error: ApiError | null) => void;
@@ -92,6 +93,8 @@ function Loaded({ contentId }: { contentId: string }) {
   const askedRef = useRef<Element>(null);
   const [asked, setAsked] = useState(NOT_REQUESTED);
   const [linesOpen, setLinesOpen] = useState(false);
+  const reviewedRef = useRef<Element>(null);
+  const [reviewed, setReviewed] = useState(NOT_REVIEWED);
   const { data, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ['content', user.userId, contentId],
     queryFn: ({ signal }) => getContent(contentId, signal),
@@ -129,6 +132,9 @@ function Loaded({ contentId }: { contentId: string }) {
       setConflict(reason);
       void refetch();
     },
+    memory: reviewed,
+    onMemory: setReviewed,
+    focusedRef: reviewedRef,
   };
 
   const plan = { pressedRef, ...planRefused };
@@ -265,6 +271,7 @@ function Script({ content, revisionNo, version, lines, review, ask, canApprove, 
   content: Content; revisionNo: number; version: number; lines: LinesView; review: ReviewProps; ask: AskProps; canApprove: boolean; readOnly: boolean;
 }) {
   const { contentId, channelId } = content;
+  const { focusedRef } = review;
   const { user } = useSession();
   const { data: revision, error, refetch } = useQuery({
     queryKey: ['content-revision', user.userId, contentId, revisionNo],
@@ -276,6 +283,13 @@ function Script({ content, revisionNo, version, lines, review, ask, canApprove, 
   useEffect(() => {
     if (denied(error)) review.onDenied();
   }, [error, review]);
+
+  useEffect(() => {
+    // 결정한 뒤 검수 구역이 사라지면 옮긴다. 자식의 효과가 먼저 돌아, 구역 안에서 되찾은 초점은 건드리지 않는다
+    if (!focusedRef.current || focusedRef.current.isConnected) return;
+    focusedRef.current = null;
+    recoverFocus(document.getElementById('script-review-request') ?? document.getElementById('script'), null, { preventScroll: true });
+  });
 
   if (denied(error)) return null;
   if (!revision) {
@@ -313,7 +327,7 @@ function Script({ content, revisionNo, version, lines, review, ask, canApprove, 
       {readOnly && <ReadHistory revision={revision} onDenied={review.onDenied} />}
       <ScriptReviewRequest content={content} revision={revision} readOnly={readOnly} {...ask} />
       {!readOnly && (canApprove || review.compareFrom !== undefined) && (
-        <ScriptReview key={revision.revisionId} revision={revision} channelId={channelId} canApprove={canApprove} {...review} />
+        <ScriptReview key={revision.revisionId} revision={revision} version={content.version} channelId={channelId} canApprove={canApprove} {...review} />
       )}
     </>
   );

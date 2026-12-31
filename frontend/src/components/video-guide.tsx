@@ -26,7 +26,7 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
       };
     case 'AWAITING_SCRIPT_REVIEW':
       return currentRevision ? {
-        step: '대본·장면', note: '대본과 각 장면을 읽고 변경 사항을 확인한 뒤 승인하세요.',
+        step: '대본·장면', note: '대본과 각 장면을 읽고 변경 사항을 확인한 뒤 승인하거나 반려하세요.',
         label: '대본 검수하기', href: '#script',
       } : check('대본·장면', '검수할 대본이 보이지 않습니다. 작업 내역에서 진행 상황을 확인하세요.');
     case 'ASSETS_PENDING':

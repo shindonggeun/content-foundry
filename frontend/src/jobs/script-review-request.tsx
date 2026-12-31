@@ -155,6 +155,7 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
   return (
     <section
       ref={root}
+      id="script-review-request"
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
       aria-describedby={`${id}-result`}
@@ -226,8 +227,9 @@ export function ScriptReviewRequest({ content, revision, readOnly, memory, onMem
 /** 고치지 않고 다시 요청하기 전에 앞에서 왜 반려됐는지 보인다. 막지는 않는다. */
 function RejectedBefore({ revisionId }: { revisionId: string }) {
   const { user } = useSession();
-  const { data, error } = useQuery(scriptDecisions(user.userId, revisionId));
+  // 방금 반려했으면 앞의 이력이 캐시에 있다. 새로 읽기 전에 지난 메모를 마지막 메모로 보이지 않는다
+  const { data, error, isFetchedAfterMount } = useQuery(scriptDecisions(user.userId, revisionId));
   if (error) return <p className="text-sm text-muted">이 버전이 반려된 적이 있는지 확인하지 못했습니다.</p>;
-  const last = data?.items[0];
+  const last = isFetchedAfterMount ? data?.items[0] : undefined;
   return last?.decision === 'REJECT' && <LastDecision last={last}>고치지 않고 다시 요청할 수도 있습니다.</LastDecision>;
 }
