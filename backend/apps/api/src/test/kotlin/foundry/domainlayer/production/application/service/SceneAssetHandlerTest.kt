@@ -96,6 +96,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 
+/** 음성이 정한 장면의 길이. 승인한 5초보다 길다. */
+private const val SCENE_MS = 6_500
+
 private const val UNRESOLVED = "NEEDS_RECONCILIATION/UNCLASSIFIED_ERROR"
 
 /** 머리만 있는 MP4. */
@@ -150,11 +153,11 @@ class SceneAssetHandlerTest @Autowired constructor(
         val (image, video) = saved(IMAGE) to saved(VIDEO)
         val fields = listOf("media_type", "duration_ms", "source_mode", "rights_status", "status", "width", "height")
         assertEquals(listOf("image/png", null, "MOCK", "NOT_PUBLISHABLE", "READY", 720, 1280), fields.map(image::get))
-        // 장면은 5초지만 파일의 실제 길이를 적는다. 렌더가 다르면 거절한다
+        // 음성이 정한 장면보다 길지만 파일의 실제 길이를 적는다. 렌더가 다르면 거절한다
         assertEquals(listOf("video/mp4", 15_000, "MOCK", "NOT_PUBLISHABLE", "READY", 720, 1280), fields.map(video::get))
         val clip = provider.sent[1] as VideoInput
         assertEquals(ImageInput("picture 1", 720, 1280), provider.sent[0])
-        assertEquals(listOf("motion 1", 720, 1280, 5000), clip.run { listOf(prompt, width, height, durationMs) })
+        assertEquals(listOf("motion 1", 720, 1280, SCENE_MS), clip.run { listOf(prompt, width, height, durationMs) })
         assertArrayEquals(bytes(IMAGE), clip.image.bytes)
         assertEquals(listOf("SETTLED", "SETTLED"), account.states())
 
@@ -622,7 +625,7 @@ class SceneAssetHandlerTest @Autowired constructor(
         NOT_MP4(VIDEO, { Artifact("video/mp4", "OggS".toByteArray(), it.durationMs) }),
         // 공급사가 답한 길이는 충분해도 파일을 믿는다
         NO_LENGTH(VIDEO, { Artifact("video/mp4", clip(0), it.durationMs) }),
-        TOO_SHORT(VIDEO, { Artifact("video/mp4", clip(4_999), it.durationMs) }),
+        TOO_SHORT(VIDEO, { Artifact("video/mp4", clip(SCENE_MS - 1), it.durationMs) }),
     }
 
     /** 값은 치렀지만 쓸 수 없다. 같은 요청을 스스로 다시 보내지 않는다. */
@@ -642,8 +645,8 @@ class SceneAssetHandlerTest @Autowired constructor(
     @Test
     fun `a clip as long as its scene is used and its length is read from the file`() {
         assertEquals("SUCCEEDED", Work(IMAGE).run(handler(Counting())))
-        assertEquals("SUCCEEDED", Work(VIDEO).run(handler(Counting(made = { Artifact(it.mediaType, clip(5000), it.durationMs) }))))
-        assertEquals(5000, assertOne(VIDEO)["duration_ms"])
+        assertEquals("SUCCEEDED", Work(VIDEO).run(handler(Counting(made = { Artifact(it.mediaType, clip(SCENE_MS), it.durationMs) }))))
+        assertEquals(SCENE_MS, assertOne(VIDEO)["duration_ms"])
     }
 
     /** 사람이 확인해야 할 파일이다. 새로 사도 그 자리에 저장할 수 없다. */
@@ -652,7 +655,7 @@ class SceneAssetHandlerTest @Autowired constructor(
     fun `an unusable file in the place of a clip is neither used nor bought again`(content: String) {
         assertEquals("SUCCEEDED", Work(IMAGE).run(handler(Counting())))
         val file = when (content) {
-            "SHORT" -> clip(4_999)
+            "SHORT" -> clip(SCENE_MS - 1)
             "NO_LENGTH" -> clip(0)
             else -> "OggS".toByteArray()
         }
@@ -688,7 +691,7 @@ class SceneAssetHandlerTest @Autowired constructor(
 
     /** 장면 하나를 만드는 작업. 작업 실행기처럼 수락하고 끝을 적는다. */
     private inner class Work(step: SceneStep, scene: Int = 0, round: Int = 1, payer: TestAccount = account) {
-        val target = SceneAssetJob(production.id, reviewed.scenes[scene], step, round, payer.id)
+        val target = SceneAssetJob(production.id, reviewed.scenes[scene], step, round, payer.id, SCENE_MS)
         private var generation = 1
 
         init {
@@ -803,7 +806,7 @@ class SceneAssetHandlerTest @Autowired constructor(
         jdbc.sql("SELECT production_id, job_id FROM scene_regenerations WHERE channel_id = ? ORDER BY created_at").param(channel)
             .query { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getObject(2, UUID::class.java) }.list()
 
-    private fun assetId(step: SceneStep) = SceneAssetJob(production.id, reviewed.scenes[0], step, 1, account.id).assetId
+    private fun assetId(step: SceneStep) = SceneAssetJob(production.id, reviewed.scenes[0], step, 1, account.id, SCENE_MS).assetId
 
     private fun objects(step: SceneStep) = TestMinio.objects("channels/$channel/assets/${assetId(step)}/")
 

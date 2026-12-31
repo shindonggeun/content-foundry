@@ -162,7 +162,7 @@ class SceneAssetHandler(
             production.channelId, sceneAssetId(production.id, scene.id, SceneStep.IMAGE), SceneStep.IMAGE.format,
         )
         val image = files.find(file).takeIf { scenes.exists(production, scene.id, SceneStep.IMAGE) } ?: stop("SCENE_IMAGE_MISSING")
-        return VideoInput(prompt, Artifact(file.format.mediaType, image.bytes), SCENE_WIDTH, SCENE_HEIGHT, scene.approvedMs)
+        return VideoInput(prompt, Artifact(file.format.mediaType, image.bytes), SCENE_WIDTH, SCENE_HEIGHT, target.job.sceneMs)
     }
 
     /** `prepare` 는 받지 않는 입력에 분류하지 않은 예외를 던진다. [ProviderCalls] 안에서 나면 보낸 것이 없어도 결과 불명이 된다. */
@@ -209,7 +209,7 @@ class SceneAssetHandler(
     /** 길이는 공급사가 답한 값이 아니라 파일에서 읽는다. 렌더는 `assets` 에 적은 길이가 파일과 다르면 거절한다. */
     private fun isUsable(target: Target, bytes: ByteArray): Boolean =
         target.step.format.matches(bytes) &&
-            (target.step == SceneStep.IMAGE || (mp4DurationMs(bytes) ?: 0) >= target.scene.approvedMs)
+            (target.step == SceneStep.IMAGE || (mp4DurationMs(bytes) ?: 0) >= target.job.sceneMs)
 
     /** lease 확인이 작업 행을 커밋까지 잠그므로, 그 사이 회수되거나 취소된 작업의 결과가 남지 않는다. */
     private fun save(job: AcceptedJob, target: Target, stored: StoredFile) {

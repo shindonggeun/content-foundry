@@ -144,7 +144,7 @@ class SceneAssetKafkaTest @Autowired constructor(
     }
 
     private fun start(step: SceneStep, scene: Int = 0): Job {
-        val target = SceneAssetJob(production.id, reviewed.scenes[scene], step, round = 1, account.id)
+        val target = SceneAssetJob(production.id, reviewed.scenes[scene], step, round = 1, account.id, sceneMs = 5_000)
         return reviewed.run { script.start(revision, scriptApproval, target.toInput(), JobType.SCENE_ASSET, target.id) }
     }
 

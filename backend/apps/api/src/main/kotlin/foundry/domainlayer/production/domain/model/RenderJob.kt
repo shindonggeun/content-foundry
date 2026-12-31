@@ -14,7 +14,7 @@ data class RenderJob(val productionId: UUID, val round: Int) {
     companion object {
         /** [toInput] 이 만든 값이 아니면 null. */
         fun parse(input: Map<String, String>): RenderJob? {
-            return RenderJob(input.uuid("productionId") ?: return null, input.round() ?: return null)
+            return RenderJob(input.uuid("productionId") ?: return null, input.positive("round") ?: return null)
         }
     }
 }
@@ -27,5 +27,5 @@ internal fun Map<String, String>.uuid(name: String): UUID? = try {
     null
 }
 
-/** 작업 입력에 적은 모양 그대로인 차례. 아니면 null. */
-internal fun Map<String, String>.round(): Int? = this["round"]?.toIntOrNull()?.takeIf { it > 0 && "$it" == this["round"] }
+/** 작업 입력에 적은 모양 그대로인 양수. 아니면 null. */
+internal fun Map<String, String>.positive(name: String): Int? = this[name]?.toIntOrNull()?.takeIf { it > 0 && "$it" == this[name] }
