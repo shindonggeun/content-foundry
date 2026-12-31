@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {performance} from 'node:perf_hooks';
 import {measureLoudness} from '../src/audio-levels.ts';
-import {renderFrames, renderTimeline, withRenderSession} from '../src/render-timeline.ts';
+import {measureVoices, renderFrames, renderTimeline, withRenderSession} from '../src/render-timeline.ts';
 import {callFf, workerDir} from '../src/render-tools.ts';
 import {frameAt} from '../src/timeline.ts';
-import {chimeEffect, chordMusic, shapePicture, speechLikeVoice, sunriseClip, whooshEffect} from './sample-media.mjs';
+import {chimeEffect, chordMusic, SAMPLE_RATE, shapePicture, speechLikeVoice, sunriseClip, whooshEffect} from './sample-media.mjs';
 
 const output = join(workerDir, 'out');
 const target = {width: 1080, height: 1920, fps: 30, durationMs: 45_000};
@@ -68,10 +68,14 @@ const voiceClipScenes = [
 
 /**
  * 백엔드의 TimelineJsonTest 가 승인한 대본에서 만드는 타임라인. 장면마다 말하기 시작하는 때를 달리해 소리가 바뀌거나 밀리면 드러난다.
- * 말 사이가 3초를 넘으면 완성본의 무음 검사에 걸린다.
  */
 const approvedScript = 'final-timeline-clip-voices';
 const approvedVoiceLeadMs = [2_000, 500];
+/** 백엔드의 SoundPlanRules 처럼 음악은 가장 작은 목소리보다 15 LU 작게, 효과음은 -12 dB 로 넣는다. */
+const plannedVoiceOverMusicLu = 15;
+const plannedEffectGainDb = -12;
+/** 실제 차이는 0.3 dB 를 넘지 않는다. 소리 하나가 한 프레임만 밀려도 어느 구간은 이보다 벌어진다. */
+const maxApartDb = 1;
 
 // 이름을 주면 그 구성만 렌더한다.
 const only = process.argv[2];
@@ -184,7 +188,59 @@ async function renderVoiceClips(session, inputDir) {
   console.log(JSON.stringify(report, null, 2));
 }
 
-/** 저장소의 타임라인에서 시험 영상의 해시만 바꾼다. 배치, 문구와 음량은 백엔드가 만든 그대로다. */
+/** 완성본처럼 목소리를 잰 뒤 음악과, 둘째 장면부터 장면이 바뀔 때의 효과음을 계획한다. */
+async function planSounds(inputDir, timeline) {
+  const {target: {durationMs}, tracks: {scenes}} = timeline;
+  const add = async (id, bytes, durationMs) => {
+    await writeFile(join(inputDir, `${id}.wav`), bytes);
+    const lufs = await measureLoudness(join(inputDir, `${id}.wav`), 'wav');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return {bytes, lufs, asset: {id, kind: 'AUDIO', file: `${id}.wav`, sha256, durationMs, rightsStatus: 'CLEARED'}};
+  };
+  const effectMs = 400;
+  const [song, sweep, {narrationLufs}] = await Promise.all([
+    add('planned-music', chordMusic(durationMs), durationMs), add('planned-whoosh', whooshEffect(effectMs), effectMs),
+    measureVoices(output, {timelineJson: JSON.stringify(timeline), inputDir}),
+  ]);
+  const music = {assetId: song.asset.id, startMs: 0, durationMs, gainDb: Math.floor(narrationLufs - plannedVoiceOverMusicLu - song.lufs)};
+  const effects = scenes.slice(1).map(({startMs}) => ({assetId: sweep.asset.id, startMs, durationMs: effectMs, gainDb: plannedEffectGainDb}));
+  return {
+    assets: [song.asset, sweep.asset], soundPlan: {id: '00000000-0000-0000-0000-000000000001', music, effects},
+    sounds: [{wav: song.bytes, ...music}, ...effects.map((effect) => ({wav: sweep.bytes, ...effect}))],
+  };
+}
+
+/** FFmpeg 이 만든 WAV 는 소리 앞에 다른 정보를 더 둘 수 있다. */
+const samplesOf = (wav) => new Int16Array(new Uint8Array(wav.subarray(wav.indexOf('data') + 8)).buffer);
+
+/** 완성본의 소리를 100ms 씩, [sounds] 를 정한 때에 정한 크기로 섞은 소리와 비교한다. 빠지거나 밀리거나 크기가 다르면 그 구간에서 드러난다. */
+async function assertMixed(video, durationMs, sounds) {
+  const planned = new Float64Array(durationMs * SAMPLE_RATE / 1_000);
+  // 모노 파일은 두 채널로 나뉘며 채널마다 3dB 작아진다.
+  for (const {wav, startMs, gainDb} of sounds) {
+    const from = startMs * SAMPLE_RATE / 1_000;
+    samplesOf(wav).forEach((value, index) => {
+      if (from + index < planned.length) planned[from + index] += value * 10 ** (gainDb / 20) / Math.SQRT2;
+    });
+  }
+  const path = `${video}.wav`;
+  await callFf('ffmpeg', ['-v', 'error', '-y', '-i', video, '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-c:a', 'pcm_s16le', path]);
+  const rendered = samplesOf(await readFile(path));
+  await rm(path);
+  const level = (samples, from, count) =>
+    20 * Math.log10(Math.sqrt(samples.subarray(from, from + count).reduce((sum, value) => sum + value ** 2, 0) / count) / 32_768);
+  const step = SAMPLE_RATE / 10;
+  let largestDb = 0;
+  for (let from = 0; from + step <= planned.length; from += step) {
+    const [expected, actual] = [level(planned, from, step), level(rendered, from, step)];
+    const apartDb = Math.abs(expected - actual);
+    assert(apartDb < maxApartDb, `The sound at ${from / step * 100}ms is ${actual} dBFS, but the planned mix is ${expected} dBFS`);
+    largestDb = Math.max(largestDb, apartDb);
+  }
+  return largestDb;
+}
+
+/** 저장소의 타임라인에서 시험 영상의 해시만 바꾸고 소리 계획을 더한다. 배치, 문구와 목소리의 음량은 백엔드가 만든 그대로다. */
 async function renderApprovedScript(session, inputDir) {
   const approvedStarted = performance.now();
   const timeline = JSON.parse(await readFile(join(workerDir, 'tests/fixtures', `${approvedScript}.json`), 'utf8'));
@@ -199,28 +255,29 @@ async function renderApprovedScript(session, inputDir) {
     const path = join(inputDir, asset.file);
     await sunriseClip(path, asset.durationMs, wav);
     asset.sha256 = createHash('sha256').update(await readFile(path)).digest('hex');
-    spoken.push({path, leadMs, durationMs});
+    spoken.push({path, wav, leadMs, durationMs});
   }
 
   const name = approvedScript;
-  const report = await renderTimeline(session, {timelineJson: JSON.stringify(timeline, null, 2), inputDir, name});
+  const {assets: soundAssets, soundPlan, sounds} = await planSounds(inputDir, timeline);
+  const timelineJson = JSON.stringify({...timeline, assets: [...assets, ...soundAssets]}, null, 2);
+  const report = await renderTimeline(session, {timelineJson, soundPlan, inputDir, name});
+  assert.equal(report.soundPlanId, soundPlan.id);
   const video = join(output, `${name}.mp4`);
-  // 말은 원본과 같은 때 같은 크기로 들리고 그 앞뒤는 조용해야 한다.
-  for (const [index, {startMs, endMs}] of scenes.entries()) {
+  for (const [index, {startMs}] of scenes.entries()) {
     const {path, leadMs, durationMs} = spoken[index];
     const original = await measureLoudness(path, 'mov', {startMs: leadMs, endMs: leadMs + durationMs});
-    const [voiceAt, voiceEnd] = [startMs + leadMs, startMs + leadMs + durationMs];
-    const rendered = await measureLoudness(video, 'mov', {startMs: voiceAt, endMs: voiceEnd});
+    const rendered = await measureLoudness(video, 'mov', {startMs: startMs + leadMs, endMs: startMs + leadMs + durationMs});
     assert(Math.abs(original - rendered) < 1, `The voice of scene ${index + 1} is ${rendered} LUFS, but its clip is ${original} LUFS`);
-    for (const range of [{startMs, endMs: voiceAt - 50}, {startMs: voiceEnd + 50, endMs}]) {
-      const quiet = await measureLoudness(video, 'mov', range);
-      assert(quiet < -50, `Scene ${index + 1} is ${quiet} LUFS from ${range.startMs}ms to ${range.endMs}ms, where its clip is silent`);
-    }
   }
+  // 장면보다 긴 영상의 소리는 장면과 함께 끝난다.
+  const voices = scenes.map(({startMs, endMs}, index) => (
+    {wav: spoken[index].wav.subarray(0, 44 + (endMs - startMs) * SAMPLE_RATE / 1_000 * 2), startMs, gainDb: 0}));
+  const mixApartDb = await assertMixed(video, timeline.target.durationMs, [...voices, ...sounds]);
   const captionsStarted = performance.now();
   const captionMatch = await assertCaptionsShown(session, {timeline, inputDir, video, boxes: report.checks.captionBoxes});
   console.log(JSON.stringify({
-    ...report, captionMatch, captionMilliseconds: since(captionsStarted), approvedMilliseconds: since(approvedStarted),
+    ...report, mixApartDb, captionMatch, captionMilliseconds: since(captionsStarted), approvedMilliseconds: since(approvedStarted),
   }, null, 2));
 }
 
