@@ -10,8 +10,14 @@ import java.util.UUID
 /** `contracts/timeline.schema.json` 의 장면 수 상한과 같다. */
 private const val MAX_SCENES = 60
 
-/** 30fps 한 프레임을 올림한 값. 이보다 짧으면 렌더가 자막을 거절한다. */
-private const val MIN_CAPTION_MS = 34
+/** 같은 계약의 파일 수 상한. */
+private const val MAX_FILES = 200
+
+/** 앱이 만든 음성의 시각도 이 값에 맞춰져 있다. */
+private const val FPS = 30
+
+/** 한 프레임을 올림한 값. 이보다 짧으면 렌더가 자막을 거절한다. */
+private const val MIN_CAPTION_MS = (1000 + FPS - 1) / FPS
 
 /** 렌더가 받는 파일. 가져오기는 webp 도 받지만 렌더는 받지 않는다. */
 private val EXTENSIONS = mapOf(AssetKind.IMAGE to setOf("png", "jpg"), AssetKind.VIDEO to setOf("mp4"))
@@ -45,7 +51,9 @@ data class FinalTimeline(
     val files: List<TimelineFile>,
     val scenes: List<PlacedScene>,
     val captions: List<PlacedCaption>,
-)
+) {
+    val fps: Int get() = FPS
+}
 
 /** [sceneNo] 는 1부터 센 장면 번호다. null 이면 영상 전체의 문제다. */
 data class TimelineProblem(val sceneNo: Int?, val reason: String)
@@ -67,16 +75,14 @@ fun timelineWithClipVoices(scenes: List<FinalScene>, captionPresetId: String): F
         if (scene.visual != null && !voiced) {
             problems += TimelineProblem(index + 1, "목소리를 듣고 확인한 장면 영상이 아닙니다")
         }
-        val lines = captionLines(scene)
-        lines.forEachIndexed { line, (text, _) ->
-            displayProblem(text)?.let { problems += TimelineProblem(index + 1, "자막 ${line + 1}: $it") }
+        val shown = placeCaptions(captionLines(scene), ends[index], scene.approvedMs)
+        shown.forEachIndexed { line, caption ->
+            val reason = displayProblem(caption.text)
+                ?: "보이는 시간이 한 프레임보다 짧습니다".takeIf { caption.endMs - caption.startMs < MIN_CAPTION_MS }
+            if (reason != null) problems += TimelineProblem(index + 1, "자막 ${line + 1}: $reason")
         }
-        captions += placeCaptions(lines, ends[index], scene.approvedMs)
+        captions += shown
         Span(ends[index], ends[index + 1])
-    }
-    captions.filter { it.endMs - it.startMs < MIN_CAPTION_MS }.forEach { short ->
-        val sceneNo = placed.indexOfFirst { short.startMs < it.endMs } + 1
-        problems += TimelineProblem(sceneNo.takeIf { it > 0 }, "자막이 보이는 시간이 한 프레임보다 짧습니다")
     }
     return build(scenes, placed, captions, emptyList(), captionPresetId, usesClipVoice = true, problems)
 }
@@ -108,14 +114,15 @@ private fun build(
     scenes.zip(spans).forEachIndexed { index, (scene, span) ->
         visualProblem(scene.visual, span.endMs - span.startMs)?.let { problems += TimelineProblem(index + 1, it) }
     }
+    // 같은 파일을 두 장면이 쓰면 한 번만 적는다. 렌더는 겹친 ID 를 거절한다
+    val visuals = scenes.mapNotNull { it.visual }
+    val files = (visuals.map { TimelineFile(it.assetId, it.kind, it.extension, it.sha256, it.durationMs, it.rightsStatus) } + voices)
+        .distinctBy { it.assetId }
+    if (files.size > MAX_FILES) problems += TimelineProblem(null, "파일은 ${MAX_FILES}개까지입니다. 지금 ${files.size}개입니다")
     if (problems.isNotEmpty()) throw TimelineRejectedException(problems.sortedBy { it.sceneNo ?: 0 })
 
-    val visuals = scenes.map { checkNotNull(it.visual) }
-    val files = visuals.map { TimelineFile(it.assetId, it.kind, it.extension, it.sha256, it.durationMs, it.rightsStatus) }
     return FinalTimeline(
-        captionPresetId, durationMs,
-        // 같은 파일을 두 장면이 쓰면 한 번만 적는다. 렌더는 겹친 ID 를 거절한다
-        (files + voices).distinctBy { it.assetId },
+        captionPresetId, durationMs, files,
         visuals.zip(spans) { visual, span -> PlacedScene(span.startMs, span.endMs, visual.assetId, usesClipVoice) },
         captions,
     )
@@ -130,7 +137,8 @@ private fun visualProblem(visual: RenderInput?, sceneMs: Int): String? {
 }
 
 /**
- * 자막과 그 자막이 차지할 몫. 한 화면에 들어가면 나누지 않는다. 나눌 때는 짝이 되는 읽기의 글자 수를 몫으로 쓴다.
+ * 자막과 그 자막이 차지할 몫. 한 화면에 들어가면 나누지 않는다. 나눌 때는 짝이 되는 읽기의 글자 수를 몫으로 쓰고,
+ * 줄 수가 달라 짝을 모르면 자막의 글자 수를 쓴다.
  * 영상의 목소리가 어디서 끊기는지는 알 수 없어 글자 수로 어림한다.
  */
 private fun captionLines(scene: FinalScene): List<Pair<String, Int>> {
