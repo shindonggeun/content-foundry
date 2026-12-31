@@ -41,7 +41,7 @@ const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
 };
 const readOf = (job: Job, state: ContentState = 'RENDERING', values: Partial<Read> = {}, review: Partial<FirstReview> = {}): Read => ({
   content: withScript('주제', { state }), refusal: null, render: job,
-  target: { review: reviewOf({ currentProduction: currentOf(job, state), ...review }), revision: revision() }, ...values,
+  target: { review: reviewOf({ currentProduction: currentOf(job, state), ...review }), revision: revision(), decision: null }, ...values,
 });
 /** 1차 확인을 읽을 수 없으면 지금 제작을 모른다. */
 const refused = (code: ErrorCode) => ({ target: null, refusal: new ApiError(409, { code, message: '거절', traceId: 'b'.repeat(32), details: [] }) });
