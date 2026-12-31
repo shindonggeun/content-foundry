@@ -344,11 +344,14 @@ V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커
 - **토큰 요청을 다시 보내지 않는다**: 승인을 먼저 끝내고 한 번만 보낸다. 답을 잃으면 `unknown`으로 알리고 처음부터 다시 승인받는다. 콜백은 작업이 아니라 `NEEDS_RECONCILIATION`이 없고, 잃은 토큰은 어디에도 저장되지 않아 대조할 것도 없다.
 - **실패해도 스스로 취소하지 않는다**: ChatGPT 로그인은 실패하면 받은 토큰을 해지한다. Google의 취소는 승인 전체를 지운다고 읽혀, 같은 계정으로 이은 다른 콘텐츠 채널까지 끊을 수 있다. 승인이 남았을 수 있다고 감사 기록에 적는다.
 - **해제는 토큰을 먼저 지운다**: 지운 것을 커밋한 뒤 취소를 요청하고, 200을 받은 것만 확인으로 적는다. 거꾸로 하면 취소한 뒤 멈췄을 때 끊긴 토큰이 연결된 것으로 남는다.
+- **access token은 저장하지 않고 부를 때마다 갱신한다**: `YouTubeAccess`만 내주고 확인한 연결에만 준다. 토큰과 함께 채널 ID와 만료 시각을 준다. 아직 부르는 곳이 없다. 업로드가 토큰을 자주 부르게 되면 만료 전까지 메모리에 두는 것을 다시 정한다.
+- **동시에 갱신해도 잠그지 않는다**: ChatGPT의 refresh token은 한 번 쓰면 끝나 파일 잠금 안에서 하나만 보낸다(ADR-038). Google의 것은 갱신한 뒤에도 쓸 수 있어 여럿이 보내도 된다. 새 refresh token을 받거나 앞의 키로 암호화한 것이면, 읽은 암호문이 그대로일 때만 바꾼다. 먼저 바꾼 쪽이 남는다.
+- **`invalid_grant`만 연결을 끝낸다**: 읽은 토큰이 그대로일 때만 지우고 `RECONNECT_REQUIRED`로 바꾼다. 장애, 유실, 429는 나중에 다시 부르게 하고, `invalid_client`처럼 설정이 틀린 답은 서버를 고치게 한다. 둘 다 연결은 그대로다. 갱신하는 동안 해제했거나 새로 연결했으면 받은 토큰을 내주지 않는다.
 - **설정이 없으면 꺼진다**: 넷을 모두 비우면 연결만 꺼지고 앱은 전과 같이 뜬다. 일부만 적거나 형식이 틀리면 DB에 연결하기 전에 멈춘다. Google의 주소는 설정으로 바꿀 수 없다. 부르는 곳이 없는 worker와 orchestrator는 이 설정을 읽지 않는다.
 - **영향**: V46은 새 테이블 둘만 더한다. 이전 버전으로 되돌려도 앱은 그대로 뜨고 행은 쓰이지 않은 채 남는다. 그동안은 앱에서 해제할 수 없으므로 필요하면 Google 계정에서 끊는다.
 
 Google의 공개 문서에서 확인한 것(2026-12-31): `channels.list`의 scope에 `youtube.upload`가 없다. refresh token은 `access_type=offline`에서만 오고 다시 승인할 때는 `prompt=consent`가 있어야 온다. 사용자는 scope 일부만 허락할 수 있다. `redirect_uri`는 글자까지 같아야 한다. 취소의 성공은 200, 오류는 400이다. 앱이 Testing 상태면 refresh token은 7일, 쓰지 않으면 6개월 뒤 끝난다.
 
-P4에서 실제로 확인할 것: 웹 서버 클라이언트에서 PKCE를 검사하는지, 채널이 없을 때 `items`의 모양, 토큰 응답에 `scope`가 언제나 오는지, 갱신이 새 refresh token을 주는지, 브랜드 계정의 승인 단위와 취소의 범위. 확인하기 전에는 운영에 설정을 넣지 않는다.
+P4에서 실제로 확인할 것: 웹 서버 클라이언트에서 PKCE를 검사하는지, 채널이 없을 때 `items`의 모양, 토큰 응답에 `scope`가 언제나 오는지, 갱신이 새 refresh token을 주는지와 그때 앞의 토큰도 쓸 수 있는지, 브랜드 계정의 승인 단위와 취소의 범위. 확인하기 전에는 운영에 설정을 넣지 않는다.
 
-증거: `YouTubeConnectionApiPostgresTest`, `GoogleOAuthClientTest`, `AesGcmTokenCipherTest`, `JdbcYouTubeConnectionStorePostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`. [YouTube 연결](contracts.md#youtube-연결) · [P3-63](verification-plan.md)
+증거: `YouTubeConnectionApiPostgresTest`, `YouTubeAccessPostgresTest`, `GoogleOAuthClientTest`, `AesGcmTokenCipherTest`, `JdbcYouTubeConnectionStorePostgresTest`, `PostgresMigrationTest`, `RoleStartupTest`. [YouTube 연결](contracts.md#youtube-연결) · [P3-63](verification-plan.md)

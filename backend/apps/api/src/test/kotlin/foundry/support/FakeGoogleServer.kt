@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import foundry.domainlayer.connection.adapter.out.youtube.GoogleEndpoints
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.springframework.boot.test.util.TestPropertyValues
 import org.springframework.context.ApplicationContextInitializer
 import org.springframework.context.ConfigurableApplicationContext
@@ -11,6 +12,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Primary
 import org.springframework.context.annotation.Profile
+import org.springframework.jdbc.core.simple.JdbcClient
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
@@ -47,6 +49,9 @@ class FakeGoogleServer : AutoCloseable {
     /** 내준 code 와 그 승인 요청. code 는 한 번만 쓸 수 있다. */
     private val codes = ConcurrentHashMap<String, Map<String, String>>()
 
+    /** 지금 갱신할 수 있는 refresh token. */
+    private val live: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     val tokenRequests = CopyOnWriteArrayList<Map<String, String>>()
     val revokeRequests = CopyOnWriteArrayList<Map<String, String>>()
     val requests = AtomicInteger()
@@ -61,6 +66,10 @@ class FakeGoogleServer : AutoCloseable {
     @Volatile
     var refreshToken: Boolean = true
 
+    /** 갱신할 때도 새 refresh token 을 준다. 앞의 토큰은 계속 쓸 수 있다. */
+    @Volatile
+    var rotates: Boolean = false
+
     /** `channels.list` 의 본문. */
     @Volatile
     var channels: String = ""
@@ -68,6 +77,9 @@ class FakeGoogleServer : AutoCloseable {
     /** 요청을 확인한 뒤의 응답. `reply` 를 부르면 성공으로 답하고, 아무것도 하지 않으면 연결이 끊긴다. */
     @Volatile
     var onExchange: GoogleAnswer = { _, reply -> reply() }
+
+    @Volatile
+    var onRefresh: GoogleAnswer = { _, reply -> reply() }
 
     @Volatile
     var onChannels: GoogleAnswer = { _, reply -> reply() }
@@ -89,12 +101,19 @@ class FakeGoogleServer : AutoCloseable {
             val form = decodeForm(exchange.requestBody.readBytes().decodeToString())
             tokenRequests += form
             form["code_verifier"]?.let(secrets::add)
-            if (!isValid(form, codes.remove(form["code"]))) exchange.reply(400, INVALID_GRANT)
-            else onExchange(exchange) { exchange.replyTokens() }
+            when {
+                form["grant_type"] == "refresh_token" -> when {
+                    !isClient(form) -> exchange.reply(401, """{"error":"invalid_client","error_description":"canary"}""")
+                    form["refresh_token"] !in live -> exchange.reply(400, INVALID_GRANT)
+                    else -> onRefresh(exchange) { exchange.replyTokens(withRefresh = rotates) }
+                }
+                isValid(form, codes.remove(form["code"].orEmpty())) -> onExchange(exchange) { exchange.replyTokens(withRefresh = refreshToken) }
+                else -> exchange.reply(400, INVALID_GRANT)
+            }
         }
         on("/revoke") { exchange ->
             revokeRequests += decodeForm(exchange.requestBody.readBytes().decodeToString())
-            onRevoke(exchange) { exchange.reply(200, "") }
+            onRevoke(exchange) { live -= revokeRequests.last()["token"].orEmpty(); exchange.reply(200, "") }
         }
         on("/channels") { exchange ->
             val bearer = exchange.requestHeaders.getFirst("Authorization").orEmpty().removePrefix("Bearer ")
@@ -113,8 +132,10 @@ class FakeGoogleServer : AutoCloseable {
         secrets += CLIENT_SECRET
         scope = "$READ_SCOPE $UPLOAD_SCOPE openid"
         refreshToken = true
+        rotates = false
         channels = channelList(youtubeId() to "가짜 채널")
         onExchange = { _, reply -> reply() }
+        onRefresh = { _, reply -> reply() }
         onChannels = { _, reply -> reply() }
         onRevoke = { _, reply -> reply() }
     }
@@ -131,6 +152,20 @@ class FakeGoogleServer : AutoCloseable {
         "${authorize["redirect_uri"]}?" + (mapOf("state" to authorize.getValue("state")) + answer).entries
             .joinToString("&") { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
 
+    /** 이 서버에서 갱신할 수 있는 토큰으로 만든다. */
+    fun issueRefreshToken(token: String = secret("refresh")): String = token.also(live::add)
+
+    /** 비밀값이 로그와 [places], 연결과 기록을 담는 테이블에 없다. DB 의 bytea 는 16진수로도 찾는다. */
+    fun assertSecretsHidden(jdbc: JdbcClient, log: String, vararg places: Pair<String, String>) {
+        assertFalse("canary" in log, "로그")
+        val tables = listOf("channel_connections", "youtube_oauth_attempts", "audit_log", "idempotent_requests").map { table ->
+            table to jdbc.sql("SELECT to_jsonb(t)::text FROM $table t").query { rs, _ -> rs.getString(1) }.list().joinToString("\n")
+        }
+        for ((place, text) in tables + places + ("로그" to log)) for (secret in secrets) {
+            assertFalse(secret in text || secret.toByteArray().toHexString() in text, "$place 에 ${secret.take(12)}")
+        }
+    }
+
     override fun close() {
         server.stop(0)
         executor.shutdownNow()
@@ -141,14 +176,15 @@ class FakeGoogleServer : AutoCloseable {
     private fun isValid(form: Map<String, String>, authorize: Map<String, String>?): Boolean {
         val challenge = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(form["code_verifier"].orEmpty().toByteArray()))
-        return authorize != null && form["grant_type"] == "authorization_code" && form["client_id"] == CLIENT_ID &&
-            form["client_secret"] == CLIENT_SECRET && form["redirect_uri"] == authorize["redirect_uri"] &&
-            challenge == authorize["code_challenge"]
+        return authorize != null && form["grant_type"] == "authorization_code" && isClient(form) &&
+            form["redirect_uri"] == authorize["redirect_uri"] && challenge == authorize["code_challenge"]
     }
 
-    private fun HttpExchange.replyTokens() {
+    private fun isClient(form: Map<String, String>) = form["client_id"] == CLIENT_ID && form["client_secret"] == CLIENT_SECRET
+
+    private fun HttpExchange.replyTokens(withRefresh: Boolean) {
         val body = mutableMapOf<String, Any?>("access_token" to secret("access"), "token_type" to "Bearer", "expires_in" to 3599)
-        if (refreshToken) body["refresh_token"] = secret("refresh")
+        if (withRefresh) body["refresh_token"] = issueRefreshToken()
         scope?.let { body["scope"] = it }
         reply(200, Contracts.json.writeValueAsString(body))
     }

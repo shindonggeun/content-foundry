@@ -77,20 +77,10 @@ class YouTubeConnectionApiPostgresTest @Autowired constructor(
         verifyMfaRecently(owner)
     }
 
-    /** 승인을 시작한 응답의 주소에만 `state` 가 있고, 그 밖의 어디에도 비밀값이 없다. DB 의 bytea 는 16진수로도 찾는다. */
+    /** 승인을 시작한 응답의 주소에만 `state` 가 있고, 그 밖의 어디에도 비밀값이 없다. */
     @AfterEach
-    fun `nothing leaks`(output: CapturedOutput) {
-        val places = mapOf(
-            "log" to output.all,
-            "answers" to answers.joinToString("\n") { "${it.headers().map()} ${it.body()}" },
-        ) + listOf("channel_connections", "youtube_oauth_attempts", "audit_log", "idempotent_requests").associateWith { table ->
-            jdbc.sql("SELECT to_jsonb(t)::text FROM $table t").query(String::class.java).list().joinToString("\n")
-        }
-        assertTrue("canary" !in places.getValue("log"))
-        for ((place, text) in places) for (secret in google.secrets) {
-            assertFalse(secret in text || secret.toByteArray().toHexString() in text, "$place 에 ${secret.take(12)}")
-        }
-    }
+    fun `nothing leaks`(output: CapturedOutput) =
+        google.assertSecretsHidden(jdbc, output.all, "응답" to answers.joinToString("\n") { "${it.headers().map()} ${it.body()}" })
 
     @Test
     fun `owner connects, confirms and disconnects a channel`() {

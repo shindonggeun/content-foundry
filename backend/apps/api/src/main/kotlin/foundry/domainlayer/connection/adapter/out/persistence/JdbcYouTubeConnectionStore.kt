@@ -158,6 +158,16 @@ class JdbcYouTubeConnectionStore(private val jdbc: JdbcClient) : YouTubeConnecti
         .param("userId", userId)
         .update() == 1
 
+    override fun replaceRefreshToken(connectionId: UUID, read: SealedSecret, next: SealedSecret): Boolean = change(
+        "refresh_token_ciphertext = :next, key_id = :nextKeyId", "status = 'CONNECTED' AND refresh_token_ciphertext = :read",
+        connectionId, "next" to next.bytes, "nextKeyId" to next.keyId, "read" to read.bytes,
+    )
+
+    override fun requireReconnect(connectionId: UUID, read: SealedSecret): Boolean = change(
+        "status = 'RECONNECT_REQUIRED', refresh_token_ciphertext = NULL, key_id = NULL",
+        "status = 'CONNECTED' AND refresh_token_ciphertext = :read", connectionId, "read" to read.bytes,
+    )
+
     override fun disconnect(connectionId: UUID) {
         change(
             "status = 'DISCONNECTED', refresh_token_ciphertext = NULL, key_id = NULL, remote_revocation = 'UNCONFIRMED'",
@@ -169,7 +179,7 @@ class JdbcYouTubeConnectionStore(private val jdbc: JdbcClient) : YouTubeConnecti
         change("remote_revocation = 'CONFIRMED'", "remote_revocation = 'UNCONFIRMED'", connectionId)
 
     /** [assignments] 와 [condition] 은 이 클래스의 고정된 글만 받는다. 바꿨으면 true. */
-    private fun change(assignments: String, condition: String, connectionId: UUID): Boolean = jdbc
+    private fun change(assignments: String, condition: String, connectionId: UUID, vararg values: Pair<String, Any>): Boolean = jdbc
         .sql(
             """
             UPDATE channel_connections SET $assignments, updated_at = clock_timestamp()
@@ -177,6 +187,7 @@ class JdbcYouTubeConnectionStore(private val jdbc: JdbcClient) : YouTubeConnecti
             """,
         )
         .param("connectionId", connectionId)
+        .params(values.toMap())
         .update() == 1
 
     private fun ResultSet.secret(column: String) = SealedSecret(getString("key_id"), getBytes(column))

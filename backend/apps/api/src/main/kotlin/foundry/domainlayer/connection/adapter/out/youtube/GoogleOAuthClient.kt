@@ -10,6 +10,7 @@ import foundry.domainlayer.connection.adapter.out.chatgpt.randomValue
 import foundry.domainlayer.connection.adapter.out.chatgpt.text
 import foundry.domainlayer.connection.application.port.out.ExchangeResult
 import foundry.domainlayer.connection.application.port.out.GoogleAuth
+import foundry.domainlayer.connection.application.port.out.GoogleRefresh
 import foundry.domainlayer.connection.application.port.out.YouTubeSignIn
 import foundry.domainlayer.connection.domain.model.YOUTUBE_SCOPES
 import foundry.domainlayer.connection.domain.model.YouTubeChannel
@@ -17,6 +18,7 @@ import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import java.net.URI
 import java.time.Duration
+import java.time.Instant
 
 /** 로그에는 요청의 이름, 상태 코드, 정해진 모양의 오류 코드만 남긴다. 응답의 문장에는 토큰이나 계정이 섞일 수 있다. */
 class GoogleOAuthClient(
@@ -76,13 +78,37 @@ class GoogleOAuthClient(
         return items.values().map { it.toChannel() ?: return null }
     }
 
+    override fun refresh(refreshToken: String): GoogleRefresh {
+        val form = mapOf(
+            "grant_type" to "refresh_token", "client_id" to settings.clientId, "client_secret" to settings.clientSecret,
+            "refresh_token" to refreshToken,
+        )
+        // 응답이 늦은 만큼 일찍 만료된 것으로 본다
+        val asked = Instant.now()
+        return when (val answer = ask("토큰 갱신") { http.postForm(endpoints.token, form, timeout) }) {
+            Answer.NotSent, Answer.Lost -> GoogleRefresh.Deferred
+            is Answer.Refused -> when {
+                answer.status !in 400..499 || answer.status == 429 -> GoogleRefresh.Deferred
+                answer.code == "invalid_grant" -> GoogleRefresh.Ended
+                else -> GoogleRefresh.Rejected
+            }
+            is Answer.Accepted -> {
+                val body = answer.reply.json()
+                val accessToken = body?.secret("access_token") ?: return GoogleRefresh.Deferred
+                val seconds = body["expires_in"]?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.intValue()
+                    ?: return GoogleRefresh.Deferred
+                GoogleRefresh.Refreshed(accessToken, asked.plusSeconds(seconds.toLong()), body.secret("refresh_token"))
+            }
+        }
+    }
+
     /** 200 만 본다. 본문의 모양은 문서에 없다. */
     override fun revoke(refreshToken: String): Boolean =
         ask("승인 취소") { http.postForm(endpoints.revoke, mapOf("token" to refreshToken), timeout) } is Answer.Accepted
 
     private sealed interface Answer {
         class Accepted(val reply: Reply) : Answer
-        class Refused(val status: Int) : Answer
+        class Refused(val status: Int, val code: String?) : Answer
         data object NotSent : Answer
         data object Lost : Answer
     }
@@ -102,8 +128,9 @@ class GoogleOAuthClient(
             return Answer.Lost
         }
         if (reply.status != 200) {
-            log.warn("Google 이 요청을 거절했습니다: {} {} {}", name, reply.status, reply.errorCode() ?: "code 없음")
-            return Answer.Refused(reply.status)
+            val code = reply.errorCode()
+            log.warn("Google 이 요청을 거절했습니다: {} {} {}", name, reply.status, code ?: "code 없음")
+            return Answer.Refused(reply.status, code)
         }
         return Answer.Accepted(reply)
     }

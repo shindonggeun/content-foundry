@@ -762,6 +762,7 @@
 
 - **확인**은 조회가 준 `connectionId`와 `youtubeChannelId`를 그대로 보낸다. 본 것과 지금이 다르면 409 `VERSION_CONFLICT`이고 다시 조회한다. 같은 값을 다시 보내면 같은 200이다. 저장한 토큰을 서버의 키로 열 수 없으면 422 `/youtube`다.
 - **해제**는 토큰을 먼저 지우고 커밋한 뒤 Google에 취소를 요청한다. 200을 받은 것만 `CONFIRMED`이고, 거절·장애·유실·열 수 없는 토큰은 `UNCONFIRMED`다. `UNCONFIRMED`면 Google 계정의 연결된 앱에서 직접 확인하라고 알린다. 다시 해제해도 취소를 다시 보내지 않는다. 취소는 이 앱에 준 승인 전체를 지울 수 있다. 같은 Google 계정으로 이은 다른 콘텐츠 채널이 있으면 그 연결도 끊길 수 있다고 해제하기 전에 알린다.
+- **토큰**은 서버 안의 `YouTubeAccess`만 내주고 API로는 주지 않는다. `CONNECTED`가 아니면 `NOT_CONNECTED`, `NOT_CONFIRMED`, `RECONNECT_REQUIRED`로 거절한다. Google의 장애나 유실은 `TEMPORARY`, 서버의 설정이나 키가 틀리면 `UNAVAILABLE`이고 연결은 바꾸지 않는다. Google이 승인이 끝났다고 답하면 토큰을 지우고 감사 기록에 `YOUTUBE_RECONNECT_REQUIRED`를 적는다.
 - 보관한 콘텐츠 채널은 시작과 확인이 409 `CONTENT_STATE_CONFLICT`이고 콜백은 `failed`다. 조회와 해제는 보관했거나 서버에 설정이 없어도 된다.
 - 토큰, code, `state`, client secret은 응답, 로그, 감사 기록, 오류 문구에 넣지 않는다. 시작의 응답에 있는 `state`만 예외다. 감사 기록의 `safe_details`에는 YouTube 채널 ID와 결과 코드만 넣는다. 실패했는데 승인이 Google에 남았을 수 있으면 `YOUTUBE_AUTHORIZATION_UNUSED`에 `remoteGrant=MAY_REMAIN`을 적는다.
 

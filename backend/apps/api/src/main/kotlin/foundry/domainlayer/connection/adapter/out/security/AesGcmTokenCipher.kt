@@ -35,6 +35,8 @@ class AesGcmTokenCipher(current: ByteArray?, previous: List<ByteArray>) : TokenC
         }
     }
 
+    override fun isCurrent(sealed: SealedSecret): Boolean = sealed.keyId == currentId
+
     private fun cipher(mode: Int, key: ByteArray, nonce: ByteArray, context: String): Cipher =
         Cipher.getInstance("AES/GCM/NoPadding").apply {
             init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))

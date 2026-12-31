@@ -107,7 +107,7 @@ Kotlin worker의 `VideoRenders`가 `workers/render/scripts/render-job.mjs`를 �
 | 공개 승인 또는 예약 | 승인 시간에 공개 작업 진입 | 관리자 승인, 예정 시각 및 지역 시간대, 제목·설명·표시·최종 해시 재확인 |
 | 요청 결과 불명·정정 필요 | 대조 또는 새 검수 | 같은 업로드 재제출 대신 기록된 remote/session 상태 조회, 정정 시 예약 보류 |
 
-업로드할 채널은 [YouTube 연결](contracts.md#youtube-연결)이 정한다. 사람이 채널을 확인한 `CONNECTED`만 쓰고, 확인하지 않았거나 다시 연결해야 하는 채널에는 업로드하지 않는다. 연결은 가짜 Google 서버로만 확인했다([ADR-102](decisions.md)).
+업로드할 채널은 [YouTube 연결](contracts.md#youtube-연결)이 정한다. 사람이 채널을 확인한 `CONNECTED`만 쓰고, 확인하지 않았거나 다시 연결해야 하는 채널에는 업로드하지 않는다. 토큰은 `YouTubeAccess`에서만 받고, 함께 받은 채널 ID가 승인한 업로드 대상과 같은지 요청 전에 본다. 연결은 가짜 Google 서버로만 확인했다([ADR-102](decisions.md)).
 
 P4 승인 시 공식 API의 최신 scope·OAuth 동의·private 기본값·공개 관련 정책과 채널 식별 절차를 재검증한다. 토큰과 업로드 세션 URL은 서버 쪽에서 관리한다. 채널 매핑과 권한을 재확인하고 비공개 업로드 1편을 검증한 뒤 원격 영상 ID와 처리 상태만 감사 기록에 남긴다.
 

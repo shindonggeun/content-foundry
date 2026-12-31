@@ -2,6 +2,7 @@ package foundry.domainlayer.connection.adapter.out.youtube
 
 import com.sun.net.httpserver.HttpServer
 import foundry.domainlayer.connection.application.port.out.ExchangeResult
+import foundry.domainlayer.connection.application.port.out.GoogleRefresh
 import foundry.support.randomMfaKey
 import foundry.support.reply
 import org.junit.jupiter.api.AfterEach
@@ -36,6 +37,7 @@ class GoogleOAuthClientTest {
         val closed = ServerSocket(0).use { it.localPort }
         val client = client("http://127.0.0.1:$closed")
         assertEquals(ExchangeResult.Refused, client.exchange("code", "verifier"))
+        assertEquals(GoogleRefresh.Deferred, client.refresh("refresh"))
         assertNull(client.myChannels("access"))
         assertFalse(client.revoke("refresh"))
     }
@@ -45,6 +47,7 @@ class GoogleOAuthClientTest {
         server.createContext("/") { release.await(); it.close() }
         val client = client(timeout = Duration.ofMillis(200))
         assertEquals(ExchangeResult.Lost, client.exchange("code", "verifier"))
+        assertEquals(GoogleRefresh.Deferred, client.refresh("refresh"))
         assertNull(client.myChannels("access"))
         assertFalse(client.revoke("refresh"))
     }

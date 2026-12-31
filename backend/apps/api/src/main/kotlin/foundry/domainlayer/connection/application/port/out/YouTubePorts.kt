@@ -57,6 +57,12 @@ interface YouTubeConnectionStore {
     /** 확인을 기다리는 바로 그 승인과 채널일 때만 바꾸고 true. */
     fun confirm(channelId: UUID, connectionId: UUID, youtubeChannelId: String, userId: UUID): Boolean
 
+    /** 토큰이 [read] 그대로일 때만 바꾼다. 동시에 갱신한 다른 호출이 먼저 바꿨거나 해제했으면 false. */
+    fun replaceRefreshToken(connectionId: UUID, read: SealedSecret, next: SealedSecret): Boolean
+
+    /** 토큰이 [read] 그대로일 때만 지우고 다시 연결해야 하는 상태로 바꾼다. */
+    fun requireReconnect(connectionId: UUID, read: SealedSecret): Boolean
+
     /** 토큰을 지운다. 원격 취소는 [confirmRevocation] 전까지 확인하지 못한 것으로 둔다. */
     fun disconnect(connectionId: UUID)
 
@@ -78,6 +84,21 @@ sealed interface ExchangeResult {
     data object Lost : ExchangeResult
 }
 
+/** 갱신을 한 번 요청한 결과. */
+sealed interface GoogleRefresh {
+    /** [refreshToken] 은 Google 이 새로 줬을 때만 있다. */
+    class Refreshed(val accessToken: String, val expiresAt: Instant, val refreshToken: String?) : GoogleRefresh
+
+    /** 승인이 취소됐거나 만료됐다. 이 토큰은 다시 쓸 수 없다. */
+    data object Ended : GoogleRefresh
+
+    /** 토큰이 아니라 요청이 틀렸다. client secret 이 바뀌었을 때처럼 서버의 설정을 고쳐야 한다. */
+    data object Rejected : GoogleRefresh
+
+    /** 보내지 못했거나 답을 잃었거나 Google 의 장애다. 같은 토큰으로 나중에 다시 해도 된다. */
+    data object Deferred : GoogleRefresh
+}
+
 /** Google 의 인증 서버와 YouTube API. 요청은 모두 한 번만 보내고, 실패는 예외가 아니라 값으로 답한다. */
 interface GoogleAuth {
     /** 설정이 모두 있는지. */
@@ -91,6 +112,8 @@ interface GoogleAuth {
     /** 승인한 계정의 채널. 읽지 못했으면 null. */
     fun myChannels(accessToken: String): List<YouTubeChannel>?
 
+    fun refresh(refreshToken: String): GoogleRefresh
+
     /** Google 이 취소했다고 답했으면 true. 이 토큰만이 아니라 앱에 준 승인 전체가 취소될 수 있다. */
     fun revoke(refreshToken: String): Boolean
 }
@@ -102,4 +125,7 @@ interface TokenCipher {
 
     /** 암호화한 키가 설정에 없거나 값이 바뀌었으면 null. */
     fun open(sealed: SealedSecret, context: String): String?
+
+    /** 지금 키로 암호화한 값인지. 아니면 다시 암호화해야 앞의 키를 설정에서 뺄 수 있다. */
+    fun isCurrent(sealed: SealedSecret): Boolean
 }

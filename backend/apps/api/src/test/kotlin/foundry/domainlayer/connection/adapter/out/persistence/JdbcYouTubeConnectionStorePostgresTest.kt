@@ -111,6 +111,26 @@ class JdbcYouTubeConnectionStorePostgresTest @Autowired constructor(
     }
 
     @Test
+    fun `token changes only while it is the one that was read`() {
+        val channel = channel()
+        val saved = connection(channel).also(store::saveAuthorized)
+        val (first, second) = List(2) { SealedSecret(KEY_ID, "token-${UUID.randomUUID()}".toByteArray()) }
+        fun changes(read: SealedSecret) = listOf(
+            store.replaceRefreshToken(saved.connectionId, read, second), store.requireReconnect(saved.connectionId, read),
+        )
+        assertEquals(listOf(false, false), changes(saved.refreshToken), "확인하기 전에는 갱신하지 않는다")
+        store.confirm(channel, saved.connectionId, saved.youtubeChannel.id, user)
+        assertTrue(store.replaceRefreshToken(saved.connectionId, saved.refreshToken, first))
+        assertEquals(listOf(false, false), changes(saved.refreshToken))
+        assertArrayEquals(first.bytes, store.findRefreshToken(saved.connectionId)!!.bytes)
+
+        assertTrue(store.requireReconnect(saved.connectionId, first))
+        assertState(channel, saved, YouTubeConnectionStatus.RECONNECT_REQUIRED)
+        assertNull(store.findRefreshToken(saved.connectionId))
+        assertEquals(listOf(false, false), changes(first))
+    }
+
+    @Test
     fun `new authorization remembers which channel was confirmed before`() {
         val channel = channel()
         val first = connection(channel).also(store::saveAuthorized)
