@@ -180,8 +180,9 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
 
     // 짧은 단색 샘플의 표시 크기와 길이만 대체한다. 파일 선택과 해시 계산은 브라우저가 수행한다.
     await page.addInitScript(() => {
+      const clip = () => (window as Window & { clip?: number[] }).clip ?? [1080, 1920, 6];
       Object.defineProperties(HTMLVideoElement.prototype, {
-        videoWidth: { get: () => 1080 }, videoHeight: { get: () => 1920 }, duration: { get: () => 6 },
+        videoWidth: { get: () => clip()[0] }, videoHeight: { get: () => clip()[1] }, duration: { get: () => clip()[2] },
       });
     });
     await page.route(/^https?:\/\//, async route => {
@@ -267,7 +268,22 @@ for (const [width, watch] of [[360, false], [1280, false], [1280, true]] as cons
       await expect(page.getByText('업로드 완료')).toBeVisible();
       await moreScans();
     } else {
-      await page.getByLabel('영상 파일 선택', { exact: true }).setInputFiles(file);
+      const field = page.getByLabel('영상 파일 선택', { exact: true });
+      await field.setInputFiles({ name: '아이폰.MOV', mimeType: 'video/quicktime', buffer: file.buffer });
+      await expect(page.getByText(/아이폰\.MOV · MOV는 받지 않습니다/)).toBeVisible();
+      await page.evaluate(() => { Object.assign(window, { clip: [1920, 1080, 4] }); });
+      await field.setInputFiles({ ...file, name: '가로.mp4' });
+      const wrong = page.getByRole('listitem', { name: '가로.mp4', exact: true });
+      await expect(wrong).toContainText('가로 영상입니다.');
+      await expect(wrong).toContainText('영상이 장면보다 1초 짧습니다. 5초 이상으로 다시 만드세요.');
+      await page.getByLabel('가로.mp4 제작 도구').selectOption('GOOGLE_FLOW');
+      await expect(wrong).toContainText('한국에서 만든 Flow 영상에는');
+      await page.getByLabel('가로.mp4 워터마크').selectOption('yes');
+      await expect(page.getByRole('button', { name: '확인하고 연결', exact: true })).toBeDisabled();
+      await expectNoOverflow(page);
+      await page.evaluate(() => { Object.assign(window, { clip: undefined }); });
+      await page.getByLabel('가로.mp4 교체').setInputFiles(file);
+      await expect(wrong).toHaveCount(0);
     }
     await page.getByLabel(`${file.name} 제작 도구`).selectOption('MUSE');
     await page.getByLabel(`${file.name} 워터마크`).selectOption(visibleWatermark ? 'yes' : 'no');
