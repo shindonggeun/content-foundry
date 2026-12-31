@@ -127,7 +127,7 @@ class ReviewedProduction(
 
     /** [production] 의 장면 영상을 앱이 만든 것처럼 적고 파일의 ID 를 돌려준다. [link] 처럼 행만 넣는다. */
     fun generate(production: Production, scene: UUID, durationMs: Int = 8000): UUID {
-        val job = SceneAssetJob(production.id, scene, SceneStep.VIDEO, round = 1, accountId = UUID.randomUUID())
+        val job = SceneAssetJob(production.id, scene, SceneStep.VIDEO, round = 1, accountId = UUID.randomUUID(), sceneMs = durationMs)
         val subject = JobRevision(content, revision.id, revision.revisionNo, production.approvals.script)
         transactions.executeWithoutResult {
             jobs.enqueue(actor.userId, NewJob(job.id, channel, JobType.SCENE_ASSET, job.toInput(), "trace", subject))

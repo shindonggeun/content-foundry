@@ -128,12 +128,13 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 | `step` | `IMAGE`나 `VIDEO` |
 | `round` | 이 장면의 이 단계에서 몇 번째 작업인지 |
 | `accountId` | 값을 치를 공급사 계정 |
+| `sceneMs` | 접수할 때 음성이 정한 장면의 길이. 승인한 길이와 다를 수 있다 |
 
 작업 ID는 `round`까지, 파일 ID는 `round`를 뺀 값으로 정한다. 그래서 다시 접수해도 앞에서 만든 파일을 찾는다. 규칙은 `SceneAssetJob`에 있다.
 
 1. 작업의 제작과 장면을 읽는다. `scene_assets`에 이 장면의 이 단계가 있으면 성공으로 끝낸다.
 2. 정한 자리에 파일이 있으면 앞 실행이 만든 것이다. 형식과 길이를 보고 5로 간다.
-3. 그림은 장면의 `image_prompt`를, 영상은 `video_prompt`와 이 제작에서 만든 그림을 720x1280으로 준비한다. 영상 길이는 승인한 장면 길이다. 모의 공급사인지 보고, `contents`, `topics`, 작업 순서로 잠가 `findStop`과 lease, 다음 `round`를 확인한다.
+3. 그림은 장면의 `image_prompt`를, 영상은 `video_prompt`와 이 제작에서 만든 그림을 720x1280으로 준비한다. 영상 길이는 `sceneMs`다. 완성본의 장면은 승인한 길이가 아니라 음성을 따르므로, 승인한 길이로 요청하면 합성이 짧다고 거절할 수 있다. 모의 공급사인지 보고, `contents`, `topics`, 작업 순서로 잠가 `findStop`과 lease, 다음 `round`를 확인한다.
 4. `ProviderCalls`로 보내고 2초마다 5분까지 묻는다.
 5. 트랜잭션 밖에서 파일을 저장한 뒤, 한 트랜잭션에서 lease를 확인하고 `assets`와 `scene_assets`를 적는다. `assets.duration_ms`는 요청한 값이 아니라 파일의 실제 길이다. 렌더가 둘이 다르면 거절한다.
 
@@ -149,7 +150,7 @@ V37은 V36 다음에 적용한다. 있던 승인은 모두 새 CHECK를 통과�
 | 행을 커밋하고 작업을 끝내기 전에 죽음 | `NEEDS_RECONCILIATION`이지만 결과는 있다. 다시 내면 1번에서 끝난다 |
 | 공급사가 접수한 뒤 실패로 끝내고 정산까지 됨 | `SCENE_GENERATION_FAILED`. 이 제작의 이 장면에서 처음이면 `scene_regenerations`와 `RETRY_WAIT`를 함께 적고 한 번 더 보낸다. 그림과 영상을 합쳐 한 번이다. 이미 썼거나 시도를 다 썼으면 `FAILED`다 |
 | 공급사의 거절, 제작 정지, 예산 부족 | 거절과 정지는 재시도하고 예산 부족은 `FAILED`다. 접수된 요청이 없어 다시 만든 것으로 세지 않는다 |
-| 형식이 다르거나, 길이가 없거나 장면보다 짧은 결과 | `SCENE_RESULT_UNUSABLE`로 끝내고 파일을 저장하지 않는다. 같은 요청이라 스스로 다시 사지 않는다. 사용량까지 모르면 `NEEDS_RECONCILIATION`이다 |
+| 형식이 다르거나, 길이가 없거나 `sceneMs`보다 짧은 결과 | `SCENE_RESULT_UNUSABLE`로 끝내고 파일을 저장하지 않는다. 같은 요청이라 스스로 다시 사지 않는다. 사용량까지 모르면 `NEEDS_RECONCILIATION`이다 |
 | 자리에 있는 파일이 쓸 수 없음 | `SCENE_FILE_UNREADABLE`. 같은 자리에 다시 저장할 수 없어 사람이 확인한다 |
 | 보내기 전에 승인, 영상, 주제, 제작이 바뀜 | `APPROVAL_STALE`이나 `PRODUCTION_SUPERSEDED`로 끝내고 보내지 않는다 |
 | 보낸 뒤에 바뀜 | 만든 것은 그 제작의 결과로 적고 성공한다. 새 제작은 그것을 쓰지 않고 새로 만든다 |
