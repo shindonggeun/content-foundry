@@ -446,7 +446,8 @@ class ResearchJobApiPostgresTest @Autowired constructor(
     /** worker 가 명령을 받아 실행을 시작한 것과 같다. */
     private fun run(job: UUID) {
         val (jobs, inbox) = beans.getBean(JobStore::class.java) to beans.getBean(InboxStore::class.java)
-        val acceptance = JobAcceptance(jobs, inbox, beans.getBean(ScriptApprovals::class.java), "test-worker", Duration.ofMinutes(1))
+        val approvals = beans.getBean(ScriptApprovals::class.java)
+        val acceptance = JobAcceptance(jobs, inbox, approvals, pauses, "test-worker", Duration.ofMinutes(1))
         val command = JobCommand(UUID.randomUUID(), "trace", channel, 0, job, 1, JobType.TOPIC_RESEARCH)
         assertTrue(transactions.execute { acceptance.accept(command) } is AcceptResult.Accepted)
     }
