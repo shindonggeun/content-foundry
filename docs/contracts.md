@@ -978,7 +978,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `JOB_CANCELLED` | `from`, `to`(`CANCELLED` 또는 `NEEDS_RECONCILIATION`), `generation` |
 | `JOB_RECONCILED` | `resolution`, `from`, `generation`. 앞의 오류가 있었으면 `lastErrorCode` |
 
-`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`이고 뒤의 둘은 작업에만 있다. 나머지는 작업 종류가 정한다. 줄 음성 작업의 코드는 [줄 계획과 줄 음성](speech-narration.md#다시-하는-오류)에 있다.
+`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`, `PRODUCTION_HELD`이고 뒤의 셋은 작업에만 있다. `PRODUCTION_HELD`는 실패가 아니라 전체나 채널을 정지해 [보류한 것](workflow-design.md#정지한-채널의-명령)이다. 나머지는 작업 종류가 정한다. 줄 음성 작업의 코드는 [줄 계획과 줄 음성](speech-narration.md#다시-하는-오류)에 있다.
 
 | `outcome` | 뜻 |
 | --- | --- |

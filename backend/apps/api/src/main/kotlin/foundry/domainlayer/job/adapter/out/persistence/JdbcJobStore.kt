@@ -60,12 +60,16 @@ private const val HOLDS_LEASE =
 internal const val KNOWN_TYPE = "j.type = ANY (string_to_array(:types, ','))"
 
 /**
- * 지금 정지하지 않은 채널. LIMIT 앞에서 걸러야 정지한 채널의 작업이 묶음을 채워 다른 채널을 밀어내지 않는다.
- * 작업마다 다시 읽지 않도록 `j` 를 하위 질의 밖에 둔다. 읽은 직후의 정지는 worker 가 명령을 받을 때 다시 본다.
+ * 지금 정지하지 않은 채널. `ProductionPausePolicy` 가 `Start()` 를 막는 범위와 같아야 한다. 여기만 넓으면 보류한 작업이 재개해도
+ * 나오지 않는다. LIMIT 앞에서 걸러야 정지한 채널의 작업이 묶음을 채워 다른 채널을 밀어내지 않는다. 읽은 직후의 정지는 worker 가
+ * 명령을 받을 때 다시 본다.
+ *
+ * `<> ALL (ARRAY(...))` 로 쓰면 채널이 적을 때 남는 행이 거의 없다고 추정해, 때가 된 행을 모두 읽고 정렬한 뒤 20개를 고른다.
+ * 채널 정지의 `channel_id` 는 NULL 일 수 없어(V28) NOT IN 이 안전하다.
  */
 private const val NOT_PAUSED = """
     NOT EXISTS (SELECT 1 FROM production_pause_state WHERE scope = 'GLOBAL' AND paused)
-    AND j.channel_id <> ALL (ARRAY(SELECT channel_id FROM production_pause_state WHERE scope = 'CHANNEL' AND paused))
+    AND j.channel_id NOT IN (SELECT channel_id FROM production_pause_state WHERE scope = 'CHANNEL' AND paused)
 """
 
 private const val WAITS_FOR =
@@ -269,7 +273,7 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
             SELECT EXISTS (SELECT 1 FROM jobs j
                 WHERE j.channel_id = :channelId AND j.topic_id = :topicId AND j.type = :type
                   AND (j.status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
-                       -- next_run_at 은 실행 중에 취소했으면 앞 lease 의 끝이고, 재시도를 기다리다 취소했으면 그 예정 시각이다
+                       -- next_run_at 은 실행 중에 취소했으면 앞 lease 의 끝이다
                        OR j.status = 'CANCELLED' AND j.next_run_at > clock_timestamp()
                           AND (SELECT a.outcome FROM job_attempts a WHERE a.job_id = j.id
                                ORDER BY a.attempt_no DESC LIMIT 1) = 'CANCELLED'))
@@ -472,7 +476,8 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
                 """
                 UPDATE jobs AS j
                 SET status = :status, last_error_code = COALESCE(CAST(:errorCode AS text), j.last_error_code),
-                    next_run_at = COALESCE(j.lease_until, j.next_run_at),
+                    -- 취소한 작업의 미래 시각은 앞 실행이 아직 보낼 수 있다는 뜻이다. 다음 실행을 기다리던 작업은 보낼 것이 없다
+                    next_run_at = CASE WHEN j.status = 'RETRY_WAIT' THEN clock_timestamp() ELSE COALESCE(j.lease_until, j.next_run_at) END,
                     lease_token = NULL, lease_until = NULL, worker_id = NULL, updated_at = clock_timestamp()
                 WHERE j.id = :jobId
                 RETURNING $JOB_COLUMNS

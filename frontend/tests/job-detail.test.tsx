@@ -17,8 +17,9 @@ const waiting = (lastErrorCode: string): Job => ({
 });
 
 it.each([
-  ['PRODUCTION_PAUSED', '제작을 정지해 미룬 작업입니다', /자동 재시도 예정/],
-  ['FEED_TIMEOUT', /자동 재시도 예정/, /정지해 미룬/],
+  ['PRODUCTION_HELD', /정지해 기다리는 작업입니다/, /자동 재시도 예정|오류 ·/],
+  // 공급사만 정지했으면 정지 중에도 다시 시도한다
+  ['PRODUCTION_PAUSED', /자동 재시도 예정/, /정지해 기다리는/],
 ])('%s 로 기다리는 작업은 언제 이어지는지 알린다', async (code, shown, hidden) => {
   stubApi({
     'GET /api/v1/auth/session': () => reply(200, session()),

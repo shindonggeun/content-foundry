@@ -5,7 +5,6 @@ import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
-import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.IgnoreReason
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobCommand
@@ -80,10 +79,10 @@ class JobAcceptance(
         check(ignored != null || job?.due == true) { "next_run_at 보다 먼저 온 명령입니다" }
         // 유효한 명령만 정지를 본다. 정지와 재개는 이 트랜잭션이 끝날 때까지 기다린다
         val held = ignored == null && pauses.lockStart(command.channelId).blocksJobStart(command.channelId)
-        val reason = if (held) PRODUCTION_PAUSED else ignored?.name
+        val reason = if (held) PRODUCTION_HELD else ignored?.name
         if (!inbox.record(command.type.consumerRole, command.eventId, reason)) return AcceptResult.Duplicate
         if (held) {
-            jobs.hold(command.jobId, PRODUCTION_PAUSED, HOLD_DELAY)
+            jobs.hold(command.jobId, PRODUCTION_HELD, HOLD_DELAY)
             return AcceptResult.Held
         }
         if (ignored == IgnoreReason.APPROVAL_STALE) {
@@ -96,8 +95,11 @@ class JobAcceptance(
     }
 
     companion object {
-        /** 보류한 이유. `inbox_events.reason` 과 `jobs.last_error_code` 에 적는다. */
-        const val PRODUCTION_PAUSED = "PRODUCTION_PAUSED"
+        /**
+         * 보류한 이유. `inbox_events.reason` 과 `jobs.last_error_code` 에 적는다. 실행하다 공급사에 보내기 직전에 막힌
+         * `PRODUCTION_PAUSED` 와 다르다. 그쪽은 시도를 쓰고, 공급사만 정지했으면 정지 중에도 다시 실행한다.
+         */
+        const val PRODUCTION_HELD = "PRODUCTION_HELD"
 
         /**
          * 정지를 보지 않는 이전 orchestrator 는 정지 중에도 새 명령을 내고 worker 는 그때마다 다시 보류한다. 그 간격이다.
