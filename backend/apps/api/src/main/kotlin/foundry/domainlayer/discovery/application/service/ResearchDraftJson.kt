@@ -58,7 +58,7 @@ private fun evidenceProblem(evidence: JsonNode?): String? = requiredArrayProblem
 private fun JsonNode?.nameProblem(names: List<Enum<*>>): String? = requiredTextProblem(this)
     ?: "${names.joinToString { it.name }} 중 하나여야 합니다".takeIf { names.none { it.name == this?.stringValue() } }
 
-private fun Map<String, String>.first(limit: Int): Map<String, String> =
+internal fun Map<String, String>.first(limit: Int): Map<String, String> =
     if (size <= limit) this else entries.take(limit).associate { it.toPair() }
 
 private fun JsonNode.toClaim() = DraftClaim(

@@ -1,11 +1,15 @@
 package foundry.domainlayer.conversation.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAssetReader
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.domain.model.Claim
+import foundry.domainlayer.discovery.domain.model.ClaimEvidence
 import foundry.domainlayer.discovery.domain.model.ClaimPack
 import foundry.domainlayer.discovery.domain.model.ClaimSubject
 import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
 import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.search.application.port.out.SearchLog
 import foundry.domainlayer.search.domain.model.PageOutcome
@@ -25,6 +29,7 @@ import foundry.support.ScriptedText
 import foundry.support.TestPostgres
 import foundry.support.TestSession
 import foundry.support.TestUser
+import foundry.support.addAsset
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.assertError
@@ -74,7 +79,7 @@ private const val BODY = "해저 케이블 안내.\n수리선이 케이블을 �
 private const val QUOTE = "수리선이 케이블을 끌어올려 다시 잇는다."
 
 /**
- * P2-39, P2-40: 고른 답변의 주장과 인용을 주제의 새 조사 회차로 저장한다. 답변은 [ScriptedText] 가 만들고 원문은 합성 글이다.
+ * P2-39, P2-40, P2-44, P2-45: 고른 답변의 주장과 인용을 주제의 새 조사 회차로 저장한다. 답변은 [ScriptedText] 가 만들고 원문은 합성 글이다.
  * 설정을 적은 이유는 [ManualAnswerPostgresTest] 와 같다.
  */
 @PostgresApiTest
@@ -90,6 +95,7 @@ class ResearchDraftPostgresTest @Autowired constructor(
     private val passwords: PasswordHasher,
     private val log: SearchLog,
     private val writer: ClaimPackWriter,
+    private val assets: ClaimEvidenceAssetReader,
     private val text: ScriptedText,
 ) {
     private lateinit var session: TestSession
@@ -117,7 +123,8 @@ class ResearchDraftPostgresTest @Autowired constructor(
         val response = save(answer)
         val saved = response.json("ResearchDraftSaved", 201)
         assertEquals("$topic", saved["topicId"].asString())
-        assertEquals(listOf(1, 3, 2), listOf("researchRevision", "claimCount", "evidenceCount").map { saved[it].asInt() })
+        val counts = listOf("researchRevision", "claimCount", "evidenceCount", "carriedEvidenceCount").map { saved[it].asInt() }
+        assertEquals(listOf(1, 3, 2, 0), counts)
         val location = response.headers().firstValue("Location").orElseThrow()
         assertEquals("/api/v1/topics/$topic/research?researchRevision=1", location)
 
@@ -143,7 +150,7 @@ class ResearchDraftPostgresTest @Autowired constructor(
         assertEquals(listOf("TOPIC", "$topic"), details.first)
         val expected = mapOf(
             "conversationId" to "$conversation", "messageId" to answer, "researchRevision" to "1", "claimCount" to "3",
-            "evidenceCount" to "2",
+            "evidenceCount" to "2", "carriedEvidenceCount" to "0",
         )
         assertEquals(expected, details.second.properties().associate { it.key to it.value.asString() })
     }
@@ -279,6 +286,126 @@ class ResearchDraftPostgresTest @Autowired constructor(
         assertEquals("${subject.claimId}" to 2, same["claimId"].asString() to same["version"].asInt())
         assertNotEquals("${subject.claimId}", other["claimId"].asString())
         assertEquals(1, other["version"].asInt())
+    }
+
+    @Test
+    fun `review stays with the same claim page and place`() {
+        read(answer("먼저 읽은 답"))
+        val other = "작업은 여러 날이 걸린다."
+        save(answer(draft(claim(evidence()), claim(evidence(), scope = "다른 범위")))).json("ResearchDraftSaved", 201)
+        review(1, 0 to "DIRECT", sources = listOf(version()))
+
+        // 근거의 순서가 바뀌어도 같은 위치의 검토다. 같은 원문의 다른 문장과 다른 주장에는 옮기지 않는다
+        val reordered = draft(claim(evidence(), scope = "다른 범위"), claim(evidence(quote = other), evidence()))
+        assertEquals(0, save(answer(reordered)).json("ResearchDraftSaved", 201)["carriedEvidenceCount"].asInt())
+        val (elsewhere, same) = research()["research"]["claims"].values().toList()
+        assertTrue(elsewhere["evidence"].single()["review"].isNull)
+        assertTrue(same["evidence"][0]["review"].isNull)
+        assertEquals("DIRECT", same["evidence"][1]["review"]["finding"].asString())
+
+        // 원문이 바뀌면 같은 문장이어도 다른 버전이라 검토가 이어지지 않는다
+        val changed = answer(draft(claim(evidence())))
+        read(changed, body = "$BODY\n고침")
+        save(changed).json("ResearchDraftSaved", 201)
+        val renewed = research()["research"]["claims"].single()["evidence"].single()
+        assertEquals(2, renewed["versionNo"].asInt())
+        assertTrue(renewed["review"].isNull)
+        assertEquals(1, jdbc.count("claim_source_origins WHERE channel_id = ?", channel), "저장이 원천을 정하지 않는다")
+    }
+
+    @Test
+    fun `refutations left out of the answer come back with their review and files`() {
+        read(answer("먼저 읽은 답"))
+        val report = version()
+        val subject = ClaimSubject(UUID.randomUUID(), 1, "끊어진 해저 케이블은 수리선이 잇는다.", "해저 광케이블", ClaimType.FACT)
+        val before = listOf(
+            ClaimEvidence(report, QUOTE, EvidenceRelation.SUPPORTS), ClaimEvidence(report, "제출한 반박", EvidenceRelation.REFUTES),
+            ClaimEvidence(report, "검토한 반박", EvidenceRelation.SUPPORTS),
+        )
+        val images = List(3) { jdbc.addAsset(channel, kind = "IMAGE") }
+        val links = images.mapIndexed { index, asset -> ClaimEvidenceAsset(UUID.randomUUID(), 1, index + 1, asset) }
+        writer.save(ClaimPack(ResearchRevision(channel, topic, 1), listOf(Claim(subject, before))), emptyList(), links)
+        review(1, 0 to "DIRECT", 1 to "UNCHECKED", 2 to "REFUTES", sources = listOf(report))
+
+        // 다른 원문만 읽은 대화의 답변이 반박을 빠뜨렸다
+        conversation = newConversation(port, session, channel)
+        val address = "https://example.net/other"
+        val next = answer(draft(claim(scope = "새 범위"), claim(evidence(address))))
+        read(next, address = address)
+        val saved = save(next).json("ResearchDraftSaved", 201)
+        val counts = listOf("researchRevision", "claimCount", "evidenceCount", "carriedEvidenceCount").map { saved[it].asInt() }
+        assertEquals(listOf(3, 2, 3, 2), counts)
+        val audited = "audit_log WHERE action = 'RESEARCH_DRAFT_SAVED' AND channel_id = ? " +
+            "AND safe_details ->> 'carriedEvidenceCount' = '2'"
+        assertEquals(1, jdbc.count(audited, channel))
+
+        val latest = research()["research"]
+        assertTrue(latest["omittedRefutations"].isEmpty)
+        val claim = latest["claims"][1]
+        assertEquals("${subject.claimId}" to "CONTRADICTED", claim["claimId"].asString() to claim["verificationStatus"].asString())
+        val evidence = claim["evidence"].values().toList()
+        assertEquals(listOf(QUOTE, "제출한 반박", "검토한 반박"), evidence.map { it["locator"].asString() })
+        assertEquals(listOf(address, REPORT, REPORT), evidence.map { it["url"].asString() })
+        assertTrue(evidence[0]["review"].isNull)
+        assertEquals(listOf("UNCHECKED", "REFUTES"), evidence.drop(1).map { it["review"]["finding"].asString() })
+        val moved = assets.findAssets(ResearchRevision(channel, topic, 3))
+            .map { Triple(it.claimPosition, it.evidencePosition, it.assetId) }
+        assertEquals(setOf(Triple(2, 2, images[1]), Triple(2, 3, images[2])), moved.toSet())
+
+        // 다시 저장해도 두 번 붙지 않는다
+        val again = save(next).json("ResearchDraftSaved", 201)
+        assertEquals(3 to 2, again["evidenceCount"].asInt() to again["carriedEvidenceCount"].asInt())
+    }
+
+    @Test
+    fun `too many places after bringing refutations back are refused`() {
+        val sentences = List(51) { "합성 문장 번호 $it 이다." }
+        read(answer("먼저 읽은 답"), body = sentences.joinToString("\n"))
+        val refuting = evidence(quote = sentences.last(), relation = "REFUTES")
+        save(answer(draft(claim(refuting)))).json("ResearchDraftSaved", 201)
+        fun citing(count: Int) = claim(*sentences.take(count).map { evidence(quote = it) }.toTypedArray())
+        val refused = save(answer(draft(claim(scope = "다른 범위"), citing(50))))
+        assertRefused(refused, "/answer/claims/1/evidence")
+        assertSaved(1)
+        val full = save(answer(draft(citing(49)))).json("ResearchDraftSaved", 201)
+        assertEquals(50 to 1, full["evidenceCount"].asInt() to full["carriedEvidenceCount"].asInt())
+    }
+
+    @Test
+    fun `a refuted claim that was reworded or dropped stays visible`() {
+        read(answer("먼저 읽은 답"))
+        save(answer(draft(claim(evidence(relation = "REFUTES"))))).json("ResearchDraftSaved", 201)
+        val old = research()["research"]["claims"].single()
+        val reworded = save(answer(draft(claim(evidence(), statement = "수리선이 케이블을 잇는다.")))).json("ResearchDraftSaved", 201)
+        assertEquals(0, reworded["carriedEvidenceCount"].asInt())
+        val omitted = research()["research"]["omittedRefutations"].single()
+        listOf("claimId", "version", "statement", "scope").forEach { assertEquals(old[it], omitted[it], it) }
+        assertEquals(listOf(1, 1), listOf("researchRevision", "refutingEvidenceCount").map { omitted[it].asInt() })
+        assertTrue(research("?researchRevision=1")["research"]["omittedRefutations"].isEmpty)
+    }
+
+    @Test
+    fun `a proposed refutation stays until a reviewer settles it`() {
+        read(answer("먼저 읽은 답"))
+        save(answer(draft(claim(evidence(relation = "REFUTES"))))).json("ResearchDraftSaved", 201)
+        val flipped = answer(draft(claim(evidence())))
+        fun relations() = research()["research"]["claims"].single()["evidence"].values().map { it["relation"].asString() }
+        assertEquals(0, save(flipped).json("ResearchDraftSaved", 201)["carriedEvidenceCount"].asInt())
+        assertEquals(listOf("REFUTES"), relations())
+        review(2, 0 to "CONTEXT", sources = listOf(version()))
+        save(flipped).json("ResearchDraftSaved", 201)
+        assertEquals(listOf("SUPPORTS"), relations())
+    }
+
+    @Test
+    fun `a refuted claim that was dropped and written again starts over but stays listed`() {
+        read(answer("먼저 읽은 답"))
+        val refuted = answer(draft(claim(evidence(relation = "REFUTES"))))
+        save(refuted).json("ResearchDraftSaved", 201)
+        val old = research()["research"]["claims"].single()["claimId"]
+        save(answer(draft(claim(evidence(), statement = "다른 주장이다.")))).json("ResearchDraftSaved", 201)
+        save(answer(draft(claim(evidence())))).json("ResearchDraftSaved", 201)
+        assertEquals(old, research()["research"]["omittedRefutations"].single()["claimId"])
     }
 
     @Test
@@ -506,6 +633,29 @@ class ResearchDraftPostgresTest @Autowired constructor(
         port, "POST", "/api/v1/conversations/$conversation/research-drafts", *session.headers, "Idempotency-Key", key,
         body = """{"messageId":"$message","topicId":"$topic"}""",
     )
+
+    /** 첫 주장의 근거를 순번과 결과로 검토한다. */
+    private fun review(revision: Int, vararg findings: Pair<Int, String>, sources: List<UUID>) {
+        val claim = research("?researchRevision=$revision")["research"]["claims"][0]["claimId"].asString()
+        val body = mapOf(
+            "researchRevision" to revision, "sources" to sources.map { mapOf("sourceVersionId" to it, "sameOriginAs" to null) },
+            "reviews" to findings.map { (index, finding) ->
+                mapOf(
+                    "claimId" to claim, "evidenceIndex" to index, "finding" to finding, "locatorConfirmed" to true,
+                    "rightsConfirmed" to true, "expiresAt" to null,
+                )
+            },
+        )
+        request(
+            port, "POST", "/api/v1/topics/$topic/research-reviews", *session.headers, "Idempotency-Key", randomKey(),
+            body = Contracts.json.writeValueAsString(body),
+        ).json("ResearchReviewed", 201)
+    }
+
+    /** 이 채널이 처음 읽은 [REPORT] 의 원문 버전. */
+    private fun version(): UUID =
+        jdbc.sql("SELECT id FROM web_page_versions WHERE channel_id = ? AND url_hash = ? AND version_no = 1")
+            .params(channel, url().hash).query(UUID::class.java).single()
 
     private fun research(query: String = ""): JsonNode =
         request(port, "GET", "/api/v1/topics/$topic/research$query", *session.headers).json("TopicResearch")

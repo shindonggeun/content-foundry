@@ -179,8 +179,9 @@
 | 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
-| 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 검토 기록, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
+| 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
+| 원문 검토 | `POST /api/v1/topics/{id}/research-reviews` | 최근 회차의 근거를 검토한 결과로 다음 회차를 만듦. 최근 회차가 아니면 409. 승인이 아님. 규칙은 아래 [원문 검토 저장](#원문-검토-저장) |
 | 작업 목록 | `GET /api/v1/channels/{id}/jobs` | 최근에 만든 순서이고 `status`와 `contentId`로 거른다. 항목은 상세와 같은 모양이고 대상과 시도별 오류 코드가 있다. 규칙은 아래 [작업 조회](#작업-조회) |
 | 작업 제어 | `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/retry`, `/cancel`, `/reconcile` | 현재 상태, 시도 이력, 오류 코드, `dispatchGeneration`. 변경은 202와 바뀐 상태. 받는 상태는 [사람이 하는 재처리](workflow-design.md#사람이-하는-재처리). `reconcile`만 본문 `{resolution, status, dispatchGeneration}`을 받고, 뒤의 둘은 확인할 때 본 값이다 |
 | 채널 제작 설정 | `GET/PUT /api/v1/channels/{id}/production-settings` | 조회는 `ETag`로 버전을 줌. 변경은 `OWNER`만, `If-Match` 필수, 버전이 다르면 409. 감사 기록 |
@@ -427,6 +428,7 @@
 | 프롬프트 템플릿과 채널 말투 조회, 미리보기 | 404 | 가능 | 가능 | 가능 | 가능 |
 | 프롬프트 템플릿 만들기·고치기·보관 | 404 | 403 | 가능 | 가능 | 가능 |
 | 채널 말투 변경 | 404 | 403 | 403 | 403 | 가능 |
+| 조사 회차의 원문 검토 | 404 | 403 | 403 | 가능 | 가능 |
 | 대본·장면 승인과 반려 | 404 | 403 | 403 | 가능 | 가능 |
 | 작업 대조(결과 불명, 외부 효과가 있는 작업의 실패, 사라졌거나 DLT로 간 명령), 공개 승인(P4) | 404 | 403 | 403 | 403 | 가능 |
 | 제작 설정 조회 | 404 | 가능 | 가능 | 가능 | 가능 |
@@ -655,18 +657,43 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - `verificationStatus`는 저장하지 않는다. 조회한 시각(`checkedAt`)에 [판정 순서](claim-evidence-validation.md#판정-순서)로 계산하므로, 근거가 만료되면 같은 회차도 다음 조회부터 달라진다. 모델이 제안한 상태는 쓰지 않는다.
 - `relation`은 제출한 관계이고 `review.finding`은 검토한 결과다. 둘은 다를 수 있다. 검토한 기록이 없으면 `review`가 null이다.
 - `url`, `provider`, `versionNo`, `fetchedAt`은 저장된 원문 버전의 값이다. 가짜 원문은 `provider`가 `FAKE`다. 원문의 본문은 응답에 없다.
+- `omittedRefutations`는 마지막으로 있던 회차에 반박 근거가 있었고 이 회차에 같은 `claimId`가 없는 주장이다. 반박 근거는 검토한 `finding`이 `REFUTES`이거나, `relation`이 `REFUTES`인데 사람이 위치를 확인하고 다른 `finding`으로 검토하지 않은 것이다. 항목은 `{researchRevision, claimId, version, statement, scope, refutingEvidenceCount, confirmed}`다. `researchRevision`은 그 주장이 마지막으로 있던 회차다. 사람이 반증으로 검토한 것(`confirmed`)이 먼저이고 그 안에서 최근 회차부터 200개까지 준다. 전체 수는 `omittedRefutationCount`다. 뺐던 주장을 다시 넣으면 새 `claimId`가 되고 앞의 반박은 붙지 않으므로 이 목록에 계속 나온다. 문장을 고치거나 주장을 빼면 `claimId`가 이어지지 않아 반박이 함께 빠지므로 사람에게 보여 주는 목록이다. 검증 상태를 바꾸지 않는다. 근거 묶음의 승인이 이 목록을 확인하는 것은 후속이다.
+
+### 원문 검토 저장
+
+`POST /api/v1/topics/{id}/research-reviews`는 사람이 원문을 보고 검토한 결과를 다음 조사 회차로 저장한다([ADR-074](decisions.md)). `REVIEWER`부터 할 수 있고 `Idempotency-Key`가 필요하다. 응답은 201 `{topicId, researchRevision}`이고 `Location`은 새 회차의 조회 경로다.
+
+```json
+{
+  "researchRevision": 3,
+  "sources": [{"sourceVersionId": "…", "sameOriginAs": null}],
+  "reviews": [{"claimId": "…", "evidenceIndex": 0, "finding": "DIRECT", "locatorConfirmed": true, "rightsConfirmed": true, "expiresAt": null}]
+}
+```
+
+- `researchRevision`은 지금 가장 최근 회차여야 한다. 그 사이 새 회차가 생겼거나 조사한 적이 없으면 409 `VERSION_CONFLICT`다. 검토한 회차는 고치지 않는다. 주장과 근거가 같은 다음 회차에 앞의 검토와 파일 연결을 잇고, 이번에 적은 근거의 검토만 바꾼다.
+- `evidenceIndex`는 조회 응답의 `evidence` 배열에서 0부터 센 순서다. 없는 주장이나 순번, 가짜 원문, 같은 근거를 두 번 적은 것은 위치를 알리는 422다. 한 주장이 같은 원문의 같은 위치를 여러 번 인용했으면 검토는 하나다. `expiresAt`은 null이거나 지금보다 뒤의 UTC 시각이다.
+- 모든 필드가 필수이고 `sameOriginAs`와 `expiresAt`은 null도 적어야 한다. 본문은 64KiB까지라 근거 300개쯤이 한도다. 더 많으면 나눠 보낸다. 앞에서 저장한 검토는 다음 회차로 이어진다.
+- 반증(`REFUTES`)으로 검토한 근거는 위치를 확인하고 다른 결과를 적어야 바꿀 수 있다. `UNCHECKED`나 `locatorConfirmed: false`로 바꾸면 422(`/reviews/0/finding`)다. 원문이 고쳐져 반박이 없어진 경우를 따로 적는 방법은 아직 없다.
+- `sources`는 원천이 없는 원문이나, 이 회차에 `DIRECT` 검토가 없던 원문을 `DIRECT`로 검토할 때 그 원천을 적는 곳이다. 빠뜨리면 422(`/sources`)이고 이유에 그 버전의 ID가 있다. 독립 원천으로 세는 것은 `DIRECT`뿐이라, 다른 주제에서 원천을 정했거나 주소가 같은 버전에서 이어받은 원문도 이때는 적는다. 이 회차의 다른 원문과 견준 적이 없을 수 있어서다. 원천이 정해진 원문의 다른 결과(`REFUTES` 등)는 적지 않아도 저장된다. 원천은 채널 안에서 원문 버전마다 한 번 정하면 바뀌지 않는다.
+- `sameOriginAs`가 null이면 이 회차의 다른 원문과 따로 된 원자료임을 사람이 확인했다는 뜻이다. 원천이 없던 원문이면 채널에서 따로 된 원천으로 고정된다. 재인용이나 옮긴 글이면 같은 원자료인 원문 버전 하나를 적어 묶는다. 이 채널에서 원천을 정한 원문이면 이 회차에 없어도 되고, 아니면 이 회차가 인용하고 같은 요청에 null로 적혀 있어야 한다. 이미 정한 원천과 다르거나, 자기 자신이나 다른 원문을 다시 가리키는 원문을 적으면 422다. 독립인지 확인하지 못했거나 재인용인데 원천이 이미 따로 정해져 있으면 `DIRECT`로 검토하지 않는다. 원천이 없는 원문은 독립인지 확인해야 반증도 적을 수 있다. 잘못 정한 원천을 고치는 방법은 아직 없다.
+- 원문이 교체됐는지는 요청으로 받지 않는다. 채널이 그 주소를 가장 최근에 성공해 읽은 버전이 아니면 `superseded`가 true다. 이어진 검토도 회차를 만들 때마다 다시 정한다. 저장한 뒤에 원문이 바뀌면 다음 회차부터 반영된다.
+- `HOLD`와 `REJECTED` 주제는 422(`topicId`), 보관한 채널은 409 `CONTENT_STATE_CONFLICT`다. 감사 기록 `RESEARCH_REVIEWED`에는 주제의 ID, 회차, 개수만 남는다.
+- 작업, 이벤트, 승인을 만들지 않고 주제의 상태를 바꾸지 않는다. 모든 주장이 `SUPPORTED`여도 근거 묶음을 승인한 것이 아니다.
 
 ### 답변의 주장을 조사 회차로 저장
 
-`POST /api/v1/conversations/{id}/research-drafts`는 사람이 고른 답변의 주장과 인용을 주제의 새 조사 회차로 저장한다([ADR-072](decisions.md)). 본문은 `{messageId, topicId}`이고 `EDITOR`부터 할 수 있다. 응답은 201 `{topicId, researchRevision, claimCount, evidenceCount}`이고 `Location`은 그 회차의 조회 경로다.
+`POST /api/v1/conversations/{id}/research-drafts`는 사람이 고른 답변의 주장과 인용을 주제의 새 조사 회차로 저장한다([ADR-072](decisions.md)). 본문은 `{messageId, topicId}`이고 `EDITOR`부터 할 수 있다. 응답은 201 `{topicId, researchRevision, claimCount, evidenceCount, carriedEvidenceCount}`이고 `Location`은 그 회차의 조회 경로다.
 
 - 답변의 JSON은 `research-draft.schema.json`의 객체 하나다. 찾는 규칙과 글자 규칙, 끊긴 답변의 처리는 [답변을 초안으로 저장](#답변을-초안으로-저장)과 같다. `statement`와 `scope`는 한 줄이고 `quote`는 줄바꿈을 쓸 수 있다. 검증 상태나 검토 결과를 적은 답변은 모르는 필드로 거절한다.
 - `url`은 이 대화에서 고른 답변까지 `read_page`로 읽은 주소여야 한다. 한글이 든 주소도 정규화해 찾고 가장 최근에 성공한 읽기의 원문 버전을 쓴다. 그 버전이 가짜 공급사의 것이면 앞의 버전으로 내려가지 않고 거절한다. 검색 결과에만 나온 주소, 다른 대화나 뒤의 답변에서 읽은 주소는 422(`/answer/claims/0/evidence/1/url`)다.
 - `quote`는 그 버전의 저장된 본문에 있어야 한다. 이어진 공백과 줄바꿈은 한 칸으로 보고, 앞뒤 공백은 빼고, NFC로 맞춰 견준다. 대소문자와 문장부호까지 같아야 한다. 없으면 422(`.../quote`)다. 공백을 줄여 10자가 안 되는 인용도 거절한다.
 - 문장, 범위, 유형이 같은 주장이 둘이거나 한 주장에 같은 원문의 같은 인용이 둘이면 뒤의 위치를 알리는 422다. 틀린 곳이 많으면 앞의 100개만 답한다. 이유와 로그에 원문, 인용, 주소를 적지 않는다.
 - `topicId`는 대화와 같은 채널의 주제여야 하고, 대화가 콘텐츠에 연결돼 있으면 그 콘텐츠의 주제여야 한다. `HOLD`와 `REJECTED`에는 저장하지 않는다. 모두 422(`/topicId`)이고 다른 채널의 주제는 없는 주제와 구분하지 않는다. 보관한 채널은 409 `CONTENT_STATE_CONFLICT`다.
-- 저장한 근거의 `locator`는 인용한 글, `url`은 저장된 원문의 주소, `relation`은 답변이 적은 값이다. 주소의 쿼리도 그대로 저장되므로 토큰이 든 주소는 읽히지 않는다. 검토 기록이 없으므로 근거가 있는 주장은 검토할 때까지 `UNAVAILABLE`이다.
+- 저장한 근거의 `locator`는 인용한 글, `url`은 저장된 원문의 주소, `relation`은 답변이 적은 값이다. 주소의 쿼리도 그대로 저장되므로 토큰이 든 주소는 읽히지 않는다. 새로 넣은 근거에는 검토 기록이 없어 그 근거가 있는 주장은 검토할 때까지 `SUPPORTED`가 아니다.
 - 회차 번호는 최근 회차의 다음이다. 직전 회차에 문장, 범위, 유형이 같은 주장이 있으면 `claimId`와 `version`을 이어 쓴다. 같은 답변을 새 키로 다시 보내면 새 회차가 된다.
+- 이어 쓰는 주장에서 원문 버전과 `locator`까지 같은 근거의 [검토](#원문-검토-저장)와 파일 연결은 새 회차로 이어진다. 다른 근거로 옮기지 않는다.
+- 이어 쓰는 주장의 직전 회차에 [반박 근거](#조사-결과-조회)가 있는데 답변에 같은 원문 버전과 `locator`가 없으면, 그 근거를 검토와 파일 연결까지 함께 뒤에 붙인다. 이 대화에서 읽지 않은 원문이어도 같다. 붙인 수가 `carriedEvidenceCount`이고 `evidenceCount`에도 들어간다. 붙인 뒤 50개를 넘으면 422(`/answer/claims/0/evidence`)다. 반박으로 제출한 근거를 검토 없이 다른 `relation`으로 바꿔 적으면 `REFUTES`로 저장한다. 사람이 위치를 확인하고 반증이 아니라고 검토한 근거는 붙이지도 되돌리지도 않는다. 고치거나 뺀 주장의 반박은 붙이지 않고 조회 응답의 `omittedRefutations`에 나온다.
 - 답변 속의 지시는 따르지 않는다. 공급사와 검색을 부르지 않고 작업, 이벤트, 승인을 만들지 않으며 주제의 상태를 바꾸지 않는다. 감사 기록 `RESEARCH_DRAFT_SAVED`에는 대화와 메시지의 ID, 회차, 개수만 남는다.
 
 ## Kafka envelope

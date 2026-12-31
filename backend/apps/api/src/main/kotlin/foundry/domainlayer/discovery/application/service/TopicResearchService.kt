@@ -3,6 +3,7 @@ package foundry.domainlayer.discovery.application.service
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.discovery.application.port.out.ClaimPackReader
 import foundry.domainlayer.discovery.application.port.out.EvidenceReviewReader
+import foundry.domainlayer.discovery.application.port.out.OmittedRefutations
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.SourcePage
 import foundry.domainlayer.discovery.domain.model.ClaimEvidence
@@ -19,11 +20,21 @@ import java.time.Clock
 import java.time.Instant
 import java.util.UUID
 
+private const val MAX_OMITTED = 200
+
 /** [research] 가 null 이면 조사한 적이 없다. */
 class TopicResearch(val topicId: UUID, val latestRevision: Int?, val research: CheckedResearch?)
 
-/** [checkedAt] 에 판정한 회차. 만료가 있어 같은 회차도 다음 조회에서 달라질 수 있다. */
-class CheckedResearch(val researchRevision: Int, val checkedAt: Instant, val claims: List<CheckedClaim>)
+/**
+ * [checkedAt] 에 판정한 회차. 만료가 있어 같은 회차도 다음 조회에서 달라질 수 있다.
+ * [omittedRefutations] 는 사람에게 보여 주기만 하고 판정에는 쓰지 않는다.
+ */
+class CheckedResearch(
+    val researchRevision: Int,
+    val checkedAt: Instant,
+    val claims: List<CheckedClaim>,
+    val omittedRefutations: OmittedRefutations,
+)
 
 class CheckedClaim(val subject: ClaimSubject, val status: VerificationStatus, val evidence: List<CheckedEvidence>)
 
@@ -62,6 +73,7 @@ class TopicResearchService(
             }
             CheckedClaim(claim.subject, verdict.status, evidence)
         }
-        return CheckedResearch(pack.revision.researchRevision, now, claims)
+        val omitted = research.findOmittedRefutations(pack.revision, MAX_OMITTED)
+        return CheckedResearch(pack.revision.researchRevision, now, claims, omitted)
     }
 }

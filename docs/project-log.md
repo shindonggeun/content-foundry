@@ -972,6 +972,17 @@ P1-20. 읽는 문구 한 구간을 WAV 하나로 받는 `ProviderPort` 어댑터
 | ProviderCallsPostgresTest 36건 | 음성 글자 수의 예약과 정산, 한도 초과 때 전송 0회, 정산 전 재시작 뒤 추가 제출 0회와 예약 유지를 확인했다 |
 | 미실행 | 실제 Google API 호출, 계정과 키 연결, 음색 청취 |
 
+## 2026-12-31 · 원문 검토 저장과 반박 근거 잇기 (#48)
+
+P2-41~45. 사람의 원문 검토를 다음 조사 회차로 저장하고, 앞에서 찾은 반박 근거를 다음 회차로 잇는다. 기준 main `71bf135`.
+
+| 검증 | 결과 |
+| --- | --- |
+| Cloud Linux, JDK 21, Docker에서 `./gradlew :apps:api:cleanTest test` | API 모듈 3,735건 통과, 실패와 건너뜀 0건 |
+| ResearchReviewTest, ResearchReviewBodyTest, ResearchReviewPostgresTest, ResearchDraftPostgresTest | 원천을 적지 않은 독립 검토의 거절, 반증을 미확인으로 바꾸는 요청의 거절, 빠뜨린 반박의 이어 붙임, 동시 검토의 409를 확인했다 |
+| 관리 화면 lint, typecheck, test, build | 통과 |
+| 미실행 | 실제 원문 수집과 사람의 검토, 공유 DB에 있는 조사 회차의 확인 |
+
 ## 남은 작업
 
 | 단계 | 해결할 작업 | 종료 근거 |

@@ -106,7 +106,7 @@ foundry/
 **다른 도메인을 부르는 방법**
 
 - 표에 있는 도메인의 `application/service`와 `domain/model`을 쓴다. 표에 없는 도메인이 필요하면 표와 `ArchitectureTest`를 같은 PR에서 고치고 이유를 적는다. 순환은 허용하지 않는다.
-- storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다. search의 `ReadPages`도 같다. discovery가 읽은 원문과 인용을 견주는 데 쓰고, 모델의 도구가 쓰는 `SearchLog`에 본문 읽기를 더하지 않으려고 나눴다.
+- storage, provider, text의 포트(`ObjectStorage`, `ProviderPort`, `TextPort`)와 작업 처리기 `JobHandler`는 다른 도메인이 쓰라고 만든 것이라 그대로 쓴다. search의 `ReadPages`도 같다. discovery가 읽은 원문과 인용을 견주고 원문이 교체됐는지 정하는 데 쓰고, 모델의 도구가 쓰는 `SearchLog`에 본문 읽기를 더하지 않으려고 나눴다.
 - 다른 도메인의 저장소 포트(`…Store`)를 직접 주입하는 곳을 새로 만들지 않는다. 지금 있는 곳은 그대로 둔다.
 - 다른 도메인의 어댑터는 쓰지 않는다. 지금 있는 네 쌍만 허용하고 늘리지 않는다. conversation → prompt(`PromptVariables`), notification → auth(`ClientAddress`), discovery → search(`WebGet` 등), text → connection(ChatGPT HTTP)이다.
 - 쓰기 SQL은 자기 테이블에만 쓴다. 다른 도메인 테이블의 조회, 조인, 행 잠금은 영속성 어댑터의 SQL 안에서만 하고, 새로 더하면 PR에 적는다. 예외는 알림 소비자가 자기 역할의 행을 넣는 `inbox_events`다. SQL은 `ArchitectureTest`가 볼 수 없어 검토에서 확인한다.
