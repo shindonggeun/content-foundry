@@ -195,7 +195,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 
 - 커밋된 트랙은 1부터 `line_count`까지 모두 차 있다. 나중에 줄을 더하면 그 번호는 기본 키가, 더 큰 번호는 `fit_track`이, 0 이하는 CHECK가 거절한다.
 - 트리거는 다른 채널의 파일, 승인, 장면을 없는 것과 같은 말로 거절한다.
-- 파일의 권리와 길이는 줄을 저장할 때만 본다. 저장한 뒤 그 파일을 음원으로 등록해 권리를 확인하면 상업 불가 줄의 파일도 `CLEARED`가 될 수 있다. 상업 이용은 `commercial_use`와 그때의 권리를 함께 봐야 한다. 최종 영상 승인은 `commercial_use = true`와 `CLEARED`를 모두 요구한다.
+- 파일의 권리와 길이는 줄을 저장할 때만 본다. 줄 음성 파일은 음악이나 효과음으로 등록할 수 없어 음원의 권리 확인으로 바뀌지 않지만, SQL로는 상업 불가 줄의 파일도 `CLEARED`가 될 수 있다. 상업 이용은 `commercial_use`와 그때의 권리를 함께 봐야 한다. 최종 영상 승인은 `commercial_use = true`와 `CLEARED`를 모두 요구한다.
 - 줄 순서가 장면 순서와 같은지는 DB가 보지 않는다. `planNarration`이 지킨다.
 
 ## 무효와 재사용
@@ -255,7 +255,7 @@ stableHash('narration-line-v1', provider, model, source_mode, commercial_use, vo
 - worker에 실제 공급사 등록. 먼저 [남은 조건](speech-google-chirp.md#실제-연결-전-남은-조건)을 채운다.
 - 60초를 넘은 줄은 이 작업만 멈춘다. DB에 남지 않아 같은 줄로 새 작업을 만들면 다시 산다. 가짜 음성은 599자부터 넘고 계획이 거절하지만, 실제 음성은 더 짧은 문구도 넘을 수 있다.
 - `line_key`가 문구와 맞는지는 DB가 보지 않는다. 줄 음성을 찾는 다른 코드도 `voice_id`와 `spoken_text`가 같은지 확인한다.
-- 줄 음성의 권리를 사람이 확인하는 길. 지금은 음원으로 등록해야만 권리를 바꿀 수 있다. 줄 음성 파일은 음원 등록에서 뺀다.
+- 줄 음성의 권리를 사람이 확인하는 길. 음원으로 등록하는 길은 막았으므로(P3-32), 상업 이용이 되는 실제 음성도 이 길을 만들 때까지 최종 영상 승인에서 막힌다.
 - 발음 사전을 고치는 화면. API는 [채널 발음 사전](contracts.md#채널-발음-사전)에 있다.
 
 ## 검증 (`backend`에서, Docker 필요)

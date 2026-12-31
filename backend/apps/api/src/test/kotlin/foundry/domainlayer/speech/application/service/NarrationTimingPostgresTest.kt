@@ -20,21 +20,22 @@ import foundry.support.TestUser
 import foundry.support.addAsset
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.assertError
 import foundry.support.audioTrack
-import foundry.support.cleared
-import foundry.support.confirmRights
+import foundry.support.count
 import foundry.support.createAudioTrack
+import foundry.support.errorWithoutTraceId
 import foundry.support.randomSlug
-import foundry.support.trackId
+import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
-import java.util.UUID
 
 /** 저장된 트랙과 줄 음성으로 맞춘 시각과 상업 이용 판정. 계산 규칙은 `NarrationTimingTest` 가 본다. */
 @PostgresApiTest
@@ -133,8 +134,7 @@ class NarrationTimingPostgresTest @Autowired constructor(
         )
         assertEquals(blocked, commercialUse.findBlocks(channel, track.id))
 
-        // 파일을 음원으로 등록해 권리를 확인하면 공개 불가이던 파일도 CLEARED 가 된다
-        listOf(unpaid, unconfirmed).forEach(::clearRights)
+        listOf(unpaid, unconfirmed).forEach { setRights(it, "CLEARED") }
         voice(3, source = "OFFICIAL_API", commercial = true, rights = "CLEARED")
         assertEquals(blocked.take(2), commercialUse.findBlocks(channel, track.id))
     }
@@ -143,15 +143,30 @@ class NarrationTimingPostgresTest @Autowired constructor(
     fun `cleared commercial lines pass until the rights are withdrawn`() {
         val files = track.lines.indices.map { voice(it, source = "OFFICIAL_API", commercial = true, rights = "CLEARED") }
         assertEquals(emptyList<CommercialBlock>(), commercialUse.findBlocks(channel, track.id))
-        jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(files[1]).update()
+        setRights(files[1], "NOT_PUBLISHABLE")
         assertEquals(listOf(CommercialBlock(2, CommercialBlockReason.RIGHTS_NOT_CLEARED)), commercialUse.findBlocks(channel, track.id))
     }
 
-    private fun clearRights(asset: UUID) {
+    /** 음원의 권리 확인이 줄 음성의 권리를 바꾸면 상업 이용의 판정이 음악의 증빙을 따라간다. */
+    @Test
+    fun `the file of a line cannot be registered as music`() {
         val session = owner.openSession(port)
-        val registered = createAudioTrack(port, session, channel, asset).audioTrack(201).trackId
-        confirmRights(port, session, registered, cleared(jdbc.addAsset(channel, kind = "IMAGE"))).audioTrack(201)
-        assertEquals("CLEARED", jdbc.sql("SELECT rights_status FROM assets WHERE id = ?").param(asset).query(String::class.java).single())
+        val (made, paid) = voice(0) to voice(1, source = "OFFICIAL_API", commercial = true, rights = "REVIEW_REQUIRED")
+        val refused = listOf(made, paid).map { createAudioTrack(port, session, channel, it) }
+        refused.forEach { assertError(422, "UNPROCESSABLE_REQUEST", it, "/assetId") }
+        assertTrue(refused.all { "줄 음성" in it.body() }, refused.first().body())
+        // 다른 채널의 줄 음성은 없는 파일과 같은 답이다
+        val other = newChannel()
+        val hidden = listOf(made, UUID.randomUUID()).map { createAudioTrack(port, session, other, it) }
+        assertEquals(1, hidden.map(::errorWithoutTraceId).toSet().size)
+        assertEquals(0, jdbc.count("audio_tracks WHERE asset_id IN (?, ?)", made, paid))
+
+        val music = createAudioTrack(port, session, channel, jdbc.addAsset(channel)).audioTrack(201)
+        assertEquals("REVIEW_REQUIRED", music["rightsStatus"].asString())
+    }
+
+    private fun setRights(asset: UUID, status: String) {
+        jdbc.sql("UPDATE assets SET rights_status = ? WHERE id = ?").params(status, asset).update()
     }
 
     /** 트랙의 [index] 번째 줄을 읽은 음성과 파일을 넣고 파일 ID 를 돌려준다. */

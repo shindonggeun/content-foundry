@@ -16,7 +16,7 @@ import java.util.UUID
 class NarrationCommercialUse(private val tracks: NarrationTrackStore, private val audios: NarrationAudioReader) {
     /**
      * 막는 줄 모두. 비어 있어야 통과다. 파일의 권리는 바뀔 수 있으므로 결과를 저장해 두지 않고 승인할 때 부른다.
-     * 트랙의 대본 승인이 유효한지, 음원으로 등록해 확인한 권리의 기한이 지났는지는 보지 않는다. 부르는 쪽이 함께 확인한다.
+     * 트랙의 대본 승인이 유효한지는 보지 않는다. 부르는 쪽이 함께 확인한다.
      *
      * @throws ResourceNotFoundException 이 채널의 트랙이 아니다
      */

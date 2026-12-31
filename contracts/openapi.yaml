@@ -2526,7 +2526,7 @@ paths:
           description: 같은 요청 키를 다른 본문에 씀. IDEMPOTENCY_CONFLICT
         '422':
           $ref: '#/components/responses/Unprocessable'
-          description: 이 채널의 확정한 음성 파일이 아님(없는 파일과 다른 채널의 파일은 같은 본문), 이미 등록한 파일, 5초를 넘는 효과음, 종류에 맞지 않는 필드. UNPROCESSABLE_REQUEST
+          description: 이 채널의 확정한 음성 파일이 아님(없는 파일과 다른 채널의 파일은 같은 본문), 이미 등록한 파일, 앱이 만든 줄 음성의 파일, 5초를 넘는 효과음, 종류에 맞지 않는 필드. UNPROCESSABLE_REQUEST
         '500': { $ref: '#/components/responses/InternalError' }
 
   /api/v1/audio-tracks/{trackId}:

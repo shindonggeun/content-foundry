@@ -136,7 +136,7 @@ fun commercialBlocks(track: NarrationTrack, audios: Map<String, NarrationAudio>)
         val reason = when {
             voice == null -> CommercialBlockReason.NO_VOICE
             voice.sourceMode == SourceMode.MOCK -> CommercialBlockReason.MOCK_VOICE
-            // 파일을 음원으로 등록해 권리를 확인하면 CLEARED 가 될 수 있어 권리만 보지 않는다
+            // 파일의 권리는 요금제와 따로 바뀔 수 있어 권리만 보지 않는다
             !voice.commercialUse -> CommercialBlockReason.NOT_COMMERCIAL_PLAN
             voice.rightsStatus != RightsStatus.CLEARED -> CommercialBlockReason.RIGHTS_NOT_CLEARED
             else -> null

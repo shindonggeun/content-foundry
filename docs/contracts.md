@@ -316,7 +316,7 @@
 
 영상에 넣을 음악과 효과음을 이용 권리와 함께 등록하고, 콘텐츠마다 쓸 소리를 고르는 규칙이다([ADR-044](decisions.md)).
 
-1. **등록** 파일을 먼저 `AUDIO`로 가져와 확정한 뒤 등록한다. 음악(`MUSIC`)은 분위기(`mood`)와 통합 음량(`loudnessLufs`)이 필요하고 빠르기(`bpm`)는 선택이다. 음량은 `npm --prefix workers/render run measure-audio -- <파일>`로 잰다. 효과음(`EFFECT`)은 쓰는 자리(`effectPurpose`: `TRANSITION`, `EMPHASIS`)가 필요하고 5초까지다. 길이는 파일의 `durationMs`를 쓴다. 등록한 값은 고칠 수 없다. 틀렸으면 파일을 새로 가져와 다시 등록하고, 옛 등록에는 `NOT_PUBLISHABLE`을 기록해야 계획이 더 고르지 않는다. 그러면 옛 등록을 쓴 영상도 공개할 수 없다.
+1. **등록** 파일을 먼저 `AUDIO`로 가져와 확정한 뒤 등록한다. 음악(`MUSIC`)은 분위기(`mood`)와 통합 음량(`loudnessLufs`)이 필요하고 빠르기(`bpm`)는 선택이다. 음량은 `npm --prefix workers/render run measure-audio -- <파일>`로 잰다. 효과음(`EFFECT`)은 쓰는 자리(`effectPurpose`: `TRANSITION`, `EMPHASIS`)가 필요하고 5초까지다. 길이는 파일의 `durationMs`를 쓴다. 앱이 만든 줄 음성의 파일은 등록하지 못한다(422). 등록한 값은 고칠 수 없다. 틀렸으면 파일을 새로 가져와 다시 등록하고, 옛 등록에는 `NOT_PUBLISHABLE`을 기록해야 계획이 더 고르지 않는다. 그러면 옛 등록을 쓴 영상도 공개할 수 없다.
 2. **권리 확인** `REVIEWER` 이상이 기록한다. `CLEARED`에는 라이선스 이름, 출처, 증빙 이미지가 필요하고(시험용 `MOCK` 이미지는 받지 않는다) 만료 시각과 표시 문구는 선택이다. 기록은 추가만 하며 마지막 기록이 유효하다. 되돌리려면 `NOT_PUBLISHABLE`을 기록한다.
 3. **유효한 권리** 마지막 기록이 `CLEARED`이고 만료 시각이 없거나 아직 오지 않은 것이다. 만료 시각과 같아지는 순간부터 만료다. 응답의 `rightsStatus`는 이 기준이라 만료되면 `REVIEW_REQUIRED`로 보인다.
 4. **소리 계획** 분위기, 영상 길이, 내레이션 음량, 전환과 강조 시각을 받아 음악 하나와 효과음을 고르고 revision에 기록한다(`SoundPlanService.plan`). REST는 없고 타임라인을 만드는 작업이 부른다. 고를 음악이 없으면 음악 없는 계획을 남긴다.
