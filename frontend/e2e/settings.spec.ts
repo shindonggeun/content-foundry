@@ -75,6 +75,7 @@ for (const width of [360, 1280]) {
         await click('이 채널 일시 정지');
         await reason.selectOption('MAINTENANCE');
         await expect(panel).toContainText('이미 등록된 예약');
+        await expect(panel).toContainText('다른 채널의 작업도 재개할 때까지');
       };
       await expect(panel).toContainText('이 채널 · 정지 없음');
       await prepare();
@@ -95,6 +96,7 @@ for (const width of [360, 1280]) {
       await expect.poll(() => reads).toBeGreaterThan(beforePause);
       await click('이 채널 재개');
       await reason.selectOption('RESOLVED');
+      await expect(panel).toContainText('확인 없이 시작되고');
       await expectNoOverflow(page);
       const beforeResume = reads;
       await click('재개 확인');

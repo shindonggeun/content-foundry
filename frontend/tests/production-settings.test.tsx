@@ -503,6 +503,35 @@ describe('자동 제작 일시 정지', () => {
     expect(JSON.parse(String(api.callsTo(CHANGE)[0].init.body))).toEqual({ ...body, paused: true, reason: 'RIGHTS_REVIEW' });
   });
 
+  const waiting = [/시작하지 않습니다/, /실행 중인 작업은 중단하지 않고/, /그날은 건너뜁니다/, /7일 넘게 정지/];
+  const starting = [/기다리던 작업.*확인 없이 시작/];
+  it.each([
+    ['CHANNEL', '이 채널', {}, [...waiting, /다른 채널의 작업도.*늦어질 수/], starting],
+    ['GLOBAL', '전체 채널', {}, waiting, starting],
+    ['PROVIDER', '공급사 DEMO_1', { provider: 'DEMO_1' }, [/이 공급사에 보내는 새 요청을 막/, /재시도를 다 쓰고 실패/], [/다시 요청을 보내고/]],
+    ['PUBLICATION', '전체 공개 작업', {}, [/정지 상태만 기록/], [/상태만 바뀝니다/]],
+  ] as const)('%s 범위에서 실제로 멈추는 것과 재개하면 시작되는 것만 확인 단계에 보인다', async (scope, label, extra, stop, resume) => {
+    const { api, user } = await open();
+    const shows = (expected: readonly RegExp[]) => {
+      const lines = screen.getAllByRole('listitem').map((item) => item.textContent);
+      expect(lines).toEqual(expected.map((pattern) => expect.stringMatching(pattern)));
+    };
+    await button('이 채널 일시 정지');
+    screen.getByText(/멈추는 것은 범위마다 다르며/);
+    choose(scope);
+    if (scope === 'PROVIDER') fireEvent.change(screen.getByLabelText(/공급사 코드/), { target: { value: 'DEMO_1' } });
+    await user.click(await button(label + ' 일시 정지'));
+    shows(stop);
+    await user.click(await button('취소'));
+
+    api.routes[PAUSES] = () => reply(200, { active: [scope === 'CHANNEL' ? target : { scope, ...extra }] });
+    await user.click(await button('정지 상태 다시 확인'));
+    await user.click(await button(label + ' 재개'));
+    shows(resume);
+    screen.getByText(/실패한 작업은 저절로 다시 실행되지 않습니다/);
+    expect(api.callsTo(CHANGE)).toHaveLength(0);
+  });
+
   it('응답을 잃으면 재전송하지 않고 재조회하며 조회 실패 시 변경을 막는다', async () => {
     const { api, user } = await open();
     await user.click(await button('이 채널 일시 정지'));
