@@ -71,9 +71,15 @@ class GeneratedAssets(private val assets: AssetStore, private val storage: Objec
     }
 
     /** `assets` 행을 READY 로 넣는다. 같은 ID 가 이미 있으면 DB 예외이고, 부르는 쪽의 트랜잭션도 되돌려야 한다. */
-    fun record(stored: StoredFile, durationMs: Int?, sourceMode: SourceMode, rightsStatus: RightsStatus, sourceNote: String) {
+    fun record(stored: StoredFile, durationMs: Int?, sourceMode: SourceMode, rightsStatus: RightsStatus, sourceNote: String) =
+        record(stored.file, stored.sha256, stored.bytes.size.toLong(), durationMs, sourceMode, rightsStatus, sourceNote)
+
+    /** 메모리에 올리지 않는 큰 파일. 그 크기와 해시의 내용이 최종 위치에 있는 것은 부르는 쪽이 확인한다. */
+    fun record(
+        file: GeneratedFile, sha256: String, sizeBytes: Long,
+        durationMs: Int?, sourceMode: SourceMode, rightsStatus: RightsStatus, sourceNote: String,
+    ) {
         check(TransactionSynchronizationManager.isActualTransactionActive()) { "파일을 쓰는 행과 같은 트랜잭션에서 부릅니다" }
-        val file = stored.file
         assets.insert(
             NewAsset(
                 id = file.assetId,
@@ -81,8 +87,8 @@ class GeneratedAssets(private val assets: AssetStore, private val storage: Objec
                 kind = file.format.kind,
                 mediaType = file.format.mediaType,
                 objectKey = file.key,
-                sha256 = stored.sha256,
-                sizeBytes = stored.bytes.size.toLong(),
+                sha256 = sha256,
+                sizeBytes = sizeBytes,
                 durationMs = durationMs,
                 sourceMode = sourceMode,
                 rightsStatus = rightsStatus,

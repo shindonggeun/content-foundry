@@ -92,6 +92,7 @@ foundry/
 | content | 콘텐츠, revision과 그 출처, 장면, 대본 승인, 근거 승인의 기록, 대본 문구와 주장의 연결, 이력 | `contents`, `content_revisions`, `content_revision_sources`, `scenes`, `approvals`, `revision_claim_sets`, `revision_claims` | auth, channel, topic |
 | audio | 음원과 권리, 사운드 구성 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items` | asset, auth, channel, content, provider |
 | speech | 음성 구간 길이와 승인 자막의 시간 계산, WAV 읽기, 음성 공급사 어댑터, 발음 사전 버전, 승인한 대본의 줄 계획과 트랙, 줄 음성 생성, 음성의 상업 이용 판정 | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines` | asset, budget, channel, content, job, provider |
+| render | 타임라인의 입력 확인, 렌더 실행기 호출과 자원 한도, 완성본 저장 | 없음 | asset, job, provider, storage |
 | text | 텍스트 생성 포트, 도구 호출, 사용 한도 | `text_provider_pauses` | connection |
 | search | 웹 검색과 페이지 읽기, 그 기록 | `web_searches`, `web_search_results`, `web_page_reads`, `web_page_versions` | connection, text |
 | prompt | 프롬프트 템플릿, 문체 | `prompt_templates`, `prompt_template_versions`, `channel_writing_styles` | auth, channel |
