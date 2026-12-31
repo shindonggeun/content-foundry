@@ -42,7 +42,10 @@ class HeldClaim(val claim: Int, val evidence: Int?, val reason: String, val stat
 enum class ResearchStage { COLLECT, VERIFY, REWRITE, DRAFT }
 
 /** 실행을 `HELD` 로 끝내는 이유. 뜻은 `docs/workflow-design.md` 에 있다. */
-enum class ResearchHold { TOPIC_CLOSED, RESEARCH_CHANGED, EVIDENCE_APPROVED, RESEARCH_INVALID }
+enum class ResearchHold { TOPIC_CLOSED, RESEARCH_CHANGED, EVIDENCE_APPROVED, RESEARCH_INVALID, UNSUPPORTED_CLAIMS }
+
+/** 한 실행이 다시 쓰는 횟수의 한도. V42 의 CHECK 와 같다. */
+private const val MAX_REWRITES = 2
 
 /** 이어서 실행할 때 보는 실행. [stage] 는 이 버전이 모르는 단계면 null 이다. */
 class ResearchProgress(
@@ -53,6 +56,8 @@ class ResearchProgress(
     val requestedBy: UUID,
     val baseResearchRevision: Int,
     val stage: ResearchStage?,
+    /** 지금 하는 다시 쓰기도 센다. */
+    val rewriteCount: Int,
     val conversationId: UUID?,
     /** 보내고 결과를 기다리는 답변. */
     val openMessageId: UUID?,
@@ -61,7 +66,9 @@ class ResearchProgress(
     /** 이 실행이 저장한 회차. */
     val researchRevision: Int?,
     val ended: Boolean,
-)
+) {
+    val canRewrite: Boolean get() = rewriteCount < MAX_REWRITES
+}
 
 /** 최근에 만든 것부터 보여 주는 목록의 자리. 같은 시각은 ID 로 가른다. */
 class ResearchRunPosition(val createdAt: Instant, val id: UUID)

@@ -1,5 +1,6 @@
 package foundry.domainlayer.discovery.application.port.out
 
+import foundry.domainlayer.discovery.domain.model.HeldClaim
 import foundry.domainlayer.discovery.domain.model.ResearchHold
 import foundry.domainlayer.discovery.domain.model.ResearchProgress
 import foundry.domainlayer.discovery.domain.model.ResearchRun
@@ -22,7 +23,7 @@ interface ResearchRunStore {
     /** 기다리던 답변을 비운다. 단계는 그대로다. */
     fun clearOpen(id: UUID)
 
-    /** 기다리던 답변을 확인할 주장으로 옮기고 `VERIFY` 로 간다. */
+    /** 조사하거나 다시 쓴 답변을 확인할 주장으로 옮기고 `VERIFY` 로 간다. */
     fun saveCollected(id: UUID)
 
     /** 저장한 회차를 적고 `DRAFT` 로 간다. */
@@ -31,8 +32,8 @@ interface ResearchRunStore {
     /** 다시 쓴 횟수를 올리고 `REWRITE` 로 간다. */
     fun startRewrite(id: UUID)
 
-    /** 실행을 `HELD` 로 끝낸다. 기다리던 답변도 비운다. */
-    fun hold(id: UUID, reason: ResearchHold)
+    /** 실행을 `HELD` 로 끝낸다. 기다리던 답변도 비운다. [claims] 는 남은 주장이고 비어 있으면 적지 않는다. */
+    fun hold(id: UUID, reason: ResearchHold, claims: List<HeldClaim> = emptyList())
 
     /** 주제의 실행을 최근에 만든 것부터 [after] 다음으로 [limit] 개까지. 실행 행이 없는 작업은 빠진다. */
     fun findByTopic(channelId: UUID, topicId: UUID, after: ResearchRunPosition?, limit: Int): List<ResearchRun>

@@ -28,20 +28,21 @@ const val CABLE_PAGE = "해저 케이블 안내.\n$CABLE_QUOTE\n작업은 여러
 /** `contracts/research-draft.schema.json` 의 답변. 기본값은 [CABLE_PAGE] 로 확인되는 사실 하나다. */
 fun researchAnswer(
     url: String = CABLE_URL, quote: String = CABLE_QUOTE, relation: String = "SUPPORTS", type: String = "FACT",
-): String = Contracts.json.writeValueAsString(
-    mapOf(
-        "claims" to listOf(
-            mapOf(
-                "statement" to "끊어진 해저 케이블은 수리선이 잇는다.", "scope" to "해저 광케이블", "type" to type,
-                "evidence" to listOf(mapOf("url" to url, "quote" to quote, "relation" to relation)),
-            ),
-        ),
-    ),
+): String = researchAnswerOf(researchClaim("끊어진 해저 케이블은 수리선이 잇는다.", url, quote, relation, type))
+
+fun researchAnswerOf(vararg claims: Map<String, Any>): String = Contracts.json.writeValueAsString(mapOf("claims" to claims.toList()))
+
+/** 근거가 하나인 주장. */
+fun researchClaim(
+    statement: String, url: String = CABLE_URL, quote: String = CABLE_QUOTE, relation: String = "SUPPORTS", type: String = "FACT",
+): Map<String, Any> = mapOf(
+    "statement" to statement, "scope" to "해저 광케이블", "type" to type,
+    "evidence" to listOf(mapOf("url" to url, "quote" to quote, "relation" to relation)),
 )
 
 /**
- * [web] 을 한 번 검색하고 찾은 원문을 읽은 뒤 [answer] 로 답하는 가짜 공급사. 끝 사건이 없으면 [awaitCall] 로 꺼낸 답변에
- * 이어서 낸다.
+ * [web] 을 한 번 검색하고 찾은 원문을 읽은 뒤 [answer] 로 답하는 가짜 공급사. 도구를 주지 않으면 바로 [rewrite] 로 답한다. 끝
+ * 사건이 없으면 [awaitCall] 로 꺼낸 답변에 이어서 낸다.
  */
 class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
     override val provider = TextProvider.FAKE
@@ -51,17 +52,25 @@ class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
     @Volatile
     var answer: () -> List<TextEvent> = { done(researchAnswer()) }
 
+    /** 도구 없이 답할 때의 사건. 답변마다 부른다. */
+    @Volatile
+    var rewrite: () -> List<TextEvent> = { done(researchAnswer()) }
+
     /** 받은 모든 요청. 도구를 쓸 때마다 하나씩 는다. */
     val requests = CopyOnWriteArrayList<TextRequest>()
+
+    /** 도구 없이 답하게 한 요청. */
+    val rewrites: List<TextRequest> get() = requests.filter { it.tools.isEmpty() && it.webSearchLimit == 0 }
 
     /** 새로 보낸 질문의 수. */
     val questions: Int get() = requests.count { it.turns.isEmpty() }
 
-    /** 도구를 쓰고 난 뒤의 답변. */
+    /** 글로 답한 답변. */
     private val streams = LinkedBlockingQueue<ScriptedStream>()
 
     override fun start(request: TextRequest): TextStream {
         requests += request
+        if (request.tools.isEmpty()) return ScriptedStream(rewrite()).also(streams::put)
         return when (request.turns.size) {
             0 -> ScriptedStream(listOf(call("search_web", "query", "해저 케이블 수리")))
             1 -> ScriptedStream(listOf(call("read_page", "url", web.asked)))
@@ -69,7 +78,7 @@ class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
         }
     }
 
-    /** 검색과 읽기를 마친 다음 답변. */
+    /** 검색과 읽기를 마쳤거나 다시 쓰는 다음 답변. */
     fun awaitCall(): ScriptedStream =
         checkNotNull(streams.poll(20, SECONDS)) { "공급사를 부르지 않았다" }
 
