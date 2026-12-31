@@ -5,6 +5,7 @@ import { getContent } from '@/api/conversations';
 import { getSceneVideos, linkSceneVideo, type VideoInput, type VideoStatus } from '@/api/scene-video-links';
 import { UUID } from '@/components/asset-view';
 import { currentCsrfToken, currentUserId, recheckSession } from '@/session/session';
+import { seconds } from '@/video-tools/manual-tools';
 import { knownVideos, VideoUploads } from './upload';
 
 export type Media = Pick<VideoInput, 'width' | 'height' | 'durationMs'>;
@@ -24,8 +25,18 @@ export function mediaProblem(media: Media | undefined, scene: Scene) {
   if (!media || !Object.values(media).every(value => Number.isInteger(value) && value > 0 && value <= 2147483647)) {
     return '영상 크기와 길이를 확인할 수 없습니다.';
   }
-  if (media.width * 16 !== media.height * 9) return '세로 9:16 영상이 필요합니다.';
-  if (media.durationMs < scene.durationMs) return '영상이 장면보다 짧습니다.';
+  const problems: string[] = [];
+  if (media.width * 16 !== media.height * 9) {
+    problems.push(media.width > media.height
+      ? '가로 영상입니다. 제작 도구에서 비율을 세로 9:16으로 바꿔 다시 만드세요.'
+      : '비율이 세로 9:16이 아닙니다. 제작 도구에서 비율을 9:16으로 바꿔 다시 만들거나 편집기에서 1080 × 1920으로 내보내세요.');
+  }
+  if (media.durationMs < scene.durationMs) {
+    const needed = seconds(scene.durationMs);
+    problems.push(`영상이 장면보다 ${seconds(scene.durationMs - media.durationMs)} 짧습니다. ${needed} 이상으로 다시 만드세요. ` +
+      `한 번에 만들 수 없는 길이면 클립을 나눠 만들고 편집기에서 이어 ${needed} 이상으로 내보내세요.`);
+  }
+  if (problems.length) return problems.join(' ');
 }
 
 export function isEmpty(status: VideoStatus, scene: Scene) {
@@ -164,6 +175,8 @@ export function useLinks(userId: string, contentId: string, revisionId: string) 
       for (const { file: item, scene } of pairs) {
         const { media, tool, watermark, id } = item;
         const problem = mediaProblem(media, scene);
+        // 카드가 지금 배치된 장면 기준으로 이미 알린다. 저장하면 배치를 바꾼 뒤에도 이전 장면의 길이가 남는다.
+        if (media && problem) continue;
         if (!isEmpty(status, scene) || !media || problem || !tool || watermark === undefined) {
           fail(id, problem ?? '빈 장면과 제작 도구, 워터마크를 확인하세요.');
           continue;

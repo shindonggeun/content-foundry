@@ -153,7 +153,8 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
         <label htmlFor={`${scope}-files`} className="font-medium">영상 파일 선택</label>
         <input id={`${scope}-files`} ref={picker} className={fileInput} type="file" accept={VIDEO_ACCEPT} multiple
           aria-describedby={`${scope}-hint`} onChange={event => pick(selectedFiles(event.currentTarget))} />
-        <p className="text-sm text-muted" id={`${scope}-hint`}>MP4 파일을 한 번에 여러 개 고를 수 있습니다. 파일당 최대 512MiB입니다.</p>
+        <p className="text-sm text-muted" id={`${scope}-hint`}>MP4 파일을 한 번에 여러 개 고를 수 있습니다. 파일당 최대 512MiB입니다.
+          아이폰 사진 앱에서 고른 영상이 MOV로 바뀌면 원본 MP4를 파일 앱에 저장한 뒤 파일 앱에서 고르세요.</p>
       </div>
       {issues.length > 0 && <ul role="alert" className="list-disc pl-5 text-danger wrap-anywhere">
         {issues.map((issue, index) => <li key={index}>{issue}</li>)}
@@ -197,11 +198,14 @@ export function VideoFileSelection({ revisionNo, scenes, refreshFailed, userId, 
               </label>
               <label>보이는 워터마크
                 <select className={input} aria-label={file.name + ' 워터마크'}
+                  aria-describedby={item.tool === 'GOOGLE_FLOW' ? `${scope}-watermark-${id}` : undefined}
                   value={item.watermark === undefined ? '' : item.watermark ? 'yes' : 'no'}
                   onChange={e => update(id, { watermark: e.target.value === '' ? undefined : e.target.value === 'yes' })}>
                   <option value="">여부 선택</option><option value="yes">있음</option><option value="no">없음</option>
                 </select>
               </label>
+              {item.tool === 'GOOGLE_FLOW' && <p id={`${scope}-watermark-${id}`} className="text-sm text-muted">
+                한국에서 만든 Flow 영상에는 화면에 보이는 워터마크가 붙을 수 있습니다. 위 미리보기를 끝까지 재생해 확인하세요.</p>}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button} aria-label={`${file.name} 위로 이동`} disabled={index === 0}
                   onClick={() => move(index, -1)}>위로 이동</button>

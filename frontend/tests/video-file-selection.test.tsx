@@ -207,10 +207,10 @@ const video = asset({
 });
 const clip = (name = 'a.mp4', bytes = 'abc') => new File([bytes], name, { type: 'video/mp4' });
 const confirm = () => screen.getByRole<HTMLButtonElement>('button', { name: '확인하고 연결' });
-function measure(name: string, width = 1080, duration = 6) {
+function measure(name: string, width = 1080, duration = 6, height = 1920) {
   const element = row(name).getByLabelText(name + ' 미리보기');
   Object.defineProperties(element, {
-    videoWidth: { value: width, configurable: true }, videoHeight: { value: 1920, configurable: true },
+    videoWidth: { value: width, configurable: true }, videoHeight: { value: height, configurable: true },
     duration: { value: duration, configurable: true },
   });
   fireEvent.loadedMetadata(element);
@@ -232,15 +232,68 @@ it('잘못된 형식과 비율, 짧은 파일, 워터마크 미확인을 연결�
   change(await picker(), [new File(['abc'], 'wrong.mp4', { type: 'image/png' }), clip()]);
   expect(screen.getByRole('alert').textContent).toContain('wrong.mp4');
   measure('a.mp4', 1920);
-  expect(screen.getByText(/세로 9:16 영상이 필요/)).toBeTruthy();
+  expect(screen.getByText(/비율이 세로 9:16이 아닙니다/)).toBeTruthy();
   measure('a.mp4', 1080, 4);
-  expect(screen.getByText('영상이 장면보다 짧습니다.')).toBeTruthy();
+  expect(screen.getByText(/영상이 장면보다 0.5초 짧습니다/)).toBeTruthy();
   measure('a.mp4');
   expect(confirm().disabled).toBe(true);
   watermark('a.mp4');
   expect(confirm().disabled).toBe(false);
   expect(callsTo(create)).toHaveLength(0);
   expect(callsTo(linkPath(0))).toHaveLength(0);
+});
+
+it('길이와 비율이 함께 맞지 않으면 바꿀 값을 모두 알리고 맞는 파일로 교체하면 지운다', async () => {
+  open();
+  change(await picker(), [clip()]);
+  measure('a.mp4', 1920, 4, 1080);
+  const wrong = row('a.mp4').getByText(/가로 영상입니다/).textContent;
+  expect(wrong).toMatch(/비율을 세로 9:16으로 바꿔 다시 만드세요/);
+  expect(wrong).toMatch(/영상이 장면보다 0.5초 짧습니다. 4.5초 이상으로 다시 만드세요/);
+  expect(wrong).toMatch(/클립을 나눠 만들고 편집기에서 이어/);
+  change(row('a.mp4').getByLabelText('a.mp4 교체'), [clip('b.mp4', 'def')]);
+  measure('b.mp4');
+  expect(row('b.mp4').queryByText(/다시 만드세요/)).toBeNull();
+});
+
+it('맞는 파일과 함께 확인한 짧은 영상은 한 번만 안내하고 맞는 장면으로 옮기면 지운다', async () => {
+  const { callsTo } = open({
+    [list]: () => reply(200, { items: [video], nextCursor: null }),
+    [linkPath(0)]: () => readiness({ 0: input }, 4),
+  });
+  change(await picker(), [clip(), clip('b.mp4', 'def'), clip('c.mp4', 'ghi')]);
+  measure('a.mp4'); watermark('a.mp4');
+  measure('b.mp4', 1080, 1); watermark('b.mp4');
+  fireEvent.click(confirm());
+  await screen.findByText('장면 1 연결 완료');
+  expect(row('b.mp4').getAllByText(/영상이 장면보다/)).toHaveLength(1);
+  fireEvent.click(control('b.mp4', '아래로 이동'));
+  expect(row('b.mp4').getByText('배치할 장면 없음')).toBeTruthy();
+  expect(row('b.mp4').queryByText(/영상이 장면보다/)).toBeNull();
+  expect(callsTo(create)).toHaveLength(0);
+});
+
+it.each([
+  ['clip.MOV', 'video/quicktime'], ['clip.mov', ''], ['clip.mp4', 'video/quicktime'],
+])('MOV 파일 %s (%s)은 목록에 넣지 않고 MP4를 고르는 방법을 알린다', async (name, type) => {
+  open();
+  change(await picker(), [new File(['abc'], name, { type })]);
+  expect(screen.getByRole('alert').textContent).toContain(`${name} · MOV는 받지 않습니다. 원본 MP4를 고르거나`);
+  expect(screen.queryByRole('listitem', { name })).toBeNull();
+  expect(screen.getByText(/원본 MP4를 파일 앱에 저장한 뒤 파일 앱에서 고르세요/)).toBeTruthy();
+});
+
+it('Google Flow로 만든 파일을 고르면 워터마크 칸에 한국 영상 안내를 잇는다', async () => {
+  open();
+  change(await picker(), [clip()]);
+  measure('a.mp4');
+  const field = row('a.mp4').getByLabelText('a.mp4 워터마크');
+  expect(field.getAttribute('aria-describedby')).toBeNull();
+  fireEvent.change(row('a.mp4').getByLabelText('a.mp4 제작 도구'), { target: { value: 'GOOGLE_FLOW' } });
+  const hint = document.getElementById(field.getAttribute('aria-describedby') ?? '');
+  expect(hint?.textContent).toMatch(/한국에서 만든 Flow 영상에는 화면에 보이는 워터마크가 붙을 수 있습니다/);
+  fireEvent.change(row('a.mp4').getByLabelText('a.mp4 제작 도구'), { target: { value: 'MUSE' } });
+  expect(field.getAttribute('aria-describedby')).toBeNull();
 });
 
 it('페이지를 넘겨 같은 해시의 확정 파일을 찾고 이름만 다른 중복을 거절한다', async () => {

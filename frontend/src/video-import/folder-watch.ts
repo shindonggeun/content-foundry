@@ -91,6 +91,9 @@ async function hasFinalIndex(file: File, signal: AbortSignal) {
 }
 
 export function rejectedFile(file: File): string | null {
+  if (file.type === 'video/quicktime' || /\.mov$/i.test(file.name)) {
+    return 'MOV는 받지 않습니다. 원본 MP4를 고르거나 편집기에서 MP4로 내보내세요.';
+  }
   const format = findFormat(file);
   return format?.kind === 'VIDEO' && (!file.type || file.type === 'video/mp4') ? rejectionOf(file, format) : 'MP4 영상 파일을 선택하세요.';
 }
