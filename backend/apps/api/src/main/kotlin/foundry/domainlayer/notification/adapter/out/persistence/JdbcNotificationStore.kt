@@ -50,14 +50,13 @@ private val START = NotificationPosition(Instant.parse("9999-12-31T23:59:59.9999
  * 끝난 작업의 `updated_at` 은 끝난 시각이다. 다시 시도하면 끝난 상태에서 벗어난다. 완성본을 적은 작업(`renders`)과, 멈춘 뒤에 새 작업을
  * 접수한 콘텐츠, 보관한 콘텐츠와 채널은 사람이 볼 것이 없다. 묶음은 앞 알림 뒤에 멈춘 것만 센다.
  *
- * 접수한 시각의 경계를 CURRENT_TIMESTAMP 로 두어 `jobs_channel_created_idx` 로 읽는다(`autoPauseSql` 과 같다).
+ * 접수한 시각은 보지 않는다. 오래전에 접수한 작업도 다시 시도하거나 정지를 풀면 지금 멈출 수 있다. 그래서 revision 작업을 모두 읽는다.
  */
 private const val STOPPED_CONTENTS = """
     WITH stopped AS MATERIALIZED (
         SELECT j.channel_id, r.content_id, j.updated_at
-        FROM channels c
-        JOIN jobs j ON j.channel_id = c.id
-            AND j.created_at > CURRENT_TIMESTAMP - :acceptedSeconds * INTERVAL '1 second'
+        FROM jobs j
+        JOIN channels c ON c.id = j.channel_id
         JOIN content_revisions r ON r.id = j.revision_id
         JOIN contents t ON t.id = r.content_id
         WHERE c.archived_at IS NULL AND t.archived_at IS NULL
@@ -71,7 +70,8 @@ private const val STOPPED_CONTENTS = """
     ),
     previous AS (
         SELECT DISTINCT ON (subject_id) subject_id, id, created_at FROM notifications
-        WHERE kind = 'PRODUCTION_STOPPED' AND subject_type = 'CONTENT' AND subject_id IN (SELECT content_id FROM stopped)
+        WHERE kind = 'PRODUCTION_STOPPED' AND subject_type = 'CONTENT'
+          AND (channel_id, subject_id) IN (SELECT channel_id, content_id FROM stopped)
         ORDER BY subject_id, created_at DESC, id DESC
     )
     SELECT s.channel_id, s.content_id, p.id AS previous_id, max(s.updated_at) AS stopped_at
@@ -232,9 +232,8 @@ class JdbcNotificationStore(private val jdbc: JdbcClient) : NotificationStore {
         .update()
 
     override fun findStoppedContents(
-        acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+        stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
     ): List<StoppedContent> = jdbc.sql(STOPPED_CONTENTS)
-        .param("acceptedSeconds", acceptedWithin.toSeconds())
         .param("stoppedSeconds", stoppedWithin.toSeconds())
         .param("ignoredErrors", ignoredErrors.joinToString(","))
         .param("quietSeconds", quiet.toSeconds())

@@ -56,11 +56,11 @@ interface NotificationStore {
     fun purgeOlderThan(age: Duration, limit: Int): Int
 
     /**
-     * 알릴 차례가 된 콘텐츠. 접수한 지 [acceptedWithin], 멈춘 지 [stoppedWithin] 안의 작업만 본다. 앞 알림 뒤에 멈춘 것 가운데
+     * 알릴 차례가 된 콘텐츠. 멈춘 지 [stoppedWithin] 안의 작업만 본다. 앞 알림 뒤에 멈춘 것 가운데
      * 가장 최근 것이 [quiet], 가장 오래된 것이 [maxWait] 를 지났을 때 나온다. 잠그지 않는다.
      */
     fun findStoppedContents(
-        acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+        stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
     ): List<StoppedContent>
 
     /** 정지한 지 [within] 안이다. 이미 알린 정지도 나온다. 잠그지 않는다. */

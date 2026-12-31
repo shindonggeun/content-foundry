@@ -113,8 +113,8 @@ class StopNoticesPostgresTest @Autowired constructor(
         val found = CyclicBarrier(2)
         val racing = object : NotificationStore by store {
             override fun findStoppedContents(
-                acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
-            ): List<StoppedContent> = store.findStoppedContents(acceptedWithin, stoppedWithin, ignoredErrors, quiet, maxWait)
+                stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+            ): List<StoppedContent> = store.findStoppedContents(stoppedWithin, ignoredErrors, quiet, maxWait)
                 .also { found.await(10, TimeUnit.SECONDS) }
         }
         concurrently(2) { StopNotices(racing, intake, transactions).scan() }
@@ -124,7 +124,7 @@ class StopNoticesPostgresTest @Autowired constructor(
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "FAILED PRODUCTION_PAUSED", "FAILED APPROVAL_STALE", "FAILED PRODUCTION_SUPERSEDED", "FAILED NARRATION_PLAN_OUTDATED",
+            "FAILED APPROVAL_STALE", "FAILED PRODUCTION_SUPERSEDED", "FAILED NARRATION_PLAN_OUTDATED",
             "NEEDS_RECONCILIATION CANCEL_REQUESTED", "BLOCKED SPEECH_FAILED", "CANCELLED SPEECH_FAILED", "RETRY_WAIT SPEECH_FAILED",
         ],
     )
@@ -135,7 +135,7 @@ class StopNoticesPostgresTest @Autowired constructor(
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["FAILED BUDGET_EXHAUSTED", "FAILED", "NEEDS_RECONCILIATION PROVIDER_OUTCOME_UNKNOWN"])
+    @ValueSource(strings = ["FAILED BUDGET_EXHAUSTED", "FAILED PRODUCTION_PAUSED", "FAILED", "NEEDS_RECONCILIATION PROVIDER_OUTCOME_UNKNOWN"])
     fun `a stop that waits for a person is told`(end: String) {
         approve().stop(end)
         pass(61)
@@ -170,9 +170,9 @@ class StopNoticesPostgresTest @Autowired constructor(
 
         val old = approve()
         old.stop(stoppedAgo = "24 hours 1 minute", acceptedAgo = "2 days")
-        old.stop(stoppedAgo = "2 minutes", acceptedAgo = "7 days 1 minute")
         assertEquals(0, scan())
-        approve().stop(stoppedAgo = "23 hours 59 minutes", acceptedAgo = "6 days 23 hours")
+        // 오래전에 접수했어도 다시 시도했거나 정지가 풀려 이제 멈췄다
+        approve().stop(stoppedAgo = "23 hours 59 minutes", acceptedAgo = "100 days")
         assertEquals(1, scan())
     }
 
@@ -302,7 +302,7 @@ class StopNoticesPostgresTest @Autowired constructor(
     fun `a channel paused by the system is told even when contents cannot be read`() {
         val unreadable = object : NotificationStore by store {
             override fun findStoppedContents(
-                acceptedWithin: Duration, stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
+                stoppedWithin: Duration, ignoredErrors: Set<String>, quiet: Duration, maxWait: Duration,
             ): List<StoppedContent> = error("database is down")
         }
         stopChannelJobs()
