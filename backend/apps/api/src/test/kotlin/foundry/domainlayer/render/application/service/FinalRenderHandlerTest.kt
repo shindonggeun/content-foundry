@@ -44,8 +44,10 @@ import foundry.domainlayer.render.domain.model.RenderedVideo
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
 import foundry.global.hash.sha256Hex
+import foundry.support.AppNarration
 import foundry.support.Contracts
 import foundry.support.FakeRenderer
+import foundry.support.NARRATION_WAV
 import foundry.support.ReviewedProduction
 import foundry.support.StorageApiTest
 import foundry.support.addAsset
@@ -144,7 +146,7 @@ class FinalRenderHandlerTest @Autowired constructor(
     @BeforeEach
     fun accept() {
         reviewed = ReviewedProduction(beans, actor, channel)
-        reviewed.clips.forEach(::upload)
+        reviewed.clips.forEach { upload(it) }
         production = reviewed.start()
         move(ContentState.RENDER_READY)
     }
@@ -499,6 +501,47 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(0 to ContentState.RENDER_READY, rendered to state())
     }
 
+    /** P3-50. 렌더하는 동안 발음 사전을 고치고 새로 계획해도 확인한 음성으로 만든 완성본이 남는다. */
+    @Test
+    fun `the confirmed voices are used even if the dictionary changes while rendering`() {
+        val narration = narrated()
+        val voices = narration.speak(narration.plan(reviewed.revision.id))
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+        production = reviewed.start()
+        run(accepted()) {
+            narration.pronounce("케이블" to "해저 전선")
+            narration.plan(reviewed.revision.id)
+        }
+        assertEquals(ContentState.REVIEW_REQUIRED, state())
+        val used = jdbc.sql(
+            "SELECT split_part(input, '.', 1)::uuid FROM renders, jsonb_array_elements_text(check_record -> 'inputs') input WHERE production_id = ?",
+        ).param(production.id).query(UUID::class.java).list()
+        assertEquals((reviewed.clips + voices).toSet(), used.toSet())
+        // 가짜 음성이 들어간 완성본은 공개할 수 없다
+        val file = "assets a JOIN renders r ON r.asset_id = a.id WHERE r.production_id = ?"
+        assertEquals(1, jdbc.count("$file AND a.source_mode = 'MOCK' AND a.rights_status = 'NOT_PUBLISHABLE'", production.id))
+    }
+
+    @Test
+    fun `approving the script again while rendering its voices leaves no video`() {
+        val narration = narrated()
+        narration.speak(narration.plan(reviewed.revision.id)).forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+        production = reviewed.start()
+        assertStops("APPROVAL_STALE", accepted()) { reviewed.script.decide(reviewed.revision) }
+        assertEquals(1, rendered)
+        assertNothingSaved()
+    }
+
+    /** 접수가 먼저 막는다. 그래도 영상의 목소리로 대신하지 않는다. */
+    @Test
+    fun `a line without its voice is not replaced by the voice of the video`() {
+        val narration = narrated()
+        narration.plan(reviewed.revision.id)
+        production = reviewed.start()
+        assertStops("TIMELINE_REJECTED", accepted())
+        assertEquals(0 to ContentState.RENDER_READY, rendered to state())
+    }
+
     /** V38 의 삭제가 쓰는 확인이다. 완성본과, 완성본에 들어간 영상은 연결을 풀어도 지울 수 없다. */
     @Test
     fun `the videos of a production cannot be deleted`() {
@@ -511,6 +554,13 @@ class FinalRenderHandlerTest @Autowired constructor(
         assertEquals(true, AssetReferenceKind.RENDER_INPUT_UNVERIFIED in references(used))
         val output = jdbc.sql("SELECT asset_id FROM renders WHERE production_id = ?").param(production.id).query(UUID::class.java).single()
         assertEquals(true, AssetReferenceKind.RENDER_OUTPUT in references(output))
+    }
+
+    /** 앱이 음성을 만드는 채널의 콘텐츠로 바꾼다. */
+    private fun narrated(): AppNarration = AppNarration(beans, actor, channel).also {
+        reviewed = ReviewedProduction(beans, actor, channel)
+        reviewed.clips.forEach { clip -> upload(clip) }
+        move(ContentState.RENDER_READY)
     }
 
     private fun addChannel() = jdbc.addChannel().also { jdbc.addMember(it, owner, "OWNER") }
@@ -586,9 +636,11 @@ class FinalRenderHandlerTest @Autowired constructor(
     private fun start(job: UUID, generation: Int) =
         jobs.startAttempt(job, generation, "worker", Duration.ofSeconds(60), UUID.randomUUID())
 
-    private fun upload(asset: UUID) = ReviewedProduction.CLIP.let {
-        storage.putIfAbsent(FinalKey(channel, asset, "mp4"), it.inputStream(), it.size.toLong(), "video/mp4", Duration.ofSeconds(10))
-    }
+    private fun upload(
+        asset: UUID, extension: String = "mp4", mediaType: String = "video/mp4", bytes: ByteArray = ReviewedProduction.CLIP,
+    ) = storage.putIfAbsent(
+        FinalKey(channel, asset, extension), bytes.inputStream(), bytes.size.toLong(), mediaType, Duration.ofSeconds(10),
+    )
 
     private data class Sound(val role: String, val asset: UUID, val startMs: Int, val gainDb: Int)
 

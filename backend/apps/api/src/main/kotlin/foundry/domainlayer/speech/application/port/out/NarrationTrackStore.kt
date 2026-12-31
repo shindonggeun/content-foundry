@@ -15,6 +15,9 @@ interface NarrationTrackStore {
     /** [inputHash] 가 같은 트랙의 ID. 이 채널에 없으면 null. */
     fun findId(channelId: UUID, inputHash: String): UUID?
 
+    /** 대본 승인 하나로 저장한 트랙의 ID 모두. */
+    fun findIds(channelId: UUID, revisionId: UUID, scriptApprovalId: UUID): List<UUID>
+
     /** 줄까지 읽는다. 이 채널의 트랙이 아니면 null. */
     fun find(channelId: UUID, trackId: UUID): NarrationTrack?
 }

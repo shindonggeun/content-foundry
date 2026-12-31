@@ -11,13 +11,14 @@ import java.util.UUID
 
 @Service
 class RenderedProductions(private val timelines: ProductionTimelines, private val renders: RenderStore) : ProductionRendering {
-    override fun findProblems(channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String): List<ProductionProblem> =
-        try {
-            timelines.build(channelId, scenes, captionPresetId)
-            emptyList()
-        } catch (rejected: TimelineRejectedException) {
-            rejected.problems.map { ProductionProblem(it.sceneNo, it.reason) }
-        }
+    override fun findProblems(
+        channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?,
+    ): List<ProductionProblem> = try {
+        timelines.build(channelId, scenes, captionPresetId, narrationTrackId)
+        emptyList()
+    } catch (rejected: TimelineRejectedException) {
+        rejected.problems.map { ProductionProblem(it.sceneNo, it.reason) }
+    }
 
     override fun isFinished(production: Production): Boolean = renders.exists(production)
 }

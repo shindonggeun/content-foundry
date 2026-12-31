@@ -3,9 +3,11 @@ package foundry.domainlayer.render.adapter.`in`.kafka
 import foundry.domainlayer.auth.adapter.out.security.BcryptPasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.support.AppNarration
 import foundry.support.Contracts
 import foundry.support.FakeRenderer
 import foundry.support.KafkaEnv
+import foundry.support.NARRATION_WAV
 import foundry.support.ReviewedProduction
 import foundry.support.TestMinio
 import foundry.support.TestSession
@@ -21,6 +23,7 @@ import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.startRole
 import foundry.support.startWorkflowApi
+import foundry.support.toFirstApproval
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -48,18 +51,14 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
     private val storage = TestMinio.storage()
     private lateinit var reviewed: ReviewedProduction
     private lateinit var user: TestUser
+    private val actor get() = Actor(user.id, user.loginId, admin = false)
 
     @BeforeEach
     fun review() {
         workflow.reset()
         user = workflow.jdbc.addUser(BcryptPasswordHasher()).also { workflow.jdbc.addMember(workflow.channel, it, "OWNER") }
-        reviewed = ReviewedProduction(beans, Actor(user.id, user.loginId, admin = false), workflow.channel)
-        reviewed.clips.forEach { clip ->
-            val bytes = ReviewedProduction.CLIP
-            storage.putIfAbsent(
-                FinalKey(workflow.channel, clip, "mp4"), bytes.inputStream(), bytes.size.toLong(), "video/mp4", Duration.ofSeconds(10),
-            )
-        }
+        reviewed = ReviewedProduction(beans, actor, workflow.channel)
+        reviewed.clips.forEach { upload(it, "mp4", "video/mp4", ReviewedProduction.CLIP) }
     }
 
     /** worker 하나가 렌더하다 죽는다. 회수된 작업을 다음 worker 가 이어 완성본은 하나다. */
@@ -88,16 +87,36 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals(1, workflow.jdbc.count("renders WHERE asset_id = ? AND check_record ->> 'music' = 'NO_USABLE_TRACK'", video))
     }
 
-    /** 화면이 보여 준 값을 그대로 보낸다. */
+    /** 앱이 만든 음성. 접수한 뒤에 발음 사전을 고치고 음성을 새로 만들어도 확인한 음성이 들어간다(P3-50). */
+    @Test
+    fun `the voices the person confirmed end up in the video`() = startWorkflowApi("FIRST_REVIEW_ACCEPT=true", *TestMinio.settings.toTypedArray()) { api ->
+        val narration = AppNarration(beans, actor, workflow.channel)
+        reviewed = ReviewedProduction(beans, actor, workflow.channel, voiceChecked = false)
+        reviewed.clips.forEach { upload(it, "mp4", "video/mp4", ReviewedProduction.CLIP) }
+        val voices = narration.speak(narration.plan(reviewed.revision.id))
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+
+        val session = user.openSession(api.apiPort)
+        val job = accept(api, session)
+        narration.pronounce("케이블" to "해저 전선")
+        narration.speak(narration.plan(reviewed.revision.id))
+        startRole(env, "orchestrator", *FAST).use {
+            startWorker(fakeRender()).use { eventually { status(api, session, job) == "SUCCEEDED" } }
+        }
+        assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
+        val used = workflow.jdbc.sql(
+            "SELECT split_part(input, '.', 1)::uuid FROM renders r, jsonb_array_elements_text(r.check_record -> 'inputs') input WHERE r.job_id = ?",
+        ).param(job).query(UUID::class.java).list()
+        assertEquals((reviewed.clips + voices).toSet(), used.toSet())
+    }
+
+    private fun upload(asset: UUID, extension: String, mediaType: String, bytes: ByteArray) = storage.putIfAbsent(
+        FinalKey(workflow.channel, asset, extension), bytes.inputStream(), bytes.size.toLong(), mediaType, Duration.ofSeconds(10),
+    )
+
     private fun accept(api: ConfigurableApplicationContext, session: TestSession): UUID {
         val path = "/api/v1/contents/${reviewed.content}"
-        val review = get(api, session, "$path/first-review")
-        val body = mapOf(
-            "topicHash" to review["topic"]["subjectHash"], "researchRevision" to review["evidence"]["subjectVersion"],
-            "evidenceHash" to review["evidence"]["subjectHash"], "revisionNo" to review["script"]["subjectVersion"],
-            "scriptHash" to review["script"]["subjectHash"], "productionHash" to review["production"]["subjectHash"],
-            "productionSettingsVersion" to review["productionSettingsVersion"],
-        )
+        val body = get(api, session, "$path/first-review").toFirstApproval()
         val response = request(
             api.apiPort, "POST", "$path/first-approvals", *session.headers, "Idempotency-Key", randomKey(),
             body = Contracts.json.writeValueAsString(body),

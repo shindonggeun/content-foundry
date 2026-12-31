@@ -33,6 +33,7 @@ import foundry.support.sampleDraft
 import foundry.support.setContentState
 import foundry.support.startApi
 import foundry.support.toBody
+import foundry.support.toFirstApproval
 import foundry.support.whileFailing
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -481,15 +482,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
     /** 지금 화면이 보내는 값. */
     private fun seen(path: String = this.path): Map<String, Any> = review(path).let {
         assertEquals(VoiceSource.SCENE_VIDEO.name, it["voiceSource"].asString())
-        mapOf(
-            "topicHash" to it["topic"]["subjectHash"].asString(),
-            "researchRevision" to it["evidence"]["subjectVersion"].asInt(),
-            "evidenceHash" to it["evidence"]["subjectHash"].asString(),
-            "revisionNo" to it["script"]["subjectVersion"].asInt(),
-            "scriptHash" to it["script"]["subjectHash"].asString(),
-            "productionHash" to it["production"]["subjectHash"].asString(),
-            "productionSettingsVersion" to it["productionSettingsVersion"].asInt(),
-        )
+        it.toFirstApproval()
     }
 
     private fun approve(

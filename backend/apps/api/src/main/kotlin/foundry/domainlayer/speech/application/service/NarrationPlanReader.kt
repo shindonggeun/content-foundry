@@ -12,7 +12,6 @@ import foundry.domainlayer.speech.domain.model.NarrationAudio
 import foundry.domainlayer.speech.domain.model.NarrationLine
 import foundry.domainlayer.speech.domain.model.NarrationPlanRejectedException
 import foundry.domainlayer.speech.domain.model.NarrationProblem
-import foundry.domainlayer.speech.domain.model.NarrationTrack
 import foundry.domainlayer.speech.domain.model.voiceIn
 import foundry.global.error.ResourceNotFoundException
 import org.springframework.stereotype.Service
@@ -67,16 +66,16 @@ class NarrationPlanReader(
         fun view(trackId: UUID?, lines: List<ViewedLine>, problems: List<NarrationProblem>) =
             NarrationPlanView(revisionId, approval != null, values, dictionary?.version ?: 0, trackId, lines, problems)
 
-        val lines = try {
-            plans.split(channelId, revisionId, values, dictionary)
+        val (lines, trackId) = try {
+            if (approval == null) {
+                plans.split(channelId, revisionId, values, dictionary) to null
+            } else {
+                plans.draft(channelId, approval, dictionary).let { it.lines to tracks.findId(channelId, it.inputHash) }
+            }
         } catch (rejected: NarrationPlanRejectedException) {
             return view(null, emptyList(), rejected.problems)
         }
         val voiceId = checkNotNull(values.voiceId)
-        val trackId = approval?.let {
-            val track = NarrationTrack(UUID.randomUUID(), revisionId, it.id, voiceId, dictionary?.version, lines)
-            tracks.findId(channelId, track.inputHash)
-        }
         val saved = audios.findAudios(channelId, lines.mapTo(mutableSetOf()) { it.lineKey })
         return view(trackId, lines.map { ViewedLine(it, it.voiceIn(saved, voiceId)) }, emptyList())
     }

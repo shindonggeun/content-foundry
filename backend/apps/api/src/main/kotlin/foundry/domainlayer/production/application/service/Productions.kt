@@ -2,12 +2,14 @@ package foundry.domainlayer.production.application.service
 
 import foundry.domainlayer.channel.domain.model.ProductionSettings
 import foundry.domainlayer.channel.domain.model.ProductionSettingsValues
+import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.FirstReviewDecisions
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.EvidenceDecision
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
 import foundry.domainlayer.content.domain.model.RevisionSummary
+import foundry.domainlayer.content.domain.model.ScriptApproval
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.discovery.application.service.EvidenceApprovals
 import foundry.domainlayer.production.application.port.out.ProductionSources
@@ -15,6 +17,7 @@ import foundry.domainlayer.production.application.port.out.ProductionStore
 import foundry.domainlayer.production.application.port.out.ReviewedContent
 import foundry.domainlayer.production.domain.model.ApprovalTarget
 import foundry.domainlayer.production.domain.model.Production
+import foundry.domainlayer.production.domain.model.ProductionProblem
 import foundry.domainlayer.production.domain.model.ProductionReview
 import foundry.domainlayer.production.domain.model.ProductionScene
 import foundry.domainlayer.production.domain.model.ProductionStop
@@ -22,6 +25,8 @@ import foundry.domainlayer.production.domain.model.ProductionTargets
 import foundry.domainlayer.production.domain.model.approves
 import foundry.domainlayer.production.domain.model.productionProblems
 import foundry.domainlayer.production.domain.model.productionSubjectHash
+import foundry.domainlayer.speech.application.service.NarrationPlanService
+import foundry.domainlayer.speech.domain.model.NarrationPlanRejectedException
 import foundry.domainlayer.topic.application.service.TopicReader
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
@@ -43,7 +48,14 @@ class Productions(
     private val evidence: EvidenceApprovals,
     private val evidenceDecisions: EvidenceDecisions,
     private val decisions: FirstReviewDecisions,
+    private val narrations: NarrationPlanService,
 ) {
+    /** 지금 확인할 줄 계획. 없으면 [problems] 가 그 이유다. */
+    private class Narration(val trackId: UUID?, val problems: List<ProductionProblem>)
+
+    /** 제작 승인이 확인한 줄 계획. 장면 영상의 목소리를 쓰면 null. */
+    private class Confirmed(val narrationTrackId: UUID?)
+
     /** 콘텐츠의 지금 제작. 아직 없으면 null. 유효하다는 뜻은 아니다. */
     fun findCurrent(channelId: UUID, contentId: UUID): Production? = productions.findCurrent(channelId, contentId)
 
@@ -61,8 +73,15 @@ class Productions(
      * 제작이 묶은 대본 승인에 고정한 자막 모양. 그 승인이 지금 유효하지 않으면 null 이다. 근거의 만료는 잠금이 막지 못해
      * [findStop] 이 null 을 준 트랜잭션에서도 그럴 수 있다.
      */
-    fun findCaptionPreset(production: Production): String? = scripts.findEffective(production.channelId, production.revisionId)
-        ?.takeIf { it.id == production.approvals.script }?.productionSettings?.values?.captionPresetId
+    fun findCaptionPreset(production: Production): String? = findScript(production)?.productionSettings?.values?.captionPresetId
+
+    /**
+     * 앱이 만든 음성을 쓰는 제작이면 사람이 확인한 줄 계획. 그 뒤에 발음 사전이 바뀌어도 그대로다. 장면 영상의 목소리를 쓰면 null.
+     * [findStop] 이 null 을 준 트랜잭션에서 읽는다.
+     * @throws ApprovalStaleException 확인한 것과 지금이 다르다. 근거의 만료는 그 트랜잭션에서도 생긴다
+     */
+    fun findNarrationTrack(production: Production): UUID? =
+        (findScript(production)?.let { findConfirmed(production, it) } ?: throw ApprovalStaleException()).narrationTrackId
 
     /**
      * 콘텐츠를 지금 1차 확인하면 승인할 대상 넷. 아무것도 잠그지 않아 읽은 뒤에 바뀔 수 있다. 보여 줄 때 쓴다.
@@ -84,19 +103,22 @@ class Productions(
         if (script != null && script.subjectHash != scriptHash) throw ApprovalStaleException()
         val settings = script?.productionSettings?.values ?: current.values
         val scenes = sources.findScenes(channelId, revision.id)
+        val narration = if (settings.voiceSource == VoiceSource.APP_SPEECH) findNarration(channelId, script) else null
         val targets = ProductionTargets(
             topic = content.topic.target(),
             evidence = approvedEvidence.run { ApprovalTarget(topicId, researchRevision, subjectHash) },
             script = ApprovalTarget(revision.id, revision.revisionNo, scriptHash),
-            production = productionTarget(revision, settings, scenes),
+            production = productionTarget(revision, settings, scenes, narration?.trackId),
         )
         return ProductionReview(
             content.topic, targets, approvedEvidence.id, script?.id,
             topicApprovalId = findApproval(channelId, FirstReviewSubject.TOPIC, targets.topic),
             productionApprovalId = findApproval(channelId, FirstReviewSubject.PRODUCTION, targets.production),
             settingsVersion = script?.productionSettings?.version ?: current.version,
-            voiceSource = settings.voiceSource, captionPresetId = settings.captionPresetId, scenes = scenes,
-            problems = productionProblems(content.topic, settings.voiceSource, scenes),
+            voiceSource = settings.voiceSource, captionPresetId = settings.captionPresetId, narrationTrackId = narration?.trackId,
+            scenes = scenes,
+            problems = (productionProblems(content.topic, settings.voiceSource, scenes) + narration?.problems.orEmpty())
+                .sortedBy { it.sceneNo ?: 0 },
         )
     }
 
@@ -129,14 +151,12 @@ class Productions(
     fun peekStop(production: Production): ProductionStop? {
         val channelId = production.channelId
         // 현재 revision 이 아니면 유효한 대본 승인도 없다
-        val script = scripts.findEffective(channelId, production.revisionId)?.takeIf { it.id == production.approvals.script }
-        val settings = script?.productionSettings?.values ?: return ProductionStop.APPROVAL_STALE
+        val script = findScript(production)?.takeIf { it.productionSettings != null } ?: return ProductionStop.APPROVAL_STALE
         val content = sources.findContent(channelId, production.contentId) ?: throw ResourceNotFoundException()
-        val target = productionTarget(script.revision, settings, findScenes(production))
         val valid = productions.findCurrent(channelId, production.contentId)?.id == production.id &&
             content.topic.status.allowsContent &&
             findApproval(channelId, FirstReviewSubject.TOPIC, content.topic.target()) == production.approvals.topic &&
-            findApproval(channelId, FirstReviewSubject.PRODUCTION, target) == production.approvals.production &&
+            findConfirmed(production, script) != null &&
             // 회차의 주장과 근거를 모두 읽으므로 마지막에 본다
             findEvidence(channelId, content)?.id == production.approvals.evidence
         return if (valid) null else ProductionStop.PRODUCTION_SUPERSEDED
@@ -148,6 +168,38 @@ class Productions(
             decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
                 ?.takeIf { it.id == production.approvals.production },
         ) { "제작의 승인이 마지막 결정이 아닙니다" }.decidedBy
+    /** 제작이 묶은 대본 승인. 지금 유효한 승인이 아니면 null. */
+    private fun findScript(production: Production): ScriptApproval? =
+        scripts.findEffective(production.channelId, production.revisionId)?.takeIf { it.id == production.approvals.script }
+
+    /** 음성은 승인에 묶이므로 [script] 가 없으면 계획도 없다. 계산만 하고 저장하지 않는다. */
+    private fun findNarration(channelId: UUID, script: ScriptApproval?): Narration {
+        fun missing(reason: String) = Narration(null, listOf(ProductionProblem(null, reason)))
+        if (script == null) return missing("대본을 먼저 승인하고 음성을 만들어야 합니다")
+        return try {
+            narrations.findTrackId(channelId, script)?.let { Narration(it, emptyList()) }
+                ?: missing("승인한 대본을 지금 발음 사전으로 읽은 음성이 없습니다. 음성을 만들어야 합니다")
+        } catch (rejected: NarrationPlanRejectedException) {
+            Narration(
+                null,
+                rejected.problems.map { ProductionProblem(it.sceneSeq, it.lineNo?.let { no -> "줄 $no: " }.orEmpty() + it.reason) },
+            )
+        }
+    }
+
+    /**
+     * 제작이 묶은 제작 승인이 마지막 결정이고 지금 대상을 본 대로 승인했으면 그때의 줄 계획. 아니면 null. 줄 계획은 제작에 따로 적지
+     * 않는다. [script] 로 저장한 트랙 가운데 승인의 해시를 내는 것이 확인한 트랙이라 다른 것으로 바꿀 수 없다.
+     */
+    private fun findConfirmed(production: Production, script: ScriptApproval): Confirmed? {
+        val settings = script.productionSettings?.values ?: return null
+        val approval = decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
+            ?.takeIf { it.id == production.approvals.production } ?: return null
+        val scenes = findScenes(production)
+        val appSpeech = settings.voiceSource == VoiceSource.APP_SPEECH
+        val tracks = if (appSpeech) narrations.findTrackIds(production.channelId, script) else listOf(null)
+        return tracks.map(::Confirmed).find { approval.approves(productionTarget(script.revision, settings, scenes, it.narrationTrackId)) }
+    }
 
     /** 대본이 고정한 조사 회차의 유효한 근거 승인. 고정하지 않은 대본이면 마지막으로 결정한 회차를 본다. */
     private fun findEvidence(channelId: UUID, content: ReviewedContent): EvidenceDecision? {
@@ -162,9 +214,10 @@ class Productions(
     private fun findApproval(channelId: UUID, subject: FirstReviewSubject, target: ApprovalTarget): UUID? =
         decisions.findLatest(channelId, subject, target.id)?.takeIf { it.approves(target) }?.id
 
-    private fun productionTarget(revision: RevisionSummary, settings: ProductionSettingsValues, scenes: List<ProductionScene>) =
-        ApprovalTarget(
-            revision.id, revision.revisionNo,
-            productionSubjectHash(revision.id, settings.voiceSource, settings.captionPresetId, scenes),
-        )
+    private fun productionTarget(
+        revision: RevisionSummary, settings: ProductionSettingsValues, scenes: List<ProductionScene>, narrationTrackId: UUID?,
+    ) = ApprovalTarget(
+        revision.id, revision.revisionNo,
+        productionSubjectHash(revision.id, settings.voiceSource, settings.captionPresetId, scenes, narrationTrackId),
+    )
 }

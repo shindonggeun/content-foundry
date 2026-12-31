@@ -44,6 +44,8 @@ data class ProductionReview(
     val settingsVersion: Int,
     val voiceSource: VoiceSource,
     val captionPresetId: String,
+    /** 해시를 계산한 줄 계획. 장면 영상의 목소리를 쓰거나, 지금 승인과 발음 사전으로 저장한 계획이 없으면 null. */
+    val narrationTrackId: UUID?,
     /** 해시를 계산한 장면. 장면 순서다. */
     val scenes: List<ProductionScene>,
     val problems: List<ProductionProblem>,
@@ -64,13 +66,15 @@ class ReviewedTopic(val id: UUID, val title: String, val brief: String?, val sta
  * revision 은 바뀌지 않으므로 장면의 글자와 길이는 넣지 않는다. 연결한 영상은 대본을 그대로 두고 바꿀 수 있어 모두 넣는다.
  * 음성 방식과 자막 모양은 같은 대본을 다시 승인하면 바뀔 수 있고 대본 승인의 해시에 없어 넣는다.
  * 연결이 없는 장면은 영상의 값을 이름째 뺀다. [scenes] 는 장면 순서다.
+ * [narrationTrackId] 는 앱이 만든 음성을 쓸 때만 있다. 없으면 이름째 빼서 장면 영상의 목소리를 쓰는 앞의 승인을 그대로 둔다.
  */
 fun productionSubjectHash(
-    revisionId: UUID, voiceSource: VoiceSource, captionPresetId: String, scenes: List<ProductionScene>,
+    revisionId: UUID, voiceSource: VoiceSource, captionPresetId: String, scenes: List<ProductionScene>, narrationTrackId: UUID?,
 ): String {
     val parts = buildList {
         addAll(listOf("first-production-v3", "revisionId", "$revisionId"))
         addAll(listOf("voiceSource", voiceSource.name, "captionPresetId", captionPresetId))
+        if (narrationTrackId != null) addAll(listOf("narrationTrackId", "$narrationTrackId"))
         for (scene in scenes) {
             addAll(listOf("sceneId", "${scene.id}"))
             val clip = scene.clip ?: continue
@@ -82,12 +86,11 @@ fun productionSubjectHash(
     return stableHash(*parts.toTypedArray())
 }
 
-/** 이 대상으로는 제작을 접수하지 않는 이유. 파일을 재거나 배치를 계산해야 아는 것은 render 가 본다. */
+/** 이 대상으로는 제작을 접수하지 않는 이유. 음성의 계획은 부르는 쪽이, 파일을 재거나 배치를 계산해야 아는 것은 render 가 본다. */
 fun productionProblems(topic: ReviewedTopic, voiceSource: VoiceSource, scenes: List<ProductionScene>): List<ProductionProblem> =
     buildList {
         if (!topic.status.allowsContent) add(ProductionProblem(null, "보류하거나 반려한 주제입니다"))
         val clipVoice = voiceSource == VoiceSource.SCENE_VIDEO
-        if (!clipVoice) add(ProductionProblem(null, "앱이 만든 음성으로 하는 제작은 아직 지원하지 않습니다"))
         for (scene in scenes) {
             when {
                 scene.clip == null -> add(ProductionProblem(scene.seq, "장면에 연결한 영상이 없습니다"))

@@ -149,7 +149,8 @@ class FirstReviews(
         if (review.problems.isNotEmpty()) throw UnprocessableRequestException(review.problems.reasons())
 
         val last = productions.findCurrent(channelId, contentId)
-        val valid = last?.takeIf { productions.findStop(it) == null }
+        // 발음 사전만 고쳐 음성을 새로 만들었으면 앞 제작도 유효하지만, 지금 확인한 음성의 제작이 아니다
+        val valid = last?.takeIf { productions.findStop(it) == null && it.approvals.production == review.productionApprovalId }
         val finished = valid != null && rendering.isFinished(valid)
         val lastJobs = last?.let(::jobsOf).orEmpty()
         // 영상을 바꿨다가 되돌리면 승인은 다시 맞지만 콘텐츠는 ASSETS_PENDING 으로 돌아가 있어 앞의 합성을 잇지 않는다
@@ -191,7 +192,8 @@ class FirstReviews(
         }
         val review = productions.review(content.channelId, content.id, revision, settings.get(actor, content.channelId))
         if (review.problems.isNotEmpty()) return review
-        return review.copy(problems = rendering.findProblems(content.channelId, review.scenes, review.captionPresetId))
+        val problems = rendering.findProblems(content.channelId, review.scenes, review.captionPresetId, review.narrationTrackId)
+        return review.copy(problems = problems)
     }
 
     /**

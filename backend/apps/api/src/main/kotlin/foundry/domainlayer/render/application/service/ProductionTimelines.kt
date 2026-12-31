@@ -6,28 +6,51 @@ import foundry.domainlayer.render.application.port.out.RenderInputReader
 import foundry.domainlayer.render.domain.model.FinalScene
 import foundry.domainlayer.render.domain.model.FinalTimeline
 import foundry.domainlayer.render.domain.model.RenderInput
+import foundry.domainlayer.render.domain.model.TimelineProblem
+import foundry.domainlayer.render.domain.model.TimelineRejectedException
 import foundry.domainlayer.render.domain.model.timelineWithClipVoices
+import foundry.domainlayer.render.domain.model.timelineWithNarration
+import foundry.domainlayer.speech.application.service.NarrationTimingService
+import foundry.domainlayer.speech.domain.model.NarrationTiming
+import foundry.domainlayer.speech.domain.model.NarrationTimingRejectedException
 import org.springframework.stereotype.Service
 import java.util.UUID
 
 /** 제작의 장면과 연결한 영상으로 완성본의 배치를 만든다. 접수와 합성이 같은 계산을 쓰므로 역할에 묶지 않는다. */
 @Service
-class ProductionTimelines(private val inputs: RenderInputReader) {
+class ProductionTimelines(private val inputs: RenderInputReader, private val timings: NarrationTimingService) {
     /**
      * 연결한 영상이 그 사이 지워졌거나 확정되지 않았으면 영상이 없는 장면으로 본다.
-     * @throws foundry.domainlayer.render.domain.model.TimelineRejectedException 이 재료로는 완성본을 만들 수 없다
+     * @param narrationTrackId 앱이 만든 음성을 쓰는 제작이면 확인한 줄 계획. null 이면 장면 영상의 목소리를 쓴다
+     * @throws TimelineRejectedException 이 재료로는 완성본을 만들 수 없다
+     * @throws foundry.global.error.ApprovalStaleException 줄 계획의 대본 승인이 지금 유효하지 않다
      */
-    fun build(channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String): FinalTimeline {
+    fun build(
+        channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?,
+    ): FinalTimeline {
         val clips = scenes.mapNotNull { it.clip?.assetId }.distinct()
         val files = if (clips.isEmpty()) emptyMap() else inputs.find(channelId, clips).associateBy { it.assetId }
-        return timelineWithClipVoices(
-            scenes.map {
-                FinalScene(
-                    it.id, it.approvedMs, it.caption, it.narration,
-                    visual = files[it.clip?.assetId], voiceChecked = it.clip?.voiceChecked == true,
-                )
+        val placed = scenes.map {
+            FinalScene(
+                it.id, it.approvedMs, it.caption, it.narration,
+                visual = files[it.clip?.assetId], voiceChecked = it.clip?.voiceChecked == true,
+            )
+        }
+        if (narrationTrackId == null) return timelineWithClipVoices(placed, captionPresetId)
+        return timelineWithNarration(placed, time(channelId, narrationTrackId, scenes), captionPresetId)
+    }
+
+    /** 거절하면 트랙 전체의 줄 번호를 장면 번호와 그 장면의 몇 번째 자막인지로 바꾼다. */
+    private fun time(channelId: UUID, trackId: UUID, scenes: List<ProductionScene>): NarrationTiming = try {
+        timings.time(channelId, trackId)
+    } catch (rejected: NarrationTimingRejectedException) {
+        val lines = rejected.track.lines
+        throw TimelineRejectedException(
+            rejected.problems.map { problem ->
+                val line = lines.find { it.lineNo == problem.captionNo } ?: return@map TimelineProblem(null, problem.reason)
+                val captionNo = lines.filter { it.sceneId == line.sceneId }.indexOf(line) + 1
+                TimelineProblem(scenes.find { it.id == line.sceneId }?.seq, "자막 $captionNo: ${problem.reason}")
             },
-            captionPresetId,
         )
     }
 
