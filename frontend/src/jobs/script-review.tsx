@@ -197,9 +197,9 @@ export function ScriptReview({ revision, channelId, canApprove, compareFrom, onR
           onRefresh();
         }}
         onError={(error) => {
+          // 같은 키를 지금 판정해 거절했으니 앞의 승인도 저장되지 않았다
+          if (lostKey === key && (error.status === 409 || error.status === 422)) setLostKey(null);
           if (error.status === 409) {
-            // 같은 키를 지금 판정해 거절했으니 앞의 승인도 저장되지 않았다
-            if (lostKey === key) setLostKey(null);
             setRejected(true);
             void reread();
             onRefresh({ code: error.code ?? '409', revisionNo, message: error.message });

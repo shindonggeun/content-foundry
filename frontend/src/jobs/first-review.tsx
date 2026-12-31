@@ -503,7 +503,7 @@ function Confirmation({ review, read }: { review: FirstReview; read: Read }) {
 }
 
 /** 확인할 대상을 받지 못한 까닭. 상태의 거절은 콘텐츠의 상태로 말한다. */
-function NotReviewable({ content: { state, currentRevision }, error, researchHref }: { content: Content; error: ApiError; researchHref: string }) {
+function NotReviewable({ content: { contentId, state, currentRevision }, error, researchHref }: { content: Content; error: ApiError; researchHref: string }) {
   const { name } = STATES[state] ?? { name: state };
   const before = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY'].includes(state);
   return (
@@ -519,7 +519,12 @@ function NotReviewable({ content: { state, currentRevision }, error, researchHre
         </>
       ) : error.code !== 'CONTENT_STATE_CONFLICT' ? <p>{error.message}</p>
         : !currentRevision ? <p>아직 대본이 없습니다.</p>
-        : before ? <p>콘텐츠가 ‘{name}’ 상태라 대본이 검수를 기다리지 않습니다. 검수를 요청하는 기능은 아직 없습니다.</p>
+        : before ? (
+          <>
+            <p>콘텐츠가 ‘{name}’ 상태라 대본이 검수를 기다리지 않습니다. 대본을 다 썼으면 콘텐츠 화면의 대본 아래에서 검수를 요청하세요.</p>
+            <Link href={`/contents/view?id=${contentId}`} className={button}>콘텐츠 화면에서 대본 검수 요청하기</Link>
+          </>
+        )
         : FIRST_REVIEW.includes(state) ? <p>읽는 사이 콘텐츠의 상태가 바뀌었습니다. 다시 읽으세요.</p>
         : ['BLOCKED', 'CANCELLED', 'CORRECTION_REQUIRED'].includes(state) ? <p>콘텐츠가 ‘{name}’ 상태입니다.</p>
         : <p>콘텐츠가 ‘{name}’ 상태입니다. 최종 승인을 지나 1차 확인을 다시 할 수 없습니다.</p>}
@@ -562,7 +567,7 @@ function Problems({ content: { contentId, channelId }, review, researchHref }: {
           <Link href={researchHref} className={button}>주제와 근거 확인하기</Link>
         </>
       )}
-      <p>자막, 장면의 수나 길이가 이유이면 대본을 고쳐야 합니다. 고치면 새 버전이 되어 검수 전으로 돌아가고, 검수를 다시 요청하는 기능은 아직 없습니다.</p>
+      <p>자막, 장면의 수나 길이가 이유이면 대본을 고쳐야 합니다. 고치면 새 버전이 되어 검수 전으로 돌아가므로, 콘텐츠 화면에서 검수를 다시 요청해야 합니다.</p>
       <a href={`/contents/edit?id=${contentId}`} className={button}>대본 고치기</a>
     </div>
   );

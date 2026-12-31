@@ -1014,3 +1014,103 @@ test('이력을 처음부터 읽지 못하면 결정하게 하지 않는다', as
   expect(screen.queryByRole('button', { name: APPROVE })).toBeNull();
   expect(screen.queryByRole('button', { name: REJECT })).toBeNull();
 });
+
+/** 결정을 409 로 거절하고, 그 뒤의 이력 조회는 answer 가 답한다. */
+const refuseThen = (view: ReturnType<typeof open>, answer: () => Response | Promise<Response>) => {
+  const { api, server } = view;
+  const [decide, read] = [api.routes[DECIDE]!, api.routes[READ]!];
+  api.routes[DECIDE] = () => {
+    server.items = [other('a-9', '연도를 확인하세요'), ...server.items];
+    api.routes[READ] = answer;
+    return failure(409, 'APPROVAL_STALE');
+  };
+  return () => Object.assign(api.routes, { [DECIDE]: decide, [READ]: read });
+};
+const noDecisions = () => {
+  expect(screen.queryByRole('button', { name: APPROVE })).toBeNull();
+  expect(screen.queryByRole('button', { name: REJECT })).toBeNull();
+  expect(screen.queryByText(/^이 버전은 /)).toBeNull();
+};
+
+test('409 뒤 이력을 다시 읽는 동안 옛 결정과 버튼을 감추고, 읽은 뒤 새 결정을 보고 결정하게 한다', async () => {
+  const view = open(noApproval());
+  const { user, api, sent } = view;
+  let finish: (response: Response) => void = () => {};
+  const restore = refuseThen(view, () => new Promise((done) => (finish = done)));
+  await user.click(await press(REJECT));
+  await user.type(screen.getByLabelText('반려 메모 (선택)'), '쓰던 메모');
+  await user.click(submit(REJECT));
+  await screen.findByText('승인 이력을 다시 읽고 있습니다');
+  screen.getByText(/결정을 저장하지 않았습니다/);
+  noDecisions();
+  restore();
+  await act(async () => finish(await api.routes[READ]!({})));
+  await screen.findByText('반려 메모: 연도를 확인하세요');
+  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+  await user.click(await press(REJECT));
+  expect(screen.getByLabelText<HTMLTextAreaElement>('반려 메모 (선택)').value).toBe('쓰던 메모');
+  expect(sent()).toHaveLength(1);
+});
+
+test('409 뒤 이력을 읽지 못하면 알리고 다시 읽은 뒤에만 결정하게 한다', async () => {
+  const view = open(noApproval());
+  const { user, api, sent } = view;
+  const restore = refuseThen(view, () => failure(400, 'VALIDATION_FAILED'));
+  await user.click(await press(APPROVE));
+  await user.click(submit(APPROVE));
+  await screen.findByText(/다시 승인해야 하는지 확인하지 못했습니다/);
+  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+  noDecisions();
+  // 다시 읽기가 또 실패해도 막히지 않는다
+  await user.click(await press('다시 확인'));
+  await user.click(await press('다시 확인'));
+  noDecisions();
+  // 내용이 그대로여도 새로 읽었으면 연다
+  const { items } = view.server;
+  restore();
+  view.server.items = items.slice(1);
+  await user.click(await press('다시 확인'));
+  await user.click(await press(APPROVE));
+  await user.click(submit(APPROVE));
+  await screen.findByText(/^대본을 다시 승인했습니다/);
+  expect(sent()).toHaveLength(2);
+  expect(api.callsTo(DECIDE)).toHaveLength(2);
+});
+
+test.each([[false], [true]])('화면으로 돌아와 이력을 다시 읽는 동안에는 버튼을 감추지 않는다(앞의 거절 %s)', async (refused) => {
+  const view = open(noApproval());
+  const { user, api } = view;
+  if (refused) {
+    const restore = refuseThen(view, api.routes[READ]! as () => Response);
+    await user.click(await press(APPROVE));
+    await user.click(submit(APPROVE));
+    await screen.findByText('반려 메모: 연도를 확인하세요');
+    restore();
+  }
+  await user.click(await press(APPROVE));
+  const reads = api.callsTo(READ).length;
+  api.routes[READ] = () => new Promise(() => {});
+  await comeBack();
+  await waitFor(() => expect(api.callsTo(READ)).toHaveLength(reads + 1));
+  group(APPROVE);
+  screen.getByText(/^이 버전은 /);
+  expect(screen.queryByText('승인 이력을 다시 읽고 있습니다')).toBeNull();
+});
+
+test('재인증을 거친 뒤에도 화면에 보인 마지막 결정의 ID 를 보낸다', async () => {
+  const enrolled = (csrf: string) => () => reply(200, { ...session(), csrfToken: csrf, mfa: { enrolled: true, pending: false, verifiedAt: null } });
+  const { user, api, sent } = open(noApproval(), {}, { 'GET /api/v1/auth/session': enrolled('csrf-1') });
+  const decide = api.routes[DECIDE]!;
+  api.routes[DECIDE] = () => failure(403, 'RECENT_MFA_REQUIRED');
+  api.routes['POST /api/v1/auth/mfa/verify'] = () => {
+    api.routes['GET /api/v1/auth/session'] = enrolled('csrf-2');
+    api.routes[DECIDE] = decide;
+    return enrolled('csrf-2')();
+  };
+  await user.click(await press(APPROVE));
+  await user.click(submit(APPROVE));
+  await user.type(await screen.findByLabelText('인증 코드'), '000001');
+  await user.click(await press(`확인하고 ${APPROVE}`));
+  await screen.findByText(/^대본을 다시 승인했습니다/);
+  expect(sent().map(({ csrf, body }) => [csrf, body.lastDecisionId])).toEqual([['csrf-1', 'approval-1'], ['csrf-2', 'approval-1']]);
+});

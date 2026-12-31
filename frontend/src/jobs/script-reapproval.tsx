@@ -128,6 +128,7 @@ export function ScriptReapproval(props: Props) {
   const { content, revisionId, revisionNo, readOnly, onMemory, refused, onDenied, focusedRef } = props;
   const { contentId, version, state } = content;
   const { user } = useSession();
+  const client = useQueryClient();
   const memory = props.memory.revisionId === revisionId ? props.memory : { ...NOTHING_SENT, revisionId };
   const { sent } = memory;
   const query = {
@@ -137,7 +138,7 @@ export function ScriptReapproval(props: Props) {
   const eligible = !readOnly && REVIEWED.includes(state);
   const waiting = state === 'AWAITING_SCRIPT_REVIEW';
   // 반려가 저장됐으면 상태가 바뀌어 있다. 보낸 것이 있으면 그래도 읽어 결과를 확인한다
-  const { data, error, isLoading, refetch } = useQuery({ ...query, enabled: eligible || (!!sent && !waiting) });
+  const { data, error, isLoading, isFetching, refetch } = useQuery({ ...query, enabled: eligible || (!!sent && !waiting) });
   const denied = error?.status === 404;
   useEffect(() => {
     if (denied) onDenied();
@@ -145,7 +146,9 @@ export function ScriptReapproval(props: Props) {
 
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent?.state === 'done' && !data?.items.some(({ approvalId }) => approvalId === sent.approvalId);
-  const again = eligible && !behind ? data?.again : null;
+  // 거절되면 위 화면이 이 조회를 무효로 한다. 새로 읽을 때까지 앞의 결정과 버튼을 감춘다
+  const rejected = !!refused && !!client.getQueryState(query.queryKey)?.isInvalidated;
+  const again = eligible && !behind && !rejected ? data?.again : null;
   const { gone } = memory;
   const lost = sent?.state === 'lost' ? sent : null;
   const found = !!lost && !!data && (findLost(lost, data.items) ?? -1) >= 0;
@@ -171,7 +174,7 @@ export function ScriptReapproval(props: Props) {
     ? '앞에서 보낸 결정의 결과는 확인하지 못했습니다. 지금은 콘텐츠가 대본 검수를 새로 기다리고 있습니다.'
     // gone 은 버전에 묶여 있어 여기서 감추면 승인된 뒤에도 다시 나오지 않는다
     : waiting ? null : resultOf(memory, data, state, version);
-  const failed = (eligible || sent?.state === 'lost') && !data && error && !denied ? error : null;
+  const failed = (eligible || sent?.state === 'lost') && (!data || (rejected && !isFetching)) && error && !denied ? error : null;
 
   // 버전이 바뀌면 구역이 새로 생겨 열어 둔 확인이 닫힌다. 말없이 닫히지 않게 앞에서 보인 것과 견준다
   const shown = again && data ? `${version}/${targetOf(data)}` : null;
@@ -214,6 +217,7 @@ export function ScriptReapproval(props: Props) {
         {/* 글과 함께 나타나면 낭독되지 않을 수 있어 비어 있어도 둔다 */}
         <div id="script-reapproval-result" role="status" className="flex flex-col gap-3">
           {result && <p>{result}</p>}
+          {eligible && rejected && !failed && <p>승인 이력을 다시 읽고 있습니다</p>}
           {again && memory.changed && (
             <p className="rounded-lg bg-surface p-4">콘텐츠의 상태나 확인할 내용이 바뀌었습니다. 아래를 다시 확인한 뒤 결정하세요.</p>
           )}
