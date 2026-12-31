@@ -162,13 +162,13 @@ for (const width of [360, 1280]) {
     const { server, sent } = await open(page);
     server.off = true;
     await page.goto(`/contents/first-review?id=${contentId}`);
-    await expect(area(page)).toContainText('이 환경은 아직 접수를 켜지 않아 승인해도 접수되지 않습니다.');
+    await expect(area(page)).toContainText('이 환경은 지금 접수를 받지 않아 승인할 수 없습니다.');
     await expect(approve(page)).toHaveCount(0);
     await fits(page);
     Object.assign(server, { off: false, stopped: true });
     await area(page).getByRole('button', { name: '다시 읽기' }).click();
     await approve(page).click();
-    await expect(area(page)).not.toContainText('접수를 켜지 않아');
+    await expect(area(page)).not.toContainText('접수를 받지 않아');
     await approve(page).click();
     await expect(area(page)).toContainText('이번 승인으로 저장된 것은 없습니다.');
     await expect(area(page)).toContainText('관리자가 제작을 멈춰 두어 지금은 접수할 수 없습니다');

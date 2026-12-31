@@ -63,9 +63,10 @@ async function readOnce(contentId: string, signal: AbortSignal): Promise<Read> {
 
 /** 따로 읽는 사이 접수되거나 작업이 끝나 서로 맞지 않는다. 영상을 바꿨다가 되돌려 접수 전으로 돌아온 것도 이렇게 보이지만, 한 번 더 읽어도 같다. */
 function crossed({ content: { state }, target, render }: Read) {
-  const current = target?.review.currentProduction;
-  return !!current && ((current.valid && !ACCEPTED.includes(state)) ||
-    (!!render && MOVING.includes(render.status) !== MOVING.includes(current.jobStatus)));
+  if (!target) return false;
+  const current = target.review.currentProduction;
+  if (!current) return ACCEPTED.includes(state);
+  return (current.valid && !ACCEPTED.includes(state)) || (!!render && MOVING.includes(render.status) !== MOVING.includes(current.jobStatus));
 }
 
 /** 한 번에 읽는 조회가 없어 그 사이 대본이 바뀌거나 접수되면 서로 맞지 않는다. 그때는 한 번 더 읽는다. */
@@ -79,6 +80,7 @@ export type Seen = Record<string, unknown>;
 const STATE = '콘텐츠의 상태';
 const APPROVED = '이미 승인된 대상';
 const SIZES = '연결한 영상의 크기나 길이';
+const SPEECH = `앱 음성이나 ${SIZES}`;
 export const TOPIC = '주제';
 export const TITLE = '주제의 제목';
 export const BRIEF = '주제의 설명';
@@ -104,7 +106,7 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
       [clipOf(sceneNo), assetId],
       [`${ofScene(sceneNo)}도구, 워터마크나 목소리 확인`, [tool, visibleWatermark, voiceChecked]],
     ])),
-    [SIZES]: production.subjectHash,
+    [voiceSource === 'APP_SPEECH' ? SPEECH : SIZES]: production.subjectHash,
     [APPROVED]: [topic, evidence, script, production].map(({ approvalId }) => approvalId !== null),
     '승인할 수 없는 이유': problems,
   };
@@ -112,9 +114,9 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
 
 export function changesOf(seen: Seen, now: Seen) {
   const names = Object.keys({ ...seen, ...now }).filter((name) => JSON.stringify(seen[name]) !== JSON.stringify(now[name]));
-  // 주제의 해시는 제목과 설명을 묶는다. 제작의 해시는 대본, 설정, 영상이 바뀌어도 달라지고, 크기와 길이는 응답에 없어 다른 까닭이 없을 때만 안다
+  // 주제의 해시는 제목과 설명을 묶는다. 제작의 해시는 대본, 설정, 영상이 바뀌어도 달라지고, 크기와 길이, 앱 음성은 응답에서 견주지 않아 다른 까닭이 없을 때만 안다
   const known = (...causes: string[]) => names.some((name) => causes.some((cause) => name.startsWith(cause)));
-  return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (name !== SIZES || !known(SCRIPT, SETTINGS, '장면 ')));
+  return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (![SIZES, SPEECH].includes(name) || !known(SCRIPT, SETTINGS, '장면 ')));
 }
 
 /** 접수하면 콘텐츠의 상태와 승인된 대상도 바뀐다. 이것은 다시 확인받을 변경이 아니다. */
@@ -133,13 +135,14 @@ export function lastJobOf({ target, render }: Read) {
 /**
  * 지금 제작을 그대로 쓸 수 있는지. 1차 확인을 읽을 수 없으면 모르므로 null 이다. FINISHED 와 MOVING 이면 서버가 새로 만들지 않고 그 제작을
  * 돌려주고, 나머지는 다시 접수할 때 새 작업이 생긴다. STALE 은 접수한 뒤 내용이나 승인이 바뀐 것, RETURNED 는 승인은 그대로지만 콘텐츠가
- * 제작 준비로 돌아온 것, STOPPED 는 작업이 멈춘 것이다. BLOCKED 면 서버가 앞의 제작을 보기 전에 문제를 보고 접수를 거절한다.
+ * 제작 준비로 돌아온 것, REVOICED 는 앞의 제작이 유효해도 확인할 앱 음성이 바뀐 것, STOPPED 는 작업이 멈춘 것이다. BLOCKED 면 서버가 앞의 제작을 보기 전에 문제를 보고 접수를 거절한다.
  */
 export function standingOf({ content: { state }, target }: Read) {
   const current = target?.review.currentProduction;
   if (!current) return null;
   if (!current.valid) return 'STALE';
   if (state === 'ASSETS_PENDING') return 'RETURNED';
+  if (target.review.production.approvalId === null) return 'REVOICED';
   if (target.review.problems.length > 0) return 'BLOCKED';
   if (current.finished) return 'FINISHED';
   return MOVING.includes(current.jobStatus) ? 'MOVING' : 'STOPPED';
