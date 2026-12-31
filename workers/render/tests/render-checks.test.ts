@@ -24,7 +24,7 @@ const passing: RenderMeasurements = {
   loudnessLufs: -18, truePeakDbtp: -1, longestSilenceMs: 3_000, longestBlackMs: 499, captionBoxes: [box],
 };
 const problemsOf = (change: Partial<RenderMeasurements>, input = timeline) =>
-  findRenderProblems(input, preset, {...passing, ...change});
+  findRenderProblems(input, preset, {...passing, ...change}).map(({message}) => message);
 
 test('a render at the limits passes', () => {
   assert.deepEqual(problemsOf({}), []);
@@ -100,6 +100,13 @@ test('black frames are counted without the caption rows', () => {
   assert.equal(longestBlackMs(Buffer.alloc(frameSize * 60, 20), timeline, [box]), 0);
 });
 
+test('a caption outside the safe area names its scene', () => {
+  const scenes = [{startMs: 0, endMs: 1_000, assetId: 'a'}, {startMs: 1_000, endMs: 4_000, assetId: 'b'}];
+  const input = {...timeline, tracks: {...timeline.tracks, scenes}};
+  const [problem, ...rest] = findRenderProblems(input, preset, {...passing, captionBoxes: [{...box, topPx: 0}]});
+  assert.deepEqual([problem.code, problem.sceneNo, rest], ['CAPTION_OVERFLOW', 2, []]);
+});
+
 test('a real file with a black, silent second half fails', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'render-checks-'));
   try {
@@ -121,7 +128,9 @@ test('a real file with a black, silent second half fails', async () => {
     const input = {...timeline, target: {...timeline.target, durationMs: seconds * 1_000}};
     const measured = await measureRender(file, input, [box]);
     assert.deepEqual([measured.width, measured.height, measured.frames], [width, height, fps * seconds]);
-    const problems = findRenderProblems(input, preset, measured);
+    const found = findRenderProblems(input, preset, measured);
+    assert.deepEqual(found.map(({code}) => code), ['VIDEO_SILENT', 'PEAK_TOO_HIGH', 'BLACK_SCREEN']);
+    const problems = found.map(({message}) => message);
     assert.equal(problems.length, 3, problems.join('\n'));
     assert.match(problems[0], /^Silence lasts (39|40)\d\dms/);
     assert.match(problems[1], /^True peak is \d+\.\d+dBTP/);

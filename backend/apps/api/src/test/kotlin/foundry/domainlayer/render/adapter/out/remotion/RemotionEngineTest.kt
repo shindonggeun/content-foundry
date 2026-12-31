@@ -5,6 +5,7 @@ import foundry.domainlayer.render.domain.model.RejectedStage
 import foundry.domainlayer.render.domain.model.RenderDiskFullException
 import foundry.domainlayer.render.domain.model.RenderFailedException
 import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
+import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderTimeoutException
 import foundry.domainlayer.render.domain.model.RenderedVideo
@@ -122,16 +123,28 @@ class RemotionEngineTest {
     }
 
     @ParameterizedTest
-    @CsvSource("REJECT_INPUT, INPUT", "REJECT_CHECK, CHECK")
-    fun `거절은 단계와 이유를 남긴다`(scenario: Scenario, stage: RejectedStage) {
+    @CsvSource("REJECT_INPUT, INPUT, CAPTION_OVERFLOW(장면 3)", "REJECT_CHECK, CHECK, 'VOICE_UNDER_MUSIC(장면 2), VIDEO_SILENT'")
+    fun `거절은 단계와 이유와 장면을 남기고 문구는 메시지에 넣지 않는다`(scenario: Scenario, stage: RejectedStage, problems: String) {
         val rejected = assertThrows(RenderRejectedException::class.java) { engine().render(scenario) }
         assertEquals(stage to "자막이 화면을 벗어납니다", rejected.stage to rejected.reason)
-        assertFalse(rejected.message!!.contains("자막"))
+        assertEquals("렌더가 거절됐습니다: $stage $problems", rejected.message)
+        val shortLu = if (stage == RejectedStage.CHECK) listOf(0.1, null) else listOf(null)
+        assertEquals(shortLu, rejected.problems.map { it.shortLu })
+    }
+
+    /** `problems.ts` 에만 있는 코드가 오면 거절을 모르는 실패로 보고 헛되이 다시 렌더한다. */
+    @Test
+    fun `실행기와 같은 코드를 안다`() {
+        val source = Path.of("../../../workers/render/src/problems.ts").readText()
+        val codes = Regex("'([A-Z_]+)'").findAll(source.substringAfter("type ProblemCode =").substringBefore(';')).map { it.groupValues[1] }
+        assertEquals(codes.toList(), RenderProblemCode.entries.map { it.name })
     }
 
     @ParameterizedTest
     @CsvSource(
-        "CRASH, 종료 코드 7", "REJECT_UNKNOWN, 거절 이유", "WRONG_HASH, 영상의 해시", "WRONG_SIZE, 영상의 크기",
+        "CRASH, 종료 코드 7", "REJECT_UNKNOWN, 거절 이유", "REJECT_UNKNOWN_CODE, 거절 이유", "REJECT_NO_CODE, 거절 이유",
+        "REJECT_BAD_SCENE, 거절 이유", "REJECT_ZERO_SCENE, 거절 이유", "REJECT_NULL_SCENE, 거절 이유",
+        "REJECT_ZERO_SHORT, 거절 이유", "REJECT_BAD_SHORT, 거절 이유", "WRONG_HASH, 영상의 해시", "WRONG_SIZE, 영상의 크기",
         "WRONG_TIMELINE, 타임라인의 해시", "SILENT, 음량", "EMPTY_VIDEO, 결과 파일의 크기", "NOT_MP4, 영상의 형식",
         "NO_RECORD, 결과 파일을 읽지", "BROKEN_RECORD, 기록을 읽지", "HUGE_RECORD, 결과 파일의 크기",
     )

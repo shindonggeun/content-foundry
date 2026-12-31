@@ -9,6 +9,8 @@ import foundry.domainlayer.render.domain.model.RenderDiskFullException
 import foundry.domainlayer.render.domain.model.RenderException
 import foundry.domainlayer.render.domain.model.RenderFailedException
 import foundry.domainlayer.render.domain.model.RenderMemoryExceededException
+import foundry.domainlayer.render.domain.model.RenderProblem
+import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.render.domain.model.RenderTimeoutException
 import foundry.domainlayer.render.domain.model.RenderedVideo
@@ -213,7 +215,9 @@ class RemotionEngine(
             json.readTree(soundPlanJson).path("id").stringValue(null)
         } catch (_: JacksonException) {
             null
-        } ?: throw RenderRejectedException(RejectedStage.INPUT, "소리 계획에 ID 가 없습니다")
+        } ?: throw RenderRejectedException(
+            RejectedStage.INPUT, "소리 계획에 ID 가 없습니다", listOf(RenderProblem(RenderProblemCode.TIMELINE_INVALID)),
+        )
 
         /** 끝나면 성공이든 아니든 [ProcessTree] 가 본 프로세스를 남기지 않는다. */
         private fun run(): Int {
@@ -263,8 +267,20 @@ class RemotionEngine(
             val failure = parse(readJson("failure.json"))
             val stage = RejectedStage.entries.find { it.name == failure.path("stage").stringValue(null) }
             val reason = failure.path("reason").stringValue(null)
-            trust(stage != null && reason != null, "거절 이유")
-            return RenderRejectedException(stage!!, reason!!)
+            val problems = failure.path("problems").values().map(::problemOf)
+            trust(stage != null && reason != null && problems.isNotEmpty(), "거절 이유")
+            return RenderRejectedException(stage!!, reason!!, problems)
+        }
+
+        private fun problemOf(node: JsonNode): RenderProblem {
+            val code = RenderProblemCode.entries.find { it.name == node.path("code").stringValue(null) }
+            val sceneNo = node.path("sceneNo")
+            val shortLu = node.path("shortLu")
+            trust(code != null && (sceneNo.isMissingNode || sceneNo.intValue(0) > 0), "거절 이유")
+            trust(shortLu.isMissingNode || shortLu.doubleValue(0.0) > 0, "거절 이유")
+            return RenderProblem(
+                code!!, if (sceneNo.isMissingNode) null else sceneNo.intValue(), if (shortLu.isMissingNode) null else shortLu.doubleValue(),
+            )
         }
 
         /** 잘못된 입력에 뚫린 실행기가 다른 파일을 가리키거나 기록을 꾸밀 수 있어 결과를 직접 확인한다. */

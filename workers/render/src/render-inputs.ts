@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import {mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, isAbsolute, join, relative, sep} from 'node:path';
+import {ProblemsError, unusableFile, type Problem} from './problems.ts';
 import {probeFile} from './render-tools.ts';
-import {inputPath, type AssetKind, type CaptionTimeline, type TimelineAsset} from './timeline.ts';
+import {inputPath, sceneNoAt, type AssetKind, type CaptionTimeline, type TimelineAsset} from './timeline.ts';
 
 /** 결과 기록에 남기는 입력 파일. */
 export interface RenderInput {
@@ -32,27 +33,37 @@ export const streamRules: Record<AssetKind, {type: 'video' | 'audio'; codec: Reg
   AUDIO: {type: 'audio', codec: /^(pcm_.+|mp3|aac)$/, maxBytes: 128 * 1_024 ** 2},
 };
 
-/** 입력 폴더의 파일을 확인하고, 확인한 바이트만 publicDir 에 쓴다. */
+/** 입력 폴더의 파일을 확인하고, 확인한 바이트만 publicDir 에 쓴다. 파일의 문제는 그 파일을 쓰는 첫 장면의 것으로 알린다. */
 export async function prepareInputs(
-  assets: readonly TimelineAsset[], inputDir: string, publicDir: string,
+  assets: readonly TimelineAsset[], inputDir: string, publicDir: string, {scenes = [], captions = []}: Partial<CaptionTimeline['tracks']> = {},
 ): Promise<RenderInput[]> {
   const root = await realpath(inputDir);
   const inputs: RenderInput[] = [];
   for (const asset of assets) {
-    const label = `Asset "${asset.id}" file ${asset.file}`;
-    const bytes = await readInput(root, asset, label);
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
-    if (sha256 !== asset.sha256) throw new Error(`${label} SHA-256 is ${sha256}, expected ${asset.sha256}`);
-    assertPlainContents(bytes, asset.file, label);
-
-    const path = join(publicDir, inputPath(asset));
-    await mkdir(dirname(path), {recursive: true});
-    await writeFile(path, bytes);
-    const durationMs = await measureInput(path, asset, label);
-    const {id, kind, file, rightsStatus} = asset;
-    inputs.push({id, kind, file, sha256, bytes: bytes.byteLength, durationMs, rightsStatus});
+    try {
+      inputs.push(await prepareInput(root, asset, publicDir));
+    } catch (cause) {
+      const spoken = captions.find(({voiceAssetId}) => voiceAssetId === asset.id);
+      const sceneNo = scenes.findIndex(({assetId}) => assetId === asset.id) + 1 || (spoken && sceneNoAt(scenes, spoken.startMs));
+      throw unusableFile(cause, sceneNo);
+    }
   }
   return inputs;
+}
+
+async function prepareInput(root: string, asset: TimelineAsset, publicDir: string): Promise<RenderInput> {
+  const label = `Asset "${asset.id}" file ${asset.file}`;
+  const bytes = await readInput(root, asset, label);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  if (sha256 !== asset.sha256) throw new Error(`${label} SHA-256 is ${sha256}, expected ${asset.sha256}`);
+  assertPlainContents(bytes, asset.file, label);
+
+  const path = join(publicDir, inputPath(asset));
+  await mkdir(dirname(path), {recursive: true});
+  await writeFile(path, bytes);
+  const durationMs = await measureInput(path, asset, label);
+  const {id, kind, file, rightsStatus} = asset;
+  return {id, kind, file, sha256, bytes: bytes.byteLength, durationMs, rightsStatus};
 }
 
 async function readInput(root: string, {kind, file}: TimelineAsset, label: string): Promise<Buffer> {
@@ -111,12 +122,14 @@ async function measureInput(path: string, asset: TimelineAsset, label: string): 
 
 /** 적힌 길이에는 화면이 끝난 뒤의 소리가 들어 있을 수 있어, 잰 화면이 장면을 끝까지 채우는지 다시 본다. */
 export function assertVideosFillScenes({tracks: {scenes = []}}: CaptionTimeline, inputs: readonly RenderInput[]): void {
-  const problems = scenes.flatMap(({startMs, endMs, assetId}, index) => {
+  const problems = scenes.flatMap(({startMs, endMs, assetId}, index): Problem[] => {
     const input = inputs.find(({id}) => id === assetId);
     if (input?.kind !== 'VIDEO') return [];
     const neededMs = endMs - startMs + (scenes[index + 1]?.transition?.durationMs ?? 0);
-    return input.durationMs! + DURATION_TOLERANCE_MS >= neededMs ? [] :
-      [`Scene ${index + 1} at ${startMs}ms needs ${neededMs}ms of video, but the picture in "${assetId}" ends at ${input.durationMs}ms`];
+    return input.durationMs! + DURATION_TOLERANCE_MS >= neededMs ? [] : [{
+      code: 'SCENE_VIDEO_SHORT', sceneNo: index + 1,
+      message: `Scene ${index + 1} at ${startMs}ms needs ${neededMs}ms of video, but the picture in "${assetId}" ends at ${input.durationMs}ms`,
+    }];
   });
-  if (problems.length) throw new Error(problems.join('\n'));
+  if (problems.length) throw new ProblemsError(problems.map(({message}) => message).join('\n'), problems);
 }

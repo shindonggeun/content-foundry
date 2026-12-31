@@ -57,7 +57,7 @@ Kotlin worker의 `VideoRenders`가 작업마다 `workers/render/scripts/render-j
 | `input/` | Kotlin | 저장소에서 SHA-256을 확인하며 받은 파일 |
 | `existing.mp4` | Kotlin | 앞 실행이 저장소에 올리고 DB에 적기 전에 멈췄을 때 그 영상. 있으면 인코딩하지 않고 검사만 다시 한다 |
 | `out/video.mp4`, `out/video.json` | Node | 자동 검사를 통과한 영상과 기록 |
-| `out/failure.json` | Node | 거절한 단계(`INPUT`, `CHECK`)와 이유 |
+| `out/failure.json` | Node | 거절한 단계(`INPUT`, `CHECK`), 이유 문장, [이유 코드와 장면 번호](#거절-이유) |
 | `tmp/` | Node | 임시 파일과 Chromium 프로필 |
 
 | 종료 코드 | 뜻 | 작업 |
@@ -69,10 +69,30 @@ Kotlin worker의 `VideoRenders`가 작업마다 `workers/render/scripts/render-j
 - **제한**: 시간 15분, 메모리 3.5GiB, 탭 4개(코어가 적으면 코어 수), 한 프로세스에서 동시에 하나, 시작할 때 빈 디스크 4GiB와 입력 합계의 5배 중 큰 쪽이 기본값이다. 근거는 [권장 한도](infra-integration.md#권장-한도)다. 메모리는 자식까지 합친 값을 1초마다 재서 넘으면 끝낸다. 짧은 순간의 증가는 놓칠 수 있어 컨테이너 한도를 함께 둔다. `/proc`이 없는 Windows와 macOS에서는 메모리를 재지 않는다.
 - **중단**: 시간이나 메모리를 넘거나 lease를 잃으면 SIGTERM을 보내고 5초 뒤 남은 자식까지 강제로 끝낸다. worker가 강제로 죽으면 실행기의 stdin이 닫혀 실행기와 Chromium이 스스로 끝난다. 브라우저가 뜨는 도중이면 Linux의 `setpriv`가 있어야 Chromium까지 끝난다.
 - **작업 폴더의 위치**: Linux에서는 42바이트까지다. 더 길면 Chromium이 임시 폴더에 소켓을 만들지 못하고 죽어, 설정을 읽을 때 거절한다.
-- **실패 기록**: 거절은 그 이유를, 나머지 실패는 실행기 출력의 끝 1MiB를 작업 폴더 위치의 `last-failure.log`에 남긴다. 마지막 하나만 있고, 대본 문구가 섞일 수 있어 애플리케이션 로그로 옮기지 않는다.
+- **실패 기록**: 거절의 이유 코드와 장면 번호는 애플리케이션 로그에 남긴다. 거절은 이유 문장을, 나머지 실패는 실행기 출력의 끝 1MiB를 작업 폴더 위치의 `last-failure.log`에 남긴다. 마지막 하나만 있고, 대본 문구가 섞일 수 있어 애플리케이션 로그로 옮기지 않는다.
 - **격리**: 자식에게 worker의 환경변수를 넘기지 않는다. 그래도 같은 UID의 프로세스는 worker의 환경변수를 `/proc`에서, 다음 작업의 파일을 작업 폴더에서 읽을 수 있고, 부모와의 관계를 끊고 달아난 프로세스는 끝내지 못한다. 운영 worker에 켜기 전에 [렌더 이미지](infra-integration.md#렌더-이미지)대로 작업마다 새 컨테이너와 새 볼륨, 네트워크 차단, 비밀값 없음을 모두 갖춘다.
 - **결과 확인**: 결과가 일반 파일인지, 크기와 형식, SHA-256, 타임라인 해시가 맞는지 Kotlin이 다시 본다. 소리 크기를 잰 값이 없는 영상은 저장하지 않는다. 자동 검사는 전체가 무음이거나 -50 LUFS보다 작은 영상을 거절한다.
 - **재사용한 영상**: 기록의 `reused`가 `true`면 자막 프리셋과 Remotion의 버전은 영상을 만든 것이 아니라 검사한 실행기의 것이다. 합성 키에 실행기의 버전을 넣어야 배포 뒤에 앞의 영상을 쓰지 않는다.
+
+### 거절 이유
+
+`problems`에 하나 이상 있다. 장면 번호는 1부터 세고, 음악처럼 영상 전체의 문제거나 장면을 모르면 없다. 여러 장면이 쓰는 파일은 첫 장면만 적는다. 문제가 있는 검사에서 멈추고, 그 검사가 찾은 것만 담는다. 파일과 자막은 처음 하나에서 멈춘다. 고친 뒤에 다른 이유로 다시 거절될 수 있다. 코드를 더하면 `workers/render/src/problems.ts`와 `RenderProblemCode`를 함께 고친다.
+
+| 코드 | 단계 | 뜻 |
+| --- | --- | --- |
+| `INPUT_FILE_UNUSABLE` | `INPUT` | 파일의 형식을 읽거나 소리를 풀 수 없거나, 크기, 길이, 해시가 적은 것과 다르다 |
+| `SCENE_VIDEO_SHORT` | `INPUT` | 영상의 화면이 장면보다 먼저 끝난다 |
+| `SCENE_VOICE_MISSING` | `INPUT` | 장면의 목소리가 들리지 않는다 |
+| `SCENE_VOICE_CUT` | `INPUT` | 장면이 끝난 뒤에도 영상의 소리가 이어진다 |
+| `VOICE_UNDER_MUSIC` | `INPUT` | 음악이 목소리를 가린다. `shortLu`는 음악을 더 낮춰야 하는 크기(LU)이고, 음량을 재지 못했으면 없다 |
+| `CAPTION_OVERFLOW` | 둘 다 | 자막이 화면이나 안전 영역에 들어가지 않는다 |
+| `TIMELINE_INVALID` | `INPUT` | 이유를 나누지 않은 나머지. 대개 앱의 결함이다. 글꼴에 없는 글자나 모두 400ms보다 짧은 목소리 위의 음악처럼 재료를 바꿔 풀 수 있는 것도 있다 |
+| `VIDEO_SILENT` | `CHECK` | 완성본이 무음이거나 너무 작거나 긴 무음이 있다 |
+| `PEAK_TOO_HIGH` | `CHECK` | 완성본의 소리가 찢어질 만큼 크다 |
+| `BLACK_SCREEN` | `CHECK` | 검은 화면이 길다 |
+| `OUTPUT_INVALID` | `CHECK` | 영상의 형식이나 길이가 다르다. 앱의 결함일 수 있다 |
+
+작업에는 `RENDER_INPUT_REJECTED`와 `RENDER_CHECK_FAILED`만 남는다. 코드와 장면 번호를 저장해 화면에 보이는 일은 아직 하지 않았다.
 
 ## 발행 상태와 정정
 

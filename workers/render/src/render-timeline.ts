@@ -10,19 +10,23 @@ import {VERSION} from 'remotion/version';
 import {assertSceneVoices, assertVoicesAboveMusic} from './audio-levels.ts';
 import {resolveCaptionStyle} from './caption-style.ts';
 import {resolveTimeline, type RenderSoundPlan} from './sound-plan.ts';
+import {problemsOf, type Problem} from './problems.ts';
 import {findRenderProblems, measureRender} from './render-checks.ts';
 import {assertVideosFillScenes, prepareInputs} from './render-inputs.ts';
 import {browserOptions, captionProps, createStage, fontFile, removeStage, workerDir} from './render-tools.ts';
 import {SCENE_EFFECTS_VERSION} from './scene-motion.ts';
 import type {SceneVideoProps} from './scene-video.tsx';
+import {sceneNoAt} from './timeline.ts';
 
 /** 같은 입력으로 다시 해도 같은 거절. INPUT 은 인코딩하기 전, CHECK 는 만든 영상의 자동 검사다. */
 export class RenderRejectedError extends Error {
   readonly stage: 'INPUT' | 'CHECK';
+  readonly problems: readonly Problem[];
 
-  constructor(stage: 'INPUT' | 'CHECK', message: string, options?: ErrorOptions) {
+  constructor(stage: 'INPUT' | 'CHECK', message: string, problems: readonly Problem[], options?: ErrorOptions) {
     super(message, options);
     this.stage = stage;
+    this.problems = problems;
   }
 }
 
@@ -39,7 +43,7 @@ export async function rejecting<T>(check: () => T | Promise<T>): Promise<T> {
     return await check();
   } catch (cause) {
     if (isEnvironmentFailure(cause)) throw cause;
-    throw new RenderRejectedError('INPUT', cause instanceof Error ? cause.message : String(cause), {cause});
+    throw new RenderRejectedError('INPUT', cause instanceof Error ? cause.message : String(cause), problemsOf(cause), {cause});
   }
 }
 
@@ -85,7 +89,7 @@ async function prepareTimeline(
     const {timeline, ...identity} = resolveTimeline(timelineJson, soundPlan);
     if (!timeline.assets || !timeline.tracks.scenes) throw new Error('Timeline has no scenes to render');
     const style = resolveCaptionStyle(timeline);
-    const inputs = await prepareInputs(timeline.assets, inputDir, publicDir);
+    const inputs = await prepareInputs(timeline.assets, inputDir, publicDir, timeline.tracks);
     assertVideosFillScenes(timeline, inputs);
     await assertSceneVoices(timeline, publicDir);
     const voiceOverMusicLu = await assertVoicesAboveMusic(timeline, publicDir);
@@ -95,8 +99,10 @@ async function prepareTimeline(
   const inputProps: SceneVideoProps = captionProps(timeline, style);
   const composition = await selectComposition({...shared, id: 'SceneVideo', inputProps}).catch((cause: Error) => {
     // 자막 크기는 브라우저에서만 잴 수 있다. 그 밖의 실패는 브라우저의 문제일 수 있어 거절로 보지 않는다.
-    const [overflow] = /Caption \d+ at \d+ms does not fit preset [^\n]*/.exec(cause.message) ?? [];
-    throw overflow ? new RenderRejectedError('INPUT', overflow, {cause}) : cause;
+    const [overflow, startMs] = /Caption \d+ at (\d+)ms does not fit preset [^\n]*/.exec(cause.message) ?? [];
+    if (!overflow) throw cause;
+    const sceneNo = sceneNoAt(timeline.tracks.scenes!, Number(startMs));
+    throw new RenderRejectedError('INPUT', overflow, [{code: 'CAPTION_OVERFLOW', sceneNo, message: overflow}], {cause});
   });
   const {captionBoxes} = composition.props as SceneVideoProps;
   return {timeline, identity, style, inputs, voiceOverMusicLu, inputProps, composition, captionBoxes: captionBoxes!};
@@ -143,7 +149,8 @@ export async function renderTimeline(session: RenderSession, {name, existing, ta
   const measured = await measureRender(draft, timeline, captionBoxes);
   const problems = findRenderProblems(timeline, style.preset, measured);
   if (problems.length) {
-    throw new RenderRejectedError('CHECK', `Render "${name}" failed its checks:\n- ${problems.join('\n- ')}`);
+    const messages = problems.map(({message}) => message).join('\n- ');
+    throw new RenderRejectedError('CHECK', `Render "${name}" failed its checks:\n- ${messages}`, problems);
   }
   const checkMilliseconds = Math.round(performance.now() - checkStarted);
 

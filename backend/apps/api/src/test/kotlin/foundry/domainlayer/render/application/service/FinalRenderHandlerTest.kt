@@ -30,6 +30,8 @@ import foundry.domainlayer.render.application.port.out.RenderInputReader
 import foundry.domainlayer.render.application.port.out.RenderStore
 import foundry.domainlayer.render.application.port.out.RenderWorkspace
 import foundry.domainlayer.render.domain.model.RejectedStage
+import foundry.domainlayer.render.domain.model.RenderProblem
+import foundry.domainlayer.render.domain.model.RenderProblemCode
 import foundry.domainlayer.render.domain.model.RenderRejectedException
 import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.storage.domain.model.FinalKey
@@ -250,7 +252,9 @@ class FinalRenderHandlerTest @Autowired constructor(
 
     @Test
     fun `a video the renderer rejects is not retried`() {
-        assertStops("RENDER_CHECK_FAILED", accepted()) { throw RenderRejectedException(RejectedStage.CHECK, "소리가 없습니다") }
+        assertStops("RENDER_CHECK_FAILED", accepted()) {
+            throw RenderRejectedException(RejectedStage.CHECK, "소리가 없습니다", listOf(RenderProblem(RenderProblemCode.VIDEO_SILENT)))
+        }
         assertNothingSaved()
     }
 

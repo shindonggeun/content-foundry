@@ -19,7 +19,8 @@ import kotlin.io.path.writeText
  */
 object FakeRenderer {
     enum class Scenario {
-        SUCCEED, REJECT_INPUT, REJECT_CHECK, REJECT_UNKNOWN, CRASH,
+        SUCCEED, REJECT_INPUT, REJECT_CHECK, REJECT_UNKNOWN, REJECT_UNKNOWN_CODE, REJECT_NO_CODE, REJECT_BAD_SCENE,
+        REJECT_ZERO_SCENE, REJECT_NULL_SCENE, REJECT_ZERO_SHORT, REJECT_BAD_SHORT, CRASH,
 
         /** 끝낼 때 정리하지 않는 자손을 띄우고, 멈추라는 신호도 듣지 않는다. */
         HANG,
@@ -81,7 +82,14 @@ object FakeRenderer {
         val out = job.resolve("out")
         when (scenario) {
             Scenario.REJECT_INPUT -> reject(out, "INPUT")
-            Scenario.REJECT_CHECK -> reject(out, "CHECK")
+            Scenario.REJECT_CHECK -> reject(out, "CHECK", """[{"code":"VOICE_UNDER_MUSIC","sceneNo":2,"shortLu":0.1},{"code":"VIDEO_SILENT"}]""")
+            Scenario.REJECT_UNKNOWN_CODE -> reject(out, "INPUT", """[{"code":"OTHER"}]""")
+            Scenario.REJECT_NO_CODE -> reject(out, "INPUT", "[]")
+            Scenario.REJECT_BAD_SCENE -> reject(out, "INPUT", """[{"code":"CAPTION_OVERFLOW","sceneNo":"둘"}]""")
+            Scenario.REJECT_ZERO_SCENE -> reject(out, "INPUT", """[{"code":"CAPTION_OVERFLOW","sceneNo":0}]""")
+            Scenario.REJECT_NULL_SCENE -> reject(out, "INPUT", """[{"code":"CAPTION_OVERFLOW","sceneNo":null}]""")
+            Scenario.REJECT_ZERO_SHORT -> reject(out, "INPUT", """[{"code":"VOICE_UNDER_MUSIC","shortLu":0}]""")
+            Scenario.REJECT_BAD_SHORT -> reject(out, "INPUT", """[{"code":"VOICE_UNDER_MUSIC","shortLu":"0.1"}]""")
             Scenario.REJECT_UNKNOWN -> reject(out, "OTHER")
             Scenario.CRASH -> {
                 System.out.write(("출력\n".repeat(200_000) + "실행기가 죽었습니다\n").toByteArray())
@@ -111,8 +119,8 @@ object FakeRenderer {
         writePid(job.parent.parent.resolve("child-pid"), child.pid())
     }
 
-    private fun reject(out: Path, stage: String) {
-        out.resolve("failure.json").writeText("""{"stage":"$stage","reason":"자막이 화면을 벗어납니다"}""")
+    private fun reject(out: Path, stage: String, problems: String = """[{"code":"CAPTION_OVERFLOW","sceneNo":3}]""") {
+        out.resolve("failure.json").writeText("""{"stage":"$stage","reason":"자막이 화면을 벗어납니다","problems":$problems}""")
         Runtime.getRuntime().halt(3)
     }
 
