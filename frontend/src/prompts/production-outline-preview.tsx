@@ -1,5 +1,5 @@
 import { primaryButton, rows, sectionHeading } from '@/components/styles';
-import type { ProductionOutline } from './production-outline';
+import { missingOutlineFields, type ProductionOutline } from './production-outline';
 
 const seconds = (value: number) => `${Number(value.toFixed(1))}초`;
 
@@ -7,9 +7,10 @@ type Props = {
   outline: ProductionOutline;
   disabled: boolean;
   onReview: () => void;
+  resume?: boolean;
 };
 
-export function ProductionOutlinePreview({ outline, disabled, onReview }: Props) {
+export function ProductionOutlinePreview({ outline, disabled, onReview, resume }: Props) {
   const { scenes, titles, guidance } = outline;
   const planned = scenes.reduce((sum, scene) => sum + (scene.durationMs ?? 0), 0);
   const reading = scenes.reduce((sum, scene) => sum + scene.readingSeconds, 0);
@@ -34,6 +35,17 @@ export function ProductionOutlinePreview({ outline, disabled, onReview }: Props)
     {warnings.length > 0 && <p role="status" className="font-medium text-danger">
       확인할 장면 {warnings.map(scene => scene.number).join(', ')} · 아래에서 이유를 확인하세요.
     </p>}
+    {(missingTime || missingText) && <div className="rounded-lg border border-control p-4">
+      <h4 className="font-semibold">원문에서 보완할 항목</h4>
+      <ul className="my-2 list-disc pl-5">
+        {scenes.map((scene, index) => {
+          const missing = missingOutlineFields(scene);
+          return missing.length > 0 && <li key={index}>장면 {scene.number} · {missing.join(', ')}</li>;
+        })}
+      </ul>
+      <p className="text-sm">다음 단계에서 빠진 시간은 길이(ms)로 입력하세요. 새로 쓴 내레이션은 자막 초안에도 반영됩니다.
+        원문은 그대로 남습니다.</p>
+    </div>}
     {titles.length > 0 && <div>
       <h4 className="font-semibold">제목 후보</h4>
       <ul className="mt-1 list-disc pl-5">{titles.map((title, index) => <li key={index}>{title}</li>)}</ul>
@@ -45,7 +57,9 @@ export function ProductionOutlinePreview({ outline, disabled, onReview }: Props)
     <p className="text-sm text-muted">내레이션을 자막 초안으로 복사하고 계획 길이를 적용합니다.
       제목은 편집 단계에서 정하세요. 빠진 길이와 문장은 저장 전에 채워 주세요. 제작 지침과 연출 정보는 원문에만 남고 대본에는 저장되지 않습니다.</p>
     {scenes.length > 60 ? <p role="alert">한 번에 60개 장면까지만 편집할 수 있습니다. 원문을 나누어 주세요.</p>
-      : <button type="button" className={primaryButton} disabled={disabled} onClick={onReview}>다음 · 장면 검토하기</button>}
+      : <button type="button" className={primaryButton} disabled={disabled} onClick={onReview}>
+        {resume ? '편집 중인 장면으로 이동' : '다음 · 장면 검토하기'}
+      </button>}
     <ol className={rows}>
       {scenes.map((scene, index) => <li key={index} className="grid min-w-0 gap-2 py-4">
         <h4 className="font-semibold">장면 {scene.number}{scene.title && ` · ${scene.title}`}</h4>

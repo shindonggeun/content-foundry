@@ -364,3 +364,94 @@ it.each(['  {"title":"덜 쓴 답변",\r\n  ', '{"title":"제목","scenes":[{"du
     expect(api.callsTo(patch)).toHaveLength(0);
   },
 );
+
+it('제작안의 빠진 두 필드만 채워 원문 복원 후 저장해도 정상 장면과 제작 정보는 섞이지 않는다', async () => {
+  const api = fakeApi({ [patch]: () => reply(200, withScript('내 소재', { version: 12 })) });
+  renderApp(<ScriptsPage />);
+  await openContent();
+  const original = [
+    '## 제목 후보', '- 잃지 않을 제목', '## 공통 지침', '9:16 · 30fps',
+    '### SCENE 04 | 00:00~00:08', '나레이션: 첫 문장.', '영상: 지구',
+    '### **SCENE 07 | 관측**', '내레이션:', '영상: 달', '강조 자막: 대체 금지', '효과음: 바람',
+    '### SCENE 12 | 00:13~00:19', '나레이션: 마지막 문장.', '  덧붙임.  ', '',
+  ].join('\r\n');
+  fireEvent.paste(source(), { clipboardData: { getData: () => original } });
+  const preview = within(screen.getByRole('region', { name: '제작안 미리보기' }));
+  preview.getByText('장면 07 · 시간 구간, 내레이션');
+  preview.getByText('14초');
+  fireEvent.click(preview.getByRole('button', { name: '다음 · 장면 검토하기' }));
+  const field = (name: string) => within(screen.getByRole('group', { name: '장면 2' }))
+    .getByLabelText<HTMLInputElement>(name);
+  await waitFor(() => expect(document.activeElement).toBe(field('내레이션')));
+  expect(field('길이(ms)').value).toBe('');
+  expect(field('내레이션').value).toBe('');
+  expect(field('자막').value).toBe('');
+  fireEvent.click(save());
+  expect(api.callsTo(patch)).toHaveLength(0);
+  change(field('내레이션'), '보완한');
+  change(field('내레이션'), '보완한 문장.');
+  expect(field('자막').value).toBe('보완한 문장.');
+  change(source(), '나중에 쓴 원문');
+  cleanup();
+  renderApp(<ScriptsPage />);
+  const restore = await screen.findByRole('button', { name: '가져온 제작안 원문 복원' });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  fireEvent.click(restore);
+  expect(source().value).toBe('나중에 쓴 원문');
+  fireEvent.click(restore);
+  expect(source().value).toBe(original.replaceAll('\r\n', '\n'));
+  const stored = localStorage.getItem('content-foundry.draft.user-1.script-paste-source-' + CONTENT_ID);
+  expect(JSON.parse(stored!).text).toBe(original);
+  fireEvent.click(screen.getByRole('button', { name: '편집 중인 장면으로 이동' }));
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(field('길이(ms)'));
+  expect(field('내레이션').value).toBe('보완한 문장.');
+  change(field('길이(ms)'), '5000');
+  expect(screen.queryByText(/보완 필요/)).toBeNull();
+  fireEvent.click(save());
+  await screen.findByRole('link', { name: '저장한 대본 검수하기' });
+  expect(api.callsTo(patch)).toHaveLength(1);
+  const { init } = api.callsTo(patch)[0];
+  expect(new Headers(init.headers).get('If-Match')).toBe('"11"');
+  expect(JSON.parse(String(init.body))).toEqual({
+    title: '내 소재',
+    scenes: ['첫 문장.', '보완한 문장.', '마지막 문장.\n  덧붙임.  '].map((narration, i) => ({
+      durationMs: [8000, 5000, 6000][i], narration, caption: narration, imagePrompt: null, videoPrompt: null,
+    })),
+  });
+});
+
+it('다른 장면의 시간과 내레이션을 따로 보완해도 직접 고친 자막을 유지한다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), 'SCENE 01\n나레이션: 시간만 누락\nSCENE 02 | 00:04~00:10\n영상: 문장만 누락');
+  screen.getByText('장면 01 · 시간 구간');
+  screen.getByText('장면 02 · 내레이션');
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
+  const first = within(screen.getByRole('group', { name: '장면 1' }));
+  const second = within(screen.getByRole('group', { name: '장면 2' }));
+  change(first.getByLabelText('길이(ms)'), '4000');
+  change(second.getByLabelText('내레이션'), '둘째 문장');
+  change(second.getByLabelText('자막'), '별도 자막');
+  change(second.getByLabelText('내레이션'), '다시 고친 둘째 문장');
+  expect(first.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('시간만 누락');
+  expect(second.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('별도 자막');
+  expect(second.getByLabelText<HTMLInputElement>('길이(ms)').value).toBe('6000');
+  await openContent(otherId);
+  expect(screen.queryByText('가져온 제작안 원문 복원')).toBeNull();
+  expect(source().value).toBe('');
+});
+
+it('앞 장면을 삭제해도 다음 장면의 누락된 내레이션을 채우면 자막을 함께 만든다', async () => {
+  fakeApi();
+  renderApp(<ScriptsPage />);
+  await openContent();
+  change(source(), 'SCENE 01 | 00:00~00:04\n내레이션: 첫 장면\nSCENE 02 | 00:04~00:09\n영상: 바다');
+  fireEvent.click(screen.getByRole('button', { name: '다음 · 장면 검토하기' }));
+  vi.spyOn(window, 'confirm').mockReturnValue(true);
+  fireEvent.click(screen.getAllByRole('button', { name: '장면 삭제' })[0]);
+  change(screen.getByLabelText('내레이션'), '파도 소리');
+  expect(screen.getByLabelText<HTMLTextAreaElement>('자막').value).toBe('파도 소리');
+  expect(screen.getByLabelText<HTMLInputElement>('길이(ms)').value).toBe('5000');
+});
