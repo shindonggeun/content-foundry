@@ -60,7 +60,10 @@ interface JobStore {
     /** 대본 승인 [target] 으로 만든 [type] 의 작업과 그 상태. 잠그지 않는다. */
     fun findStatuses(channelId: UUID, type: JobType, target: JobRevision): Map<UUID, JobStatus>
 
-    /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
+    /**
+     * 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. 콘텐츠나 주제도 잠그는 트랜잭션만 `contents`,
+     * `topics` 를 먼저 잠근다. 접수가 그 순서로 잠그므로 거꾸로 잠그면 교착한다.
+     */
     fun lock(jobId: UUID): LockedJob?
 
     /** [statuses] 중 하나일 때만 잠그고 읽는다. 아니면 다른 트랜잭션이 잠근 행도 기다리지 않고 null 이다. */
@@ -155,6 +158,7 @@ interface JobHandler {
      * (`"$jobId:$generation"`). 이런 종류의 generation 은 자동 경로에서는 앞의 요청이 접수되지 않은 것이 확실할 때만
      * 오르고, 그 밖에는 사람이 외부 상태를 확인한 뒤에만 올린다(`JobService.reconcile`). 그래서 키마다 한 번만 보내면
      * 모르는 사이에 같은 요청이 되풀이되지 않는다. 장면 작업만 정산까지 끝난 실패를 장면마다 한 번 자동으로 다시 보낸다(ADR-088).
+     * 조사 작업은 단계마다 요청을 보내고, 키를 받지 않는 구독이라 보내기 전에 적은 빈 답변으로 같은 일을 한다(ADR-092).
      *
      * 작업이 취소되거나 lease 를 잃으면 [Lease.lost] 가 true 가 되고 interrupt 가 걸린다. 종료 유예가 지났을 때는
      * interrupt 만 걸린다. 어느 쪽이든 그 뒤의 반환과 예외는 버린다. 작업은 이미 취소나 회수로 바뀌었거나 lease 가

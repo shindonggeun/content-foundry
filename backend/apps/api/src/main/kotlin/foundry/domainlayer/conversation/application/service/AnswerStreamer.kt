@@ -67,13 +67,13 @@ class AnswerStreamer(
     @Volatile
     override var stopping = false
 
-    /** 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. */
-    fun stream(turn: Turn, request: TextRequest, client: AnswerClient) {
+    /** 응답이 이미 나갔을 수 있어 예외를 던지지 않는다. [writtenUrls] 는 [SearchTools.session] 과 같다. */
+    fun stream(turn: Turn, request: TextRequest, client: AnswerClient, writtenUrls: Boolean = true) {
         val answerId = turn.answer.id
         val connection = StreamConnection(client, time)
         val received = Received()
         val ending = try {
-            receive(turn, request, received, connection)
+            receive(turn, request, received, connection, writtenUrls)
         } catch (e: Exception) {
             log.error("답변을 받다가 실패했습니다. 답변 {} cause={}", answerId, e.kinds())
             Ending(AnswerState.INTERRUPTED, AnswerReason.RESPONSE_LOST)
@@ -86,17 +86,17 @@ class AnswerStreamer(
     }
 
     private fun receive(
-        turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>,
+        turn: Turn, request: TextRequest, received: Received, connection: StreamConnection<AnswerClient>, writtenUrls: Boolean,
     ): Ending? {
         val committedAt = time.markNow()
         if (!connection.send { accepted(turn) }) return Ending(AnswerState.FAILED, AnswerReason.NOT_SENT)
         if (stopping) return SERVER_STOPPED
-        return open(turn.answer.id, request).use { relay(turn.answer.id, it, received, connection, committedAt) }
+        return open(turn.answer.id, request, writtenUrls).use { relay(turn.answer.id, it, received, connection, committedAt) }
     }
 
-    private fun open(answerId: UUID, request: TextRequest): TextStream =
+    private fun open(answerId: UUID, request: TextRequest, writtenUrls: Boolean): TextStream =
         if (tools == null) provider.start(request)
-        else ToolLoop(provider, tools.offer(request), tools.session(answerId, request))
+        else ToolLoop(provider, tools.offer(request), tools.session(answerId, request, writtenUrls))
 
     /** 먼저 본 조건 하나로 끝낸다. 저장할 답변이 없어졌으면 null. */
     private fun relay(

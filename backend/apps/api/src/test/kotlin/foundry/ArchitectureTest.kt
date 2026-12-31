@@ -136,7 +136,7 @@ class ArchitectureTest {
             "channel" to setOf("auth"),
             "connection" to setOf("auth"),
             "content" to setOf("auth", "channel", "topic"),
-            "conversation" to setOf("auth", "channel", "connection", "content", "discovery", "prompt", "search", "text"),
+            "conversation" to setOf("auth", "channel", "connection", "content", "discovery", "job", "prompt", "search", "text"),
             "discovery" to setOf("auth", "channel", "connection", "content", "job", "search", "topic"),
             "job" to setOf("auth", "channel", "content"),
             "notification" to setOf("auth", "job"),

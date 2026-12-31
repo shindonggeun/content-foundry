@@ -5,16 +5,22 @@ import foundry.domainlayer.connection.application.port.out.ConnectionStore
 import foundry.domainlayer.discovery.adapter.`in`.schedule.DiscoveryScheduleLoop
 import foundry.domainlayer.discovery.application.port.out.DiscoveryRunStore
 import foundry.domainlayer.discovery.application.port.out.FeedPort
+import foundry.domainlayer.discovery.application.port.out.ResearchReader
+import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
 import foundry.domainlayer.discovery.application.port.out.TopicCandidateStore
 import foundry.domainlayer.discovery.application.port.out.TopicSourceStore
 import foundry.domainlayer.discovery.application.service.CandidateRecorder
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.discovery.application.service.DiscoverySchedule
+import foundry.domainlayer.discovery.application.service.EvidenceApprovals
+import foundry.domainlayer.discovery.application.service.ResearchRecorder
+import foundry.domainlayer.discovery.application.service.ResearchSteps
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.search.adapter.out.http.webGet
 import foundry.domainlayer.topic.application.port.out.TopicStore
+import foundry.domainlayer.topic.application.service.TopicReader
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -63,4 +69,16 @@ class DiscoveryWorkerConfig {
         completion: JobCompletion,
         transactions: TransactionOperations,
     ) = DiscoveryHandler(sources, runs, candidates, recorder, topics, settings, feeds, completion, transactions)
+
+    /** 작업의 lease 를 확인하므로 작업을 실행하는 worker 에만 있다. */
+    @Bean
+    fun researchSteps(
+        topics: TopicReader,
+        runs: ResearchRunStore,
+        research: ResearchReader,
+        approvals: EvidenceApprovals,
+        recorder: ResearchRecorder,
+        completion: JobCompletion,
+        transactions: TransactionOperations,
+    ) = ResearchSteps(topics, runs, research, approvals, recorder, completion, transactions)
 }

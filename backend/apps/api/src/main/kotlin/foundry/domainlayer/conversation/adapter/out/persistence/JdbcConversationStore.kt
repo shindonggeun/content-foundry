@@ -328,6 +328,21 @@ class JdbcConversationStore(private val jdbc: JdbcClient) : ConversationStore {
         .query { rs, _ -> rs.toMessage() }
         .optional().getOrNull()
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun interrupt(conversationId: UUID, answerId: UUID?) {
+        jdbc.sql(
+            """
+            UPDATE conversation_messages
+            SET state = 'INTERRUPTED', reason = 'SERVER_STOPPED', alive_until = NULL, finished_at = clock_timestamp()
+            WHERE conversation_id = :conversationId AND state = 'STREAMING'
+              AND (id = CAST(:answerId AS uuid) OR alive_until < clock_timestamp())
+            """,
+        )
+            .param("conversationId", conversationId)
+            .param("answerId", answerId)
+            .update()
+    }
+
     @Transactional(propagation = Propagation.NEVER)
     override fun expireStale(conversationId: UUID) {
         jdbc.sql(
