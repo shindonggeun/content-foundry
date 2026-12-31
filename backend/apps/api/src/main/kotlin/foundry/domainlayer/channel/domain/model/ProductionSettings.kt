@@ -23,7 +23,7 @@ enum class ProductionMode {
 /** `workers/render/src/caption-presets.json` 의 id 와 같아야 한다. */
 val CAPTION_PRESET_IDS = setOf("default", "test-outline")
 
-/** 공급사의 음색 이름이 아니라 우리가 붙인 ID 다. `fake-ko` 는 #51 이 만들 가짜 음성 공급사의 것이다. */
+/** 공급사의 음색 이름이 아니라 우리가 붙인 ID 다. `fake-ko` 는 가짜 공급사의 것이다. */
 val VOICE_IDS = setOf("fake-ko")
 
 /** 운영자가 정하는 값. 시각은 채널 시간대의 벽시계 시각이다. null 은 고르지 않았다는 뜻이다. */

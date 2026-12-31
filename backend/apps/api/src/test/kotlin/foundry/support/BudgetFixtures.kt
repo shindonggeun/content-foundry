@@ -28,25 +28,27 @@ class TestAccount(
     private val jdbc: JdbcClient,
     val sourceMode: SourceMode = SourceMode.MOCK,
     enabled: Boolean = true,
+    private val provider: String = "FAKE",
+    model: String? = null,
 ) {
     val id: UUID = UUID.randomUUID()
-    val model = "model-$id"
+    val model = model ?: "model-$id"
     private val lockAccount = "SELECT 1 FROM provider_accounts WHERE id = '$id' FOR NO KEY UPDATE"
 
     init {
-        jdbc.sql("INSERT INTO provider_accounts (id, provider, label, source_mode, enabled) VALUES (?, 'FAKE', ?, ?, ?)")
-            .params(id, "$id", sourceMode.name, enabled).update()
+        jdbc.sql("INSERT INTO provider_accounts (id, provider, label, source_mode, enabled) VALUES (?, ?, ?, ?, ?)")
+            .params(id, provider, "$id", sourceMode.name, enabled).update()
         price(UsageUnit.IMAGES)
     }
 
-    fun price(unit: UsageUnit, cash: Boolean = false) {
+    fun price(unit: UsageUnit, cash: Boolean = false, capability: Capability = Capability.IMAGE) {
         jdbc.sql(
             """
             INSERT INTO provider_price_versions
                 (id, provider, model, capability, unit, cash_free, price_per_unit, currency, effective_at, checked_at)
-            VALUES (?, 'FAKE', ?, ?, ?, ?, CASE WHEN ? THEN 0.04 END, CASE WHEN ? THEN 'USD' END, 'epoch', 'epoch')
+            VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? THEN 0.04 END, CASE WHEN ? THEN 'USD' END, 'epoch', 'epoch')
             """,
-        ).params(UUID.randomUUID(), model, Capability.IMAGE.name, unit.name, !cash, cash, cash).update()
+        ).params(UUID.randomUUID(), provider, model, capability.name, unit.name, !cash, cash, cash).update()
     }
 
     /** [at] 이 속한 기간의 한도. NONE 은 그 달로 끝난다. */

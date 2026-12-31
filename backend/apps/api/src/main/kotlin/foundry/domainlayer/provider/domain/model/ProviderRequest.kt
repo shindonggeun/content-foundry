@@ -1,12 +1,13 @@
 package foundry.domainlayer.provider.domain.model
 
 import foundry.global.hash.stableHash
+import foundry.global.validation.MULTI_LINE_TEXT
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-enum class Capability { RESEARCH, IMAGE }
+enum class Capability { RESEARCH, IMAGE, SPEECH }
 
 /** [inputHash] 는 어댑터와 상관없이 같다. 필드의 종류나 순서를 바꾸면 저장된 해시와 어긋난다. */
 sealed interface ProviderInput {
@@ -25,6 +26,24 @@ data class ImageInput(val prompt: String, val width: Int, val height: Int) : Pro
     override val capability get() = Capability.IMAGE
     override val inputHash get() = stableHash(capability.name, prompt, width.toString(), height.toString())
 }
+
+/** [voiceId] 는 공급사의 음색 이름이 아니라 우리가 붙인 ID 다. 화면 문구는 넣지 않는다. */
+data class SpeechInput(val voiceId: String, val spokenText: String) : ProviderInput {
+    override val capability get() = Capability.SPEECH
+    override val inputHash get() = stableHash(capability.name, voiceId, spokenText)
+}
+
+/** 음성의 과금 글자 수. 공백과 줄바꿈도 센다. 예산 미리보기(GenerationPlanPreview)와 같은 규칙이다. */
+fun speechCharacters(spokenText: String): Int = spokenText.codePointCount(0, spokenText.length)
+
+/**
+ * 음성 공급사가 예약하기 전에 부른다. 가짜로 통과한 문구가 실제 공급사에서 막히지 않게 규칙을 함께 쓴다.
+ * 읽을 것이 없는 기호뿐인 문구에 요청을 쓰지 않는다.
+ */
+fun requireReadable(spokenText: String) = require(
+    speechCharacters(spokenText) in 1..1000 && MULTI_LINE_TEXT.matches(spokenText) &&
+        spokenText.codePoints().anyMatch(Character::isLetterOrDigit),
+) { "읽는 문구는 글자나 숫자가 있는 1~1000자입니다" }
 
 /** [requestedAt] 은 입력 해시에 들어가지 않는다. */
 data class ProviderRequest(val requestKey: String, val input: ProviderInput, val requestedAt: Instant)
