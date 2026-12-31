@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 줄 음성 작업 접수(/api/v1/revisions/{revisionId}/narration-jobs. 새 작업은 서버가 접수를 켰을 때만 만든다), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 주장 연결(/api/v1/revisions/{revisionId}/claim-links), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 줄 음성 작업 접수(/api/v1/revisions/{revisionId}/narration-jobs. 새 작업은 서버가 접수를 켰을 때만 만든다), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 주장 연결(/api/v1/revisions/{revisionId}/claim-links), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), 2차 확인의 조회(/api/v1/contents/{contentId}/final-review), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -13,7 +13,7 @@ info:
     - 허용하지 않은 Host 이름으로 온 요청은 경로와 관계없이 400 VALIDATION_FAILED 이고 details 의 path 는 Host 다(ADR-030).
     - 인증 경로(/api/v1/auth/*), 쓰기가 없는 previewPromptTemplate, ChatGPT 로그인의 시작과 마치기를 뺀 모든 POST 는 Idempotency-Key 가 필요하다. 메서드, 실제 경로(자원 ID 포함), 본문을 묶어 요청 해시를 만든다. 같은 키와 같은 해시는 처음 응답을 돌려주고, 같은 키와 다른 해시는 409 IDEMPOTENCY_CONFLICT 다. 오류 응답은 저장하지 않으므로 고쳐서 같은 키로 다시 보낼 수 있다.
     - subjectVersion 은 jobs.subject_version 이다. 그 작업이나 승인이 대상으로 삼은 버전을 뜻한다.
-    - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다. 근거 승인은 approval-evidence-v1 이고, 대본 승인은 주장 연결 묶음이 있는 revision 이면 approval-script-v3, 없으면 approval-script-v1 이다.
+    - 승인의 subjectHash 는 검수한 내용 전체를 묶은 해시다. 무엇을 묶는지는 경로마다 적고, 직렬화 규칙은 승인을 구현하는 단계에서 버전과 함께 고정한다. 근거 승인은 approval-evidence-v1 이고, 대본 승인은 주장 연결 묶음이 있는 revision 이면 approval-script-v3, 없으면 approval-script-v1 이다. 최종 영상 승인은 approval-final-video-v1 이다.
 servers:
   - url: http://127.0.0.1:18080
     description: 로컬
@@ -3040,12 +3040,35 @@ paths:
           description: problems 가 있어 완성본을 만들 수 없음. UNPROCESSABLE_REQUEST 이고 details 의 path 는 장면의 문제면 /scenes/장면 번호(1 부터), 제작 전체의 문제면 contentId 다. 고친 뒤 같은 요청 키로 다시 보낼 수 있다
         '500': { $ref: '#/components/responses/InternalError' }
 
+  /api/v1/contents/{contentId}/final-review:
+    get:
+      operationId: getFinalReview
+      tags: [approvals]
+      summary: 2차 확인에서 볼 완성본
+      description: |
+        지금 제작의 완성본, 최종 영상 승인이 묶을 해시, 승인할 수 없는 이유를 준다. 완성본은 /api/v1/assets/{assetId}/content 로 재생한다. 화면이 재생해 준 파일이 video 의 assetId 와 다르면 다시 보여 준다. 승인과 반려를 받는 approveRender 는 아직 구현하지 않았다.
+        problems 는 완성본에 실제로 든 파일의 지금 권리로 읽을 때마다 다시 판정한다. 완성한 뒤 권리를 확인하거나 거두면 같은 완성본의 답이 바뀐다. 제작이 묶은 승인이 지금도 유효한지는 대본 승인만 본다.
+        problems 가 비어 있어도 state 가 REVIEW_REQUIRED 가 아니면 승인할 수 없다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/ContentId'
+      responses:
+        '200':
+          description: 확인할 완성본과 승인할 수 없는 이유
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FinalReview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/renders/{renderId}/approvals:
     post:
       operationId: approveRender
       tags: [approvals]
       summary: 최종 영상 승인
-      description: subjectHash 는 revision, 승인된 근거 묶음, 렌더 recipe, 출력 파일 SHA-256, 에셋 권리, AI 공개 표시, 제목과 설명 같은 공개 정보를 묶은 해시다. 출력 파일 해시만으로는 승인할 수 없다. 상업 이용 판정에 막힌 줄 음성이 하나라도 있으면 승인하지 않는다.
+      description: subjectHash 는 getFinalReview 가 준 값이다. 완성본, 제작, revision 과 그 내용 해시, 출력 파일 SHA-256, 타임라인 SHA-256, 합성에 쓴 소리 계획을 묶은 approval-final-video-v1 이다. 제목과 설명, AI 공개 표시 같은 공개 정보는 approvePublish 가 묶는다. 출력 파일 해시만으로는 승인할 수 없다. 상업 이용 판정에 막힌 줄 음성이 하나라도 있으면 승인하지 않는다.
       x-phase: P3
       security: [{ sessionCookie: [], csrfToken: [] }]
       parameters:
@@ -6270,6 +6293,46 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Uuid'
             - type: 'null'
+    FinalReview:
+      type: object
+      additionalProperties: false
+      required: [contentId, state, video, problems]
+      properties:
+        contentId: { $ref: '#/components/schemas/Uuid' }
+        state:
+          description: REVIEW_REQUIRED 면 이 완성본의 확인을 기다린다. 그 밖의 상태면 problems 가 비어 있어도 승인할 수 없다
+          $ref: '#/components/schemas/ContentState'
+        video:
+          description: 지금 제작의 완성본. 아직 완성하지 않았거나 그 뒤에 대본을 고쳤으면 null
+          oneOf:
+            - $ref: '#/components/schemas/FinalReviewVideo'
+            - type: 'null'
+        problems:
+          description: 이 완성본을 승인할 수 없는 이유. 화면에 그대로 보인다. video 가 null 이면 비어 있다. 비어 있다고 승인할 수 있는 것은 아니다. state 도 REVIEW_REQUIRED 여야 한다
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [sceneNo, reason]
+            properties:
+              sceneNo: { description: 1 부터 센 장면 번호. 완성본 전체의 문제거나 지금은 어느 장면에도 없는 파일의 문제면 null, type: [integer, 'null'], minimum: 1 }
+              reason: { type: string }
+    FinalReviewVideo:
+      type: object
+      additionalProperties: false
+      required: [renderId, productionId, productionNo, revisionId, revisionNo, assetId, sha256, sizeBytes, durationMs, createdAt, subjectHash]
+      properties:
+        renderId: { $ref: '#/components/schemas/Uuid' }
+        productionId: { $ref: '#/components/schemas/Uuid' }
+        productionNo: { description: 콘텐츠의 몇 번째 제작인지, type: integer, minimum: 1 }
+        revisionId: { $ref: '#/components/schemas/Uuid' }
+        revisionNo: { type: integer, minimum: 1 }
+        assetId: { description: 완성본 파일, $ref: '#/components/schemas/Uuid' }
+        sha256: { $ref: '#/components/schemas/Sha256' }
+        sizeBytes: { type: integer, minimum: 1 }
+        durationMs: { type: integer, minimum: 1 }
+        createdAt: { $ref: '#/components/schemas/UtcInstant' }
+        subjectHash: { description: 최종 영상 승인이 묶을 해시. 권리는 들어 있지 않아 problems 가 바뀌어도 같다, $ref: '#/components/schemas/Sha256' }
     FirstApprovalRequest:
       description: getFirstReview 의 값이다. 사람이 본 값을 보내고, 접수하기 직전에 다시 읽어 채우지 않는다
       type: object
