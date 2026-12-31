@@ -167,7 +167,7 @@ function Script({ contentId, revisionNo, review, canApprove, readOnly }: {
   const { data: revision, error, refetch } = useQuery({
     queryKey: ['content-revision', user.userId, contentId, revisionNo],
     queryFn: ({ signal }) => getRevision(contentId, revisionNo, signal),
-    // 저장된 버전은 바뀌지 않는다
+    // 글은 바뀌지 않는다. 바뀔 수 있는 승인 해시는 ScriptReview 가 새로 읽는다
     staleTime: Infinity,
   });
 
