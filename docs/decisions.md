@@ -106,3 +106,9 @@ ADR-001~005는 v3.0에서 이어졌고 ADR-006, ADR-007은 v4.0에서 추가됐�
 - **환경 초기화 분리**: 저장소 `.agents/environment.json`이 `bash scripts/setup-antigravity.sh`(공통 `setup-common.sh` + `verify-environment.sh`)를 실행한다. Project Settings의 Setup script는 중복 실행을 막기 위해 비워 두는 것을 기본으로 하며, Codex·Claude는 `.agents/environment.json`을 자동 실행하지 않는다.
 - **스킬 동기화와 공식 서브에이전트 제약**: `scripts/sync_codex_skills.py`의 기존 명령과 `.codex/agents/*.toml` 출력을 바이트 단위로 유지하면서 `.agents/agents/*.md`(공식 frontmatter `model: pro|flash|inherit`, `subagent: true`, `mainAgent: false`, 재귀 위임 도구 제외)와 공급자 공용 `.agents/skills/*/SKILL.md`를 생성하고 `.agents/environment.json`·`cloud-supervisor/SKILL.md`를 보호한다. 미확인 실제 모델·추론 강도는 임의 필드로 가정하지 않고 `UNCONFIRMED`로 구분한다.
 - **공유 감독 장부와 Cloud-Only**: `scripts/antigravity_cloud_supervisor.py`는 기존 `cloud_supervisor_state.py`의 SQLite 장부·OS 잠금·권한 세대·`job`·`effect` 테이블을 공유해 공급자 간 이슈·소유 경로 중복과 동시 자동 예약을 차단한다. `--remote-agent --print` 미지원 제약을 준수해 비대화형 우회나 로컬 개발 워커 자동 실행을 금지하고, `agy usage --json` 기반 운영 모드(`NORMAL`/`CONSERVE`/`CRITICAL`/`UNKNOWN`)와 선택 플러그인 비차단 원칙을 적용한다. 향후 전역 `agent-supervisor` 연동을 위한 최소 교환 계약은 `scripts/supervisor_provider_contract.py`에 둔다. [환경 문서](antigravity-environment.md) · [역할·라우팅](antigravity-agents.md) · [감독·사용량·플러그인](antigravity-cloud-supervisor.md)
+
+## ADR-084 · 확정 에셋의 삭제 기록과 저장소 정리 (#178)
+
+2026-12-31 채택. 채널 OWNER만 확정한 수동 업로드를 삭제한다. 에셋 행에 `FOR UPDATE`를 잡고 별도 문장으로 사용처를 다시 읽은 뒤, 삭제·정리 접수·감사를 같은 트랜잭션에서 확정한다. 행을 없애면 새 참조는 외래 키와 연결 전 확인에서 막힌다. 기존 렌더·공개 이력에서 입력을 특정할 수 없는 파일은 보존한다.
+
+V38은 정리 기록 테이블과 인덱스만 추가한다. MinIO 삭제는 커밋 뒤에 재시도할 수 있으며 수동 업로드 키만 대상으로 삼는다. 기본값이 false인 `STORAGE_FINAL_DELETE_ENABLED`를 권한 검증 후 활성화한다. 기능을 끄거나 이전 앱으로 되돌려도 DB 삭제 기록은 보관한다. [계약과 정리 절차](asset-retention-preflight.md) · [P3-42](verification-plan.md)

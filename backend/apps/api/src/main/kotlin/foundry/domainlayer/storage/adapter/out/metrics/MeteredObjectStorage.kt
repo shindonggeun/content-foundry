@@ -43,6 +43,8 @@ class MeteredObjectStorage(private val storage: ObjectStorage, private val calls
 
     override fun delete(key: TempKey) = timed(DELETE) { storage.delete(key) }
 
+    override fun deleteFinal(key: FinalKey) = timed(DELETE) { storage.deleteFinal(key) }
+
     override fun deleteUploads(channelId: UUID, assetId: UUID) = timed(DELETE_UPLOADS) { storage.deleteUploads(channelId, assetId) }
 
     /** Spring 은 빈인 이 객체만 닫는다. */

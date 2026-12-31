@@ -1,5 +1,6 @@
 package foundry
 
+import foundry.domainlayer.asset.application.service.AssetInUseException
 import foundry.domainlayer.asset.application.service.TransferLimitExceededException
 import foundry.domainlayer.asset.domain.model.AssetStateConflictException
 import foundry.domainlayer.asset.domain.model.UploadInterruptedException
@@ -108,6 +109,11 @@ class ApiExceptionHandler(private val errors: ApiErrorWriter) {
                 e.fields.map { ErrorDetail("/receipt/$it", "이 요청의 값과 맞지 않습니다") },
             )
             is JobStateConflictException -> errors.write(request, response, ErrorCode.JOB_STATE_CONFLICT)
+            is AssetInUseException -> errors.write(
+                request, response, ErrorCode.ASSET_STATE_CONFLICT,
+                e.references.map { ErrorDetail("/references/${it.kind.name}", it.id.toString()) },
+                message = e.message,
+            )
             is AssetStateConflictException ->
                 errors.write(request, response, ErrorCode.ASSET_STATE_CONFLICT, message = e.message)
             is CandidateStateConflictException ->

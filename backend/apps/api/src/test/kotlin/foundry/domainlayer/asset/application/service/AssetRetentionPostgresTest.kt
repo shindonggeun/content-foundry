@@ -4,6 +4,9 @@ import foundry.domainlayer.asset.application.port.out.AssetReference
 import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.channel.domain.model.VideoTool
+import foundry.domainlayer.content.application.service.SceneVideoLinks
+import foundry.domainlayer.content.domain.model.SceneVideo
 import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
 import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
 import foundry.domainlayer.discovery.domain.model.Claim
@@ -23,6 +26,7 @@ import foundry.support.TestUser
 import foundry.support.addAsset
 import foundry.support.addMember
 import foundry.support.addUser
+import foundry.support.assertError
 import foundry.support.audioTrack
 import foundry.support.cleared
 import foundry.support.confirmRights
@@ -32,10 +36,12 @@ import foundry.support.effect
 import foundry.support.newChannel
 import foundry.support.newTopic
 import foundry.support.trackId
+import foundry.support.whileDeleting
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.BeanFactory
@@ -105,8 +111,8 @@ class AssetRetentionPostgresTest @Autowired constructor(
         val editor = jdbc.addUser(passwords)
         jdbc.addMember(channel, editor, "EDITOR")
         val report = check.inspect(editor.actor(), channel, asset)
-        assertEquals(RetentionStatus.UNVERIFIED, report.status)
         assertEquals(emptySet<AssetReference>(), report.references)
+        assertTrue(report.eligibleForDeletion)
     }
 
     @Test
@@ -129,10 +135,22 @@ class AssetRetentionPostgresTest @Autowired constructor(
             val before = snapshot(asset)
             val report = check.inspect(owner, channel, asset)
             assertEquals(uses + AssetReference(kind, script.content), report.references)
-            assertEquals(RetentionStatus.REFERENCED, report.status)
-            assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
+            assertFalse(report.eligibleForDeletion)
             assertEquals(before, snapshot(asset))
         }
+    }
+
+    @Test
+    fun `published content without recorded input provenance protects older uploads`() {
+        val asset = jdbc.addAsset(channel, kind = "IMAGE")
+        val script = ReviewedScript(beans, owner, channel)
+        script.edit()
+        jdbc.sql("UPDATE contents SET state = 'PUBLISHED', updated_at = now() WHERE id = ?")
+            .param(script.content).update()
+
+        val report = check.inspect(owner, channel, asset)
+        assertEquals(setOf(AssetReference(AssetReferenceKind.APPROVED_MEDIA_UNVERIFIED, script.content)), report.references)
+        assertFalse(report.eligibleForDeletion)
     }
 
     @Test
@@ -149,7 +167,7 @@ class AssetRetentionPostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `a claim source version sharing an asset UUID is not a file reference or permission to delete`() {
+    fun `a claim source version sharing an asset UUID is not a file reference`() {
         val other = jdbc.addAsset(channel, kind = "IMAGE")
         val evidence = jdbc.addAsset(channel, kind = "IMAGE")
         val track = createAudioTrack(port, session, channel, jdbc.addAsset(channel)).audioTrack(201).trackId
@@ -164,14 +182,9 @@ class AssetRetentionPostgresTest @Autowired constructor(
         transactions.executeWithoutResult {
             val linked = check.recheck(owner, channel, evidence)
             assertEquals(setOf(rights), linked.references)
-            assertEquals(RetentionStatus.REFERENCED, linked.status)
             assertFalse(linked.eligibleForDeletion)
 
-            val unknown = check.recheck(owner, channel, other)
-            assertEquals(emptySet<AssetReference>(), unknown.references)
-            assertEquals(RetentionStatus.UNVERIFIED, unknown.status)
-            assertEquals(UnverifiedReference.entries.toSet(), unknown.unverified)
-            assertFalse(unknown.eligibleForDeletion)
+            assertTrue(check.recheck(owner, channel, other).eligibleForDeletion)
         }
     }
 
@@ -188,7 +201,6 @@ class AssetRetentionPostgresTest @Autowired constructor(
             second = { check.recheck(owner, channel, asset) },
         )
         assertEquals(setOf(reference), report.references)
-        assertEquals(RetentionStatus.REFERENCED, report.status)
         assertFalse(report.eligibleForDeletion)
         assertEquals(setOf(reference), check.inspect(owner, channel, asset).references)
     }
@@ -202,10 +214,7 @@ class AssetRetentionPostgresTest @Autowired constructor(
 
         afterCommit(
             first = {
-                val report = check.recheck(owner, channel, asset)
-                assertEquals(emptySet<AssetReference>(), report.references)
-                assertEquals(RetentionStatus.UNVERIFIED, report.status)
-                assertFalse(report.eligibleForDeletion)
+                assertTrue(check.recheck(owner, channel, asset).eligibleForDeletion)
             },
             second = { writer.save(pack, emptyList(), listOf(link)) },
         )
@@ -274,27 +283,53 @@ class AssetRetentionPostgresTest @Autowired constructor(
             first = { insertVideos(asset, revision.id) },
             second = { check.recheck(owner, channel, asset) },
         )
-        assertEquals(RetentionStatus.REFERENCED, report.status)
         assertEquals(2, report.references.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
         assertFalse(report.eligibleForDeletion)
     }
 
     @Test
-    fun `recheck holds the ready asset until the caller commits even when references are unverified`() {
+    fun `recheck holds the ready asset until the caller commits`() {
         val revision = ReviewedScript(beans, owner, channel).edit()
         val asset = readyVideo()
         afterCommit(
             first = {
-                val report = check.recheck(owner, channel, asset)
-                assertEquals(RetentionStatus.UNVERIFIED, report.status)
-                assertEquals(UnverifiedReference.entries.toSet(), report.unverified)
-                assertEquals(emptySet<AssetReference>(), report.references)
-                assertFalse(report.eligibleForDeletion)
+                assertTrue(check.recheck(owner, channel, asset).eligibleForDeletion)
             },
             second = { insertVideos(asset, revision.id) },
         )
         val report = check.inspect(owner, channel, asset)
         assertEquals(2, report.references.count { it.kind == AssetReferenceKind.SCENE_VIDEO })
+    }
+
+    /** 파일을 먼저 지우면 뒤의 연결은 기다렸다가 없는 파일로 거절된다. 500 도, 깨진 연결도 남지 않는다. */
+    @Test
+    fun `links started while the file is being deleted are refused as a missing file`() {
+        val script = ReviewedScript(beans, owner, channel)
+        val revision = script.edit()
+        val scene = jdbc.sql("SELECT id FROM scenes WHERE revision_id = ? ORDER BY seq LIMIT 1").param(revision.id)
+            .query(UUID::class.java).single()
+        val video = readyVideo()
+        val links = beans.getBean(SceneVideoLinks::class.java)
+        whileDeleting("assets", video) {
+            assertThrows(ResourceNotFoundException::class.java) {
+                links.change(
+                    owner, revision.id, scene, script.version,
+                    SceneVideo(video, VideoTool.MUSE, false, 720, 1280, 10_000), "trace",
+                )
+            }
+        }
+        assertEquals(0, jdbc.count("scene_videos WHERE channel_id = ?", channel))
+
+        val sound = jdbc.addAsset(channel)
+        val refused = whileDeleting("assets", sound) { createAudioTrack(port, session, channel, sound) }
+        assertError(422, "UNPROCESSABLE_REQUEST", refused, "/assetId")
+        assertEquals(0, jdbc.count("audio_tracks WHERE channel_id = ?", channel))
+
+        val track = createAudioTrack(port, session, channel, jdbc.addAsset(channel)).audioTrack(201).trackId
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        val rights = whileDeleting("assets", evidence) { confirmRights(port, session, track, cleared(evidence)) }
+        assertError(422, "UNPROCESSABLE_REQUEST", rights, "/evidenceAssetId")
+        assertEquals(0, jdbc.count("audio_track_rights WHERE channel_id = ?", channel))
     }
 
     /** 앞 트랜잭션이 뒤 연결의 실제 차단자임을 확인한 뒤에만 커밋한다. */

@@ -23,7 +23,7 @@ interface AudioTrackStore {
     /** 트랙의 파일을 트랜잭션이 끝날 때까지 잠그고 읽는다. 이 채널의 트랙이 아니면 null. */
     fun lock(channelId: UUID, trackId: UUID): AudioTrack?
 
-    /** 이 채널의 확정한 이미지이고 시험용(MOCK) 이 아니면 true. */
+    /** 이 채널의 확정한 이미지이고 시험용(MOCK) 이 아니면 true. 트랜잭션이 끝날 때까지 지울 수 없게 잠근다. */
     fun isEvidence(channelId: UUID, assetId: UUID): Boolean
 
     /**

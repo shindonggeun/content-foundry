@@ -10,7 +10,7 @@ import java.io.InputStream
 import java.time.Duration
 import java.util.UUID
 
-/** 비공개 파일 저장소. 오래 걸리므로 DB 트랜잭션 밖에서 부른다. 최종 위치를 지우는 메서드는 두지 않는다. */
+/** 비공개 파일 저장소. 오래 걸리므로 DB 트랜잭션 밖에서 부른다. */
 interface ObjectStorage {
     /** false 면 설정이 없어 모든 호출이 [StorageUnavailableException] 이다. */
     val enabled: Boolean
@@ -35,6 +35,11 @@ interface ObjectStorage {
 
     /** 이미 없어도 성공이다. */
     fun delete(key: TempKey)
+
+    /** DB에 삭제를 기록한 확정 파일만 정리한다. 이미 없어도 성공이다. */
+    fun deleteFinal(key: FinalKey) {
+        throw StorageUnavailableException("확정 파일 삭제를 지원하지 않습니다")
+    }
 
     /** [TempKey.prefix] 아래를 모두 지운다. */
     fun deleteUploads(channelId: UUID, assetId: UUID)

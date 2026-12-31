@@ -2211,6 +2211,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/InternalError' }
 
+    delete:
+      operationId: deleteAsset
+      tags: [assets]
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      summary: 사용하지 않는 수동 업로드 삭제
+      description: >
+        채널 OWNER가 확정한 수동 업로드를 삭제한다. 삭제를 DB에 먼저 기록해 목록과 용량 집계에서 빼고
+        실제 파일은 나중에 지운다. 사용 중이거나 과거 승인·합성에서 사용 여부를 확인할 수 없으면 거절한다.
+        409의 details는 확인된 사용처 또는 보존 사유를 담는다. 파일이 이미 삭제됐으면 404를 반환한다.
+      x-phase: P3
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '204': { description: 삭제 기록과 감사 기록을 저장함 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: 사용처 또는 보존 사유가 있거나 삭제할 수 있는 수동 업로드가 아님 (ASSET_STATE_CONFLICT)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+
   /api/v1/assets/{assetId}/content:
     put:
       operationId: uploadAssetContent

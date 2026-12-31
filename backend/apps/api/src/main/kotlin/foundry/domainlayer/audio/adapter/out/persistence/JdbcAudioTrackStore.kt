@@ -52,6 +52,7 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
                 SELECT :id, channel_id, id, :kind, :title, :mood, :bpm, :loudnessLufs, :effectPurpose
                 FROM assets
                 WHERE id = :assetId AND channel_id = :channelId AND kind = 'AUDIO' AND status = 'READY'
+                FOR KEY SHARE
                 ON CONFLICT (asset_id) DO NOTHING
                 RETURNING *
             )
@@ -129,11 +130,13 @@ class JdbcAudioTrackStore(private val jdbc: JdbcClient) : AudioTrackStore {
         return find(trackId)
     }
 
-    override fun isEvidence(channelId: UUID, assetId: UUID): Boolean = exists(
-        "SELECT 1 FROM assets " +
-            "WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY' AND source_mode <> 'MOCK'",
-        channelId, assetId,
-    )
+    override fun isEvidence(channelId: UUID, assetId: UUID): Boolean = jdbc.sql(
+        """
+        SELECT id FROM assets
+        WHERE channel_id = ? AND id = ? AND kind = 'IMAGE' AND status = 'READY' AND source_mode <> 'MOCK'
+        FOR KEY SHARE
+        """,
+    ).params(channelId, assetId).query(UUID::class.java).optional().isPresent
 
     /** 앞 트랜잭션을 기다렸으면 `now()` 는 앞 기록보다 이르다. 만료와 기록 시각은 잠근 뒤의 시각 하나로 정한다. */
     override fun appendRights(track: AudioTrack, rights: NewRights, actorId: UUID): AudioTrack? {
