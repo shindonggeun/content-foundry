@@ -42,6 +42,7 @@ const events: Record<string, string> = {
   CONTENT_CREATED: '콘텐츠 생성', CONTENT_REVISION_CREATED: '대본 저장',
   REVISION_CLAIMS_SAVED: '주장 연결 저장', SCRIPT_REVIEW_REQUESTED: '대본 검수 요청',
   SCRIPT_APPROVED: '대본 승인', SCRIPT_REAPPROVED: '대본 재승인', SCRIPT_REJECTED: '대본 반려',
+  FINAL_VIDEO_APPROVED: '완성본 승인', FINAL_VIDEO_REJECTED: '완성본 반려',
 };
 
 export function History({ current, onCopy, onDenied }: { current: Revision; onDenied: () => void; onCopy?: (revision: Revision) => void }) {

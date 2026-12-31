@@ -10,6 +10,7 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
   const draft = `/channels/conversations?id=${channelId}&draft=1&content=${contentId}`;
   const check = (step: Step, note: string): Guide => ({ step, note, label: '작업 내역 확인', href: jobs });
   const making = { step: '영상 제작 중' as const, label: '진행 상황 확인', href: `/contents/first-review?id=${contentId}#approval` };
+  const reviewing = { step: '영상 검수' as const, href: `/contents/final-review?id=${contentId}` };
   switch (state) {
     case 'DRAFT':
     case 'RESEARCH_READY':
@@ -35,8 +36,10 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
     case 'RENDERING':
       return { ...making, note: '장면을 한 편의 영상으로 합치는 단계입니다. 합성이 멈춰도 이 상태로 남으니 진행 상황을 확인하세요.' };
     case 'REVIEW_REQUIRED':
-      return check('영상 검수', '완성된 영상을 확인할 차례입니다. 영상 검수 화면은 아직 제공되지 않습니다. 먼저 제작 결과를 확인하세요.');
+      return { ...reviewing, label: '완성본 확인하기', note: '완성된 영상을 확인할 차례입니다. 끝까지 보고 승인하거나 반려하세요.' };
     case 'APPROVED':
+      // 권리나 근거가 바뀌면 상태는 그대로인데 승인이 끝난다
+      return { ...reviewing, label: '승인 상태 확인하기', note: '완성본을 승인한 영상입니다. 그 뒤 권리나 근거가 바뀌면 승인이 끝나니 아직 유효한지 확인하세요. 업로드와 공개는 아직 할 수 없습니다.' };
     case 'UPLOAD_PRIVATE_PENDING':
     case 'PRIVATE_UPLOADED':
     case 'PUBLISH_APPROVAL_REQUIRED':

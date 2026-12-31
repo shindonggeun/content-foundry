@@ -185,7 +185,7 @@ for (const width of [360, 1280]) {
         ['RENDERING', '한 편의 영상으로 합치는 단계', `/contents/first-review?id=${id}#approval`],
         ['BLOCKED', '차단 사유와 오류 코드', jobs],
         ['CORRECTION_REQUIRED', '관리자에게 수정할 부분', jobs],
-        ['REVIEW_REQUIRED', '영상 검수 화면은 아직 제공되지 않습니다', jobs],
+        ['REVIEW_REQUIRED', '끝까지 보고 승인하거나 반려하세요', `/contents/final-review?id=${id}`],
       ]) {
         state = value;
         await page.goto(`/contents/view?id=${id}`);

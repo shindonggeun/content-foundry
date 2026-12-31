@@ -1483,7 +1483,8 @@ test('진행 중이면 작업 하나만 다시 읽어 바뀐 상태를 보이고
   Object.assign(server, { state: 'REVIEW_REQUIRED', jobs: [render(1, 'SUCCEEDED')] });
   await tick();
   await waitFor(() => expect(line()).toBe('완성본이 있습니다'));
-  screen.getByText('완성본이 있고 2차 확인을 기다립니다. 완성본을 보는 화면은 아직 없습니다.');
+  screen.getByText('완성본이 있고 2차 확인을 기다립니다.');
+  expect(screen.getByRole('link', { name: '2차 확인 열기' }).getAttribute('href')).toBe(`/contents/final-review?id=${CONTENT_ID}`);
   expect(screen.queryByText(/바뀐 것/)).toBeNull();
   const asked = api.callsTo(JOB).length;
   await tick();
