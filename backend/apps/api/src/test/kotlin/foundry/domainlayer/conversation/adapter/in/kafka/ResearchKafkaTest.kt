@@ -64,6 +64,8 @@ class ResearchKafkaTest @Autowired constructor(
 
     @Test
     fun `a research job waits for a worker told to run it`() {
+        // 한 번 다시 써야 확인된다. 다시 쓰기는 도구 없이 묻는다
+        text.answer = { done(researchAnswer(relation = "CONTEXT")) }
         val job = start()
         startRole(env, "orchestrator", *FAST).use {
             startRole(env, "worker", text = text).use { eventually { workflow.outboxStatus(workflow.eventId(job)) == "SENT" } }
@@ -75,7 +77,7 @@ class ResearchKafkaTest @Autowired constructor(
         // 회차까지 저장했고 다음 단계를 실행할 코드가 없다
         assertEquals("RESEARCH_STAGE_UNSUPPORTED", workflow.jobRow(job)["last_error_code"].asString())
         assertEquals("DRAFT" to 1, row(job).let { it["stage"] to it["research_revision"] })
-        assertEquals(1 to 1, text.questions to workflow.attempts(job))
+        assertEquals(Triple(1, 1, 1), Triple(text.questions - text.rewrites.size, text.rewrites.size, workflow.attempts(job)))
     }
 
     /** P3-52. 정지한 채널의 명령은 묻지 않고 보류하고, 재개하면 한 번만 실행한다. 첫 실행이어도 generation 은 1이 아니다. */
