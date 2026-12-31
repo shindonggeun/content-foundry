@@ -5,13 +5,29 @@ import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.LockedJob
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.job.domain.model.ProductionPausePolicy
 import foundry.domainlayer.job.domain.model.ProductionStep
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import java.util.UUID
 
 class ProductionPauseAcceptanceTest {
+    @Test
+    fun `only global and matching channel pauses block a start without a selected provider`() {
+        val channel = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val local = ProductionPause.Channel(channel)
+        val independent = setOf(ProductionPause.Provider("FAKE"), ProductionPause.Publication)
+        ProductionPausePolicy(independent).requireJobStart(channel)
+        val paused = ProductionPausePolicy(independent + local)
+        paused.requireJobStart(other)
+        assertThrows(JobStateConflictException::class.java) { paused.requireJobStart(channel) }
+        val global = ProductionPausePolicy(setOf(ProductionPause.Global))
+        assertThrows(JobStateConflictException::class.java) { global.requireJobStart(other) }
+    }
+
     @Test
     fun `an empty pause list cannot make finished or unresolved jobs eligible again`() {
         val channel = UUID.randomUUID()

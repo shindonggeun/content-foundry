@@ -3,14 +3,49 @@ package foundry.domainlayer.job.application.service
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.job.application.port.out.InboxStore
 import foundry.domainlayer.job.application.port.out.JobStore
+import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.domain.model.AcceptResult
+import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.IgnoreReason
+import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobCommand
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.LockedJob
+import foundry.domainlayer.job.domain.model.NewJob
+import foundry.domainlayer.job.domain.model.ProductionPausePolicy
+import foundry.domainlayer.job.domain.model.ProductionStep
+import org.springframework.context.annotation.Primary
+import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
 import java.util.UUID
+
+/** 수동·예약 접수와 worker가 같은 저장소를 사용한다. 기존 작업의 조회·종료·회수는 정지로 막지 않는다. */
+@Primary
+@Service
+internal class PauseAwareJobStore(
+    private val delegate: JobStore,
+    private val pauses: ProductionPauseStore,
+) : JobStore by delegate {
+    override fun insertReady(job: NewJob): Job {
+        pauses.lockStart(job.channelId).requireJobStart(job.channelId)
+        return delegate.insertReady(job)
+    }
+
+    override fun startAttempt(
+        jobId: UUID, generation: Int, workerId: String, leaseTtl: Duration, commandEventId: UUID,
+    ): AcceptedJob {
+        // 유효성 판정과 중복 검사를 통과한 명령만 여기 온다. 정지면 inbox까지 롤백해 ACK 없이 다시 받는다.
+        val channelId = checkNotNull(delegate.lock(jobId)).channelId
+        pauses.lockStart(channelId).requireJobStart(channelId)
+        return delegate.startAttempt(jobId, generation, workerId, leaseTtl, commandEventId)
+    }
+}
+
+/** 현 작업 종류는 시작할 때 공급사를 정하지 않는다. 실제 공급사는 제출 직전에 별도로 검사한다. */
+internal fun ProductionPausePolicy.requireJobStart(channelId: UUID) {
+    if (blockers(channelId, ProductionStep.Start()).isNotEmpty()) throw JobStateConflictException()
+}
 
 /** 명령의 수락. inbox, lease, attempt 를 함께 커밋한다. 호출자는 이 메서드가 돌아온 뒤에 offset 을 확정한다. */
 @Transactional

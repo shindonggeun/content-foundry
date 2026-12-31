@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.ConnectionHolder
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate
@@ -40,6 +41,16 @@ class JdbcProductionPauseStore(
             else -> error("알 수 없는 정지 범위: $kind")
         }
     }.list().toSet()
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun lockStart(channelId: UUID): ProductionPausePolicy {
+        for (scope in listOf(ProductionPause.Global, ProductionPause.Channel(channelId))) {
+            jdbc.sql("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))")
+                .param(scope.lockKey()).query { _, _ -> Unit }.single()
+        }
+        // 잠금을 기다린 동안 커밋된 정지까지 보도록 별도 문장으로 읽는다.
+        return ProductionPausePolicy(active())
+    }
 
     private fun channelOf(client: JdbcClient, jobId: UUID): UUID? =
         client.sql("SELECT channel_id FROM jobs WHERE id = ?")
