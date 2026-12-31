@@ -50,16 +50,16 @@ async function open(page: Page) {
       topic: { topicId, title: '한글은 누가 만들었나', status: 'TRIAGED' },
       currentRevision: { revisionId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at },
     } });
-    if (path === `/topics/${topicId}/research`) return route.fulfill({ json: { topicId, latestRevision: 4, research: null,
-      lastDecision: { approvalId: evidenceId, researchRevision: 4, decision: 'APPROVE', decidedAt: '2026-10-31T00:00:00Z' } } });
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
       revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', sceneCount: 1, authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes: [scene] } });
     if (path === `/revisions/${revisionId}/script-approvals`) return route.fulfill({ json: { items: [], effectiveApprovalId: evidenceId, reapproval: null } });
     if (path === `/contents/${contentId}/first-review`) {
       reviews.push(path);
+      const [last] = server.jobs;
       return route.fulfill({ json: {
-        topic: target(topicId, 1, 'a'), evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c'), production: target(revisionId, 3, 'd'),
-        productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [],
+        topic: { ...target(topicId, 1, 'a'), title: '한글은 누가 만들었나', brief: null }, evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c'), production: target(revisionId, 3, 'd'),
+        productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], acceptanceEnabled: true,
+        currentProduction: last ? { productionId, productionNo: 1, valid: true, finished: server.state === 'REVIEW_REQUIRED', jobId: last.jobId, jobStatus: last.status } : null,
         scenes: [{ sceneId: 'scene-1', sceneNo: 1, assetId: clip, voiceChecked: true, tool: 'MUSE', visibleWatermark: false }],
       } });
     }

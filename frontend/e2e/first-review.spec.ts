@@ -14,11 +14,11 @@ const scenes = [1, 2, 3].map((seq) => ({
 }));
 const LABEL = '1차 확인 승인하고 제작 시작';
 
-/** 접수를 서버처럼 한다. lost 는 저장한 뒤 응답을 잃은 것이고, off 는 접수를 켜지 않은 것이다. */
+/** 접수를 서버처럼 한다. lost 는 저장한 뒤 응답을 잃은 것이고, off 는 접수를 켜지 않은 것, stopped 는 제작을 멈춘 것이다. */
 async function open(page: Page) {
   const server = {
-    state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as object[], off: false, lost: false,
-    broken: '', evidenceAt: '2026-10-31T00:00:00Z', problems: [] as { sceneNo: number | null; reason: string }[],
+    state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as { jobId: string; status: string; [name: string]: unknown }[], off: false, stopped: false, lost: false,
+    broken: '', valid: true, problems: [] as { sceneNo: number | null; reason: string }[],
   };
   const sent: { key: string | undefined; body: Record<string, unknown> }[] = [];
   const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved = server.approved) => (
@@ -44,22 +44,21 @@ async function open(page: Page) {
       topic: { topicId, title: `한글은 누가 만들었나 ${long}`, status: 'TRIAGED' },
       currentRevision: { revisionId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at },
     } });
-    if (path === `/topics/${topicId}/research`) return route.fulfill({ json: { topicId, latestRevision: 4, research: null,
-      lastDecision: { approvalId: evidenceId, researchRevision: 4, decision: 'APPROVE', decidedAt: server.evidenceAt } } });
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
       revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
     if (path === `/contents/${contentId}/first-review`) return route.fulfill({ json: {
-      topic: target(topicId, 1, hash('a')), evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c')),
+      topic: { ...target(topicId, 1, hash('a')), title: `한글은 누가 만들었나 ${long}`, brief: `글자를 만든 사람을 다룹니다.\n${long}` }, evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c')),
       production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
       scenes: scenes.map(({ sceneId, seq }, index) => ({
         sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0 })),
-      problems: server.problems,
+      problems: server.problems, acceptanceEnabled: !server.off,
+      currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status } : null,
     } });
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
       const body = request.postDataJSON();
       sent.push({ key: request.headers()['idempotency-key'], body });
       if (body.productionHash !== server.production) return fail(409, 'APPROVAL_STALE');
-      if (server.off) return fail(409, 'JOB_STATE_CONFLICT');
+      if (server.off || server.stopped) return fail(409, 'JOB_STATE_CONFLICT');
       const jobId = randomUUID();
       server.jobs.unshift({ jobId, channelId, topicId: null, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
         actions: { retry: { allowed: false, reasonCode: null }, cancel: { allowed: false, reasonCode: null } }, attempts: [], dispatchGeneration: 1,
@@ -95,6 +94,7 @@ for (const width of [360, 1280]) {
     const { server, sent } = await open(page);
     await page.goto(`/contents/first-review?id=${contentId}`);
     await expect(approve(page)).toBeVisible();
+    await expect(page.getByRole('region', { name: '주제' })).toContainText('글자를 만든 사람을 다룹니다.');
     for (const sceneNo of [1, 2, 3]) {
       await expect(page.locator(`#scene-${sceneNo}`)).toContainText(`장면 ${sceneNo}의 내레이션`);
       await play(page, sceneNo);
@@ -109,7 +109,6 @@ for (const width of [360, 1280]) {
     const confirmation = page.getByRole('group', { name: `${LABEL} 확인` });
     await expect(confirmation).toBeFocused();
     await expect(confirmation).toContainText('대본에 제작 설정 버전 7번');
-    await expect(confirmation).toContainText('설명은 이 화면에서 보지 못한 채 승인됩니다');
     await fits(page);
     await approve(page).dblclick();
     await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
@@ -123,9 +122,9 @@ for (const width of [360, 1280]) {
     await expect(area(page)).toContainText('합성 작업 · 실행 대기');
     await expect(approve(page)).toHaveCount(0);
 
-    server.evidenceAt = '2026-11-02T00:00:00Z';
+    server.valid = false;
     await page.reload();
-    await expect(area(page)).toContainText('접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다');
+    await expect(area(page)).toContainText('접수한 뒤 내용이나 승인이 바뀌어 앞의 제작은 쓸 수 없습니다');
     await approve(page).click();
     await expect(page.getByRole('group', { name: `${LABEL} 확인` })).toContainText('끝나지 않은 앞의 작업이 있으면 취소되고');
     await fits(page);
@@ -158,19 +157,25 @@ for (const width of [360, 1280]) {
     expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e') }]);
   });
 
-  test(`접수가 꺼져 있으면 저장된 것이 없다고 하고 같은 요청으로 다시 보낸다 (${width}px)`, async ({ page }) => {
+  test(`접수가 꺼져 있으면 누르기 전에 알리고, 제작을 멈췄으면 거절된 뒤 같은 요청으로 다시 보낸다 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     const { server, sent } = await open(page);
     server.off = true;
     await page.goto(`/contents/first-review?id=${contentId}`);
+    await expect(area(page)).toContainText('이 환경은 아직 접수를 켜지 않아 승인해도 접수되지 않습니다.');
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+    Object.assign(server, { off: false, stopped: true });
+    await area(page).getByRole('button', { name: '다시 읽기' }).click();
     await approve(page).click();
+    await expect(area(page)).not.toContainText('접수를 켜지 않아');
     await approve(page).click();
     await expect(area(page)).toContainText('이번 승인으로 저장된 것은 없습니다.');
-    await expect(area(page)).toContainText('제작을 멈췄거나, 이 환경이 아직 접수를 켜지 않았습니다');
+    await expect(area(page)).toContainText('관리자가 제작을 멈춰 두어 지금은 접수할 수 없습니다');
     await expect(area(page)).toBeFocused();
     await expect(page.getByRole('group', { name: `${LABEL} 확인` })).toHaveCount(0);
     await fits(page);
-    server.off = false;
+    server.stopped = false;
     await approve(page).click();
     await approve(page).click();
     await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');

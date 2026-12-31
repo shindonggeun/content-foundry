@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useEffectEvent, useState } from 'react';
-import type { ContentState } from '@/api/contents';
 import { blockReason, denied, getJob, type Job } from '@/api/jobs';
 import { localTime } from '@/components/file-parts';
 import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
+import { STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { MOVING, standingOf, type Read } from './first-review-data';
+import { lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
 import { statuses } from './progress';
 
 /** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
@@ -48,18 +48,14 @@ export const RENDER_REASONS: Record<string, Reason> = {
 /** 자동 제작을 정지해 시작하지 않은 작업의 코드. 오류가 아니다. */
 const HELD = 'PRODUCTION_HELD';
 
-const BEFORE: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY', 'AWAITING_SCRIPT_REVIEW', 'ASSETS_PENDING'];
-
-/** 작업이 지금 내용의 것인지. CHANGED 면 그대로는 완성되지 않아 재시도할 것이 없다. */
+/** 작업이 지금 내용의 것인지. 지금 제작의 값은 그 제작의 마지막 작업에만 쓴다. 1차 확인을 읽을 수 없으면 유효한지 단정하지 않는다. */
 function fitOf(job: Job, read: Read | null) {
   if (!read) return 'UNKNOWN';
-  const { content: { state, currentRevision }, render, refusal, target } = read;
-  if (render && render.jobId !== job.jobId) return 'NEWER';
-  if (BEFORE.includes(state) || refusal?.code === 'APPROVAL_STALE' || currentRevision?.revisionId !== job.revisionId) return 'CHANGED';
-  if (!target) return 'UNKNOWN';
-  const { topic, evidence, script, production, problems } = target.review;
-  return standingOf(read) ??
-    (problems.length > 0 || [topic, evidence, script, production].some(({ approvalId }) => approvalId === null) ? 'CHANGED' : null);
+  const last = lastJobOf(read);
+  if (last && last !== job.jobId) return 'NEWER';
+  // 제작은 대본의 버전에 묶여, 새 버전이 되면 1차 확인을 읽을 수 없어도 앞의 제작을 쓸 수 없다
+  if (read.content.currentRevision?.revisionId !== job.revisionId) return 'STALE';
+  return standingOf(read) ?? 'UNKNOWN';
 }
 
 type Props = {
@@ -73,31 +69,30 @@ type Props = {
   onJobPage?: boolean;
 };
 
-/** 합성 작업의 상태, 멈춘 이유와 할 일. 완성됐는지는 작업의 상태가 아니라 콘텐츠의 상태로 말한다. */
+/** 합성 작업의 상태, 멈춘 이유와 할 일. 완성됐는지는 작업의 상태보다 제작에 완성본이 있는지로 말한다. */
 export function RenderProgress(props: Props) {
   const { job, read, stale, onJobPage = false } = props;
   const { status, lastErrorCode, attempts, contentId } = job;
   const fit = read === undefined ? null : fitOf(job, read);
   // 끝난 작업은 콘텐츠를 읽기 전에 완성본이 있는지, 지난 제작인지 단정하지 않는다
   const loading = read === undefined && !MOVING.includes(status);
-  const made = !loading && (status === 'SUCCEEDED' || (read?.render?.jobId === job.jobId && read.content.state === 'REVIEW_REQUIRED'));
+  const current = read?.target?.review.currentProduction;
+  const made = !loading && (status === 'SUCCEEDED' || (current?.jobId === job.jobId && current.finished));
   const attempt = attempts.at(-1);
   const waitsAgain = status === 'READY' && attempt !== undefined;
   // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
   const code = !made && lastErrorCode !== HELD && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
-  const { lines, scenes } = explain(props, fit, made, loading);
+  const { title, lines, scenes } = explain(props, fit, made, loading);
   const name = statuses[status] ?? status;
   return (
     <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-4 wrap-anywhere">
       {stale && <p className="text-danger">작업의 지금 상태를 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.</p>}
       {/* 상태가 바뀔 때만 글이 바뀌어 한 번만 낭독된다 */}
       <p role="status" className="font-semibold">
-        {fit === 'STALE' ? '앞의 제작을 쓸 수 없습니다'
-          : made ? (fit === 'NEWER' ? '앞 제작의 완성본이 있습니다' : '완성본이 있습니다')
-          : `합성 작업 · ${loading ? '결과 확인 중' : name}`}
+        {title ?? (made ? (fit === 'NEWER' ? '앞 제작의 완성본이 있습니다' : '완성본이 있습니다') : `합성 작업 · ${loading ? '결과 확인 중' : name}`)}
       </p>
       <Meta items={[
-        (fit === 'STALE' || made) && !onJobPage && status !== 'SUCCEEDED' && fit !== 'FINISHED' && `작업 상태 ${name}`,
+        (title || made) && !onJobPage && status !== 'SUCCEEDED' && fit !== 'FINISHED' && `작업 상태 ${name}`,
         `접수 ${localTime(job.createdAt)}`,
         status === 'RUNNING' && attempt && `${attempt.attemptNo}번째 시도`,
         status === 'RUNNING' && attempt && `시작 ${localTime(attempt.startedAt)}`,
@@ -108,7 +103,7 @@ export function RenderProgress(props: Props) {
       ]} />
       {lines.map((line) => line && <p key={line}>{line}</p>)}
       {scenes && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
-      {fit === 'NEWER' && <Link href={`/jobs/view?id=${read!.render!.jobId}`} className={button}>새 합성 작업 보기</Link>}
+      {fit === 'NEWER' && <Link href={`/jobs/view?id=${lastJobOf(read!)}`} className={button}>새 합성 작업 보기</Link>}
       {onJobPage && contentId && <Link href={`/contents/first-review?id=${contentId}#approval`} className={button}>1차 확인 열기</Link>}
     </div>
   );
@@ -116,7 +111,9 @@ export function RenderProgress(props: Props) {
 
 const NO_SCREEN = '완성본을 보는 화면은 아직 없습니다.';
 
-function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<typeof fitOf>, made: boolean, loading: boolean): { lines: (string | false)[]; scenes?: boolean } {
+type Explained = { title?: string; lines: (string | false)[]; scenes?: boolean };
+
+function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<typeof fitOf> | null, made: boolean, loading: boolean): Explained {
   const { status, lastErrorCode, nextRunAt } = job;
   const moving = MOVING.includes(status);
   const stopped = status === 'FAILED' || status === 'BLOCKED';
@@ -129,8 +126,10 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const shut = (archived || !!read?.content.archivedAt || retryBlock === 'TARGET_ARCHIVED') && '보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.';
   /** 바로 접수할 수 없으면 먼저 할 일을 말한다. */
   const again = (when = '') => shut ||
-    (read?.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
-      : read && (!read.target || read.target.review.problems.length > 0) ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
+    (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
+      : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
+      : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
+      : !read.target.review.acceptanceEnabled ? '이 환경은 아직 접수를 켜지 않아 지금은 다시 접수할 수 없습니다.'
       : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {
@@ -140,24 +139,25 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
       `이 작업 뒤에 새로 접수한 합성 작업이 있습니다.${status === 'FAILED' ? ' 이 작업은 재시도해도 완성본을 새로 만들지 않고 물러납니다.' : ''}`,
     ] };
   }
-  if (fit === 'STALE') {
-    return { lines: [
-      '접수한 뒤 근거를 다시 승인해 앞의 제작은 쓸 수 없습니다. 다시 접수하면 새 작업이 생깁니다.',
-      moving && '지금 작업은 완성본을 저장하지 않습니다. 합성이 끝날 때까지 진행 중으로 보일 수 있습니다.',
-      made && '이미 만든 완성본도 지금 내용의 것이 아닙니다.',
-      (onJobPage || !!shut) && again(),
+  const replaced = fit === 'STALE' || fit === 'RETURNED';
+  if (replaced && (made || moving)) {
+    return { title: '앞의 제작을 쓸 수 없습니다', lines: [
+      fit === 'STALE' ? '접수한 뒤 내용이나 승인이 바뀌어 앞의 제작은 쓸 수 없습니다.'
+        : `접수한 뒤 콘텐츠가 ‘${STATES.ASSETS_PENDING.name}’으로 돌아와 앞의 제작을 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸을 때 그렇습니다.`,
+      made ? '이미 만든 완성본은 지금 승인에 쓰지 않습니다.' : '지금 작업은 완성본을 저장하지 않습니다. 합성이 끝날 때까지 진행 중으로 보일 수 있습니다.',
+      again(),
     ] };
   }
   if (made) {
-    const after = !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.';
-    if (fit === 'CHANGED') return { lines: ['완성본을 만든 뒤 내용이나 승인이 바뀌었습니다.', again('지금 내용의 완성본이 필요하면 ')] };
-    if (fit === 'FINISHED') return { lines: [`완성본이 있고 2차 확인을 기다립니다. ${NO_SCREEN}`, after] };
-    return { lines: [`지금 내용으로 만든 것인지는 확인하지 못했습니다. ${NO_SCREEN}`, after] };
+    return { lines: [
+      `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : '완성본이 있고 2차 확인을 기다립니다.'} ${NO_SCREEN}`,
+      !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.',
+    ] };
   }
   if (moving) {
-    const doubt = fit === 'CHANGED'
-      ? `접수한 뒤 내용이나 승인이 바뀌었거나 승인할 수 없는 이유가 생겼습니다. 이 작업은 완성본을 저장하지 않고 멈출 수 있습니다. ${again()}`
-      : fit === 'UNKNOWN' && '지금 내용으로 접수한 것인지 확인하지 못했습니다. 아니면 완성본을 저장하지 않고 멈춥니다.';
+    const doubt = fit === 'BLOCKED'
+      ? `접수한 뒤 승인할 수 없는 이유가 생겼습니다. 이 작업은 완성본을 저장하지 않고 멈출 수 있습니다. ${again()}`
+      : fit === 'UNKNOWN' && `지금 내용으로 접수한 것인지 확인하지 못했습니다. 아니면 완성본을 저장하지 않고 멈춥니다. ${read?.refusal ? again() : ''}`;
     switch (status) {
       case 'RUNNING': return { lines: [doubt, '완성본을 만들고 있습니다. 얼마나 남았는지는 서버가 알려 주지 않습니다.'] };
       case 'RETRY_WAIT': return { lines: [doubt, ...(lastErrorCode === HELD
@@ -165,7 +165,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
         ? ['자동 제작을 정지해 기다리는 작업입니다. 정지를 풀면 1분쯤 안에 이어서 실행합니다.']
         : [
             `직전 시도가 멈췄습니다. ${why}`,
-            `${nextRunAt ? `${localTime(nextRunAt)}에 ` : ''}자동으로 다시 실행합니다.${fit === 'CHANGED' ? '' : ' 지금 할 일은 없습니다.'} 그 시각이 한참 지나도 그대로면 서버 관리자에게 알려 주세요.`,
+            `${nextRunAt ? `${localTime(nextRunAt)}에 ` : ''}자동으로 다시 실행합니다.${doubt ? '' : ' 지금 할 일은 없습니다.'} 그 시각이 한참 지나도 그대로면 서버 관리자에게 알려 주세요.`,
           ])] };
       case 'READY': return { lines: [
         doubt, job.attempts.length > 0 && lastErrorCode !== null && lastErrorCode !== HELD && `직전 시도가 멈췄습니다. ${why}`,
@@ -178,11 +178,9 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   if (!stopped && status !== 'CANCELLED') return { lines: ['합성 작업에서는 쓰지 않는 상태입니다. 서버 관리자에게 작업 ID와 이 상태를 알려 주세요.'] };
   const cause = stopped ? why : '사람이 취소했거나 다시 접수하면서 취소됐습니다.';
   // 작업이 멈췄어도 완성본은 있을 수 있다. 모르면 다시 하라고 재촉하지 않는다
-  if (!read || (read.render === undefined && read.content.state === 'REVIEW_REQUIRED')) {
-    return { lines: [cause, '이 작업의 완성본이 이미 있는지 확인하지 못했습니다. 1차 확인에서 지금 상태를 먼저 확인하세요.'] };
-  }
+  if (fit === 'UNKNOWN') return { lines: [cause, `이 작업의 완성본이 이미 있는지 확인하지 못했습니다. ${again()}`] };
   if (!stopped) return { lines: [`${cause} 이 작업은 완성본을 만들지 않습니다.`, again('완성본이 필요하면 ')] };
-  if (fit === 'CHANGED') return { lines: [why, `지금 내용으로는 이 작업을 이어서 할 수 없습니다.${status === 'FAILED' ? ' 재시도하지 마세요.' : ''}`, again()] };
+  if (replaced || fit === 'BLOCKED') return { lines: [why, `지금 내용으로는 이 작업을 이어서 할 수 없습니다.${status === 'FAILED' ? ' 재시도하지 마세요.' : ''}`, again()] };
   if (shut) return { lines: [why, shut] };
   switch (reason?.todo) {
     case 'REACCEPT': return { lines: [why, again()] };
