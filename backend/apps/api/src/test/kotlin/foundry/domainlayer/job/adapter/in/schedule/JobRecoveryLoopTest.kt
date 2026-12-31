@@ -84,10 +84,10 @@ class JobRecoveryLoopTest {
         eventually { calls.size >= 7 }
         loop.stop()
         val seen = calls.take(3)
-        assertEquals(seen.count { it == DUE }.toDouble(), registry.get("foundry.job.retries").counter().count())
+        assertEquals(seen.count { it == DUE }.toDouble(), registry.get("foundry.job.retries").tag("job_type", "discovery_run").counter().count())
         assertEquals(
             seen.count { it == EXPIRED }.toDouble(),
-            registry.get("foundry.job.lease.reclaimed").tag("result", "ready").counter().count(),
+            registry.get("foundry.job.lease.reclaimed").tags("job_type", "discovery_run", "result", "ready").counter().count(),
         )
         val lines = output.all.lines().filter { "을 처리했습니다" in it }
         assertEquals(3, lines.size)

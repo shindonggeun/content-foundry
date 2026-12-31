@@ -179,7 +179,8 @@ class JobListPostgresTest @Autowired constructor(
                 ),
             ).query { rs, _ -> rs.getString(1) }.list().joinToString("\n")
         }.orEmpty()
-        assertTrue("using jobs_revision_created_idx" in plan, plan)
+        // 다른 테스트가 남긴 작업 수에 따라 Index Scan 이나 Bitmap Index Scan 이 된다
+        assertTrue("jobs_revision_created_idx" in plan, plan)
         assertFalse("Seq Scan on jobs" in plan, plan)
     }
 

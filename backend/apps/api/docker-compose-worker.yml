@@ -22,6 +22,8 @@ services:
       STORAGE_BUCKET: ${STORAGE_BUCKET:-}
       STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
       STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      # 받을 작업 종류. 비어 있으면 실행할 수 있는 모든 종류를 받는다
+      WORKER_TYPES: ${WORKER_TYPES:-}
     # networks 를 적지 않아 전용 기본 네트워크를 쓴다. API 는 content-foundry 네트워크에서 온 접속 주소를 믿으므로 넣지 않는다.
     # healthcheck 도 없다. 웹 서버가 없는 역할이라 기동은 로그로 확인한다
     # 구독을 작업 종류마다 최대 10초, 이어서 실행 중인 작업을 최대 20초 기다리고 연결을 정리한다.

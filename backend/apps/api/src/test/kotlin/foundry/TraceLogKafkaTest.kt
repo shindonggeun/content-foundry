@@ -80,7 +80,7 @@ class TraceLogKafkaTest @Autowired constructor(
             "INFO JobMetrics 작업의 실패를 적었습니다", "INFO JobRunner 작업의 결과를 적었습니다",
         )
         assertEquals(
-            listOf("INFO JobService 작업을 접수했습니다", published) + run,
+            listOf("INFO JobChanges 작업을 접수했습니다", published) + run,
             steps.take(7).map { it.substringBefore("니다") + "니다" },
         )
         // 재시도 뒤의 발행은 다른 프로세스의 로그와 순서가 바뀔 수 있다

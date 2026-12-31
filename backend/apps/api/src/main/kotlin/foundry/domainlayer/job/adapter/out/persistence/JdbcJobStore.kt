@@ -182,6 +182,14 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .param("jobId", jobId)
         .withAttempts().singleOrNull()
 
+    override fun find(channelId: UUID, jobId: UUID): Job? = jdbc
+        .sql("SELECT $JOB_COLUMNS FROM jobs j WHERE j.id = :jobId AND j.channel_id = :channelId AND $KNOWN_TYPE")
+        .param("jobId", jobId)
+        .param("channelId", channelId)
+        .param("types", typeNames(JobType.entries))
+        .query { rs, _ -> rs.toJob() }
+        .optional().orElse(null)
+
     override fun findByChannel(
         channelId: UUID,
         status: JobStatus?,
@@ -199,15 +207,25 @@ class JdbcJobStore(private val jdbc: JdbcClient, private val json: JsonMapper) :
         .param("limit", limit)
         .withAttempts()
 
-    override fun lock(jobId: UUID): LockedJob? = jdbc
+    override fun lock(jobId: UUID): LockedJob? = lockWhere("id = :jobId") { it.param("jobId", jobId) }
+
+    /** 상태가 다른 행은 잠그기 전에 걸러진다. 잠금을 기다렸으면 PostgreSQL 이 바뀐 행의 상태를 다시 본다. */
+    override fun lock(jobId: UUID, statuses: Collection<JobStatus>): LockedJob? =
+        lockWhere("id = :jobId AND status IN (:statuses)") {
+            it.param("jobId", jobId).param("statuses", statuses.map(JobStatus::name))
+        }
+
+    private fun lockWhere(
+        condition: String, bind: (JdbcClient.StatementSpec) -> JdbcClient.StatementSpec,
+    ): LockedJob? = jdbc
         .sql(
             """
             SELECT channel_id, type, subject_version, status, dispatch_generation, attempt, max_attempts,
                 next_run_at <= CURRENT_TIMESTAMP AS due, last_error_code, revision_id, script_approval_id
-            FROM jobs WHERE id = :jobId FOR UPDATE
+            FROM jobs WHERE $condition FOR UPDATE
             """,
         )
-        .param("jobId", jobId)
+        .let(bind)
         .query { rs, _ ->
             LockedJob(
                 channelId = rs.uuid("channel_id"),

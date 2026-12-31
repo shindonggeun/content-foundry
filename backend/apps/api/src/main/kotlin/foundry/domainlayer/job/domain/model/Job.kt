@@ -30,6 +30,9 @@ enum class JobType(
 
     /** 승인된 대본의 음성 한 줄을 사서 저장한다. */
     NARRATION_LINE("job.speech.v1", "NARRATION_LINE_REQUESTED", "speech-v1", externalEffect = true),
+
+    /** 승인한 revision 의 완성본을 합성한다. 저장은 같은 객체를 덮어쓰지 않는 자체 저장소라 다시 실행해도 된다. */
+    RENDER_FINAL("job.render.v1", "RENDER_FINAL_REQUESTED", "render-v1", externalEffect = false),
 }
 
 /**

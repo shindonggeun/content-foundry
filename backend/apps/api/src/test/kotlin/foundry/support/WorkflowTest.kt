@@ -67,7 +67,7 @@ annotation class WorkflowTest
 
 class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
-        TestPropertyValues.of(database).and("PROVIDER_MODE=fake", "KAFKA_ENV=test")
+        TestPropertyValues.of(database).and("PROVIDER_MODE=fake", "KAFKA_ENV=test", "WORKER_TYPES=")
             .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").and(NO_STORAGE).applyTo(context)
         context.withoutOwnHandlers()
     }
@@ -300,7 +300,7 @@ fun startRole(
     env: KafkaEnv, role: String, vararg args: String, handler: JobHandler? = null, provider: ProviderPort? = null,
 ): ConfigurableApplicationContext {
     val defaults = (WorkflowSettings.database + WorkflowSettings.NO_STORAGE).map { "--$it" } + listOf(
-        "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}",
+        "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}", "--WORKER_TYPES=",
         "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
         "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=",
     )
@@ -344,9 +344,11 @@ fun TestSession.startRun(port: Int, channel: UUID): UUID {
 fun eventually(condition: () -> Boolean) = await().atMost(Duration.ofSeconds(30)).until(condition)
 
 /** 받은 작업을 기록하고 [work] 를 한다. */
-class RecordingHandler(private val work: (AcceptedJob, Lease) -> Unit = { _, _ -> }) : JobHandler {
+class RecordingHandler(
+    override val type: JobType = JobType.DISCOVERY_RUN,
+    private val work: (AcceptedJob, Lease) -> Unit = { _, _ -> },
+) : JobHandler {
     val received = CopyOnWriteArrayList<AcceptedJob>()
-    override val type = JobType.DISCOVERY_RUN
 
     override fun run(job: AcceptedJob, lease: Lease) {
         received += job

@@ -11,7 +11,6 @@ import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.LockedJob
 import foundry.domainlayer.job.domain.model.NewJob
-import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ActionNotAllowedException
 import foundry.global.error.ResourceNotFoundException
@@ -19,12 +18,8 @@ import foundry.global.idempotency.IdempotentRequest
 import foundry.global.idempotency.IdempotentRequests
 import foundry.global.idempotency.RequestScope
 import foundry.global.idempotency.StoredResponse
-import foundry.global.logging.withLogContext
-import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import org.springframework.transaction.support.TransactionSynchronization
-import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.util.UUID
 
 /** 지금 상태나 generation 에서는 할 수 없는 요청이다. */
@@ -59,10 +54,10 @@ class JobService(
     private val requests: IdempotentRequests,
     private val jobs: JobStore,
     private val outbox: OutboxStore,
-    private val audit: AuditStore,
+    audit: AuditStore,
     private val externalEffect: (JobType) -> Boolean = JobType::externalEffect,
 ) {
-    private val log = LoggerFactory.getLogger(javaClass)
+    private val changes = JobChanges(jobs, outbox, audit)
 
     /**
      * 주제 발굴을 접수한다. 작업과 outbox, 감사, 멱등 기록을 함께 커밋하고 Kafka 는 부르지 않는다.
@@ -79,9 +74,8 @@ class JobService(
     ): StoredResponse {
         access.require(actor, channelId, ChannelAction.START_JOB)
         return requests.run(RequestScope(actor.userId, channelId), request) { requestId ->
-            val job = enqueue(channelId, JobType.DISCOVERY_RUN, mapOf("requestId" to requestId.toString()), traceId)
-            audit.record(AuditEvent(actor.userId, channelId, "JOB_REQUESTED", "JOB", job.id, traceId))
-            respond(job)
+            val input = mapOf("requestId" to requestId.toString())
+            respond(changes.enqueue(actor.userId, NewJob(UUID.randomUUID(), channelId, JobType.DISCOVERY_RUN, input, traceId)))
         }
     }
 
@@ -120,7 +114,9 @@ class JobService(
     ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
         if (retryReason(job.status, externalEffect(job.type)) != null) throw JobStateConflictException()
         val retried = redispatch(jobId)
-        record(actor, "JOB_RETRIED", retried, traceId, "from" to job.status, "generation" to retried.dispatchGeneration)
+        changes.record(
+            actor.userId, "JOB_RETRIED", retried, traceId, "from" to job.status, "generation" to retried.dispatchGeneration,
+        )
         respond(retried)
     }
 
@@ -130,9 +126,7 @@ class JobService(
         actor: Actor, jobId: UUID, request: IdempotentRequest, traceId: String, respond: (Job) -> StoredResponse,
     ): StoredResponse = control(actor, jobId, ChannelAction.CONTROL_JOB, request) { job ->
         val next = cancelled(job.status, externalEffect(job.type)) ?: throw JobStateConflictException()
-        val stopped = jobs.stop(jobId, job.status, next, "CANCEL_REQUESTED".takeIf { next == JobStatus.NEEDS_RECONCILIATION })
-        record(actor, "JOB_CANCELLED", stopped, traceId, "from" to job.status, "to" to next, "generation" to job.generation)
-        respond(stopped)
+        respond(changes.cancel(actor.userId, jobId, job, next, traceId))
     }
 
     /**
@@ -166,8 +160,8 @@ class JobService(
             Resolution.REDISPATCH -> redispatch(jobId)
             Resolution.ABANDON -> jobs.stop(jobId, job.status, JobStatus.CANCELLED)
         }
-        record(
-            actor, "JOB_RECONCILED", resolved, traceId,
+        changes.record(
+            actor.userId, "JOB_RECONCILED", resolved, traceId,
             "resolution" to resolution, "from" to job.status, "generation" to resolved.dispatchGeneration,
             "lastErrorCode" to job.lastErrorCode,
         )
@@ -214,48 +208,10 @@ class JobService(
     }
 
     private fun redispatch(jobId: UUID): Job = jobs.redispatch(jobId).also { outbox.appendCommand(it) }
-
-    private fun record(actor: Actor, action: String, job: Job, traceId: String, vararg details: Pair<String, Any?>) {
-        audit.record(
-            AuditEvent(
-                actor.userId, job.channelId, action, "JOB", job.id, traceId,
-                details.filter { it.second != null }.associate { (name, value) -> name to "$value" },
-            ),
-        )
-        logAfterCommit(job) {
-            log.info("사람이 작업을 바꿨습니다 action={} status={} generation={}", action, job.status, job.dispatchGeneration)
-        }
-    }
-
-    private fun enqueue(channelId: UUID, type: JobType, input: Map<String, String>, traceId: String): Job {
-        val job = jobs.insertReady(NewJob(UUID.randomUUID(), channelId, type, input, traceId))
-        outbox.appendCommand(job)
-        logAfterCommit(job) { log.info("작업을 접수했습니다 type={}", job.type) }
-        return job
-    }
-
-    /** 롤백된 변경을 했다고 남기지 않는다. 이 요청이 아니라 작업을 접수한 요청의 traceId 를 붙인다. */
-    private fun logAfterCommit(job: Job, write: () -> Unit) = TransactionSynchronizationManager.registerSynchronization(
-        object : TransactionSynchronization {
-            override fun afterCommit() = withLogContext(job.traceId, job.id, job.revision?.contentId, write)
-        },
-    )
 }
 
 private fun retryReason(status: JobStatus, externalEffect: Boolean): JobActionReason? = when (status) {
     JobStatus.NEEDS_RECONCILIATION -> JobActionReason.NEEDS_RECONCILIATION
     JobStatus.FAILED -> JobActionReason.NEEDS_RECONCILIATION.takeIf { externalEffect }
     else -> JobActionReason.JOB_STATE_CONFLICT
-}
-
-/**
- * 취소한 작업의 상태. 취소할 수 없으면 null.
- *
- * 실행 중인 외부 요청은 이미 접수됐을 수 있다. 사람이 대조할 때까지 끝난 것으로 적지 않는다.
- */
-private fun cancelled(status: JobStatus, externalEffect: Boolean): JobStatus? = when (status) {
-    JobStatus.RUNNING -> if (externalEffect) JobStatus.NEEDS_RECONCILIATION else JobStatus.CANCELLED
-    JobStatus.WAITING_DEPENDENCY, JobStatus.READY, JobStatus.RETRY_WAIT, JobStatus.AWAITING_INPUT, JobStatus.BLOCKED ->
-        JobStatus.CANCELLED
-    JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.NEEDS_RECONCILIATION -> null
 }

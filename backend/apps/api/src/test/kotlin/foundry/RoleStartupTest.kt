@@ -17,12 +17,15 @@ import foundry.domainlayer.discovery.adapter.out.feed.FeedReader
 import foundry.domainlayer.discovery.application.port.out.FeedPort
 import foundry.domainlayer.discovery.application.service.DiscoveryHandler
 import foundry.domainlayer.job.adapter.`in`.kafka.JobCommandContainers
+import foundry.domainlayer.job.adapter.`in`.kafka.JobHandlers
 import foundry.domainlayer.job.adapter.`in`.schedule.JobRecoveryLoop
 import foundry.domainlayer.job.adapter.out.kafka.DeadLetterPublisher
 import foundry.domainlayer.job.adapter.out.kafka.OutboxRelayLoop
 import foundry.domainlayer.job.application.port.out.JobHandler
+import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.application.service.JobJoin
 import foundry.domainlayer.job.application.service.JobRunner
+import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.notification.adapter.`in`.schedule.PushLoop
 import foundry.domainlayer.notification.application.port.out.PushKeys
 import foundry.domainlayer.notification.application.service.NotificationRequests
@@ -34,6 +37,7 @@ import foundry.domainlayer.storage.application.port.out.ObjectStorage
 import foundry.domainlayer.text.adapter.out.fake.FakeText
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextProvider
+import foundry.support.RecordingHandler
 import foundry.support.TestTokenDir
 import foundry.support.TestVapid
 import foundry.support.offCurve
@@ -77,6 +81,7 @@ class RoleStartupTest {
             assertEquals(0, context.count<ProviderPort>())
             assertEquals(FakeText::class, context.getBean(TextPort::class.java)::class)
             assertEquals(false, context.getBean(ObjectStorage::class.java).enabled, "저장소 설정이 없어도 뜬다")
+            assertEquals(1, context.count<JobIntake>())
         }
 
     @Test
@@ -129,6 +134,7 @@ class RoleStartupTest {
         // 운영 구성에 가짜 작업이 없고, 저장소가 없으면 줄 음성을 받지 않는다
         assertEquals(false, context.getBean(ObjectStorage::class.java).enabled)
         assertHandles(context, DiscoveryHandler::class to "content-foundry.test.job.discovery.v1")
+        assertEquals(0, context.count<JobIntake>(), "다른 도메인의 접수는 API 만 한다")
         assertEquals(FeedReader::class, context.getBean(FeedPort::class.java)::class)
         // 작업 종류 2 × (수락 1 + 자리 1 × 2)
         assertEquals(6, context.getBean(HikariDataSource::class.java).maximumPoolSize)
@@ -240,6 +246,35 @@ class RoleStartupTest {
     @Test
     fun `worker does not start with an unknown provider`() {
         assertThrows(Exception::class.java) { start("worker", "--PROVIDER_MODE=openai").close() }
+    }
+
+    /** 렌더 프로세스는 합성만 받는다. 비어 있으면 handler 가 있는 종류를 모두 받는다. */
+    @ParameterizedTest
+    @CsvSource(
+        "'', job.discovery.v1=discovery-v1 job.render.v1=render-v1",
+        "RENDER_FINAL, job.render.v1=render-v1",
+        "'DISCOVERY_RUN,RENDER_FINAL', job.discovery.v1=discovery-v1 job.render.v1=render-v1",
+    )
+    fun `worker subscribes only to the types it was given`(types: String, subscriptions: String) = start(
+        "worker", "--PROVIDER_MODE=fake", "--WORKER_TYPES=$types", handler = RecordingHandler(JobType.RENDER_FINAL),
+    ).use { context ->
+        val expected = subscriptions.split(' ').map { it.split('=') }
+            .associate { (topic, group) -> "content-foundry.test.$group" to listOf("content-foundry.test.$topic") }
+        val containers = context.getBean(JobCommandContainers::class.java).containers
+        assertEquals(expected, containers.associate { it.groupId to it.containerProperties.topics?.toList() })
+        assertEquals(expected.size, context.getBean(JobHandlers::class.java).all.size, "heartbeat 스레드도 이 수로 정한다")
+    }
+
+    /** 뜨기만 하고 아무 명령도 받지 않는 worker 를 막는다. */
+    @ParameterizedTest
+    @ValueSource(strings = ["RENDER_FINAL", "DISCOVERY_RUN,RENDER_FINAL", "RENDER", ","])
+    fun `worker does not start with a type it cannot run`(types: String) {
+        val failure = assertThrows(Exception::class.java) {
+            start("worker", "--PROVIDER_MODE=fake", "--WORKER_TYPES=$types").close()
+        }
+        assertTrue(
+            generateSequence<Throwable>(failure) { it.cause }.any { "foundry.worker.types" in it.message.orEmpty() }, "$failure",
+        )
     }
 
     @ParameterizedTest

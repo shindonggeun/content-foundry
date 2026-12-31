@@ -27,6 +27,9 @@ interface JobStore {
     /** 시도 이력까지 읽는다. 작업이 없거나 [userId] 가 그 채널의 멤버가 아니면 null. */
     fun findByMember(jobId: UUID, userId: UUID): Job?
 
+    /** 채널의 작업 하나. 시도 이력은 읽지 않는다. 다른 채널의 작업이거나 이 빌드가 모르는 종류면 null. */
+    fun find(channelId: UUID, jobId: UUID): Job?
+
     /**
      * 채널의 작업을 [after] 다음부터 [limit] 개까지 시도 이력과 함께. [status] 와 [contentId] 는 null 이면 거르지 않는다.
      * [contentId] 는 그 콘텐츠의 모든 revision 의 작업이다. 이 빌드가 모르는 종류의 작업은 뺀다.
@@ -35,6 +38,9 @@ interface JobStore {
 
     /** 행을 잠그고 읽는다. 같은 작업을 바꾸는 트랜잭션은 모두 이 잠금부터 잡는다. */
     fun lock(jobId: UUID): LockedJob?
+
+    /** [statuses] 중 하나일 때만 잠그고 읽는다. 아니면 다른 트랜잭션이 잠근 행도 기다리지 않고 null 이다. */
+    fun lock(jobId: UUID, statuses: Collection<JobStatus>): LockedJob?
 
     /** 잠근 READY 작업을 RUNNING 으로 바꾸고 새 lease 와 시도를 기록한다. */
     fun startAttempt(
