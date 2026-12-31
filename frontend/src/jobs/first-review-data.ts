@@ -55,10 +55,14 @@ async function readOnce(contentId: string, signal: AbortSignal): Promise<Read> {
   return { ...read, decision: research?.lastDecision };
 }
 
-/** 한 번에 읽는 조회가 없어 그 사이 대본이 바뀌면 서로 맞지 않는다. 그때는 한 번 더 읽는다. */
+/** 콘텐츠를 읽은 뒤 작업을 읽는 사이에 접수됐다. 접수한 뒤 장면 영상을 바꿔 접수 전으로 돌아온 것이면 콘텐츠가 작업보다 나중에 바뀌었다. */
+const acceptedBetween = ({ content: { state, updatedAt }, target, render }: Read) =>
+  !!target && !ACCEPTED.includes(state) && !!render && MOVING.includes(render.status) && Date.parse(render.createdAt) > Date.parse(updatedAt);
+
+/** 한 번에 읽는 조회가 없어 그 사이 대본이 바뀌거나 접수되면 서로 맞지 않는다. 그때는 한 번 더 읽는다. */
 export async function readFirstReview(contentId: string, signal: AbortSignal) {
   const read = await readOnce(contentId, signal);
-  return read.target || read.refusal ? read : readOnce(contentId, signal);
+  return (read.target || read.refusal) && !acceptedBetween(read) ? read : readOnce(contentId, signal);
 }
 
 /** 사람이 본 것. 이름마다 견줘 달라진 것을 그 이름으로 알린다. */

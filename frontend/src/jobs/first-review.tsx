@@ -204,7 +204,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const live = useLiveRender(render, sending, refresh);
   useEffect(() => {
     // 다른 화면이 진행 자리로 이었을 때 그 자리는 이제야 생긴다
-    if (window.location.hash === '#approval') document.getElementById('approval')?.focus();
+    if (window.location.hash === '#approval') recoverFocus(document.getElementById('approval'), null);
   }, []);
 
   async function readTarget() {
@@ -344,9 +344,9 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             <button type="button" className={button} onClick={refresh}>다시 읽기</button>
           </>
         )}
-        {live.ended && !behind && <p>{failed ? '작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. 아래는 그 전의 상태입니다.' : '작업이 끝나거나 멈춰 결과를 읽고 있습니다.'}</p>}
-        {live.job && !behind && <RenderProgress job={live.job} read={read} stale={live.unread} />}
-        {accepted && !behind && (
+        {live.ended && !behind && <p>{failed ? '작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. ‘다시 읽기’를 누르세요. 아래는 그 전의 상태입니다.' : '작업이 끝나거나 멈춰 결과를 읽고 있습니다.'}</p>}
+        {live.job && !behind && <RenderProgress job={live.job} read={read} stale={live.unread} archived={archived || channel.archived} />}
+        {accepted && !behind && !live.ended && (
           <p>{accepted === 'FINISHED' ? '지금 다시 접수할 것은 없습니다.' : '끝나거나 멈출 때까지 다시 접수할 것은 없습니다. 바뀐 상태는 이 화면에 저절로 보입니다.'}</p>
         )}
         {!accepted && !behind && target && <Previous read={read} />}
@@ -478,15 +478,12 @@ function Previous({ read }: { read: Read }) {
   const { render, target } = read;
   const standing = standingOf(read);
   if (standing === 'STALE' || (render === null && standing === null)) return null;
-  return (
-    <p>
-      {[
-        render === undefined ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
-          : render === null && '앞에서 접수한 합성 작업을 찾지 못했습니다.',
-        standing === 'UNKNOWN' ? REUSED : render && target!.review.problems.length === 0 && '다시 접수하면 새 작업이 생깁니다.',
-      ].filter(Boolean).join(' ')}
-    </p>
-  );
+  const text = [
+    render === undefined ? '앞에서 접수한 합성 작업을 읽지 못해, 진행 중인 제작이 있는지 모릅니다.'
+      : render === null && '앞에서 접수한 합성 작업을 찾지 못했습니다.',
+    standing === 'UNKNOWN' ? REUSED : render && target!.review.problems.length === 0 && '다시 접수하면 새 작업이 생깁니다.',
+  ].filter(Boolean).join(' ');
+  return text && <p>{text}</p>;
 }
 
 /** 확인할 대상을 받지 못한 까닭. 상태의 거절은 콘텐츠의 상태로 말한다. */

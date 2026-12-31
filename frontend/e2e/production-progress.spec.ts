@@ -127,7 +127,7 @@ for (const width of [360, 1280]) {
     server.jobs = [jobOf(first, 'FAILED', { attempts: [attempt(1, 'RENDER_TIMEOUT')], lastErrorCode: 'RENDER_INPUT_REJECTED', updatedAt: '2026-11-01T01:10:00Z' })];
     await page.clock.fastForward(5000);
     await expect(state(page)).toHaveText('합성 작업 · 실패');
-    await expect(area(page)).toContainText('그 장면의 영상이나 자막을 고친 뒤 이 화면에서 다시 접수하세요');
+    await expect(area(page)).toContainText('그 장면의 영상을 바꾼 뒤 이 화면에서 다시 접수하세요');
     await expect(area(page).getByRole('link', { name: '장면 영상 만들기' })).toHaveAttribute('href', `/scene-videos?id=${contentId}`);
     await expect(area(page)).not.toContainText('바뀐 것');
     expect(reviews).toHaveLength(read + 1);
