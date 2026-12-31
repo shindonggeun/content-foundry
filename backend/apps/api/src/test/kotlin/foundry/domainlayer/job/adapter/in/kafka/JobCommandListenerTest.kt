@@ -192,8 +192,8 @@ class JobCommandListenerTest {
     }
 
     @Test
-    fun `ignored and repeated commands are only acknowledged`() {
-        listOf(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), AcceptResult.Duplicate).forEach {
+    fun `ignored, held and repeated commands are only acknowledged`() {
+        listOf(AcceptResult.Ignored(IgnoreReason.STALE_GENERATION), AcceptResult.Held, AcceptResult.Duplicate).forEach {
             steps.clear()
             receive(it)
             assertEquals(listOf("reserve", "commit", "ack", "release"), steps)

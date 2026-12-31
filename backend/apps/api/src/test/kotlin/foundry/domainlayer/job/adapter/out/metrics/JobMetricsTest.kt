@@ -60,7 +60,7 @@ class JobMetricsTest {
         metrics.deadLettering("discovery-v1") { _, _, _ -> }
         metrics.publishing { _, _ -> emptySet() }
         val types = JobType.entries.size
-        assertEquals((3 + IgnoreReason.entries.size) * types, meters("foundry.job.commands").size)
+        assertEquals((4 + IgnoreReason.entries.size) * types, meters("foundry.job.commands").size)
         assertEquals(setOf("returned", "threw", "lease_lost"), meters("foundry.job.run").map { it.id.getTag("outcome") }.toSet())
         assertEquals(listOf(3 * types, 6 * types), listOf("foundry.job.heartbeats", "foundry.job.completions").map { meters(it).size })
         assertEquals(listOf(types, 3 * types), listOf("retries", "lease.reclaimed").map { meters("foundry.job.$it").size })
@@ -100,6 +100,14 @@ class JobMetricsTest {
         assertSame(ignored, metrics.accepting { ignored }(command))
         assertSame(AcceptResult.Duplicate, metrics.accepting { AcceptResult.Duplicate }(command))
         assertEquals(mapOf("ignored ${reason.name.lowercase()}" to 1.0, "duplicate none" to 1.0), counted())
+    }
+
+    /** 실행하지 않았으므로 기다린 시간은 재지 않는다. */
+    @Test
+    fun `held commands are counted apart from ignored ones`() {
+        assertSame(AcceptResult.Held, metrics.accepting { AcceptResult.Held }(command.copy(occurredAt = Instant.now())))
+        assertEquals(mapOf("held none" to 1.0), counted())
+        assertEquals(0, registry.get("foundry.job.queue.wait").tag("job_type", "discovery_run").timer().count())
     }
 
     /** 컨테이너의 재시도 로그에는 traceId 가 없어 여기서 남긴다. */

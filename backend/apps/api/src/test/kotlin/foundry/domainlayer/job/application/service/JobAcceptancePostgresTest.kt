@@ -157,27 +157,6 @@ class JobAcceptancePostgresTest @Autowired constructor(
     }
 
     @Test
-    fun `queued command rolls back its inbox while paused and starts once after resume`() {
-        val job = workflow.startRun()
-        val command = workflow.command(job)
-        val scope = ProductionPause.Channel(job.channelId)
-        val before = workflow.jobRow(job)
-        pauses.change(scope, true)
-        try {
-            assertThrows(JobStateConflictException::class.java) { acceptance.accept(command) }
-            assertEquals(before, workflow.jobRow(job))
-            assertTrue(workflow.inbox().isEmpty())
-            assertEquals(0, workflow.attempts(job))
-        } finally {
-            pauses.change(scope, false)
-        }
-        assertTrue(acceptance.accept(command) is AcceptResult.Accepted)
-        assertEquals(AcceptResult.Duplicate, acceptance.accept(command))
-        assertEquals(1, workflow.attempts(job))
-        assertEquals(listOf(command), workflow.commands(job))
-    }
-
-    @Test
     fun `accepted command starts the first attempt with a lease`() {
         val job = workflow.startRun()
         val command = workflow.command(job)
