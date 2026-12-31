@@ -1,87 +1,120 @@
-// Jenkinsfile-api 와 Jenkinsfile-web 이 load 해서 run(config) 을 부른다.
-//   1. CI 확인 (builder)       배포할 내용이 main 의 CI 를 통과했는지 본다
-//   2. 운영 배포 (deploy agent) Vault → 임시 env 파일(600) → 이미지 빌드, 교체, 확인, 실패하면 되돌림
-// 비밀값은 Groovy 변수에 담지 않는다. 여기에는 credential 이름만 있다(Jenkins 폴더 content-foundry 범위).
-// VAULT_ADDR 는 Jenkins 전역 환경 변수다.
-
+// 원본 main의 Jenkinsfile-api와 Jenkinsfile-web에서만 호출한다.
 def run(Map config) {
     properties([
         buildDiscarder(logRotator(numToKeepStr: '30')),
+        // 교체에 들어간 빌드는 기동 확인 및 복귀까지 마친다.
         disableConcurrentBuilds(),
         parameters([
             string(name: 'DEPLOY_COMMIT', defaultValue: '', trim: true,
-                   description: '비우면 main 의 끝. 되돌릴 때는 main 에 있는 이전 커밋의 SHA'),
+                   description: '비우면 원격 main의 끝. 수동 복귀는 main에 있는 이전 SHA'),
             booleanParam(name: 'ROLLBACK_DRILL', defaultValue: false,
-                         description: '배포 뒤 확인을 일부러 실패시켜 직전 이미지로 돌아가는지 시험한다'),
+                         description: '수동 배포 뒤 확인을 실패시켜 직전 이미지로 돌아가는지 시험한다'),
         ]),
     ])
 
-    // 브랜치를 처음 찾았거나 main 이 바뀌어 저절로 시작된 빌드는 파라미터만 등록하고 끝낸다
-    if (currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause').isEmpty()) {
-        echo '사람이 시작한 빌드가 아니라 배포하지 않는다. Build with Parameters 로 시작한다'
+    def causes = currentBuild.getBuildCauses()
+    String cause = causes.size() == 1 ? causes[0]._class : ''
+    boolean manual = cause == 'hudson.model.Cause$UserIdCause'
+    String wanted = params.DEPLOY_COMMIT ?: ''
+    if (!manual && (cause != 'jenkins.branch.BranchEventCause' || env.CF_AUTO_DEPLOY != 'true' ||
+                    wanted || params.ROLLBACK_DRILL)) {
+        echo '자동 배포 비활성 또는 허용하지 않은 시작 조건'
         currentBuild.result = 'NOT_BUILT'
         return
     }
 
-    String sha = null
-    stage('CI 확인') {
-        node('builder') {
-            try {
-                checkout scm
-                withEnv(["WANTED=${params.DEPLOY_COMMIT ?: ''}"]) {
-                    sha = sh(returnStdout: true, script: 'bash scripts/jenkins/resolve-commit.sh').trim()
+    String sha
+    int rc
+    withEnv(["TARGET=${config.target}", "AUTO_DEPLOY=${manual ? 0 : 1}", "CHECK_LATEST=${wanted ? 0 : 1}"]) {
+        stage('CI 확인') {
+            node('builder') {
+                try {
+                    checkout scm
+                    withEnv(["WANTED=${wanted}"]) {
+                        sha = sh(returnStdout: true, script: 'bash scripts/jenkins/resolve-commit.sh').trim()
+                    }
+                    currentBuild.description = "${config.target} ${manual ? '수동' : '자동'} ${sha}"
+                    timeout(time: 45, unit: 'MINUTES') {
+                        withEnv(["CI_SHA=${sha}", "CI_WORKFLOWS=${config.ciWorkflows}"]) {
+                            rc = sh(returnStatus: true, script: 'bash scripts/jenkins/wait-ci.sh')
+                        }
+                    }
+                } finally {
+                    deleteDir()
                 }
-                currentBuild.description = "${config.target} ${sha.substring(0, 12)}"
-                timeout(time: 45, unit: 'MINUTES') {
-                    withEnv(["CI_SHA=${sha}", "CI_WORKFLOWS=${config.ciWorkflows}"]) {
-                        sh 'bash scripts/jenkins/wait-ci.sh'
+            }
+        }
+        if (!proceed(rc, 'CI 확인')) return
+
+        withEnv(["REVISION=${sha}", "CI_WORKFLOWS=${config.ciWorkflows}", 'ENV_FILE=.deploy-secrets/env', 'SOURCE=.deploy-src',
+                 "ROLLBACK_DRILL=${manual && params.ROLLBACK_DRILL ? 1 : 0}"]) {
+            lock(resource: 'content-foundry-prod-deploy') {
+                stage('누적 변경 확인') {
+                    workspace(config.deployAgentLabel) { rc = plan() }
+                }
+                if (!proceed(rc, '잠금 뒤 판정')) return
+                // 같은 잠금을 쓰는 예약 잡을 중첩 호출하지 않는다.
+                stage('배포 전 백업') {
+                    workspace('deploy-backend-prod') {
+                        secrets('kv/content-foundry/backend/prod/env', 'scripts/jenkins/backup.keys', '')
+                        timeout(time: 30, unit: 'MINUTES') {
+                            sh 'bash scripts/jenkins/backup.sh'
+                        }
                     }
                 }
-            } finally {
-                deleteDir()
+                stage('운영 배포') {
+                    workspace(config.deployAgentLabel) {
+                        if (!proceed(plan(), '백업 뒤 판정')) return
+                        sh 'mkdir .deploy-src && git archive "$REVISION" | tar -x -C .deploy-src'
+                        sh '[ -d .deploy-src/frontend ] || cp -r .deploy-src/web .deploy-src/frontend'
+                        secrets(config.vaultPath, ".deploy-src/${config.composeFile}", config.imageVariable)
+                        rc = sh(returnStatus: true, script: 'bash scripts/jenkins/deploy.sh')
+                        if (rc == 2) {
+                            currentBuild.description += ' 직전 이미지 복귀'
+                            error '기동 확인 실패로 직전 이미지로 복귀했다'
+                        }
+                        if (proceed(rc, '교체')) currentBuild.description += ' 배포됨'
+                    }
+                }
             }
         }
     }
+}
 
-    // 두 작업이 같은 서버와 네트워크를 쓰므로 차례로 배포한다
-    lock(resource: 'content-foundry-prod-deploy') {
-        node(config.deployAgentLabel) {
-            try {
-                stage('운영 배포') {
-                    // 앞 빌드가 강제로 끊겼으면 비밀 폴더가 남아 있을 수 있다
-                    sh 'rm -rf .deploy-secrets .deploy-src'
-                    checkout scm
-                    withEnv(["SHA=${sha}"]) {
-                        sh 'mkdir .deploy-src && git archive "$SHA" | tar -x -C .deploy-src'
-                        // 화면 폴더가 web 이던 커밋(#121 전)으로 되돌릴 때도 아래 스크립트가 찾는 자리에 둔다
-                        sh '[ -d .deploy-src/frontend ] || cp -r .deploy-src/web .deploy-src/frontend'
-                    }
-                    withCredentials([string(credentialsId: 'content-foundry-vault-role-id', variable: 'VAULT_ROLE_ID'),
-                                     string(credentialsId: 'content-foundry-vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
-                        withEnv(["VAULT_PATH=${config.vaultPath}", 'ENV_FILE=.deploy-secrets/env',
-                                 "COMPOSE_FILE=.deploy-src/${config.composeFile}", "PIPELINE_KEYS=${config.imageVariable}"]) {
-                            sh 'bash scripts/jenkins/vault-env.sh'
-                        }
-                    }
-                    int rc
-                    withEnv(["TARGET=${config.target}", "REVISION=${sha}", 'SOURCE=.deploy-src', 'ENV_FILE=.deploy-secrets/env',
-                             "ROLLBACK_DRILL=${params.ROLLBACK_DRILL ? 1 : 0}"]) {
-                        rc = sh(returnStatus: true, script: 'bash scripts/jenkins/deploy.sh')
-                    }
-                    if (rc == 2) {
-                        currentBuild.description += ' 되돌림'
-                        error '배포 확인에 실패해 직전 이미지로 되돌렸다'
-                    }
-                    if (rc != 0) {
-                        currentBuild.description += ' 실패'
-                        error '배포하지 못했다. 로그의 마지막 안내를 본다'
-                    }
-                    currentBuild.description += ' 배포됨'
-                }
-            } finally {
-                sh 'rm -rf .deploy-secrets .deploy-src || true'
-                deleteDir()
-            }
+def workspace(String label, Closure action) {
+    node(label) {
+        try {
+            deleteDir()
+            checkout scm
+            action()
+        } finally {
+            deleteDir()
+        }
+    }
+}
+
+def plan() {
+    // 멀티브랜치의 checkout은 오래된 이벤트 커밋에 고정될 수 있다.
+    sh 'git fetch --quiet --no-tags origin refs/heads/main && git merge-base --is-ancestor "$REVISION" FETCH_HEAD'
+    return sh(returnStatus: true, script: 'bash scripts/jenkins/plan.sh')
+}
+
+def proceed(int rc, String step) {
+    if (rc == 0) return true
+    if (rc == 3) {
+        currentBuild.description += " ${step} 생략"
+        currentBuild.result = 'NOT_BUILT'
+        return false
+    }
+    currentBuild.description += " ${step} 실패"
+    error "${step} 실패. 로그의 마지막 안내를 확인한다"
+}
+
+def secrets(String path, String compose, String keys) {
+    withCredentials([string(credentialsId: 'content-foundry-vault-role-id', variable: 'VAULT_ROLE_ID'),
+                     string(credentialsId: 'content-foundry-vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
+        withEnv(["VAULT_PATH=${path}", "COMPOSE_FILE=${compose}", "PIPELINE_KEYS=${keys}"]) {
+            sh 'bash scripts/jenkins/vault-env.sh'
         }
     }
 }
