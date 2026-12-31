@@ -1,13 +1,18 @@
 import type { ApiError } from '@/api/client';
 import { getRevision, type ContentState, type Revision } from '@/api/contents';
-import { getContent, type Content } from '@/api/conversations';
-import { getFirstReview, type FirstReview } from '@/api/first-review';
+import { getContent, getScriptDecisions, type Content } from '@/api/conversations';
+import { getFirstReview, type FirstReview, type ScriptDecision } from '@/api/first-review';
 import { getJob, latestRender, type Job } from '@/api/jobs';
 import { UUID } from '@/components/asset-view';
 import { settle } from '@/components/confirm-step';
 import { statuses } from './progress';
 
-export type Target = { review: FirstReview; revision: Revision };
+export type Target = {
+  review: FirstReview;
+  revision: Revision;
+  /** 접수하면서 대본도 승인할 때 사람이 먼저 볼 마지막 결정. 없거나 대본이 이미 승인됐으면 null, 읽지 못했으면 undefined 다. */
+  decision: ScriptDecision | null | undefined;
+};
 export type Read = {
   content: Content;
   /** 서버가 확인할 대상을 주지 않은 이유(409). */
@@ -24,6 +29,7 @@ const nullOr = (type: string, value: unknown) => value === null || typeof value 
 /** 배포하는 동안 앞의 버전이 답하면 필드가 없다. 모르는 것을 문제가 없는 것으로 보지 않는다. */
 function readable({
   topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, currentProduction: current, acceptanceEnabled,
+  lastScriptDecisionId,
 }: FirstReview) {
   return [topic, evidence, script, production].every((target) => target && UUID.test(target.subjectId) &&
       Number.isInteger(target.subjectVersion) && HASH.test(target.subjectHash) && nullOr('string', target.approvalId)) &&
@@ -35,7 +41,7 @@ function readable({
     Array.isArray(problems) && problems.every((problem) => problem && nullOr('number', problem.sceneNo) && typeof problem.reason === 'string') &&
     (current === null || (!!current && typeof current.valid === 'boolean' && typeof current.finished === 'boolean' &&
       UUID.test(current.jobId) && Object.hasOwn(statuses, current.jobStatus))) &&
-    typeof acceptanceEnabled === 'boolean';
+    typeof acceptanceEnabled === 'boolean' && (lastScriptDecisionId === null || UUID.test(lastScriptDecisionId));
 }
 
 /** 보이는 대본이 승인할 그 대본인지. */
@@ -50,20 +56,37 @@ async function readRender({ channelId, contentId }: Content, review: FirstReview
   return review.currentProduction && getJob(review.currentProduction.jobId, signal);
 }
 
+/** 접수하면서 대본도 승인하면 덮을 결정이 있는지. 유효한 대본 승인은 그대로 묶어 덮지 않는다. */
+const covers = ({ script, lastScriptDecisionId }: FirstReview) => script.approvalId === null && lastScriptDecisionId !== null;
+
+async function readDecision(review: FirstReview, signal: AbortSignal) {
+  if (!covers(review)) return null;
+  const { items } = await getScriptDecisions(review.script.subjectId, signal);
+  return items[0] ?? null;
+}
+
+/** 덮을 결정을 사람에게 보이지 못한 까닭. 못 본 반려를 덮지 않게 그동안 승인을 막는다. */
+export function doubtOf({ review, decision }: Target) {
+  if (decision === undefined) return 'UNREAD';
+  return covers(review) && decision?.approvalId !== review.lastScriptDecisionId ? 'MISMATCH' : null;
+}
+
 async function readOnce(contentId: string, signal: AbortSignal): Promise<Read> {
   const [content, { value, error }] = await Promise.all([getContent(contentId, signal), settle(getFirstReview(contentId, signal))]);
   if (error && error.status !== 409) throw error;
   const review = value && readable(value) ? value : null;
-  const [revision, render] = await Promise.all([
+  const [revision, render, decision] = await Promise.all([
     review && getRevision(contentId, review.script.subjectVersion, signal),
     readRender(content, review, signal).catch(() => undefined),
+    review && readDecision(review, signal).catch(() => undefined),
   ]);
-  return { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision } : null, render };
+  return { content, refusal: error, target: review && revision && matches(content, review, revision) ? { review, revision, decision } : null, render };
 }
 
-/** 따로 읽는 사이 접수되거나 작업이 끝나 서로 맞지 않는다. 영상을 바꿨다가 되돌려 접수 전으로 돌아온 것도 이렇게 보이지만, 한 번 더 읽어도 같다. */
+/** 따로 읽는 사이 접수되거나 작업이 끝나거나 대본을 결정해 서로 맞지 않는다. 영상을 바꿨다가 되돌려 접수 전으로 돌아온 것도 이렇게 보이지만, 한 번 더 읽어도 같다. */
 function crossed({ content: { state }, target, render }: Read) {
   if (!target) return false;
+  if (doubtOf(target) === 'MISMATCH') return true;
   const current = target.review.currentProduction;
   if (!current) return ACCEPTED.includes(state);
   return (current.valid && !ACCEPTED.includes(state)) || (!!render && MOVING.includes(render.status) !== MOVING.includes(current.jobStatus));
@@ -86,13 +109,15 @@ export const TITLE = '주제의 제목';
 export const BRIEF = '주제의 설명';
 export const EVIDENCE = '근거 회차';
 export const SCRIPT = '대본';
+/** SCRIPT 로 시작하면 대본이 바뀐 것으로 센다. */
+export const DECISION = '마지막 대본 결정';
 export const SETTINGS = '제작 설정';
 const ofScene = (sceneNo: number) => `장면 ${sceneNo}의 `;
 export const clipOf = (sceneNo: number) => `${ofScene(sceneNo)}영상`;
 export const sceneChanged = (changes: string[], sceneNo: number) => changes.some((name) => name.startsWith(ofScene(sceneNo)));
 
 export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen {
-  const { topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems } = review;
+  const { topic, evidence, script, production, productionSettingsVersion, voiceSource, captionPresetId, scenes, problems, lastScriptDecisionId } = review;
   return {
     // 합성이 시작되고 끝나는 것은 사람이 다시 볼 변경이 아니다
     [STATE]: [ACCEPTED.includes(state) ? 'RENDER_READY' : state, !!archivedAt],
@@ -101,6 +126,7 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
     [BRIEF]: topic.brief,
     [EVIDENCE]: [evidence.subjectVersion, evidence.subjectHash],
     [SCRIPT]: [script.subjectId, script.subjectVersion, script.subjectHash],
+    [DECISION]: lastScriptDecisionId,
     [SETTINGS]: [productionSettingsVersion, voiceSource, captionPresetId],
     ...Object.fromEntries(scenes.flatMap(({ sceneNo, assetId, tool, visibleWatermark, voiceChecked }) => [
       [clipOf(sceneNo), assetId],
@@ -119,8 +145,9 @@ export function changesOf(seen: Seen, now: Seen) {
   return names.filter((name) => (name !== TOPIC || !known(TITLE, BRIEF)) && (![SIZES, SPEECH].includes(name) || !known(SCRIPT, SETTINGS, '장면 ')));
 }
 
-/** 접수하면 콘텐츠의 상태와 승인된 대상도 바뀐다. 이것은 다시 확인받을 변경이 아니다. */
-export const withAccepted = (seen: Seen, now: Seen): Seen => ({ ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED] });
+/** 접수하면 콘텐츠의 상태와 승인된 대상, 대본의 승인도 바뀐다. 이것은 다시 확인받을 변경이 아니다. 접수한 뒤의 반려는 그렇지 않다. */
+export const withAccepted = (seen: Seen, now: Seen, { script }: FirstReview): Seen => (
+  { ...seen, [STATE]: now[STATE], [APPROVED]: now[APPROVED], ...(script.approvalId && { [DECISION]: now[DECISION] }) });
 
 const ACCEPTED: ContentState[] = ['RENDER_READY', 'RENDERING', 'REVIEW_REQUIRED'];
 /** 끝까지 갈 수 있는 작업의 상태. 서버도 이때만 앞의 작업을 잇는다. */

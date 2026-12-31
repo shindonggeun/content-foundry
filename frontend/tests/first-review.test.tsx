@@ -4,7 +4,7 @@ import type { UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ErrorCode } from '@/api/client';
 import type { ContentState } from '@/api/contents';
-import type { FirstApproval, FirstReview } from '@/api/first-review';
+import type { FirstApproval, FirstReview, ScriptDecision } from '@/api/first-review';
 import type { Job } from '@/api/jobs';
 import { FirstReviewView } from '@/jobs/first-review';
 import { CONTENT_ID, revision, TOPIC_ID, withScript } from './content-helpers';
@@ -28,6 +28,7 @@ const CONTENT = `GET /api/v1/contents/${CONTENT_ID}`;
 const REVIEW = `${CONTENT}/first-review`;
 const REVISION = `${CONTENT}/revisions/3`;
 const JOBS = `GET /api/v1/channels/${CHANNEL_ID}/jobs?contentId=${CONTENT_ID}`;
+const DECISIONS = `GET /api/v1/revisions/${revisionId}/script-approvals`;
 const APPROVE = `POST /api/v1/contents/${CONTENT_ID}/first-approvals`;
 const LABEL = '1차 확인 승인하고 제작 시작';
 const OFF = '이 환경은 지금 접수를 받지 않아 승인할 수 없습니다. 서버 관리자가 켠 뒤 다시 읽으세요.';
@@ -40,6 +41,8 @@ const render = (n: number, status: Job['status'], values: Partial<Job> = {}): Jo
   lastErrorCode: null, nextRunAt: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z', ...values,
 });
 
+const decided = (n: number, decision: ScriptDecision['decision'], notes: string | null = null, subjectHash = hash('c')): ScriptDecision => (
+  { approvalId: uuid(n), subjectId: revisionId, subjectVersion: 3, subjectHash, decision, decidedAt: '2026-12-01T03:00:00Z', notes });
 const MOVING: Job['status'][] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT'];
 const keyOf = (init: RequestInit) => new Headers(init.headers).get('Idempotency-Key');
 
@@ -69,7 +72,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
         const assetId = server.clips[index]!;
         return { sceneId, sceneNo: seq, assetId, voiceChecked: assetId !== null, tool: assetId && 'GOOGLE_FLOW', visibleWatermark: assetId && index === server.watermark, willGenerate: false };
       }),
-      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, currentProduction: current(), acceptanceEnabled: server.enabled,
+      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: server.lastDecision(), currentProduction: current(), acceptanceEnabled: server.enabled,
     };
     for (const name of server.strip) delete body[name];
     return reply(200, body);
@@ -80,6 +83,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     [CONTENT]: () => reply(200, withScript(server.title, { state: server.state, archivedAt: server.archivedAt, ...(server.noScript && { currentRevision: null }) })),
     [REVIEW]: () => (server.refusal ? failure(409, server.refusal) : review()),
     [REVISION]: () => reply(200, { ...revision(), scriptSubjectHash: server.shownHash ?? server.scriptHash }),
+    [DECISIONS]: () => reply(200, { items: server.decisions, effectiveApprovalId: null, reapproval: null }),
     [JOBS]: () => (server.jobsFail ? failure(500, 'INTERNAL_ERROR') : reply(200, { items: server.jobs, nextCursor: null })),
     [APPROVE]: (init) => server.answers.get(keyOf(init))?.() ?? (server.reject ? failure(...server.reject) : server.accept(init)),
   });
@@ -91,6 +95,7 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     };
   }
   server.production ??= { no: 1, evidence: server.evidence.approvalId };
+  server.lastDecision = () => server.decisions[0]?.approvalId ?? (server.approved.script ? uuid(303) : null);
   server.accept = (init) => {
     const last = current();
     const { jobs, state } = server;
@@ -98,6 +103,10 @@ function open(values: Partial<ReturnType<typeof start>> = {}) {
     const reused = same && !last.finished;
     if (!same || state === 'ASSETS_PENDING' || !(last.finished || MOVING.includes(last.jobStatus))) {
       if (!server.enabled) return failure(409, 'JOB_STATE_CONFLICT');
+      // 보내지 않은 것은 비교하지 않는다. null 은 결정이 없는 것을 봤다는 뜻이다
+      const { lastScriptDecisionId } = init ? JSON.parse(String(init.body)) as FirstApproval : {};
+      if (!server.approved.script && lastScriptDecisionId !== undefined && lastScriptDecisionId !== server.lastDecision()) return failure(409, 'APPROVAL_STALE');
+      if (!server.approved.script) server.decisions = [decided(303, 'APPROVE'), ...server.decisions];
       const cancelled = jobs.map((job) => (MOVING.includes(job.status) ? { ...job, status: 'CANCELLED' as const } : job));
       if (last && !reused) server.production = { no: last.productionNo + 1, evidence: server.evidence.approvalId };
       Object.assign(server, { approved: { ...ALL }, state: 'RENDER_READY', made: false, revoiced: false, jobs: [render(jobs.length + 1, 'READY'), ...cancelled] });
@@ -126,6 +135,8 @@ const start = () => ({
   made: false,
   /** 접수한 뒤 앱 음성이 바뀌었다. */
   revoiced: false, evidence: { approvalId: uuid(302) },
+  /** 이 대본에 내린 결정. 최근 것부터다. */
+  decisions: [] as ScriptDecision[], lastDecision: null as unknown as () => string | null,
   production: null as { no: number; evidence: string } | null, answers: new Map<string | null, () => Response>(),
   reject: null as [number, ErrorCode, { path: string; reason: string }[]?] | null, accept: null as unknown as (init?: RequestInit) => Response,
 });
@@ -148,7 +159,7 @@ const comeBack = () => act(async () => {
 });
 const ack = () => screen.getByRole<HTMLInputElement>('checkbox', { name: /^바뀐 내용을 모두 확인했습니다/ });
 const video = (n: number) => screen.getByLabelText(`장면 ${n} 영상`);
-const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('4'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d1112'), productionSettingsVersion: 7 };
+const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('4'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d1112'), productionSettingsVersion: 7, lastScriptDecisionId: null };
 /** 다음 응답을 붙잡아 둔다. 답은 놓아줄 때의 서버로 한다. */
 function hold(api: View['api'], route: string) {
   const answer = api.routes[route]!;
@@ -171,6 +182,7 @@ test('승인 전에 네 대상과 모든 장면을 보이고, 본 값을 그대�
   expect(part('근거').getByRole('link').getAttribute('href')).toBe(`/topics/research?id=${TOPIC_ID}&content=${CONTENT_ID}`);
   part('대본').getByText('버전 3');
   part('대본').getByText('이번에 함께 승인');
+  part('대본').getByText('이 버전에는 아직 승인이나 반려가 없습니다.');
   for (const text of ['장면 영상에 든 목소리', 'caption-bold-01', '백성을 위해', '세종']) part('제작').getByText(text);
   part('제작').getByText(/지금의 제작 설정입니다. 승인하면 대본과 함께 고정됩니다/);
   expect([video(1), video(2)].map((media) => [media.getAttribute('src'), media.getAttribute('preload')]))
@@ -201,6 +213,9 @@ test('승인 전에 네 대상과 모든 장면을 보이고, 본 값을 그대�
   expect(document.activeElement).toBe(done);
   // 처음, 보내기 직전, 보낸 뒤
   expect(api.callsTo(REVIEW)).toHaveLength(3);
+  screen.getByRole('region', { name: '접수된 제작' });
+  // 결정이 없으면 이력도 읽지 않는다
+  expect(api.callsTo(DECISIONS)).toHaveLength(0);
   // 지금 제작의 작업만 읽는다
   expect(api.callsTo(JOBS)).toHaveLength(0);
 });
@@ -508,7 +523,7 @@ test('보낸 사이 바뀌어 거절되면 저장된 것이 없다고 하고 달
   };
   api.routes[APPROVE] = stale;
   await user.click(submit());
-  await screen.findByText(/확인한 뒤 내용이 바뀌었거나 유효한 근거 승인이 없습니다. 다시 읽은 내용을 확인하세요/);
+  await screen.findByText(/확인한 뒤 내용이 바뀌었거나, 보지 못한 대본 결정이 생겼거나, 유효한 근거 승인이 없습니다. 다시 읽은 내용을 확인하세요/);
   screen.getByText('이번 승인으로 저장된 것은 없습니다.');
   expect(await status()).toMatch(/^앞에서 본 것과 다릅니다. 바뀐 것: 근거 회차/);
   await user.click(ack());
@@ -682,7 +697,7 @@ test.each<[number, ErrorCode]>([[409, 'JOB_STATE_CONFLICT'], [422, 'UNPROCESSABL
   });
 
 test('응답을 잃었지만 새 작업이 보이면 누구의 것인지 모른다고 하고, 그 작업이 실패한 뒤에는 새 키를 쓴다', async () => {
-  const { user, api, server, sent } = open();
+  const { user, api, server, sent } = open({ approved: ALL, state: 'ASSETS_PENDING' });
   await user.click(await opener());
   const answer = api.routes[APPROVE]!;
   api.routes[APPROVE] = (init) => {
@@ -747,8 +762,11 @@ test('응답을 잃고 1차 확인과 작업을 모두 읽지 못하면 모른�
   await waitFor(async () => expect(await status()).toBe('응답을 받지 못했고 합성 작업도 읽지 못해, 접수됐는지 알 수 없습니다.'));
 });
 
-test('접수한 작업이 실패하면 남의 변경이라 하지 않고 새 작업이 생긴다고 알리며, 같은 본문도 새 키로 보낸다', async () => {
-  const { user, server, sent } = open();
+test.each<[string, Partial<View['server']>, string | null]>([
+  // 접수하면서 생긴 대본 승인이 마지막 결정이 된다
+  ['대본도 함께 승인했다', {}, null], ['대본은 이미 승인돼 있었다', { approved: ALL, state: 'ASSETS_PENDING' }, uuid(303)],
+])('접수한 작업이 실패하면 남의 변경이라 하지 않고 새 작업이 생긴다고 알리며, 새 키로 보낸다: %s', async (_, values, lastScriptDecisionId) => {
+  const { user, server, sent } = open(values);
   await approve(user);
   await screen.findByRole('region', { name: '접수된 제작' });
   Object.assign(server, { state: 'RENDERING', jobs: [render(1, 'FAILED')] });
@@ -761,7 +779,7 @@ test('접수한 작업이 실패하면 남의 변경이라 하지 않고 새 작
   await user.click(submit());
   await waitFor(() => expect(server.jobs.map(({ jobId }) => jobId)).toEqual([uuid(702), uuid(701)]));
   const [first, second] = sent();
-  expect(second!.body).toEqual(first!.body);
+  expect([first!.body, second!.body]).toEqual([{ ...BODY, lastScriptDecisionId }, { ...BODY, lastScriptDecisionId: uuid(303) }]);
   expect(second!.key).not.toBe(first!.key);
 });
 
@@ -1076,7 +1094,7 @@ test.each<[ContentState, boolean, RegExp]>([
     .toBe(state === 'SCRIPT_READY' ? `/contents/view?id=${CONTENT_ID}` : undefined);
 });
 
-test.each(['problems', 'scenes', 'production', 'captionPresetId', 'currentProduction', 'acceptanceEnabled'])('응답에 %s 가 없으면 승인할 수 있는지 모른다고 하고 다시 읽게 한다', async (name) => {
+test.each(['problems', 'scenes', 'production', 'captionPresetId', 'currentProduction', 'acceptanceEnabled', 'lastScriptDecisionId'])('응답에 %s 가 없으면 승인할 수 있는지 모른다고 하고 다시 읽게 한다', async (name) => {
   const { user, server } = open({ ...FAILED, strip: [name] });
   await screen.findByText('지금은 승인할 수 있는지 알 수 없습니다.');
   expect(canApprove()).toBe(false);
@@ -1093,6 +1111,7 @@ test.each<[string, (body: FirstReview) => Partial<FirstReview>]>([
   ['접수를 받는지가 참과 거짓이 아니다', () => ({ acceptanceEnabled: 'true' as never })],
   ...Object.entries({ valid: undefined, finished: null, jobId: '../auth', jobStatus: 'NEW' }).map(([name, value]): [string, (body: FirstReview) => Partial<FirstReview>] => (
     [`지금 제작의 ${name}`, ({ currentProduction }) => ({ currentProduction: { ...currentProduction!, [name]: value } })])),
+  ['마지막 대본 결정이 ID 가 아니다', () => ({ lastScriptDecisionId: '' })],
   ['근거 승인이 없다', ({ evidence }) => ({ evidence: { ...evidence, approvalId: null } })],
   ['해시의 형식이 다르다', ({ topic }) => ({ topic: { ...topic, subjectHash: 'A'.repeat(64) } })],
   ['장면이 하나 모자란다', ({ scenes }) => ({ scenes: scenes.slice(1) })],
@@ -1237,6 +1256,152 @@ test('볼 수 없는 콘텐츠면 그렇게 알린다', async () => {
   await comeBack();
   await screen.findByText('콘텐츠를 볼 수 없습니다');
   expect(canApprove()).toBe(false);
+});
+
+const REJECTED = decided(901, 'REJECT', '도입이\n깁니다');
+const script = () => within(screen.getByRole('region', { name: '대본' }));
+
+test.each<[string, ScriptDecision, RegExp, string | null]>([
+  ['반려했다', REJECTED, /에 반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다. 메모를 확인한 뒤 승인하세요/, '반려 메모: 도입이\n깁니다'],
+  ['메모 없이 반려했다', decided(901, 'REJECT'), /에 반려됐습니다/, '반려 메모: 없음'],
+  ['반려한 뒤 근거가 바뀌었다', decided(901, 'REJECT', '메모', hash('9')), /글은 그대로지만 주장 연결이나 근거 승인이 바뀌었고, 다시 검수를 요청했습니다/, '반려 메모: 메모'],
+  ['승인이 무효가 됐다', decided(901, 'APPROVE'), /에 승인됐습니다. 그 승인은 지금 쓸 수 없어 이번에 다시 승인합니다/, null],
+])('대본도 함께 승인하면 앞의 결정과 메모를 보이고 그 결정을 접수와 함께 보낸다: %s', async (_, last, text, notes) => {
+  const { user, sent } = open({ decisions: [last, decided(900, 'REJECT', '앞의 메모')] });
+  await opener();
+  script().getByText(text);
+  expect(script().queryByText(/ 메모: /)?.textContent ?? null).toBe(notes);
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
+  expect(sent().map(({ body }) => body)).toEqual([{ ...BODY, lastScriptDecisionId: uuid(901) }]);
+  expect(screen.queryByText(/바뀐 것/)).toBeNull();
+});
+
+test('이미 승인된 대본이면 앞의 결정을 읽지 않는다', async () => {
+  const { api, user, sent } = open({ ...FAILED, decisions: [decided(303, 'APPROVE'), REJECTED] });
+  await opener();
+  expect([api.callsTo(DECISIONS).length, script().queryByText(/반려|아직 승인/)]).toEqual([0, null]);
+  await approve(user);
+  await waitFor(() => expect(sent()[0]?.body.lastScriptDecisionId).toBe(uuid(303)));
+});
+
+test('확인하는 사이 반려하고 고치지 않은 채 다시 요청했으면 보내지 않고, 그 반려를 보인 뒤 다시 확인받는다', async () => {
+  const { user, server, sent } = open({ decisions: [decided(900, 'REJECT', '앞의 메모')] });
+  await user.click(await opener());
+  server.decisions = [REJECTED, ...server.decisions];
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toBe(
+    '확인하는 사이 내용이 바뀌어 승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 마지막 대본 결정. 위의 새 내용을 확인하세요.'));
+  script().getByText(/반려 메모: 도입이/);
+  script().getByText('바뀜');
+  expect([canApprove(), sent().length]).toEqual([false, 0]);
+  await user.click(ack());
+  await approve(user);
+  await waitFor(() => expect(sent().map(({ body }) => body.lastScriptDecisionId)).toEqual([uuid(901)]));
+});
+
+test('마지막 결정이 바뀐 것이 영상의 크기나 길이가 바뀐 것을 가리지 않는다', async () => {
+  const { server } = open();
+  await opener();
+  Object.assign(server, { decisions: [REJECTED], revoiced: true });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정, 연결한 영상의 크기나 길이\./));
+});
+
+test('보낸 사이 반려되고 다시 요청돼 거절되면 자동으로 다시 보내지 않고, 다시 확인받아 새 요청으로 보낸다', async () => {
+  const { user, api, server, sent } = open();
+  await user.click(await opener());
+  const answer = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    server.decisions = [REJECTED];
+    api.routes[APPROVE] = answer;
+    return answer(init);
+  };
+  await user.click(submit());
+  await screen.findByText(/보지 못한 대본 결정이 생겼거나, 유효한 근거 승인이 없습니다. 다시 읽은 내용을 확인하세요/);
+  expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정/);
+  script().getByText(/반려 메모: 도입이/);
+  expect(sent()).toHaveLength(1);
+  await user.click(ack());
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
+  const [first, second] = sent();
+  expect([first!.body.lastScriptDecisionId, second!.body.lastScriptDecisionId]).toEqual([null, uuid(901)]);
+  expect(second!.key).not.toBe(first!.key);
+});
+
+test('이력의 첫 결정이 조회와 다르면 한 번 더 읽고, 맞으면 승인을 연다', async () => {
+  const { api } = open({ decisions: [REJECTED] });
+  const answer = api.routes[DECISIONS]!;
+  api.routes[DECISIONS] = () => {
+    api.routes[DECISIONS] = answer;
+    return reply(200, { items: [decided(902, 'REJECT', '방금 반려'), REJECTED], effectiveApprovalId: null, reapproval: null });
+  };
+  await opener();
+  script().getByText(/반려 메모: 도입이/);
+  expect([api.callsTo(REVIEW).length, api.callsTo(DECISIONS).length]).toEqual([2, 2]);
+});
+
+test.each<[string, () => Response, RegExp, number]>([
+  ['이력이 계속 다르다', () => reply(200, { items: [decided(902, 'REJECT', '다른 메모')] }), /마지막 결정이 승인 이력과 맞지 않아 승인할 수 없습니다/, 2],
+  ['이력이 비었다', () => reply(200, { items: [] }), /마지막 결정이 승인 이력과 맞지 않아 승인할 수 없습니다/, 2],
+  ['이력을 읽지 못했다', () => failure(500, 'INTERNAL_ERROR'), /마지막 결정을 읽지 못해 승인할 수 없습니다/, 1],
+  ['이력의 모양이 다르다', () => reply(200, {}), /마지막 결정을 읽지 못해 승인할 수 없습니다/, 1],
+])('마지막 결정을 보일 수 없으면 이유를 알리고 승인을 열지 않으며, 저절로 더 읽지 않는다: %s', async (_, broken, reason, reads) => {
+  const { user, api } = open({ decisions: [REJECTED] });
+  const answer = api.routes[DECISIONS]!;
+  api.routes[DECISIONS] = broken;
+  await waitFor(async () => expect(await status()).toMatch(reason));
+  screen.getByText(/^지금은 승인할 수 없습니다/);
+  script().getByText('이 버전에 앞서 내린 결정을 확인하지 못했습니다.');
+  expect([canApprove(), screen.queryByText(/다른 메모|아직 승인/), api.callsTo(REVIEW).length]).toEqual([false, null, reads]);
+  api.routes[DECISIONS] = answer;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await opener();
+  script().getByText(/반려 메모: 도입이/);
+  expect(await status()).toBe('');
+});
+
+test('새 결정을 읽지 못한 동안에는 확인했다고 표시하지 못한다', async () => {
+  const { user, api, server } = open();
+  await opener();
+  server.decisions = [REJECTED];
+  const answer = api.routes[DECISIONS]!;
+  api.routes[DECISIONS] = () => failure(500, 'INTERNAL_ERROR');
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정.*마지막 결정을 읽지 못해/));
+  expect([canApprove(), screen.queryByRole('checkbox')]).toEqual([false, null]);
+  api.routes[DECISIONS] = answer;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  script().getByText(/반려 메모: 도입이/);
+  await user.click(ack());
+  await opener();
+});
+
+test('보내기 직전에 마지막 결정을 읽지 못하면 보내지 않는다', async () => {
+  const { user, api, sent } = open({ decisions: [REJECTED] });
+  await user.click(await opener());
+  api.routes[DECISIONS] = () => failure(500, 'INTERNAL_ERROR');
+  await user.click(submit());
+  await waitFor(async () => expect(await status()).toMatch(/^확인하는 사이 승인할 수 없게 되어 보내지 않았습니다.*마지막 결정을 읽지 못해/));
+  expect([canApprove(), sent().length]).toEqual([false, 0]);
+});
+
+test('접수한 뒤 지금 상태를 읽기 전에 반려됐으면 다시 검수할 때 그 반려를 바뀐 것으로 알린다', async () => {
+  const { user, api, server } = open();
+  await user.click(await opener());
+  const answer = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    const accepted = answer(init);
+    Object.assign(server, { state: 'SCRIPT_READY', refusal: 'CONTENT_STATE_CONFLICT' });
+    return accepted;
+  };
+  await user.click(submit());
+  await screen.findByText('지금은 1차 확인을 할 수 없습니다.');
+  Object.assign(server, { state: 'AWAITING_SCRIPT_REVIEW', refusal: null, decisions: [REJECTED, ...server.decisions], approved: { ...ALL, script: false }, jobs: [render(1, 'BLOCKED')] });
+  await comeBack();
+  await waitFor(async () => expect(await status()).toMatch(/바뀐 것: 마지막 대본 결정\./));
+  script().getByText(/반려 메모: 도입이/);
 });
 
 const JOB = `GET /api/v1/jobs/${uuid(701)}`;

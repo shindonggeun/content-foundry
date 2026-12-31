@@ -18,7 +18,7 @@ const LABEL = '1차 확인 승인하고 제작 시작';
 async function open(page: Page) {
   const server = {
     state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as { jobId: string; status: string; [name: string]: unknown }[], off: false, stopped: false, lost: false,
-    broken: '', valid: true, problems: [] as { sceneNo: number | null; reason: string }[],
+    broken: '', valid: true, problems: [] as { sceneNo: number | null; reason: string }[], rejections: [] as string[],
   };
   const sent: { key: string | undefined; body: Record<string, unknown> }[] = [];
   const target = (subjectId: string, subjectVersion: number, subjectHash: string, approved = server.approved) => (
@@ -51,13 +51,15 @@ async function open(page: Page) {
       production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
       scenes: scenes.map(({ sceneId, seq }, index) => ({
         sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0, willGenerate: false })),
-      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: !server.off,
+      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: server.approved ? evidenceId : server.rejections[0] ?? null, acceptanceEnabled: !server.off,
       currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status, scenes: [] } : null,
     } });
+    if (path === `/revisions/${revisionId}/script-approvals`) return route.fulfill({ json: { effectiveApprovalId: null, reapproval: null, items: server.rejections.map((approvalId, index) => (
+      { approvalId, subjectId: revisionId, subjectVersion: 3, subjectHash: hash('c'), decision: 'REJECT', decidedAt: at, notes: `반려 ${server.rejections.length - index}번 ${long}` })) } });
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
       const body = request.postDataJSON();
       sent.push({ key: request.headers()['idempotency-key'], body });
-      if (body.productionHash !== server.production) return fail(409, 'APPROVAL_STALE');
+      if (body.productionHash !== server.production || (!server.approved && body.lastScriptDecisionId !== (server.rejections[0] ?? null))) return fail(409, 'APPROVAL_STALE');
       if (server.off || server.stopped) return fail(409, 'JOB_STATE_CONFLICT');
       const jobId = randomUUID();
       server.jobs.unshift({ jobId, channelId, topicId: null, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
@@ -71,7 +73,7 @@ async function open(page: Page) {
   return { server, sent };
 }
 
-const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('b'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d'), productionSettingsVersion: 7 };
+const BODY = { topicHash: hash('a'), researchRevision: 4, evidenceHash: hash('b'), revisionNo: 3, scriptHash: hash('c'), productionHash: hash('d'), productionSettingsVersion: 7, lastScriptDecisionId: null };
 const area = (page: Page) => page.locator('#approval');
 /** 보낸 결과. 합성 작업의 상태도 status 라 자리로 고른다. */
 const result = (page: Page) => page.locator('#approval-result');
@@ -155,6 +157,30 @@ for (const width of [360, 1280]) {
     await approve(page).click();
     await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
     expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e') }]);
+  });
+
+  test(`반려됐던 대본은 메모를 보고 접수하고, 확인하는 사이 또 반려됐으면 다시 확인받는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, sent } = await open(page);
+    const [first, second] = [randomUUID(), randomUUID()];
+    server.rejections = [first];
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const script = page.getByRole('region', { name: '대본', exact: true });
+    await expect(script).toContainText('반려됐습니다. 그 뒤 고치지 않고 다시 검수를 요청했습니다.');
+    await expect(script).toContainText('반려 메모: 반려 1번');
+    await approve(page).click();
+    server.rejections = [second, first];
+    await approve(page).click();
+    await expect(result(page)).toContainText('바뀐 것: 마지막 대본 결정.');
+    await expect(script).toContainText('반려 메모: 반려 2번');
+    await expect(approve(page)).toHaveCount(0);
+    expect(sent).toHaveLength(0);
+    await fits(page);
+    await page.getByRole('checkbox', { name: /바뀐 내용을 모두 확인했습니다/ }).click();
+    await approve(page).click();
+    await approve(page).click();
+    await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
+    expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, lastScriptDecisionId: second }]);
   });
 
   test(`접수가 꺼져 있으면 누르기 전에 알리고, 제작을 멈췄으면 거절된 뒤 같은 요청으로 다시 보낸다 (${width}px)`, async ({ page }) => {

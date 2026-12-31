@@ -5,6 +5,7 @@ type Schemas = components['schemas'];
 export type FirstReview = Schemas['FirstReview'];
 export type FirstApproval = Schemas['FirstApprovalRequest'];
 export type AcceptedProduction = Schemas['AcceptedProduction'];
+export type ScriptDecision = Schemas['ScriptDecision'];
 
 export const getFirstReview = (contentId: string, signal: AbortSignal) =>
   request<FirstReview>(`/api/v1/contents/${contentId}/first-review`, { signal });
