@@ -1,6 +1,7 @@
 package foundry.domainlayer.content.adapter.out.persistence
 
 import foundry.domainlayer.content.application.port.out.ContentStore
+import foundry.domainlayer.content.domain.model.ClaimSetDigest
 import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
@@ -22,9 +23,15 @@ import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.jvm.optionals.getOrNull
 
-private const val REVISION_COLUMNS =
+/** [toRevisionSummary] 가 읽는 열. `content_revisions` 를 `r` 로 두고 [CLAIM_SET_JOIN] 을 붙인다. */
+internal const val REVISION_COLUMNS =
     "r.id AS revision_id, r.revision_no, r.title AS revision_title, r.scene_count, r.content_hash, " +
-        "r.created_at AS revision_created_at"
+        "r.created_at AS revision_created_at, k.set_no AS claim_set_no, k.links_hash AS claim_links_hash"
+
+/** 지금 연결 묶음을 revision, 승인과 같은 문장에서 읽는다. 나눠 읽으면 그 사이 커밋한 묶음과 어긋난 승인 해시가 나온다. */
+internal const val CLAIM_SET_JOIN =
+    "LEFT JOIN LATERAL (SELECT set_no, links_hash FROM revision_claim_sets WHERE revision_id = r.id " +
+        "ORDER BY set_no DESC LIMIT 1) k ON true"
 
 private const val CONTENT_COLUMNS =
     "c.id, c.channel_id, c.topic_id, t.title AS topic_title, c.state, c.version, c.created_at, c.updated_at, c.archived_at, " +
@@ -32,10 +39,20 @@ private const val CONTENT_COLUMNS =
 
 /** `contents` 나, 방금 쓴 행을 담은 CTE 를 `c` 로 두고 붙인다. */
 private const val CONTENT_JOINS =
-    "JOIN topics t ON t.id = c.topic_id LEFT JOIN content_revisions r ON r.id = c.current_revision_id"
+    "JOIN topics t ON t.id = c.topic_id LEFT JOIN content_revisions r ON r.id = c.current_revision_id $CLAIM_SET_JOIN"
 
 /** 모든 콘텐츠보다 앞. PostgreSQL 은 UUID 를 부호 없이 비교하므로 모든 비트가 1 인 값이 가장 크다. */
 private val START = ContentPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+
+internal fun ResultSet.toRevisionSummary() = RevisionSummary(
+    id = uuid("revision_id"),
+    revisionNo = getInt("revision_no"),
+    title = getString("revision_title"),
+    sceneCount = getInt("scene_count"),
+    contentHash = getString("content_hash"),
+    createdAt = instant("revision_created_at"),
+    claims = getString("claim_links_hash")?.let { ClaimSetDigest(getInt("claim_set_no"), it) },
+)
 
 /** `contents`, `content_revisions`, `scenes`, `content_revision_sources` */
 @Repository
@@ -94,7 +111,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
                     s.id AS scene_id, s.seq, s.duration_ms, s.narration, s.caption, s.image_prompt, s.video_prompt,
                     o.conversation_id, o.message_id, o.scene_seq, o.template_id, o.template_version,
                     o.provider, o.model, o.imported_from
-                FROM content_revisions r
+                FROM content_revisions r $CLAIM_SET_JOIN
                 JOIN channel_members m ON m.channel_id = r.channel_id AND m.user_id = :userId
                 JOIN scenes s ON s.revision_id = r.id
                 LEFT JOIN content_revision_sources o ON o.revision_id = r.id
@@ -148,7 +165,7 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
 
     /**
      * 잠근 뒤 새 문장으로 읽는다. 조인에 잠금을 바로 붙이면 앞 트랜잭션을 기다린 경우 `c` 만 최신이고
-     * revision 은 기다리기 전의 행이라, 현재 revision 이 없는 것처럼 보인다.
+     * revision 과 연결 묶음은 기다리기 전의 행이라, 현재 revision 이 없는 것처럼 보이거나 바뀐 연결을 놓친다.
      * 이 콘텐츠를 FK 로 가리키는 행의 INSERT 는 막지 않는다.
      */
     override fun lock(channelId: UUID, contentId: UUID): Content? {
@@ -295,15 +312,6 @@ class JdbcContentStore(private val jdbc: JdbcClient) : ContentStore {
         createdAt = instant("created_at"),
         updatedAt = instant("updated_at"),
         archivedAt = instantOrNull("archived_at"),
-    )
-
-    private fun ResultSet.toRevisionSummary() = RevisionSummary(
-        id = uuid("revision_id"),
-        revisionNo = getInt("revision_no"),
-        title = getString("revision_title"),
-        sceneCount = getInt("scene_count"),
-        contentHash = getString("content_hash"),
-        createdAt = instant("revision_created_at"),
     )
 
     private fun ResultSet.toScene() = Scene(

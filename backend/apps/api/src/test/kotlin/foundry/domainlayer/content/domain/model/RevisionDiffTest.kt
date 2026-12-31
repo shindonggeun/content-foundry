@@ -63,7 +63,7 @@ class RevisionDiffTest {
 
     private fun revision(draft: RevisionDraft): Revision {
         val summary =
-            RevisionSummary(UUID.randomUUID(), 1, draft.title, draft.scenes.size, contentHash(draft), Instant.EPOCH)
+            RevisionSummary(UUID.randomUUID(), 1, draft.title, draft.scenes.size, contentHash(draft), Instant.EPOCH, claims = null)
         val scenes = draft.scenes.mapIndexed { index, scene -> Scene(UUID.randomUUID(), index + 1, scene) }
         return Revision(UUID.randomUUID(), summary, scenes, source = null, replacedSeq = null)
     }

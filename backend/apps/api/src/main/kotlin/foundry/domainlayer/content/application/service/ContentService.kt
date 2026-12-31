@@ -4,6 +4,8 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.content.application.port.out.ContentStore
+import foundry.domainlayer.content.application.port.out.RevisionClaimStore
+import foundry.domainlayer.content.domain.model.ClaimSetOrigin
 import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentPosition
 import foundry.domainlayer.content.domain.model.ContentState
@@ -13,6 +15,7 @@ import foundry.domainlayer.content.domain.model.RevisionDiff
 import foundry.domainlayer.content.domain.model.RevisionDraft
 import foundry.domainlayer.content.domain.model.RevisionSource
 import foundry.domainlayer.content.domain.model.SceneDraft
+import foundry.domainlayer.content.domain.model.carryClaims
 import foundry.domainlayer.content.domain.model.contentHash
 import foundry.domainlayer.content.domain.model.diffTo
 import foundry.domainlayer.content.domain.model.problems
@@ -40,6 +43,7 @@ class ContentService(
     private val requests: IdempotentRequests,
     private val topics: TopicStore,
     private val contents: ContentStore,
+    private val claims: RevisionClaimStore,
     private val audit: AuditStore,
 ) {
     /** 주제의 콘텐츠를 revision 없이 만든다. 한 주제에 여러 개를 만들 수 있고, 재전송은 멱등 키가 막는다. */
@@ -104,9 +108,9 @@ class ContentService(
      * 새 revision 을 저장하고 바뀐 콘텐츠를 돌려준다. 권한과 멱등은 부르는 쪽이 같은 트랜잭션에서 먼저 확인한다.
      *
      * 현재 revision 과 내용이 같으면 [source] 도 남기지 않고 아무것도 쓰지 않는다. 다시 저장했다고 이전 승인이
-     * 무효가 되지 않게 한다.
+     * 무효가 되지 않게 한다. 현재 revision 에 연결 묶음이 있으면 글자가 그대로인 문구의 연결을 새 revision 에 잇는다.
      * @throws UnprocessableRequestException 저장할 수 없는 내용이다
-     * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니다
+     * @throws ResourceNotFoundException 이 채널의 콘텐츠가 아니거나, 연결을 이을 때 [actorId] 가 채널의 멤버가 아니다
      * @throws VersionConflictException [expectedVersion] 을 읽은 뒤 콘텐츠가 바뀌었다
      * @throws ContentStateConflictException 새 revision 을 저장할 수 없는 상태다
      */
@@ -172,11 +176,25 @@ class ContentService(
         val hash = contentHash(draft)
         if (content.currentRevision?.contentHash == hash) return content
         val state = content.state.afterNewRevision() ?: throw ContentStateConflictException(content.state)
-        val updated = contents.appendRevision(content, draft, hash, state, source, replacedSeq)
+        val saved = contents.appendRevision(content, draft, hash, state, source, replacedSeq)
+        val updated = if (content.currentRevision?.claims == null) saved else carry(content, saved, draft, actorId, traceId)
         val revisionId = checkNotNull(updated.currentRevision).id
         audit.record(
             AuditEvent(actorId, content.channelId, "CONTENT_REVISION_CREATED", "CONTENT_REVISION", revisionId, traceId),
         )
         return updated
+    }
+
+    /**
+     * [before] 의 연결을 방금 저장한 [saved] 에 잇는다. 이은 것이 없어도 묶음은 만든다. 만들지 않으면 연결이 있던 대본의
+     * 다음 revision 이 연결을 보지 않은 승인 해시로 돌아간다. 새 묶음까지 담은 값을 다시 읽어 돌려준다.
+     */
+    private fun carry(before: Content, saved: Content, draft: RevisionDraft, actorId: UUID, traceId: String): Content {
+        val summary = checkNotNull(before.currentRevision)
+        val links = checkNotNull(claims.findLatest(before.channelId, summary.id)).links
+        val previous = contents.findRevisionByMember(before.id, summary.revisionNo, actorId) ?: throw ResourceNotFoundException()
+        val carried = carryClaims(links, RevisionDraft(summary.title, previous.scenes.map { it.content }), draft)
+        claims.append(saved, carried, ClaimSetOrigin.CARRIED, actorId, traceId)
+        return checkNotNull(contents.lock(before.channelId, before.id))
     }
 }

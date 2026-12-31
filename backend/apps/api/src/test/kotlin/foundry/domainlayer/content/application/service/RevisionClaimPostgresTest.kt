@@ -61,9 +61,9 @@ class RevisionClaimPostgresTest @Autowired constructor(
     private inner class Script(val channel: UUID = newChannel()) {
         val reviewed = ReviewedScript(beans, Actor(owner.id, owner.loginId, admin = false), channel)
         val content = reviewed.content
-        val topic: UUID = jdbc.sql("SELECT topic_id FROM contents WHERE id = ?").param(content).query(UUID::class.java).single()
+        val topic = reviewed.topic
         val revision = reviewed.edit().id
-        val claims = List(2) { ClaimRef(UUID.randomUUID(), 1) }.also { savePack(channel, topic, 1, it) }
+        val claims = reviewed.research(1)
 
         fun links(vararg entries: ClaimEntry) = ClaimLinks(topic, 1, entries.toList())
 
@@ -105,17 +105,17 @@ class RevisionClaimPostgresTest @Autowired constructor(
         assertEquals(4, jdbc.count("revision_claims WHERE revision_id = ?", mine.revision))
         assertNull(store.findLatest(Script().channel, mine.revision))
 
-        // 새 revision 은 번호를 처음부터 센다. 이어 주는 것은 저장소가 하지 않는다
+        // 새 revision 은 번호를 처음부터 센다. 첫 묶음은 revision 을 저장할 때 이은 것이다
         val next = mine.reviewed.edit().id
-        assertNull(store.findLatest(mine.channel, next))
-        assertEquals(1, mine.save(links).setNo)
+        assertEquals(1, store.findLatest(mine.channel, next)?.setNo)
+        assertEquals(2, mine.save(links).setNo)
     }
 
     /** 한 revision 이 가질 수 있는 가장 큰 묶음. 묶는 값의 수가 드라이버의 상한(65,535) 안이다. */
     @Test
     fun `the largest set fits`() {
         val scene = sampleDraft.scenes[0]
-        val claims = List(10) { ClaimRef(UUID.randomUUID(), 1) }.also { savePack(mine.channel, mine.topic, 2, it) }
+        val claims = List(10) { ClaimRef(UUID.randomUUID(), 1) }.also { mine.reviewed.research(2, it) }
         mine.reviewed.edit(sampleDraft.copy(scenes = List(60) { scene }))
         val places = listOf(ClaimPlace(ClaimTarget.TITLE)) +
             (1..60).flatMap { listOf(ClaimPlace(ClaimTarget.NARRATION, it), ClaimPlace(ClaimTarget.CAPTION, it)) }
@@ -169,7 +169,7 @@ class RevisionClaimPostgresTest @Autowired constructor(
 
     @Test
     fun `links name phrases of the script and claims of the pinned research`() {
-        savePack(mine.channel, mine.topic, 2, listOf(mine.claims[0].copy(version = 2)))
+        mine.reviewed.research(2, listOf(mine.claims[0].copy(version = 2)))
         val foreign = Script()
         fun refused(constraint: String, vararg changes: Pair<String, Any?>) =
             assertRejected("revision_claims_$constraint") { insertSet(mine.set(), mine.entry() + changes) }
@@ -211,7 +211,7 @@ class RevisionClaimPostgresTest @Autowired constructor(
 
     @Test
     fun `a phrase has at most ten claims`() {
-        val claims = List(11) { ClaimRef(UUID.randomUUID(), 1) }.also { savePack(mine.channel, mine.topic, 2, it) }
+        val claims = List(11) { ClaimRef(UUID.randomUUID(), 1) }.also { mine.reviewed.research(2, it) }
         fun save(count: Int) = mine.save(
             ClaimLinks(mine.topic, 2, claims.take(count).map { ClaimEntry(ClaimPlace(ClaimTarget.TITLE), it) }),
         )
@@ -354,21 +354,4 @@ class RevisionClaimPostgresTest @Autowired constructor(
         insert("channels", mapOf("id" to it, "slug" to randomSlug(), "locale" to "ko-KR", "zone_id" to "Asia/Seoul"))
         jdbc.addMember(it, owner, "OWNER")
     }
-
-    /** 근거 없는 주장만 담아 봉인한 조사 회차. 연결은 주장의 판정을 보지 않는다. */
-    private fun savePack(channel: UUID, topic: UUID, researchRevision: Int, claims: List<ClaimRef>) =
-        transactions.executeWithoutResult {
-            val pack = mapOf("channel_id" to channel, "topic_id" to topic, "research_revision" to researchRevision)
-            insert("claim_packs", pack)
-            claims.forEachIndexed { index, claim ->
-                insert(
-                    "claim_pack_claims",
-                    pack + mapOf(
-                        "claim_position" to index + 1, "claim_id" to claim.claimId, "claim_version" to claim.version,
-                        "statement" to "주장 $index", "scope" to "범위", "claim_type" to "FACT",
-                    ),
-                )
-            }
-            insert("claim_pack_seals", pack)
-        }
 }

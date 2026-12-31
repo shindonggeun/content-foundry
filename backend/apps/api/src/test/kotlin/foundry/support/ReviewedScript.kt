@@ -3,8 +3,12 @@ package foundry.support
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.content.application.port.out.ContentStore
 import foundry.domainlayer.content.application.service.ContentService
+import foundry.domainlayer.content.application.service.RevisionClaims
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimRef
+import foundry.domainlayer.content.domain.model.Content
 import foundry.domainlayer.content.domain.model.ContentState
 import foundry.domainlayer.content.domain.model.NewScriptDecision
 import foundry.domainlayer.content.domain.model.RevisionDraft
@@ -30,37 +34,79 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.util.UUID
 
 /**
- * 콘텐츠 하나와 그 대본의 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
+ * 콘텐츠 하나와 그 대본의 주장 연결, 승인, 승인을 가리키는 작업. API 가 없는 역할에서도 쓰게 유스케이스를 직접 부른다.
  * 운영에서 대본의 작업을 만드는 종류는 아직 없어(#46, #48) 발굴의 종류로 만든다. [actor] 는 채널의 OWNER 다.
  */
 class ReviewedScript(beans: BeanFactory, private val actor: Actor, private val channel: UUID) {
     private val jdbc = beans.getBean<JdbcClient>()
     private val service = beans.getBean<ContentService>()
+    private val claims = beans.getBean<RevisionClaims>()
     private val approvals = beans.getBean<ScriptApprovals>()
     private val jobs = beans.getBean<JobStore>()
     private val outbox = beans.getBean<OutboxStore>()
     private val transactions = beans.getBean<TransactionTemplate>()
-    private var version = 1
+    private lateinit var current: RevisionSummary
 
+    /** 다음 변경이 If-Match 로 보낼 버전. */
+    var version = 1
+        private set
+
+    val topic: UUID = UUID.randomUUID()
     val content: UUID = run {
-        val topic = UUID.randomUUID()
         beans.getBean<TopicStore>().insert(topic, channel, NewTopic("주제", brief = null), TopicStatus.DISCOVERED)
         checkNotNull(beans.getBean<ContentStore>().insert(UUID.randomUUID(), topic, ContentState.DRAFT)).id
     }
 
     /** 새 revision 을 저장한다. [draft] 를 주지 않으면 부를 때마다 내용이 다르다. */
-    fun edit(draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}")): RevisionSummary {
-        val edited = transactions.execute { service.addRevision(channel, content, version, draft, actor.userId, "trace") }
-        version = checkNotNull(edited).version
-        return checkNotNull(edited.currentRevision)
+    fun edit(draft: RevisionDraft = sampleDraft.copy(title = "제목 ${UUID.randomUUID()}")): RevisionSummary =
+        change { service.addRevision(channel, content, version, draft, actor.userId, "trace") }
+
+    /** 현재 revision 의 연결 전체를 바꾼다. [researchRevision] 은 [research] 로 먼저 봉인한다. */
+    fun link(vararg entries: ClaimEntry, researchRevision: Int = 1): RevisionSummary =
+        change { replaceLinks(entries.toList(), researchRevision) }
+
+    /** 부르는 쪽의 트랜잭션에서 실행한다. */
+    fun replaceLinks(
+        entries: List<ClaimEntry>, researchRevision: Int = 1, revision: UUID = current.id, version: Int = this.version,
+    ): Content = claims.replace(channel, content, revision, version, researchRevision, entries, actor.userId, "trace")
+
+    /** 커밋하고, 바뀐 현재 revision 과 버전을 기억한다. */
+    fun change(action: () -> Content): RevisionSummary {
+        val changed = checkNotNull(transactions.execute { action() })
+        version = changed.version
+        return checkNotNull(changed.currentRevision).also { current = it }
+    }
+
+    /** 근거 없는 주장만 담아 봉인한 조사 회차. 연결은 주장의 판정을 보지 않는다. */
+    fun research(researchRevision: Int, claims: List<ClaimRef> = List(2) { ClaimRef(UUID.randomUUID(), 1) }): List<ClaimRef> {
+        val pack = arrayOf<Any>(channel, topic, researchRevision)
+        transactions.executeWithoutResult {
+            jdbc.sql("INSERT INTO claim_packs (channel_id, topic_id, research_revision) VALUES (?, ?, ?)").params(*pack).update()
+            claims.forEachIndexed { index, claim ->
+                jdbc.sql(
+                    """
+                    INSERT INTO claim_pack_claims
+                        (channel_id, topic_id, research_revision, claim_position, claim_id, claim_version, statement, scope,
+                         claim_type)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, '범위', 'FACT')
+                    """,
+                ).params(*pack, index + 1, claim.claimId, claim.version, "주장 $index").update()
+            }
+            jdbc.sql("INSERT INTO claim_pack_seals (channel_id, topic_id, research_revision) VALUES (?, ?, ?)").params(*pack).update()
+        }
+        return claims
     }
 
     /** 검수를 요청한 상태로 바꾸고 결정한다. 결정의 ID 를 돌려준다. */
     fun decide(revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID {
         jdbc.setContentState(content, ContentState.AWAITING_SCRIPT_REVIEW)
+        return submit(revision, decision)
+    }
+
+    /** 지금 상태에서 [revision] 을 본 대로 결정한다. */
+    fun submit(revision: RevisionSummary, decision: ApprovalDecision = ApprovalDecision.APPROVE): UUID {
         lateinit var decided: UUID
-        val reviewed =
-            NewScriptDecision(decision, revision.revisionNo, scriptSubjectHash(revision.id, revision.contentHash))
+        val reviewed = NewScriptDecision(decision, revision.revisionNo, scriptSubjectHash(revision))
         val request = IdempotentRequest("decideScript", randomKey(), stableHash("test"))
         approvals.decide(actor, revision.id, reviewed, request, "trace") {
             decided = it.id

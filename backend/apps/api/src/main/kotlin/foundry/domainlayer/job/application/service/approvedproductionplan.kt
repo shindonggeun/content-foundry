@@ -77,9 +77,7 @@ internal class ProductionReview(
         targets = Collections.unmodifiableMap(mapOf(
             FirstSubject.TOPIC to topic,
             FirstSubject.EVIDENCE to evidence,
-            FirstSubject.SCRIPT to SubjectVersion(
-                summary.id, summary.revisionNo, scriptSubjectHash(summary.id, summary.contentHash),
-            ),
+            FirstSubject.SCRIPT to SubjectVersion(summary.id, summary.revisionNo, scriptSubjectHash(summary)),
             FirstSubject.PRODUCTION to generation.copy(hash = productionHash),
         ))
     }

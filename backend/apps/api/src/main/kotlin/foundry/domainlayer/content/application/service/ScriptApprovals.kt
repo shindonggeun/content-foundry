@@ -62,7 +62,7 @@ class ScriptApprovals(
         return requests.run(RequestScope(actor.userId, channelId), request) {
             val content = contents.lock(channelId, found.id) ?: throw ResourceNotFoundException()
             val revision = content.currentRevision?.takeIf { it.id == revisionId } ?: throw ApprovalStaleException()
-            val hash = scriptSubjectHash(revision.id, revision.contentHash)
+            val hash = scriptSubjectHash(revision)
             if (reviewed.revisionNo != revision.revisionNo || reviewed.subjectHash != hash) throw ApprovalStaleException()
             val next = content.state.afterScriptDecision(reviewed.decision)
                 ?: throw ContentStateConflictException(content.state)
@@ -112,7 +112,6 @@ class ScriptApprovals(
 
     /** 유효한지는 여기서만 정한다. 콘텐츠의 상태는 보지 않는다. 마지막 결정부터 읽은 목록을 받는다. */
     private fun List<ScriptApproval>.effective(): ScriptApproval? = firstOrNull()?.takeIf {
-        it.onCurrentRevision && it.decision == ApprovalDecision.APPROVE &&
-            it.subjectHash == scriptSubjectHash(it.revisionId, it.contentHash)
+        it.onCurrentRevision && it.decision == ApprovalDecision.APPROVE && it.subjectHash == scriptSubjectHash(it.revision)
     }
 }

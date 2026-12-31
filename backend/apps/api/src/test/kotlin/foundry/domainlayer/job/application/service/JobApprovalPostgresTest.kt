@@ -1,6 +1,9 @@
 package foundry.domainlayer.job.application.service
 
 import foundry.domainlayer.content.domain.model.ApprovalDecision
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimPlace
+import foundry.domainlayer.content.domain.model.ClaimTarget
 import foundry.domainlayer.content.domain.model.RevisionSummary
 import foundry.domainlayer.content.domain.model.scriptSubjectHash
 import foundry.domainlayer.job.domain.model.AcceptResult
@@ -53,7 +56,7 @@ class JobApprovalPostgresTest @Autowired constructor(
     private lateinit var revision: RevisionSummary
 
     /** 승인이 유효하지 않게 되는 길. */
-    enum class Stale { NEW_REVISION, LATER_REJECTION, LATER_APPROVAL }
+    enum class Stale { NEW_REVISION, CLAIMS_LINKED, LATER_REJECTION, LATER_APPROVAL }
 
     /** 앞의 실행이 끝난 뒤 새 명령이 나오는 길. [attempts] 는 그때까지의 시도다. */
     enum class Redispatch(val attempts: Int) { RETRY_SCAN(1), RECLAIM(1), JOIN(0), PERSON(1) }
@@ -212,6 +215,7 @@ class JobApprovalPostgresTest @Autowired constructor(
     private fun Stale.happen() {
         when (this) {
             Stale.NEW_REVISION -> script.edit()
+            Stale.CLAIMS_LINKED -> script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), script.research(1).first()))
             // 상태를 옮기지 않고 결정만 더한다
             Stale.LATER_REJECTION -> insertDecision(no = 2, decision = "REJECT")
             Stale.LATER_APPROVAL -> insertDecision(no = 2)
@@ -221,7 +225,7 @@ class JobApprovalPostgresTest @Autowired constructor(
     private fun insertDecision(no: Int, decision: String = "APPROVE", hash: String? = null): UUID =
         workflow.jdbc.insertDecision(
             workflow.channel, revision.id, revision.revisionNo,
-            hash ?: scriptSubjectHash(revision.id, revision.contentHash), no, decision,
+            hash ?: scriptSubjectHash(revision), no, decision,
             workflow.actor.userId,
         )
 
