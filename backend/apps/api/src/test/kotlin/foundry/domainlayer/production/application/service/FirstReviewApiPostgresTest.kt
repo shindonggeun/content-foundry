@@ -83,6 +83,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         // 화면이 보여 준 영상과 해시에 든 영상을 견줄 수 있다
         assertEquals(mine.clips.map { "$it" to true }, review["scenes"].values().map { it["assetId"].asString() to it["voiceChecked"].asBoolean() })
         assertEquals(true, review["topic"]["approvalId"].isNull && review["production"]["approvalId"].isNull)
+        assertEquals(true to true, review["currentProduction"].isNull to review["acceptanceEnabled"].asBoolean())
 
         val accepted = accept()
         assertEquals(1 to "READY", accepted["productionNo"].asInt() to accepted["jobStatus"].asString())
@@ -100,6 +101,46 @@ class FirstReviewApiPostgresTest @Autowired constructor(
         ).param(accepted["productionId"].asString()).query().singleRow().values.map { "$it" }
         val after = review()
         assertEquals(approvals, listOf("topic", "evidence", "script", "production").map { after[it]["approvalId"].asString() })
+    }
+
+    /** 승인이 묶는 글을 그대로 보여 준다. 설명은 없을 수 있다. */
+    @Test
+    fun `the reviewer sees the topic they approve`() {
+        fun topic() = review()["topic"].let { Triple(it["title"].asString(), it["brief"].stringValue(null), it["subjectHash"].asString()) }
+        fun save(brief: String?) =
+            jdbc.sql("UPDATE topics SET title = '제목', brief = :brief WHERE id = :id").param("brief", brief).param("id", mine.topic).update()
+        save("설명")
+        val described = topic()
+        assertEquals("제목" to "설명", described.first to described.second)
+        save(null)
+        assertEquals("제목" to null, topic().let { it.first to it.second })
+        assertNotEquals(described.third, topic().third)
+    }
+
+    @Test
+    fun `the review shows the production that was accepted`() {
+        fun current() = review()["currentProduction"]
+        fun JsonNode.flags() = this["valid"].asBoolean() to this["finished"].asBoolean()
+        val first = accept()
+        listOf("productionId", "productionNo", "jobId", "jobStatus").forEach { assertEquals(first[it], current()[it]) }
+        assertEquals(true to false, current().flags())
+        finish(first)
+        assertEquals(true to true, current().flags())
+
+        // 근거의 승인이 새 것으로 바뀌면 네 대상의 승인은 모두 유효해도 이 제작은 더 진행하지 않는다
+        mine.decideEvidence(ApprovalDecision.REJECT)
+        assertError(409, "APPROVAL_STALE", request(port, "GET", "$path/first-review", *session.headers))
+        mine.decideEvidence(ApprovalDecision.APPROVE)
+        val review = review()
+        assertEquals(false to true, review["currentProduction"].flags())
+        assertEquals(emptyList<String>(), listOf("topic", "evidence", "script", "production").filter { review[it]["approvalId"].isNull })
+
+        val second = accept()
+        assertEquals(second["jobId"] to (true to false), current().let { it["jobId"] to it.flags() })
+        end(second, "FAILED")
+        val third = accept()
+        assertEquals(second["productionId"], third["productionId"])
+        assertEquals(third["jobId"], current()["jobId"])
     }
 
     /** 같은 요청 키도, 새 키로 다시 누른 것도 같은 제작과 작업을 답한다. */
@@ -253,6 +294,7 @@ class FirstReviewApiPostgresTest @Autowired constructor(
 
         // 영상을 바꿨다가 되돌렸다. 앞 완성본을 검토하지 않고 다시 만든다
         jdbc.setContentState(mine.content, ContentState.ASSETS_PENDING)
+        assertEquals(true, review()["currentProduction"].let { it["valid"].asBoolean() && it["finished"].asBoolean() })
         val second = accept()
         assertEquals(2, second["productionNo"].asInt())
         assertEquals(ContentState.RENDER_READY, state())
@@ -339,7 +381,8 @@ class FirstReviewApiPostgresTest @Autowired constructor(
     fun `nothing piles up until the environment accepts productions`(value: String) = startApi("FIRST_REVIEW_ACCEPT=$value") { api ->
         val before = state()
         val body = Contracts.json.writeValueAsString(seen())
-        assertEquals(200, request(api.apiPort, "GET", "$path/first-review", *session.headers).statusCode())
+        val review = request(api.apiPort, "GET", "$path/first-review", *session.headers).json(200, "FirstReview")
+        assertEquals(false, review["acceptanceEnabled"].asBoolean())
         val response = request(
             api.apiPort, "POST", "$path/first-approvals", *session.headers, "Idempotency-Key", randomKey(), body = body,
         )

@@ -26,6 +26,8 @@ data class ProductionProblem(val sceneNo: Int?, val reason: String)
 
 /** 지금 1차 확인을 하면 승인할 것. [problems] 가 있으면 승인해도 완성본을 만들 수 없어 접수하지 않는다. */
 data class ProductionReview(
+    /** 주제의 해시가 묶은 제목과 설명. */
+    val topic: ReviewedTopic,
     val targets: ProductionTargets,
     /** 지금 유효한 근거 승인. 제작에 그대로 묶는다. */
     val evidenceApprovalId: UUID,

@@ -5,6 +5,7 @@ import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.production.application.service.AcceptedProduction
+import foundry.domainlayer.production.application.service.FirstReviewView
 import foundry.domainlayer.production.application.service.FirstReviews
 import foundry.domainlayer.production.application.service.ReviewedTargets
 import foundry.domainlayer.production.domain.model.ApprovalTarget
@@ -44,6 +45,11 @@ private fun hashField(name: String) = TextField(name, 64..64, Regex("[0-9a-f]{64
 
 class ReviewTargetResponse(val subjectId: UUID, val subjectVersion: Int, val subjectHash: String, val approvalId: UUID?)
 
+/** [title] 과 [brief] 는 [subjectHash] 가 묶은 글이다. */
+class ReviewTopicResponse(
+    val subjectId: UUID, val subjectVersion: Int, val subjectHash: String, val approvalId: UUID?, val title: String, val brief: String?,
+)
+
 /** 제작의 해시에 든 장면. 연결한 영상이 없으면 [assetId], [tool], [visibleWatermark] 가 null 이다. */
 class ReviewSceneResponse(
     val sceneId: UUID, val sceneNo: Int, val assetId: UUID?, val voiceChecked: Boolean, val tool: VideoTool?,
@@ -53,8 +59,12 @@ class ReviewSceneResponse(
 /** [sceneNo] 가 없으면 제작 전체의 문제다. */
 class ReviewProblemResponse(val sceneNo: Int?, val reason: String)
 
+class CurrentProductionResponse(
+    val productionId: UUID, val productionNo: Int, val valid: Boolean, val finished: Boolean, val jobId: UUID, val jobStatus: JobStatus,
+)
+
 class FirstReviewResponse(
-    val topic: ReviewTargetResponse,
+    val topic: ReviewTopicResponse,
     val evidence: ReviewTargetResponse,
     val script: ReviewTargetResponse,
     val production: ReviewTargetResponse,
@@ -63,6 +73,8 @@ class FirstReviewResponse(
     val captionPresetId: String,
     val scenes: List<ReviewSceneResponse>,
     val problems: List<ReviewProblemResponse>,
+    val currentProduction: CurrentProductionResponse?,
+    val acceptanceEnabled: Boolean,
 )
 
 class AcceptedProductionResponse(
@@ -103,8 +115,12 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
         }.toResponseEntity()
     }
 
-    private fun ProductionReview.toResponse() = FirstReviewResponse(
-        topic = targets.topic.toResponse(topicApprovalId),
+    private fun FirstReviewView.toResponse() = review.toResponse(
+        current?.run { CurrentProductionResponse(production.id, production.productionNo, valid, finished, job.id, job.status) }, acceptanceOn,
+    )
+
+    private fun ProductionReview.toResponse(current: CurrentProductionResponse?, acceptanceOn: Boolean) = FirstReviewResponse(
+        topic = targets.topic.run { ReviewTopicResponse(id, version, hash, topicApprovalId, topic.title, topic.brief) },
         evidence = targets.evidence.toResponse(evidenceApprovalId),
         script = targets.script.toResponse(scriptApprovalId),
         production = targets.production.toResponse(productionApprovalId),
@@ -117,6 +133,8 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
             )
         },
         problems = problems.map { ReviewProblemResponse(it.sceneNo, it.reason) },
+        currentProduction = current,
+        acceptanceEnabled = acceptanceOn,
     )
 
     private fun ApprovalTarget.toResponse(approvalId: UUID?) = ReviewTargetResponse(id, version, hash, approvalId)
