@@ -16,7 +16,7 @@ import { useSession } from '@/session/auth-gate';
 import { usesClipVoice } from '@/video-import/voice-check';
 import { ClipPlanPanel } from './clip-plan-panel';
 import { DescribeScenes } from './describe-scenes';
-import { applyTool, linksKey, loadGuide, sceneProgress, type GuideData, type GuideScene } from './guide-data';
+import { applyTool, linksKey, loadGuide, sceneProgress, sceneState, type GuideData, type GuideScene } from './guide-data';
 import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
 import { RenderLimitNotice } from './render-limit';
@@ -203,7 +203,7 @@ function Workspace({ guide, userId, refreshing, refresh, onDescribed }: Workspac
             {tools.find(tool => tool.tool === snapshot?.prompt.selection.tool)?.name ?? '조회 실패'}
           </span>
           <span className="text-sm font-semibold" id={`progress-${item.seq}`}>
-            {progress ? progress.byId.get(item.sceneId)?.ready ? '가져옴' : '만들 차례'
+            {progress ? sceneState(progress.byId.get(item.sceneId))
               : links.isPending ? '확인 중' : '확인 불가'}
             {voiced && progress?.byId.get(item.sceneId)?.video?.voiceChecked === false && <span className="block text-xs">목소리 확인 전</span>}
           </span>
