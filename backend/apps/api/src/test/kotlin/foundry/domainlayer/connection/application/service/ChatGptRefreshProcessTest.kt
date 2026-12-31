@@ -9,6 +9,7 @@ import foundry.domainlayer.connection.domain.model.UsePurpose
 import foundry.support.ChatGptFixture
 import foundry.support.FakeAuthServer
 import foundry.support.FakeConnectionStore
+import foundry.support.reply
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -20,6 +21,7 @@ import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
 
@@ -111,11 +113,83 @@ class ChatGptRefreshProcessTest : ChatGptFixture() {
         assertEquals(1, server.tokenRequests.size)
     }
 
-    private fun start(connectionId: UUID, synchronize: Boolean = false): Process = ProcessBuilder(
+    private val tokenMarker = "redaction-refresh-token-731"
+    private val accountMarker = "redaction-refresh-account-824"
+    private val conversationMarker = "redaction-refresh-conversation-956"
+
+    @Test
+    fun `rejected refresh logs the rejection code without exposing the response`() {
+        server.onRefresh = {
+            it.reply(
+                400,
+                """{"error":"invalid_grant","error_description":"$conversationMarker",
+                    "access_token":"$tokenMarker","account_id":"$accountMarker"}""",
+            )
+        }
+        assertRefreshFailure("invalid_grant")
+    }
+
+    @Test
+    fun `invalid refresh response logs only the failure category`() {
+        server.onRefresh = {
+            it.reply(
+                200,
+                """{"access_token":"$tokenMarker","account_id":"$accountMarker","message":"$conversationMarker",
+                    "token_type":"Bearer","expires_in":"invalid"}""",
+            )
+        }
+        assertRefreshFailure("unreadable_response")
+    }
+
+    @Test
+    fun `malformed refresh JSON does not expose parser input`() {
+        server.onRefresh = {
+            it.reply(200, """{"access_token":"$tokenMarker","account_id":"$accountMarker","message":"$conversationMarker",""")
+        }
+        assertRefreshFailure("unreadable_response")
+    }
+
+    private fun assertRefreshFailure(category: String) {
+        val process = start(connectExpired(), diagnostics = true)
+        val output = try {
+            // 진단이 길어져도 자식이 출력 파이프에서 멈추지 않도록 종료를 기다리는 동안 읽는다.
+            val captured = CompletableFuture.supplyAsync { process.inputStream.bufferedReader().use { it.readText() } }
+            process.awaitSuccess()
+            captured.get(5, SECONDS)
+        } finally {
+            process.destroyForcibly().waitFor()
+        }
+        assertRedacted(output)
+        assertTrue("($category)" in output, "갱신 실패 분류가 로그에 없습니다")
+        assertTrue(AccessRefusal.RELOGIN_REQUIRED.name in output.lines(), "재로그인 필요 상태가 아닙니다")
+        assertTrue("USER ${AccessRefusal.RELOGIN_REQUIRED.message}" in output.lines(), "사용자 안내가 다릅니다")
+        assertEquals(1, server.tokenRequests.size)
+        assertNull(tokens)
+    }
+
+    // 원문을 assertion 메시지에 넘기면 노출 회귀가 발생한 순간 CI 보고서에도 남는다.
+    private fun assertRedacted(output: String) {
+        assertFalse(tokenMarker in output, "갱신 응답 토큰 노출")
+        assertFalse(accountMarker in output, "갱신 응답 계정 식별자 노출")
+        assertFalse(conversationMarker in output, "갱신 응답 대화 원문 노출")
+        assertFalse("canary" in output, "기존 인증 정보 노출")
+    }
+
+    @Test
+    fun `redaction assertion failures never echo the captured output`() {
+        for (marker in listOf(tokenMarker, accountMarker, conversationMarker)) {
+            val failure = assertThrows(AssertionError::class.java) { assertRedacted("갱신 실패 $marker") }
+            assertRedacted(failure.stackTraceToString())
+        }
+    }
+
+    private fun start(connectionId: UUID, synchronize: Boolean = false, diagnostics: Boolean = false): Process = ProcessBuilder(
         ProcessHandle.current().info().command().get(), "-cp", System.getProperty("java.class.path"),
         RefreshAttempt::class.java.name, dir.toString(), server.base, connectionId.toString(), owner.userId.toString(),
-        synchronize.toString(),
-    ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        synchronize.toString(), diagnostics.toString(),
+    ).apply {
+        if (diagnostics) redirectErrorStream(true) else redirectError(ProcessBuilder.Redirect.INHERIT)
+    }.start()
 
     private fun Process.awaitSuccess() {
         assertTrue(waitFor(60, SECONDS))
@@ -137,7 +211,7 @@ class ChatGptRefreshProcessTest : ChatGptFixture() {
     }
 }
 
-/** 시험용 자식 JVM. 표준 출력은 잠금 신호와 결과 종류만 전달한다. */
+/** 시험용 자식 JVM. 진단 시험에서만 사용자에게 전달되는 예외 메시지도 수집한다. */
 object RefreshAttempt {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -157,6 +231,7 @@ object RefreshAttempt {
             check(access.accessToken(owner, UsePurpose.USER_REQUEST).isNotBlank())
             "SUCCESS"
         } catch (refused: AccessRefusedException) {
+            if (args[5].toBooleanStrict()) println("USER ${refused.message}")
             refused.refusal.name
         }
         println(result)
