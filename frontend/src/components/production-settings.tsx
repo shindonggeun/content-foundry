@@ -15,13 +15,14 @@ import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
-import { ProductionStatus, useSettings } from './setup-readiness';
+import { ProductionStatus, useSettings, VOICES, type VoiceSource } from './setup-readiness';
+import { Choices } from './sound-parts';
 import { button, heading, input, primaryButton, sectionHeading } from './styles';
 import { TextField } from './text-field';
 import { useChannelName } from './use-channels';
 
 type Field = keyof ProductionSettingsValues;
-/** 입력칸에 적힌 글자. null 은 빈칸이고 제작 방식은 쉼표로 잇는다. */
+/** 입력칸에 적힌 글자. null 은 빈칸이고 제작 방식은 쉼표로 잇는다. 고르지 않은 음성 방식도 빈칸이다. */
 type Draft = Record<Field, string>;
 /** base 는 고치기 시작할 때 읽은 설정이다. 그 뒤 다시 읽은 버전으로 저장하면 남의 변경을 덮는다. */
 type Editing = { base: ProductionSettings; edits: Partial<Draft> };
@@ -30,6 +31,7 @@ type Outcome = 'saved' | 'same' | 'unchanged' | 'not-saved' | 'unknown';
 type Notice = { outcome: Outcome; version: number };
 
 const LABELS: Draft = {
+  voiceSource: '음성 방식',
   voiceId: '음색 ID',
   captionPresetId: '자막 프리셋 ID',
   targetDurationSeconds: '목표 길이(초)',
@@ -40,6 +42,12 @@ const LABELS: Draft = {
   defaultPublishTime: '기본 공개 시각',
 };
 const FIELDS = Object.keys(LABELS) as Field[];
+
+const VOICE_ABOUT: Record<VoiceSource, string> = {
+  SCENE_VIDEO:
+    '다른 도구에서 목소리까지 넣어 만든 장면 영상을 가져와 그 소리를 씁니다. 음색이 필요 없습니다. 앱이 주는 영상 프롬프트는 아직 소리 없는 영상용이라, 목소리는 그 도구에서 직접 넣어야 합니다',
+  APP_SPEECH: '승인한 대본을 앱이 읽어 음성을 만듭니다. 음색이 있어야 대본을 승인할 수 있습니다',
+};
 
 const MODES: Record<string, string> = {
   IMAGE_CENTRIC: '이미지 중심',
@@ -54,7 +62,8 @@ const STATUSES: Partial<Record<Outcome, string>> = {
   unchanged: '바꾼 값이 없어 저장하지 않았습니다',
 };
 
-const toDraft = ({ settings }: ProductionSettings): Draft => ({
+const toDraft = ({ settings, voiceSourceChosen }: ProductionSettings): Draft => ({
+  voiceSource: (voiceSourceChosen && settings.voiceSource) || '',
   voiceId: settings.voiceId ?? '',
   captionPresetId: settings.captionPresetId,
   targetDurationSeconds: String(settings.targetDurationSeconds),
@@ -65,7 +74,9 @@ const toDraft = ({ settings }: ProductionSettings): Draft => ({
   defaultPublishTime: settings.defaultPublishTime ?? '',
 });
 
-const toValues = (draft: Draft): ProductionSettingsValues => ({
+/** 음성 방식은 바꿨을 때만 담는다. 고르지 않은 채널에 읽은 값을 되보내면 고른 것으로 굳는다. */
+const toValues = (draft: Draft, base: ProductionSettings): ProductionSettingsValues => ({
+  ...(draft.voiceSource !== toDraft(base).voiceSource && { voiceSource: draft.voiceSource as VoiceSource }),
   voiceId: draft.voiceId || null,
   captionPresetId: draft.captionPresetId,
   targetDurationSeconds: Number(draft.targetDurationSeconds),
@@ -76,6 +87,30 @@ const toValues = (draft: Draft): ProductionSettingsValues => ({
   defaultPublishTime: draft.defaultPublishTime || null,
 });
 
+/** 저장하면 적용될 음성 방식. 고르지 않았을 때 음색을 따라가는 규칙은 계약(ProductionSettings.voiceSourceChosen)에 있다. */
+const appliedVoice = ({ voiceSource, voiceId }: Draft) =>
+  (voiceSource || (voiceId ? 'APP_SPEECH' : 'SCENE_VIDEO')) as VoiceSource;
+
+/** 고르지 않은 값을 고른 것으로 읽지 않게, 지금 적용되는 방식과 저장한 뒤의 방식을 따로 적는다. */
+function voiceState(saved: Draft, draft: Draft) {
+  if (saved.voiceSource) return '';
+  if (draft.voiceSource) {
+    return '저장하면 이 방식으로 정해집니다. 그 뒤로는 음색을 바꿔도 방식이 따라 바뀌지 않고, 고르지 않은 상태로 되돌릴 수 없습니다.';
+  }
+  const [now, next] = [appliedVoice(saved), appliedVoice(draft)].map((source) => `‘${VOICES[source]}’`);
+  return now === next
+    ? `아직 고르지 않았습니다. 음색이 ${draft.voiceId ? '있어' : '없어'} 지금 적용되는 방식은 ${now}입니다. 음색을 적거나 비우면 함께 바뀝니다.`
+    : `아직 고르지 않았습니다. 이대로 저장하면 음색을 따라 ${now} 대신 ${next} 방식이 적용됩니다. 바뀌지 않게 하려면 방식을 직접 고르세요.`;
+}
+
+function voiceIdHint({ voiceSource, voiceId }: Draft, conflict: boolean) {
+  const list = '등록된 음색의 ID 를 적습니다. 고를 수 있는 목록은 아직 없습니다.';
+  if (conflict) return list;
+  if (voiceSource === 'SCENE_VIDEO') return '장면 영상에 든 목소리를 쓰는 동안에는 음색을 쓰지 않습니다. 비워 두어도 됩니다';
+  if (voiceSource) return `${list} 비우면 다른 음색으로 대신하지 않고 대본을 승인하지 않습니다`;
+  return `${list} 음성 방식을 고르지 않아, ${voiceId ? '비우면 장면 영상에 든 목소리가' : '적으면 앱이 만드는 음성이'} 적용됩니다`;
+}
+
 const differing = (a: Draft, b: Draft) => FIELDS.filter((field) => a[field] !== b[field]);
 
 /** base 와 같아진 값은 고친 것으로 치지 않는다. 남은 것이 없으면 null 이다. */
@@ -85,8 +120,11 @@ function editingOf(base: ProductionSettings, edits: Partial<Draft>): Editing | n
   return changed.length === 0 ? null : { base, edits: Object.fromEntries(changed.map((field) => [field, edits[field]])) };
 }
 
-const shown = (field: Field, value: string) =>
-  value === '' ? '비어 있음' : field === 'productionModePriority' ? (MODES[value] ?? value) : value;
+function shown(field: Field, value: string) {
+  if (field === 'voiceSource') return VOICES[value as VoiceSource] ?? '고르지 않음 (음색에 따라 정해짐)';
+  if (field === 'productionModePriority') return MODES[value] ?? value;
+  return value || '비어 있음';
+}
 
 export function ProductionSettingsView() {
   const channelId = useSearchParams()?.get('id') ?? '';
@@ -147,10 +185,12 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   const outcome = notice?.outcome;
   const sending = useRef(false);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const voices = useRef<HTMLDivElement>(null);
 
   const base = editing?.base ?? latest;
   const current = toDraft(latest);
-  const draft: Draft = { ...toDraft(base), ...editing?.edits };
+  const saved = toDraft(base);
+  const draft: Draft = { ...saved, ...editing?.edits };
   const differences = differing(current, draft);
   // 다른 곳에서 같은 값으로 저장했으면 고를 것이 없다
   if (editing && differences.length === 0) setEditing(null);
@@ -158,7 +198,7 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
 
   const save = useMutation({
     mutationFn: ({ base, sent }: { base: ProductionSettings; sent: Draft }) =>
-      updateProductionSettings(channelId, base.version, toValues(sent), csrfToken),
+      updateProductionSettings(channelId, base.version, toValues(sent, base), csrfToken),
     onSuccess: async (saved) => {
       // 저장하기 전 값을 읽던 요청이 늦게 끝나 새 값을 덮지 않게 한다
       await client.cancelQueries({ queryKey });
@@ -183,15 +223,23 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   async function compare(base: ProductionSettings, sent: Draft) {
     const { data, error } = await refetch();
     if (error || !data) return setNotice({ outcome: 'unknown', version: base.version });
-    if (differing(toDraft(data), toDraft({ ...base, settings: toValues(sent) })).length === 0) {
+    // 음성 방식은 고르지 않은 것과 견줘야 해서 보낸 글자 그대로 본다. 적용되는 값만 보면 저장되지 않은 것을 놓친다
+    const expected = { ...toDraft({ ...base, settings: toValues(sent, base) }), voiceSource: sent.voiceSource };
+    if (differing(toDraft(data), expected).length === 0) {
       setEditing(null);
       return setNotice({ outcome: 'same', version: data.version });
     }
     setNotice(data.version === base.version ? { outcome: 'not-saved', version: data.version } : null);
   }
 
-  function change({ target }: ChangeEvent<HTMLInputElement | HTMLSelectElement>) {
-    setEditing(editingOf(base, { ...editing?.edits, [target.name]: target.value }));
+  const edit = (name: string, value: string) => setEditing(editingOf(base, { ...editing?.edits, [name]: value }));
+  const change = ({ target }: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => edit(target.name, target.value);
+
+  function undoVoice() {
+    edit('voiceSource', saved.voiceSource);
+    // 누른 버튼은 사라진다. 다른 방식에 초점을 두면 Space 로 취소한 값이 다시 선택된다
+    const radios = [...(voices.current?.querySelectorAll('input') ?? [])];
+    (radios.find(({ value }) => value === saved.voiceSource) ?? radios[0])?.focus();
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -235,6 +283,10 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   // 서버의 이유는 목표 길이와 견준 것이라, 길이를 고쳤으면 더는 맞지 않는다
   else if (save.variables?.sent.targetDurationSeconds !== draft.targetDurationSeconds) sceneCount.errors = [];
   const mode = field('productionModePriority');
+  const voice = field('voiceSource');
+  // 충돌 중에는 고치기 시작할 때의 방식이 아래의 최신 값과 어긋나므로 적지 않는다
+  const voiceNote = conflict ? '' : voiceState(saved, draft);
+  const voiceMissing = !conflict && appliedVoice(draft) === 'APP_SPEECH' && !draft.voiceId;
   const zone = `채널 시간대(${latest.zoneId}) 기준.`;
   const id64 = { pattern: '[a-z0-9]+(-[a-z0-9]+)*', maxLength: 64, title: '영문 소문자와 숫자, 사이의 하이픈' };
 
@@ -254,7 +306,8 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
   return (
     <>
       <p className="text-sm text-muted">
-        저장은 이 채널의 OWNER 만 할 수 있습니다. 예약 실행과 제작은 아직 없어, 지금은 값을 저장해 두기만 합니다.
+        저장은 이 채널의 OWNER 만 할 수 있습니다. 영상을 자동으로 만드는 기능은 아직 없습니다. 음성 방식과 음색은 지금도 대본을 승인할 때
+        확인합니다.
       </p>
       {latest.usingDefaults ? (
         <p>저장한 적이 없어 기본값입니다</p>
@@ -266,11 +319,44 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
 
       <form method="post" onSubmit={submit} className="flex flex-col gap-4">
         <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4">
-          <TextField
-            {...field('voiceId')}
-            {...id64}
-            hint="등록된 음색의 ID 를 적습니다. 고를 수 있는 목록은 아직 없습니다. 비우면 다른 음색으로 대신하지 않고 음성을 만들 때 멈춥니다"
-          />
+          <div ref={voices}>
+            <Choices
+              legend={voice.label}
+              name={voice.name}
+              value={voice.value}
+              errors={voice.errors}
+              onChange={(value) => edit('voiceSource', value)}
+              options={Object.entries(VOICES).map(([value, name]) => ({
+                value,
+                label: (
+                  <>
+                    {name} <span className="block text-sm text-muted">{VOICE_ABOUT[value as VoiceSource]}</span>
+                  </>
+                ),
+              }))}
+              hint="음성을 만들거나 완성본에 소리를 넣는 기능은 아직 없습니다. 바꾼 값은 새로 승인하는 대본부터 적용됩니다. 이미 승인한 대본은 승인할 때의 음성 방식과 음색을 그대로 씁니다"
+            >
+              {/* 글과 함께 나타나면 낭독되지 않을 수 있어 알림 영역은 비어 있어도 둔다 */}
+              <div role="status">
+                {(voiceNote || voiceMissing) && (
+                  <p className="rounded-lg bg-surface p-3 text-sm break-keep wrap-anywhere">
+                    {voiceNote}
+                    {voiceMissing && (
+                      <strong className="block font-semibold">
+                        음색이 비어 있습니다. 저장할 수는 있지만 음색을 정하거나 방식을 바꿀 때까지 대본을 승인할 수 없습니다.
+                      </strong>
+                    )}
+                  </p>
+                )}
+              </div>
+              {draft.voiceSource !== saved.voiceSource && (
+                <button type="button" className={button} onClick={undoVoice}>
+                  음성 방식 선택 취소
+                </button>
+              )}
+            </Choices>
+          </div>
+          <TextField {...field('voiceId')} {...id64} hint={voiceIdHint(draft, conflict)} />
           <TextField
             {...field('captionPresetId')}
             {...id64}

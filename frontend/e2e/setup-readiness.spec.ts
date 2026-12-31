@@ -12,6 +12,7 @@ async function fakeApi(page: Page) {
   const values = {
     voiceId: 'sample', captionPresetId: 'default', targetDurationSeconds: 45, targetSceneCount: 8,
     productionModePriority: ['IMAGE_CENTRIC'], discoveryTime: '07:30', dailyTopicCount: 1, defaultPublishTime: null,
+    defaultVideoTool: 'MUSE', voiceSource: 'APP_SPEECH',
   };
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
@@ -51,7 +52,7 @@ async function fakeApi(page: Page) {
         state.version++;
       }
       if (state.readError) return fail('CHANNEL_ACCESS_DENIED', 403);
-      return send({ channelId, version: state.version, settings: values, usingDefaults: false, updatedAt: at, zoneId: 'Asia/Seoul' });
+      return send({ channelId, version: state.version, settings: values, usingDefaults: false, voiceSourceChosen: false, updatedAt: at, zoneId: 'Asia/Seoul' });
     }
     return fail('RESOURCE_NOT_FOUND', 404);
   });
@@ -67,7 +68,7 @@ for (const width of [360, 1280]) {
       await page.goto('/connections');
       const panel = page.getByRole('region', { name: '첫 설정 확인' });
       await expect(panel).toContainText('동의 완료');
-      await expect(panel).toContainText('저장 완료');
+      await expect(panel).toContainText('저장한 값 사용 중');
       await expectNoOverflow(page);
       await panel.getByText('동의 관리').click();
       for (const label of ['예약 작업 동의 끄기', 'ChatGPT 연결 해제']) {
@@ -92,10 +93,10 @@ for (const width of [360, 1280]) {
       state.readError = true;
       await page.goto('/connections');
       await page.getByRole('button', { name: '설정 다시 읽기' }).waitFor();
-      await expect(page.getByText('저장 완료')).toHaveCount(0);
+      await expect(page.getByText('저장한 값 사용 중')).toHaveCount(0);
       state.readError = false;
       await page.getByRole('button', { name: '설정 다시 읽기' }).click();
-      await expect(page.getByText('저장 완료')).toBeVisible();
+      await expect(page.getByText('저장한 값 사용 중')).toBeVisible();
       await page.getByText('제작 설정 열기').click();
       const daily = page.getByLabel('하루 소재 수');
       await daily.fill('2');

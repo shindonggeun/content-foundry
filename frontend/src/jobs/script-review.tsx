@@ -1,13 +1,16 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { newKey, postJson, request } from '@/api/client';
 import { getRevision, type Revision, type Scene } from '@/api/contents';
+import type { Content } from '@/api/conversations';
 import { denied } from '@/api/jobs';
 import type { components } from '@/api/schema.gen';
 import { ConfirmedAction } from '@/components/confirmed-action';
 import { ErrorNotice } from '@/components/error-notice';
+import { useSettings, VOICES } from '@/components/setup-readiness';
 import { button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 import { ApprovalContext } from './approval-context';
@@ -104,6 +107,9 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
             postJson(body, { 'X-CSRF-Token': token, 'Idempotency-Key': key }),
           )
         }
+        hint={({ code, details }) =>
+          code === 'UNPROCESSABLE_REQUEST' && details.some(({ path }) => path === 'revisionId') && <VoiceMissing contentId={contentId} />
+        }
         onSuccess={() => {
           settle({ finished: true });
           onRefresh();
@@ -124,6 +130,7 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
         }}
       >
         <p>버전 {revisionNo}의 대본과 장면 {revision.sceneCount}개를 승인하면 에셋 준비 단계로 넘어갑니다.</p>
+        <ApprovedVoice contentId={contentId} />
       </ConfirmedAction>
       {canApprove && rejected && !current.isFetching && (
         <>
@@ -134,6 +141,55 @@ export function ScriptReview({ revision, canApprove, compareFrom, onRefresh, onD
         </>
       )}
     </section>
+  );
+}
+
+function useChannelId(contentId: string) {
+  const { user } = useSession();
+  return useQueryClient().getQueryData<Content>(['content', user.userId, contentId])?.channelId;
+}
+
+/** 승인은 그때의 음성 방식과 음색을 고정한다. 알리기만 하고 승인할 수 있는지는 서버가 정한다. */
+function ApprovedVoice({ contentId }: { contentId: string }) {
+  const channelId = useChannelId(contentId);
+  return (
+    <div className="text-sm">
+      <p role="status">이 승인에 함께 고정될 음성: {channelId ? <CurrentVoice channelId={channelId} /> : '확인할 수 없음'}</p>
+      <p className="text-muted">승인한 뒤 제작 설정을 바꿔도 이 승인에는 적용되지 않습니다. 바꾸려면 새로 승인해야 합니다.</p>
+    </div>
+  );
+}
+
+function CurrentVoice({ channelId }: { channelId: string }) {
+  const { data, error, isFetching } = useSettings(channelId, true);
+  // 새 창에서 바꾸고 돌아오면 다시 읽는다. 그동안 앞의 값을 보이지 않는다
+  if (isFetching) return '확인 중';
+  const { voiceSource, voiceId } = data?.settings ?? {};
+  if (error || !voiceSource) return '확인할 수 없음';
+  return (
+    <strong className="wrap-anywhere">
+      {VOICES[voiceSource]}
+      {voiceSource === 'APP_SPEECH' && ` · 음색 ${voiceId ?? '없음'}`}
+      {!data?.voiceSourceChosen && ` (고르지 않음, 음색이 ${voiceId ? '있어' : '없어'} 적용)`}
+    </strong>
+  );
+}
+
+/** 승인은 저장되지 않았다. 새 창으로 열어 이 화면의 멱등 키와 확인을 남겨 두고, 고친 뒤 같은 요청을 다시 보내게 한다. */
+function VoiceMissing({ contentId }: { contentId: string }) {
+  const channelId = useChannelId(contentId);
+  return (
+    <>
+      <p>
+        이 채널은 앱이 만드는 음성을 쓰는데 등록된 음색이 없어 승인하지 못했습니다. 제작 설정에서 음색을 정하거나 음성 방식을 바꾼 뒤, 이 화면에서
+        다시 승인하세요. 제작 설정은 이 채널의 OWNER 만 바꿀 수 있습니다.
+      </p>
+      {channelId && (
+        <Link href={`/channels/settings?id=${channelId}`} target="_blank" rel="noopener" className={button}>
+          제작 설정 열기 (새 창)
+        </Link>
+      )}
+    </>
   );
 }
 

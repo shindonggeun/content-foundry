@@ -4,10 +4,17 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 import { channelLabels } from '@/api/channel-names';
-import { getProductionSettings, type ProductionSettings, type ProviderConnection } from '@/api/client';
+import { getProductionSettings, type ProductionSettings, type ProductionSettingsValues, type ProviderConnection } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
 import { button, input, sectionHeading } from './styles';
 import { useChannels } from './use-channels';
+
+export type VoiceSource = NonNullable<ProductionSettingsValues['voiceSource']>;
+/** 음성 방식을 부르는 이름. 설정, 요약, 승인 화면이 함께 쓴다. */
+export const VOICES: Record<VoiceSource, string> = {
+  SCENE_VIDEO: '장면 영상에 든 목소리',
+  APP_SPEECH: '앱이 만드는 음성',
+};
 
 const action = 'inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4';
 
@@ -106,13 +113,16 @@ function ChannelStatus({ channelId }: { channelId: string }) {
 
 /** 저장된 설정만 요약한다. 예약 동의와 실제 실행 여부는 이 응답으로 판단하지 않는다. */
 export function ProductionStatus({ saved }: { saved: ProductionSettings }) {
-  const { settings, usingDefaults } = saved;
-  const state = usingDefaults ? '기본값 사용 중' : settings.voiceId ? '저장 완료' : '음색 선택 필요';
+  const { settings, usingDefaults, voiceSourceChosen } = saved;
+  const speech = settings.voiceSource === 'APP_SPEECH';
+  const state = usingDefaults ? '기본값 사용 중' : speech && !settings.voiceId ? '음색 선택 필요' : '저장한 값 사용 중';
   return (
     <div>
       <p>제작 설정 · <strong>{state}</strong></p>
       <p className="text-sm text-muted">
-        {settings.voiceId ? '음색 지정' : '음성 제작 전 음색 ID 필요'} ·{' '}
+        {!voiceSourceChosen && '음성 방식 고르지 않음 · 지금은 '}
+        {settings.voiceSource && VOICES[settings.voiceSource]} ·{' '}
+        {speech && (settings.voiceId ? '음색 지정 · ' : '대본 승인 전 음색 ID 필요 · ')}
         {settings.discoveryTime ? `소재 수집 ${settings.discoveryTime} (${saved.zoneId})` : '예약 수집 시각 미설정'}
       </p>
     </div>

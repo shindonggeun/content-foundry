@@ -16,7 +16,9 @@ async function saveElsewhere(page: Page, change: Record<string, unknown>) {
   const path = `/api/v1/channels/${new URL(page.url()).searchParams.get('id')}/production-settings`;
   const { csrfToken } = await (await page.request.get('/api/v1/auth/session')).json();
   const current = await page.request.get(path);
-  const { settings } = await current.json();
+  const { settings, voiceSourceChosen } = await current.json();
+  // 고르지 않은 방식을 되보내면 고른 것이 된다
+  if (!voiceSourceChosen) delete settings.voiceSource;
   const response = await page.request.put(path, {
     headers: { 'X-CSRF-Token': csrfToken, 'If-Match': current.headers()['etag'] },
     data: { ...settings, ...change },
@@ -45,10 +47,11 @@ for (const width of [360, 1280]) {
           } });
           if (path === '/api/v1/channels') return route.fulfill({ json: { items: [channel], nextCursor: null } });
           if (path === `/api/v1/channels/${channelId}/production-settings`) return route.fulfill({ json: {
-            channelId, version: 1, usingDefaults: true, zoneId: channel.zoneId, updatedAt: channel.createdAt,
+            channelId, version: 1, usingDefaults: true, voiceSourceChosen: false, zoneId: channel.zoneId, updatedAt: channel.createdAt,
             settings: {
               voiceId: null, captionPresetId: 'default', targetDurationSeconds: 45, targetSceneCount: 8,
               productionModePriority: ['IMAGE_CENTRIC'], discoveryTime: null, dailyTopicCount: 1, defaultPublishTime: null,
+              defaultVideoTool: 'MUSE', voiceSource: 'SCENE_VIDEO',
             },
           } });
           if (path === '/api/v1/admin/production-pauses') {
