@@ -15,6 +15,9 @@ import foundry.domainlayer.render.domain.model.RenderedVideo
 import foundry.domainlayer.render.domain.model.isRenderInputName
 import foundry.global.error.kinds
 import foundry.global.hash.sha256Hex
+import foundry.global.metrics.recording
+import io.micrometer.core.instrument.MeterRegistry
+import io.micrometer.core.instrument.Metrics
 import org.slf4j.LoggerFactory
 import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
@@ -75,6 +78,7 @@ class RemotionEngine(
     private val settings: RemotionSettings,
     private val pollInterval: Duration = Duration.ofSeconds(1),
     private val stopGrace: Duration = Duration.ofSeconds(5),
+    private val registry: MeterRegistry = Metrics.globalRegistry,
 ) : RenderEngine {
     private val log = LoggerFactory.getLogger(javaClass)
     private val json = JsonMapper.builder().build()
@@ -160,6 +164,20 @@ class RemotionEngine(
         }
 
         override fun render(timelineJson: String, soundPlanJson: String?): RenderedVideo {
+            val started = System.nanoTime()
+            var outcome = "failure"
+            try {
+                return renderAndInspect(timelineJson, soundPlanJson).also { outcome = "success" }
+            } catch (timeout: RenderTimeoutException) {
+                outcome = "timeout"
+                throw timeout
+            } finally {
+                val elapsed = System.nanoTime() - started
+                recording { registry.timer("foundry.render", "outcome", outcome).record(elapsed, TimeUnit.NANOSECONDS) }
+            }
+        }
+
+        private fun renderAndInspect(timelineJson: String, soundPlanJson: String?): RenderedVideo {
             val soundPlanId = soundPlanJson?.let(::soundPlanIdOf)
             onDisk {
                 Files.writeString(directory.resolve("timeline.json"), timelineJson)
