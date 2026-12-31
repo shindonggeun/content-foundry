@@ -19,6 +19,9 @@ class Channel(
     val archivedAt: Instant? = null,
 )
 
+/** 부른 사람이 멤버인 채널과 그 사람의 역할. */
+class MemberChannel(val channel: Channel, val role: ChannelRole)
+
 interface ChannelStore {
     /** 이미 쓰는 slug 면 null. */
     fun insert(id: UUID, channel: NewChannel): Channel?
@@ -29,10 +32,10 @@ interface ChannelStore {
     fun roleOf(channelId: UUID, userId: UUID): ChannelRole?
 
     /** 멤버인 채널을 slug 순서로, [after] 다음부터 [limit] 개까지. */
-    fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel>
+    fun findByMember(userId: UUID, after: String?, limit: Int): List<MemberChannel>
 
     /** 보관 기능이 없는 저장소는 일반 채널만 제공한다. */
-    fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<Channel> = emptyList()
+    fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<MemberChannel> = emptyList()
 }
 
 interface ChannelNameStore {

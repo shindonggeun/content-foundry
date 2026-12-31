@@ -3,6 +3,7 @@ package foundry.domainlayer.channel.adapter.out.persistence
 import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.ChannelNameStore
 import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.MemberChannel
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.persistence.instant
@@ -47,19 +48,19 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         .sql("SELECT role FROM channel_members WHERE channel_id = :channelId AND user_id = :userId")
         .param("channelId", channelId)
         .param("userId", userId)
-        .query { rs, _ -> ChannelRole.valueOf(rs.getString("role")) }
+        .query { rs, _ -> rs.role() }
         .optional().getOrNull()
 
-    override fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel> =
+    override fun findByMember(userId: UUID, after: String?, limit: Int): List<MemberChannel> =
         list(userId, after, limit, archived = false)
 
-    override fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<Channel> =
+    override fun findArchivedByMember(userId: UUID, after: String?, limit: Int): List<MemberChannel> =
         list(userId, after, limit, archived = true)
 
-    private fun list(userId: UUID, after: String?, limit: Int, archived: Boolean): List<Channel> = jdbc
+    private fun list(userId: UUID, after: String?, limit: Int, archived: Boolean): List<MemberChannel> = jdbc
         .sql(
             """
-            SELECT c.id, c.slug, c.name, c.locale, c.zone_id, c.created_at, c.archived_at
+            SELECT c.id, c.slug, c.name, c.locale, c.zone_id, c.created_at, c.archived_at, m.role
             FROM channel_members m JOIN channels c ON c.id = m.channel_id
             WHERE m.user_id = :userId AND c.slug > :after AND (c.archived_at IS NOT NULL) = :archived
             ORDER BY c.slug
@@ -71,7 +72,7 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         .param("after", after.orEmpty())
         .param("archived", archived)
         .param("limit", limit)
-        .query { rs, _ -> rs.toChannel() }
+        .query { rs, _ -> MemberChannel(rs.toChannel(), rs.role()) }
         .list()
 
     override fun lock(channelId: UUID): Channel? = jdbc
@@ -86,6 +87,8 @@ class JdbcChannelStore(private val jdbc: JdbcClient) : ChannelStore, ChannelName
         .param("channelId", channelId)
         .query { rs, _ -> rs.toChannel() }
         .single()
+
+    private fun ResultSet.role() = ChannelRole.valueOf(getString("role"))
 
     private fun ResultSet.toChannel() = Channel(
         id = uuid("id"),

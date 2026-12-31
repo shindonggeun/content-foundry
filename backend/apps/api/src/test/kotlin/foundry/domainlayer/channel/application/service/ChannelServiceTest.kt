@@ -4,6 +4,7 @@ import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.Channel
 import foundry.domainlayer.channel.application.port.out.ChannelNameStore
 import foundry.domainlayer.channel.application.port.out.ChannelStore
+import foundry.domainlayer.channel.application.port.out.MemberChannel
 import foundry.domainlayer.channel.application.port.out.NewChannel
 import foundry.domainlayer.channel.domain.model.ChannelRole
 import foundry.global.error.ActionNotAllowedException
@@ -31,7 +32,7 @@ class ChannelServiceTest {
 
     @Test
     fun `renaming writes the name and one audit record`() {
-        assertEquals("오늘의 과학", rename("오늘의 과학").name)
+        assertEquals("오늘의 과학", rename("오늘의 과학").channel.name)
         assertEquals(listOf("lock", "rename"), calls)
         val event = audit.events.single()
         assertEquals(listOf(actor.userId, channel.id, channel.id), listOf(event.actorId, event.channelId, event.entityId))
@@ -41,7 +42,7 @@ class ChannelServiceTest {
 
     @Test
     fun `current name is not written again`() {
-        assertEquals(channel, rename("과학"))
+        assertEquals(channel, rename("과학").channel)
         assertEquals(listOf("lock"), calls)
         assertEquals(0, audit.events.size)
     }
@@ -58,12 +59,12 @@ class ChannelServiceTest {
     private fun channel(name: String, id: UUID = UUID.randomUUID()) =
         Channel(id, "science", name, "ko-KR", "Asia/Seoul", Instant.EPOCH)
 
-    private fun rename(name: String, role: ChannelRole? = ChannelRole.OWNER): Channel {
+    private fun rename(name: String, role: ChannelRole? = ChannelRole.OWNER): MemberChannel {
         val channels = object : ChannelStore {
             override fun roleOf(channelId: UUID, userId: UUID) = role
             override fun insert(id: UUID, channel: NewChannel): Channel = error("쓰지 않는다")
             override fun addMember(channelId: UUID, userId: UUID, role: ChannelRole) = error("쓰지 않는다")
-            override fun findByMember(userId: UUID, after: String?, limit: Int): List<Channel> = error("쓰지 않는다")
+            override fun findByMember(userId: UUID, after: String?, limit: Int): List<MemberChannel> = error("쓰지 않는다")
         }
         return ChannelService(ChannelAccess(channels), channels, names, IdempotentRequests(requests), audit)
             .rename(actor, channel.id, name, "trace")

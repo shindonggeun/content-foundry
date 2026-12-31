@@ -108,6 +108,36 @@ class ChannelAccessPostgresTest @Autowired constructor(
         }
     }
 
+    @Test
+    fun `each caller sees only their own role as it is now`() {
+        val owner = jdbc.addUser(passwords, admin = true)
+        val session = owner.openSession(port)
+        val created = Contracts.json.readTree(createChannel(port, session).body())
+        assertEquals("OWNER", created["myRole"].asString())
+        val channel = UUID.fromString(created["channelId"].asString())
+        val others = listOf("VIEWER", "EDITOR", "REVIEWER").map { role ->
+            val member = jdbc.addUser(passwords).also { jdbc.addMember(channel, it, role) }.openSession(port)
+            assertEquals(role, roleIn(channel, member))
+            member
+        }
+        assertEquals("OWNER", roleIn(channel, session), "다른 멤버가 늘어도 내 역할과 채널 수는 그대로다")
+
+        // 같은 사람도 채널마다 역할이 다르다
+        val another = newChannel(port, jdbc.addUser(passwords, admin = true).openSession(port))
+        jdbc.addMember(another, owner, "VIEWER")
+        val mine = list(session)["items"].values().associate { it["channelId"].asString() to it["myRole"].asString() }
+        assertEquals(mapOf("$channel" to "OWNER", "$another" to "VIEWER"), mine)
+
+        jdbc.sql("UPDATE channel_members SET role = 'EDITOR' WHERE channel_id = ? AND role = 'VIEWER'").param(channel).update()
+        assertEquals("EDITOR", roleIn(channel, others.first()), "로그인한 채로 바뀐 역할이 다음 조회에 나온다")
+
+        jdbc.sql("UPDATE channels SET archived_at = now() WHERE id = ?").param(channel).update()
+        assertEquals("EDITOR", roleIn(channel, others.first(), "?archived=true"))
+    }
+
+    private fun roleIn(channel: UUID, session: TestSession, query: String = ""): String = list(session, query)["items"]
+        .values().single { it["channelId"].asString() == "$channel" }["myRole"].asString()
+
     private fun list(session: TestSession, query: String = ""): JsonNode {
         val response = request(port, "GET", "/api/v1/channels$query", *session.headers)
         assertEquals(200, response.statusCode(), response.body())
