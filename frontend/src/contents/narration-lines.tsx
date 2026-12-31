@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRef } from 'react';
 import type { Revision } from '@/api/contents';
 import { denied } from '@/api/jobs';
 import { getNarrationPlan, type NarrationPlan } from '@/api/revisions';
@@ -16,25 +16,27 @@ import { useSession } from '@/session/auth-gate';
 const MAX_PROBLEMS = 100;
 const NAME = '앱 음성으로 읽을 문구';
 
-type Props = { revision: Revision; channelId: string; version: number; onRefresh: () => void };
+type Target = { revision: Revision; channelId: string; version: number };
+/** 새 버전을 기다리는 동안 화면이 통째로 다시 그려져, 연 상태는 콘텐츠 화면이 갖는다. */
+export type LinesView = { open: boolean; onOpen: (open: boolean) => void; onRefresh: () => void };
 type Line = NarrationPlan['lines'][number];
 
 /** 줄마다 화면에 나올 자막과 앱 음성이 읽을 문구. 줄이 많을 수 있어 열 때만 읽는다. */
-export function NarrationLines(props: Props) {
-  const [open, setOpen] = useState(false);
+export function NarrationLines({ open, onOpen, ...props }: Target & LinesView) {
   return (
     <>
-      <button type="button" className={button} aria-expanded={open} onClick={() => setOpen(!open)}>{NAME}</button>
+      <button type="button" className={button} aria-expanded={open} onClick={() => onOpen(!open)}>{NAME}</button>
       {open && <Plan {...props} />}
     </>
   );
 }
 
-function Plan({ revision, channelId, version, onRefresh }: Props) {
+function Plan({ revision, channelId, version, onRefresh }: Target & Pick<LinesView, 'onRefresh'>) {
+  const section = useRef<HTMLElement>(null);
   const { user } = useSession();
   const { revisionId } = revision;
   const { data, error, isFetching, refetch } = useQuery({
-    // 승인이 바뀌면 콘텐츠의 버전도 바뀐다. 발음 사전은 새 창에서 고치고 돌아올 때 다시 읽는다
+    // 승인하거나 반려하면 콘텐츠의 버전이 바뀐다. 발음 사전은 새 창에서 고치고 돌아올 때 다시 읽는다
     queryKey: ['narration-plan', user.userId, revisionId, version],
     queryFn: ({ signal }) => getNarrationPlan(revisionId, signal),
     placeholderData: keepPreviousData,
@@ -45,7 +47,11 @@ function Plan({ revision, channelId, version, onRefresh }: Props) {
   const gone = error?.status === 404;
   const plan = denied(error) ? undefined : data;
   return (
-    <section aria-label={NAME} className="flex min-w-0 flex-col gap-4">
+    <section ref={section} tabIndex={-1} aria-label={NAME} className="flex min-w-0 flex-col gap-4">
+      {/* 줄이 많으면 아래에 둔 표시는 보이지 않아, 고치기 전 문구를 새 문구로 읽는다 */}
+      <p role="status" className="text-sm text-muted">
+        {isFetching && (plan ? '문구를 다시 읽는 중입니다' : '문구를 불러오는 중입니다')}
+      </p>
       {error && (
         <ErrorNotice error={error}>
           {gone && <p>그사이 대본이 바뀌었거나 이 콘텐츠를 볼 권한이 없어졌을 수 있습니다. 새로 고침해 지금 내용을 확인하세요.</p>}
@@ -54,24 +60,23 @@ function Plan({ revision, channelId, version, onRefresh }: Props) {
             type="button"
             className={button}
             onClick={() => {
+              // 처음부터 읽지 못했으면 다시 읽는 동안 누른 버튼이 사라진다
+              section.current?.focus();
               if (gone) onRefresh();
-              void refetch();
+              else void refetch();
             }}
           >
             {gone ? '콘텐츠 새로 고침' : '문구 다시 시도'}
           </button>
         </ErrorNotice>
       )}
-      {plan && <Contents plan={plan} revision={revision} />}
-      {!gone && plan?.voiceSource !== 'SCENE_VIDEO' && (
+      {!gone && (plan || error) && plan?.voiceSource !== 'SCENE_VIDEO' && (
         <Link href={`/channels/pronunciation?id=${channelId}`} target="_blank" rel="noopener" className={button}>
           발음 사전 열기 (새 창)
         </Link>
       )}
       {plan && !error && <button type="button" className={button} onClick={() => void refetch()}>문구 다시 읽기</button>}
-      <p role="status" className="text-sm text-muted empty:hidden">
-        {isFetching && (plan ? '문구를 다시 읽는 중입니다' : '문구를 불러오는 중입니다')}
-      </p>
+      {plan && <Contents plan={plan} revision={revision} />}
     </section>
   );
 }
@@ -86,7 +91,8 @@ function Contents({ plan, revision }: { plan: NarrationPlan; revision: Revision 
     <>
       <p className="break-words">
         {basis}: {voiceName(voiceSource, voiceId)}
-        {!approved && '. 대본을 승인하기 전에 설정을 바꾸면 달라질 수 있습니다.'}
+        {approved ? '. ' : '. 대본을 승인하기 전에 설정을 바꾸면 달라질 수 있습니다. '}
+        읽는 문구는 승인한 뒤에도 가장 최근에 저장한 발음 사전으로 계산합니다.
       </p>
       {problems.length > 0 ? <Problems problems={problems} /> : revision.scenes.map(({ sceneId, seq }) => (
         <SceneLines key={sceneId} seq={seq} lines={lines.filter((line) => line.sceneId === sceneId)} />
@@ -107,6 +113,8 @@ function Problems({ problems }: Pick<NarrationPlan, 'problems'>) {
           </li>
         ))}
       </ul>
+      {/* 음성 방식이나 음색이 문제면 서버는 대본을 보지 않고 그 이유 하나만 준다 */}
+      {problems.length === 1 && problems[0].sceneSeq === null && <p>고친 뒤 다시 읽으면 다른 이유가 나올 수 있습니다.</p>}
       {problems.length >= MAX_PROBLEMS && <p>앞의 {MAX_PROBLEMS}개까지만 보입니다. 이유가 더 있을 수 있습니다.</p>}
     </div>
   );
@@ -115,7 +123,7 @@ function Problems({ problems }: Pick<NarrationPlan, 'problems'>) {
 function SceneLines({ seq, lines }: { seq: number; lines: Line[] }) {
   return (
     <div>
-      <h3 className="pb-2 font-semibold">장면 {seq}</h3>
+      <h3 className="pb-2 font-semibold">장면 {seq}에서 읽을 문구</h3>
       <ol aria-label={`장면 ${seq}의 줄`} className={rows}>
         {lines.map((line, index) => <LineItem key={line.lineNo} line={line} name={`장면 ${seq} ${index + 1}번째 줄`} />)}
       </ol>
