@@ -9,7 +9,11 @@ const tools = [
   { tool: 'MUSE', name: 'Muse', openUrl: 'https://www.meta.ai/', maxDurationMs: 30000 },
 ].map(tool => ({ ...tool, aspectRatios: ['9:16'], enabled: true, manual: true, minDurationMs: 4000 }));
 
-async function savedScenes(page: Page, first?: { imagePrompt: string; videoPrompt: string; narration: string }) {
+type First = { imagePrompt: string | null; videoPrompt: string | null; narration: string };
+type Voice = { audio: boolean; text: string | null; problem: string | null };
+
+/** voice 를 주면 첫 장면은 처음부터 Muse 이고, 서버가 목소리까지 요청하는 문구를 주는 것으로 본다. */
+async function savedScenes(page: Page, first?: First, voice?: Voice) {
   // production-outline.spec.ts의 79초 제작안을 저장한 뒤 조회하는 장면 길이.
   const scenes = [8, 5, 5, 6, 8, 6, 9, 9, 9, 7, 7].map((seconds, index) => ({
     sceneId: `4e2d9881-3333-4222-8333-${String(index + 1).padStart(12, '0')}`,
@@ -41,11 +45,12 @@ async function savedScenes(page: Page, first?: { imagePrompt: string; videoPromp
       expect(req.postDataJSON()).toEqual({ tool: 'MUSE' });
       version++;
     }
-    const tool = scene.seq === 1 && !version ? tools[0] : tools[1];
+    const tool = scene.seq === 1 && !version && !voice ? tools[0] : tools[1];
     return route.fulfill({ headers: { ETag: `"1-${version}"` }, json: {
       selection: { tool: tool.tool, sceneId: scene.sceneId, version, settingsVersion: 1 },
       audio: false, durationMs: scene.durationMs, aspectRatio: '9:16', problem: null,
       text: `${tool.name} · Vertical 9:16, ${scene.durationMs} ms, no audio.\n${scene.videoPrompt}`,
+      ...(scene.seq === 1 ? voice : {}),
     } });
   });
   await page.goto(`/scene-videos?id=${id}`);
@@ -170,6 +175,46 @@ for (const width of [360, 1280]) {
     await copy('영상 설명 원문 복사', original.videoPrompt);
     await copy('저장한 내레이션 복사', original.narration);
     await expect(video).toHaveValue(edited);
+    expect(writes).toEqual([]);
+  });
+
+  test(`목소리를 넣을 장면은 받은 문구를 그대로 복사하고 고친 글만 검사한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const narration = '"정확도: 3.5%", 왜 그럴까요?';
+    const text = `Muse · Vertical 9:16, 8000 ms, with Korean voice-over.\n위성을 따라간다\n---\n${narration}\n---\nNo logos.`;
+    const { writes } = await savedScenes(page, { imagePrompt: null, videoPrompt: '위성을 따라간다', narration },
+      { audio: true, problem: null, text });
+    const clipboard = await mockClipboard(page);
+    const video = page.getByRole('textbox', { name: '영상 프롬프트', exact: true });
+    const copy = page.getByRole('button', { name: '영상 프롬프트 복사', exact: true });
+    await expect(page.getByText(/내레이션을 읽는 목소리를 넣어 만드세요/)).toBeVisible();
+    await expect(page.getByText(/무음으로/)).toHaveCount(0);
+    await copy.click();
+    await expect.poll(clipboard).toBe(text);
+    await video.fill(text + ' 천천히');
+    await expect(copy).toBeDisabled();
+    await expectNoOverflow(page);
+    await page.getByRole('button', { name: '받은 문구로 되돌리기' }).click();
+    await expect(video).toHaveValue(text);
+    await expect(copy).toBeEnabled();
+    await page.getByRole('button', { name: '장면 2', exact: true }).click();
+    await expect(page.getByText(/무음으로 만드세요/)).toBeVisible();
+    await expect(page.getByText(/목소리를 넣어/)).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
+  test(`목소리를 넣을 장면에 설명이 없으면 대본에 먼저 저장하게 한다 · ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const problem = '장면에 영상 또는 이미지 설명을 적어 주세요';
+    const { writes } = await savedScenes(page, { imagePrompt: null, videoPrompt: null, narration: '하늘을 봅니다.' },
+      { audio: true, text: null, problem });
+    await expect(page.getByText(problem, { exact: true })).toBeVisible();
+    await expect(page.getByText(/영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를/)).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '영상 프롬프트', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '프롬프트 복사하고 Muse 열기' })).toBeDisabled();
+    await expectNoOverflow(page);
+    await expect(page.getByRole('link', { name: '대본에서 영상 설명 저장하기' }))
+      .toHaveAttribute('href', new RegExp(`/contents/edit/?\\?id=${id}$`));
     expect(writes).toEqual([]);
   });
 

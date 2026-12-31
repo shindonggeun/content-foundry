@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SceneVideoPage from '@/app/scene-videos/page';
-import { getSceneVideoPrompt } from '@/api/video-tools';
+import { getSceneVideoPrompt, type SceneVideoPrompt } from '@/api/video-tools';
 import type { components } from '@/api/schema.gen';
 import { scriptOf } from '@/contents/revisions';
 import { forgetDrafts, writeDraft } from '@/conversations/drafts';
@@ -17,7 +17,7 @@ vi.mock('next/navigation', () => ({
 afterEach(() => forgetDrafts());
 beforeEach(() => window.history.replaceState(null, '', `/scene-videos?id=${CONTENT_ID}`));
 
-type Prompt = components['schemas']['SceneVideoPrompt'];
+type Prompt = SceneVideoPrompt;
 type Tool = components['schemas']['VideoToolInfo'];
 const tools: Tool[] = [
   { tool: 'MUSE', name: 'Muse', manual: true, enabled: true, openUrl: 'https://www.meta.ai/',
@@ -151,6 +151,26 @@ it('다른 앱에서 돌아오면 서버의 최신 선택을 읽고 이전 프�
   await screen.findByRole('button', { name: '프롬프트 복사하고 Flow 열기' });
   expect(screen.queryByRole('button', { name: '프롬프트 복사하고 Muse 열기' })).toBeNull();
   expect(callsTo(put(0))).toHaveLength(0);
+});
+
+it('ETag가 같아도 음성 방식이 바뀌면 고치던 이전 문구를 새 문구로 바꾼다', async () => {
+  let values: Partial<Prompt> = { text: '무음 설명' };
+  openGuide({ [get(0)]: () => prompt(0, 0, values) });
+  const field = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: '영상 프롬프트' });
+  fireEvent.change(await field(), { target: { value: '고치던 무음 설명' } });
+  values = { text: '목소리 설명', audio: true };
+  fireEvent.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await screen.findByText(/목소리를 넣어 만드세요/);
+  expect((await field()).value).toBe('목소리 설명');
+
+  // Flow 는 목소리를 넣지 못해 audio 는 false 이고 문구가 없다. 무음으로 돌아오면 빈 글이 남지 않아야 한다.
+  values = { text: null, problem: '이 장면의 도구를 Muse로 바꿔 주세요' };
+  fireEvent.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await screen.findByText('이 장면의 도구를 Muse로 바꿔 주세요');
+  values = { text: '무음 설명' };
+  fireEvent.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await screen.findByText(/무음으로 만드세요/);
+  expect((await field()).value).toBe('무음 설명');
 });
 
 it('허용된 도구 주소와 다르면 새 탭이나 직접 링크로 열지 않는다', async () => {

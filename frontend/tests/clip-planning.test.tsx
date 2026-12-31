@@ -72,7 +72,7 @@ it('서버가 허용한 영상 문구와 별개로 이미지 원문과 편집 �
 
 it('경로별 편집과 저장한 문구가 섞이지 않고 차단된 입력은 열리지 않는다', async () => {
   const user = userEvent.setup();
-  render(<ScenePrompt scene={scene} prompt={prompt} tools={[flow]} busy={false} hasUnappliedChoice={false} />);
+  render(<ScenePrompt contentId="content-1" scene={scene} prompt={prompt} tools={[flow]} busy={false} hasUnappliedChoice={false} />);
   const field = screen.getByLabelText<HTMLTextAreaElement>('영상 프롬프트');
   expect(field.value).toBe(text);
   fireEvent.change(field, { target: { value: '편집한 화면' } });
@@ -90,7 +90,7 @@ it('경로별 편집과 저장한 문구가 섞이지 않고 차단된 입력은
 
 it('빈 설명은 직접 입력하도록 안내하고 복사 거절 후 다시 시도할 수 있다', async () => {
   const user = userEvent.setup();
-  render(<ScenePrompt scene={{ ...scene, imagePrompt: null, videoPrompt: null }}
+  render(<ScenePrompt contentId="content-1" scene={{ ...scene, imagePrompt: null, videoPrompt: null }}
     prompt={{ ...prompt, text: null, problem: '장면에 영상 또는 이미지 설명을 적어 주세요' }}
     tools={[flow]} busy={false} hasUnappliedChoice={false} />);
   const field = screen.getByLabelText<HTMLTextAreaElement>('영상 프롬프트');
@@ -104,6 +104,62 @@ it('빈 설명은 직접 입력하도록 안내하고 복사 거절 후 다시 �
   expect(screen.queryByRole('link')).toBeNull();
 });
 
+const muse: VideoToolInfo = { ...flow, tool: 'MUSE', name: 'Muse', openUrl: 'https://www.meta.ai/', maxDurationMs: 30000 };
+const spoken = 'Muse · Vertical 9:16, 8000 ms, with Korean voice-over.\n위성 궤도를 따라간다\n---\n"정확도: 3.5%", 왜 그럴까요?\n---\nNo logos.';
+const voiced: SceneVideoPrompt = { ...prompt, audio: true, text: spoken, selection: { ...prompt.selection, tool: 'MUSE' } };
+
+it('서버가 준 문구는 내레이션의 기호가 있어도 그대로 복사하고, 고친 글만 검사해 되돌릴 수 있게 한다', async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  vi.stubGlobal('open', open);
+  expect(safePrompt(spoken)).toBe(false);
+  render(<ScenePrompt contentId="content-1" scene={scene} prompt={voiced} tools={[muse]} busy={false} hasUnappliedChoice={false} />);
+  const field = screen.getByLabelText<HTMLTextAreaElement>('영상 프롬프트');
+  const copy = screen.getByRole('button', { name: '영상 프롬프트 복사' });
+  await user.click(copy);
+  expect(await navigator.clipboard.readText()).toBe(spoken);
+  await user.click(screen.getByText('프롬프트 복사하고 Muse 열기'));
+  expect(open).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByText('이미지 먼저 만들기'));
+  expect(field.value).toMatch(/시작 프레임/);
+  expect(field.value.endsWith(spoken)).toBe(true);
+  await user.click(screen.getByRole('button', { name: '영상 프롬프트 복사' }));
+  expect(await navigator.clipboard.readText()).toBe(field.value);
+
+  await user.click(screen.getByText('텍스트로 영상 만들기'));
+  fireEvent.change(field, { target: { value: spoken + ' https://private.test' } });
+  expect(screen.getByRole('button', { name: '영상 프롬프트 복사' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.queryByRole('link')).toBeNull();
+  await user.click(screen.getByRole('button', { name: '받은 문구로 되돌리기' }));
+  expect(field.value).toBe(spoken);
+  expect(screen.getByRole('button', { name: '영상 프롬프트 복사' }).hasAttribute('disabled')).toBe(false);
+  expect(screen.queryByRole('button', { name: '받은 문구로 되돌리기' })).toBeNull();
+});
+
+it('목소리를 넣을 장면과 무음 장면의 만드는 방법을 구분한다', () => {
+  const props = { contentId: 'content-1', scene, tools: [flow, muse], busy: false, hasUnappliedChoice: false };
+  const view = render(<ScenePrompt {...props} prompt={voiced} />);
+  screen.getByText(/세로 9:16, 내레이션을 읽는 목소리를 넣어 만드세요/);
+  expect(screen.queryByText(/무음/)).toBeNull();
+  view.rerender(<ScenePrompt {...props} prompt={prompt} />);
+  screen.getByText(/세로 9:16, 무음으로 만드세요/);
+  expect(screen.queryByText(/목소리/)).toBeNull();
+});
+
+it('목소리를 넣을 장면에 설명이 없으면 내레이션이 빠진 초안 대신 설명을 저장하게 한다', () => {
+  const problem = '장면에 영상 또는 이미지 설명을 적어 주세요';
+  render(<ScenePrompt contentId="content-1" scene={{ ...scene, imagePrompt: null, videoPrompt: null }}
+    prompt={{ ...voiced, text: null, problem }} imported={{ image: '그림', fromImage: '이어 간다', direct: '바로 만든다' }}
+    tools={[muse]} busy={false} hasUnappliedChoice={false} />);
+  screen.getByText(problem);
+  screen.getByText(/영상 설명을 먼저 저장하면 내레이션을 읽는 프롬프트를 받을 수 있습니다/);
+  expect(screen.getByRole('link', { name: '대본에서 영상 설명 저장하기' }).getAttribute('href')).toBe('/contents/edit?id=content-1');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('link', { name: /직접 열기/ })).toBeNull();
+  expect(screen.getByText('프롬프트 복사하고 Muse 열기').hasAttribute('disabled')).toBe(true);
+});
+
 it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는다', async () => {
   const user = userEvent.setup();
   const open = vi.fn();
@@ -111,7 +167,7 @@ it('복사 중에 도구를 다시 고르면 이전 도구 탭을 열지 않는�
   let finish!: () => void;
   const pending = new Promise<void>(resolve => { finish = resolve; });
   vi.spyOn(navigator.clipboard, 'writeText').mockReturnValueOnce(pending);
-  const props = { scene, prompt, tools: [flow], busy: false };
+  const props = { contentId: 'content-1', scene, prompt, tools: [flow], busy: false };
   const view = render(<ScenePrompt {...props} hasUnappliedChoice={false} />);
   await user.click(screen.getByText('프롬프트 복사하고 Flow 열기'));
   view.rerender(<ScenePrompt {...props} hasUnappliedChoice />);
