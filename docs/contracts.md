@@ -10,7 +10,7 @@
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
 | 주제와 근거 | `topics`, `research_sources`, `source_versions`, `claims`, `claim_versions`, `claim_sources`, `verification_runs`, `evidence_bundles`. 출처·주장·근거 묶음 버전은 불변 |
-| 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
+| 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
@@ -18,7 +18,7 @@
 | 승인과 운영 | `approvals`, `audit_log`, `publications`, `analytics_daily`, `feedback_recommendations`, `correction_requests`. 승인 종류·범위·해시·행위자 기록. 승인은 대상마다 순번이 있고, 대본 승인과 revision을 다루는 작업은 복합 FK로 같은 채널의 revision을 가리킴 |
 | 공급사와 예산 (P1) | `provider_accounts`, `provider_price_versions`, `quota_pools`, `quota_observations`, `provider_requests`, `budget_reservations`, `budget_ledger`. 계정·한도 종류·단위·기간별 한도 유일성, 요청 키와 원장 `event_key` 유일성, 작업 하나에 열린 요청 하나, 원장은 추가만 허용. 명세와 다른 열은 [ADR-059](decisions.md) |
 | 알림 (P3) | `notifications`, `notification_reads`, `notification_mutes`, `notification_quiet_hours`, `push_subscriptions`, `push_deliveries`. `event_id`와 구독 주소의 유일성, 알림·구독마다 전송 하나. 알림은 90일 뒤 읽음, 전송 행과 함께 삭제 |
-| 음성·자막·렌더 검수 (P3) | `voice_profiles`, `pronunciation_entries`, `narration_tracks`, `caption_tracks`, `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`. 트랙과 recipe는 불변이며 입력 해시로 연결 |
+| 음성·자막·렌더 검수 (P3) | `pronunciation_dictionaries`, `narration_lines`, `narration_tracks`, `narration_track_lines`(V32, [ADR-073](decisions.md)). 네 테이블 모두 추가만 허용하고 트랙은 입력 해시로 하나. 음색은 테이블이 아니라 코드의 음색 표에 있고, 자막 시각은 저장하지 않고 줄 음성의 길이로 계산한다. `render_recipes`, `visual_qa_runs`, `mcp_import_receipts`는 뒤의 단계에서 만들고 recipe는 불변이며 입력 해시로 연결 |
 | 자동 제작 정지 관리 | `GET/POST /api/v1/admin/production-pauses` | 관리자만. 활성 범위 조회와 범위별 정지·재개. 변경은 사유·CSRF·멱등 키가 필요함. 규칙은 아래 [자동 제작 정지 관리자 API](#자동-제작-정지-관리자-api) |
 | 채널 제작 설정 | `channel_production_settings`. (채널, version) PK의 추가 전용 행. 가장 큰 version이 현재 값이고 모든 채널이 version 1을 기본값으로 가짐. 제작 기록은 복합 FK로 그때의 버전을 가리킴 |
 
@@ -108,7 +108,7 @@
 - 검수한 사람은 revision 조회가 준 `revisionNo`와 `scriptSubjectHash`를 `subjectVersion`과 `subjectHash`로 보낸다. 서버는 콘텐츠를 잠근 뒤 현재 revision, 버전, 해시를 비교하고 하나라도 다르면 409 `APPROVAL_STALE`이다. 그다음 상태가 `AWAITING_SCRIPT_REVIEW`가 아니면 409 `CONTENT_STATE_CONFLICT`다.
 - 승인은 `ASSETS_PENDING`, 반려는 `SCRIPT_READY`로 옮기고 `contents.version`을 1 올린다. 결정, 상태, 감사 기록은 한 트랜잭션이다. 메모는 결정에만 남고 감사와 제작 기록에는 넣지 않는다.
 - 새 revision을 저장하면 이전 승인은 무효다. 승인받은 내용으로 되돌려도 새 revision이라 다시 검수한다. 같은 내용을 다시 저장하면 revision이 생기지 않아 승인이 유지된다.
-- 승인이 필요한 작업을 만드는 기능은 아직 없다(#46, #48). 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
+- 승인이 필요한 첫 작업은 줄 음성 작업이다([줄 음성 작업 접수](#줄-음성-작업-접수)). 승인이 필요한 작업을 만드는 쪽은 같은 트랜잭션에서 콘텐츠를 잠그고 유효한 승인과 콘텐츠의 상태를 확인한 뒤 그 승인 ID를 작업에 적는다. DB는 승인 ID가 같은 revision의 결정인지만 보고 반려인지는 보지 않는다.
 - 작업을 만든 뒤에도 승인은 무효가 될 수 있다. worker는 명령을 수락할 때 같은 판정을 다시 하고, 작업에 적힌 승인이 지금 유효한 승인이 아니면 실행하지 않고 `BLOCKED`로 둔다([수락 판정](workflow-design.md#수락-판정)). 수락한 뒤의 변경은 막지 않으므로, 외부에 요청을 보내는 작업은 보내기 직전에 한 번 더 확인해야 한다.
 - 승인을 거두는 요청은 없다. 승인한 뒤에는 새 revision을 저장해야 무효가 된다.
 - 같은 `Idempotency-Key`로 다시 보낸 승인은 처음의 201을 그대로 답한다. 지금도 유효한지는 조회의 `effectiveApprovalId`로 본다.
@@ -122,12 +122,29 @@
 2. 현재 revision과 [유효한 대본 승인](#대본-승인)을 대조한다. 이전 revision이거나 승인 또는 승인 시점의 제작 설정 스냅샷이 없으면 409 `APPROVAL_STALE`이다. 보관한 콘텐츠나 `ASSETS_PENDING` 이외의 상태는 409 `CONTENT_STATE_CONFLICT`다.
 3. 채널·호출자·`previewGenerationPlans` 범위로 멱등 응답만 기록한다. 위 검사를 통과한 재요청은 같은 키로 처음 결과를 받는다. 다른 요청에 같은 키를 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 잔액이나 가격을 새로 확인할 때는 새 키를 쓴다. 재조회가 기존 만료를 연장하지 않는다.
 
-200 응답의 `plans`는 [기존 계산 규칙](generation-plan-preview.md)에 따라 AI 영상 포함안과 이미지 중심안 순이다. 영상 프롬프트가 있는 장면은 3~15초 범위에서 밀리초를 정수 초로 올림한다. 범위를 벗어나거나 영상 후보가 없으면 영상 포함안을 거절한다. 이미지 중심안은 장면마다 한 장이다. 내레이션의 유니코드 코드 포인트 수를 음성 글자 수로 쓴다. 영상과 이미지의 예상 차감량은 서로 다른 계정의 USD 크레딧이며 더하지 않는다. 계정·한도 ID, 원래 잔액, 대본 원문은 응답에 넣지 않는다.
+200 응답의 `plans`는 [기존 계산 규칙](generation-plan-preview.md)에 따라 AI 영상 포함안과 이미지 중심안 순이다. 영상 프롬프트가 있는 장면은 3~15초 범위에서 밀리초를 정수 초로 올림한다. 범위를 벗어나거나 영상 후보가 없으면 영상 포함안을 거절한다. 이미지 중심안은 장면마다 한 장이다. 내레이션의 유니코드 코드 포인트 수를 음성 글자 수로 쓴다. 줄 음성의 예약은 읽는 문구가 서로 다른 줄마다 따로 하고 발음 사전을 적용한 글자 수를 쓰므로, 이 값은 상한이 아니라 어림값이다. 영상과 이미지의 예상 차감량은 서로 다른 계정의 USD 크레딧이며 더하지 않는다. 계정·한도 ID, 원래 잔액, 대본 원문은 응답에 넣지 않는다.
 
 - `selectedMode`는 승인 시점의 `productionModePriority`에 있는 첫 충족안이다. 두 안 중 하나가 가능해도 목록 밖이면 선택하지 않는다. 선택할 안이 없으면 null이다.
 - 충족안만 [기존 해시](generation-plan-identity.md)인 `planHash`와 `expiresAt`을 받는다. 만료는 관련 한도 종료와 잔액 관측 후 24시간 중 가장 이른 순간이다. 거절한 안은 둘 다 null이며 `refusal`로 사유를 보낸다. 예를 들어 관측 누락은 `OBSERVATION_MISSING`, 잔액 부족은 `EXHAUSTED`다.
 - 서버의 `foundry.generation-preview` 아래에 `video-pool-id`, `image-pool-id`, `speech-pool-id`와 각 용도의 `video-price-id`, `image-price-id`, `speech-price-id`를 지정한다. `usd-per-video-second`와 `usd-per-image`는 해당 가격 버전에 대응하는 예상 최대 차감량이다. 실제 현금 단가를 크레딧으로 변환하지 않는다. 사용하는 한도나 최대 차감량이 없으면 `CONFIGURATION_MISSING`이다. 지정한 가격 행이 현재 유효한 현금 무료 행과 일치하지 않으면 `PRICE_UNAVAILABLE`이다. 영상은 GOOGLE·VIDEO·USD, 이미지는 OPENAI·IMAGE·USD, 음성은 GOOGLE·SPEECH·CHARACTERS를 확인한다.
 - 미리보기 해시는 제작 승인이나 예약 증명이 아니다. 장면별 도구와 선택 버전은 제작 승인 단계에서 추가로 고정해야 한다. 실행 시점의 승인·단가·잔액 재검사와 일괄 예약, 실제 제작은 이 요청에서 하지 않는다. 유료 호출과 다른 공급사로의 전환도 없다.
+
+### 줄 음성 작업 접수
+
+`POST /api/v1/revisions/{revisionId}/narration-jobs`는 승인한 대본의 음성을 줄마다 만드는 작업(`NARRATION_LINE`)을 접수한다(#51, [ADR-078](decisions.md)). 이 절은 규칙이고, 이 경로가 동작하는 빌드인지는 [줄 계획과 줄 음성](speech-narration.md)의 첫 문단에 적는다. 헤더와 권한, 버전, 승인, 상태의 판정은 [제작 계획 미리보기](#제작-계획-미리보기)의 1~2와 같다. 멱등 응답은 이 판정을 통과한 뒤에 찾고 범위는 채널·호출자·`startNarrationJobs`다. 본문은 보내지 않는다.
+
+1. 승인에 적힌 음색과 가장 새 발음 사전으로 대본을 줄로 나눠 트랙으로 저장한다. 계획이 같으면 저장된 트랙을 쓴다.
+2. 읽는 문구와 음색이 같은 줄은 음성 하나를 함께 쓴다. 채널에 그 음성이 이미 있으면 작업을 만들지 않는다.
+3. 같은 승인과 문구로 만든 작업이 있으면 마지막 것을 돌려준다. 그것이 `CANCELLED`이거나, `FAILED`이고 해제되지 않은 공급사 요청이 없을 때만 새 작업을 만든다. 뒤의 것은 아무것도 사지 않고 실패한 작업이라 설정이나 한도를 고친 뒤 다시 접수하면 된다. 그 밖의 `FAILED`와 `NEEDS_RECONCILIATION`은 공급사가 접수했을 수 있어 `OWNER`가 그 작업을 [대조](workflow-design.md#사람이-하는-재처리)한다.
+4. 나머지 문구마다 작업, 실행 명령, 감사 기록 `JOB_REQUESTED`를 하나씩 만든다. 1부터 여기까지가 한 트랜잭션이라 하나라도 거절하면 트랙도 남지 않는다.
+
+- 새로 만들 작업이 있을 때만 자동 제작 정지와 계정을 확인한다. 전체, 이 채널, 음색의 공급사 중 하나라도 정지했으면 409 `JOB_STATE_CONFLICT`다. 대본을 줄로 나누는 것과 음색은 항상 확인한다.
+- 위의 판정을 통과하면 같은 키로 다시 보낸 요청에 처음의 202를 그대로 답한다. 작업의 지금 상태는 `statusUrl`로 본다.
+- 작업은 공급사 계정을 접수할 때 하나로 정해 고정한다. 음색의 공급사에 맞고 켜진 계정이 정확히 하나이고, 현금이 들지 않는 지금의 가격과 이번 기간으로 이어지는 글자 수 한도가 있어야 한다. 아니면 고르거나 다른 계정으로 넘기지 않고 422다. 남은 한도는 접수할 때 보지 않고 실행할 때 줄마다 예약한다.
+- 가짜 공급사(`MOCK`)의 음색만 받는다. 대본 승인은 유료 호출의 승인이 아니다. 실제 공급사의 음색은 그 연결을 승인하는 작업에서 연다.
+- 422의 `path`는 대본 전체의 문제(음색 없는 승인, 받지 않는 음색)면 `revisionId`, 장면은 `/scenes/{index}`, 줄은 `/scenes/{index}/lines/{index}`, 계정·가격·한도는 `/providerAccount`다. 번호는 0부터 세고, 줄로 나눌 수 없는 까닭은 찾은 것을 모두 담는다.
+- 승인을 새로 하면 작업도 새로 만든다. 저장된 음성이나 파일이 있는 문구는 접수나 실행에서 다시 쓰므로 사지 않는다.
+- 앞 승인의 작업이나 취소한 작업이 음성을 사고 저장하지 못했으면 새 작업은 다시 산다. 가짜 공급사라 허용한다. 실제 음색은 이 경우를 `OWNER`가 확인하게 만든 뒤에만 연다.
 
 ### 콘텐츠 상태
 
@@ -178,6 +195,7 @@
 | 소재 출처 | `POST/GET /api/v1/channels/{id}/topic-sources`, `PUT /api/v1/topic-sources/{id}/archive` | 등록한 RSS만 읽는다. 등록과 보관은 `OWNER`만 |
 | 소재 후보 | `POST/GET /api/v1/channels/{id}/topic-candidates`, `POST .../topic-candidates/import`, `GET /api/v1/topic-candidates/{id}`, `POST .../{id}/select`, `/hold`, `/reject` | 직접 입력, 아이디어 메모, CSV. 같은 질문은 기존 후보에 묶음. 선택하면 주제가 생김. 규칙은 아래 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재) |
 | 최근 수집 결과 | `GET /api/v1/channels/{id}/discovery-runs` | 작업 상태, 출처별 성공과 실패 코드, 예약 실행이 고른 결과 |
+| 줄 음성 작업 | `POST /api/v1/revisions/{id}/narration-jobs` | 승인한 대본의 서로 다른 읽는 문구마다 작업 하나. DB 커밋 후 202와 작업 목록. 규칙은 위 [줄 음성 작업 접수](#줄-음성-작업-접수) |
 | 작업 등록과 조사 진입 | `POST /api/v1/channels/{id}/discovery-runs`, `POST /api/v1/topics/{id}/research-jobs` | DB 커밋 후 202, job ID 및 상태 조회 경로. P1은 mock 경로 사용 |
 | 답변의 주장을 조사 회차로 저장 | `POST /api/v1/conversations/{id}/research-drafts` | 이 대화에서 읽은 원문에 인용이 있어야 저장. 같은 키는 회차 하나. 직전 회차의 같은 근거에 있던 검토와 빠뜨린 반박 근거를 이어 감. 새 검토, 작업, 승인을 만들지 않음. 규칙은 아래 [답변의 주장을 조사 회차로 저장](#답변의-주장을-조사-회차로-저장) |
 | 조사 결과 | `GET /api/v1/topics/{id}/research` | 최근 회차나 `researchRevision`으로 고른 회차의 주장, 근거, 조회한 때의 검증 상태. 승인이 아님. 규칙은 아래 [조사 결과 조회](#조사-결과-조회) |
@@ -196,7 +214,7 @@
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
 | 알림 설정 | `GET /api/v1/notification-settings`, `PUT/DELETE .../muted-kinds/{kind}`, `PUT/DELETE .../quiet-hours` | 푸시로 받지 않을 종류와 조용한 시간. 알림함에는 그대로 쌓임 |
 | 푸시 구독 | `GET/PUT /api/v1/push-subscriptions`, `DELETE /api/v1/push-subscriptions/{id}` | 본인 기기의 등록, 목록, 삭제. 구독 주소와 키는 응답에 넣지 않음 |
-| 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 정산은 아래 규칙을 따른다 |
+| 예산 조회와 정산 (P1) | `GET /api/v1/budgets`, `GET /api/v1/provider-accounts`, `POST /api/v1/provider-accounts/{id}/quota-observations`, `PUT /api/v1/quota-pools/{id}/policy`, `POST /api/v1/provider-requests/{id}/reconcile` | 모두 관리자만. 예약(`reservedEstimate`), 결과 불명(`unknownEstimate`), 실사용(`settledActual`)을 겹치지 않게 나눠 보여 주고, 모르는 값은 null이다. 비밀 값과 공급사의 참조는 넣지 않는다. 한도 변경은 `If-Match`, 최근 2단계 인증, 감사 기록이 필요하다. 글자 수 한도를 500,000보다 크게 바꾸면 422 `/appLimit`다. 정산은 아래 규칙을 따른다 |
 
 오류 본문은 `{code,message,traceId,details}`를 따른다. 409는 상태·버전·요청 키 충돌, 422는 형식상 유효하지만 도메인에서 처리할 수 없는 입력이다. `details`는 항상 배열이고 항목은 `{path,reason}`이다. `path`는 요청 본문의 JSON Pointer나 매개변수 이름이다. 초안을 저장하거나 답변을 가져올 때는 `/answer`로 시작하는 `path`가 답변 속의 위치다. 모르는 필드는 10개까지만 알린다. `traceId`는 서버가 만든다. 코드 문자열과 HTTP 상태는 `contracts/openapi.yaml`과 `ErrorCode`에 고정했고, 테스트가 둘이 같은지 확인한다. 인증 경로(`/api/v1/auth/*`)를 뺀 모든 `POST`는 `Idempotency-Key`(8~128자)가 필요하다. 본문을 받는 요청은 JSON을 64KiB까지(답변 가져오기, 콘텐츠 편집, 대본 초안 저장(`/drafts`)은 1MiB까지) 받고, `application/json`이 아닌 본문은 400이다. 로그인한 사용자가 없는 경로나 지원하지 않는 메서드를 부르면 404 `RESOURCE_NOT_FOUND`다.
 
@@ -213,7 +231,7 @@
 | `VERSION_CONFLICT` | 409 | `If-Match`로 보낸 버전이 지금과 다름 |
 | `APPROVAL_STALE` | 409 | 승인하려는 대상이 현재 revision이 아니거나 버전, 해시가 지금과 다름. 유효한 승인이 없어 다음 단계로 갈 수 없음 |
 | `IDEMPOTENCY_CONFLICT` | 409 | 같은 키와 다른 요청 해시 |
-| `JOB_STATE_CONFLICT` | 409 | 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
+| `JOB_STATE_CONFLICT` | 409 | 자동 제작을 정지한 동안의 작업 접수. 현재 상태에서 허용되지 않는 retry/cancel/reconcile. 외부 효과가 있는 작업의 retry. `reconcile`의 `status`나 `dispatchGeneration`이 현재 값과 다름. 취소한 외부 작업의 앞 lease가 끝나기 전(최대 60초)의 `REDISPATCH` |
 | `ASSET_STATE_CONFLICT` | 409 | 업로드 전이거나, 만료됐거나, 이미 확정한 파일에 할 수 없는 요청. 최종 위치에 다른 내용이 있음 |
 | `CONTENT_STATE_CONFLICT` | 409 | 콘텐츠의 지금 상태에서 할 수 없는 편집, 초안 저장, 대본 승인. 보관한 대화에 새 메시지 전송 또는 답변 가져오기. 한 서버에서 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 이미 4개임. 아무것도 저장하지 않음 |
 | `ANSWER_IN_PROGRESS` | 409 | 이 대화의 앞 답변이 아직 끝나지 않았거나, 초안으로 고른 답변을 아직 받는 중이거나, 한 서버에서 동시에 만드는 답변이 8개이거나 받는 큰 본문(콘텐츠 편집과 답변 가져오기)이 4개임. 아무것도 저장하지 않음 |
@@ -312,7 +330,7 @@
 - `200`의 `changed`는 최초 명령이 실제 전환을 했는지 여부다. 동일 명령을 다시 보내면 최초 결과를 돌려주며, 그 뒤의 정지나 재개를 되돌리지 않는다. 현재 값은 GET으로 새로 읽는다.
 - 실제 전환과 감사 기록은 한 트랜잭션에서 저장한다. 범위, 사유 코드, 행위자, 채널 또는 공급사, 전환 번호와 서버 추적 ID의 저장 규칙은 [정지 상태와 감사 기록](production-pause-persistence.md#트랜잭션과-이력)을 따른다.
 
-이 경로로 정지 상태를 기록할 수 있다. 작업 수락과 외부 제출·공개에 적용하는 단계, 자동 정지, 원격 예약 취소 확인은 후속 범위다.
+전체와 채널의 정지는 작업의 접수와 수락을 막고, 공급사까지 세 범위는 공급사 요청의 제출을 막는다. 시작할 때 공급사를 아는 작업은 접수에서도 공급사 정지를 본다. 공개에 적용하는 단계, 자동 정지, 원격 예약 취소 확인은 후속 범위다.
 
 ### 콘텐츠 진행 스트림
 
@@ -379,7 +397,7 @@
 
 | 필드 | 값 | 기본값 | 읽는 곳 |
 | --- | --- | --- | --- |
-| `voiceId` | 등록된 음색의 ID 또는 `null`. 지금은 #51이 만들 가짜 음성 공급사의 `fake-ko`만 등록했다 | `null` | 음성(#51) |
+| `voiceId` | 등록된 음색의 ID 또는 `null`. 설정이 받는 것은 가짜 음성 공급사의 `fake-ko` 하나다. Google 음색은 코드의 음색 표에 있지만 연결을 승인하기 전이라 받지 않는다 | `null` | 음성(#51) |
 | `captionPresetId` | `workers/render/src/caption-presets.json`의 `id` | `default` | 렌더 타임라인 |
 | `targetDurationSeconds` | 30~60. 대본의 목표 길이(초) | 45 | 대본과 장면 |
 | `targetSceneCount` | 2~20. 장면 하나의 평균이 3~15초여야 한다 | 8 | 대본과 장면 |
@@ -396,7 +414,7 @@
 - `productionModePriority`는 제작 계획이 앞에서부터 시도하는 순서다. 한도에 맞는 첫 방식을 고르고, 목록에 없는 방식이나 다른 공급사로 넘어가지 않는다. 맞는 방식이 없으면 멈춘다.
 - 시각은 `channels.zone_id`의 벽시계 시각이고 응답의 `zoneId`로 함께 준다. 시간대는 설정에서 바꾸지 않는다. 그날 없는 시각은 건너뛴 만큼 뒤로, 두 번 있는 시각은 앞의 것으로 읽는다(`ZonedDateTime.of`와 같다). 하루 실행은 그 시간대의 날짜로 한 번만 센다.
 - `discoveryTime`이 `null`이면 예약 수집을 하지 않는다. 값이 있어도 예약 작업에 동의하지 않았으면 실행하지 않는다(ADR-028). `voiceId`가 `null`이면 음성을 만드는 쪽은 다른 음색으로 대신하지 않고 멈춘다.
-- 상업 이용 가능 여부는 음색이 아니라 음성을 만든 요금제가 정한다. 설정에서는 막지 않고 음성 파일의 `rightsStatus`로 최종 영상 승인에서 막는다.
+- 상업 이용 가능 여부는 음색이 아니라 음성을 만든 요금제가 정한다. 설정에서는 막지 않고 음성 파일의 `rightsStatus`와 줄 음성의 상업 이용 판정으로 최종 영상 승인에서 막는다. 승인을 만드는 쪽은 `NarrationCommercialUse`도 함께 부르고, 막힌 줄이 하나라도 있으면 승인하지 않는다.
 - 제작을 기록하는 테이블은 `(channel_id, version)` 복합 FK로 승인할 때의 설정을 가리키고, 그 제작의 작업은 현재 값이 아니라 그 버전을 읽는다. 이 기록은 제작을 시작하는 기능(#53)이 더한다.
 - 기본값은 V8의 컬럼 `DEFAULT`에만 있다. 바꿀 때는 migration으로 `DEFAULT`를 바꾸며, 이미 있는 채널은 그대로다.
 
@@ -713,10 +731,11 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
+| `NARRATION_LINE_REQUESTED` | `job.speech.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 트랙과 줄 번호, 계정, 같은 문구로 앞서 만든 작업의 수는 `jobs.input`에 있다 |
 | `JOB_SUCCEEDED`, `JOB_FAILED` | `workflow.events.v1` | `aggregateId` | 작업의 명령과 같음 | 빈 객체 |
 | `NOTIFICATION_REQUESTED` | `workflow.notifications.v1` | `channelId` | `CHANNEL`, `subjectVersion` 0 | `kind`, `subjectType`, `subjectId`(`NONE`이면 null). 값은 [알림과 푸시](#알림과-푸시) |
 
-대상이 revision인 작업(`REVISION`)의 명령과 결과 이벤트는 `aggregateType`이 `CONTENT`이고 `aggregateId`와 `contentId`가 콘텐츠, `revisionId`가 그 revision이다. `subjectVersion`은 `revision_no`다. 이런 종류의 작업은 아직 없다. 채널이 대상인 작업은 `aggregateType`이 `CHANNEL`이고 `contentId`와 `revisionId`가 null이다.
+대상이 revision인 작업(`REVISION`)의 명령과 결과 이벤트는 `aggregateType`이 `CONTENT`이고 `aggregateId`와 `contentId`가 콘텐츠, `revisionId`가 그 revision이다. `subjectVersion`은 `revision_no`다. 줄 음성 작업(`NARRATION_LINE`)이 여기에 든다. 채널이 대상인 작업은 `aggregateType`이 `CHANNEL`이고 `contentId`와 `revisionId`가 null이다.
 
 알림 요청의 `jobId`, `topicId`, `contentId`, `revisionId`는 항상 null이다. 가리키는 콘텐츠나 작업은 `payload`에 넣는다. `jobId`를 채우면 outbox가 그 작업의 명령으로 보고 유일 제약과 FK를 적용한다. 종류를 늘릴 때는 DB의 CHECK, 읽는 쪽(`orchestrator`와 `api`), 보내는 쪽 순서로 배포한다. 먼저 보내면 알림 없이 버려진다. 종류를 더한 버전에서 되돌리면 그 종류는 목록과 설정에서 빠지고 푸시로 나가지 않는다.
 
@@ -733,7 +752,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `JOB_CANCELLED` | `from`, `to`(`CANCELLED` 또는 `NEEDS_RECONCILIATION`), `generation` |
 | `JOB_RECONCILED` | `resolution`, `from`, `generation`. 앞의 오류가 있었으면 `lastErrorCode` |
 
-`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`이고 뒤의 둘은 작업에만 있다. 나머지는 작업 종류가 정한다.
+`job_attempts.outcome`은 실행 중이면 null이고, 끝나면 아래 중 하나다. `error_code`와 `jobs.last_error_code`는 `[A-Z][A-Z0-9_]{1,63}` 형식이고 화면에 보일 수 있으므로 받은 메시지를 넣지 않는다. 공통 코드는 `LEASE_EXPIRED`, `UNCLASSIFIED_ERROR`, `CANCEL_REQUESTED`, `APPROVAL_STALE`이고 뒤의 둘은 작업에만 있다. 나머지는 작업 종류가 정한다. 줄 음성 작업의 코드는 [줄 계획과 줄 음성](speech-narration.md#다시-하는-오류)에 있다.
 
 | `outcome` | 뜻 |
 | --- | --- |
@@ -783,7 +802,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 음성을 만드는 #51은 이 필드를 이렇게 채운다.
 
-1. 자막(`captions[]` 한 항목)마다 음성 파일을 하나 만들고 `assets[]`에 `AUDIO`로 넣는다. 형식은 길이를 정확히 잴 수 있는 WAV를 쓴다. `durationMs`는 공급사가 알려 준 값이 아니라 파일에서 잰 길이를 올림해서 적는다.
+1. 읽는 문구가 서로 다른 자막(`captions[]` 한 항목)마다 음성 파일을 하나 만들고 `assets[]`에 `AUDIO`로 넣는다. 읽는 문구가 같은 자막은 파일 하나를 함께 쓴다. 형식은 길이를 정확히 잴 수 있는 WAV를 쓴다. `durationMs`는 공급사가 알려 준 값이 아니라 파일에서 잰 길이를 올림해서 적는다.
 2. 자막의 `startMs`는 음성을 시작할 시각이고, `endMs`는 `startMs + durationMs` 이상으로 잡는다. 자막을 음성보다 조금 더 보여 줄 수 있다. 음성에 맞춰 자막 시간을 정하며, 음성을 자르거나 빠르게 돌리지 않는다.
 3. 장면의 `endMs`는 그 장면의 마지막 음성이 끝난 뒤로 잡는다. 음성 하나가 두 장면에 걸치면 자막을 나눈다. 음성은 프레임에 맞춰 최대 1프레임 늦게 시작하므로 영상 끝에는 한 프레임(30fps면 34ms) 이상 여유를 둔다.
 4. 한 줄을 고치면 그 자막의 `voiceAssetId`와 파일만 바꾸고, 길이가 달라졌으면 뒤 자막과 장면의 시각을 다시 계산한다.
@@ -794,7 +813,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 음악과 효과음의 `assets[]`에는 [소리 계획](#음악과-효과음)이 고른 파일을 넣는다. #51은 0.4초 이상인 음성의 통합 음량 중 가장 작은 값을 내림해 계획의 `narrationLufs`로 넘긴다. 렌더가 음성마다 비교하므로 평균을 넘기면 작은 음성에서 거절될 수 있다.
 
-`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과에 입력마다 `rightsStatus`와 SHA-256이 남으므로, 최종 영상 승인에서 `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 이 검사는 승인을 만드는 백엔드 작업이 맡는다.
+`rightsStatus`가 `CLEARED`가 아닌 이미지·영상·음성도 시안 확인용으로 렌더한다. 렌더 결과에 입력마다 `rightsStatus`와 SHA-256이 남으므로, 최종 영상 승인에서 `CLEARED`가 아닌 입력이 하나라도 있으면 막는다. 이 검사는 승인을 만드는 백엔드 작업이 맡고, 줄 음성은 상업 이용 판정(`NarrationCommercialUse`)도 함께 통과해야 한다.
 
 렌더가 끝나면 아래를 검사하고, 하나라도 어긋나면 이유를 모두 적고 결과를 내보내지 않는다.
 
