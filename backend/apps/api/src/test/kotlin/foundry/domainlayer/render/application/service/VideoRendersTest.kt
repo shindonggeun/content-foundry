@@ -113,6 +113,9 @@ class VideoRendersTest @Autowired constructor(
 
     private fun StoredRender.bytes() = storage.open(FinalKey(channel, assetId, "mp4")).use(InputStream::readAllBytes)
 
+    private fun savedRights(stored: StoredRender) =
+        jdbc.sql("SELECT rights_status FROM assets WHERE id = ?").param(stored.assetId).query(String::class.java).single()
+
     private fun assertPermanent(code: String, render: () -> Unit) =
         assertThrows(PermanentJobException::class.java, render).also { assertEquals(code, it.errorCode) }
 
@@ -163,14 +166,14 @@ class VideoRendersTest @Autowired constructor(
     enum class Change(vararg val fields: Pair<String, Any?>) {
         ID("id" to UUID.randomUUID().toString()), NO_UUID("id" to "voice"), KIND("kind" to "VIDEO"),
         SHA("sha256" to "0".repeat(64)), DURATION("durationMs" to 1_501), NO_DURATION("durationMs" to null),
-        RIGHTS("rightsStatus" to "REVIEW_REQUIRED"), EXTENSION("file" to "voice-1.mp3"), PATH("file" to "../voice-1.wav"),
+        RIGHTS("rightsStatus" to "CLEARED"), UNKNOWN_RIGHTS("rightsStatus" to "PUBLIC"), EXTENSION("file" to "voice-1.mp3"), PATH("file" to "../voice-1.wav"),
         NO_FILE("file" to null),
     }
 
     @ParameterizedTest
     @EnumSource(Change::class)
     fun `저장 기록과 다른 타임라인은 렌더하지 않는다`(change: Change) {
-        val voice = source()
+        val voice = source(rights = RightsStatus.REVIEW_REQUIRED)
         assertPermanent("RENDER_INPUT_REJECTED") {
             renders(engine = NoEngine).render(request(voice.entry("voice-1", *change.fields)))
         }
@@ -248,6 +251,17 @@ class VideoRendersTest @Autowired constructor(
         transactions.executeWithoutResult { renders.record(stored) }
     }
 
+    /** 상업 이용이 안 되는 요금제의 음성은 파일의 권리가 CLEARED 여도 타임라인에 NOT_PUBLISHABLE 로 적는다. */
+    @Test
+    fun `저장 기록보다 나쁘게 적은 권리를 완성본이 물려받는다`() {
+        val voice = source()
+        val renders = renders()
+        val stored = renders.render(request(voice.entry("voice-1", "rightsStatus" to "NOT_PUBLISHABLE")))
+        assertEquals(RightsStatus.NOT_PUBLISHABLE, stored.rightsStatus)
+        transactions.executeWithoutResult { renders.record(stored) }
+        assertEquals("NOT_PUBLISHABLE", savedRights(stored))
+    }
+
     /** 렌더와 자리 대기는 몇십 분이 걸릴 수 있다. */
     @Test
     fun `렌더하는 동안 철회된 권리를 기록한다`() {
@@ -257,8 +271,7 @@ class VideoRendersTest @Autowired constructor(
         assertEquals(RightsStatus.CLEARED, stored.rightsStatus)
         jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(voice.file.assetId).update()
         transactions.executeWithoutResult { renders.record(stored) }
-        val saved = jdbc.sql("SELECT rights_status FROM assets WHERE id = ?").param(stored.assetId).query(String::class.java).single()
-        assertEquals("NOT_PUBLISHABLE", saved)
+        assertEquals("NOT_PUBLISHABLE", savedRights(stored))
     }
 
     @ParameterizedTest

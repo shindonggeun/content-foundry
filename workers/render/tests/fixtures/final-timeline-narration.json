@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "captionPresetId": "test-outline",
+  "target": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "durationMs": 3093
+  },
+  "assets": [
+    {
+      "id": "00000000-0000-0000-0000-00000000000b",
+      "kind": "IMAGE",
+      "file": "00000000-0000-0000-0000-00000000000b.png",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "rightsStatus": "REVIEW_REQUIRED"
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000c",
+      "kind": "VIDEO",
+      "file": "00000000-0000-0000-0000-00000000000c.mp4",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "durationMs": 1100,
+      "rightsStatus": "REVIEW_REQUIRED"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000015",
+      "kind": "AUDIO",
+      "file": "00000000-0000-0000-0000-000000000015.wav",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "durationMs": 2035,
+      "rightsStatus": "CLEARED"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000016",
+      "kind": "AUDIO",
+      "file": "00000000-0000-0000-0000-000000000016.wav",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "durationMs": 990,
+      "rightsStatus": "NOT_PUBLISHABLE"
+    }
+  ],
+  "tracks": {
+    "scenes": [
+      {
+        "startMs": 0,
+        "endMs": 2069,
+        "assetId": "00000000-0000-0000-0000-00000000000b"
+      },
+      {
+        "startMs": 2069,
+        "endMs": 3093,
+        "assetId": "00000000-0000-0000-0000-00000000000c"
+      }
+    ],
+    "captions": [
+      {
+        "startMs": 0,
+        "endMs": 2069,
+        "text": "바다 밑\n케이블",
+        "voiceAssetId": "00000000-0000-0000-0000-000000000015"
+      },
+      {
+        "startMs": 2069,
+        "endMs": 3093,
+        "text": "끝",
+        "voiceAssetId": "00000000-0000-0000-0000-000000000016"
+      }
+    ]
+  }
+}

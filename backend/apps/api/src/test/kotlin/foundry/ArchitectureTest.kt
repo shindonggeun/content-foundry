@@ -126,7 +126,7 @@ class ArchitectureTest {
             "notification" to setOf("auth", "job"),
             "prompt" to setOf("auth", "channel"),
             "publishing" to setOf("discovery"),
-            "render" to setOf("asset", "job", "provider", "storage"),
+            "render" to setOf("asset", "job", "provider", "speech", "storage"),
             "search" to setOf("connection", "text"),
             "speech" to setOf("asset", "budget", "channel", "content", "job", "provider"),
             "text" to setOf("connection"),

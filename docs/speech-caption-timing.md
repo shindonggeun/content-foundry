@@ -101,7 +101,7 @@ val cues = timing.preview(
 ## 후속 범위
 
 - 줄 음성을 만드는 작업은 [줄 계획과 줄 음성](speech-narration.md)에, 후보 비교는 [음성 후보](voice-options.md)에 적는다. Google Chirp 3 HD의 유료 시험은 별도 승인 후 진행한다.
-- 렌더 입력을 조립하는 단계: 결과를 타임라인 JSON으로 옮기고, 늘어난 장면에 영상이 모자라는지 판단한다.
+- 렌더 입력을 조립하는 [`timelineWithNarration`](media-and-publication.md#타임라인-만들기): 결과를 타임라인 JSON으로 옮기고, 늘어난 장면에 영상이 모자라면 거절한다.
 - 최종 영상 승인: `NarrationCommercialUse`가 막는 줄이 하나라도 있으면 거절한다.
 
 ## 검증 (`backend`에서, Docker 필요)
