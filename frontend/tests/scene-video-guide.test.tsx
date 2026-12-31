@@ -8,7 +8,7 @@ import { forgetDrafts, writeDraft } from '@/conversations/drafts';
 import { addHandoff, handoffKey } from '@/prompts/outline-handoff';
 import { voiceKey } from '@/video-tools/voice-length';
 import { CONTENT_ID, content, revision, withScript } from './content-helpers';
-import { ASSET_ID, failure, renderApp, reply, session, stubApi } from './helpers';
+import { ASSET_ID, failure, networkError, renderApp, reply, session, stubApi } from './helpers';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/scene-videos',
@@ -44,7 +44,7 @@ function prompt(i: number, version = 0, values: Partial<Prompt> = {}) {
 }
 
 const links = `GET /api/v1/revisions/${script.revisionId}/scene-videos`;
-function progress(ids: (string | null)[], remaining = ids.filter(id => !id).length) {
+function progress(ids: (string | null)[], remaining = ids.filter(id => !id).length, etag = '"3"') {
   const response = reply(200, {
     revisionId: script.revisionId, remainingScenes: remaining,
     scenes: scenes.map(({ sceneId, seq, durationMs }, i) => ({
@@ -55,7 +55,7 @@ function progress(ids: (string | null)[], remaining = ids.filter(id => !id).leng
       } : null,
     })).reverse(),
   });
-  response.headers.set('ETag', '"3"');
+  response.headers.set('ETag', etag);
   return response;
 }
 
@@ -431,4 +431,163 @@ it('제목 후보가 없으면 게시 준비 영역을 보이지 않는다', asy
   openPlain();
   await video();
   expect(screen.queryByText('게시 준비 · 제목 후보')).toBeNull();
+});
+
+const unlink = `DELETE ${path(0)}/video`;
+const OTHER_ID = '7d3c1a52-9b1e-4c6a-8f10-2b3c4d5e6f71';
+const remakeButton = () => screen.findByRole('button', { name: '이 장면 다시 만들기' });
+const returned = '장면 1의 영상 연결을 풀어 남은 장면에 넣었습니다. 프롬프트를 고쳐 다시 만들고 파일을 올리세요.';
+async function remake(onUnlink: (routes: Parameters<typeof stubApi>[0]) => Response | Promise<Response>, accept = true) {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accept);
+  const app: ReturnType<typeof openGuide> = openGuide({ [links]: () => progress([ASSET_ID, null]), [unlink]: () => onUnlink(app.routes) });
+  await app.user.click(await remakeButton());
+  return { ...app, confirm };
+}
+
+it('다시 만들기를 확인하면 본 버전으로 한 번만 풀고 남은 장면과 파일 고르기에 반영한다', async () => {
+  let answer: (response: Response) => void = () => {};
+  const { callsTo, confirm, routes, user } = await remake(() => new Promise(resolve => { answer = resolve; }));
+  expect(confirm.mock.calls[0][0]).toMatch(/연결이 풀리고.*채널에 남습니다.*기존 렌더와 최종 영상 승인은 무효/);
+  expect((await screen.findByRole('button', { name: '연결 푸는 중…' })).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: '최신 상태 불러오기' }).hasAttribute('disabled')).toBe(true);
+  answer(progress([null, null], 2, '"4"'));
+  expect((await screen.findByText(returned)).getAttribute('role')).toBe('status');
+  const headers = new Headers(callsTo(unlink)[0].init.headers);
+  expect([headers.get('If-Match'), headers.get('X-CSRF-Token')]).toEqual(['"3"', 'csrf-1']);
+  expect(callsTo(unlink)).toHaveLength(1);
+  expect(callsTo(links)).toHaveLength(1);
+  expect(nav().getByRole('status').textContent).toBe('남은 장면 2개');
+  expect(sceneButton(1).textContent).toContain('만들 차례');
+  expect(within(screen.getByRole('region', { name: '영상 파일 고르기' })).getByText('남은 장면 2개')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '이 장면 다시 만들기' })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: /^장면 1/ }));
+  await openSecond(user);
+  expect(screen.queryByText(returned)).toBeNull();
+  await user.click(sceneButton(1));
+  routes[links] = () => progress([OTHER_ID, null], 1, '"5"');
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByLabelText(preview);
+  expect(screen.queryByText(returned)).toBeNull();
+});
+
+it('다시 만들기 확인을 취소하면 아무것도 보내지 않는다', async () => {
+  const { callsTo } = await remake(() => progress([null, null]), false);
+  expect(callsTo(unlink)).toHaveLength(0);
+  expect(screen.getByLabelText(preview)).toBeTruthy();
+});
+
+it('보내는 동안 시작한 조회가 늦게 와도 푼 상태를 덮지 않는다', async () => {
+  let answer: (response: Response) => void = () => {};
+  let late: (response: Response) => void = () => {};
+  const { routes, callsTo } = await remake(() => new Promise(resolve => { answer = resolve; }));
+  routes[links] = () => new Promise(resolve => { late = resolve; });
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => expect(callsTo(links)).toHaveLength(2));
+  answer(progress([null, null], 2, '"4"'));
+  await screen.findByText(returned);
+  late(progress([ASSET_ID, null]));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(nav().getByRole('status').textContent).toBe('남은 장면 2개');
+});
+
+it('다른 곳에서 바꾼 영상은 버전 충돌 뒤 풀지 않고, 다시 누르면 새 버전으로 보낸다', async () => {
+  const { routes, callsTo, user } = await remake(routes => {
+    routes[links] = () => progress([OTHER_ID, null], 1, '"4"');
+    return failure(409, 'VERSION_CONFLICT');
+  });
+  await screen.findByText(/장면 1 · .*새로 읽은 영상을 확인하고 다시 누르세요/);
+  expect(screen.getByLabelText(preview).getAttribute('src')).toContain(OTHER_ID);
+  expect(sceneButton(1).textContent).toContain('가져옴');
+  expect(callsTo(unlink)).toHaveLength(1);
+  routes[unlink] = () => progress([null, null], 2, '"5"');
+  await waitFor(async () => expect((await remakeButton()).hasAttribute('disabled')).toBe(false));
+  await user.click(await remakeButton());
+  await screen.findByText(returned);
+  expect(new Headers(callsTo(unlink)[1].init.headers).get('If-Match')).toBe('"4"');
+});
+
+it.each([
+  ['업로드 단계', 409, 'CONTENT_STATE_CONFLICT', /지금 콘텐츠 상태에서는 영상을 바꿀 수 없습니다/, 2],
+  ['권한 없음', 403, 'CHANNEL_ACCESS_DENIED', /채널 편집 권한을 확인하세요/, 1],
+] as const)('다시 만들기가 %s(으)로 거절되면 연결을 보존하고 다시 보내지 않는다', async (_, status, code, text, reads) => {
+  const { callsTo } = await remake(() => failure(status, code));
+  expect((await screen.findByRole('alert')).textContent).toMatch(text);
+  expect(screen.getByLabelText(preview)).toBeTruthy();
+  expect(callsTo(links)).toHaveLength(reads);
+  expect(callsTo(unlink)).toHaveLength(1);
+});
+
+it.each([
+  ['비어 있으면 완료로 본다', null, returned],
+  ['남아 있으면 다시 확인하게 한다', ASSET_ID, /처리 결과를 확인하지 못했습니다/],
+] as const)('응답을 잃은 뒤 읽은 장면이 %s', async (_, id, text) => {
+  const { callsTo } = await remake(routes => {
+    routes[links] = () => progress([id, null], id ? 1 : 2, '"4"');
+    return networkError();
+  });
+  await screen.findByText(text);
+  expect(callsTo(links)).toHaveLength(2);
+  expect(callsTo(unlink)).toHaveLength(1);
+});
+
+it('다른 곳에서 먼저 푼 장면은 버전 충돌 뒤에도 완료로 본다', async () => {
+  const { callsTo } = await remake(routes => {
+    routes[links] = () => progress([null, null], 2, '"4"');
+    return failure(409, 'VERSION_CONFLICT');
+  });
+  await screen.findByText(returned);
+  expect(callsTo(unlink)).toHaveLength(1);
+});
+
+it('대본이 바뀌어 장면이 없으면 대본도 다시 읽고 최신 대본을 확인하게 한다', async () => {
+  const { callsTo } = await remake(routes => {
+    routes[links] = () => failure(404, 'RESOURCE_NOT_FOUND');
+    return failure(404, 'RESOURCE_NOT_FOUND');
+  });
+  expect((await screen.findByRole('alert')).textContent).toMatch(/장면을 찾을 수 없습니다. 최신 대본을 확인하세요/);
+  await waitFor(() => expect(callsTo(view)).toHaveLength(2));
+});
+
+it('응답과 재조회를 모두 잃으면 확인하게 하고, 빈 장면을 읽은 뒤에는 안내를 지운다', async () => {
+  const { routes, user } = await remake(routes => {
+    routes[links] = () => failure(404, 'RESOURCE_NOT_FOUND');
+    return networkError();
+  });
+  await screen.findByText(/현재 연결 상태를 읽지 못했습니다/);
+  routes[links] = () => progress([null, null], 2, '"4"');
+  await user.click(screen.getByRole('button', { name: '최신 상태 불러오기' }));
+  await waitFor(() => expect(sceneButton(1).textContent).toContain('만들 차례'));
+  expect(screen.queryByText(/현재 연결 상태를 읽지 못했습니다/)).toBeNull();
+});
+
+it('세션 토큰이 바뀌어 거절되면 새 토큰을 읽고 다시 누를 때만 보낸다', async () => {
+  const { routes, callsTo, user } = await remake(routes => {
+    routes['GET /api/v1/auth/session'] = () => reply(200, { ...session(), csrfToken: 'csrf-2' });
+    return failure(403, 'CSRF_TOKEN_INVALID');
+  });
+  await screen.findByText(/로그인 정보가 바뀌었습니다. 다시 누르세요/);
+  expect(callsTo(unlink)).toHaveLength(1);
+  routes[unlink] = () => progress([null, null], 2, '"4"');
+  await user.click(await remakeButton());
+  await screen.findByText(returned);
+  expect(new Headers(callsTo(unlink)[1].init.headers).get('X-CSRF-Token')).toBe('csrf-2');
+});
+
+it('성공 응답에 영상이 남아 있으면 완료로 알리지 않는다', async () => {
+  const { callsTo } = await remake(() => progress([ASSET_ID, null], 1, '"4"'));
+  await screen.findByText(/처리 결과를 확인하지 못했습니다/);
+  expect(screen.queryByText(returned)).toBeNull();
+  expect(callsTo(unlink)).toHaveLength(1);
+});
+
+it('빈 장면이거나 연결 조회가 실패하면 다시 만들기를 보이지 않는다', async () => {
+  const { routes, user } = openGuide({ [links]: () => progress([ASSET_ID, null]) });
+  await remakeButton();
+  await openSecond(user);
+  expect(screen.queryByRole('button', { name: '이 장면 다시 만들기' })).toBeNull();
+  await user.click(sceneButton(1));
+  routes[links] = () => failure(404, 'RESOURCE_NOT_FOUND');
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => expect(sceneButton(1).textContent).toContain('확인 불가'));
+  expect(screen.queryByRole('button', { name: '이 장면 다시 만들기' })).toBeNull();
 });

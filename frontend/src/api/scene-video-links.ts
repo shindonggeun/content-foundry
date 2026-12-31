@@ -32,3 +32,9 @@ export const linkSceneVideo = (
   ...postJson(body, { 'If-Match': current.etag, 'X-CSRF-Token': csrf }),
   method: 'PUT', signal,
 });
+
+/** 연결만 푼다. 파일은 채널에 남는다. */
+export const unlinkSceneVideo = (current: VideoStatus, sceneId: string, csrf: string) =>
+  snapshot(current.revisionId, `scenes/${encodeURIComponent(sceneId)}/video`, {
+    method: 'DELETE', headers: { 'If-Match': current.etag, 'X-CSRF-Token': csrf },
+  });

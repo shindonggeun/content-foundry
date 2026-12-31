@@ -100,9 +100,11 @@ for (const width of [360, 1280]) {
     };
     const content = `/api/v1/contents/${contentId}`;
     const revision = `/api/v1/revisions/${revisionId}`;
+    const unlink = `${revision}/scenes/${scenes[1].sceneId}/video`;
     const assets = [randomUUID(), randomUUID()];
     const bytes = readFileSync(new URL('./portrait.mp4', import.meta.url));
-    let secondLinked = false;
+    const linked = [true, false];
+    let version = 3;
     let failPreview = true;
     const writes: string[] = [];
 
@@ -110,9 +112,25 @@ for (const width of [360, 1280]) {
       const request = route.request();
       const { origin, pathname } = new URL(request.url());
       if (origin !== 'http://127.0.0.1:3000') return route.abort();
+      const videos = () => route.fulfill({
+        headers: { ETag: `"${version}"` },
+        json: {
+          revisionId, remainingScenes: linked.filter(ready => !ready).length,
+          scenes: scenes.map(({ sceneId, seq, durationMs }, index) => ({
+            sceneId, seq, durationMs, ready: linked[index], video: linked[index] ? {
+              assetId: assets[index], tool: 'MUSE', visibleWatermark: false,
+              width: 180, height: 320, durationMs: 45000, includeSourceAudio: false,
+            } : null,
+          })),
+        },
+      });
       if (request.method() !== 'GET') {
-        writes.push(`${request.method()} ${pathname}`);
-        return route.abort();
+        const headers = request.headers();
+        writes.push(`${request.method()} ${pathname} ${headers['if-match']} ${headers['x-csrf-token']}`);
+        if (request.method() !== 'DELETE' || pathname !== unlink) return route.abort();
+        linked[1] = false;
+        version++;
+        return videos();
       }
       if (!pathname.startsWith('/api/')) return route.continue();
       if (pathname === '/api/v1/auth/session') return route.fulfill({ json: session });
@@ -130,19 +148,7 @@ for (const width of [360, 1280]) {
           text: '별이 빛나는 밤', problem: null, durationMs: scene.durationMs, aspectRatio: '9:16', audio: false,
         },
       });
-      if (pathname === `${revision}/scene-videos`) return route.fulfill({
-        headers: { ETag: secondLinked ? '"4"' : '"3"' },
-        json: {
-          revisionId, remainingScenes: secondLinked ? 0 : 1,
-          scenes: scenes.map(({ sceneId, seq, durationMs }, index) => {
-            const ready = index === 0 || secondLinked;
-            return { sceneId, seq, durationMs, ready, video: ready ? {
-              assetId: assets[index], tool: 'MUSE', visibleWatermark: false,
-              width: 180, height: 320, durationMs: 45000, includeSourceAudio: false,
-            } : null };
-          }),
-        },
-      });
+      if (pathname === `${revision}/scene-videos`) return videos();
       const index = assets.findIndex(id => pathname === `/api/v1/assets/${id}/content`);
       if (index < 0) return route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND', details: [] } });
       if (index === 1 && failPreview) return route.fulfill({ status: 503, body: '' });
@@ -175,7 +181,8 @@ for (const width of [360, 1280]) {
     await expect(details.getByText(scenes[1].narration, { exact: true })).toBeVisible();
     await expect(preview(1)).toHaveCount(0);
     await expect(preview(2)).toHaveCount(0);
-    secondLinked = true;
+    linked[1] = true;
+    version++;
     await page.getByRole('button', { name: '최신 상태 불러오기', exact: true }).click();
     await expect(button(2)).toContainText('가져옴');
     await expect(nav).toContainText('남은 장면 0개');
@@ -195,5 +202,25 @@ for (const width of [360, 1280]) {
     await expect(preview(2)).toHaveAttribute('src', `/api/v1/assets/${assets[1]}/content`);
     await expectNoOverflow(page);
     expect(writes).toEqual([]);
+
+    const remake = page.getByRole('button', { name: '이 장면 다시 만들기', exact: true });
+    page.once('dialog', dialog => dialog.dismiss());
+    await remake.click();
+    await expect(preview(2)).toBeVisible();
+    expect(writes).toEqual([]);
+    page.once('dialog', dialog => dialog.accept());
+    await remake.click();
+    await expect(details.getByText(/^장면 2의 영상 연결을 풀어/)).toBeVisible();
+    await expect(details.getByRole('heading', { name: /^장면 2/ })).toBeFocused();
+    await expect(nav).toContainText('남은 장면 1개');
+    await expect(button(2)).toContainText('만들 차례');
+    await expect(remake).toHaveCount(0);
+    await expectNoOverflow(page);
+    await page.reload();
+    await expect(nav).toContainText('남은 장면 1개');
+    await expect(button(1)).toContainText('가져옴');
+    await expect(button(2)).toContainText('만들 차례');
+    await expect(preview(2)).toHaveCount(0);
+    expect(writes).toEqual([`DELETE ${unlink} "4" fake-csrf`]);
   });
 }

@@ -189,7 +189,9 @@ export function ScenePrompt({ scene, prompt, imported, tools, busy, hasUnapplied
   </div>;
 }
 
-export function LinkedVideo({ seq, video }: { seq: number; video: VideoInput }) {
+type LinkedProps = { seq: number; video: VideoInput; disabled: boolean; remaking: boolean; onRemake: () => void };
+
+export function LinkedVideo({ seq, video, disabled, remaking, onRemake }: LinkedProps) {
   const [failed, setFailed] = useState(false);
   return <figure className="flex min-w-0 flex-col gap-2">
     {failed ? <div className="flex flex-col gap-2 rounded-xl bg-surface p-3">
@@ -202,5 +204,8 @@ export function LinkedVideo({ seq, video }: { seq: number; video: VideoInput }) 
       {video.tool === 'GOOGLE_FLOW' ? 'Google Flow' : 'Muse'} · {seconds(video.durationMs)}
       {' · '}워터마크 {video.visibleWatermark ? '있음' : '없음'}
     </figcaption>
+    <button type="button" className={button} disabled={disabled} onClick={onRemake}>
+      {remaking ? '연결 푸는 중…' : '이 장면 다시 만들기'}
+    </button>
   </figure>;
 }

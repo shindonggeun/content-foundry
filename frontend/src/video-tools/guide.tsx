@@ -19,6 +19,7 @@ import { ImportedOutline, linkedGuidance } from './imported-outline';
 import { seconds, videoError } from './manual-tools';
 import { RenderLimitNotice } from './render-limit';
 import { CopyButton, LinkedVideo, ScenePrompt, ToolPicker } from './scene-panel';
+import { RemakeResult, useSceneRemake } from './scene-remake';
 import { changeVoiceLength, readVoiceLengths, voiceKey, VoiceSummary, voiceTotals } from './voice-length';
 
 export function SceneVideoGuide() {
@@ -90,7 +91,10 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
     queryKey: linksKey(userId, revision.contentId, revision.revisionId),
     queryFn: ({ signal }) => getSceneVideos(revision.revisionId, signal),
     enabled: false,
-    select: status => sceneProgress(revision, status),
+    select: status => {
+      const found = sceneProgress(revision, status);
+      return found && { ...found, status };
+    },
   });
   const progress = links.error ? null : links.data;
   const search = useSearchParams();
@@ -122,8 +126,17 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
     },
   });
 
+  const remake = useSceneRemake({
+    userId, revision,
+    reread: async () => {
+      const { data, error } = await links.refetch();
+      return error ? null : data ?? null;
+    },
+    reloadGuide: () => void client.invalidateQueries({ queryKey, exact: true }),
+  });
+
   if (!current) return <p>이 대본에 장면이 없습니다.</p>;
-  const busy = refreshing || apply.isPending;
+  const busy = refreshing || apply.isPending || remake.isPending;
   const issues = apply.data?.filter(result => 'message' in result) ?? [];
   const applied = (apply.data?.length ?? 0) - issues.length;
   const { scene, video } = current;
@@ -132,6 +145,12 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
 
   const plannedMs = scenes.reduce((sum, item) => sum + item.scene.durationMs, 0);
   const totals = voiceTotals(scenes.map(item => item.scene), voices);
+
+  function remakeScene() {
+    if (progress && window.confirm(
+      `장면 ${scene.seq}의 영상을 다시 만들까요? 영상 연결이 풀리고 파일은 채널에 남습니다. 기존 렌더와 최종 영상 승인은 무효가 됩니다.`,
+    )) remake.mutate({ scene, status: progress.status });
+  }
 
   function selectScene(seq: number) {
     const params = new URLSearchParams(window.location.search);
@@ -188,9 +207,12 @@ function Workspace({ guide, userId, refreshing, refresh }: WorkspaceProps) {
       )}
     </>}
     <section className={section} aria-labelledby="scene-details">
-      <h2 className={sectionHeading} id="scene-details">장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
+      <h2 className={sectionHeading} id="scene-details" tabIndex={-1}>장면 {scene.seq} <span className="font-normal text-muted">· {seconds(scene.durationMs)}</span></h2>
+      <RemakeResult result={remake.isPending ? undefined : remake.data} sceneId={scene.sceneId} headingId="scene-details"
+        empty={progress?.byId.get(scene.sceneId)?.video === null} />
       <div className={linked ? 'grid items-start gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]' : ''}>
-        {linked && <LinkedVideo key={scene.sceneId + linked.assetId} seq={scene.seq} video={linked} />}
+        {linked && <LinkedVideo key={scene.sceneId + linked.assetId} seq={scene.seq} video={linked}
+          disabled={busy || links.isFetching} remaking={remake.isPending} onRemake={remakeScene} />}
         <dl className={linked ? 'grid min-w-0 gap-4' : 'grid gap-4 sm:grid-cols-2'}>
           <div className="min-w-0"><dt className="font-semibold">자막</dt><dd className="whitespace-pre-wrap break-words">{scene.caption}</dd></div>
           <div className="min-w-0"><dt className="font-semibold">내레이션</dt><dd className="whitespace-pre-wrap break-words">{scene.narration}</dd></div>
