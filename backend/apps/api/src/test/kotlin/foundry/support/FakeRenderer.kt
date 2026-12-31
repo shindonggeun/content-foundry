@@ -4,6 +4,7 @@ import foundry.domainlayer.render.adapter.out.remotion.RemotionSettings
 import foundry.global.hash.sha256Hex
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.time.Duration
 import java.util.UUID
 import kotlin.io.path.exists
@@ -34,15 +35,25 @@ object FakeRenderer {
 
     fun settings(
         workRoot: Path, timeout: Duration = Duration.ofMinutes(1), memoryLimitBytes: Long = 4L shl 30,
-        concurrency: Int = 1, minFreeBytes: Long = 0, browser: Path? = null,
+        minFreeBytes: Long = 0, browser: Path? = null,
     ) = RemotionSettings(
         workerDir = workRoot.toAbsolutePath(), workRoot = workRoot.resolve("jobs").toAbsolutePath(), command = command(),
         browserExecutable = browser, timeout = timeout, memoryLimitBytes = memoryLimitBytes, tabs = 2,
-        concurrency = concurrency, minFreeBytes = minFreeBytes,
+        minFreeBytes = minFreeBytes,
     )
 
     /** 띄운 자손의 pid. 작업 폴더는 지워지므로 그 밖에 적는다. */
-    fun childPid(workRoot: Path): Long? = workRoot.resolve("child-pid").takeIf { it.exists() }?.readText()?.toLongOrNull()
+    fun childPid(workRoot: Path): Long? = pidIn(workRoot.resolve("child-pid"))
+
+    /** 마지막으로 실행한 실행기의 pid. */
+    fun rendererPid(workRoot: Path): Long? = pidIn(workRoot.resolve("renderer-pid"))
+
+    private fun pidIn(file: Path) = file.takeIf { it.exists() }?.readText()?.toLongOrNull()
+
+    private fun writePid(file: Path, pid: Long) {
+        val draft = file.resolveSibling("${file.fileName}.tmp").apply { writeText(pid.toString()) }
+        Files.move(draft, file, REPLACE_EXISTING)
+    }
 
     private fun command(vararg more: String) = listOf(
         ProcessHandle.current().info().command().get(), "-XX:TieredStopAtLevel=1", "-cp", System.getProperty("java.class.path"),
@@ -63,6 +74,7 @@ object FakeRenderer {
     }
 
     private fun render(job: Path, options: List<String>) {
+        writePid(job.parent.parent.resolve("renderer-pid"), ProcessHandle.current().pid())
         val timeline = job.resolve("timeline.json").readBytes()
         val scenario = Regex("\"scenario\":\"(\\w+)\"").find(timeline.decodeToString())
             ?.let { Scenario.valueOf(it.groupValues[1]) } ?: Scenario.SUCCEED
@@ -72,7 +84,7 @@ object FakeRenderer {
             Scenario.REJECT_CHECK -> reject(out, "CHECK")
             Scenario.REJECT_UNKNOWN -> reject(out, "OTHER")
             Scenario.CRASH -> {
-                System.out.write("실행기가 죽었습니다\n".toByteArray())
+                System.out.write(("출력\n".repeat(200_000) + "실행기가 죽었습니다\n").toByteArray())
                 System.out.flush()
                 Runtime.getRuntime().halt(7)
             }
@@ -96,9 +108,7 @@ object FakeRenderer {
 
     private fun startChild(job: Path, mode: String) {
         val child = ProcessBuilder(command(mode)).inheritIO().start()
-        val pid = job.parent.parent.resolve("child-pid.tmp")
-        pid.writeText(child.pid().toString())
-        Files.move(pid, pid.resolveSibling("child-pid"))
+        writePid(job.parent.parent.resolve("child-pid"), child.pid())
     }
 
     private fun reject(out: Path, stage: String) {

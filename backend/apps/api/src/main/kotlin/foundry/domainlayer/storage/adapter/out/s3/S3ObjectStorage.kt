@@ -15,6 +15,7 @@ import software.amazon.awssdk.http.HttpExecuteRequest
 import software.amazon.awssdk.http.HttpExecuteResponse
 import software.amazon.awssdk.http.SdkHttpClient
 import software.amazon.awssdk.services.s3.S3Client
+import software.amazon.awssdk.services.s3.model.GetObjectResponse
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException
 import software.amazon.awssdk.services.s3.model.PutObjectRequest
 import software.amazon.awssdk.services.s3.model.S3Exception
@@ -101,12 +102,26 @@ class S3ObjectStorage(private val s3: S3Client, private val bucket: String) : Ob
     }
 }
 
-/** 남은 본문을 읽어 버리지 않고 연결을 끊는다. SDK 예외도 읽기 실패로 바꾼다. */
+/**
+ * 남은 본문을 읽어 버리지 않고 연결을 끊는다. SDK 예외도 읽기 실패로 바꾼다.
+ * SDK 는 본문이 다 오기 전에 연결이 닫혀도 정상으로 끝난 것처럼 알려 준다. 온전한 파일을 짧은 파일로 보지 않게 센다.
+ */
 private class ObjectStream(private val response: ResponseInputStream<*>) : FilterInputStream(response) {
-    override fun read(): Int = orIoFailure { super.read() }
+    private var received = 0L
+
+    override fun read(): Int = orIoFailure { super.read() }.also { received(if (it < 0) -1 else 1) }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-        orIoFailure { super.read(buffer, offset, length) }
+        orIoFailure { super.read(buffer, offset, length) }.also(::received)
+
+    private fun received(count: Int) {
+        if (count >= 0) {
+            received += count
+            return
+        }
+        val expected = (response.response() as? GetObjectResponse)?.contentLength() ?: return
+        if (received < expected) throw IOException("저장소가 ${expected}바이트 중 ${received}바이트만 보냈습니다")
+    }
 
     override fun close() = response.abort()
 

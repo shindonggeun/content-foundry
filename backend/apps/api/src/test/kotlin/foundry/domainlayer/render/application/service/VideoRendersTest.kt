@@ -218,7 +218,7 @@ class VideoRendersTest @Autowired constructor(
     }
 
     @Test
-    fun `다른 실행이 먼저 저장하면 다음 실행이 그 파일을 쓴다`() {
+    fun `다른 실행이 먼저 저장하면 그 파일을 검사해 쓴다`() {
         val request = request(source().entry("voice-1"))
         val late = object : ObjectStorage by storage {
             override fun putIfAbsent(key: FinalKey, body: InputStream, length: Long, mediaType: String, timeout: Duration): Boolean {
@@ -226,8 +226,7 @@ class VideoRendersTest @Autowired constructor(
                 return storage.putIfAbsent(key, body, length, mediaType, timeout)
             }
         }
-        assertRetryable("RENDER_STORED_BY_ANOTHER_RUN") { renders(late).render(request) }
-        val stored = renders().render(request)
+        val stored = renders(late).render(request)
         assertEquals(false to sha256Hex(stored.bytes()), record(stored)["encoded"].booleanValue() to stored.video.sha256)
     }
 
@@ -247,6 +246,19 @@ class VideoRendersTest @Autowired constructor(
         val stored = renders.render(request(first.entry("scene-1"), second.entry("voice-1")))
         assertEquals(mode to rights, stored.sourceMode to stored.rightsStatus)
         transactions.executeWithoutResult { renders.record(stored) }
+    }
+
+    /** 렌더와 자리 대기는 몇십 분이 걸릴 수 있다. */
+    @Test
+    fun `렌더하는 동안 철회된 권리를 기록한다`() {
+        val voice = source()
+        val renders = renders()
+        val stored = renders.render(request(voice.entry("voice-1")))
+        assertEquals(RightsStatus.CLEARED, stored.rightsStatus)
+        jdbc.sql("UPDATE assets SET rights_status = 'NOT_PUBLISHABLE' WHERE id = ?").param(voice.file.assetId).update()
+        transactions.executeWithoutResult { renders.record(stored) }
+        val saved = jdbc.sql("SELECT rights_status FROM assets WHERE id = ?").param(stored.assetId).query(String::class.java).single()
+        assertEquals("NOT_PUBLISHABLE", saved)
     }
 
     @ParameterizedTest

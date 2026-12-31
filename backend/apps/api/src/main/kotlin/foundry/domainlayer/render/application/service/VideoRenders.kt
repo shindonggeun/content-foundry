@@ -39,12 +39,17 @@ private val TRANSFER_TIMEOUT: Duration = Duration.ofMinutes(10)
 /** 뒤로 갈수록 나쁘다. */
 private val RIGHTS_ORDER = listOf(RightsStatus.CLEARED, RightsStatus.REVIEW_REQUIRED, RightsStatus.NOT_PUBLISHABLE)
 
+/** 렌더 하나가 끝나 공간이 날 만한 시간. 기본 간격은 몇십 초라 시도를 금방 다 쓴다. */
+private val DISK_RETRY_AFTER: Duration = Duration.ofMinutes(5)
+
 /** 최종 위치에 저장된 완성본. `assets` 행은 [VideoRenders.record] 가 넣는다. */
 class StoredRender internal constructor(
     internal val file: GeneratedFile,
     val timelineSha256: String,
     val video: RenderedVideo,
+    internal val sourceIds: List<UUID>,
     val sourceMode: SourceMode,
+    /** 렌더를 시작할 때의 값. */
     val rightsStatus: RightsStatus,
 ) {
     val assetId: UUID get() = file.assetId
@@ -52,6 +57,9 @@ class StoredRender internal constructor(
 
 /**
  * 타임라인으로 완성본을 만들어 저장한다. [render] 는 트랜잭션 밖에서, [record] 는 완성본을 쓰는 행과 같은 트랜잭션에서 부른다.
+ *
+ * 부르는 작업은 렌더하기 전에 자기가 이미 적은 완성본이 있는지 본다. 적고 나서 멈춘 작업이 다시 실행되면 [record] 는 같은 ID 로
+ * 실패한다. [record] 앞에는 같은 트랜잭션에서 lease 를 확인하고, 스레드에 interrupt 표시가 있으면 적지 않는다.
  *
  * 외부에 요청을 보내지 않으므로 던지는 예외는 모두 다시 실행할 수 있는지를 확정한 것이다. 부르는 작업 종류가 아직 없어
  * 빈으로 등록하지 않는다. 그 작업의 설정이 저장소, 실행기와 함께 만든다.
@@ -68,7 +76,7 @@ class VideoRenders(
      * 앞 실행이 저장만 하고 멈췄으면 그 파일을 검사해 쓴다.
      *
      * @throws PermanentJobException 이 입력으로는 다시 해도 같다. 실행기가 거절한 이유는 원인인 [RenderRejectedException] 에 있다
-     * @throws RetryableJobException 일시 장애나 한도 초과이거나, 다른 실행이 같은 완성본을 먼저 저장했다
+     * @throws RetryableJobException 일시 장애나 한도 초과다
      * @throws InterruptedException 작업이 회수되거나 취소됐거나, 실행기가 종료 중이다
      */
     fun render(request: RenderRequest): StoredRender {
@@ -76,23 +84,33 @@ class VideoRenders(
         val file = GeneratedFile(request.channelId, request.assetId, ImportFormat.MP4)
         try {
             val sources = findSources(request)
-            val video = engine.use(sources.values.sumOf { it.sizeBytes }) { produce(it, request, sources, file) }
+            fun attempt() = engine.use(sources.values.sumOf { it.sizeBytes }) { produce(it, request, sources, file) }
+            // 인코딩은 실행마다 조금씩 달라, 다른 실행이 먼저 저장했으면 이 영상을 버리고 저장된 것을 검사해 쓴다
+            val video = attempt() ?: attempt() ?: throw RetryableJobException("RENDER_STORED_BY_ANOTHER_RUN")
             // MOCK 인 파일은 DB 제약으로 언제나 NOT_PUBLISHABLE 이라 결과도 그렇게 된다
             return StoredRender(
-                file, request.timelineSha256, video,
+                file, request.timelineSha256, video, sources.values.map { it.assetId },
                 sourceMode = if (sources.values.any { it.sourceMode == SourceMode.MOCK }) SourceMode.MOCK else SourceMode.LOCAL,
-                rightsStatus = sources.values.map { it.rightsStatus }.maxBy(RIGHTS_ORDER::indexOf),
+                rightsStatus = worst(sources.values.map { it.rightsStatus }),
             )
         } catch (failure: RuntimeException) {
             throw classify(failure)
         }
     }
 
-    /** `assets` 행을 READY 로 넣는다. 실패하면 [GeneratedAssets.record] 와 같이 부르는 쪽의 트랜잭션도 되돌린다. */
-    fun record(stored: StoredRender) = files.record(
-        stored.file, stored.video.sha256, stored.video.sizeBytes, stored.video.durationMs, stored.sourceMode, stored.rightsStatus,
-        "완성본 타임라인 ${stored.timelineSha256}",
-    )
+    /**
+     * `assets` 행을 READY 로 넣는다. 실패하면 [GeneratedAssets.record] 와 같이 부르는 쪽의 트랜잭션도 되돌린다.
+     * 렌더하는 동안 입력의 권리가 철회됐을 수 있어 다시 읽는다. 이 뒤의 철회는 공개 직전의 확인이 막는다.
+     */
+    fun record(stored: StoredRender) {
+        val current = inputs.find(stored.file.channelId, stored.sourceIds).map { it.rightsStatus }
+        files.record(
+            stored.file, stored.video.sha256, stored.video.sizeBytes, stored.video.durationMs, stored.sourceMode,
+            worst(current + stored.rightsStatus), "완성본 타임라인 ${stored.timelineSha256}",
+        )
+    }
+
+    private fun worst(rights: List<RightsStatus>): RightsStatus = rights.maxBy(RIGHTS_ORDER::indexOf)
 
     /**
      * 타임라인이 가리키는 파일. 이름으로 찾는다. 타임라인은 이 실행이 쓰는 필드만 읽고 나머지는 실행기가 검사한다.
@@ -129,14 +147,14 @@ class VideoRenders(
             (if (duration.isMissingNode) null else duration.longValue(-1)) == source.durationMs?.toLong()
     }
 
+    /** 다른 실행이 먼저 저장했으면 null. */
     private fun produce(
         workspace: RenderWorkspace, request: RenderRequest, sources: Map<String, RenderInput>, file: GeneratedFile,
-    ): RenderedVideo {
+    ): RenderedVideo? {
         val reused = addExisting(workspace, file)
         sources.forEach { (name, source) -> addInput(workspace, name, source) }
         val video = workspace.render(request.timelineJson, request.soundPlanJson)
-        if (!reused) store(workspace, video, file)
-        return video
+        return video.takeIf { reused || store(workspace, video, file) }
     }
 
     private fun addExisting(workspace: RenderWorkspace, file: GeneratedFile): Boolean {
@@ -170,14 +188,11 @@ class VideoRenders(
         }
     }
 
-    /** 응답만 잃었으면 다음 실행이 저장된 파일을 찾는다. */
-    private fun store(workspace: RenderWorkspace, video: RenderedVideo, file: GeneratedFile) {
-        val stored = VerifyingInputStream(workspace.open(), video.sizeBytes, video.sha256).use {
+    /** 응답만 잃었으면 다음 실행이 저장된 파일을 찾는다. 이미 다른 파일이 있으면 false. */
+    private fun store(workspace: RenderWorkspace, video: RenderedVideo, file: GeneratedFile): Boolean =
+        VerifyingInputStream(workspace.open(), video.sizeBytes, video.sha256).use {
             storage.putIfAbsent(file.key, it, video.sizeBytes, file.format.mediaType, TRANSFER_TIMEOUT)
         }
-        // 인코딩은 실행마다 조금씩 달라 먼저 저장된 파일을 이 실행의 기록으로 적을 수 없다
-        if (!stored) throw RetryableJobException("RENDER_STORED_BY_ANOTHER_RUN")
-    }
 
     private fun classify(failure: RuntimeException): RuntimeException = when (failure) {
         is PermanentJobException, is RetryableJobException -> failure
@@ -190,7 +205,7 @@ class VideoRenders(
         )
         is RenderTimeoutException -> RetryableJobException("RENDER_TIMEOUT", cause = failure)
         is RenderMemoryExceededException -> RetryableJobException("RENDER_MEMORY_EXCEEDED", cause = failure)
-        is RenderDiskFullException -> RetryableJobException("RENDER_DISK_FULL", cause = failure)
+        is RenderDiskFullException -> RetryableJobException("RENDER_DISK_FULL", DISK_RETRY_AFTER, failure)
         is StorageUnavailableException -> RetryableJobException("RENDER_STORAGE_UNAVAILABLE", cause = failure)
         else -> RetryableJobException("RENDER_FAILED", cause = failure)
     }

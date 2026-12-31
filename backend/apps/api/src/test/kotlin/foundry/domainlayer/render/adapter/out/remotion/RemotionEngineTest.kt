@@ -31,6 +31,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
@@ -65,9 +66,11 @@ class RemotionEngineTest {
     private fun record(video: RenderedVideo) = Contracts.json.readTree(video.recordJson)
 
     @AfterEach
-    fun `작업 폴더와 자손이 남지 않는다`() {
+    fun `작업 폴더와 실행기, 자손이 남지 않는다`() {
         if (jobs.exists()) assertEquals(emptyList<Path>(), jobs.listDirectoryEntries("render-*"))
-        FakeRenderer.childPid(root)?.let { pid -> eventually { ProcessHandle.of(pid).map { !it.isAlive }.orElse(true) } }
+        listOfNotNull(FakeRenderer.rendererPid(root), FakeRenderer.childPid(root)).forEach { pid ->
+            eventually { ProcessHandle.of(pid).map { !it.isAlive }.orElse(true) }
+        }
     }
 
     @Test
@@ -143,7 +146,12 @@ class RemotionEngineTest {
         assertThrows(RenderRejectedException::class.java) { engine().render(Scenario.REJECT_INPUT) }
         assertFalse(kept.exists())
         repeat(2) { assertThrows(RenderFailedException::class.java) { engine().render(Scenario.CRASH) } }
-        assertEquals("실행기가 죽었습니다", kept.readText().trim())
+        assertTrue(kept.readText().endsWith("실행기가 죽었습니다\n"))
+        assertEquals(1024L * 1024, Files.size(kept))
+        if (!OS.WINDOWS.isCurrentOs) {
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(kept)))
+            assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(jobs)))
+        }
     }
 
     /** 더 길면 Chromium 이 소켓을 만들지 못하고 죽는다. */

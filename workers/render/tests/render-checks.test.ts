@@ -42,6 +42,8 @@ test('each broken measurement is reported with the value and the limit', () => {
     [{audioCodec: 'mp3'}, 'Audio codec is mp3, expected aac'],
     [{audioSampleRate: 44_100}, 'Audio sample rate is 44100, expected 48000'],
     [{longestSilenceMs: 3_001}, 'Silence lasts 3001ms, the limit is 3000ms'],
+    [{loudnessLufs: -50}, 'Loudness is -50 LUFS, too quiet to hear (limit -50 LUFS)'],
+    [{loudnessLufs: NaN}, 'Loudness is NaN LUFS, too quiet to hear (limit -50 LUFS)'],
     [{longestSilenceMs: 4_013, truePeakDbtp: -Infinity}, 'The whole video is silent'],
     [{truePeakDbtp: -0.99}, 'True peak is -0.99dBTP, the limit is -1dBTP'],
     [{truePeakDbtp: NaN}, 'True peak is NaNdBTP, the limit is -1dBTP'],
