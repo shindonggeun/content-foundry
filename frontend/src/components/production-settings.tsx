@@ -357,6 +357,10 @@ function SettingsForm({ channelId, loaded }: { channelId: string; loaded: Produc
             </Choices>
           </div>
           <TextField {...field('voiceId')} {...id64} hint={voiceIdHint(draft, conflict)} />
+          {/* 저장하지 않은 설정을 잃지 않게 새 창으로 연다 */}
+          <Link href={`/channels/pronunciation?id=${channelId}`} target="_blank" rel="noopener" className={button}>
+            발음 사전 열기 (새 창)
+          </Link>
           <TextField
             {...field('captionPresetId')}
             {...id64}
