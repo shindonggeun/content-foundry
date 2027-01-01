@@ -38,11 +38,13 @@ class ResearchRun(
  */
 class HeldClaim(val claim: Int, val evidence: Int?, val reason: String, val statement: String)
 
-/** 실행이 하는 일. 앞에서부터 한 단계씩 간다. */
+/** 실행이 하는 일. 앞에서부터 한 단계씩 간다. 마친 실행에 적는 `DONE` 은 할 일이 아니라 여기에 없다. */
 enum class ResearchStage { COLLECT, VERIFY, REWRITE, DRAFT }
 
 /** 실행을 `HELD` 로 끝내는 이유. 뜻은 `docs/workflow-design.md` 에 있다. */
-enum class ResearchHold { TOPIC_CLOSED, RESEARCH_CHANGED, EVIDENCE_APPROVED, RESEARCH_INVALID, UNSUPPORTED_CLAIMS }
+enum class ResearchHold {
+    TOPIC_CLOSED, RESEARCH_CHANGED, EVIDENCE_APPROVED, RESEARCH_INVALID, UNSUPPORTED_CLAIMS, NO_USABLE_CLAIMS, DRAFT_INVALID,
+}
 
 /** 한 실행이 다시 쓰는 횟수의 한도. V42 의 CHECK 와 같다. */
 private const val MAX_REWRITES = 2

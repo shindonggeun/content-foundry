@@ -73,6 +73,11 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
     override fun startRewrite(id: UUID) =
         change(id, "stage = 'REWRITE', rewrite_count = rewrite_count + 1", from = "stage = 'VERIFY'")
 
+    override fun complete(id: UUID) = change(
+        id, "stage = 'DONE', outcome = 'COMPLETED', draft_message_id = open_message_id, ended_at = clock_timestamp(), $NOTHING_OPEN",
+        from = "stage = 'DRAFT' AND open_message_id IS NOT NULL",
+    )
+
     override fun hold(id: UUID, reason: ResearchHold, claims: List<HeldClaim>) = change(
         id,
         "outcome = 'HELD', hold_reason = :reason, held_claims = CAST(:claims AS jsonb), ended_at = clock_timestamp(), $NOTHING_OPEN",

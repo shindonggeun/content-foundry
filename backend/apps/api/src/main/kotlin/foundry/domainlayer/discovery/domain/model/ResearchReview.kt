@@ -68,6 +68,17 @@ fun Claim.withRefutations(cited: List<ClaimEvidence>, reviews: Map<EvidenceKey, 
     return kept + refuting.filter { keyOf(it) !in present }
 }
 
+/**
+ * 초안에 쓸 수 있는 주장. 반박으로 적은 근거나 반증으로 검토한 근거가 하나라도 있으면 뺀다. 반박으로 적은 근거는 사람이 반증이
+ * 아니라고 검토했어도 뺀다. 그런 주장은 `SUPPORTED` 가 되지 못한다([verify]).
+ */
+fun ClaimPack.unrefuted(reviews: Collection<SourceReview>): List<Claim> {
+    val refuted = reviews.filter { it.revision == revision && it.finding == EvidenceFinding.REFUTES }.map { it.key }.toSet()
+    return claims.filter { claim ->
+        claim.evidence.none { it.relation == EvidenceRelation.REFUTES || claim.keyOf(it) in refuted }
+    }
+}
+
 /** 검토한 결과가 반증이거나, 반박으로 제출했는데 사람이 그 위치를 확인하고 반증이 아니라고 하지 않았다. */
 private fun ClaimEvidence.refutes(review: SourceReview?): Boolean = when {
     review?.finding == EvidenceFinding.REFUTES -> true

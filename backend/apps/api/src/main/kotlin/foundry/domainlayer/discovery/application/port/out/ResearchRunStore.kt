@@ -32,6 +32,9 @@ interface ResearchRunStore {
     /** 다시 쓴 횟수를 올리고 `REWRITE` 로 간다. */
     fun startRewrite(id: UUID)
 
+    /** 기다리던 답변을 초안으로 적고 실행을 `COMPLETED` 로 끝낸다. */
+    fun complete(id: UUID)
+
     /** 실행을 `HELD` 로 끝낸다. 기다리던 답변도 비운다. [claims] 는 남은 주장이고 비어 있으면 적지 않는다. */
     fun hold(id: UUID, reason: ResearchHold, claims: List<HeldClaim> = emptyList())
 

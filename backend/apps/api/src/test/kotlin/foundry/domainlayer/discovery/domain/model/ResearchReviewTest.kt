@@ -198,4 +198,29 @@ class ResearchReviewTest {
         assertKept(listOf(flipped), flipped, reviews = settled)
         assertKept(emptyList(), reviews = settled)
     }
+
+    /** 반박으로 적은 근거와 반증으로 검토한 근거 가운데 하나만 있어도 초안에 쓰지 않는다. 다른 회차의 검토는 보지 않는다. */
+    @Test
+    fun `claims with any refutation are not used for a draft`() {
+        val refuting = evidence(copy, relation = EvidenceRelation.REFUTES)
+        val context = evidence(other, relation = EvidenceRelation.CONTEXT)
+        val supported = Claim(subject("수리선이 잇는다."), listOf(evidence(report), context))
+        val proposed = Claim(subject("잠수부가 잇는다."), listOf(evidence(report), refuting))
+        val found = Claim(subject("하루면 잇는다."), listOf(context, evidence(report)))
+        val bare = Claim(subject("왜 끊어지나"), emptyList())
+        val pack = ClaimPack(ResearchRevision(UUID.randomUUID(), UUID.randomUUID(), 2), listOf(supported, proposed, found, bare))
+        val source = SourceVersion(PageProvider.HTTP, checkNotNull(WebUrl.parse(addresses.getValue(report))), report, superseded = false)
+        fun review(claim: Claim, item: ClaimEvidence, finding: EvidenceFinding, revision: ResearchRevision = pack.revision) =
+            SourceReview(revision, claim.keyOf(item), source, locatorConfirmed = true, rightsConfirmed = true, null, finding)
+
+        assertEquals(listOf(supported, found, bare), pack.unrefuted(emptyList()))
+        val reviews = listOf(
+            review(supported, evidence(report), EvidenceFinding.DIRECT), review(found, evidence(report), EvidenceFinding.REFUTES),
+            // 반박이 아니라고 검토했어도 그렇게 적은 근거가 남아 있다
+            review(proposed, refuting, EvidenceFinding.CONTEXT),
+        )
+        assertEquals(listOf(supported, bare), pack.unrefuted(reviews))
+        val before = pack.revision.copy(researchRevision = 1)
+        assertEquals(listOf(supported, found, bare), pack.unrefuted(listOf(review(found, evidence(report), EvidenceFinding.REFUTES, before))))
+    }
 }
