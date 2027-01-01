@@ -213,14 +213,23 @@ class ResearchReviewTest {
         fun review(claim: Claim, item: ClaimEvidence, finding: EvidenceFinding, revision: ResearchRevision = pack.revision) =
             SourceReview(revision, claim.keyOf(item), source, locatorConfirmed = true, rightsConfirmed = true, null, finding)
 
-        assertEquals(listOf(supported, found, bare), pack.unrefuted(emptyList()))
+        val none = OmittedRefutations(0, emptyList())
+        assertEquals(listOf(supported, found, bare), pack.unrefuted(emptyList(), none))
         val reviews = listOf(
             review(supported, evidence(report), EvidenceFinding.DIRECT), review(found, evidence(report), EvidenceFinding.REFUTES),
             // 반박이 아니라고 검토했어도 그렇게 적은 근거가 남아 있다
             review(proposed, refuting, EvidenceFinding.CONTEXT),
         )
-        assertEquals(listOf(supported, bare), pack.unrefuted(reviews))
+        assertEquals(listOf(supported, bare), pack.unrefuted(reviews, none))
         val before = pack.revision.copy(researchRevision = 1)
-        assertEquals(listOf(supported, found, bare), pack.unrefuted(listOf(review(found, evidence(report), EvidenceFinding.REFUTES, before))))
+        assertEquals(listOf(supported, found, bare), pack.unrefuted(listOf(review(found, evidence(report), EvidenceFinding.REFUTES, before)), none))
+
+        // 앞 회차에서 반박과 함께 빠진 주장이 새 ID 로 돌아왔다. 문장이 같아도 범위나 유형이 다르면 다른 주장이다
+        fun gone(subject: ClaimSubject) =
+            OmittedRefutations(1, listOf(OmittedRefutation(1, subject.copy(claimId = UUID.randomUUID()), 1, confirmed = true)))
+        assertEquals(listOf(found, bare), pack.unrefuted(emptyList(), gone(supported.subject)))
+        listOf(supported.subject.copy(scope = "다른 바다"), supported.subject.copy(type = ClaimType.OPINION)).forEach {
+            assertEquals(listOf(supported, found, bare), pack.unrefuted(emptyList(), gone(it)))
+        }
     }
 }

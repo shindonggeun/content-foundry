@@ -70,14 +70,19 @@ fun Claim.withRefutations(cited: List<ClaimEvidence>, reviews: Map<EvidenceKey, 
 
 /**
  * 초안에 쓸 수 있는 주장. 반박으로 적은 근거나 반증으로 검토한 근거가 하나라도 있으면 뺀다. 반박으로 적은 근거는 사람이 반증이
- * 아니라고 검토했어도 뺀다. 그런 주장은 `SUPPORTED` 가 되지 못한다([verify]).
+ * 아니라고 검토했어도 뺀다. 그런 주장은 `SUPPORTED` 가 되지 못한다([verify]). 앞 회차에서 풀리지 않은 반박과 함께 빠졌던 주장
+ * [omitted] 을 글자 그대로 다시 적은 것도 뺀다. 새 ID 를 받아 그 반박이 이어지지 않는다.
  */
-fun ClaimPack.unrefuted(reviews: Collection<SourceReview>): List<Claim> {
+fun ClaimPack.unrefuted(reviews: Collection<SourceReview>, omitted: OmittedRefutations): List<Claim> {
     val refuted = reviews.filter { it.revision == revision && it.finding == EvidenceFinding.REFUTES }.map { it.key }.toSet()
+    val returned = omitted.claims.map { it.subject.wording() }.toSet()
     return claims.filter { claim ->
-        claim.evidence.none { it.relation == EvidenceRelation.REFUTES || claim.keyOf(it) in refuted }
+        claim.subject.wording() !in returned &&
+            claim.evidence.none { it.relation == EvidenceRelation.REFUTES || claim.keyOf(it) in refuted }
     }
 }
+
+private fun ClaimSubject.wording() = Triple(statement, scope, type)
 
 /** 검토한 결과가 반증이거나, 반박으로 제출했는데 사람이 그 위치를 확인하고 반증이 아니라고 하지 않았다. */
 private fun ClaimEvidence.refutes(review: SourceReview?): Boolean = when {

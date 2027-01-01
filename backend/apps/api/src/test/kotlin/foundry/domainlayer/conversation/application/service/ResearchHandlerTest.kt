@@ -79,6 +79,7 @@ import foundry.support.count
 import foundry.support.createTopic
 import foundry.support.json
 import foundry.support.newChannel
+import foundry.support.newContent
 import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.researchAnswer
@@ -1494,6 +1495,30 @@ class ResearchHandlerTest @Autowired constructor(
         val (material, question) = text.drafts.also { assertEquals(2, it.size) }.last().messages
         assertEquals(listOf("수리는 여러 날 걸린다."), Contracts.json.readTree(material.text)["claims"].values().map { it["statement"].asString() })
         assertTrue("조사 3회차에서 서버가 옮긴 주장 1개" in question.text && "반박하는 근거가 있는 1개" in question.text, question.text)
+
+        // 그 주장이 빠진 회차 다음에 글자 그대로 다시 적으면 새 주장 ID 를 받아 반증이 이어지지 않는다
+        val both = text.answer
+        text.answer = { done(researchAnswerOf(researchClaim("수리는 여러 날 걸린다.", quote = CABLE_REFUTING))) }
+        assertEquals(COMPLETED, Work(base = 3).run())
+        text.answer = both
+        assertEquals(COMPLETED, Work(base = 4).run())
+        val (again, asked) = text.drafts.also { assertEquals(4, it.size) }.last().messages
+        assertEquals(material.text, again.text)
+        assertTrue("조사 5회차에서 서버가 옮긴 주장 1개" in asked.text && "반박하는 근거가 있는 1개" in asked.text, asked.text)
+    }
+
+    /** 초안은 대화에만 남는다. 콘텐츠에는 사람이 지금 있는 초안 저장으로 넣는다. */
+    @Test
+    fun `a person can save the finished draft as content`() {
+        val work = Work()
+        assertEquals(COMPLETED, work.run())
+        val run = work.row()
+        val saved = request(
+            port, "POST", "/api/v1/conversations/${run["conversation_id"]}/drafts", *session.headers,
+            "Idempotency-Key", randomKey(), "If-Match", "\"1\"",
+            body = """{"messageId":"${run["draft_message_id"]}","contentId":"${newContent(port, session, topic)}"}""",
+        )
+        assertEquals(201, saved.statusCode(), saved.body())
     }
 
     /** 앞에서부터 들어가는 만큼만 보내고, 몇 개를 뺐는지 대화에 남긴다. */
