@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { ContentState } from '@/api/contents';
 import type { Job } from '@/api/jobs';
 import type { MadeScene } from '@/jobs/first-review-data';
-import { expectNoOverflow, fakeClock } from './support';
+import { expectNoOverflow, fakeClock, fulfillWav } from './support';
 
 const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
 const [contentId, channelId, topicId, userId, revisionId, evidenceId, productionId, clip, first, second] = Array.from({ length: 10 }, () => randomUUID()) as
@@ -14,6 +14,9 @@ const hash = (letter: string) => letter.repeat(64);
 const scene = { sceneId: 'scene-1', seq: 1, durationMs: 6000, narration: '내레이션', caption: '자막', imagePrompt: null, videoPrompt: null, claims: [] };
 /** 앱이 만들 장면. 영상은 연결하지 않고 프롬프트만 있다. */
 const madeScenes = [2, 3].map((seq) => ({ ...scene, sceneId: `scene-${seq}`, seq, imagePrompt: `장면 ${seq}의 궁궐과 학자들`, videoPrompt: `장면 ${seq}에서 카메라가 천천히 다가간다` }));
+const [trackId, ...voiceIds] = Array.from({ length: 4 }, () => randomUUID());
+const lines = [1, 2, 3].map((n) => ({
+  lineNo: n, sceneId: `scene-${n}`, displayText: `자막 줄 ${n}`, narrationText: `자막 줄 ${n}`, spokenText: `자막 줄 ${n}`, audio: { assetId: voiceIds[n - 1], durationMs: 400 } }));
 const LABEL = '1차 확인 승인하고 제작 시작';
 const allowed = { allowed: true, reasonCode: null };
 const wrongState = { allowed: false, reasonCode: 'JOB_STATE_CONFLICT' as const };
@@ -36,13 +39,13 @@ const progressOf = (sceneNo: 2 | 3, image: Step['status'], video: Step['status']
   ],
 });
 
-/** made 면 장면 2와 3을 앱이 만든다. 음성을 듣는 것은 first-review 에서 확인해, 장면 영상의 목소리로 둔다. */
+/** made 면 승인한 대본의 장면 2와 3을 앱이 만든다. 앱 음성을 쓸 때만 만들 수 있다. */
 async function open(page: Page, made = false) {
   const scenes = made ? [scene, ...madeScenes] : [scene];
   const server = {
     /** 지금 제작의 장면 작업과, 접수하면 기다릴 장면 작업. */
     progress: [] as MadeScene[], next: [] as MadeScene[],
-    state: 'AWAITING_SCRIPT_REVIEW' as ContentState, approved: false, jobs: [] as Job[], down: false,
+    state: (made ? 'ASSETS_PENDING' : 'AWAITING_SCRIPT_REVIEW') as ContentState, approved: false, jobs: [] as Job[], down: false,
   };
   const reviews: string[] = [];
   const target = (subjectId: string, subjectVersion: number, letter: string, approved = server.approved) => (
@@ -54,6 +57,7 @@ async function open(page: Page, made = false) {
     const request = route.request();
     const path = new URL(request.url()).pathname.slice('/api/v1'.length);
     const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: '처리할 수 없습니다', details: [], traceId: 'test' } });
+    if (voiceIds.some((id) => path === `/assets/${id}/content`)) return fulfillWav(route, 0.4);
     if (path.startsWith('/assets/')) return route.fulfill({ contentType: 'video/mp4', body: mp4 });
     if (path === '/auth/session') return route.fulfill({ json: {
       user: { userId, loginId: 'tester', admin: false }, mfa: { enrolled: false, pending: false, verifiedAt: null },
@@ -73,13 +77,15 @@ async function open(page: Page, made = false) {
     } });
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
       revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', sceneCount: scenes.length, authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
+    if (path === `/revisions/${revisionId}/narration-plan`) return route.fulfill({ json: {
+      revisionId, approved: true, voiceSource: 'APP_SPEECH', voiceId: 'fake-ko', dictionaryVersion: 1, trackId, problems: [], lines } });
     if (path === `/revisions/${revisionId}/script-approvals`) return route.fulfill({ json: { items: [], effectiveApprovalId: evidenceId, reapproval: null } });
     if (path === `/contents/${contentId}/first-review`) {
       reviews.push(path);
       const [last] = server.jobs;
       return route.fulfill({ json: {
-        topic: { ...target(topicId, 1, 'a'), title: '한글은 누가 만들었나', brief: null }, evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c'), production: target(revisionId, 3, 'd'),
-        productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: true,
+        topic: { ...target(topicId, 1, 'a'), title: '한글은 누가 만들었나', brief: null }, evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c', made || server.approved), production: target(revisionId, 3, 'd'),
+        productionSettingsVersion: 7, voiceSource: made ? 'APP_SPEECH' : 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], narrationTrackId: made ? trackId : null, lastScriptDecisionId: made ? evidenceId : null, acceptanceEnabled: true,
         currentProduction: last ? { productionId, productionNo: 1, valid: true, finished: server.state === 'REVIEW_REQUIRED', jobId: last.jobId, jobStatus: last.status, scenes: server.progress } : null,
         scenes: scenes.map(({ sceneId, seq }) => (seq === 1 ? { sceneId, sceneNo: seq, assetId: clip, voiceChecked: true, tool: 'MUSE', visibleWatermark: false, willGenerate: false }
           : { sceneId, sceneNo: seq, assetId: null, voiceChecked: false, tool: null, visibleWatermark: null, willGenerate: true })),
@@ -110,8 +116,8 @@ const fits = async (page: Page) => {
   await expectNoOverflow(page);
 };
 /** 그림은 PROGRESS_SHOTS 를 적었을 때만 남긴다. */
-const shoot = async (page: Page, name: string) => {
-  if (process.env.PROGRESS_SHOTS) await page.screenshot({ path: `${process.env.PROGRESS_SHOTS}/${name}-${page.viewportSize()!.width}.png`, fullPage: true });
+const shoot = async (page: Page, name: string, fullPage = true) => {
+  if (process.env.PROGRESS_SHOTS) await page.screenshot({ path: `${process.env.PROGRESS_SHOTS}/${name}-${page.viewportSize()!.width}.png`, fullPage });
 };
 
 for (const width of [360, 1280]) {
@@ -194,8 +200,17 @@ for (const width of [360, 1280]) {
     await expect(page.getByText('공급사 계정과 한도는 관리자만 볼 수 있습니다.')).toBeVisible();
     await fits(page);
     await shoot(page, '11-made-before');
-    await area(page).getByRole('link', { name: '장면 3' }).click();
-    await expect(page.locator('#scene-3')).toBeInViewport();
+    // 음성을 모두 듣기 전에는 접수할 수 없다. 붙어 있는 듣기 막대가 만들 장면의 안내를 가리지 않는다
+    await expect(area(page).getByRole('button', { name: LABEL })).toHaveCount(0);
+    await area(page).getByRole('link', { name: '장면 2', exact: true }).click();
+    await expect(page.locator('#scene-2')).toBeInViewport();
+    const bar = page.getByRole('group', { name: '앱 음성 듣기' });
+    const attach = page.locator('#scene-2').getByRole('link', { name: '영상을 직접 연결하기' });
+    await attach.focus();
+    expect((await attach.boundingBox())!.y + (await attach.boundingBox())!.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+    await shoot(page, '11-made-voices', false);
+    await bar.getByRole('button', { name: '처음부터 듣기' }).click();
+    await expect(bar).toContainText('3줄 가운데 3줄을 들었습니다');
     server.next = [progressOf(2, 'READY', 'WAITING_DEPENDENCY'), progressOf(3, 'READY', 'WAITING_DEPENDENCY')];
     await area(page).getByRole('button', { name: LABEL }).click();
     await expect(area(page)).toContainText('장면 3개 가운데 2개(장면 2, 3)는 앱이 시험용 공급사로 그림과 영상을 만듭니다.');
@@ -225,7 +240,8 @@ for (const width of [360, 1280]) {
     await expect(summary).toContainText('장면 3의 작업은 멈췄습니다.');
     await expect(rowOf(3)).toContainText('공급사가 만들기를 실패로 끝냈습니다.');
     await expect(rowOf(3).getByRole('link', { name: '장면 3 영상 · 실패' })).toHaveAttribute('href', `/jobs/view?id=${stepIds[3]}`);
-    await expect(area(page)).toContainText('다시 접수하면 결과가 없는 장면만 새로 만듭니다.');
+    await expect(area(page)).toContainText('다시 접수하면 결과가 없는 장면만 새로 만들고, 이미 만든 그림과 영상은 다시 만들지 않습니다.');
+    await expect(notice).toHaveCount(0);
     await expect(area(page)).not.toContainText('바뀐 것');
     await expect(area(page)).toBeFocused();
     expect(reviews).toHaveLength(read + 3);

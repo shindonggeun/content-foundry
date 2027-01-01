@@ -1,5 +1,6 @@
 import { focusManager } from '@tanstack/react-query';
 import { act, cleanup, render as draw, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { ApiError, type ErrorCode } from '@/api/client';
 import type { ContentState } from '@/api/contents';
@@ -10,7 +11,7 @@ import { VideoGuide } from '@/components/video-guide';
 import { standingOf, type MadeScene, type Read } from '@/jobs/first-review-data';
 import { jobName } from '@/jobs/progress';
 import { RENDER_REASONS, RenderProgress } from '@/jobs/render-progress';
-import { SCENE_REASONS, SceneProgress } from '@/jobs/scene-progress';
+import { SCENE_REASONS, SceneProgress, useLiveScenes } from '@/jobs/scene-progress';
 import { CONTENT_ID, revision, TOPIC_ID, withScript } from './content-helpers';
 import { CHANNEL_ID, failure, renderApp, reply, session, stubApi } from './helpers';
 
@@ -129,7 +130,7 @@ test('작업이 실패로 남아도 제작에 완성본이 있으면 그렇게 �
 const dropped: [string, ContentState, Partial<FirstReview['currentProduction']>, RegExp][] = [
   ['내용이나 승인이 바뀌었다', 'RENDERING', { valid: false }, /접수한 뒤 내용이나 승인이 바뀌어/],
   ['영상이 바뀌어 파일 준비로 돌아갔다', 'ASSETS_PENDING', { valid: false }, /접수한 뒤 내용이나 승인이 바뀌어/],
-  ['유효하지만 파일 준비로 돌아갔다', 'ASSETS_PENDING', {}, /콘텐츠가 ‘파일 준비 중’으로 돌아와 앞의 제작을 잇지 않습니다/],
+  ['유효하지만 파일 준비로 돌아갔다', 'ASSETS_PENDING', {}, /콘텐츠가 ‘파일 준비 중’으로 돌아와 앞의 (제작|합성 작업)을 잇지 않습니다/],
 ];
 test.each(dropped)('지금 제작을 쓸 수 없으면 완성본이 있든 진행 중이든 다시 접수하게 한다: %s', (_, state, current, why) => {
   const read = (job: Job, finished = false) => readOf(job, state, {}, { currentProduction: currentOf(job, state, { ...current, finished }) });
@@ -142,7 +143,7 @@ test.each(dropped)('지금 제작을 쓸 수 없으면 완성본이 있든 진�
   }
   const waiting = jobOf('RETRY_WAIT', 'RENDER_TIMEOUT', { attempts });
   const moving = show(waiting, read(waiting));
-  expect(moving.spoken).toBe('앞의 제작을 쓸 수 없습니다');
+  expect(moving.spoken).toBe(`앞의 ${current!.valid === false ? '제작을' : '합성 작업을'} 쓸 수 없습니다`);
   expect(moving.text).toMatch(why);
   expect(moving.text).toMatch(/작업 상태 자동 재시도 대기.*지금 작업은 완성본을 저장하지 않습니다.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/);
   expect(moving.text).not.toMatch(/지금 할 일은 없습니다/);
@@ -375,18 +376,48 @@ test('서버의 장면 작업이 남기는 오류 코드를 모두 안다', () =
   ]);
 });
 
-test.each<[string, MadeScene, Status, ReturnType<typeof standingOf>]>([
-  ['영상이 실패했다', madeScene(1, 'SUCCEEDED', 'FAILED'), 'WAITING_DEPENDENCY', 'STOPPED'],
-  ['영상이 취소됐다', madeScene(1, 'SUCCEEDED', 'CANCELLED'), 'WAITING_DEPENDENCY', 'STOPPED'],
-  ['영상이 막혔다', madeScene(1, 'SUCCEEDED', 'BLOCKED'), 'WAITING_DEPENDENCY', 'STOPPED'],
-  ['영상이 기다리는 그림이 실패했다', madeScene(1, 'FAILED', 'WAITING_DEPENDENCY'), 'WAITING_DEPENDENCY', 'STOPPED'],
-  ['만든 그림의 작업만 취소됐다', madeScene(1, 'CANCELLED', 'RUNNING'), 'WAITING_DEPENDENCY', 'MOVING'],
-  ['영상의 결과를 대조해야 한다', madeScene(1, 'SUCCEEDED', 'NEEDS_RECONCILIATION'), 'WAITING_DEPENDENCY', 'MOVING'],
-  ['그림의 결과를 대조해야 한다', madeScene(1, 'NEEDS_RECONCILIATION', 'WAITING_DEPENDENCY'), 'WAITING_DEPENDENCY', 'MOVING'],
-  ['다시 실행하기를 기다린다', madeScene(1, 'SUCCEEDED', 'RETRY_WAIT'), 'WAITING_DEPENDENCY', 'MOVING'],
-  ['합성은 이미 시작했다', madeScene(1, 'SUCCEEDED', 'CANCELLED'), 'RUNNING', 'MOVING'],
-])('합성이 기다리는 장면이 스스로 이어지지 않을 때만 멈춘 것이다: %s', (_, scene, status, standing) => {
-  expect(standingOf(madeOf([madeScene(2, 'SUCCEEDED', 'SUCCEEDED'), scene], jobOf(status)))).toBe(standing);
+const STATUSES: Status[] = ['WAITING_DEPENDENCY', 'READY', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'NEEDS_RECONCILIATION', 'FAILED', 'BLOCKED', 'CANCELLED'];
+/** 합성이 기다릴 때 서버의 SceneJobs.isStuck. 세로는 영상, 가로는 STATUSES 순서의 그림이고 X 면 다시 접수해야 한다. 그림은 영상이 기다릴 때만 본다. */
+const STUCK: [video: Status, images: string][] = [
+  ['WAITING_DEPENDENCY', '......XXX'],
+  ...(['READY', 'RUNNING', 'RETRY_WAIT', 'SUCCEEDED', 'NEEDS_RECONCILIATION'] as const).map((video): [Status, string] => [video, '.........']),
+  ...(['FAILED', 'BLOCKED', 'CANCELLED'] as const).map((video): [Status, string] => [video, 'XXXXXXXXX']),
+];
+test.each(STUCK)('합성이 기다리는 장면이 스스로 이어지지 않을 때만 멈춘 것이다: 영상이 %s', (video, images) => {
+  const standings = (status: Status) => STATUSES.map((image) => standingOf(madeOf([madeScene(2, 'SUCCEEDED', 'SUCCEEDED'), madeScene(1, image, video)], jobOf(status))));
+  expect(standings('WAITING_DEPENDENCY')).toEqual([...images].map((stuck) => (stuck === 'X' ? 'STOPPED' : 'MOVING')));
+  // 합성이 이미 시작했거나 끝났으면 장면을 보지 않는다
+  for (const status of STATUSES.slice(1)) expect(new Set(standings(status))).toEqual(new Set([['READY', 'RUNNING', 'RETRY_WAIT'].includes(status) ? 'MOVING' : 'STOPPED']));
+});
+
+// 서버는 MOVING 으로 본다. 응답에 까닭이 없어 다시 접수할 길을 열어 두는 쪽으로 어긋난다
+test.each<[string, MadeScene]>([
+  ['결과를 적은 뒤 취소된 영상은 다시 접수한 합성이 기다리지 않는다', madeScene(1, 'SUCCEEDED', 'CANCELLED')],
+  ['결과를 적은 뒤 실패한 영상도 다시 접수한 합성이 기다리지 않는다', madeScene(1, 'SUCCEEDED', 'FAILED', 'LEASE_EXPIRED')],
+  ['받을 결과가 남은 실패는 OWNER가 다시 낼 때까지 기다린다', madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_UNAVAILABLE')],
+])('알고 어긋난다: %s', (_, scene) => {
+  expect(standingOf(madeOf([scene, madeScene(2, 'RUNNING', 'WAITING_DEPENDENCY')]))).toBe('STOPPED');
+  // 그래서 합성이 시작할 수 없다거나 새로 만들어야 한다고 단정하지 않는다
+  const text = show(waiting, madeOf([scene])).text + showScenes(madeOf([scene])).text;
+  expect(text).toMatch(/장면 1의 작업이 멈춰 합성을 시작하지 못할 수 있습니다/);
+  expect(text).not.toMatch(/시작할 수 없습니다|새로 만들어야|만들지 못했습니다/);
+});
+
+test('서버가 장면 만들기를 꺼 새로 접수하는 것만 막혔으면 접수한 제작은 이어진다', () => {
+  const problem = (sceneNo: number | null) => ({ sceneNo, reason: '장면에 연결한 영상이 없습니다' });
+  const standing = (scenes: MadeScene[], problems: FirstReview['problems'], values: Partial<FirstReview['currentProduction']> = {}, job = waiting) =>
+    standingOf(madeOf(scenes, job, values, 'RENDER_READY', { problems }));
+  const going = [madeScene(1, 'SUCCEEDED', 'RUNNING'), madeScene(2, 'SUCCEEDED', 'SUCCEEDED')];
+  expect(standing(going, [problem(1), problem(2)])).toBe('MOVING');
+  expect(standing(going, [problem(1)], { finished: true })).toBe('FINISHED');
+  // 앱이 만들지 않는 장면이나 제작 전체의 이유가 하나라도 있으면 합성이 완성본을 저장하지 않을 수 있다
+  for (const other of [problem(3), problem(null)]) expect(standing(going, [problem(1), other])).toBe('BLOCKED');
+  expect(standing(going, [problem(1)], { valid: false })).toBe('STALE');
+  // 멈춘 뒤에는 다시 접수할 수 없다
+  expect(standing([madeScene(1, 'SUCCEEDED', 'FAILED')], [problem(1)])).toBe('BLOCKED');
+  expect(standing(going, [problem(1)], {}, jobOf('FAILED'))).toBe('BLOCKED');
+  expect(standingOf(madeOf(undefined, waiting, {}, 'RENDER_READY', { problems: [problem(1)] }))).toBe('BLOCKED');
+  expect(show(waiting, madeOf(going, waiting, {}, 'RENDER_READY', { problems: [problem(1)] })).text).not.toMatch(/저장하지 않고 멈출|해결하세요/);
 });
 
 test('장면의 진행이 없거나 모양이 다르면 합성 작업의 상태만 본다', () => {
@@ -402,11 +433,13 @@ test('합성이 어느 장면을 기다리는지, 멈췄으면 무엇을 할지 
   const done = madeScene(1, 'SUCCEEDED', 'SUCCEEDED');
   expect(show(waiting, madeOf([done, madeScene(2, 'SUCCEEDED', 'RUNNING'), madeScene(3, 'RUNNING', 'WAITING_DEPENDENCY')])).text)
     .toMatch(/장면 2, 3의 영상 작업이 끝나면 합성을 시작합니다/);
+  // 그림만 끝난 장면은 끝난 것이 아니다
+  expect(show(waiting, madeOf([done, madeScene(2, 'SUCCEEDED', 'WAITING_DEPENDENCY')])).text).toMatch(/장면 2의 영상 작업이 끝나면 합성을 시작합니다/);
   expect(show(waiting, madeOf([done])).text).toMatch(/장면의 작업이 모두 끝나 합성이 시작되기를 기다립니다/);
   const failed = madeOf([done, madeScene(2, 'FAILED', 'WAITING_DEPENDENCY', 'SCENE_GENERATION_FAILED'), madeScene(3, 'SUCCEEDED', 'RUNNING')]);
   const { text, spoken } = show(waiting, failed);
   expect(screen.queryByRole('link', { name: '장면 영상 만들기' })).toBeNull();
-  expect([spoken, text]).toEqual(['합성 작업 · 선행 작업 대기', expect.stringMatching(/장면 2의 작업이 멈춰 합성을 시작할 수 없습니다.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/)]);
+  expect([spoken, text]).toEqual(['합성 작업 · 선행 작업 대기', expect.stringMatching(/장면 2의 작업이 멈춰 합성을 시작하지 못할 수 있습니다.*이 화면에서 지금 내용을 확인하고 다시 접수하세요/)]);
   expect(text).not.toMatch(/거절됩니다/);
   // 다시 내어 실행 중인 작업에 남은 코드는 앞 시도의 것이다
   expect(show(waiting, madeOf([madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_GENERATION_FAILED'), madeScene(2, 'SUCCEEDED', 'RUNNING', 'SCENE_FILE_UNREADABLE')])).text).not.toMatch(/거절됩니다/);
@@ -417,8 +450,8 @@ test('합성이 어느 장면을 기다리는지, 멈췄으면 무엇을 할지 
   expect(show(waiting, madeOf([madeScene(2, 'SUCCEEDED', 'FAILED')], waiting, {}, 'RENDER_READY', { problems })).text.match(/먼저 해결하세요|다시 접수하세요/g)).toEqual(['먼저 해결하세요']);
 });
 
-test.each(['SCENE_FILE_UNREADABLE', 'SCENE_IMAGE_MISSING'])('다시 접수해도 만들 수 없는 장면은 영상을 연결하게 한다: %s', (code) => {
-  const read = madeOf([madeScene(1, 'SUCCEEDED', 'FAILED', code)]);
+test.each([['FAILED', 'SCENE_FILE_UNREADABLE'], ['FAILED', 'SCENE_IMAGE_MISSING'], ['CANCELLED', 'SCENE_FILE_UNREADABLE']] as const)('다시 접수해도 만들 수 없는 장면은 영상을 연결하게 한다: %s, %s', (status, code) => {
+  const read = madeOf([madeScene(1, 'SUCCEEDED', status, code)]);
   expect(show(waiting, read).text).toMatch(/그대로 다시 접수하면 장면 1의 만든 파일을 쓸 수 없어 거절됩니다. 먼저 그 장면에 영상을 직접 연결하세요/);
   screen.getByRole('link', { name: '장면 영상 만들기' });
   expect(showScenes(read).rows[0]).toMatch(/영상을 직접 연결한 뒤 다시 접수하세요/);
@@ -437,13 +470,14 @@ test('장면마다 그림과 영상의 상태를 순서대로 보이고 작업�
 });
 
 test.each<[string, MadeScene, RegExp, RegExp | null]>([
-  ['아는 이유로 실패했다', madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_RESULT_UNUSABLE'), /영상이 장면보다 짧아.*다시 접수해 새로 만들어야.*영상을 직접 연결하세요.*오류 코드 SCENE_RESULT_UNUSABLE.*작업 ID/, /이미 썼습니다/],
+  ['아는 이유로 실패했다', madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_RESULT_UNUSABLE'), /영상이 장면보다 짧아.*다시 접수한 뒤 같은 이유로 또 멈추면 영상을 직접 연결하세요.*오류 코드 SCENE_RESULT_UNUSABLE.*작업 ID/, /이미 썼습니다/],
   ['그림이 한도 때문에 멈췄다', madeScene(1, 'FAILED', 'WAITING_DEPENDENCY', 'BUDGET_EXHAUSTED'), /남은 한도가 모자랍니다.*관리자에게 공급사의 계정, 가격과 한도를/, null],
-  ['모르는 이유로 실패했다', madeScene(1, 'SUCCEEDED', 'FAILED', 'BRAND_NEW'), /이 화면이 모르는 이유입니다: BRAND_NEW.*무엇을 해야 하는지는 알 수 없습니다/, /새로 만들어야/],
+  ['모르는 이유로 실패했다', madeScene(1, 'SUCCEEDED', 'FAILED', 'BRAND_NEW'), /이 화면이 모르는 이유입니다: BRAND_NEW.*무엇을 해야 하는지는 알 수 없습니다/, null],
   ['이름이 겹치는 이유다', madeScene(1, 'SUCCEEDED', 'FAILED', 'constructor'), /이 화면이 모르는 이유입니다: constructor/, null],
   ['이유가 없다', madeScene(1, 'SUCCEEDED', 'FAILED'), /멈춘 이유가 적혀 있지 않습니다/, null],
-  ['취소했다', madeScene(1, 'SUCCEEDED', 'CANCELLED', 'SCENE_UNAVAILABLE'), /취소했거나 다시 접수하면서 취소됐습니다.*다시 접수해 새로/, /SCENE_UNAVAILABLE|저장소/],
-  ['대조해야 한다', madeScene(1, 'SUCCEEDED', 'NEEDS_RECONCILIATION', 'UNCLASSIFIED_ERROR'), /결과를 확인하지 못했거나.*다시 접수해도 이 작업은 풀리지 않습니다.*OWNER.*버튼이 아직 없어/, /새로 만들어야/],
+  ['취소했다', madeScene(1, 'SUCCEEDED', 'CANCELLED', 'SCENE_UNAVAILABLE'), /취소했거나 다시 접수하면서 취소됐습니다. 그 전에 만든 결과가 있을 수 있습니다/, /SCENE_UNAVAILABLE|저장소|다시 접수하세요/],
+  ['쓸 수 없는 파일을 만든 뒤 취소됐다', madeScene(1, 'SUCCEEDED', 'CANCELLED', 'SCENE_FILE_UNREADABLE'), /취소됐습니다.*저장된 파일을 쓸 수 없고.*그대로 다시 접수하면 거절됩니다/, null],
+  ['대조해야 한다', madeScene(1, 'SUCCEEDED', 'NEEDS_RECONCILIATION', 'UNCLASSIFIED_ERROR'), /결과를 확인하지 못했거나.*다시 접수해도 이 작업은 풀리지 않습니다.*OWNER.*버튼이 아직 없어/, null],
   ['한 번 다시 만든다', madeScene(1, 'SUCCEEDED', 'RETRY_WAIT', 'SCENE_GENERATION_FAILED', true), /직전 시도가 멈췄습니다. 공급사가.*자동으로 다시 실행합니다.*이미 썼습니다. 또 실패로 끝내면 바로 멈춥니다/, /다시 접수/],
   ['다시 실행하고 있다', madeScene(1, 'SUCCEEDED', 'RUNNING', 'SCENE_GENERATION_FAILED', true), /이미 썼습니다/, /SCENE_GENERATION_FAILED|실패로 끝냈습니다/],
   ['다시 만들어 끝났다', madeScene(1, 'SUCCEEDED', 'SUCCEEDED', null, true), /영상 · 완료$/, null],
@@ -457,10 +491,23 @@ test.each<[string, MadeScene, RegExp, RegExp | null]>([
   if (absent) expect(item).not.toMatch(absent);
 });
 
-test('멈춘 장면이 있을 때만 그대로 남는 경우와 새 제작이 되는 경우를 알린다', () => {
-  const notes = /OWNER가 그 작업을\s+다시 내야.*버튼이 아직 없습니다.*영상을 직접 연결하거나 대본을 고치면 새 제작이 됩니다/;
-  expect(showScenes(madeOf([madeScene(1, 'SUCCEEDED', 'FAILED')])).text).toMatch(notes);
-  expect(showScenes(madeOf([madeScene(1, 'SUCCEEDED', 'RUNNING')])).text).not.toMatch(/새 제작|OWNER/);
+test('영상을 바꿨다가 되돌려도 완성본이 없으면 다시 접수해 같은 제작을 잇는다', () => {
+  const scenes = [madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_FILE_UNREADABLE'), madeScene(2, 'SUCCEEDED', 'SUCCEEDED')];
+  const read = madeOf(scenes, waiting, {}, 'ASSETS_PENDING');
+  const { text, spoken } = show(waiting, read);
+  expect(spoken).toBe('앞의 합성 작업을 쓸 수 없습니다');
+  expect(text).toMatch(/앞의 합성 작업을 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸을 때.*그대로 다시 접수하면 장면 1의 만든 파일을 쓸 수 없어 거절됩니다/);
+  expect(text).not.toMatch(/앞의 제작|반려/);
+  const shown = showScenes(read);
+  expect(shown.spoken).toMatch(/^앱이 만드는 장면/);
+  expect(shown.rows[0]).toMatch(/영상을 직접 연결한 뒤 다시 접수하세요/);
+  // 확인할 음성까지 바뀌었으면 새 제작이다
+  const { production } = reviewOf();
+  const next = madeOf(scenes, waiting, {}, 'ASSETS_PENDING', { production: { ...production, approvalId: null } });
+  expect(show(waiting, next).text).not.toMatch(/거절됩니다/);
+  const revoiced = showScenes(next);
+  expect(revoiced.spoken).toMatch(/^앞의 제작에서/);
+  expect(revoiced.text).not.toMatch(/다시 접수/);
 });
 
 test('잇지 않을 제작의 장면은 이유만 말하고, 완성본이 있으면 장면을 보이지 않는다', () => {
@@ -674,11 +721,64 @@ test('합성 작업 화면도 기다리는 장면의 진행을 다시 읽어 보
   screen.getByRole('link', { name: '장면 1 그림 · 실행 중' });
   server.scenes = [madeScene(1, 'SUCCEEDED', 'FAILED', 'SCENE_GENERATION_FAILED')];
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  await screen.findByText('장면 1의 작업이 멈춰 합성을 시작할 수 없습니다.');
+  await screen.findByText('장면 1의 작업이 멈춰 합성을 시작하지 못할 수 있습니다.');
   screen.getByText(/1차 확인에서 지금 내용을 확인하고 다시 접수하세요/);
+  // 다른 곳에서 다시 낸 것도 저절로 보인다
+  server.scenes = [madeScene(1, 'SUCCEEDED', 'RUNNING', 'SCENE_GENERATION_FAILED')];
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await screen.findByText('장면 1의 영상 작업이 끝나면 합성을 시작합니다.');
+  expect(api.callsTo(REVIEW)).toHaveLength(5);
+});
+
+test('합성 작업 화면에서 바뀐 진행을 다시 읽지 못하면 그렇게 말하고 다시 읽게 한다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const { api, server, user } = openJob(waiting, { scenes: [madeScene(1, 'RUNNING', 'WAITING_DEPENDENCY')] });
+  await screen.findByText('장면 1의 영상 작업이 끝나면 합성을 시작합니다.');
+  const CONTENT = `GET /api/v1/contents/${CONTENT_ID}`;
+  const answer = api.routes[CONTENT]!;
+  api.routes[CONTENT] = () => failure(400, 'VALIDATION_FAILED');
+  server.scenes = [madeScene(1, 'FAILED', 'WAITING_DEPENDENCY', 'BUDGET_EXHAUSTED')];
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  const notice = await screen.findByRole('alert');
+  expect(notice.textContent).toMatch(/1차 확인의 내용을 다시 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다/);
+  api.routes[CONTENT] = answer;
+  await user.click(screen.getByRole('button', { name: '다시 읽기' }));
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  // 누른 버튼이 사라져도 초점은 진행에 남는다
+  expect(document.activeElement?.contains(screen.getByRole('list', { name: '앱이 만드는 장면' }))).toBe(true);
+  expect(document.activeElement).not.toBe(document.body);
   const asked = api.callsTo(REVIEW).length;
-  await act(() => vi.advanceTimersByTimeAsync(10000));
-  expect(api.callsTo(REVIEW)).toHaveLength(asked);
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(api.callsTo(REVIEW).length).toBeGreaterThan(asked);
+});
+
+test('묻는 사이 승인을 보내기 시작하면 진행이 바뀌었어도 전체를 읽지 않는다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const refresh = vi.fn();
+  const scenes = (status: Status) => [madeScene(1, 'SUCCEEDED', status)];
+  function Probe() {
+    const [paused, setPaused] = useState(false);
+    const { moved } = useLiveScenes(madeOf(scenes('RUNNING')), 1, paused, refresh);
+    return <button onClick={() => setPaused(true)}>보내기{moved && ' 바뀜'}</button>;
+  }
+  let answer = () => {};
+  const api = stubApi({
+    'GET /api/v1/auth/session': () => reply(200, session()),
+    [REVIEW]: () => new Promise((done) => (answer = () => done(reply(200, reviewOf({ currentProduction: currentOf(waiting, 'RENDER_READY', { scenes: scenes('FAILED') }) }))))),
+  });
+  const ask = async (press: boolean) => {
+    const { user } = renderApp(<Probe />);
+    const button = await screen.findByRole('button', { name: '보내기' });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    if (press) await user.click(button);
+    answer();
+    await screen.findByRole('button', { name: '보내기 바뀜' });
+    cleanup();
+  };
+  await ask(true);
+  expect([api.callsTo(REVIEW).length, refresh.mock.calls.length]).toEqual([1, 0]);
+  await ask(false);
+  expect([api.callsTo(REVIEW).length, refresh.mock.calls.length]).toEqual([2, 1]);
 });
 
 test('앞 작업의 화면은 새 제작의 장면을 보이거나 묻지 않는다', async () => {

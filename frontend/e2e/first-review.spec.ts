@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { expectNoOverflow } from './support';
+import { expectNoOverflow, fulfillWav } from './support';
 
 const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
 const [contentId, channelId, topicId, userId, revisionId, evidenceId, other, ...ids] = Array.from({ length: 20 }, () => randomUUID());
@@ -13,19 +13,6 @@ const scenes = [1, 2, 3].map((seq) => ({
   caption: seq === 3 ? long : `자막 ${seq}`, imagePrompt: null, videoPrompt: `영상 설명 ${long}`, claims: [],
 }));
 const LABEL = '1차 확인 승인하고 제작 시작';
-/** 8kHz 모노 16비트 WAV. 브라우저가 실제로 끝까지 재생한다. */
-function wav(seconds: number) {
-  const size = seconds * 16000;
-  const file = Buffer.alloc(44 + size);
-  file.write('RIFF', 0);
-  file.writeUInt32LE(36 + size, 4);
-  file.write('WAVEfmt ', 8);
-  [[16, 4], [1, 2], [1, 2], [8000, 4], [16000, 4], [2, 2], [16, 2]].reduce((at, [value, bytes]) => file.writeUIntLE(value!, at, bytes!), 16);
-  file.write('data', 36);
-  file.writeUInt32LE(size, 40);
-  for (let n = 0; n < size / 2; n++) file.writeInt16LE(Math.round(8000 * Math.sin(n / 3)), 44 + n * 2);
-  return file;
-}
 const voiceIds: string[] = Array.from({ length: 5 }, () => randomUUID());
 const lineOf = (lineNo: number, seq: number, assetId = voiceIds[lineNo - 1]!) => ({
   lineNo, sceneId: `scene-${seq}`, displayText: `자막 줄 ${lineNo}`, narrationText: `자막 줄 ${lineNo}`, spokenText: lineNo === 2 ? `자막 줄 이 ${long}` : `자막 줄 ${lineNo}`,
@@ -51,14 +38,7 @@ async function open(page: Page) {
     const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: '처리할 수 없습니다', details: [], traceId: 'test' } });
     const asset = /^\/assets\/([^/]+)\/content$/.exec(path)?.[1];
     if (asset === server.broken) return fail(503, 'STORAGE_UNAVAILABLE');
-    if (asset && voiceIds.includes(asset)) {
-      // 구간으로 답하지 않으면 브라우저가 탐색하지 못한다
-      const [file, from] = [wav(server.seconds), Number(/^bytes=(\d+)/.exec(request.headers().range ?? '')?.[1] ?? 0)];
-      return route.fulfill({
-        status: 206, contentType: 'audio/wav', body: file.subarray(from),
-        headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${from}-${file.length - 1}/${file.length}` },
-      });
-    }
+    if (asset && voiceIds.includes(asset)) return fulfillWav(route, server.seconds);
     if (asset) return route.fulfill({ contentType: 'video/mp4', body: mp4 });
     if (path === '/auth/session') return route.fulfill({ json: {
       user: { userId, loginId: 'tester', admin: false }, mfa: { enrolled: false, pending: false, verifiedAt: null },

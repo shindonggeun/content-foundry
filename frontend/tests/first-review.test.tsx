@@ -689,7 +689,7 @@ test('다시 보내기 직전에 새 작업을 알게 되면 보내지 않는다
 test('작업을 읽지 못해도 새로 접수된 제작이 있는지는 안다', async () => {
   const { user, api, server } = open({ ...FAILED, jobsFail: true });
   await user.click(await opener());
-  screen.getByText('합성 작업을 읽지 못해 진행 상황이나 멈춘 이유를 보일 수 없습니다.');
+  screen.getByText('합성 작업을 읽지 못해 합성의 상태나 멈춘 이유를 보일 수 없습니다.');
   api.routes[APPROVE] = networkError;
   await user.click(submit());
   await waitFor(async () => expect(await status()).toBe(LOST));
@@ -1693,7 +1693,7 @@ test('콘텐츠를 읽은 뒤 접수됐으면 한 번 더 읽고, 접수 전으�
   const { api } = open(pending);
   await opener();
   expect(api.callsTo(REVIEW)).toHaveLength(2);
-  screen.getByText(/콘텐츠가 ‘파일 준비 중’으로 돌아와 앞의 제작을 잇지 않습니다/);
+  screen.getByText(/콘텐츠가 ‘파일 준비 중’으로 돌아와 앞의 합성 작업을 잇지 않습니다/);
   screen.getByText(/지금 작업은 완성본을 저장하지 않습니다/);
 });
 
@@ -1828,6 +1828,7 @@ test('승인할 수 없는 이유가 있으면 접수하면 만든다는 안내�
   await screen.findByText(/이유 1개/);
   expect(screen.queryByRole('heading', { name: /앱이 장면 1개/ })).toBeNull();
   expect(screen.getAllByRole('link', { name: '장면 영상 만들기' })).toHaveLength(1);
+  expect(screen.queryByText(/앱이 만들던 장면입니다/)).toBeNull();
 });
 
 test('한도 화면은 관리자에게만 잇는다', async () => {
@@ -1910,17 +1911,22 @@ test('장면이 멈추면 합성이 기다리는 중이어도 이유를 보이�
   Object.assign(server, { remake: true, next: [madeScene('SUCCEEDED', 'READY', { n: 2, regenerated: true })],
     progress: [madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_GENERATION_FAILED', regenerated: true })] });
   await tick();
-  await screen.findByText('장면 2의 작업이 멈춰 합성을 시작할 수 없습니다.');
+  await screen.findByText('장면 2의 작업이 멈춰 합성을 시작하지 못할 수 있습니다.');
   expect(summary().textContent).toBe('앱이 만드는 장면 1개 가운데 0개의 작업이 끝났습니다. 장면 2의 작업은 멈췄습니다.');
-  expect(sceneRow(2).textContent).toMatch(/공급사가 만들기를 실패로 끝냈습니다.*다시 접수해 새로.*한 번을 이미 썼습니다.*오류 코드 SCENE_GENERATION_FAILED/);
-  await screen.findByText('다시 접수하면 결과가 없는 장면만 새로 만듭니다. 이미 만든 그림과 영상은 다시 만들지 않습니다.');
-  screen.getByRole('heading', { name: '앱이 만드는 장면 1개' });
+  expect(sceneRow(2).textContent).toMatch(/공급사가 만들기를 실패로 끝냈습니다.*한 번을 이미 썼습니다.*오류 코드 SCENE_GENERATION_FAILED/);
+  // 다시 접수한 결과는 한 문단에만 있고, 접수하기 전의 설명을 되풀이하지 않는다
+  expect((await screen.findByText(/^다시 접수하면 결과가 없는 장면만 새로 만들고/)).textContent)
+    .toMatch(/이미 만든 그림과 영상은 다시 만들지 않습니다. 그 뒤에도 장면 2의 작업이 그대로면.*OWNER가.*버튼이 아직 없습니다. 영상을 직접 연결하거나 대본을 고치면 새 제작이 되어/);
+  expect((await area()).getAllByText(/다시 접수/)).toHaveLength(2);
+  expect((await area()).queryByRole('heading', { name: /앱이/ })).toBeNull();
+  within(document.getElementById('scene-2')!).getByText('앱이 그림을 만들고, 그 그림으로 영상을 만드는 장면입니다.');
+  expect((await area()).getByText(/^앱이 만드는 장면은 시험용 영상이라/).querySelector('a')?.getAttribute('href')).toBe(`/scene-videos?id=${CONTENT_ID}`);
   expect(screen.queryByText(/저절로 보입니다|바뀐 것/)).toBeNull();
-  const asked = api.callsTo(REVIEW).length;
-  expect(asked).toBe(3);
-  // 더 바뀔 것이 없으면 묻지 않는다
+  const reads = [api.callsTo(REVIEW).length, api.callsTo(CONTENT).length];
+  expect(reads).toEqual([3, 2]);
+  // 다른 곳에서 다시 낼 수 있어 계속 묻지만 전체는 읽지 않는다
   await tick();
-  expect(api.callsTo(REVIEW)).toHaveLength(asked);
+  expect([api.callsTo(REVIEW).length, api.callsTo(CONTENT).length]).toEqual([4, 2]);
 
   await user.click(await opener());
   within(group()!).getByText(/만들고 있는 장면의 작업은 그대로 이어집니다/);
@@ -1938,12 +1944,116 @@ test('멈춘 장면에 받을 결과가 남아 서버가 그대로 두면 새로
   expect(screen.queryByText(/접수돼 있습니다/)).toBeNull();
 });
 
+test('새로 만들 수 없는 장면은 다시 접수하면 거절된다고 하고, OWNER의 일로 말하지 않는다', async () => {
+  open({ ...WAITING, progress: [madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_FILE_UNREADABLE' })] });
+  await screen.findByText(/^그대로 다시 접수하면 장면 2의 만든 파일을 쓸 수 없어 거절됩니다/);
+  expect(screen.queryByText(/OWNER/)).toBeNull();
+});
+
+test('그대로 둔 제작이 그 사이 무효가 됐으면 이어진다고 하지 않는다', async () => {
+  const { user, api, server } = open({ ...WAITING, progress: [madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_UNAVAILABLE' })] });
+  await opener();
+  const answer = api.routes[APPROVE]!;
+  api.routes[APPROVE] = (init) => {
+    const kept = answer(init);
+    reapprove(server);
+    return kept;
+  };
+  await approve(user);
+  await screen.findByText('앞의 제작을 쓸 수 없습니다');
+  expect(await status()).toMatch(/^제작 1번이 접수돼 있습니다/);
+});
+
 test('새로 만든 작업도 곧바로 멈췄으면 그대로 두었다고 하지 않는다', async () => {
   const failed = (n: number) => [madeScene('SUCCEEDED', 'FAILED', { n, code: 'BUDGET_EXHAUSTED' })];
   const { user } = open({ ...WAITING, remake: true, progress: failed(1), next: failed(2) });
   await approve(user);
   await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
-  await screen.findByText('장면 2의 작업이 멈춰 합성을 시작할 수 없습니다.');
+  await screen.findByText('장면 2의 작업이 멈춰 합성을 시작하지 못할 수 있습니다.');
+});
+
+test('다시 접수해도 취소된 장면만 그대로면 이미 만든 것이라 하고 OWNER의 일로 말하지 않는다', async () => {
+  const { user } = open({ ...WAITING, clips: [null, null], progress: [madeScene('SUCCEEDED', 'CANCELLED', { sceneNo: 1 }), madeScene('SUCCEEDED', 'RUNNING')] });
+  await opener();
+  expect(screen.queryByText(/OWNER/)).toBeNull();
+  await approve(user);
+  await waitFor(async () => expect(await status()).toMatch(/^제작 1번을 그대로 두었고 새로 만든 작업은 없습니다. 장면 1의 영상은 이미 만들어 합성이 기다리지 않습니다. 나머지 장면이 끝나면 저절로/));
+  expect(screen.queryByText(/OWNER/)).toBeNull();
+});
+
+test('응답을 잃은 뒤 앞의 답을 다시 받았고 같은 작업이 멈춰 있으면, 다시 누를 때 새 요청으로 보낸다고 한다', async () => {
+  const { user, api, server, sent } = open({ ...WAITING, progress: [madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_UNAVAILABLE' })] });
+  await opener();
+  const answer = api.routes[APPROVE]!;
+  // 서버는 그대로 두기로 답했지만 응답이 오지 않았다
+  api.routes[APPROVE] = (init) => {
+    server.accept(init);
+    return networkError();
+  };
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe(LOST));
+  api.routes[APPROVE] = answer;
+  // 그 사이 새로 만들 수 있게 됐어도 같은 키에는 앞의 답이 온다
+  Object.assign(server, { remake: true, next: [madeScene('SUCCEEDED', 'READY', { n: 2 })] });
+  await approve(user);
+  await waitFor(async () => expect(await status()).toBe(
+    '제작 1번을 그대로 두었고 새로 만든 작업은 없습니다. 앞에서 보낸 승인의 답을 다시 받은 것일 수 있습니다. 다시 승인하면 새 요청으로 보냅니다.'));
+  await approve(user);
+  await waitFor(() => expect(sceneRow(2).textContent).toMatch(/영상 · 실행 대기/));
+  const [first, second, third] = sent().map(({ key }) => key);
+  expect([second === first, third === first]).toEqual([true, false]);
+});
+
+test('한 장면이 멈춰도 그림만 끝난 다른 장면의 진행과, 다른 곳에서 다시 낸 것을 저절로 보인다', async () => {
+  const stuck = (values: Parameters<typeof madeScene>[2] = {}) => madeScene('SUCCEEDED', 'FAILED', { sceneNo: 1, code: 'SCENE_GENERATION_FAILED', ...values });
+  // 그림이 끝났지만 영상 작업이 아직 열리지 않았다
+  const { server } = await follow({ ...WAITING, clips: [null, null], progress: [stuck(), madeScene('SUCCEEDED', 'WAITING_DEPENDENCY')] });
+  await opener();
+  server.progress = [stuck(), madeScene('SUCCEEDED', 'RUNNING')];
+  await tick();
+  await waitFor(() => expect(sceneRow(2).textContent).toMatch(/영상 · 실행 중/));
+  server.progress = [stuck(), madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_UNAVAILABLE' })];
+  await tick();
+  await waitFor(() => expect(summary().textContent).toMatch(/장면 1, 2의 작업은 멈췄습니다/));
+  // OWNER 가 API 로 다시 냈다
+  server.progress = [madeScene('SUCCEEDED', 'READY', { sceneNo: 1 }), madeScene('SUCCEEDED', 'READY')];
+  await tick();
+  await screen.findByText(/끝나거나 멈출 때까지 다시 접수할 것은 없습니다/);
+  expect(canApprove()).toBe(false);
+});
+
+test('접수한 뒤 서버가 장면 만들기를 꺼도 접수한 제작은 이어진다고 하고, 영상을 연결하게 하지 않는다', async () => {
+  const problems = [{ sceneNo: 2, reason: '장면에 연결한 영상이 없습니다' }];
+  const { server } = await follow({ ...WAITING, generates: false, problems });
+  screen.getByText(/이미 접수한 제작은 그대로 이어집니다. 그 장면에 영상을 연결하면 이 제작을 쓰지 못합니다/);
+  const scene = () => within(document.getElementById('scene-2')!);
+  scene().getByText('앱이 그림을 만들고, 그 그림으로 영상을 만드는 장면입니다.');
+  expect(scene().queryByText(/연결한 영상이 없습니다/)).toBeNull();
+  expect([screen.queryByText(/승인할 수 없습니다/), screen.queryByRole('link', { name: /장면 영상 만들기/ })]).toEqual([null, null]);
+  // 그 뒤에 멈추면 다시 켜거나 영상을 연결해야 접수할 수 있다
+  server.progress = [madeScene('SUCCEEDED', 'FAILED', { code: 'SCENE_GENERATION_FAILED' })];
+  await tick();
+  await screen.findByText('지금은 승인할 수 없습니다. 이유 1개');
+  screen.getByText(/앱이 만들던 장면입니다. 서버가 장면 만들기를 꺼 두었으면, 서버 관리자가 다시 켠 뒤에도 접수할 수 있습니다/);
+  scene().getByText('장면에 연결한 영상이 없습니다');
+  expect([canApprove(), screen.queryByText(/그대로 이어집니다/)]).toEqual([false, null]);
+  // 새 제작이 될 것이면 앞에서 만들던 장면을 말하지 않는다
+  reapprove(server);
+  await comeBack();
+  await waitFor(() => expect(line()).toBe('앞의 제작을 쓸 수 없습니다'));
+  expect(screen.queryByText(/앱이 만들던 장면입니다/)).toBeNull();
+});
+
+test('합성 작업을 읽지 못해도 장면의 진행은 보이고, 진행을 다시 읽지 못하면 앞의 것이라고 한다', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const { api } = (followed = open({ ...WAITING, jobsFail: true }));
+  await screen.findByText('합성 작업을 읽지 못해 합성의 상태나 멈춘 이유를 보일 수 없습니다.');
+  sceneRow(2);
+  const stale = '장면의 진행을 다시 읽지 못했습니다. 아래는 앞에서 읽은 것입니다.';
+  expect(screen.queryByText(stale)).toBeNull();
+  api.routes[REVIEW] = () => failure(400, 'VALIDATION_FAILED');
+  await tick();
+  await screen.findByText(stale);
 });
 
 test('결과를 대조할 장면은 다시 접수로 이끌지 않고 OWNER의 일이라 한다', async () => {
@@ -1953,7 +2063,7 @@ test('결과를 대조할 장면은 다시 접수로 이끌지 않고 OWNER의 �
   await waitFor(() => expect(sceneRow(2).textContent).toMatch(/영상 · 결과 대조 필요/));
   expect(sceneRow(2).textContent).toMatch(/다시 접수해도 이 작업은 풀리지 않습니다.*OWNER가.*이 관리 화면에는 그 버튼이 아직 없어/);
   expect(summary().textContent).toMatch(/장면 2의 작업은 결과를 대조해야 합니다\.$/);
-  expect([canApprove(), screen.queryByText(/다시 접수하세요|새로 만들어야/)]).toEqual([false, null]);
+  expect([canApprove(), screen.queryByText(/다시 접수하세요|다시 접수하면/)]).toEqual([false, null]);
   // 다시 내면 스스로 이어진다
   server.progress = [madeScene('SUCCEEDED', 'RUNNING', { code: 'LEASE_EXPIRED' })];
   await tick();
@@ -1974,9 +2084,6 @@ test('진행을 다시 읽는 조회는 사람이 본 값을 바꾸지 않고, �
   expect([api.callsTo(REVIEW).length, api.callsTo(CONTENT).length]).toEqual([2, 1]);
   screen.getByText('글자를 만든 사람과 까닭을 다룹니다.');
   expect(screen.queryByText(/바뀐 것|그 사이 고친 설명/)).toBeNull();
-  // 멈춘 장면만 남으면 더 묻지 않는다
-  await tick();
-  expect(api.callsTo(REVIEW)).toHaveLength(2);
   await approve(user);
   await waitFor(async () => expect(await status()).toMatch(/승인을 보내지 않았습니다.*바뀐 것: 주제의 설명, 장면 2의 영상, .*앱이 만들 장면/));
   expect(sent()).toHaveLength(0);
@@ -2094,7 +2201,7 @@ test('새 제작이 되면 앱이 앞에서 만든 것을 쓰지 않는다고 �
   await screen.findByText('다시 접수하면 새 제작이 됩니다. 앞의 제작에서 앱이 만든 그림과 영상은 쓰지 않습니다.');
   expect(summary().textContent).toMatch(/^앞의 제작에서 앱이 만드는 장면/);
   sceneRow(2);
-  expect(screen.queryByText(/새로 만들어야 합니다|이미 만든 그림과 영상은/)).toBeNull();
+  expect(screen.queryByText(/이미 만든 그림과 영상은|OWNER/)).toBeNull();
 });
 
 test('만들 계정이나 한도가 없어 거절되면 공급사 계정의 일이라 하고, 만들 수 없는 장면은 그 장면을 말한다', async () => {
@@ -2643,11 +2750,14 @@ test('장면 영상의 목소리를 쓰면 승인할 수 없는 이유에 앱 �
 
 test('장면 영상의 목소리를 쓰면 줄 계획을 읽지 않고 들을 것도 없다', async () => {
   const { user, api } = open({ track: uuid(901) });
+  await opener();
+  screen.getByText(/연결한 영상만 쓰고/);
   await approve(user);
   await waitFor(async () => expect(await status()).toBe('제작 1번이 접수돼 있습니다.'));
   expect(api.callsTo(PLAN)).toHaveLength(0);
   expect(screen.queryByRole('group', { name: '앱 음성 듣기' })).toBeNull();
-  screen.getByText(/연결한 영상만 쓰고/);
+  // 이미 접수했으면 한도를 쓸 것처럼 말하지 않는다
+  expect(screen.queryByRole('region', { name: '한도와 비용' })).toBeNull();
 });
 
 test('앱 음성을 쓰는 제작도 영상이 바뀌면 영상만 바뀌었다고 한다', async () => {

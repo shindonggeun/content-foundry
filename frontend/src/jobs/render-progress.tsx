@@ -7,7 +7,7 @@ import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
 import { FINAL_APPROVED, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { acceptedOf, isEnded, lastJobOf, MOVING, needsClip, sceneNames, scenesOf, standingOf, stepOf, type Read } from './first-review-data';
+import { acceptedOf, continues, isEnded, isMade, lastJobOf, MOVING, needsClip, sceneNames, scenesOf, standingOf, type Read } from './first-review-data';
 import { statuses } from './progress';
 
 /** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
@@ -137,12 +137,16 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const retryBlock = job.actions?.retry?.reasonCode;
   const shut = (archived || !!read?.content.archivedAt || retryBlock === 'TARGET_ARCHIVED') && '보관한 채널이나 콘텐츠입니다. 다시 시작하려면 먼저 복원하세요.';
   const off = isOff(read);
+  const review = read?.target?.review;
+  const scenes = (review?.currentProduction && scenesOf(review.currentProduction)) ?? [];
+  const clipless = review && continues(review) ? scenes.filter(needsClip) : [];
   /** 바로 접수할 수 없으면 먼저 할 일을 말한다. 접수가 꺼진 것은 따로 알리므로 비운다. */
   const again = (when = '') => shut ||
     (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
       : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
-      : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
-      : off ? '' : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
+      : !review || review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
+      : off ? ''
+      : clipless.length > 0 ? `그대로 다시 접수하면 ${sceneNames(clipless)}의 만든 파일을 쓸 수 없어 거절됩니다. 먼저 그 장면에 영상을 직접 연결하세요.` : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {
     return { lines: [
@@ -153,9 +157,10 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   }
   const replaced = fit === 'STALE' || fit === 'RETURNED';
   if (replaced && (made || moving)) {
-    return { title: '앞의 제작을 쓸 수 없습니다', lines: [
+    // 완성본이 없으면 다시 접수할 때 같은 제작을 잇는다. 앞의 합성 작업만 쓰지 않는다
+    return { title: fit === 'STALE' || made ? '앞의 제작을 쓸 수 없습니다' : '앞의 합성 작업을 쓸 수 없습니다', lines: [
       fit === 'STALE' ? '접수한 뒤 내용이나 승인이 바뀌어 앞의 제작은 쓸 수 없습니다.'
-        : `접수한 뒤 콘텐츠가 ‘${STATES.ASSETS_PENDING.name}’으로 돌아와 앞의 제작을 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸거나 완성본을 반려했을 때 그렇습니다.`,
+        : `접수한 뒤 콘텐츠가 ‘${STATES.ASSETS_PENDING.name}’으로 돌아와 앞의 ${made ? '제작을' : '합성 작업을'} 잇지 않습니다. 장면 영상을 바꿨다가 되돌렸${made ? '거나 완성본을 반려했' : ''}을 때 그렇습니다.`,
       made ? '이미 만든 완성본은 지금 승인에 쓰지 않습니다.' : '지금 작업은 완성본을 저장하지 않습니다. 합성이 끝날 때까지 진행 중으로 보일 수 있습니다.',
       again(),
     ] };
@@ -189,19 +194,15 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
         '오래 그대로면 서버 관리자에게 합성을 맡은 worker가 떠 있는지, 제작을 멈춰 두었는지 확인해 달라고 하세요.',
       ] };
       default: {
-        const current = read?.target?.review.currentProduction;
-        const waited = (current && scenesOf(current)) ?? [];
-        const ended = waited.filter(isEnded);
-        const clipless = waited.filter(needsClip);
-        const left = waited.filter((scene) => stepOf(scene)?.status !== 'SUCCEEDED');
-        if (waited.length === 0) return { lines: [doubt, '먼저 끝나야 하는 작업을 기다립니다.'] };
+        const ended = scenes.filter(isEnded);
+        const left = scenes.filter((scene) => !isMade(scene));
+        if (scenes.length === 0) return { lines: [doubt, '먼저 끝나야 하는 작업을 기다립니다.'] };
         if (ended.length === 0) {
           return { lines: [doubt, left.length > 0 ? `${sceneNames(left)}의 영상 작업이 끝나면 합성을 시작합니다.` : '장면의 작업이 모두 끝나 합성이 시작되기를 기다립니다.'] };
         }
         return { scenes: clipless.length > 0, lines: [
-          doubt, `${sceneNames(ended)}의 작업이 멈춰 합성을 시작할 수 없습니다.`,
-          !doubt && clipless.length > 0 && `그대로 다시 접수하면 ${sceneNames(clipless)}의 만든 파일을 쓸 수 없어 거절됩니다. 먼저 그 장면에 영상을 직접 연결하세요.`,
-          !doubt && again(),
+          // 이미 만든 뒤에 취소된 것이면 기다리지 않을 수 있어 단정하지 않는다
+          doubt, `${sceneNames(ended)}의 작업이 멈춰 합성을 시작하지 못할 수 있습니다.`, !doubt && again(),
         ] };
       }
     }

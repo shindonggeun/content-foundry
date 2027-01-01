@@ -151,18 +151,34 @@ export function stepOf({ steps }: MadeScene) {
   return video?.status === 'WAITING_DEPENDENCY' ? steps.find(({ step }) => step === 'IMAGE') ?? video : video;
 }
 
+export const isMade = ({ steps }: MadeScene) => steps.some(({ step, status }) => step === 'VIDEO' && status === 'SUCCEEDED');
+
 /** 스스로 이어지지 않는 상태. 대조할 작업은 다시 접수해도 새로 만들지 않아 들지 않는다. */
 const ENDED: Job['status'][] = ['FAILED', 'CANCELLED', 'BLOCKED'];
 export const isEnded = (scene: MadeScene) => ENDED.includes(stepOf(scene)?.status as Job['status']);
 /** 만든 파일을 쓸 수 없어, 다시 접수해도 서버가 새로 만들지 않고 거절하는 장면. */
 export const needsClip = (scene: MadeScene) => isEnded(scene) && ['SCENE_FILE_UNREADABLE', 'SCENE_IMAGE_MISSING'].includes(stepOf(scene)!.lastErrorCode ?? '');
+/** 다시 접수해도 서버가 그대로 둘 수 있는 장면. 실패한 작업에 받을 결과가 남았으면 그렇다. 취소된 작업은 결과가 없으면 새로 만들거나 거절하므로 들지 않는다. */
+export const mayBeHeld = (scene: MadeScene) => isEnded(scene) && stepOf(scene)!.status !== 'CANCELLED' && !needsClip(scene);
 export const sceneNames = (scenes: { sceneNo: number }[]) => `장면 ${scenes.map(({ sceneNo }) => sceneNo).join(', ')}`;
 
-/** 합성이 기다리는 장면이 멈춰 스스로 시작할 수 없는지. 받을 결과가 남아 서버가 새로 만들지 않을 작업은 응답으로 가를 수 없어 함께 센다. */
+/**
+ * 합성이 기다리는 장면이 멈춰 스스로 시작할 수 없는지. 서버는 합성이 실제로 기다리는 작업만 보지만 응답으로는 가를 수 없어 모두 센다. 그래서
+ * 받을 결과가 남아 서버가 새로 만들지 않을 작업과, 결과를 적은 뒤 취소되거나 실패해 다시 접수한 합성이 기다리지 않는 작업도 멈춘 것으로 본다.
+ */
 export const isStuck = (current: Production) => current.jobStatus === 'WAITING_DEPENDENCY' && !!scenesOf(current)?.some(isEnded);
 
 /** 다시 접수하면 같은 제작을 이어 이미 만든 장면을 다시 만들지 않는지. 아니면 새 제작이라 앞에서 만든 것을 쓰지 않는다. */
 export const continues = ({ currentProduction: current, production }: FirstReview) => !!current?.valid && !current.finished && production.approvalId !== null;
+
+/**
+ * 승인할 수 없는 이유가 모두 지금 제작에서 앱이 만드는 장면의 것인지. 접수한 뒤 서버가 장면 만들기를 끄면 그렇다. 새로 접수하는 것만 막히고 접수한
+ * 제작은 끝까지 진행된다.
+ */
+export function blocksOnlyNew({ problems, currentProduction: current }: FirstReview) {
+  const made = (current?.valid && scenesOf(current)) || [];
+  return problems.every((problem) => made.some(({ sceneNo }) => sceneNo === problem.sceneNo));
+}
 
 /** 사람이 본 것. 이름마다 견줘 달라진 것을 그 이름으로 알린다. */
 export type Seen = Record<string, unknown>;
@@ -236,6 +252,7 @@ export function lastJobOf({ target, render }: Read) {
  * 지금 제작을 그대로 쓸 수 있는지. 1차 확인을 읽을 수 없으면 모르므로 null 이다. FINISHED 와 MOVING 이면 서버가 새로 만들지 않고 그 제작을
  * 돌려주고, 나머지는 다시 접수할 때 새 작업이 생긴다. STALE 은 접수한 뒤 내용이나 승인이 바뀐 것, RETURNED 는 승인은 그대로지만 콘텐츠가
  * 제작 준비로 돌아온 것, REVOICED 는 앞의 제작이 유효해도 확인할 앱 음성이 바뀐 것, STOPPED 는 합성이나 합성이 기다리는 장면의 작업이 멈춘 것이다. BLOCKED 면 서버가 앞의 제작을 보기 전에 문제를 보고 접수를 거절한다.
+ * 새로 접수하는 것만 막는 문제면 끝나거나 멈출 때까지 BLOCKED 가 아니다.
  */
 export function standingOf({ content: { state }, target }: Read) {
   const current = target?.review.currentProduction;
@@ -243,9 +260,8 @@ export function standingOf({ content: { state }, target }: Read) {
   if (!current.valid) return 'STALE';
   if (state === 'ASSETS_PENDING') return 'RETURNED';
   if (target.review.production.approvalId === null) return 'REVOICED';
-  if (target.review.problems.length > 0) return 'BLOCKED';
-  if (current.finished) return 'FINISHED';
-  return MOVING.includes(current.jobStatus) && !isStuck(current) ? 'MOVING' : 'STOPPED';
+  const standing = current.finished ? 'FINISHED' : MOVING.includes(current.jobStatus) && !isStuck(current) ? 'MOVING' : 'STOPPED';
+  return target.review.problems.length > 0 && (standing === 'STOPPED' || !blocksOnlyNew(target.review)) ? 'BLOCKED' : standing;
 }
 
 /** 다시 접수할 것이 없으면 그 제작의 상태. */
