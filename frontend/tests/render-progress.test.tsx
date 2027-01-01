@@ -41,7 +41,7 @@ const reviewOf = (values: Partial<FirstReview> = {}): FirstReview => {
 };
 const readOf = (job: Job, state: ContentState = 'RENDERING', values: Partial<Read> = {}, review: Partial<FirstReview> = {}): Read => ({
   content: withScript('주제', { state }), refusal: null, render: job,
-  target: { review: reviewOf({ currentProduction: currentOf(job, state), ...review }), revision: revision(), decision: null }, ...values,
+  target: { review: reviewOf({ currentProduction: currentOf(job, state), ...review }), revision: revision(), decision: null, plan: null }, ...values,
 });
 /** 1차 확인을 읽을 수 없으면 지금 제작을 모른다. */
 const refused = (code: ErrorCode) => ({ target: null, refusal: new ApiError(409, { code, message: '거절', traceId: 'b'.repeat(32), details: [] }) });
@@ -223,27 +223,30 @@ test('접수가 꺼졌어도 다시 접수할 것이 없으면 작업 화면에�
   ] as const) expect(show(job, read, { onJobPage: true }).text).not.toMatch(/접수를 받지 않아/);
 });
 
-test('앞의 제작이 유효해도 확인한 앱 음성이 바뀌었으면 앞의 음성으로 만든 것이라 하고, 다시 접수하라고는 하지 않는다', () => {
+test('앞의 제작이 유효해도 확인한 앱 음성이 바뀌었으면 앞의 음성으로 만든 것이라 하고 다시 접수하게 한다', () => {
   const read = (job: Job, finished = false, values: Partial<FirstReview> = {}, state: ContentState = 'RENDERING') => readOf(job, state, {}, {
     voiceSource: 'APP_SPEECH', production: { ...reviewOf().production, approvalId: null }, currentProduction: currentOf(job, state, { finished }), ...values,
   });
   const why = /접수한 뒤 앱 음성이나 발음 사전이 바뀌어, 지금 확인할 음성은 앞의 제작과 다릅니다/;
-  const again = /앱이 만든 음성을 쓰는 제작은 아직 1차 확인에서 승인할 수 없습니다/;
+  const again = /지금 음성으로 만들려면 이 화면에서 지금 내용을 확인하고 다시 접수하세요/;
   const running = jobOf('RUNNING');
   const moving = show(running, read(running));
   // 앞의 음성으로는 끝까지 만든다. 저장하지 않는다고 하지 않는다
   expect(moving.spoken).toBe('합성 작업 · 실행 중');
   for (const pattern of [why, /이 작업은 앞에서 확인한 음성으로 완성본을 만듭니다/, again]) expect(moving.text).toMatch(pattern);
-  expect(moving.text).not.toMatch(/저장하지 않|쓸 수 없습니다|다시 접수하세요/);
+  expect(moving.text).not.toMatch(/저장하지 않|쓸 수 없습니다/);
   const done = jobOf('SUCCEEDED');
   const made = show(done, read(done, true));
   expect(made.spoken).toBe('완성본이 있습니다');
   for (const pattern of [why, /이 완성본은 앞에서 확인한 음성으로 만들었습니다/, again]) expect(made.text).toMatch(pattern);
   expect(made.text).not.toMatch(/2차 확인을 기다립니다/);
   const failed = jobOf('FAILED', 'RENDER_TIMEOUT');
-  expect(show(failed, read(failed)).text).toMatch(/제한 시간.*재시도하면 앞에서 확인한 음성으로 만듭니다.*아직 1차 확인에서 승인할 수 없습니다/);
+  expect(show(failed, read(failed)).text).toMatch(/제한 시간.*재시도하면 앞에서 확인한 음성으로 만듭니다.*다시 접수하세요/);
   // 새 음성이 아직 없으면 접수보다 그것이 먼저다
   expect(show(running, read(running, false, { problems: [{ sceneNo: null, reason: '음성이 없습니다' }] })).text).toMatch(/막힌 이유를 보고 먼저 해결하세요/);
+  // 앱이 만들 장면이 있으면 이 화면에서 아직 접수할 수 없다
+  const scenes = reviewOf().scenes.map((scene) => ({ ...scene, willGenerate: true }));
+  expect(show(running, read(running, false, { scenes })).text).toMatch(/막힌 이유를 보고 먼저 해결하세요/);
   // 파일 준비로 돌아갔으면 지금 작업은 저장하지 않는다
   expect(show(running, read(running, false, {}, 'ASSETS_PENDING')).text).toMatch(/지금 작업은 완성본을 저장하지 않습니다/);
 });
