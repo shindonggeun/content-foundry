@@ -37,6 +37,16 @@ import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
 
 /**
+ * 제작이 확인한 그대로의 값. 그 뒤에 발음 사전이 바뀌어도 그대로다.
+ * @param target 제작 승인의 대상
+ * @param narrationTrackId 확인한 줄 계획. 장면 영상의 목소리를 쓰면 null
+ * @param scenes 해시를 계산한 장면. 장면 순서다
+ */
+class ConfirmedProduction(
+    val target: ApprovalTarget, val captionPresetId: String, val narrationTrackId: UUID?, val scenes: List<ProductionScene>,
+)
+
+/**
  * 1차 확인의 대상과, 접수한 제작이 지금도 유효한지의 판정(ADR-085). API 의 접수와 worker 의 합성이 같은 계산을 쓰므로 역할에
  * 묶지 않는다. 권한, 콘텐츠의 상태와 보관은 보지 않으므로 부르는 쪽이 확인한다.
  */
@@ -55,9 +65,6 @@ class Productions(
     /** 지금 확인할 줄 계획. 없으면 [problems] 가 그 이유다. [reviewedTrackId] 는 모든 줄을 들을 수 있을 때만 있다. */
     private class Narration(val trackId: UUID?, val reviewedTrackId: UUID?, val problems: List<ProductionProblem>)
 
-    /** 제작 승인이 확인한 줄 계획. 장면 영상의 목소리를 쓰면 null. */
-    private class Confirmed(val narrationTrackId: UUID?)
-
     /** 콘텐츠의 지금 제작. 아직 없으면 null. 유효하다는 뜻은 아니다. */
     fun findCurrent(channelId: UUID, contentId: UUID): Production? = productions.findCurrent(channelId, contentId)
 
@@ -71,7 +78,10 @@ class Productions(
     fun findScenes(production: Production): List<ProductionScene> =
         sources.findScenes(production.channelId, production.revisionId)
 
-    /** 이 제작에서 앱이 만든 장면 영상의 파일 ID 를 장면 ID 로 찾는다. 접수한 뒤에 생겨 승인의 해시와 [findStop] 은 보지 않는다. */
+    /**
+     * 이 제작에 쓸, 앱이 만든 장면 영상의 파일 ID 를 장면 ID 로 찾는다. 앞 제작에서 가져다 쓰는 것도 들어 있다. 접수한 뒤에 생겨 승인의 해시와
+     * [findStop] 은 보지 않는다.
+     */
     fun findGeneratedVideos(production: Production): Map<UUID, UUID> = sceneAssets.findVideos(production)
 
     /**
@@ -85,8 +95,14 @@ class Productions(
      * [findStop] 이 null 을 준 트랜잭션에서 읽는다.
      * @throws ApprovalStaleException 확인한 것과 지금이 다르다. 근거의 만료는 그 트랜잭션에서도 생긴다
      */
-    fun findNarrationTrack(production: Production): UUID? =
-        (findScript(production)?.let { findConfirmed(production, it) } ?: throw ApprovalStaleException()).narrationTrackId
+    fun findNarrationTrack(production: Production): UUID? = getConfirmed(production).narrationTrackId
+
+    /**
+     * [production] 을 만들 때 확인한 값. 같은 내용을 다시 승인하는 접수가 쓴다. [findStop] 이 null 을 준 트랜잭션에서 읽는다.
+     * @throws ApprovalStaleException 확인한 것과 지금이 다르다. 근거의 만료는 그 트랜잭션에서도 생긴다
+     */
+    fun getConfirmed(production: Production): ConfirmedProduction =
+        findScript(production)?.let { findConfirmed(production, it) } ?: throw ApprovalStaleException()
 
     /**
      * 콘텐츠를 지금 1차 확인하면 승인할 대상 넷. 아무것도 잠그지 않아 읽은 뒤에 바뀔 수 있다. 보여 줄 때 쓴다.
@@ -199,17 +215,19 @@ class Productions(
     }
 
     /**
-     * 제작이 묶은 제작 승인이 마지막 결정이고 지금 대상을 본 대로 승인했으면 그때의 줄 계획. 아니면 null. 줄 계획은 제작에 따로 적지
+     * 제작이 묶은 제작 승인이 마지막 결정이고 지금 대상을 본 대로 승인했으면 그때의 값. 아니면 null. 줄 계획은 제작에 따로 적지
      * 않는다. [script] 로 저장한 트랙 가운데 승인의 해시를 내는 것이 확인한 트랙이라 다른 것으로 바꿀 수 없다.
      */
-    private fun findConfirmed(production: Production, script: ScriptApproval): Confirmed? {
+    private fun findConfirmed(production: Production, script: ScriptApproval): ConfirmedProduction? {
         val settings = script.productionSettings?.values ?: return null
         val approval = decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
             ?.takeIf { it.id == production.approvals.production } ?: return null
         val scenes = findScenes(production)
         val appSpeech = settings.voiceSource == VoiceSource.APP_SPEECH
         val tracks = if (appSpeech) narrations.findTrackIds(production.channelId, script) else listOf(null)
-        return tracks.map(::Confirmed).find { approval.approves(productionTarget(script.revision, settings, scenes, it.narrationTrackId)) }
+        return tracks.asSequence()
+            .map { ConfirmedProduction(productionTarget(script.revision, settings, scenes, it), settings.captionPresetId, it, scenes) }
+            .find { approval.approves(it.target) }
     }
 
     /** 대본이 고정한 조사 회차의 유효한 근거 승인. 고정하지 않은 대본이면 마지막으로 결정한 회차를 본다. */

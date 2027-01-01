@@ -24,9 +24,18 @@ class RenderingContent(private val contents: ContentStore) {
      * @throws ContentStateConflictException 대본 검수를 마치지 않았거나 최종 승인을 지났다
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    fun prepare(channelId: UUID, contentId: UUID) {
+    fun prepare(channelId: UUID, contentId: UUID) = prepare(channelId, contentId, ContentState::afterFirstReview)
+
+    /**
+     * 완성본의 장면 하나를 다시 만든 뒤의 합성을 기다리게 한다. 완성본이 있는지는 보지 않는다.
+     * @throws ContentStateConflictException 완성본을 확인하거나 승인하거나 반려한 콘텐츠가 아니다
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    fun prepareRemake(channelId: UUID, contentId: UUID) = prepare(channelId, contentId, ContentState::afterSceneRemake)
+
+    private fun prepare(channelId: UUID, contentId: UUID, after: (ContentState) -> ContentState?) {
         val content = contents.lock(channelId, contentId) ?: throw ResourceNotFoundException()
-        val next = content.state.afterFirstReview() ?: throw ContentStateConflictException(content.state)
+        val next = after(content.state) ?: throw ContentStateConflictException(content.state)
         if (content.state != next) contents.changeState(content, next)
     }
 

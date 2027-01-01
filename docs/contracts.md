@@ -10,7 +10,7 @@
 | 공급사 연결 | `provider_connections`. 공급사마다 한 행. 상태, 연결한 사용자, 마지막 갱신, 예약 작업 동의 시각만 둔다. 토큰은 DB가 아니라 [저장소 밖 파일](#chatgpt-연결)에 있다 |
 | 소재 후보 | `topic_sources`, `topic_candidates`, `discovery_signals`, `discovery_runs`, `discovery_source_results`. (채널, 질문 해시), (채널, 실행 날짜), (채널, 출처, 항목 해시)의 유일성. 신호는 추가만 한다. 규칙은 [소재 후보와 오늘의 소재](#소재-후보와-오늘의-소재)에 있다 |
 | 주제와 근거 | `topics`, `claim_packs`, `claim_pack_claims`, `claim_pack_evidence`, `claim_pack_sources`, `claim_source_origins`, `claim_evidence_reviews`, `claim_evidence_assets`, `claim_pack_seals`, `research_runs`(V42, [ADR-092](decisions.md)). 조사 회차 하나가 근거 묶음이고 봉인한 뒤 불변. 조사 실행은 끝난 뒤 불변. 원문의 버전은 아래 검색과 원문 읽기의 `web_page_versions`. 규칙은 [주장·근거 조사 회차 저장](claim-evidence-store.md)에 있다 |
-| 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `scene_regenerations`(V40, [ADR-088](decisions.md)), `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
+| 콘텐츠와 파일 | `contents`, `content_revisions`, `content_revision_sources`, `revision_claim_sets`, `revision_claims`, `scenes`, `assets`, `scene_assets`, `scene_regenerations`(V40, [ADR-088](decisions.md)), `scene_reuses`(V47, [ADR-103](decisions.md)), `renders`. 채널 FK와 `revision_no` 유일성, immutable object와 해시. 출처는 revision마다 하나이고 추가만 허용 |
 | 음악과 효과음 | `audio_tracks`, `audio_track_rights`, `sound_plans`, `sound_plan_items`. 네 테이블 모두 추가만 허용하고 커밋된 계획에는 항목을 더할 수 없음. 파일 하나에 등록 하나, 복합 FK로 다른 채널의 파일·증빙·등록을 막음 |
 | 대화 | `conversations`, `conversation_messages`, `text_provider_pauses`. 대화마다 진행 중인 답변은 하나이고, 보낸 글과 끝난 답변은 바꾸거나 지울 수 없다. 규칙은 [GPT 대화](#gpt-대화)에 있다 |
 | 검색과 원문 읽기 | `web_searches`, `web_search_results`, `web_page_versions`, `web_page_reads`. 네 테이블 모두 추가만 허용. 답변에 묶이고 복합 FK로 다른 채널의 답변과 원문을 막음. 규칙은 [검색과 원문 읽기](#검색과-원문-읽기)에 있다 |
@@ -219,7 +219,7 @@
 
 - 조회는 채널의 멤버면 할 수 있다. 접수는 근거와 대본을 모두 승인할 수 있는 역할만 할 수 있다.
 - `currentProduction`은 가장 새 제작이다. `valid`는 접수한 네 승인이 지금도 유효한지이고 합성이 보는 판정과 같다. 접수한 뒤 근거의 승인이 새 것으로 바뀌면 `false`다. 주장을 연결하지 않은 대본이면 이때 네 대상의 `approvalId`가 모두 있을 수 있다. 근거의 유효한 승인이 없으면 조회가 409라 지금 제작도 주지 않는다. `valid`여도 콘텐츠가 `ASSETS_PENDING`으로 돌아갔으면 다시 접수할 때 앞의 완성본을 쓰지 않고 새로 만든다. `APP_SPEECH`에서 새 음성을 확인하면 앞 제작이 `valid`여도 새로 만들고, 이때 `production.approvalId`는 null이다.
-- `currentProduction.scenes`는 그 제작에서 앱이 만드는 장면의 진행이다. 영상을 연결해 만들지 않는 장면은 없다. 단계(`IMAGE`, `VIDEO`)마다 마지막 작업의 `jobId`, `status`, `lastErrorCode`가 있고, 다시 접수해 새 작업이 생기면 `jobId`가 바뀐다. `regenerated`는 공급사가 실패로 끝내 그 장면을 스스로 한 번 다시 만들었다는 뜻이다. 이 진행은 `FIRST_REVIEW_GENERATE`를 끈 환경에서도, `valid`가 `false`여도 보인다. 이유 코드는 [장면 작업](first-approval-production-plan.md#장면-작업)에 있다.
+- `currentProduction.scenes`는 그 제작에서 앱이 만드는 장면의 진행이다. 영상을 연결했거나 앞 제작의 영상을 [다시 써](#장면-하나-다시-만들기) 만들지 않는 장면은 없다. 단계(`IMAGE`, `VIDEO`)마다 마지막 작업의 `jobId`, `status`, `lastErrorCode`가 있고, 다시 접수해 새 작업이 생기면 `jobId`가 바뀐다. `regenerated`는 공급사가 실패로 끝내 그 장면을 스스로 한 번 다시 만들었다는 뜻이다. 이 진행은 `FIRST_REVIEW_GENERATE`를 끈 환경에서도, `valid`가 `false`여도 보인다. 이유 코드는 [장면 작업](first-approval-production-plan.md#장면-작업)에 있다.
 - `acceptanceEnabled`가 `false`면 접수를 켜지 않은 환경이고, 새 합성 작업이 필요한 접수는 받지 않는다. `true`인데 접수가 409 `JOB_STATE_CONFLICT`면 제작을 정지한 것이다.
 - `productionHash`는 음성 방식, 자막 모양, 장면마다 연결한 영상과 목소리 확인을 묶는다. 음성 방식이 `APP_SPEECH`면 줄 계획(트랙)도 묶는다. 음성이 빠진 줄이 있는 동안에는 묶지 않아, 그때 본 해시로 나중에 생긴 음성을 승인할 수 없다. 하나라도 바뀌면 409 `APPROVAL_STALE`이고 다시 조회한다.
 - 유효한 승인은 새로 적지 않는다. 대본이 검수를 기다리거나 승인이 무효가 됐으면 `productionSettingsVersion`의 설정으로 함께 승인한다. 근거는 `approveEvidence`로 먼저 승인한다.
@@ -233,6 +233,36 @@
   - 취소한 작업이 보낸 요청의 결과를 모르거나, 만든 파일을 쓸 수 없거나, 실행 중에 취소한 작업의 앞 lease가 끝나지 않은(최대 60초) 장면은 422의 `/scenes/{장면 번호}`로 답한다. 마지막 것은 잠시 뒤 다시 보내면 된다. 그 장면에 영상을 연결하면 새 제작으로 접수할 수 있다.
 - 거절은 멱등 충돌, 보관, 콘텐츠 상태, 대상 비교, `problems`, 접수를 켜지 않은 환경, 새로 만들 수 없는 장면, 제작 정지, 만들 장면의 계정 순서로 본다. 합성할 worker를 [켜지 않은 환경](infra-integration.md#합성-작업-켜기와-끄기)의 접수도 제작 정지처럼 409 `JOB_STATE_CONFLICT`다. 보관한 채널이나 콘텐츠는 409 `CONTENT_STATE_CONFLICT`다. 거절하면 승인, 제작, 작업, 멱등 기록이 모두 남지 않아 고친 뒤 같은 `Idempotency-Key`로 다시 보낼 수 있다.
 - 답은 202이고 `productionId`, `productionNo`, `finished`, `jobId`, `jobStatus`다. `finished`면 완성본이 있으므로 `jobStatus`로 진행을 판단하지 않는다. 새 키로 다시 보내도 유효한 제작이 합성 중이거나 완성됐으면 그 제작을 답한다.
+
+### 장면 하나 다시 만들기
+
+`POST /api/v1/contents/{contentId}/scene-remakes`가 완성본에서 앱이 만든 장면 하나의 그림과 영상만 새로 만들고, 나머지 장면은 앞 제작의 파일을 그대로 써서 새 완성본을 만든다([ADR-103](decisions.md)). 본문은 `productionId`와 `sceneId`다. 화면은 사람이 본 [2차 확인의 조회](#2차-확인의-조회)의 `video.productionId`를 그대로 보낸다. `Idempotency-Key`가 필요하고 답은 1차 확인의 접수와 같은 202다. `finished`는 언제나 `false`다.
+
+- 1차 확인을 접수할 수 있는 역할만 할 수 있다. 근거와 대본을 모두 승인할 수 있어야 한다.
+- 콘텐츠가 `REVIEW_REQUIRED`, `APPROVED`, `ASSETS_PENDING`(반려한 완성본)일 때만 받고 `RENDER_READY`로 옮긴다. 합성하는 중이거나 업로드를 시작한 뒤에는 받지 않는다.
+- 새 제작은 앞 제작이 확인한 내용 그대로다. 주제, 근거, 대본의 승인은 앞 제작의 것이고 제작 승인만 같은 버전과 해시로 새로 적는다. 완성한 뒤 발음 사전을 고쳤어도 앞에서 확인한 음성을 쓴다. 장면의 문구를 바꾸려면 대본을 고친다. 음악과 효과음은 합성할 때의 권리로 다시 고르므로 앞 완성본과 다를 수 있다.
+- 앞 제작과 완성본, 최종 영상 승인은 지우지 않지만 더는 지금 제작의 것이 아니다. 접수한 때부터 앞의 승인은 유효하지 않고 되돌릴 수 없으며, 새 완성본은 [2차 확인](#2차-확인의-접수)을 다시 받는다. 완성본을 본 뒤 다른 사람이 승인했어도 접수한다. 접수하기 직전의 상태는 감사 기록(`SCENE_REMAKE_ACCEPTED`)의 `previousState`에 남는다. 다시 쓴 장면의 모의 여부와 권리도 새로 만든 장면과 똑같이 판정한다.
+- 앱이 만든 장면만 고를 수 있다. 영상을 연결한 장면은 영상을 바꿔 연결한 뒤 1차 확인을 다시 한다.
+- 장면을 만들다 실패하거나 취소했으면 1차 확인을 다시 접수해 잇는다. 고른 장면만 새로 만든다. 다만 그 사이 발음 사전이 바뀌어 새 음성을 확인해야 하면 새 제작이 되어 모든 장면을 만든다.
+- 시험용 공급사만 쓴다. 실제 공급사를 연결할 때는 이 요청도 비용 승인을 거쳐야 한다.
+
+잠그는 순서는 1차 확인의 접수와 같고, 잠근 뒤 권한을 다시 본다. 거절은 아래 순서로 본다. 거절하면 승인, 제작, 작업, 멱등 기록이 남지 않아 고친 뒤 같은 키로 다시 보낼 수 있다.
+
+| 거절하는 것 | 응답 |
+| --- | --- |
+| 같은 키를 다른 본문에 씀 | 409 `IDEMPOTENCY_CONFLICT` |
+| 콘텐츠나 채널을 보관함 | 409 `CONTENT_STATE_CONFLICT` |
+| `productionId`가 이 콘텐츠의 지금 제작이 아님 | 409 `APPROVAL_STALE` |
+| 위의 세 상태가 아님 | 409 `CONTENT_STATE_CONFLICT` |
+| 그 제작이 묶은 승인이 끝났거나 장면 영상, 주제가 바뀜 | 409 `APPROVAL_STALE` |
+| 지금 제작에 완성본이 없음 | 409 `CONTENT_STATE_CONFLICT`. `message`가 1차 확인을 다시 하라고 알린다 |
+| 합성을 받지 않는 환경 | 409 `JOB_STATE_CONFLICT` |
+| 이 제작에 없는 장면 | 422, `path`는 `/sceneId` |
+| 연결한 영상을 쓰는 장면, 장면을 만들지 않는 환경, 다시 쓸 파일이 없거나 짧음 | 422, `path`는 `/scenes/{장면 번호}`. 제작 전체의 문제는 `contentId` |
+| 제작이나 공급사를 정지함 | 409 `JOB_STATE_CONFLICT` |
+| 장면을 만들 계정, 가격, 한도가 없음 | 422, `path`는 `/providerAccount` |
+
+같은 키로 다시 보내면 처음의 202를 그대로 답한다. 다른 키로 다시 보내거나 두 사람이 함께 보내면 먼저 온 것이 지금 제작을 바꾸므로 나머지는 상태와 관계없이 409 `APPROVAL_STALE`이다. 새 제작은 하나다.
 
 ### 2차 확인의 조회
 
@@ -350,14 +380,14 @@
 | `RENDER_READY` | `RENDERING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `RENDERING` | `REVIEW_REQUIRED`, `RENDER_READY`(다시 접수) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `REVIEW_REQUIRED` | `APPROVED`(최종 영상 승인), `ASSETS_PENDING`(최종 영상 반려), `RENDER_READY`(새 제작) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
-| `APPROVED` | `UPLOAD_PRIVATE_PENDING` | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
+| `APPROVED` | `UPLOAD_PRIVATE_PENDING`, `RENDER_READY`([장면 다시 만들기](#장면-하나-다시-만들기)) | `SCRIPT_READY` | `ASSETS_PENDING`(승인), `SCRIPT_READY`(반려) |
 | `UPLOAD_PRIVATE_PENDING` | `PRIVATE_UPLOADED` | 저장할 수 없음 | 할 수 없음 |
 | `PRIVATE_UPLOADED` | `PUBLISH_APPROVAL_REQUIRED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISH_APPROVAL_REQUIRED` | `SCHEDULED`, `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `SCHEDULED` | `PUBLISHED` | 저장할 수 없음 | 할 수 없음 |
 | `PUBLISHED`, `BLOCKED`, `CANCELLED`, `CORRECTION_REQUIRED` | 없음 | 저장할 수 없음 | 할 수 없음 |
 
-표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [주장 연결](#주장-연결) 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`), [2차 확인의 접수](#2차-확인의-접수)(`APPROVED`, `ASSETS_PENDING`)다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
+표에 없는 전이는 허용하지 않는다. 마지막 열은 [재승인](#고치지-않은-대본의-재승인)의 조건을 만족할 때만이다. 취소, 정정처럼 필요한 전이는 그 기능을 만드는 이슈가 표와 `ContentState`에 함께 더한다. DB는 상태 이름만 검사한다. 지금 실행하는 것은 콘텐츠 생성(`DRAFT`), 새 revision 저장, [주장 연결](#주장-연결) 저장, [대본 검수의 요청](#대본-검수-요청)(`AWAITING_SCRIPT_REVIEW`), 대본의 승인과 반려, 재승인, [1차 확인의 접수](#1차-확인의-접수)와 [장면 하나 다시 만들기](#장면-하나-다시-만들기)(`RENDER_READY`), 완성본 합성(`RENDERING`, `REVIEW_REQUIRED`), [2차 확인의 접수](#2차-확인의-접수)(`APPROVED`, `ASSETS_PENDING`)다. `RESEARCH_READY`와 `CLAIMS_VERIFIED`로 옮기는 경로는 아직 없다. [근거 승인](#근거-승인)은 콘텐츠의 상태를 옮기지 않는다. 현재 revision의 주장 연결을 바꾸면 표의 "새 revision을 저장하면"과 같은 상태가 되지만, 바꾸는 API는 아직 없다.
 
 저장하려는 내용이 현재 revision과 같으면 상태와 관계없이 아무것도 쓰지 않고 현재 콘텐츠를 돌려준다. 다시 저장했다고 이전 승인이 무효가 되지 않게 하기 위해서다. 기대 버전은 그보다 먼저 비교한다. 그래서 내용이 같고 근거 묶음이나 출처 대화만 다른 경우는 새 revision이 되지 않는다. 이런 정보는 revision 컬럼이 아니라 revision을 가리키는 추가 전용 테이블에 둔다. 출처는 revision을 만든 저장의 것 하나만 남긴다. 같은 내용을 다른 답변에서 다시 저장해도 revision과 출처는 그대로다.
 
@@ -376,6 +406,7 @@
 | 채널 관리 | `POST/GET /api/v1/channels`, `PATCH /api/v1/channels/{id}` | 관리자가 만들고 `OWNER`가 됨. 목록은 멤버인 채널만. `PATCH`는 이름만 바꾸고 `OWNER`만. 규칙은 아래 [채널 이름](#채널-이름) |
 | 주제와 콘텐츠 | `POST /api/v1/channels/{id}/topics`, `POST /api/v1/topics/{id}/contents`, `GET /api/v1/channels/{id}/contents`, `GET /api/v1/contents/{id}`, `GET /api/v1/contents/{id}/revisions/{no}` | 같은 키는 하나만 만든다. 콘텐츠는 revision 없이 `DRAFT`로 시작. 목록은 최근에 만든 순서이고 `state`로 거른다. 상세의 `ETag`는 `version`. revision의 제목과 장면은 저장한 뒤 바뀌지 않음 |
 | 1차 확인 | `GET /api/v1/contents/{id}/first-review`, `POST /api/v1/contents/{id}/first-approvals` | 승인할 대상의 조회와 202 접수. [1차 확인의 접수](#1차-확인의-접수) |
+| 장면 다시 만들기 | `POST /api/v1/contents/{id}/scene-remakes` | 완성본에서 앱이 만든 장면 하나만 새로 만드는 새 제작을 202로 접수. [장면 하나 다시 만들기](#장면-하나-다시-만들기) |
 | 2차 확인 | `GET /api/v1/contents/{id}/final-review`, `POST /api/v1/renders/{renderId}/approvals` | 완성본, 승인이 묶을 해시, 마지막 결정, 승인할 수 없는 이유의 [조회](#2차-확인의-조회)와 승인·반려의 [접수](#2차-확인의-접수). 접수는 201이고 작업을 만들지 않음 |
 | 콘텐츠의 제작 기록 | `GET /api/v1/contents/{id}/history` | 만든 때부터 일어난 일을 오래된 순서로 조회. 채널 멤버면 볼 수 있음. 지금은 콘텐츠와 revision을 만든 기록, 주장 연결의 저장, 대본의 검수 요청, 승인, 반려, 최종 영상의 승인과 반려가 있고, 모르는 `type`이 와도 받아야 함. 대본, 프롬프트, 행위자는 응답에 없음. 상태가 바뀌는 신호인 `events`나 렌더 입력인 timeline과 다름 |
 | 답변을 초안으로 저장, revision 차이 | `POST /api/v1/conversations/{id}/drafts`, `POST /api/v1/conversations/{id}/scene-drafts`, `GET /api/v1/contents/{id}/revisions/{no}/diff` | `If-Match` 필수. 같은 키는 revision 하나. 상태와 승인을 앞으로 옮기지 않음. 규칙은 위 [답변을 초안으로 저장](#답변을-초안으로-저장) |

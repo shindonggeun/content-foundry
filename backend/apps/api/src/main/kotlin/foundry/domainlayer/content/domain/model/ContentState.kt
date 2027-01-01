@@ -76,6 +76,19 @@ enum class ContentState {
         -> null
     }
 
+    /**
+     * 완성본의 장면 하나를 다시 만들기로 해 합성을 기다리는 상태. 합성하는 중이거나 업로드를 시작했으면 null.
+     * 완성본을 반려하면 [ASSETS_PENDING] 이라 여기서도 받는다. 완성본이 있는지는 상태로 알 수 없어 부르는 쪽이 본다.
+     * 최종 영상을 승인했어도 받는다. 그 승인은 지금 제작이 바뀌어 더 쓰지 않는다.
+     */
+    fun afterSceneRemake(): ContentState? = when (this) {
+        ASSETS_PENDING, REVIEW_REQUIRED, APPROVED -> RENDER_READY
+        DRAFT, RESEARCH_READY, CLAIMS_VERIFIED, SCRIPT_READY, AWAITING_SCRIPT_REVIEW, RENDER_READY, RENDERING,
+        UPLOAD_PRIVATE_PENDING, PRIVATE_UPLOADED, PUBLISH_APPROVAL_REQUIRED, SCHEDULED, PUBLISHED,
+        BLOCKED, CANCELLED, CORRECTION_REQUIRED,
+        -> null
+    }
+
     /** 대본 검수를 지났고 업로드는 시작하지 않았는지. 대본을 고치지 않고 다시 검수하는 것은 이때만 된다. */
     fun canReviewScriptAgain(): Boolean = when (this) {
         ASSETS_PENDING, RENDER_READY, RENDERING, REVIEW_REQUIRED, APPROVED -> true

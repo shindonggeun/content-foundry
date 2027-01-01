@@ -96,6 +96,9 @@ class AcceptedProductionResponse(
     val productionId: UUID, val productionNo: Int, val finished: Boolean, val jobId: UUID, val jobStatus: JobStatus,
 )
 
+internal fun AcceptedProduction.toResponse() =
+    AcceptedProductionResponse(production.id, production.productionNo, finished, job.id, job.status)
+
 @RestController
 @Profile("api")
 class FirstReviewController(private val reviews: FirstReviews, private val json: JsonMapper) {
@@ -168,7 +171,4 @@ class FirstReviewController(private val reviews: FirstReviews, private val json:
     )
 
     private fun ApprovalTarget.toResponse(approvalId: UUID?) = ReviewTargetResponse(id, version, hash, approvalId)
-
-    private fun AcceptedProduction.toResponse() =
-        AcceptedProductionResponse(production.id, production.productionNo, finished, job.id, job.status)
 }

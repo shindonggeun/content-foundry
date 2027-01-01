@@ -15,13 +15,9 @@ import foundry.domainlayer.content.domain.model.ContentStateConflictException
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
 import foundry.domainlayer.content.domain.model.NewScriptDecision
 import foundry.domainlayer.content.domain.model.SeenDecision
-import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.Job
-import foundry.domainlayer.job.domain.model.JobRevision
 import foundry.domainlayer.job.domain.model.JobStatus
-import foundry.domainlayer.job.domain.model.JobType
-import foundry.domainlayer.job.domain.model.NewJob
 import foundry.domainlayer.production.application.port.out.AcceptanceSwitch
 import foundry.domainlayer.production.application.port.out.GenerationSwitch
 import foundry.domainlayer.production.application.port.out.ProductionRendering
@@ -31,7 +27,6 @@ import foundry.domainlayer.production.domain.model.Production
 import foundry.domainlayer.production.domain.model.ProductionApprovals
 import foundry.domainlayer.production.domain.model.ProductionProblem
 import foundry.domainlayer.production.domain.model.ProductionReview
-import foundry.domainlayer.production.domain.model.RenderJob
 import foundry.global.audit.AuditEvent
 import foundry.global.audit.AuditStore
 import foundry.global.error.ApprovalStaleException
@@ -98,7 +93,7 @@ class FirstReviews(
     private val scripts: ScriptApprovals,
     private val decisions: FirstReviewDecisions,
     private val states: RenderingContent,
-    private val jobs: JobIntake,
+    private val jobs: ProductionJobs,
     private val audit: AuditStore,
     private val acceptance: AcceptanceSwitch,
     private val generation: GenerationSwitch,
@@ -117,7 +112,7 @@ class FirstReviews(
         val current = productions.findCurrent(content.channelId, contentId)?.let {
             // 제작과 첫 작업은 한 트랜잭션에 적는다
             CurrentProduction(
-                it, productions.peekStop(it) == null, rendering.isFinished(it), jobsOf(it).last(), sceneJobs.progress(it),
+                it, productions.peekStop(it) == null, rendering.isFinished(it), jobs.findRenders(it).last(), sceneJobs.progress(it),
             )
         }
         val lastScriptDecision = scripts.list(actor, review.targets.script.id).items.firstOrNull()
@@ -144,11 +139,11 @@ class FirstReviews(
         respond: (AcceptedProduction) -> StoredResponse,
     ): StoredResponse {
         val channelId = contents.get(actor, contentId).channelId
-        requireApprover(actor, channelId)
+        access.requireFirstReviewer(actor, channelId)
         return requests.run(RequestScope(actor.userId, channelId), request) {
             productions.lock(channelId, contentId)
             // 같은 키의 앞 요청이나 잠금을 기다리는 사이 권한이 회수됐을 수 있다
-            requireApprover(actor, channelId)
+            access.requireFirstReviewer(actor, channelId)
             states.requireActive(channelId, contentId)
             respond(accept(actor, contents.get(actor, contentId), reviewed, traceId))
         }
@@ -163,7 +158,7 @@ class FirstReviews(
         // 발음 사전만 고쳐 음성을 새로 만들었으면 앞 제작도 유효하지만, 지금 확인한 음성의 제작이 아니다
         val valid = last?.takeIf { productions.findStop(it) == null && it.approvals.production == review.productionApprovalId }
         val finished = valid != null && rendering.isFinished(valid)
-        val lastJobs = last?.let(::jobsOf).orEmpty()
+        val lastJobs = last?.let(jobs::findRenders).orEmpty()
         // 영상을 바꿨다가 되돌리면 승인은 다시 맞지만 콘텐츠는 ASSETS_PENDING 으로 돌아가 있어 앞의 합성을 잇지 않는다
         if (valid != null && content.state != ContentState.ASSETS_PENDING) {
             lastJobs.lastOrNull()?.takeIf { finished || it.isMoving(valid, review) }?.let { return AcceptedProduction(valid, it, finished) }
@@ -175,9 +170,7 @@ class FirstReviews(
         val reused = valid?.takeIf { !finished }
         val script = review.scriptApprovalId ?: approveScript(actor, content, reviewed, traceId)
         states.prepare(channelId, contentId)
-        // 잠그는 순서가 하나가 되게 합성과 장면 작업을 한 번에 넘긴다
-        val replaced = lastJobs.map { it.id } + last?.let { sceneJobs.replacedJobs(it, continued = reused != null) }.orEmpty()
-        jobs.cancelUnfinished(actor.userId, channelId, replaced, traceId)
+        if (last != null) jobs.cancelReplaced(actor.userId, last, continued = reused != null, traceId)
         fun approve(subject: FirstReviewSubject, target: ApprovalTarget) = decisions.append(
             channelId, subject, target.id, target.version, target.hash, ApprovalDecision.APPROVE, notes = null, actor.userId, traceId,
         ).id
@@ -192,7 +185,10 @@ class FirstReviews(
             if (it == last?.approvals) throw ApprovalStaleException()
             store.append(channelId, contentId, review.targets.script.id, it)
         }
-        val job = enqueue(actor, production, round = if (reused != null) lastJobs.size + 1 else 1, review, traceId)
+        val job = jobs.enqueue(
+            actor.userId, production, round = if (reused != null) lastJobs.size + 1 else 1, review.generatedScenes,
+            review.targets.script.version, traceId,
+        )
         val details = mapOf("contentId" to "$contentId", "jobId" to "${job.id}")
         audit.record(AuditEvent(actor.userId, channelId, "FIRST_REVIEW_APPROVED", "PRODUCTION", production.id, traceId, details))
         return AcceptedProduction(production, job, finished = false)
@@ -226,28 +222,6 @@ class FirstReviews(
         return scripts.record(actor, content.channelId, content.id, revision, decision, traceId).id
     }
 
-    private fun enqueue(actor: Actor, production: Production, round: Int, review: ProductionReview, traceId: String): Job {
-        val render = RenderJob(production.id, round)
-        val revision = JobRevision(
-            production.contentId, production.revisionId, review.targets.script.version, production.approvals.script,
-        )
-        val videos = try {
-            sceneJobs.enqueue(actor.userId, production, review.generatedScenes, revision, traceId)
-        } catch (refused: SceneJobsRefusedException) {
-            throw UnprocessableRequestException(refused.problems.reasons())
-        }
-        // 기다릴 영상이 없으면 바로 실행한다. 의존이 없는 WAITING_DEPENDENCY 는 아무도 열지 않는다
-        return jobs.enqueue(
-            actor.userId, NewJob(render.id, production.channelId, JobType.RENDER_FINAL, render.toInput(), traceId, revision),
-            after = videos,
-        )
-    }
-
-    /** 이 제작의 합성 작업. 만든 순서다. */
-    private fun jobsOf(production: Production): List<Job> =
-        generateSequence(1) { it + 1 }.map { jobs.find(production.channelId, RenderJob(production.id, it).id) }.takeWhile { it != null }
-            .filterNotNull().toList()
-
     /** 끝까지 갈 수 있는 합성 작업인지. 막히거나 실패한 작업은 다시 접수하면 새 작업으로 바꾼다. 장면을 기다리는 작업은 그 장면도 본다. */
     private fun Job.isMoving(production: Production, review: ProductionReview): Boolean = when (status) {
         JobStatus.READY, JobStatus.RUNNING, JobStatus.RETRY_WAIT -> true
@@ -255,19 +229,20 @@ class FirstReviews(
         else -> false
     }
 
-    /** 근거, 대본, 주제와 제작을 함께 승인하므로 두 권한이 모두 있어야 한다. */
-    private fun requireApprover(actor: Actor, channelId: UUID) {
-        access.require(actor, channelId, ChannelAction.APPROVE_EVIDENCE)
-        access.require(actor, channelId, ChannelAction.APPROVE_SCRIPT)
-    }
-
     private fun ReviewedTargets.covers(review: ProductionReview): Boolean = review.targets.let {
         topicHash == it.topic.hash && researchRevision == it.evidence.version && evidenceHash == it.evidence.hash &&
             revisionNo == it.script.version && scriptHash == it.script.hash && productionHash == it.production.hash &&
             productionSettingsVersion == review.settingsVersion
     }
-
-    private fun List<ProductionProblem>.reasons(): Map<String, String> =
-        groupBy({ it.sceneNo }, { it.reason }).entries.take(MAX_PROBLEMS)
-            .associate { (sceneNo, reasons) -> (sceneNo?.let { "scenes/$it" } ?: "contentId") to reasons.joinToString(" · ") }
 }
+
+/** 근거, 대본, 주제와 제작을 함께 승인하므로 두 권한이 모두 있어야 한다. */
+internal fun ChannelAccess.requireFirstReviewer(actor: Actor, channelId: UUID) {
+    require(actor, channelId, ChannelAction.APPROVE_EVIDENCE)
+    require(actor, channelId, ChannelAction.APPROVE_SCRIPT)
+}
+
+/** 접수를 거절하는 본문의 이유. 장면마다 하나로 묶는다. */
+internal fun List<ProductionProblem>.reasons(): Map<String, String> =
+    groupBy({ it.sceneNo }, { it.reason }).entries.take(MAX_PROBLEMS)
+        .associate { (sceneNo, reasons) -> (sceneNo?.let { "scenes/$it" } ?: "contentId") to reasons.joinToString(" · ") }

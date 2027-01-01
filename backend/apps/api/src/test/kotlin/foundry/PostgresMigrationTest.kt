@@ -42,7 +42,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
-/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
+/** P0-02 와 V2, V3, V5, V8, V10, V11, V12, V14, V19, V20, V21, V33, V34, V35, V36, V37, V41, V42, V43, V47: 빈 PostgreSQL 에 migration 을 적용하고, 앱을 거치지 않아도 DB 가 잘못된 행을 거절한다. */
 @PostgresApiTest
 class PostgresMigrationTest @Autowired constructor(
     private val jdbc: JdbcClient,
@@ -1077,6 +1077,47 @@ class PostgresMigrationTest @Autowired constructor(
         assertEquals(0, jdbc.count("$schema.approvals WHERE render_id IS NOT NULL"))
     }
 
+    /** V47 은 scene_assets 에 유일 제약을 더한다. 있던 결과가 맞아야 하고, 이전 앱은 새 표를 모른 채 결과를 계속 적는다. */
+    @Test
+    fun `scene results written by the previous version still fit after V47`() = inSchema { schema, migrate ->
+        migrate("43")
+        lateinit var before: SceneResult
+        using(schema) { before = SceneResult() }
+        migrate("47")
+        using(schema) {
+            SceneResult()
+            // 앞 버전이 만든 결과도 다시 쓸 수 있다
+            val next = before.production + mapOf("id" to UUID.randomUUID(), "production_no" to 2, "production_approval_id" to before.approve("PRODUCTION", no = 2))
+            insert("productions", next)
+            insert(
+                "scene_reuses",
+                mapOf(
+                    "production_id" to next["id"], "scene_id" to before.row["scene_id"], "channel_id" to before.channel,
+                    "scene_asset_id" to before.row["id"],
+                ),
+            )
+        }
+        assertEquals(2, jdbc.count("$schema.scene_assets"))
+        assertEquals(1, jdbc.count("$schema.scene_reuses"))
+    }
+
+    /** 접수는 제작을 넣은 뒤 장면의 결과를 읽는다. V47 이 결과를 먼저 잠그면 서로를 기다린다. */
+    @Test
+    fun `V47 does not hold the scene results while it waits for the productions`() = inSchema { schema, migrate ->
+        migrate("43")
+        TestPostgres.connect().use { intake ->
+            intake.autoCommit = false
+            intake.createStatement().execute("LOCK TABLE $schema.productions IN ROW EXCLUSIVE MODE")
+            val migration = CompletableFuture.runAsync { migrate("47") }
+            await().atMost(Duration.ofSeconds(10)).until { intake.blocksAnother() }
+            // 결과를 읽을 때 잡는 잠금이다. migration 이 쥐고 있으면 기다리지 않고 실패한다
+            intake.createStatement().execute("LOCK TABLE $schema.scene_assets IN ACCESS SHARE MODE NOWAIT")
+            intake.commit()
+            migration.join()
+        }
+        assertEquals(0, jdbc.count("$schema.scene_reuses"))
+    }
+
     /** P3-34. 방식을 모르는 이전 앱의 저장이 고른 방식을 지우면 다음 승인이 틀린 방식으로 고정된다. */
     @Test
     fun `settings saved without a voice source do not erase the chosen one`() {
@@ -1849,6 +1890,51 @@ class PostgresMigrationTest @Autowired constructor(
             "revision_id" to revision, "channel_id" to channel, "conversation_id" to conversation["id"],
             "message_id" to answer["id"], "provider" to answer["provider"], "model" to answer["model"],
         )
+    }
+
+    /** 새 채널의 제작 하나와 앱이 만든 첫 장면의 영상. */
+    private inner class SceneResult {
+        val channel = channel()
+        private val topic = topic(channel)
+        private val content = contentRow(channel, topic).also { insert("contents", it) }["id"] as UUID
+        private val revision = revision(channel, content).also {
+            jdbc.sql("UPDATE contents SET current_revision_id = ? WHERE id = ?").params(it, content).update()
+            insertResearch(channel, topic, 1, UUID.randomUUID())
+        }
+        val production: Map<String, Any?> = mapOf(
+            "id" to UUID.randomUUID(), "channel_id" to channel, "content_id" to content, "revision_id" to revision, "production_no" to 1,
+        ) + listOf("TOPIC", "EVIDENCE", "SCRIPT", "PRODUCTION").associate { "${it.lowercase()}_approval_id" to approve(it) }
+
+        /** 이전 앱이 적던 그대로다. */
+        val row: Map<String, Any?>
+
+        init {
+            insert("productions", production)
+            val scene = sceneOf(revision)
+            val job = job(channel) + mapOf(
+                "subject_type" to "REVISION", "subject_id" to revision, "subject_version" to 1, "revision_id" to revision,
+                "script_approval_id" to production["script_approval_id"], "type" to "SCENE_ASSET",
+                "input" to Json("""{"productionId":"${production["id"]}","sceneId":"$scene","step":"VIDEO"}"""),
+            )
+            insert("jobs", job)
+            val file = asset(channel) + mapOf(
+                "source_mode" to "MOCK", "rights_status" to "NOT_PUBLISHABLE", "status" to "READY", "ready_at" to EPOCH,
+            )
+            insert("assets", file)
+            row = mapOf(
+                "id" to UUID.randomUUID(), "channel_id" to channel, "production_id" to production["id"], "scene_id" to scene,
+                "step" to "VIDEO", "job_id" to job["id"], "asset_id" to file["id"], "width" to 720, "height" to 1280,
+            )
+            insert("scene_assets", row)
+        }
+
+        fun approve(kind: String, no: Int = 1): UUID {
+            val column = mapOf("TOPIC" to "approved_topic_id", "EVIDENCE" to "topic_id").getOrDefault(kind, "revision_id")
+            val subject = if (column == "revision_id") revision else topic
+            val row = approvalRow(channel, subject, user()) - "revision_id" + mapOf("kind" to kind, column to subject, "decision_no" to no)
+            insert("approvals", row)
+            return row["id"] as UUID
+        }
     }
 
     /** 첫 revision 에 내린 첫 결정. */

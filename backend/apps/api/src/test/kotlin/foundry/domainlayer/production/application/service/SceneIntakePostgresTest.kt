@@ -42,8 +42,10 @@ import foundry.support.assertError
 import foundry.support.concurrently
 import foundry.support.count
 import foundry.support.json
+import foundry.support.putJob
 import foundry.support.randomKey
 import foundry.support.request
+import foundry.support.sceneJobs
 import foundry.support.scenePromptDraft
 import foundry.support.setContentState
 import foundry.support.startApi
@@ -577,37 +579,11 @@ class SceneIntakePostgresTest @Autowired constructor(
     private fun id(production: Production, scene: Int, step: SceneStep, round: Int = 1) =
         sceneAssetJobId(production.id, mine.scenes[scene], step, round)
 
-    /** 제작의 작업과 상태. 이름은 `장면:단계차례<기다리는 작업` 이고 장면, 단계, 차례 순서다. */
-    private fun graph(production: Production): Map<String, String> {
-        val names = mine.scenes.indices.flatMap { scene ->
-            SceneStep.entries.flatMap { step -> (1..3).map { id(production, scene, step, it) to "$scene:$step$it" } }
-        } + (1..3).map { RenderJob(production.id, it).id to "RENDER$it" }
-        val statuses = jdbc.sql("SELECT id, status FROM jobs WHERE id IN (:ids)").param("ids", names.map { it.first })
-            .query { rs, _ -> rs.getObject("id", UUID::class.java) to rs.getString("status") }.list().toMap()
-        val waits = jdbc.sql("SELECT job_id, depends_on_job_id FROM job_dependencies WHERE job_id IN (:ids)").param("ids", names.map { it.first })
-            .query { rs, _ -> rs.getObject(1, UUID::class.java) to rs.getObject(2, UUID::class.java) }.list().groupBy({ it.first }, { it.second })
-        val byId = names.toMap()
-        return names.filter { it.first in statuses }.associate { (id, name) ->
-            val after = waits[id].orEmpty().map(byId::getValue).sorted()
-            (if (after.isEmpty()) name else "$name<${after.joinToString(",")}") to statuses.getValue(id)
-        }
-    }
+    private fun graph(production: Production): Map<String, String> = jdbc.sceneJobs(mine, production)
 
     private fun String.name() = replace("0:", "").substringBefore('<')
 
-    private fun put(job: UUID, state: String) {
-        val (status, error) = "$state/".split('/')
-        val changed = jdbc.sql(
-            """
-            UPDATE jobs SET status = :status, last_error_code = NULLIF(:error, ''),
-                            lease_token = CASE WHEN :status = 'RUNNING' THEN gen_random_uuid() END,
-                            lease_until = CASE WHEN :status = 'RUNNING' THEN now() + interval '1 minute' END,
-                            worker_id = CASE WHEN :status = 'RUNNING' THEN 'test' END
-            WHERE id = :id
-            """,
-        ).param("status", status).param("error", error).param("id", job).update()
-        assertEquals(1, changed)
-    }
+    private fun put(job: UUID, state: String) = jdbc.putJob(job, state)
 
     /** worker 가 명령을 받아 실행을 시작한 것과 같다. */
     private fun start(job: UUID) {

@@ -125,7 +125,7 @@ class Workflow(
     fun reset() {
         // discovery_runs 가 jobs 를 가리켜 TRUNCATE 는 비어 있어도 거절된다
         val tables = listOf("outbox_events", "inbox_events", "job_attempts", "job_dependencies", "jobs")
-        val results = listOf("renders", "scene_assets", "scene_regenerations", "research_runs")
+        val results = listOf("renders", "scene_reuses", "scene_assets", "scene_regenerations", "research_runs")
         transactions.executeWithoutResult {
             // 앞 시험이 늦게 커밋하는 행까지 기다렸다가 지운다
             jdbc.sql("LOCK TABLE ${(results + tables).joinToString()} IN ACCESS EXCLUSIVE MODE").update()

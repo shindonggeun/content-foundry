@@ -69,6 +69,16 @@ class ContentStateTest {
         }
     }
 
+    /** P3-64. 완성본을 보고 고르는 것이라 합성하는 동안과 업로드를 시작한 뒤에는 받지 않는다. */
+    @Test
+    fun `a scene is made again after the video is finished and before it is uploaded`() {
+        val remade = ContentState.entries.associateWith { it.afterSceneRemake() }.filterValues { it != null }
+        assertEquals(
+            listOf("ASSETS_PENDING", "REVIEW_REQUIRED", "APPROVED").associateWith { "RENDER_READY" },
+            remade.entries.associate { "${it.key}" to "${it.value}" },
+        )
+    }
+
     @Test
     fun `script is decided only while it waits for the review`() {
         val decided = ContentState.entries.associateWith { state ->

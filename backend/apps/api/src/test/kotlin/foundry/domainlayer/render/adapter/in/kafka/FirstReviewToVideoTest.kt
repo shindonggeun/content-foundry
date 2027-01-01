@@ -170,12 +170,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
             }
         }
         assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
-        val made = workflow.jdbc.sql(
-            """
-            SELECT a.asset_id FROM scene_assets a JOIN renders r ON r.production_id = a.production_id
-            WHERE r.job_id = ? AND a.scene_id = ? AND a.step = 'VIDEO'
-            """,
-        ).params(job, reviewed.scenes[1]).query(UUID::class.java).single()
+        val made = made(job, reviewed.scenes[1]).single()
         assertEquals((voices + linked + made).toSet(), inputs(job))
         assertEquals(listOf("SETTLED", "SETTLED"), account.states())
         assertEquals(3, workflow.jdbc.count("job_attempts a JOIN jobs j ON j.id = a.job_id WHERE j.channel_id = ?", workflow.channel))
@@ -191,6 +186,69 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         assertEquals("WAITING_DEPENDENCY", status(api, session, again))
         assertEquals(4, workflow.jdbc.count("jobs WHERE channel_id = ? AND type = 'SCENE_ASSET'", workflow.channel))
     }
+
+    /** 완성본에서 고른 장면만 다시 만든다(P3-64). 고르지 않은 장면은 새로 사지 않고 앞 완성본의 파일이 그대로 들어간다. */
+    @Test
+    fun `a scene chosen from the video is made again and the other keeps its file`() = startWorkflowApi(
+        "FIRST_REVIEW_ACCEPT=true", "FIRST_REVIEW_GENERATE=true", *TestMinio.settings.toTypedArray(),
+    ) { api ->
+        val account = TestAccount(workflow.jdbc, model = "fake").apply {
+            leaveAlone()
+            price(UsageUnit.SECONDS, capability = Capability.VIDEO)
+            listOf(UsageUnit.IMAGES, UsageUnit.SECONDS).forEach { pool("100", unit = it, at = Instant.now()) }
+        }
+        val narration = AppNarration(beans, actor, workflow.channel)
+        reviewed = ReviewedProduction(beans, actor, workflow.channel, scenePromptDraft(), voiceChecked = false)
+        reviewed.scenes.forEach(reviewed::unlink)
+        val voices = narration.speak(narration.plan(reviewed.revision.id)).toSet()
+        voices.forEach { upload(it, "wav", "audio/wav", NARRATION_WAV) }
+
+        val session = user.openSession(api.apiPort)
+        val first = accept(api, session)
+        val screen = FinalVideoScreen(api.apiPort, workflow.jdbc, reviewed, session)
+        startRole(env, "orchestrator", *FAST).use {
+            startWorker(fakeRender(), "--WORKER_TYPES=RENDER_FINAL").use {
+                startRole(env, "worker", *STORAGE, "--WORKER_TYPES=SCENE_ASSET", provider = FakeProvider()).use {
+                    eventually { status(api, session, first) == "SUCCEEDED" }
+                    val seen = screen.read()["video"]
+                    val response = request(
+                        api.apiPort, "POST", "/api/v1/contents/${reviewed.content}/scene-remakes", *session.headers, "Idempotency-Key", randomKey(),
+                        body = """{"productionId":"${seen["productionId"].asString()}","sceneId":"${reviewed.scenes[1]}"}""",
+                    ).json("AcceptedProduction", 202)
+                    val second = UUID.fromString(response["jobId"].asString())
+                    eventually { status(api, session, second) == "SUCCEEDED" }
+
+                    val (kept, replaced) = reviewed.scenes.map { made(first, it).single() }
+                    assertEquals(emptyList<UUID>(), made(second, reviewed.scenes[0]))
+                    val renewed = made(second, reviewed.scenes[1]).single()
+                    assertNotEquals(replaced, renewed)
+                    assertEquals(voices + kept + replaced, inputs(first))
+                    assertEquals(voices + kept + renewed, inputs(second))
+                    val video = screen.read()["video"]
+                    assertEquals("$second" to 2, renderJob(video["renderId"].asString()) to video["productionNo"].asInt())
+                    assertNotEquals(seen["assetId"], video["assetId"])
+                }
+            }
+        }
+        assertEquals("REVIEW_REQUIRED", get(api, session, "/api/v1/contents/${reviewed.content}")["state"].asString())
+        // 처음의 두 장면과 고른 장면의 그림과 영상만 샀다
+        assertEquals(List(6) { "SETTLED" }, account.states())
+        // 다시 쓴 장면도 만든 장면과 똑같이 시험용이라고 막는다
+        val problems = screen.problems().filter { "앱이 시험용으로 만든 장면 영상" in it["reason"].asString() }
+        assertEquals(listOf(1, 2), problems.map { it["sceneNo"].asInt() })
+        assertTrue(screen.problems().none { "바뀌었습니다" in it["reason"].asString() })
+    }
+
+    /** 합성 작업 [job] 의 제작이 그 장면에 만든 영상. */
+    private fun made(job: UUID, scene: UUID): List<UUID> = workflow.jdbc.sql(
+        """
+        SELECT a.asset_id FROM scene_assets a JOIN renders r ON r.production_id = a.production_id
+        WHERE r.job_id = ? AND a.scene_id = ? AND a.step = 'VIDEO'
+        """,
+    ).params(job, scene).query(UUID::class.java).list().filterNotNull()
+
+    private fun renderJob(render: String): String =
+        "${workflow.jdbc.sql("SELECT job_id FROM renders WHERE id = ?::uuid").param(render).query(UUID::class.java).single()}"
 
     /** 완성본에 넣은 파일. */
     private fun inputs(job: UUID): Set<UUID> = workflow.jdbc.sql(

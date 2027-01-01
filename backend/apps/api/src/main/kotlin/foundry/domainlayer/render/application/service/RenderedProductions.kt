@@ -13,8 +13,9 @@ import java.util.UUID
 class RenderedProductions(private val timelines: ProductionTimelines, private val renders: RenderStore) : ProductionRendering {
     override fun findProblems(
         channelId: UUID, scenes: List<ProductionScene>, captionPresetId: String, narrationTrackId: UUID?, maxGeneratedMs: Int?,
+        reused: Map<UUID, UUID>,
     ): List<ProductionProblem> = try {
-        timelines.build(channelId, scenes, captionPresetId, narrationTrackId, maxGeneratedMs = maxGeneratedMs)
+        timelines.build(channelId, scenes, captionPresetId, narrationTrackId, generated = reused, maxGeneratedMs)
         emptyList()
     } catch (rejected: TimelineRejectedException) {
         rejected.problems.map { ProductionProblem(it.sceneNo, it.reason) }

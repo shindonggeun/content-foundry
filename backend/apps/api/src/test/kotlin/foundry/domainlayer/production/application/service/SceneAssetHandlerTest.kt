@@ -168,6 +168,23 @@ class SceneAssetHandlerTest @Autowired constructor(
         assertOne(VIDEO)
     }
 
+    /** P3-64. 이전 API 는 다시 쓰는 장면에도 작업을 넣는다. 결과 없이 끝내면 이전 worker 가 합성할 영상이 없다. */
+    @Test
+    fun `a job for a scene that reuses a video makes its own`() {
+        val provider = Counting()
+        listOf(IMAGE, VIDEO).forEach { assertEquals("SUCCEEDED", Work(it).run(handler(provider))) }
+        val scene = reviewed.scenes[0]
+        val reused = mapOf(scene to assetId(VIDEO))
+        production = reviewed.start()
+        transactions.executeWithoutResult { scenes.insertReuses(production, reused) }
+        assertEquals(reused, productions.findGeneratedVideos(production))
+
+        listOf(IMAGE, VIDEO).forEach { assertEquals("SUCCEEDED", Work(it).run(handler(provider))) }
+        assertEquals(4, provider.sent.size)
+        assertOne(IMAGE)
+        assertEquals(mapOf(scene to assertOne(VIDEO)["asset_id"]), productions.findGeneratedVideos(production))
+    }
+
     /** 앞 제작의 것이 돼도 지우지 않는다. */
     @Test
     fun `a generated file cannot be deleted`() {

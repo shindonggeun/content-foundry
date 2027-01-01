@@ -30,6 +30,7 @@ class AssetReferenceCatalogPostgresTest @Autowired constructor(private val jdbc:
         "scene_videos.audio_asset_id" to "asset_id 와 같을 때만 뜻이 있다(V36). 다르면 옛 파일의 기록이다",
         "scene_videos.voice_checked_asset_id" to "audio_asset_id 와 같다(V36)",
         "asset_deletions.asset_id" to "이미 삭제한 파일의 정리 기록이다(V38)",
+        "scene_reuses.scene_asset_id" to "파일이 아니라 scene_assets 의 행이다(V47). 그 행의 asset_id 가 파일을 붙잡고, 행은 지울 수 없다",
     )
 
     @Test
