@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { expectNoOverflow } from './support';
+import { expectNoOverflow, fulfillWav } from './support';
 
 const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
 const [contentId, channelId, topicId, userId, revisionId, evidenceId, other, ...ids] = Array.from({ length: 20 }, () => randomUUID());
@@ -13,11 +13,18 @@ const scenes = [1, 2, 3].map((seq) => ({
   caption: seq === 3 ? long : `자막 ${seq}`, imagePrompt: null, videoPrompt: `영상 설명 ${long}`, claims: [],
 }));
 const LABEL = '1차 확인 승인하고 제작 시작';
+const voiceIds: string[] = Array.from({ length: 5 }, () => randomUUID());
+const lineOf = (lineNo: number, seq: number, assetId = voiceIds[lineNo - 1]!) => ({
+  lineNo, sceneId: `scene-${seq}`, displayText: `자막 줄 ${lineNo}`, narrationText: `자막 줄 ${lineNo}`, spokenText: lineNo === 2 ? `자막 줄 이 ${long}` : `자막 줄 ${lineNo}`,
+  audio: { assetId, durationMs: 400 },
+});
 
 /** 접수를 서버처럼 한다. lost 는 저장한 뒤 응답을 잃은 것이고, off 는 접수를 켜지 않은 것, stopped 는 제작을 멈춘 것이다. */
 async function open(page: Page) {
   const server = {
     state: 'AWAITING_SCRIPT_REVIEW', clips: ids.slice(0, 3), production: hash('d'), approved: false, jobs: [] as { jobId: string; status: string; [name: string]: unknown }[], off: false, stopped: false, lost: false,
+    /** 있으면 앱 음성을 쓰는 제작이다. 대본은 이미 승인했다. */
+    lines: null as ReturnType<typeof lineOf>[] | null, track: randomUUID(), seconds: 0.4,
     broken: '', valid: true, problems: [] as { sceneNo: number | null; reason: string }[], rejections: [] as string[],
   };
   const sent: { key: string | undefined; body: Record<string, unknown> }[] = [];
@@ -30,7 +37,9 @@ async function open(page: Page) {
     const path = new URL(request.url()).pathname.slice('/api/v1'.length);
     const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: '처리할 수 없습니다', details: [], traceId: 'test' } });
     const asset = /^\/assets\/([^/]+)\/content$/.exec(path)?.[1];
-    if (asset) return asset === server.broken ? fail(503, 'STORAGE_UNAVAILABLE') : route.fulfill({ contentType: 'video/mp4', body: mp4 });
+    if (asset === server.broken) return fail(503, 'STORAGE_UNAVAILABLE');
+    if (asset && voiceIds.includes(asset)) return fulfillWav(route, server.seconds);
+    if (asset) return route.fulfill({ contentType: 'video/mp4', body: mp4 });
     if (path === '/auth/session') return route.fulfill({ json: {
       user: { userId, loginId: 'tester', admin: false }, mfa: { enrolled: false, pending: false, verifiedAt: null },
       csrfToken: 'b'.repeat(64), expiresAt: '2099-01-01T00:00:00Z',
@@ -47,19 +56,21 @@ async function open(page: Page) {
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
       revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
     if (path === `/contents/${contentId}/first-review`) return route.fulfill({ json: {
-      topic: { ...target(topicId, 1, hash('a')), title: `한글은 누가 만들었나 ${long}`, brief: `글자를 만든 사람을 다룹니다.\n${long}` }, evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c')),
-      production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
+      topic: { ...target(topicId, 1, hash('a')), title: `한글은 누가 만들었나 ${long}`, brief: `글자를 만든 사람을 다룹니다.\n${long}` }, evidence: target(topicId, 4, hash('b'), true), script: target(revisionId, 3, hash('c'), server.approved || !!server.lines),
+      production: target(revisionId, 3, server.production), productionSettingsVersion: 7, voiceSource: server.lines ? 'APP_SPEECH' : 'SCENE_VIDEO', captionPresetId: 'caption-bold-01',
       scenes: scenes.map(({ sceneId, seq }, index) => ({
         sceneId, sceneNo: seq, assetId: server.clips[index], voiceChecked: true, tool: index ? 'MUSE' : 'GOOGLE_FLOW', visibleWatermark: index === 0, willGenerate: false })),
-      problems: server.problems, narrationTrackId: null, lastScriptDecisionId: server.approved ? evidenceId : server.rejections[0] ?? null, acceptanceEnabled: !server.off,
+      problems: server.problems, narrationTrackId: server.lines && server.track, lastScriptDecisionId: server.approved || server.lines ? evidenceId : server.rejections[0] ?? null, acceptanceEnabled: !server.off,
       currentProduction: server.jobs[0] ? { productionId: other, productionNo: 1, valid: server.valid, finished: false, jobId: server.jobs[0].jobId, jobStatus: server.jobs[0].status, scenes: [] } : null,
     } });
+    if (path === `/revisions/${revisionId}/narration-plan`) return route.fulfill({ json: {
+      revisionId, approved: true, voiceSource: 'APP_SPEECH', voiceId: 'fake-ko', dictionaryVersion: 1, trackId: server.track, problems: [], lines: server.lines } });
     if (path === `/revisions/${revisionId}/script-approvals`) return route.fulfill({ json: { effectiveApprovalId: null, reapproval: null, items: server.rejections.map((approvalId, index) => (
       { approvalId, subjectId: revisionId, subjectVersion: 3, subjectHash: hash('c'), decision: 'REJECT', decidedAt: at, notes: `반려 ${server.rejections.length - index}번 ${long}` })) } });
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
       const body = request.postDataJSON();
       sent.push({ key: request.headers()['idempotency-key'], body });
-      if (body.productionHash !== server.production || (!server.approved && body.lastScriptDecisionId !== (server.rejections[0] ?? null))) return fail(409, 'APPROVAL_STALE');
+      if (body.productionHash !== server.production || (!server.approved && !server.lines && body.lastScriptDecisionId !== (server.rejections[0] ?? null))) return fail(409, 'APPROVAL_STALE');
       if (server.off || server.stopped) return fail(409, 'JOB_STATE_CONFLICT');
       const jobId = randomUUID();
       server.jobs.unshift({ jobId, channelId, topicId: null, contentId, revisionId, subjectType: 'REVISION', type: 'RENDER_FINAL', status: 'READY',
@@ -250,5 +261,121 @@ for (const width of [360, 1280]) {
     await expect(scene.getByRole('link', { name: '장면 영상 만들기에서 고치기' })).toBeVisible();
     await expect(approve(page)).toHaveCount(0);
     await fits(page);
+  });
+
+  test(`앱 음성을 모두 끝까지 듣고 승인하고, 그사이 바뀐 줄은 다시 듣는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, sent } = await open(page);
+    Object.assign(server, { state: 'ASSETS_PENDING', lines: [lineOf(1, 1), lineOf(2, 1), lineOf(3, 3)] });
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    await expect(area(page)).toContainText('남은 줄이 3개입니다');
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+    await area(page).getByRole('link', { name: '장면 1의 1번째 줄' }).click();
+    await expect(page.locator('#line-1')).toBeInViewport();
+    await expect(page.locator('#line-1')).toBeFocused();
+    const bar = page.getByRole('group', { name: '앱 음성 듣기' });
+    const start = bar.getByRole('button');
+    await expect(start).toBeInViewport({ ratio: 1 });
+    // 붙어 있는 막대가 장면 목록에서 초점을 받은 것을 가리지 않는다
+    const list = page.locator('#scene-1, #scene-2, #scene-3').locator('a, button, summary, video, input');
+    for (const item of await list.all()) {
+      await item.focus();
+      const [box, over] = [(await item.boundingBox())!, (await bar.boundingBox())!];
+      expect(box.y + box.height).toBeLessThanOrEqual(over.y);
+    }
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(bar).toHaveCSS('position', 'static');
+    await page.setViewportSize({ width, height: 740 });
+    await start.click();
+    await expect(bar).toContainText('3줄 가운데 3줄을 들었습니다');
+    await expect(page.locator('#line-3')).toHaveAttribute('aria-current', 'true');
+    await fits(page);
+
+    await approve(page).click();
+    Object.assign(server, { track: randomUUID(), production: hash('e'), lines: [lineOf(1, 1), lineOf(2, 1), lineOf(3, 3, voiceIds[3])] });
+    await approve(page).click();
+    await expect(result(page)).toContainText('바뀐 것: 앱 음성.');
+    const seen = page.getByRole('checkbox', { name: /^바뀐 내용을 모두 확인했습니다/ });
+    await expect(seen).toBeDisabled();
+    await fits(page);
+    await area(page).getByRole('link', { name: '장면 3의 1번째 줄' }).click();
+    await page.getByRole('button', { name: '장면 3의 1번째 줄 듣기' }).click();
+    await expect(bar).toContainText('3줄 가운데 3줄을 들었습니다');
+    await seen.click();
+    await approve(page).click();
+    await approve(page).click();
+    await expect(result(page)).toHaveText('제작 1번이 접수돼 있습니다.');
+    expect(sent.map(({ body }) => body)).toEqual([{ ...BODY, productionHash: hash('e'), lastScriptDecisionId: evidenceId }]);
+  });
+
+  test(`장면의 영상과 앱 음성은 하나씩만 울리고, 같은 파일의 다음 줄은 처음부터 들려준다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server } = await open(page);
+    Object.assign(server, { state: 'ASSETS_PENDING', lines: [lineOf(1, 1), lineOf(2, 1, voiceIds[0])] });
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const bar = page.getByRole('group', { name: '앱 음성 듣기' });
+    await bar.getByRole('button', { name: '처음부터 듣기' }).click();
+    await expect(bar).toContainText('2줄 가운데 2줄을 들었습니다');
+    server.seconds = 30;
+    await bar.getByRole('button', { name: '처음부터 다시 듣기' }).click();
+    const paused = () => page.locator('audio, video').evaluateAll((all) => all.map((media) => (media as HTMLMediaElement).paused));
+    await expect.poll(paused).toEqual([true, true, true, false]);
+    // 영상의 정보만 다시 읽는 것은 음성을 멈추지 않는다
+    const video = page.getByLabel('장면 1 영상');
+    await video.evaluate((media: HTMLVideoElement) => new Promise((done) => {
+      media.addEventListener('loadedmetadata', done, { once: true });
+      media.load();
+    }));
+    expect(await paused()).toEqual([true, true, true, false]);
+    for (const [seq, now] of [[1, [false, true, true, true]], [2, [true, false, true, true]]] as const) {
+      await page.getByLabel(`장면 ${seq} 영상`).evaluate((media: HTMLVideoElement) => {
+        media.loop = true;
+        void media.play();
+      });
+      await expect.poll(paused).toEqual(now);
+    }
+    await bar.getByRole('button').click();
+    await expect.poll(paused).toEqual([true, true, true, false]);
+    const at = () => bar.locator('audio').evaluate((media: HTMLAudioElement) => media.currentTime);
+    await bar.locator('audio').evaluate((media: HTMLAudioElement) => void (media.currentTime = 20));
+    await page.getByRole('button', { name: '장면 1의 1번째 줄 듣기' }).click();
+    expect(await at()).toBeGreaterThanOrEqual(20);
+    await page.getByRole('button', { name: '장면 1의 2번째 줄 듣기' }).click();
+    expect(await at()).toBeLessThan(5);
+  });
+
+  test(`앱 음성을 재생하지 못하거나 건너뛰면 승인을 열지 않는다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server } = await open(page);
+    Object.assign(server, { state: 'ASSETS_PENDING', lines: [lineOf(1, 1), lineOf(2, 2)], broken: voiceIds[1] });
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const bar = page.getByRole('group', { name: '앱 음성 듣기' });
+    await bar.getByRole('button', { name: '처음부터 듣기' }).click();
+    await expect(bar).toContainText('이 줄을 재생하지 못했습니다');
+    await bar.getByRole('link', { name: '장면 2의 1번째 줄' }).click();
+    await expect(page.locator('#line-2')).toContainText('파일 저장소를 쓸 수 없습니다');
+    await expect(bar).toContainText('2줄 가운데 1줄을 들었습니다');
+    await expect(area(page)).toContainText('재생하지 못한 줄이 1개입니다');
+    await expect(approve(page)).toHaveCount(0);
+    await fits(page);
+    // 끝나기 전에 탐색할 수 있게 길게 만든다
+    Object.assign(server, { broken: '', seconds: 30 });
+    await page.getByRole('button', { name: '장면 2의 1번째 줄 다시 열기' }).click();
+    const audio = page.getByLabel('장면 2의 1번째 줄 음성');
+    await expect.poll(() => audio.evaluate((media: HTMLAudioElement) => media.currentTime)).toBeGreaterThan(0);
+    await audio.evaluate((media: HTMLAudioElement) => void (media.currentTime = media.duration));
+    await expect(bar).toContainText('건너뛴 부분이 있어 들은 것으로 세지 않았습니다');
+    await expect(bar).toContainText('2줄 가운데 1줄을 들었습니다');
+    await expect(approve(page)).toHaveCount(0);
+    // 받다가 끊긴 파일은 끝까지 재생해도 서버가 잰 길이보다 짧다
+    server.seconds = 0.2;
+    await bar.getByRole('button', { name: '이어서 듣기' }).click();
+    await expect(bar).toContainText('이 줄을 재생하지 못했습니다');
+    await expect(page.locator('#line-2')).toContainText('받다가 끊겼거나');
+    server.seconds = 0.4;
+    await bar.getByRole('button', { name: '이어서 듣기' }).click();
+    await expect(bar).toContainText('2줄 가운데 2줄을 들었습니다');
+    await expect(approve(page)).toBeVisible();
   });
 }

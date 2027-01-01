@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { expect, type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 
 export const loginId = required('E2E_LOGIN_ID');
 export const password = required('E2E_PASSWORD');
@@ -54,6 +54,29 @@ export async function fakeClock(page: Page) {
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.clock.fastForward(ms);
   };
+}
+
+/** 8kHz 모노 16비트 WAV. 브라우저가 실제로 끝까지 재생한다. */
+function wav(seconds: number) {
+  const size = seconds * 16000;
+  const file = Buffer.alloc(44 + size);
+  file.write('RIFF', 0);
+  file.writeUInt32LE(36 + size, 4);
+  file.write('WAVEfmt ', 8);
+  [[16, 4], [1, 2], [1, 2], [8000, 4], [16000, 4], [2, 2], [16, 2]].reduce((at, [value, bytes]) => file.writeUIntLE(value!, at, bytes!), 16);
+  file.write('data', 36);
+  file.writeUInt32LE(size, 40);
+  for (let n = 0; n < size / 2; n++) file.writeInt16LE(Math.round(8000 * Math.sin(n / 3)), 44 + n * 2);
+  return file;
+}
+
+/** 줄 음성의 파일로 답한다. 구간으로 답하지 않으면 브라우저가 탐색하지 못한다. */
+export function fulfillWav(route: Route, seconds: number) {
+  const [file, from] = [wav(seconds), Number(/^bytes=(\d+)/.exec(route.request().headers().range ?? '')?.[1] ?? 0)];
+  return route.fulfill({
+    status: 206, contentType: 'audio/wav', body: file.subarray(from),
+    headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${from}-${file.length - 1}/${file.length}` },
+  });
 }
 
 export async function submitChannel(page: Page, slug: string) {

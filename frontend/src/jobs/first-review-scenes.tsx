@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { assetContentPath, checkAssetContent } from '@/api/client';
 import type { Scene } from '@/api/contents';
 import type { FirstReview } from '@/api/first-review';
@@ -10,10 +10,10 @@ import { Meta } from '@/components/meta';
 import { openFile, seconds } from '@/components/sound-parts';
 import { alertBox, button, dangerBadge, rows } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
-import { sceneChanged, type Target } from './first-review-data';
+import { continues, sceneChanged, scenesOf, type Target } from './first-review-data';
 
 type ReviewScene = FirstReview['scenes'][number];
-/** 장면에 연결한 영상마다 이 화면에서 있었던 일. broken 은 재생하지 못한 것, vouched 는 사람이 다른 방법으로 봤다고 표시한 것이다. */
+/** 장면에 연결한 영상과 앱 음성의 줄마다 이 화면에서 있었던 일. played 는 영상이면 재생을 시작한 것, 줄이면 끝까지 들은 것이다. broken 은 재생하지 못한 것, vouched 는 사람이 영상을 다른 방법으로 봤다고 표시한 것이다. */
 export type Clip = { broken?: boolean; played?: boolean; vouched?: boolean };
 export type Clips = Record<string, Clip>;
 /** 같은 영상이라도 다른 장면으로 옮기면 그 장면에서 다시 본다. */
@@ -24,18 +24,27 @@ const TOOLS: Record<string, string> = { MUSE: 'Muse', GOOGLE_FLOW: 'Google Flow'
 type Props = {
   target: Target;
   contentId: string;
+  /** 지금 다시 접수할 것이 없다. */
+  accepted: boolean;
   changes: string[];
   clips: Clips;
   onClip: (key: string, clip: Clip) => void;
+  /** 그 장면에서 앱이 읽는 줄. */
+  children: (sceneId: string) => ReactNode;
+  /** 화면 아래에 듣기 막대가 붙는다. 초점을 받는 것이 막대에 가리지 않게 한다. */
+  barred: boolean;
 };
 
 /** 대본의 모든 장면. 승인할 영상을 그 장면의 글 옆에서 재생한다. */
-export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip }: Props) {
+export function ReviewScenes({ target: { review, revision }, contentId, accepted, changes, clips, onClip, children, barred }: Props) {
+  // 다시 접수해도 이 제작을 잇는다. 앱이 벌써 만든 장면이 있을 수 있고, 서버가 장면 만들기를 끄면 willGenerate 가 false 다
+  const made = accepted || continues(review) ? scenesOf(review.currentProduction!) ?? [] : null;
   return (
-    <ol className={rows}>
+    <ol className={`${rows} ${barred ? '[@media(min-height:501px)]:[&_:is(a,button,summary,video,input)]:scroll-mb-64' : ''}`}>
       {review.scenes.map((scene, index) => {
-        const { sceneId, sceneNo, assetId, tool, visibleWatermark, voiceChecked } = scene;
-        const reasons = review.problems.filter((problem) => problem.sceneNo === sceneNo);
+        const { sceneId, sceneNo, assetId, tool, visibleWatermark, voiceChecked, willGenerate } = scene;
+        const byApp = willGenerate || !!made?.some((mine) => mine.sceneNo === sceneNo);
+        const reasons = accepted ? [] : review.problems.filter((problem) => problem.sceneNo === sceneNo);
         return (
           <li key={sceneId} id={`scene-${sceneNo}`} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-3 py-5 wrap-anywhere">
             <h3 className="flex flex-wrap items-baseline gap-2 font-semibold">
@@ -43,7 +52,12 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
               {sceneChanged(changes, sceneNo) && <span className={dangerBadge}>바뀜</span>}
             </h3>
             <div className="flex flex-col gap-3 sm:grid sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-5">
-              {assetId === null ? <p>연결한 영상이 없습니다.</p> : (
+              {assetId === null ? (!byApp ? <p>연결한 영상이 없습니다.</p> : made ? <p>앱이 그림을 만들고, 그 그림으로 영상을 만드는 장면입니다.</p> : (
+                <div>
+                  <p>접수하면 앱이 그림을 만들고, 그 그림으로 이 장면의 영상을 만듭니다.</p>
+                  <Link href={`/scene-videos?id=${contentId}`} className={openFile}>영상을 직접 연결하기</Link>
+                </div>
+              )) : (
                 <figure className="flex min-w-0 flex-col gap-2">
                   <SceneClip key={assetId} sceneNo={sceneNo} assetId={assetId} clip={clips[clipKey(scene)] ?? {}} onClip={(clip) => onClip(clipKey(scene), clip)} />
                   <figcaption>
@@ -55,12 +69,12 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
                   </figcaption>
                 </figure>
               )}
-              <SceneText scene={revision.scenes[index]!} />
+              <SceneText scene={revision.scenes[index]!} open={byApp}>{children(sceneId)}</SceneText>
             </div>
             {reasons.length > 0 && (
               <div className={alertBox}>
                 <ul className="list-disc pl-5">{reasons.map(({ reason }) => <li key={reason}>{reason}</li>)}</ul>
-                <Link href={`/scene-videos?id=${contentId}`} className={openFile}>장면 영상 만들기에서 고치기</Link>
+                <Link href={`/scene-videos?id=${contentId}`} className={openFile}>{review.voiceSource === 'APP_SPEECH' && '영상이 이유이면 '}장면 영상 만들기에서 고치기</Link>
               </div>
             )}
           </li>
@@ -70,7 +84,8 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
   );
 }
 
-function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt } }: { scene: Scene }) {
+/** open 이면 앱이 프롬프트로 만들 장면이라, 무엇을 만들지 바로 보인다. */
+function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt }, open, children }: { scene: Scene; open: boolean; children: ReactNode }) {
   const list = (texts: [string, string | null][]) => (
     <dl className="flex flex-col gap-3">
       {texts.map(([name, text]) => (
@@ -81,15 +96,17 @@ function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt } }: 
       ))}
     </dl>
   );
+  const prompts: [string, string | null][] = [['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]];
   return (
     <div className="min-w-0">
-      {list([['내레이션', narration], ['자막', caption]])}
-      {(imagePrompt || videoPrompt) && (
+      {list([['내레이션', narration], ['자막', caption], ...(open ? prompts : [])])}
+      {!open && (imagePrompt || videoPrompt) && (
         <details>
           <summary className="min-h-11 cursor-pointer py-3 text-sm text-muted underline">이미지와 영상 프롬프트</summary>
-          {list([['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]])}
+          {list(prompts)}
         </details>
       )}
+      {children}
     </div>
   );
 }

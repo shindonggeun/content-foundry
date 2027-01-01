@@ -6,14 +6,16 @@ import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { newKey } from '@/api/client';
 import { actionLabels, blockReason, denied, getJob, jobActions, submitJob, type Job, type JobAction } from '@/api/jobs';
-import { MOVING, readFirstReview } from '@/jobs/first-review-data';
+import { lastJobOf, MOVING, readFirstReview } from '@/jobs/first-review-data';
 import { jobName, statuses, useProgress } from '@/jobs/progress';
 import { RenderProgress } from '@/jobs/render-progress';
+import { SceneProgress, useLiveScenes } from '@/jobs/scene-progress';
 import { useSession } from '@/session/auth-gate';
 import { UUID } from './asset-view';
 import { ConfirmedAction } from './confirmed-action';
 import { ErrorNotice } from './error-notice';
 import { localTime } from './file-parts';
+import { recoverFocus } from './focus';
 import { Facts } from './sound-parts';
 import { button, heading, row, rows, sectionHeading } from './styles';
 
@@ -114,6 +116,7 @@ function Loaded({ id }: { id: string }) {
           </li>
         ))}
       </ol>
+      {job.type === 'SCENE_ASSET' && <Link href={`/contents/first-review?id=${contentId}#approval`} className={button}>1차 확인에서 장면의 진행 보기</Link>}
       {contentId && <Link href={`/contents/view?id=${contentId}`} className={button}>콘텐츠와 대본 검수</Link>}
       <Link href={`/channels/jobs?id=${job.channelId}`} className={button}>이 채널의 작업</Link>
     </>
@@ -123,7 +126,8 @@ function Loaded({ id }: { id: string }) {
 /** 완성본이 있는지, 뒤에 새 작업이 있는지는 작업의 응답에 없다. 여러 번 묻지 않게 작업의 상태나 콘텐츠의 버전이 바뀔 때만 읽는다. */
 function Render({ job, contentId, stale, version }: { job: Job; contentId: string; stale: boolean; version: number | undefined }) {
   const { user } = useSession();
-  const { data, isPending, isPlaceholderData, refetch } = useQuery({
+  const root = useRef<HTMLDivElement>(null);
+  const { data, dataUpdatedAt, error, isPending, isPlaceholderData, refetch } = useQuery({
     queryKey: ['render-fit', user.userId, job.jobId, job.status, job.dispatchGeneration],
     queryFn: ({ signal }) => readFirstReview(contentId, signal),
     enabled: ({ state }) => !denied(state.error),
@@ -136,5 +140,22 @@ function Render({ job, contentId, stale, version }: { job: Job; contentId: strin
   }, [behind, version, refetch]);
   // 진행 중에는 앞에서 읽은 것을 두어 할 일이 사라졌다 나타나지 않게 한다. 끝났으면 앞의 것으로 말하지 않는다
   const reading = isPending || (isPlaceholderData && !MOVING.includes(job.status));
-  return <RenderProgress job={job} read={reading ? undefined : data ?? null} stale={stale} onJobPage />;
+  const latest = !reading && !!data && lastJobOf(data) === job.jobId;
+  const { read, unread } = useLiveScenes(reading ? undefined : data ?? null, dataUpdatedAt, !latest, () => void refetch());
+  const failed = latest && error;
+  return (
+    <div ref={root} tabIndex={-1} className="flex flex-col gap-5">
+      {failed && (
+        <ErrorNotice error={failed}>
+          <p>1차 확인의 내용을 다시 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.</p>
+          <button type="button" className={button}
+            onClick={() => void refetch().then((result) => !result.error && recoverFocus(root.current, root.current, { preventScroll: true }))}>
+            다시 읽기
+          </button>
+        </ErrorNotice>
+      )}
+      <RenderProgress job={job} read={read} stale={stale || (unread && !failed)} onJobPage />
+      {latest && <SceneProgress read={read!} />}
+    </div>
+  );
 }
