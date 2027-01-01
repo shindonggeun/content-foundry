@@ -26,7 +26,8 @@ export const stillApproved = ({ video, lastDecision, problems }: FinalReview) =>
 /** 사람이 본 것. 이름마다 견줘 달라진 것을 그 이름으로 알린다. */
 export type Seen = Record<string, unknown>;
 const VIDEO = '완성본';
-const RIGHTS = '완성본에 든 영상이나 소리의 권리';
+/** 완성본은 그대로인데 해시를 바꾸는 것. 기한이 지났거나 공개할 수 없게 된 것은 승인할 수 없는 이유로 온다. */
+export const RIGHTS = '완성본에 넣은 음악이나 효과음의 권리 기록';
 const PROBLEMS = '승인할 수 없는 이유';
 
 export const seenOf = ({ content, review }: Read): Seen | null => review && {
@@ -60,7 +61,7 @@ export type Sent = {
   read: Read;
   /** null 이면 응답을 잃어 저장됐는지 모른다. */
   approvalId: string | null;
-  /** 이 결정으로 바뀐 것을 화면이 받아들였다. */
+  /** 이 결정이 저장된 것을 조회에서 봤다. */
   settled: boolean;
 };
 
@@ -77,8 +78,10 @@ export function resultOf(sent: Sent | null, read: Read, failed: boolean) {
   const reread = read !== sent.read;
   const found = decidedAfter(sent, read);
   if (approvalId !== null) {
-    if (reread) return found?.approvalId === approvalId ? `제작 ${productionNo}번의 완성본을 ${NAMES[decision]}했습니다.` : null;
-    return `제작 ${productionNo}번의 완성본을 ${NAMES[decision]}했습니다. ${failed ? '지금 상태는 읽지 못했습니다.' : '지금 상태를 다시 읽고 있습니다.'}`;
+    // 저장됐다는 답을 받았으니 그사이 완성본이나 서버가 바뀌어 조회에 보이지 않아도 저장된 것이다
+    const done = `제작 ${productionNo}번의 완성본을 ${NAMES[decision]}했습니다.`;
+    if (!reread) return `${done} ${failed ? '지금 상태는 읽지 못했습니다.' : '지금 상태를 다시 읽고 있습니다.'}`;
+    return found && found.approvalId !== approvalId ? `${done} 그 뒤에 다른 결정(${NAMES[found.decision]})이 저장돼, 지금은 그 결정이 마지막입니다.` : done;
   }
   if (!reread) {
     return failed ? '응답을 받지 못했고 지금 상태도 읽지 못해, 보낸 결정이 저장됐는지 알 수 없습니다.'

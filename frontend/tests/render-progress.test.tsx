@@ -263,6 +263,10 @@ test('지금 제작의 완성본만 2차 확인으로 잇는다', () => {
   expect(linked(done, readOf(done, 'REVIEW_REQUIRED'))).toBe(href);
   // 최종 승인을 지나면 1차 확인은 읽을 수 없다. 반려해 돌아온 완성본도 까닭과 함께 볼 수 있다
   expect(linked(done, readOf(done, 'APPROVED', refused('CONTENT_STATE_CONFLICT')))).toBe(href);
+  // 승인한 것은 콘텐츠의 상태로 안다. 아직 유효한지는 모른다
+  const { text } = show(done, readOf(done, 'APPROVED', refused('CONTENT_STATE_CONFLICT')));
+  expect(text).toMatch(/완성본을 승인한 콘텐츠입니다. 승인이 아직 유효한지는 2차 확인에서 보세요/);
+  expect(text).not.toMatch(/확인하지 못했습니다|2차 확인을 기다립니다/);
   expect(linked(done, readOf(done, 'ASSETS_PENDING', {}, returned))).toBe(href);
   // 새 제작이 있거나, 대본을 고쳤거나, 지금 제작을 모르거나, 아직 완성하지 않았다
   const next = jobOf('RUNNING', null, { jobId: uuid(702) });
@@ -525,4 +529,7 @@ test('콘텐츠의 제작 안내는 완성본을 2차 확인으로 잇고, 승�
     expect(container.textContent).toMatch(note);
     expect(container.textContent).toContain('영상 검수현재');
   }
+  cleanup();
+  draw(<VideoGuide content={withScript('주제', { state: 'ASSETS_PENDING' })} />);
+  screen.getByText(/완성본을 반려했으면 아래의 ‘앞의 완성본과 결정 보기’에서 이유를 볼 수 있습니다/);
 });

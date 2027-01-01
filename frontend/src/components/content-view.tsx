@@ -201,6 +201,12 @@ function Details({ content, review, plan, again, ask, lines, jobs }: {
           2차 확인 열기
         </Link>
       )}
+      {/* 반려해서 돌아온 것인지는 콘텐츠만 보고는 모른다 */}
+      {state === 'ASSETS_PENDING' && (
+        <Link href={`/contents/final-review?id=${contentId}`} className={button}>
+          앞의 완성본과 결정 보기
+        </Link>
+      )}
       {currentRevision && (
         <ScriptReapproval
           content={content}

@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState, type FocusEvent } from 'react';
 import { cannotReview } from '@/api/channels';
 import { ApiError, newKey } from '@/api/client';
 import type { ContentState } from '@/api/contents';
+import type { Content } from '@/api/conversations';
 import { decideFinalVideo, type FinalReview, type FinalVideoApproval } from '@/api/final-review';
 import { denied } from '@/api/jobs';
 import { UUID } from '@/components/asset-view';
@@ -18,14 +19,14 @@ import { recoverFocus } from '@/components/focus';
 import { Facts, openFile } from '@/components/sound-parts';
 import { alertBox, button, heading, input, section, sectionHeading } from '@/components/styles';
 import { useChannel } from '@/components/use-channels';
-import { FINAL_APPROVED, FIRST_REVIEW, STATES } from '@/contents/states';
+import { FINAL_APPROVED, FIRST_REVIEW, SCENE_VIDEOS_OPEN, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { tidy } from '@/sounds/track';
+import { textErrors, tidy } from '@/sounds/track';
 import {
-  changesOf, decidedAfter, NAMES, readFinalReview, resultOf, seenOf, stillApproved, targetOf, type Decision, type Read, type Sent,
+  changesOf, decidedAfter, NAMES, readFinalReview, resultOf, RIGHTS, seenOf, stillApproved, targetOf, type Decision, type Read, type Sent,
 } from './final-review-data';
-import { FinalVideo, type Clip } from './final-review-video';
-import { readNow } from './script-review';
+import { FinalVideo, isChecked, type Clip } from './final-review-video';
+import { readNow, SettingsLink } from './script-review';
 
 export function FinalReviewView() {
   const contentId = useSearchParams()?.get('id') ?? '';
@@ -90,8 +91,6 @@ function useKeptFocus() {
 type Refusal = { error: ApiError; read: Read; after: string | null };
 const NO_NOTES: Record<Decision, string> = { APPROVE: '', REJECT: '' };
 const MAX_NOTE = 2000;
-/** 서버와 같이 코드포인트로 센다. */
-const lengthOf = (note: string) => [...tidy(note)].length;
 
 type Props = {
   read: Read;
@@ -132,8 +131,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
 
   const now = seenOf(read);
   if (now && !seen) setSeen(now);
-  if (sent && !sent.settled && read !== sent.read && (sent.approvalId !== null || decidedAfter(sent, read))) {
-    // 보낸 결정으로 바뀐 것은 결과로 말한다
+  if (sent && sent.approvalId !== null && !sent.settled && decidedAfter(sent, read)?.approvalId === sent.approvalId) {
+    // 내 결정으로 바뀐 것은 결과로 말한다. 그사이 새 완성본이 생겼으면 여기 오지 않아 바뀐 것으로 알린다
     setSent({ ...sent, settled: true });
     setSeen(now);
   }
@@ -142,14 +141,13 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   else if (refused && refused.after !== null && refused.after !== judged) setRefused(null);
 
   const video = review?.video ?? null;
-  const clip = (video && clips[video.assetId]) ?? {};
+  const clip: Clip = (video && clips[video.assetId]) ?? {};
   // 저장한 뒤 아직 앞의 조회면 같은 것을 다시 누르게 하지 않는다
   const behind = sent !== null && sent.approvalId !== null && read === sent.read;
   const open = review?.state === 'REVIEW_REQUIRED' && video !== null && !readOnly && !unentitled && !forbidden && !behind;
-  const checked = !!clip.watched || !!clip.vouched;
   // 막히면 없앤다. 감추기만 하면 풀릴 때 확인 단계가 저절로 다시 열린다. 보내는 동안 없애면 다시 생긴 것이 한 번 더 보낼 수 있다
   const can: Record<Decision, boolean> = {
-    APPROVE: (open && review.problems.length === 0 && checked) || sending === 'APPROVE',
+    APPROVE: (open && review.problems.length === 0 && isChecked(clip)) || sending === 'APPROVE',
     REJECT: open || sending === 'REJECT',
   };
   // 없앤 확인 단계는 끝났다고 알리지 못한다
@@ -185,7 +183,6 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     setRefused(null);
     try {
       const { approvalId } = await decideFinalVideo(renderId, body, token, key);
-      keys.current.clear();
       setSent({ ...record, approvalId });
       setNotes(NO_NOTES);
       for (const queryKey of [['content', user.userId, contentId], ['contents', user.userId, channelId], ['content-history', user.userId, contentId]]) {
@@ -220,7 +217,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const action = (decision: Decision) => ({
     target: targetOf(read, decision),
     available: (busy ?? decision) === decision,
-    ready: lengthOf(notes[decision]) <= MAX_NOTE && (decision === 'APPROVE' || lengthOf(notes[decision]) > 0),
+    ready: textErrors(notes[decision], MAX_NOTE).length === 0 && (decision === 'APPROVE' || tidy(notes[decision]) !== ''),
     alwaysRead: true,
     readTarget: () => readTarget(decision),
     onOpen: () => {
@@ -239,6 +236,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
     ),
   });
   const lost = sent !== null && sent.approvalId === null && !decidedAfter(sent, read) ? sent : null;
+  // 완성본이 바뀌었으면 앞의 완성본에 보낸 결정은 지금 결정을 막지 않는다
+  const pending = lost?.renderId === video?.renderId ? lost?.decision : undefined;
   const note = (decision: Decision) => (
     <Note decision={decision} value={notes[decision]} readOnly={busy === decision}
       onChange={(value) => setNotes((before) => ({ ...before, [decision]: value }))} />
@@ -260,7 +259,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
         <FinalVideo key={video.assetId} video={video} clip={clip}
           onClip={(next) => setClips((all) => ({ ...all, [video.assetId]: { ...all[video.assetId], ...next } }))} />
       )}
-      {review && review.problems.length > 0 && <Problems contentId={contentId} problems={review.problems} />}
+      {review && review.problems.length > 0 && <Problems content={content} review={review} />}
 
       <section id="decision" tabIndex={-1} aria-labelledby="decision-title" aria-describedby="decision-result" className={`${section} scroll-mt-4`}>
         <div>
@@ -271,7 +270,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             {(unsent || changes.length > 0) && (
               <p className="rounded-lg bg-surface p-4">
                 {[unsent && `확인하는 사이 달라진 것이 있어 ${unsent === 'APPROVE' ? '승인을' : '반려를'} 보내지 않았습니다.`,
-                  changes.length > 0 && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}. 다시 확인한 뒤 결정하세요.`].filter(Boolean).join(' ')}
+                  changes.length > 0 && `앞에서 본 것과 다릅니다. 바뀐 것: ${changes.join(', ')}.`, open && '다시 확인한 뒤 결정하세요.'].filter(Boolean).join(' ')}
               </p>
             )}
             {asked && <p>지금 상태를 다시 읽고 있습니다.</p>}
@@ -304,7 +303,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
               ) : (
                 <>
                   <p>이 채널의 REVIEWER 이상만 승인하거나 반려할 수 있습니다. {NOT_PUBLISHED}</p>
-                  {!can.APPROVE && <Closed problems={review.problems.length > 0} broken={clip.broken ?? false} />}
+                  {!can.APPROVE && <Closed problems={review.problems.length > 0} clip={clip} />}
                 </>
               )}
           </>
@@ -313,9 +312,11 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
           <ConfirmedAction key={`APPROVE/${round}`} label="완성본 승인" {...action('APPROVE')} send={(token) => send('APPROVE', token)}>
             <p>제작 {video!.productionNo}번의 완성본을 승인합니다.</p>
             <ul className="list-disc space-y-1 pl-5 text-sm">
+              <li>화면과 자막, 소리를 처음부터 끝까지 확인했을 때만 승인하세요.</li>
               <li>{NOT_PUBLISHED}</li>
-              <li>지금 본 이 완성본에만 유효합니다. 대본이나 장면 영상, 근거, 영상과 소리의 권리가 바뀌면 승인이 끝납니다.</li>
-              {lost?.decision === 'REJECT' && <li>응답을 받지 못한 앞의 반려가 먼저 저장됐으면 이 승인은 받지 않습니다.</li>}
+              <li>지금 본 이 완성본에만 유효합니다. 대본, 근거, 장면 영상이나 {RIGHTS}이 바뀌면 승인이 끝납니다.</li>
+              <li>완성본에 든 영상이나 소리를 공개할 수 없게 되거나 이용 기한이 지나도 이 승인을 쓸 수 없습니다.</li>
+              {pending === 'REJECT' && <li>응답을 받지 못한 앞의 반려가 먼저 저장됐으면 이 승인은 받지 않습니다.</li>}
             </ul>
             {note('APPROVE')}
           </ConfirmedAction>
@@ -326,7 +327,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             <ul className="list-disc space-y-1 pl-5 text-sm">
               <li>{REMAKE}</li>
               <li>{REGENERATE}</li>
-              {lost?.decision === 'APPROVE' && <li>응답을 받지 못한 앞의 승인이 먼저 저장됐으면 이 반려는 받지 않습니다.</li>}
+              {pending === 'APPROVE' && <li>응답을 받지 못한 앞의 승인이 먼저 저장됐으면 이 반려는 받지 않습니다.</li>}
             </ul>
             {note('REJECT')}
           </ConfirmedAction>
@@ -344,8 +345,6 @@ const SceneVideos = ({ contentId }: { contentId: string }) => (
   <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>
 );
 
-const hasScene = (problems: FinalReview['problems']) => problems.some(({ sceneNo }) => sceneNo !== null);
-
 /** 1차 확인보다 앞의 상태. */
 const SCRIPTING: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY'];
 
@@ -360,8 +359,8 @@ function ToFirstReview({ contentId, state }: { contentId: string; state: Content
   );
 }
 
-/** 이유의 글은 서버가 준 그대로다. 할 일도 그 글에 있어 문장을 읽어 가르지 않는다. */
-function Problems({ contentId, problems }: { contentId: string; problems: FinalReview['problems'] }) {
+/** 이유의 글은 서버가 준 그대로다. 문장을 읽어 할 일을 가르지 않고, 글에 나올 수 있는 화면을 모두 잇는다. */
+function Problems({ content: { contentId, channelId, topic }, review: { state, problems } }: { content: Content; review: FinalReview }) {
   const places = new Map<number | null, string[]>();
   for (const { sceneNo, reason } of problems) places.set(sceneNo, [...(places.get(sceneNo) ?? []), reason]);
   return (
@@ -376,7 +375,14 @@ function Problems({ contentId, problems }: { contentId: string; problems: FinalR
             </li>
           ))}
         </ul>
-        {hasScene(problems) && <SceneVideos contentId={contentId} />}
+        <p>이유에 적힌 일은 아래 화면에서 하세요.</p>
+        <div className="flex flex-wrap gap-2">
+          <Link href={`/topics/research?id=${topic.topicId}&content=${contentId}`} className={button}>주제와 근거 확인하기</Link>
+          <Link href={`/contents/view?id=${contentId}#script`} className={button}>대본 보러 가기</Link>
+          {SCENE_VIDEOS_OPEN.includes(state) && <SceneVideos contentId={contentId} />}
+          <Link href={`/channels/sounds?id=${channelId}`} className={button}>음악과 효과음 보기</Link>
+        </div>
+        <SettingsLink channelId={channelId} />
       </div>
     </section>
   );
@@ -388,7 +394,7 @@ function LastDecision({ last }: { last: FinalReview['lastDecision'] }) {
 }
 
 /** 확인을 기다리는 상태에서 승인 버튼이 없는 까닭. */
-function Closed({ problems, broken }: { problems: boolean; broken: boolean }) {
+function Closed({ problems, clip: { broken, obtainable } }: { problems: boolean; clip: Clip }) {
   if (problems) {
     return (
       <p>
@@ -399,7 +405,7 @@ function Closed({ problems, broken }: { problems: boolean; broken: boolean }) {
   }
   return (
     <p>
-      {broken ? '완성본을 재생하지 못해 승인할 수 없습니다. 다시 열거나, 다른 방법으로 확인했다고 표시하세요.'
+      {broken ? `완성본을 재생하지 못해 승인할 수 없습니다. ${obtainable ? '다시 열거나, 내려받아 확인한 뒤 확인했다고 표시하세요.' : '다시 열어 보세요.'}`
         : '완성본을 처음부터 끝까지 재생해야 승인할 수 있습니다. 건너뛴 곳이 있으면 그 부분도 재생하세요.'} 반려는 지금도 할 수 있습니다.{' '}
       <a href="#final-video" className={openFile}>완성본으로 가기</a>
     </p>
@@ -417,12 +423,12 @@ function Standing({ contentId, review }: { contentId: string; review: FinalRevie
         {problems.length > 0 ? <p>위의 이유에 적힌 대로 하세요. <a href="#problems" className={openFile}>이유 보기</a></p>
           : (
             <p>
-              승인한 뒤 완성본에 든 영상이나 소리의 권리가 바뀌었거나 이용 기한이 지났습니다.
+              승인한 뒤 {RIGHTS}이 바뀌었습니다.
               {state === 'APPROVED' && ' 장면 영상 만들기에서 영상을 풀었다가 다시 연결한 뒤, 1차 확인부터 다시 하세요.'}
             </p>
           )}
-        {/* 장면 영상을 다시 연결해야 1차 확인을 할 수 있는 상태로 돌아간다. 업로드를 시작한 뒤에는 바꿀 수 없다 */}
-        {state === 'APPROVED' && !hasScene(problems) && <SceneVideos contentId={contentId} />}
+        {/* 이유가 없으면 대본 승인은 유효해 다시 승인할 수 없다. 장면 영상을 다시 연결해야 1차 확인을 할 수 있는 상태로 돌아간다 */}
+        {state === 'APPROVED' && problems.length === 0 && <SceneVideos contentId={contentId} />}
       </div>
     );
   }
@@ -447,18 +453,20 @@ function Standing({ contentId, review }: { contentId: string; review: FinalRevie
 
 function Note({ decision, value, readOnly, onChange }: { decision: Decision; value: string; readOnly: boolean; onChange: (value: string) => void }) {
   const id = useId();
-  const length = lengthOf(value);
-  const over = length > MAX_NOTE;
+  const length = [...tidy(value)].length;
+  const errors = textErrors(value, MAX_NOTE);
   return (
     <div className="flex w-full flex-col gap-1">
       <label htmlFor={id} className="font-medium">{decision === 'REJECT' ? '반려하는 이유' : '승인 메모 (선택)'}</label>
-      <textarea id={id} className={`${input} py-2`} rows={3} readOnly={readOnly} required={decision === 'REJECT'} aria-invalid={over}
+      <textarea id={id} className={`${input} py-2`} rows={3} readOnly={readOnly} required={decision === 'REJECT'} aria-invalid={errors.length > 0}
         aria-describedby={`${id}-hint`} value={value} onChange={({ target }) => onChange(target.value)} />
-      <p id={`${id}-hint`} className="text-sm text-muted">
-        <span className={over ? 'text-danger' : undefined}>{length}/{MAX_NOTE}자{over && '. 줄여야 보낼 수 있습니다'}</span>.{' '}
-        {decision === 'REJECT' && length === 0 && '이유를 적어야 반려할 수 있습니다. '}
-        결정과 함께 이 화면에 남고, 저장한 뒤에는 고칠 수 없습니다.
-      </p>
+      <div id={`${id}-hint`} className="text-sm text-muted">
+        {errors.map((error) => <p key={error} className="text-danger">{error}</p>)}
+        <p>
+          {length}/{MAX_NOTE}자. {decision === 'REJECT' && length === 0 && '이유를 적어야 반려할 수 있습니다. '}
+          저장한 뒤에는 고칠 수 없고, 대본을 고치거나 새로 제작하기 전까지만 이 화면에 보입니다.
+        </p>
+      </div>
     </div>
   );
 }

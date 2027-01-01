@@ -5,7 +5,7 @@ import { blockReason, denied, getJob, type Job } from '@/api/jobs';
 import { localTime } from '@/components/file-parts';
 import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
-import { STATES } from '@/contents/states';
+import { FINAL_APPROVED, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import { acceptedOf, lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
 import { statuses } from './progress';
@@ -83,8 +83,7 @@ export function RenderProgress(props: Props) {
   // 실행 중이거나 취소된 작업의 코드는 앞 시도의 것이다
   const code = !made && lastErrorCode !== HELD && (['FAILED', 'BLOCKED', 'RETRY_WAIT'].includes(status) || waitsAgain) ? lastErrorCode : null;
   const { title, lines, scenes } = explain(props, fit, made, loading);
-  // 2차 확인 화면은 지금 제작의 완성본만 보인다
-  const watchable = made && !!read && lastJobOf(read) === job.jobId && read.content.currentRevision?.revisionId === job.revisionId;
+  const watchable = made && isLatest(job, read);
   // 1차 확인 화면은 같은 안내를 승인 자리에 보인다
   const closed = onJobPage && isOff(read) && fit !== 'NEWER' && !acceptedOf(read!);
   const name = statuses[status] ?? status;
@@ -119,6 +118,10 @@ const REVOICED = '접수한 뒤 앱 음성이나 발음 사전이 바뀌어, 지
 
 /** 이 환경이 접수를 받지 않는다. 읽지 못했으면 모르므로 false 다. */
 const isOff = (read: Read | null | undefined) => read?.target?.review.acceptanceEnabled === false;
+
+/** 지금 제작의 작업인지. 2차 확인 화면은 지금 제작의 완성본만 보인다. */
+const isLatest = (job: Job, read: Read | null | undefined): read is Read =>
+  !!read && lastJobOf(read) === job.jobId && read.content.currentRevision?.revisionId === job.revisionId;
 
 type Explained = { title?: string; lines: (string | false)[]; scenes?: boolean };
 
@@ -160,8 +163,9 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
     ] };
   }
   if (made) {
+    const approved = isLatest(job, read) && FINAL_APPROVED.includes(read.content.state);
     return { lines: [
-      `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : fit === 'REVOICED' ? `${REVOICED} 이 완성본은 앞에서 확인한 음성으로 만들었습니다.`
+      approved ? '완성본을 승인한 콘텐츠입니다. 승인이 아직 유효한지는 2차 확인에서 보세요.' : `${fit === 'UNKNOWN' ? '지금 내용으로 만든 것인지는 확인하지 못했습니다.' : fit === 'REVOICED' ? `${REVOICED} 이 완성본은 앞에서 확인한 음성으로 만들었습니다.`
         : '완성본이 있고 2차 확인을 기다립니다.'}`,
       !moving && status !== 'SUCCEEDED' && '작업은 완성본을 저장한 뒤에 멈췄습니다. 재시도할 필요가 없습니다.',
       fit === 'REVOICED' && again('지금 음성으로 만들려면 '),

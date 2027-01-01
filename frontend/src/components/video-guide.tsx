@@ -30,7 +30,7 @@ function guideFor({ state, channelId, contentId, currentRevision }: Content): Gu
         label: '대본 검수하기', href: '#script',
       } : check('대본·장면', '검수할 대본이 보이지 않습니다. 작업 내역에서 진행 상황을 확인하세요.');
     case 'ASSETS_PENDING':
-      return check('영상 제작 준비', '대본을 승인했습니다. 영상에 필요한 파일을 준비하는 단계입니다. 대본 승인만으로 시작되는 작업은 없습니다.');
+      return check('영상 제작 준비', '대본을 승인했습니다. 영상에 필요한 파일을 준비하는 단계입니다. 대본 승인만으로 시작되는 작업은 없습니다. 완성본을 반려했으면 아래의 ‘앞의 완성본과 결정 보기’에서 이유를 볼 수 있습니다.');
     case 'RENDER_READY':
       return { ...making, note: '완성본 제작을 접수했습니다. 합성이 시작됐는지, 멈췄으면 무엇을 해야 하는지 확인하세요.' };
     case 'RENDERING':
