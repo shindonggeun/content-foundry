@@ -52,4 +52,5 @@
 - `AutoPausePostgresTest`는 기준과 세는 범위, 동시 정지, 재개와의 경합, 재개한 뒤 끝난 작업이 그대로인지를 검사한다. `JobRecoveryLoopTest`는 정지하지 못한 채널이 복구와 다른 채널을 막지 않는지 검사한다.
 - `HeldCommandPostgresTest`는 보류와 재개, 정지와의 경합, 보류 중 취소와 승인 무효를 검사하고, `HeldCommandKafkaTest`는 정지한 채널과 다른 채널의 명령이 한 파티션에 섞여도 다른 채널이 실행되는지 검사한다.
 - `ResearchHandlerTest`는 조사가 보내기 전과 받는 중에 세 범위의 정지를 지키는지, `ResearchKafkaTest`는 보류한 조사 작업이 재개한 뒤 한 번만 묻는지 검사한다.
+- `DiscoveryRunPostgresTest`는 수집하는 사이 정지하면 재개할 때까지 소재를 고르지 않고 조사도 시작하지 않는지 검사한다.
 - 예약 취소는 후속 검증 대상이다. [작업 검증 계획](verification-plan.md)의 P1-04~08, P1-17, P1-20도 함께 확인한다.

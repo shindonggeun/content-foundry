@@ -867,7 +867,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 ### 소재 후보와 오늘의 소재
 
-수집한 질문을 후보로 묶고, 하루에 정한 수만큼 골라 주제로 만든다(#47, [ADR-060](decisions.md)). 화면은 #73, 고른 주제의 조사는 #48이다.
+수집한 질문을 후보로 묶고, 하루에 정한 수만큼 골라 주제로 만든다(#47, [ADR-060](decisions.md)). 화면은 #73이다. 예약해 고른 주제는 아래 조건이 맞으면 조사까지 시작한다(#48).
 
 **출처**
 
@@ -909,8 +909,14 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 - `discoveryTime`이 있고 예약 작업에 동의한 연결이 살아 있으면 채널 시간대의 날짜마다 한 번 실행한다. 시각이 지난 뒤 6시간 안에 시작하지 못하면 그날은 건너뛴다. 오늘 시각이 지난 뒤에 처음 설정해도 6시간 안이면 바로 실행한다. 실행한 뒤에 시각을 바꾸거나 작업을 취소해도 그 날짜는 다시 실행하지 않는다.
 - 수집이 끝나면 `dailyTopicCount`만큼 고른다. 확인을 기다리는 것이 3건이면 고르지 않고 `WAITING_LIMIT`, 고를 후보가 없으면 `NO_CANDIDATE`, 더 늦은 날짜의 실행이 이미 있으면 `SUPERSEDED`다.
-- 확인을 기다리는 것은 `AWAITING_SCRIPT_REVIEW`, `REVIEW_REQUIRED`, `PUBLISH_APPROVAL_REQUIRED`인 콘텐츠와, 선택했지만 아직 콘텐츠가 없는 후보를 더한 수다. 뒤의 것을 세지 않으면 조사(#48)가 생기기 전까지 주제가 날마다 쌓인다. 보관한 콘텐츠는 세지 않고, 되돌리면 다시 센다. 콘텐츠를 보관한 소재는 아직 콘텐츠가 없는 후보로 돌아가지 않는다. 사람의 선택은 이 수로 막지 않는다.
-- 사람이 접수한 실행은 모으기만 하고 고르지 않는다.
+- 확인을 기다리는 것은 `AWAITING_SCRIPT_REVIEW`, `REVIEW_REQUIRED`, `PUBLISH_APPROVAL_REQUIRED`인 콘텐츠와, 선택했지만 아직 콘텐츠가 없는 후보를 더한 수다. 조사는 콘텐츠를 만들지 않으므로, 뒤의 것을 세지 않으면 주제가 날마다 쌓인다. 보관한 콘텐츠는 세지 않고, 되돌리면 다시 센다. 콘텐츠를 보관한 소재는 아직 콘텐츠가 없는 후보로 돌아가지 않는다. 사람의 선택은 이 수로 막지 않는다.
+- 고른 주제마다 [조사 작업](#조사-작업의-접수)을 하나씩 함께 시작한다. 고르기와 조사는 함께 커밋되거나 함께 되돌아간다. 주제는 방금 만든 것이라 `subjectVersion`은 0이다. 작업은 사람이 접수한 것과 같고 실행의 `startedBy`만 `SCHEDULE`이다. 다음을 모두 만족할 때만 시작한다.
+  - 수집하는 worker의 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`다. 기본은 꺼짐이고, 꺼져 있으면 고르기만 한다.
+  - 고를 때 ChatGPT 연결이 살아 있고 예약 작업에 동의했다. 조사는 연결한 사람의 구독으로 한다.
+  - 연결한 사람이 그 채널에서 작업을 시작할 수 있다(`EDITOR`부터).
+- 연결이나 역할이 맞지 않으면 고르기만 하고 이유를 worker의 로그에 남긴다. 고른 주제는 사람이 조사를 접수할 수 있다. 나중에 조건이 맞아도 저절로 시작하지 않는다.
+- 조사를 시작하려는데 전체나 채널이 정지돼 있으면 고르지도 않는다. 재개한 뒤 고르기와 조사를 함께 한다([워크플로 설계](workflow-design.md#예약-소재-수집)).
+- 사람이 접수한 실행은 모으기만 하고 고르지 않는다. 사람이 고른 후보도 조사를 저절로 시작하지 않는다.
 
 ### 조사 결과 조회
 
@@ -996,7 +1002,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `POST /api/v1/topics/{id}/research-jobs`는 주제의 조사 작업(`TOPIC_RESEARCH`)을 접수한다([ADR-089](decisions.md)). `EDITOR`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 `{"subjectVersion": 0}`이고 요청할 때 본 가장 최근 조사 회차다. [조사 결과 조회](#조사-결과-조회)의 `latestRevision`이고 조사한 적이 없으면 0이다. 응답은 202 `{jobId, status, statusUrl}`이고 `Location`은 `statusUrl`과 같다.
 
-**아직 켜지 않는다.** 실행은 조사 회차를 저장하고 그 회차로 쓴 대본과 장면의 초안을 대화의 답변으로 받거나, [보류](#조사-실행의-조회)하고 끝난다. 켜기 전에 [준비할 것](infra-integration.md#조사-작업을-켜기-전에)이 남아 있고, 조사를 켠 worker가 없으면 작업이 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
+**아직 켜지 않는다.** 실행은 조사 회차를 저장하고 그 회차로 쓴 대본과 장면의 초안을 대화의 답변으로 받거나, [보류](#조사-실행의-조회)하고 끝난다. 켜기 전에 [준비할 것](infra-integration.md#조사-작업을-켜기-전에)이 남아 있고, 조사를 켠 worker가 없으면 작업이 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 수집하는 worker도 같은 이름의 값을 보고 [예약해 고른 주제의 조사](#소재-후보와-오늘의-소재)를 시작한다. 그 작업에는 접수의 감사 기록과 멱등 기록이 없다. 접수의 거절은 아래 순서로 본다.
 
 1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
 2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
@@ -1021,7 +1027,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | 필드 | 값 |
 | --- | --- |
 | `runId`, `status` | 조사 작업의 ID와 지금 상태 |
-| `startedBy` | `USER`는 사람이, `SCHEDULE`은 예약이 시작함. 예약해 시작하는 기능은 아직 없다 |
+| `startedBy` | `USER`는 사람이, `SCHEDULE`은 [예약한 수집](#소재-후보와-오늘의-소재)이 소재를 고르고 시작함 |
 | `baseResearchRevision` | 접수할 때 가장 최근 조사 회차. 조사한 적이 없으면 0 |
 | `stage`, `rewriteCount` | 지금 하거나 멈춘 단계와 다시 쓴 횟수(0~2). 지금 하는 다시 쓰기도 센다 |
 | `conversationId`, `draftMessageId` | 지시와 답변이 남는 대화와 초안이 든 답변. 아직 없으면 null. `draftMessageId`는 `COMPLETED`에만 있다. 읽을 수 없어 보류한 초안은 대화에서만 본다 |
@@ -1070,14 +1076,14 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `jobId`, `dispatchGeneration`, `causationId` | 작업 이벤트에서 식별과 stale 거절. 최초 사건의 causation 표현은 스키마로 고정 |
 | `payload` | 이벤트 유형별 JSON Schema. 파일은 object reference와 무결성 값으로 참조 |
 
-작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다. 의존이 풀려 나가는 명령의 `occurredAt`은 풀린 시각이고 `causationId`는 마지막으로 푼 결과 이벤트의 `eventId`다.
+작업 실행 명령은 작업과 같은 트랜잭션에서 `outbox_events`에 넣는다. 접수할 때의 `occurredAt`은 `jobs.created_at`이고 `dispatchGeneration`은 `jobs`의 값과 같다. 작업 입력은 `payload`에 복사하지 않고 worker가 `jobs.input`에서 읽는다. 의존이 풀려 나가는 명령의 `occurredAt`은 풀린 시각이고 `causationId`는 마지막으로 푼 결과 이벤트의 `eventId`다. 예약한 수집이 시작한 조사 명령의 `causationId`는 그 수집 명령의 `eventId`이고 `traceId`도 이어진다.
 
 작업이 성공하면 worker가 완료와 같은 트랜잭션에서 `JOB_SUCCEEDED`를, 더 시도하지 않는 실패로 끝나면 `JOB_FAILED`를 넣는다. 작업 종류와 관계없이 이름이 같다. `occurredAt`은 끝난 시각, `causationId`는 그 실행을 시작한 명령의 `eventId`다. lease 회수가 끝낸 실패는 원인 이벤트가 없어 `causationId`가 null이다. 실패의 이유는 이벤트에 넣지 않고 `jobs.last_error_code`에 둔다. `RETRY_WAIT`, `NEEDS_RECONCILIATION`, `BLOCKED`는 끝난 것이 아니라 이벤트가 없다.
 
 | 이벤트 | 토픽 | key | 대상 | `payload` |
 | --- | --- | --- | --- | --- |
 | `DISCOVERY_RUN_REQUESTED` | `job.discovery.v1` | `jobId` | `CHANNEL`, `subjectVersion` 0 | 빈 객체. 예약인지는 `jobs.input`에 있다 |
-| `TOPIC_RESEARCH_REQUESTED` | `job.research.v1` | `jobId` | `TOPIC`, `subjectVersion`은 접수할 때 가장 최근 조사 회차(없으면 0) | 빈 객체. 접수한 요청의 ID는 `jobs.input`에 있다 |
+| `TOPIC_RESEARCH_REQUESTED` | `job.research.v1` | `jobId` | `TOPIC`, `subjectVersion`은 접수할 때 가장 최근 조사 회차(없으면 0) | 빈 객체. 접수한 요청의 ID는 `jobs.input`에 있다. 예약한 수집이 시작했으면 그 수집 작업의 ID다 |
 | `NARRATION_LINE_REQUESTED` | `job.speech.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 트랙과 줄 번호, 계정, 같은 문구로 앞서 만든 작업의 수는 `jobs.input`에 있다 |
 | `RENDER_FINAL_REQUESTED` | `job.render.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작 ID와 그 제작의 몇 번째 작업인지는 `jobs.input`에 있다 |
 | `SCENE_ASSET_REQUESTED` | `job.asset.v1` | `jobId` | `CONTENT`, `subjectVersion`은 `revision_no` | 빈 객체. 제작과 장면의 ID, 그림인지 영상인지, 몇 번째 작업인지, 계정, 음성이 정한 장면의 길이는 `jobs.input`에 있다 |
