@@ -5079,7 +5079,7 @@ components:
             - $ref: '#/components/schemas/TextProvider'
             - type: 'null'
         model: { description: 가져온 답변이면 null. 모르는 값이다, type: [string, 'null'] }
-        omittedMessages: { description: 공급사에 보내지 않은 앞 메시지 수. 길이를 넘었거나 답변 글이 없는 질문과 답변이다. 가져온 답변이면 모르는 값이라 0 이 아니라 null 이다, type: [integer, 'null'], minimum: 0 }
+        omittedMessages: { description: 공급사에 보내지 않은 앞 메시지 수. 길이를 넘었거나 답변 글이 없는 질문과 답변이다. 조사 작업이 보낸 질문이면 일부러 보내지 않은 앞 단계의 것도 센다. 가져온 답변이면 모르는 값이라 0 이 아니라 null 이다, type: [integer, 'null'], minimum: 0 }
         stopRequested: { type: boolean }
         finishedAt:
           description: 받는 중이면 null
