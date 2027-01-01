@@ -77,7 +77,7 @@ annotation class WorkflowTest
 class WorkflowSettings : ApplicationContextInitializer<ConfigurableApplicationContext> {
     override fun initialize(context: ConfigurableApplicationContext) {
         TestPropertyValues.of(database)
-            .and("PROVIDER_MODE=fake", "KAFKA_ENV=test", "WORKER_TYPES=", "RENDER_WORKER_DIR=", "RESEARCH_RUN_ON=")
+            .and("PROVIDER_MODE=fake", "KAFKA_ENV=test", "WORKER_TYPES=", "RENDER_WORKER_DIR=", "RESEARCH_RUN_ON=", "RESEARCH_JOB_ACCEPT=")
             .and("KAFKA_BOOTSTRAP_SERVERS=${TestKafka.bootstrapServers}").and(NO_STORAGE).applyTo(context)
         context.withoutOwnHandlers()
     }
@@ -323,7 +323,7 @@ fun startRole(
 ): ConfigurableApplicationContext {
     val defaults = (WorkflowSettings.database + WorkflowSettings.NO_STORAGE).map { "--$it" } + listOf(
         "--spring.profiles.active=$role", "--PROVIDER_MODE=fake", "--KAFKA_ENV=${env.name}", "--WORKER_TYPES=",
-        "--RENDER_WORKER_DIR=", "--RESEARCH_RUN_ON=", "--TEXT_PROVIDER=fake", "--SEARCH_PROVIDER=fake",
+        "--RENDER_WORKER_DIR=", "--RESEARCH_RUN_ON=", "--RESEARCH_JOB_ACCEPT=", "--TEXT_PROVIDER=fake", "--SEARCH_PROVIDER=fake",
         "--KAFKA_BOOTSTRAP_SERVERS=${env.settings.bootstrapServers}",
         "--PUSH_VAPID_PUBLIC_KEY=", "--PUSH_VAPID_PRIVATE_KEY=", "--PUSH_VAPID_SUBJECT=",
     )

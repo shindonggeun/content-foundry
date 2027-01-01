@@ -1,6 +1,7 @@
 package foundry.domainlayer.conversation.adapter.`in`.kafka
 
 import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
+import foundry.domainlayer.discovery.domain.model.ResearchStarter
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
@@ -170,7 +171,7 @@ class ResearchKafkaTest @Autowired constructor(
             val new = NewJob(id, workflow.channel, JobType.TOPIC_RESEARCH, mapOf("requestId" to "$id"), "trace-$id", topic = JobTopic(topic.id, 0))
             jobs.insertReady(new).also {
                 outbox.append(it.type.topicSuffix, "$id", EventEnvelope.requested(it, it.createdAt))
-                runs.insert(it, workflow.actor.userId)
+                runs.insert(it, ResearchStarter.USER, workflow.actor.userId)
             }
         },
     )

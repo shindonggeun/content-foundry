@@ -41,6 +41,7 @@ fun startWithH2(profiles: String, vararg args: String, handler: JobHandler? = nu
         "--CHATGPT_MODEL=",
         "--SEARCH_PROVIDER=fake",
         "--RESEARCH_RUN_ON=",
+        "--RESEARCH_JOB_ACCEPT=",
         "--SEARXNG_URL=",
         "--FIRST_REVIEW_GENERATE=",
         "--NARRATION_JOBS_ENABLED=",

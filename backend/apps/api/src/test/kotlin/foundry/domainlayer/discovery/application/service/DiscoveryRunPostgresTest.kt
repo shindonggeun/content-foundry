@@ -2,12 +2,15 @@ package foundry.domainlayer.discovery.application.service
 
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.content.application.service.ScriptApprovals
 import foundry.domainlayer.discovery.adapter.out.feed.FeedParser
 import foundry.domainlayer.discovery.application.port.out.DiscoveryRunStore
 import foundry.domainlayer.discovery.application.port.out.FeedItem
 import foundry.domainlayer.discovery.application.port.out.FeedOutcome
 import foundry.domainlayer.discovery.application.port.out.FeedPort
+import foundry.domainlayer.discovery.application.port.out.ResearchAcceptance
+import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
 import foundry.domainlayer.discovery.application.port.out.TopicCandidateStore
 import foundry.domainlayer.discovery.application.port.out.TopicSourceStore
 import foundry.domainlayer.discovery.domain.model.NewSignal
@@ -21,10 +24,13 @@ import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.port.out.ProductionPauseStore
 import foundry.domainlayer.job.application.service.JobAcceptance
 import foundry.domainlayer.job.application.service.JobCompletion
+import foundry.domainlayer.job.application.service.JobRecovery
 import foundry.domainlayer.job.domain.model.AcceptResult
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.JobCommand
+import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
+import foundry.domainlayer.job.domain.model.ProductionPause
 import foundry.domainlayer.job.domain.model.RetryableJobException
 import foundry.domainlayer.topic.application.port.out.TopicStore
 import foundry.global.hash.stableHash
@@ -34,6 +40,7 @@ import foundry.support.PostgresApiTest
 import foundry.support.TestPostgres
 import foundry.support.TestSession
 import foundry.support.TestUser
+import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.concurrently
 import foundry.support.count
@@ -45,6 +52,7 @@ import foundry.support.randomKey
 import foundry.support.request
 import foundry.support.startDiscovery
 import foundry.support.whileFailing
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -54,6 +62,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.system.CapturedOutput
@@ -81,7 +90,7 @@ private const val THIRD = "https://third.example/rss"
 private val DATE = LocalDate.parse("2026-06-01")
 private val SEOUL = ZoneId.of("Asia/Seoul")
 
-/** 예약 접수, 수집, 고르기의 트랜잭션. Kafka 없이 접수한 작업을 바로 실행한다. P2-20 ~ P2-25 */
+/** 예약 접수, 수집, 고르기와 그 조사의 접수. Kafka 없이 접수한 작업을 바로 실행한다. P2-20 ~ P2-25, P2-73 */
 @PostgresApiTest
 @ExtendWith(OutputCaptureExtension::class)
 class DiscoveryRunPostgresTest @Autowired constructor(
@@ -99,6 +108,8 @@ class DiscoveryRunPostgresTest @Autowired constructor(
     private val candidates: TopicCandidateStore,
     private val recorder: CandidateRecorder,
     private val topics: TopicStore,
+    private val access: ChannelAccess,
+    private val researchRuns: ResearchRunStore,
     private val transactions: TransactionOperations,
 ) {
     /** 정한 대로 답하고 읽은 주소를 남긴다. 정하지 않은 주소면 실패한다. */
@@ -116,6 +127,7 @@ class DiscoveryRunPostgresTest @Autowired constructor(
     private lateinit var session: TestSession
     private lateinit var channel: UUID
     private val feeds = FakeFeeds()
+    private val connections = FakeConnectionStore()
     private val completion = JobCompletion(jobs, outbox, Duration.ofSeconds(60))
 
     @BeforeEach
@@ -123,7 +135,12 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         owner = jdbc.addUser(passwords, admin = true)
         session = owner.openSession(port)
         channel = scheduledChannel()
+        connect(owner)
     }
+
+    /** 정지는 다른 시험과 나눠 쓴다. */
+    @AfterEach
+    fun resume() = listOf(ProductionPause.Global, ProductionPause.Channel(channel)).forEach { pauses.change(it, paused = false) }
 
     /** 이 두 프로세스는 모두 아직 실행이 없다고 읽은 뒤에 접수한다. P2-20 */
     @Test
@@ -496,6 +513,189 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         assertEquals(4, jdbc.count("topic_candidates WHERE channel_id = ? AND known_points = 10", channel))
     }
 
+    /** P2-73. 사람이 접수한 조사와 같은 작업이고, 시작한 쪽과 구독의 주인만 다르다. 다시 실행해도 그대로다. */
+    @Test
+    fun `every picked topic starts one research`(output: CapturedOutput) {
+        settings.insert(channel, 3, defaultSettings.copy(discoveryTime = LocalTime.of(7, 0), dailyTopicCount = 2), owner.id)
+        // 채널을 만든 사람이 아니라 연결한 사람의 구독을 쓴다. EDITOR 부터 작업을 시작할 수 있다
+        val editor = jdbc.addUser(passwords, admin = true).also { jdbc.addMember(channel, it, "EDITOR") }
+        connect(editor)
+        record("비밀 하나", "비밀 둘", "비밀 셋")
+        val job = startScheduled()
+        handler(accepting = true).run(job, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+
+        val picked = rows("topics").map { it["id"].asString() }.toSet()
+        assertEquals(2, picked.size)
+        val started = researchJobs()
+        assertEquals(picked, started.map { it["topic_id"].asString() }.toSet())
+        assertEquals(2, started.size)
+        started.forEach { row ->
+            val topic = row["topic_id"].asString()
+            val expected = mapOf(
+                "subject_type" to "TOPIC", "subject_id" to topic, "subject_version" to "0", "status" to "READY",
+                "input" to "{\"requestId\":\"${job.id}\"}", "trace_id" to job.traceId,
+            )
+            assertEquals(expected, expected.mapValues { (name, _) -> row[name].let { if (it.isString) it.asString() else "$it" } })
+
+            val envelope = rows("outbox_events").single { it["job_id"] == row["id"] }["envelope"]
+            assertEquals(emptySet<String>(), Contracts.violations(Contracts.schema("kafka/event-envelope-v1.schema.json"), envelope))
+            val names = mapOf(
+                "eventType" to "TOPIC_RESEARCH_REQUESTED", "aggregateId" to topic, "topicId" to topic, "subjectVersion" to "0",
+                "dispatchGeneration" to "1", "traceId" to job.traceId, "causationId" to "${job.commandEventId}",
+            )
+            assertEquals(names, names.mapValues { (name, _) -> envelope[name].asString() })
+
+            val run = rows("research_runs").single { it["id"] == row["id"] }
+            val first = mapOf(
+                "topic_id" to topic, "base_research_revision" to "0", "started_by" to "SCHEDULE", "requested_by" to "${editor.id}",
+                "stage" to "COLLECT",
+            )
+            assertEquals(first, first.mapValues { (name, _) -> run[name].asString() })
+        }
+        assertEquals(0, jdbc.count("audit_log WHERE channel_id = ? AND action = 'JOB_REQUESTED'", channel), "사람이 접수한 것이 아니다")
+        assertFalse("비밀" in output.out || editor.loginId in output.out, "주제의 글과 사람을 남기지 않는다")
+
+        val before = everything() + listOf(researchJobs())
+        handler(accepting = true).run(job, Lease())
+        assertEquals(before, everything() + listOf(researchJobs()))
+    }
+
+    enum class Refusal(val reason: String) {
+        NOT_CONNECTED("동의한 ChatGPT 연결이 없습니다"), NOT_AGREED("동의한 ChatGPT 연결이 없습니다"),
+        RELOGIN_REQUIRED("동의한 ChatGPT 연결이 없습니다"), OWNER_INACTIVE("동의한 ChatGPT 연결이 없습니다"),
+        NOT_MEMBER("이 채널의 작업을 시작할 수 없습니다"), VIEWER("이 채널의 작업을 시작할 수 없습니다"),
+    }
+
+    /** P2-73. 수집을 접수한 뒤에 바뀐 것도 본다. 고른 소재는 남아 사람이 조사를 접수할 수 있다. */
+    @ParameterizedTest
+    @EnumSource
+    fun `a pick without a usable subscription starts no research`(refusal: Refusal, output: CapturedOutput) {
+        record("비밀 하나")
+        val job = startScheduled()
+        val connection = checkNotNull(connections.find()).connectionId
+        val other = jdbc.addUser(passwords, admin = true)
+        when (refusal) {
+            Refusal.NOT_CONNECTED -> connections.clear()
+            Refusal.NOT_AGREED -> connections.withdrawScheduledUse(connection)
+            Refusal.RELOGIN_REQUIRED -> connections.requireRelogin(connection)
+            Refusal.OWNER_INACTIVE -> connections.ownerActive = false
+            Refusal.NOT_MEMBER -> connect(other)
+            Refusal.VIEWER -> connect(other).also { jdbc.addMember(channel, other, "VIEWER") }
+        }
+        // 시작할 조사가 없으면 정지도 보지 않는다
+        pauses.change(ProductionPause.Channel(channel), paused = true)
+        handler(accepting = true).run(job, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+        assertEquals(1 to 0, selected() to research())
+        val told = output.out.lines().filter { "조사를 시작하지 않습니다" in it }
+        assertTrue(refusal.reason in told.single() && "$channel" in told.single(), "$told")
+        assertFalse("비밀" in output.out || other.loginId in output.out)
+
+        pauses.change(ProductionPause.Channel(channel), paused = false)
+        val topic = rows("topics").single()["id"].asString()
+        val response = request(
+            port, "POST", "/api/v1/topics/$topic/research-jobs", *session.headers, "Idempotency-Key", randomKey(),
+            body = "{\"subjectVersion\":0}",
+        )
+        assertEquals(202, response.statusCode(), response.body())
+        assertEquals("USER", rows("research_runs").single()["started_by"].asString())
+    }
+
+    /** P2-73. 받을 worker 를 준비하지 않은 환경. 지금까지처럼 정지한 사이에도 고르기만 한다. */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `nothing is researched unless the environment accepts research`(paused: Boolean, output: CapturedOutput) {
+        record("하나")
+        val job = startScheduled()
+        pauses.change(ProductionPause.Channel(channel), paused)
+        handler(accepting = false).run(job, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+        assertEquals(1 to 0, selected() to research())
+        assertEquals(1, jdbc.count("outbox_events WHERE channel_id = ?", channel), "수집의 명령뿐이다")
+        assertFalse("고른 소재의 조사" in output.out)
+    }
+
+    /** P2-73. 고르기와 조사는 함께 남거나 함께 없다. */
+    @ParameterizedTest
+    @CsvSource(
+        "UPDATE, discovery_runs, NEW.pick_outcome = 'PICKED'",
+        "INSERT, jobs, NEW.type = 'TOPIC_RESEARCH'",
+        "INSERT, outbox_events, NEW.event_type = 'TOPIC_RESEARCH_REQUESTED'",
+        "INSERT, research_runs, true",
+        quoteCharacter = '"',
+    )
+    fun `a pick that fails leaves no research and starts one when it runs again`(event: String, table: String, condition: String) {
+        record("하나")
+        val job = startScheduled()
+        jdbc.whileFailing(event, table, "NEW.channel_id = '$channel' AND $condition") {
+            assertThrows(RuntimeException::class.java) { handler(accepting = true).run(job, Lease()) }
+        }
+        assertNothingPicked(job)
+        handler(accepting = true).run(job, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+        assertEquals(1 to 1, selected() to research())
+    }
+
+    /** P2-73 */
+    @Test
+    fun `an execution that lost its lease starts no research`() {
+        record("하나")
+        val job = startScheduled()
+        takeOver(job)
+        handler(accepting = true).run(job, Lease())
+        assertNothingPicked(job)
+    }
+
+    /**
+     * P2-73. 조사 없이 고르기만 남으면 그날의 조사를 사람이 눌러야 한다. 실패한 시도 하나만 쓰고 재개까지 기다리며, 재개하면 읽은
+     * 출처는 두고 고르기부터 한다.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `a pause while collecting delays the pick until it is resumed`(global: Boolean) {
+        val scope = if (global) ProductionPause.Global else ProductionPause.Channel(channel)
+        source(FIRST) { read("하나").also { pauses.change(scope, paused = true) } }
+        val job = startScheduled()
+        val failure = assertThrows(RetryableJobException::class.java) { handler(accepting = true).run(job, Lease()) }
+        assertEquals("PRODUCTION_PAUSED", failure.errorCode)
+        assertNothingPicked(job)
+        assertEquals(listOf("하나"), questions())
+
+        assertEquals(JobStatus.RETRY_WAIT, transactions.execute { completion.fail(job, failure) })
+        jdbc.sql("UPDATE jobs SET next_run_at = clock_timestamp() WHERE id = ?").param(job.id).update()
+        assertFalse(job.id in releaseDue(), "정지한 동안에는 시도를 쓰지 않는다")
+        pauses.change(scope, paused = false)
+        assertTrue(job.id in releaseDue())
+
+        val again = accept()
+        assertEquals(2 to 2, again.attempt to again.generation)
+        handler(accepting = true).run(again, Lease())
+        assertEquals("PICKED" to 0, outcome(job))
+        assertEquals(1 to 1, selected() to research())
+        assertEquals(listOf(FIRST), feeds.reads)
+    }
+
+    /** P2-73. 고를 것이 없으면 시작할 조사도 없어 정지를 기다리지 않는다. */
+    @Test
+    fun `a pause does not delay a run that picks nothing`() {
+        val job = startScheduled()
+        pauses.change(ProductionPause.Channel(channel), paused = true)
+        handler(accepting = true).run(job, Lease())
+        assertEquals("NO_CANDIDATE" to 0, outcome(job))
+    }
+
+    /** P2-73. 사람이 시작한 일에는 사람이 다음을 정한다. */
+    @Test
+    fun `what a person collects or chooses starts no research`() {
+        source(FIRST) { read("하나") }
+        assertEquals(202, startDiscovery(port, session, channel).statusCode())
+        handler(accepting = true).run(accept(), Lease())
+        choose(record("둘"))
+        assertEquals(listOf("하나", "둘").sorted() to 1, questions() to selected())
+        assertEquals(0, research())
+    }
+
     private fun scheduledChannel(): UUID = newChannel(port, session).also {
         settings.insert(it, 2, defaultSettings.copy(discoveryTime = LocalTime.of(7, 0)), owner.id)
     }
@@ -507,14 +707,24 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         val mine = object : ProductionSettingsStore by settings {
             override fun findWithDiscoveryTime() = settings.findWithDiscoveryTime().filter { it.channelId in channels }
         }
-        val connection = UUID.randomUUID()
-        val connections = FakeConnectionStore().apply { connect(connection, owner.id); consentToScheduledUse(connection) }
         val clock = Clock.fixed(LocalDateTime.parse(now).atZone(SEOUL).toInstant(), SEOUL)
         return DiscoverySchedule(mine, connections, runs, jobs, outbox, transactions, clock)
     }
 
-    private fun handler(candidates: TopicCandidateStore = this.candidates, runs: DiscoveryRunStore = this.runs) =
-        DiscoveryHandler(sources, runs, candidates, recorder, topics, settings, feeds, completion, transactions)
+    /** [user] 가 연결하고 예약 작업에도 동의했다. */
+    private fun connect(user: TestUser) {
+        val connection = UUID.randomUUID()
+        connections.connect(connection, user.id)
+        connections.consentToScheduledUse(connection)
+    }
+
+    /** [accepting] 이면 이 환경이 조사를 접수한다. */
+    private fun handler(
+        candidates: TopicCandidateStore = this.candidates, runs: DiscoveryRunStore = this.runs, accepting: Boolean = false,
+    ): DiscoveryHandler {
+        val started = ScheduledResearch(ResearchAcceptance { accepting }, connections, access, jobs, outbox, researchRuns)
+        return DiscoveryHandler(sources, runs, candidates, recorder, topics, settings, started, feeds, completion, transactions)
+    }
 
     /** [date] 의 예약을 접수하고 worker 처럼 수락한다. */
     private fun startScheduled(date: LocalDate = DATE): AcceptedJob {
@@ -522,24 +732,31 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         return accept()
     }
 
-    /** 채널의 하나뿐인 READY 작업을 수락한다. */
+    /** 채널의 하나뿐인 READY 수집을 수락한다. */
     private fun accept(): AcceptedJob {
         val command = jdbc
             .sql(
                 """
-                SELECT o.event_id, o.job_id FROM outbox_events o JOIN jobs j ON j.id = o.job_id
-                WHERE j.channel_id = ? AND j.status = 'READY'
+                SELECT o.event_id, o.job_id, o.dispatch_generation
+                FROM outbox_events o JOIN jobs j ON (j.id, j.dispatch_generation) = (o.job_id, o.dispatch_generation)
+                WHERE j.channel_id = ? AND j.status = 'READY' AND j.type = 'DISCOVERY_RUN'
                 """,
             )
             .param(channel)
             .query { rs, _ ->
                 JobCommand(
                     rs.getObject("event_id", UUID::class.java), "trace", channel, subjectVersion = 0,
-                    rs.getObject("job_id", UUID::class.java), generation = 1, JobType.DISCOVERY_RUN,
+                    rs.getObject("job_id", UUID::class.java), rs.getInt("dispatch_generation"), JobType.DISCOVERY_RUN,
                 )
             }.single()
         val acceptance = JobAcceptance(jobs, inbox, approvals, pauses, "test", Duration.ofSeconds(60))
         return (transactions.execute { acceptance.accept(command) } as AcceptResult.Accepted).job
+    }
+
+    /** 때가 된 작업에 새 명령을 낸다. 다른 시험이 남긴 작업까지 있어 더 없을 때까지 한다. */
+    private fun releaseDue(): List<UUID> {
+        val recovery = JobRecovery(jobs, outbox, Duration.ofMinutes(5))
+        return generateSequence { transactions.execute { recovery.releaseDueRetries() }.ifEmpty { null } }.flatten().map { it.id }.toList()
     }
 
     /** 회수한 작업을 다른 worker 가 가져갔다. */
@@ -603,7 +820,23 @@ class DiscoveryRunPostgresTest @Autowired constructor(
             .query(String::class.java).list().map(Contracts.json::readTree)
 
     private fun everything() =
-        listOf("topic_candidates", "discovery_signals", "discovery_runs", "discovery_source_results", "topics").map(::rows)
+        listOf(
+            "topic_candidates", "discovery_signals", "discovery_runs", "discovery_source_results", "topics", "outbox_events",
+            "research_runs",
+        ).map(::rows)
+
+    private fun researchJobs(): List<JsonNode> = rows("jobs").filter { it["type"].asString() == "TOPIC_RESEARCH" }
+
+    /** 채널의 조사. 작업마다 명령과 실행이 하나씩 있다. */
+    private fun research(): Int = researchJobs().size.also {
+        assertEquals(it, jdbc.count("research_runs WHERE channel_id = ?", channel))
+        assertEquals(it, jdbc.count("outbox_events WHERE channel_id = ? AND event_type = 'TOPIC_RESEARCH_REQUESTED'", channel))
+    }
+
+    private fun assertNothingPicked(job: AcceptedJob) {
+        assertEquals(null to null, outcome(job))
+        assertEquals(listOf(0, 0, 0), listOf(selected(), jdbc.count("topics WHERE channel_id = ?", channel), research()))
+    }
 
     private fun questions(): List<String> = rows("topic_candidates").map { it["question"].asString() }.sorted()
 

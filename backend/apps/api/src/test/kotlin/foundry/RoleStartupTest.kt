@@ -317,11 +317,14 @@ class RoleStartupTest {
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.text" in it.message.orEmpty() }, "$failure")
     }
 
-    /** 조사할 handler 가 없는 동안 켜면 작업이 쌓인다. */
+    /** 조사할 handler 가 없는 동안 켜면 작업이 쌓인다. 예약한 수집이 고른 소재의 조사를 시작하므로 worker 도 같은 값을 본다. */
     @ParameterizedTest
-    @CsvSource("'', false", "false, false", "true, true")
-    fun `api accepts research only when it is told to`(value: String, accepted: Boolean) =
-        start("api", "--RESEARCH_JOB_ACCEPT=$value", "--spring.flyway.enabled=false").use { context ->
+    @CsvSource(
+        "api, '', false", "api, false, false", "api, true, true",
+        "worker, '', false", "worker, false, false", "worker, true, true",
+    )
+    fun `research is accepted only when the role is told to`(role: String, value: String, accepted: Boolean) =
+        start(role, "--PROVIDER_MODE=fake", "--RESEARCH_JOB_ACCEPT=$value", "--spring.flyway.enabled=false").use { context ->
             assertEquals(accepted, context.getBean(ResearchAcceptance::class.java).isOn())
             // backend/.env 에 적은 값과 관계없이, 아무 데도 적지 않으면 꺼져 있다
             val setting = "foundry.research.accept"
@@ -330,10 +333,11 @@ class RoleStartupTest {
         }
 
     /** 잘못 적은 값을 꺼진 것으로 읽지 않는다. */
-    @Test
-    fun `api does not start when it cannot read whether research is accepted`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["api", "worker"])
+    fun `a role does not start when it cannot read whether research is accepted`(role: String) {
         val failure = assertThrows(Exception::class.java) {
-            start("api", "--RESEARCH_JOB_ACCEPT=yep", "--spring.flyway.enabled=false").close()
+            start(role, "--PROVIDER_MODE=fake", "--RESEARCH_JOB_ACCEPT=yep", "--spring.flyway.enabled=false").close()
         }
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { "foundry.research" in it.message.orEmpty() }, "$failure")
     }
