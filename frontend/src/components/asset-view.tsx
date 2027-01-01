@@ -16,7 +16,7 @@ import { AssetDelete, AssetGone, type Gone } from './asset-delete';
 import { sameVoice, savedVoice, usesClipVoice, voiceFields, VoiceField, type Voice } from '@/video-import/voice-check';
 import { ErrorNotice } from './error-notice';
 import { fileSize, localTime, Rights, StorageHint } from './file-parts';
-import { RightsEntry } from './rights-entry';
+import { RightsLink, VideoRights } from './rights-entry';
 import { button, heading, input, primaryButton, section, sectionHeading } from './styles';
 
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -93,7 +93,7 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
   return (
     <>
       {takesRights(asset) ? (
-        <RightsEntry asset={asset} />
+        <VideoRights asset={asset} />
       ) : (
         <p>
           <Rights status={asset.rightsStatus} />
@@ -110,6 +110,7 @@ function Loaded({ assetId, onGone }: { assetId: string; onGone: (ended: { gone: 
         </p>
       )}
       {status === 'READY' ? <Preview asset={asset} /> : <p>확정한 파일만 볼 수 있습니다</p>}
+      {takesRights(asset) && <RightsLink asset={asset} />}
       {/* 앱이 만든 줄 음성은 서버가 등록을 거절한다 */}
       {status === 'READY' && asset.kind === 'AUDIO' && asset.sourceMode === 'MANUAL_IMPORT' && (
         <Link href={`/sounds/new?asset=${assetId}`} className={button}>
