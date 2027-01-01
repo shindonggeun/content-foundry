@@ -2473,6 +2473,10 @@ paths:
       x-phase: P3
       parameters:
         - $ref: '#/components/parameters/ChannelId'
+        - name: contentId
+          in: query
+          description: 같은 채널의 이 콘텐츠에 연결된 파일만. 이전 revision도 포함하고 중복은 제거한다. 없거나 다른 채널의 콘텐츠면 빈 목록이다.
+          schema: { $ref: '#/components/schemas/Uuid' }
         - name: kind
           in: query
           description: 이 종류만. 하나만 받는다

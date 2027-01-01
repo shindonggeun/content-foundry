@@ -145,6 +145,7 @@ class AssetController(
     fun list(
         @AuthenticationPrincipal session: Session,
         @PathVariable channelId: String,
+        @RequestParam(required = false) contentId: String?,
         @RequestParam(required = false) kind: String?,
         @RequestParam(required = false) rightsStatus: String?,
         @RequestParam(required = false) cursor: String?,
@@ -157,6 +158,7 @@ class AssetController(
             rightsStatus?.let(::parseRightsStatus),
             cursor?.let(::parseCursor),
             parseLimit(limit),
+            contentId?.let { parseUuid("contentId", it) },
         )
         return AssetPageResponse(page.items.map { it.toResponse() }, page.next?.toCursor())
     }

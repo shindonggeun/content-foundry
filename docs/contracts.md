@@ -409,7 +409,7 @@
 | 공개 승인 | publish-approval 경로 | 제출 해시로 현재 대상 대조, 승인 범위 기록 |
 | 파일 가져오기와 미리보기 | `POST /api/v1/assets/uploads`, `PUT /api/v1/assets/{id}/content`, `POST /api/v1/assets/{id}/complete`, `GET /api/v1/assets/{id}`, `GET /api/v1/assets/{id}/content` | 채널 권한, 형식, 크기, 해시 확인 뒤 확정. 구간 재생 지원. 규칙은 아래 [파일 저장](#파일-저장) |
 | 미사용 파일 삭제 | `DELETE /api/v1/assets/{assetId}` | 채널 OWNER의 미사용 확정 수동 업로드. DB 삭제 기록부터 처리 |
-| 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `kind`와 `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
+| 파일 목록과 저장 용량 | `GET /api/v1/channels/{id}/assets`, `GET /api/v1/channels/{id}/storage-usage` | 확정한 파일만. 목록은 최근에 확정한 순서이고 `contentId`, `kind`, `rightsStatus`로 거른다. 규칙은 아래 [파일 저장](#파일-저장) |
 | 음악과 효과음 | `POST /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/channels/{id}/audio-tracks`, `GET /api/v1/audio-tracks/{id}`, `POST /api/v1/audio-tracks/{id}/rights` | 확정한 음성 파일을 등록하고 권리 확인을 기록한다. 목록은 최근에 등록한 순서이고 `kind`로 거른다. 규칙은 아래 [음악과 효과음](#음악과-효과음) |
 | 렌더 및 게시 | render jobs/private-uploads 경로 | 채널과 해시 검사, 길고 비싼 작업은 202로 접수, private 기본 |
 | 알림함 | `GET /api/v1/notifications`, `PUT /api/v1/notifications/{id}/read` | 지금 볼 수 있는 알림만 최근 순서로. 읽음은 사용자마다 따로. 규칙은 아래 [알림과 푸시](#알림과-푸시) |
@@ -462,6 +462,8 @@
 3. **확정** `POST /assets/{id}/complete`는 임시 파일을 다시 읽어 확인하면서 최종 키로 옮긴다. 이미 확정한 파일이면 같은 결과를 돌려준다. 응답을 받지 못했으면 다시 부른다.
 4. **조회** `GET /assets/{id}/content`는 `READY`만 돌려준다. 단일 `Range`를 지원하고 여러 구간은 무시한다. 형식이 이미지, 영상, 음성이 아니거나 `?download`가 있으면 첨부로 보낸다. `ETag`는 큰따옴표로 묶은 SHA-256이고, 범위를 벗어난 구간은 `Content-Range: bytes */크기`와 416이다. 캐시하지 않게 하고(`private, no-store`), 브라우저가 내용을 실행하거나 다른 origin이 불러 쓰지 못하게 `nosniff`, `Content-Security-Policy: sandbox`, `Cross-Origin-Resource-Policy: same-origin`을 붙인다.
 5. **목록** `GET /channels/{id}/assets`는 채널의 `READY` 파일을 최근에 확정한 것부터 준다. 접수만 했거나 만료된 파일은 ID로만 조회한다. 읽는 도중 파일을 확정해도 이미 읽은 파일이 다시 나오거나 있던 파일이 빠지지 않는다. 새로 확정한 파일은 맨 앞에 붙으므로 처음부터 다시 읽어야 보인다. 거의 동시에 확정한 파일은 이어 읽는 쪽에 나올 수 있다. `rightsStatus`로 거르는 동안 권리 판정이 바뀐 파일은 바뀐 값을 따른다.
+   - 선택 매개변수 `contentId`(UUID)를 주면 같은 채널의 해당 콘텐츠에 연결된 파일만 준다. 이전 대본과 제작도 포함한다. 장면에 연결한 영상, 생성한 장면 파일, 완성본, 내레이션 줄, 소리 계획의 음악·효과음과 권리 증빙, 대본의 주장에 연결한 근거 파일을 찾는다. 채널에 등록만 한 파일이나 사용 여부를 추정한 파일은 제외한다.
+   - 여러 장면이나 제작에서 같은 파일을 써도 한 번만 센다. 종류·권리 조건도 함께 적용하고 중복을 제거한 뒤 페이지를 나눈다. 없는 콘텐츠와 다른 채널의 콘텐츠는 모두 200과 빈 목록을 돌려준다. UUID 형식 오류는 400이다. 생략하면 기존 채널 전체 목록을 준다. 저장 용량 집계는 바뀌지 않는다.
 6. **삭제** `DELETE /assets/{id}`는 확정한 수동 업로드의 사용처를 재검사한 뒤 204를 돌려준다. 참조되거나 과거 제작에서 사용 여부를 확인할 수 없으면 409 `ASSET_STATE_CONFLICT`다. `details.path`는 `/references/<종류>`, `details.reason`은 관련 ID다. 다른 채널의 파일과 이미 지운 파일은 404다. 운영 기능을 끈 상태에서는 503이다.
 7. **저장 용량** `GET /channels/{id}/storage-usage`는 `READY` 파일의 개수와 `sizeBytes` 합계를 전체와 종류별로 준다. 종류는 파일이 없어도 네 가지를 모두 준다. DB에 적힌 값의 합이라 임시 파일과 저장소의 부가 용량은 들어 있지 않다.
 

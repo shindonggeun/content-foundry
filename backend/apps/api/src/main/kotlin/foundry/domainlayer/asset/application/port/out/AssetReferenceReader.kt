@@ -1,5 +1,9 @@
 package foundry.domainlayer.asset.application.port.out
 
+import foundry.domainlayer.asset.domain.model.Asset
+import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.asset.domain.model.AssetPosition
+import foundry.domainlayer.asset.domain.model.RightsStatus
 import java.util.UUID
 
 /** 각 ID는 장면, 트랙, 권리 판정, 소리 계획, 줄 음성, 대본 승인, 콘텐츠 또는 근거의 파일 연결 ID다. */
@@ -30,4 +34,16 @@ interface AssetReferenceReader {
 
     /** 같은 채널의 READY 파일이 아니면 null. 빈 목록이면 붙잡고 있는 곳이 없다. */
     fun findReadyReferences(channelId: UUID, assetId: UUID): List<AssetReference>?
+}
+
+/** 삭제 차단을 위한 추정 참조는 제외하고 콘텐츠와 연결이 확인된 파일만 조회한다. */
+interface ContentAssetReader {
+    fun findReadyByContent(
+        channelId: UUID,
+        contentId: UUID,
+        kind: AssetKind?,
+        rightsStatus: RightsStatus?,
+        after: AssetPosition?,
+        limit: Int,
+    ): List<Asset>
 }

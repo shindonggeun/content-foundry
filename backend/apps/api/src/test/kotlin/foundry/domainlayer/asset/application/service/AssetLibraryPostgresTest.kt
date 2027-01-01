@@ -6,23 +6,49 @@ import foundry.domainlayer.asset.application.port.out.AssetStore
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.RightsStatus
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
+import foundry.domainlayer.auth.domain.model.Actor
+import foundry.domainlayer.content.domain.model.ClaimEntry
+import foundry.domainlayer.content.domain.model.ClaimPlace
+import foundry.domainlayer.content.domain.model.ClaimRef
+import foundry.domainlayer.content.domain.model.ClaimTarget
+import foundry.domainlayer.discovery.application.port.out.ClaimEvidenceAsset
+import foundry.domainlayer.discovery.application.port.out.ClaimPackWriter
+import foundry.domainlayer.discovery.domain.model.Claim
+import foundry.domainlayer.discovery.domain.model.ClaimEvidence
+import foundry.domainlayer.discovery.domain.model.ClaimPack
+import foundry.domainlayer.discovery.domain.model.ClaimSubject
+import foundry.domainlayer.discovery.domain.model.ClaimType
+import foundry.domainlayer.discovery.domain.model.EvidenceRelation
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
+import foundry.global.hash.sha256Hex
+import foundry.support.AppNarration
 import foundry.support.Contracts
 import foundry.support.PostgresApiTest
+import foundry.support.ReviewedProduction
+import foundry.support.ReviewedScript
 import foundry.support.TestSession
 import foundry.support.addAsset
 import foundry.support.addMember
+import foundry.support.addRender
 import foundry.support.addUser
 import foundry.support.assertError
+import foundry.support.audioTrack
+import foundry.support.cleared
+import foundry.support.confirmRights
+import foundry.support.createAudioTrack
 import foundry.support.errorWithoutTraceId
 import foundry.support.newChannel
 import foundry.support.request
+import foundry.support.trackId
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.BeanFactory
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -34,13 +60,18 @@ class AssetLibraryPostgresTest @Autowired constructor(
     private val jdbc: JdbcClient,
     private val passwords: PasswordHasher,
     private val assets: AssetStore,
+    private val beans: BeanFactory,
+    private val transactions: TransactionTemplate,
 ) {
+    private lateinit var owner: Actor
     private lateinit var session: TestSession
     private lateinit var channel: UUID
 
     @BeforeEach
     fun createChannel() {
-        session = jdbc.addUser(passwords, admin = true).openSession(port)
+        val user = jdbc.addUser(passwords, admin = true)
+        owner = Actor(user.id, user.loginId, admin = false)
+        session = user.openSession(port)
         channel = newChannel(port, session)
     }
 
@@ -88,6 +119,132 @@ class AssetLibraryPostgresTest @Autowired constructor(
         }
     }
 
+    @Test
+    fun `content filter lists distinct ready videos from all revisions and combines with other filters`() {
+        val script = ReviewedScript(beans, owner, channel)
+        val other = ReviewedScript(beans, owner, channel)
+        val abroad = newChannel(port, session)
+        val foreign = ReviewedScript(beans, owner, abroad)
+        val cleared = addFiles(2, AssetKind.VIDEO, RightsStatus.CLEARED, durationMs = 10000)
+        val review = addFiles(1, AssetKind.VIDEO, readyAt = "now() - interval '1 day'", durationMs = 10000).single()
+        val unrelated = addFiles(1, AssetKind.VIDEO, RightsStatus.CLEARED, durationMs = 10000).single()
+        val unused = addFiles(1, AssetKind.IMAGE).single()
+        val outside = addFiles(1, AssetKind.VIDEO, channel = abroad, durationMs = 10000).single()
+        listOf("PENDING", "EXPIRED").forEach { jdbc.addAsset(channel, status = it) }
+
+        // 첫 대본 두 장면이 같은 파일을 쓰고, 다음 대본은 두 파일을 따로 쓴다.
+        linkScenes(script.edit().id, cleared.first())
+        linkScenes(script.edit().id, cleared.last(), review)
+        linkScenes(other.edit().id, unrelated)
+        linkScenes(foreign.edit().id, outside)
+
+        val filter = "contentId=${script.content}"
+        assertEquals(cleared + review, list("?$filter").ids())
+        assertEquals(listOf(cleared, listOf(review)), pages("limit=2&$filter").map { it.ids() })
+        val combined = "$filter&kind=VIDEO&rightsStatus=CLEARED"
+        assertEquals(cleared.chunked(1), pages("limit=1&$combined").map { it.ids() })
+        assertTrue(list("?$filter&kind=IMAGE").ids().isEmpty())
+        assertEquals(listOf(unrelated), list("?contentId=${other.content}").ids())
+        val empty = ReviewedScript(beans, owner, channel)
+        listOf(empty.content, foreign.content, UUID.randomUUID()).forEach { id ->
+            val page = list("?contentId=$id")
+            assertTrue(page.ids().isEmpty())
+            assertTrue(page["nextCursor"].isNull)
+        }
+        assertEquals((cleared + review + unrelated + unused).sorted(), list().ids().sorted())
+    }
+
+    @Test
+    fun `production outputs belong to their content and do not pull in unrelated files`() {
+        val reviewed = ReviewedProduction(beans, owner, channel)
+        val production = reviewed.start()
+        val generated = reviewed.generate(production, reviewed.scenes.first())
+        addFiles(1, AssetKind.VIDEO)
+        val result = jdbc.addRender(reviewed, production)
+        val expected = reviewed.clips + generated + result.assetId
+        assertEquals(expected.map { it.toString() }.sorted(), list("?contentId=${reviewed.content}").ids().sorted())
+    }
+
+    @Test
+    fun `only planned music and its rights evidence are linked`() {
+        val script = ReviewedScript(beans, owner, channel)
+        val revision = script.edit()
+        val music = jdbc.addAsset(channel)
+        val track = createAudioTrack(port, session, channel, music).audioTrack(201).trackId
+        val evidence = jdbc.addAsset(channel, kind = "IMAGE")
+        confirmRights(port, session, track, cleared(evidence)).audioTrack(201)
+        val filter = "?contentId=${script.content}"
+        assertTrue(list(filter).ids().isEmpty())
+        val plan = UUID.randomUUID()
+        transactions.executeWithoutResult {
+            jdbc.sql(
+                """
+                INSERT INTO sound_plans (id, channel_id, content_id, revision_id, plan_no, input_hash, item_count)
+                VALUES (?, ?, ?, ?, 1, repeat('a', 64), 1)
+                """,
+            ).params(plan, channel, script.content, revision.id).update()
+            jdbc.sql(
+                """
+                INSERT INTO sound_plan_items (plan_id, channel_id, seq, role, track_id, start_ms, gain_db)
+                VALUES (?, ?, 0, 'MUSIC', ?, 0, -12)
+                """,
+            ).params(plan, channel, track).update()
+        }
+        assertEquals(listOf("$music", "$evidence").sorted(), list(filter).ids().sorted())
+    }
+
+    @Test
+    fun `only narration lines in the script track are returned`() {
+        val narration = AppNarration(beans, owner, channel)
+        val reviewed = ReviewedProduction(beans, owner, channel, voiceChecked = false)
+        val voices = narration.speak(narration.plan(reviewed.revision.id))
+        jdbc.addAsset(channel)
+        assertTrue(voices.isNotEmpty())
+        assertEquals(
+            voices.distinct().map { it.toString() }.sorted(),
+            list("?contentId=${reviewed.content}&kind=AUDIO").ids().sorted(),
+        )
+    }
+
+    @Test
+    fun `claim evidence is included only after the script links the claim`() {
+        val script = ReviewedScript(beans, owner, channel)
+        script.edit()
+        val sourceVersion = UUID.randomUUID()
+        val url = "https://example.org/report"
+        val body = "합성 원문"
+        jdbc.sql(
+            """
+            INSERT INTO web_page_versions
+                (id, channel_id, url, url_hash, version_no, content_hash, provider, media_type, body, truncated)
+            VALUES (?, ?, ?, ?, 1, ?, 'HTTP', 'text/plain', ?, false)
+            """,
+        ).params(sourceVersion, channel, url, sha256Hex(url.toByteArray()), sha256Hex(body.toByteArray()), body).update()
+        val subject = ClaimSubject(UUID.randomUUID(), 1, "시험 주장", "시험 범위", ClaimType.FACT)
+        val source = ClaimEvidence(sourceVersion, "첫 문단", EvidenceRelation.SUPPORTS, url)
+        val pack = ClaimPack(ResearchRevision(channel, script.topic, 1), listOf(Claim(subject, listOf(source))))
+        val image = jdbc.addAsset(channel, kind = "IMAGE")
+        val link = ClaimEvidenceAsset(UUID.randomUUID(), 1, 1, image)
+        transactions.executeWithoutResult {
+            beans.getBean(ClaimPackWriter::class.java).save(pack, emptyList(), listOf(link))
+        }
+        val filter = "?contentId=${script.content}"
+        assertTrue(list(filter).ids().isEmpty())
+        script.link(ClaimEntry(ClaimPlace(ClaimTarget.TITLE), ClaimRef(subject.claimId, subject.version)))
+        assertEquals(listOf("$image"), list(filter).ids())
+    }
+
+    private fun linkScenes(revision: UUID, first: String, second: String = first) {
+        val inserted = jdbc.sql(
+            """
+            INSERT INTO scene_videos (scene_id, channel_id, asset_id, tool, visible_watermark, width, height, duration_ms)
+            SELECT id, channel_id, CASE WHEN seq = 1 THEN ? ELSE ? END, 'MUSE', false, 720, 1280, 10000
+            FROM scenes WHERE revision_id = ?
+            """,
+        ).params(UUID.fromString(first), UUID.fromString(second), revision).update()
+        assertEquals(2, inserted)
+    }
+
     /** 확정한 시각이 같은 파일이 쪽의 경계에 걸리고, 읽는 도중 새 파일이 확정된다. */
     @Test
     fun `files present at the start appear once while others are finished`() {
@@ -113,6 +270,7 @@ class AssetLibraryPostgresTest @Autowired constructor(
     fun `malformed queries are refused`() {
         val id = UUID.randomUUID()
         val queries = mapOf(
+            "contentId" to listOf("", "invalid", "1-2-3-4-5", "$id&contentId=$id"),
             "kind" to listOf("", "image", "MUSIC", "IMAGE&kind=VIDEO"),
             "rightsStatus" to listOf("", "cleared", "EXPIRED"),
             "cursor" to listOf("", "1", "$id", "-1_$id", "1_${"-".repeat(36)}", "1234567890123456789_$id"),
@@ -181,6 +339,7 @@ class AssetLibraryPostgresTest @Autowired constructor(
         size: Long = 1,
         readyAt: String = "now() - n * interval '1 second'",
         channel: UUID = this.channel,
+        durationMs: Int = 1000,
     ): List<String> {
         val mediaType = when (kind) {
             AssetKind.IMAGE -> "image/png"
@@ -194,12 +353,13 @@ class AssetLibraryPostgresTest @Autowired constructor(
             INSERT INTO assets (id, channel_id, kind, media_type, object_key, sha256, size_bytes, duration_ms, source_mode,
                                 rights_status, status, expires_at, ready_at, created_at)
             SELECT id, c, :kind, :mediaType, 'channels/' || c || '/assets/' || id || '/original.bin', repeat('a', 64),
-                   :size, 1000, 'MANUAL_IMPORT', :rights, 'READY', $readyAt + interval '1 day', $readyAt,
+                   :size, :durationMs, 'MANUAL_IMPORT', :rights, 'READY', $readyAt + interval '1 day', $readyAt,
                    $readyAt - interval '1 minute'
             FROM unnest(:ids) WITH ORDINALITY AS file (id, n), CAST(:channel AS uuid) AS c
             """,
         )
             .param("kind", kind.name).param("mediaType", mediaType).param("size", size).param("rights", rights.name)
+            .param("durationMs", durationMs)
             .param("ids", ids.toTypedArray()).param("channel", channel).update()
         return ids.map { "$it" }
     }
