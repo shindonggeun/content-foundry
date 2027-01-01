@@ -21,12 +21,13 @@ import { alertBox, badge, button, dangerBadge, heading, section, sectionHeading 
 import { FIRST_REVIEW, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
 import {
-  acceptedOf, BRIEF, changesOf, clipOf, DECISION, doubtOf, EVIDENCE, generates, lastJobOf, readFirstReview, SCRIPT, seenOf, SETTINGS, standingOf, TITLE, TOPIC, VOICE, voicesOf,
-  withAccepted, withDecision, type Read, type Seen, type Voice,
+  acceptedOf, BRIEF, changesOf, clipOf, continues, DECISION, doubtOf, EVIDENCE, GENERATED, generatedOf, lastJobOf, readFirstReview, sceneNames, scenesOf, SCRIPT, seenOf,
+  SETTINGS, standingOf, TITLE, TOPIC, VOICE, voicesOf, withAccepted, withDecision, type Read, type Seen, type Voice,
 } from './first-review-data';
 import { clipKey, ReviewScenes, type Clip, type Clips } from './first-review-scenes';
 import { unheardOf, useVoicePlayer, VoiceBar, VoiceLines } from './first-review-voices';
 import { RenderProgress, useLiveRender } from './render-progress';
+import { SceneProgress, useLiveScenes } from './scene-progress';
 import { readNow, SettingsLink } from './script-review';
 
 export function FirstReviewView() {
@@ -49,7 +50,7 @@ function Loaded({ contentId }: { contentId: string }) {
     queryFn: ({ signal }: { signal: AbortSignal }) => readFirstReview(contentId, signal),
   };
   // 응답을 기다리는 동안은 읽지 않아 내 승인을 남의 변경으로 보이지 않는다
-  const { data, error, isFetchedAfterMount, refetch } = useQuery({
+  const { data, dataUpdatedAt, error, isFetchedAfterMount, refetch } = useQuery({
     ...query,
     enabled: ({ state }) => !sending && !denied(state.error),
     gcTime: 0,
@@ -63,7 +64,7 @@ function Loaded({ contentId }: { contentId: string }) {
   }
   if (denied(error)) return <p role="alert">콘텐츠를 볼 수 없습니다</p>;
   if (data && isFetchedAfterMount) {
-    return <Review read={data} query={query} failed={error !== null} sending={sending} onSending={onSending} refresh={() => refetch()} />;
+    return <Review read={data} readAt={dataUpdatedAt} query={query} failed={error !== null} sending={sending} onSending={onSending} refresh={() => refetch()} />;
   }
   return error ? (
     <ErrorNotice error={error}><button type="button" className={button} onClick={() => void refetch()}>다시 시도</button></ErrorNotice>
@@ -143,6 +144,10 @@ function resultOf(sent: Sent | null, read: Read, failed: boolean) {
   if (sent.state === 'done') {
     const { productionNo, finished, jobId } = sent.result;
     if (!sent.replayed && reread && last && last !== jobId) return null;
+    // 멈춘 장면에 받을 결과가 남았으면 서버가 지금 제작을 그대로 답한다
+    if (!sent.replayed && reread && jobId === lastJobOf(sent.read) && standingOf(read) === 'STOPPED') {
+      return `제작 ${productionNo}번을 그대로 두었고 새로 만든 작업은 없습니다. 멈춘 장면에 받을 수 있는 결과가 남아 있으면 그렇습니다. 채널의 OWNER가 그 작업을 다시 내야 이어집니다.`;
+    }
     // 새로 접수한 것인지 진행 중이던 제작을 돌려준 것인지는 응답으로 가를 수 없다
     return (finished ? `제작 ${productionNo}번의 완성본이 이미 있어 새로 만들지 않았습니다.` : `제작 ${productionNo}번이 접수돼 있습니다.`) +
       (sent.replayed ? ' 앞에서 보낸 승인의 결과일 수 있으니 지금 상태는 합성 작업에서 확인하세요.' : '') +
@@ -159,6 +164,7 @@ function resultOf(sent: Sent | null, read: Read, failed: boolean) {
 
 type Props = {
   read: Read;
+  readAt: number;
   query: { queryKey: unknown[]; queryFn: (context: { signal: AbortSignal }) => Promise<Read> };
   /** 마지막으로 다시 읽은 것이 실패했다. */
   failed: boolean;
@@ -167,8 +173,9 @@ type Props = {
   refresh: () => Promise<unknown>;
 };
 
-function Review({ read, query, failed, sending, onSending, refresh }: Props) {
+function Review({ read, readAt, query, failed, sending, onSending, refresh }: Props) {
   const client = useQueryClient();
+  const { user } = useSession();
   const { content, target, refusal, render } = read;
   const { contentId, state, topic } = content;
   const { readOnly, archived, channel } = useContentArchive(content);
@@ -221,7 +228,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   // 서버는 음성이 모두 있으면 접수한다. 사람이 듣지 않은 음성을 승인하지 않게 화면이 막는다
   const { unheard } = player;
   const doubt = target && doubtOf(target);
-  const ready = !!review && review.acceptanceEnabled && !generates(review) && !doubt && !readOnly && !forbidden && !accepted && !behind &&
+  const ready = !!review && review.acceptanceEnabled && !doubt && !readOnly && !forbidden && !accepted && !behind &&
     changes.length + review.problems.length + unplayable.length + unheard.length === 0;
   const here = JSON.stringify([id, accepted, ready]);
   if (unsent && unsent.at === null && read === unsent.read) setUnsent({ ...unsent, at: here });
@@ -229,7 +236,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const isReady = useRef(ready);
   useEffect(() => void (isReady.current = ready));
   const focus = useKeptFocus();
-  const live = useLiveRender(render, sending, () => void refresh());
+  const scenes = useLiveScenes(read, readAt, sending, () => void refresh());
+  const live = useLiveRender(render, sending || scenes.waits, () => void refresh());
   useEffect(() => {
     // 다른 화면이 진행 자리로 이었을 때 그 자리는 이제야 생긴다
     if (window.location.hash === '#approval') recoverFocus(document.getElementById('approval'), null);
@@ -305,7 +313,8 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
   const mark = (name: string) => changes.includes(name) && <span className={dangerBadge}>바뀜</span>;
   const moved = changes.length > 0 && !accepted && !behind;
   const shut = !!review && !accepted && !behind && !review.acceptanceEnabled;
-  const blocked = shut || !!doubt || (!!review && (review.problems.length > 0 || generates(review)));
+  const blocked = shut || !!doubt || (!!review && review.problems.length > 0);
+  const generated = review ? generatedOf(review) : [];
   // 더 앞의 까닭이 있으면 듣는 것만으로 풀리지 않는다
   const listen = !blocked && unheard.length > 0;
   const relisten = listen && changes.includes(VOICE);
@@ -360,7 +369,7 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
             <p className="text-sm text-muted">
               {review.script.approvalId ? '대본을 승인할 때 고정한 제작 설정입니다.' : '지금의 제작 설정입니다. 승인하면 대본과 함께 고정됩니다.'}
             </p>
-            <ReviewScenes target={target} contentId={contentId} changes={changes} clips={clips} onClip={onClip} barred={player.voices.length > 0}>
+            <ReviewScenes target={target} contentId={contentId} accepted={!!accepted || continues(review)} changes={changes} clips={clips} onClip={onClip} barred={player.voices.length > 0}>
               {(sceneId) => <VoiceLines voices={voices.filter((voice) => voice.sceneId === sceneId)} clips={clips} player={player} />}
             </ReviewScenes>
             <VoiceBar player={player} clips={clips} />
@@ -368,9 +377,10 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
           <section aria-labelledby="limits" className={section}>
             <h2 id="limits" className={sectionHeading}>한도와 비용</h2>
             <p>
-              {generates(review) ? '연결한 영상이 없는 장면은 접수하면 앱이 공급사를 불러 그림과 영상을 만듭니다. 여기에 쓸 한도는 아직 보이지 않습니다.'
+              {generated.length > 0 ? '앱이 만들 장면은 시험용 공급사를 불러 만듭니다. 유료 공급사는 부르지 않습니다. 시험용 계정의 한도가 모자라면 그 장면의 작업이 멈춥니다. 얼마나 쓸지는 서버가 알려 주지 않습니다.'
                 : `이 접수로 시작하는 합성은 연결한 영상${review.voiceSource === 'APP_SPEECH' ? '과 앱이 이미 만든 음성' : ''}만 쓰고 외부 공급사를 부르지 않습니다. 공급사의 한도와 비용을 쓰지 않습니다.`}
             </p>
+            {generated.length > 0 && (user.admin ? <Link href="/quotas" className={button}>공급사 계정과 한도 보기</Link> : <p>공급사 계정과 한도는 관리자만 볼 수 있습니다.</p>)}
             {state === 'ASSETS_PENDING' && review.script.approvalId && (
               <Link href={`/contents/view?id=${contentId}`} className={button}>콘텐츠 화면에서 제작 계획 미리보기</Link>
             )}
@@ -402,21 +412,34 @@ function Review({ read, query, failed, sending, onSending, refresh }: Props) {
           <button type="button" className={`${button} aria-disabled:opacity-60`} aria-disabled={asked} onClick={() => void reread()}>다시 읽기</button>
         )}
         {live.ended && !behind && <p>{failed ? '작업이 끝나거나 멈췄지만 결과를 읽지 못했습니다. ‘다시 읽기’를 누르세요. 아래는 그 전의 상태입니다.' : '작업이 끝나거나 멈춰 결과를 읽고 있습니다.'}</p>}
-        {live.job && !behind && <RenderProgress job={live.job} read={read} stale={live.unread} archived={archived || channel.archived} />}
-        {accepted && !behind && !live.ended && (
+        {scenes.moved && !behind && <p>{failed ? '진행이 바뀌었지만 전체를 다시 읽지 못했습니다. ‘다시 읽기’를 누르세요.' : '진행이 바뀌어 전체를 다시 읽고 있습니다.'}</p>}
+        {live.job && !behind && <RenderProgress job={live.job} read={scenes.read} stale={live.unread || scenes.unread} archived={archived || channel.archived} />}
+        {!behind && <SceneProgress read={scenes.read} />}
+        {accepted && !behind && !live.ended && !scenes.moved && (
           <p>{accepted === 'FINISHED' ? '지금 다시 접수할 것은 없습니다.' : `끝나거나 멈출 때까지 다시 접수할 것은 없습니다.${live.job ? ' 바뀐 상태는 이 화면에 저절로 보입니다.' : ''}`}</p>
         )}
-        {!accepted && !behind && !blocked && review?.currentProduction && <p>다시 접수하면 새 작업이 생깁니다.</p>}
+        {!accepted && !behind && !blocked && review?.currentProduction && (
+          <p>
+            {!scenesOf(review.currentProduction)?.length ? '다시 접수하면 새 작업이 생깁니다.'
+              : continues(review) ? '다시 접수하면 결과가 없는 장면만 새로 만듭니다. 이미 만든 그림과 영상은 다시 만들지 않습니다.'
+              : '다시 접수하면 새 제작이 됩니다. 앞의 제작에서 앱이 만든 그림과 영상은 쓰지 않습니다.'}
+          </p>
+        )}
         {jobId && <Link href={`/jobs/view?id=${jobId}`} className={button}>합성 작업 보기</Link>}
         {review && !accepted && review.problems.length > 0 && <Problems content={content} review={review} unvoiced={voices.some(({ audio }) => !audio)} researchHref={researchHref} />}
-        {review && !accepted && !behind && generates(review) && (
-          <>
-            <p>
-              앱이 그림과 영상을 만들 장면이 있어 이 화면에서는 아직 승인할 수 없습니다. 장면 영상 만들기에서 영상을 연결하세요.{' '}
-              <SceneLinks scenes={review.scenes.filter(({ willGenerate }) => willGenerate)} />
-            </p>
-            {review.problems.length === 0 && <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>}
-          </>
+        {review && !accepted && !behind && generated.length > 0 && review.problems.length === 0 && (
+          <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-4">
+            <h3 className="font-semibold">{continues(review) ? `앱이 만드는 장면 ${generated.length}개` : `접수하면 앱이 장면 ${generated.length}개의 그림과 영상을 만듭니다`} {mark(GENERATED)}</h3>
+            <SceneLinks scenes={generated} />
+            <ul className="list-disc space-y-1 pl-5">
+              <li>그 장면의 이미지 프롬프트로 그림을 만들고, 그 그림과 영상 프롬프트로 영상을 만듭니다. 위의 장면에서 프롬프트를 확인하세요.</li>
+              <li>공급사가 실패로 끝내면 한 제작에서 장면마다 한 번만 스스로 다시 만듭니다.</li>
+              <li>만든 그림과 영상은 접수하기 전에 볼 수 없습니다. 완성본을 2차 확인에서 봅니다.</li>
+              <li>지금은 시험용 공급사만 씁니다. 시험용 영상이 든 완성본은 공개할 수 없어 2차 확인에서 승인할 수 없습니다.</li>
+            </ul>
+            <p>공개할 영상은 그 장면에 직접 연결해야 합니다.</p>
+            <Link href={`/scene-videos?id=${contentId}`} className={button}>장면 영상 만들기</Link>
+          </div>
         )}
         {review && !accepted && !behind && (
           <>
@@ -549,12 +572,20 @@ const namesOf = ({ topic, evidence, script, production }: FirstReview, approved:
 
 function Confirmation({ review, read }: { review: FirstReview; read: Read }) {
   const { script, productionSettingsVersion, voiceSource, captionPresetId, scenes, currentProduction } = review;
+  const generated = generatedOf(review);
+  const again = generated.length > 0 && continues(review);
   // 완성본이 있는 제작을 이어 쓰지 않으면 서버가 제작의 승인만 새로 적는다
-  const again = standingOf(read) === 'RETURNED' && currentProduction!.finished ? '제작을 다시 승인하고 완성본을 새로 만듭니다' : '없음';
+  const renewed = standingOf(read) === 'RETURNED' && currentProduction!.finished ? '제작을 다시 승인하고 완성본을 새로 만듭니다' : '없음';
   return (
     <>
-      <p>위의 내용으로 완성본 합성을 시작합니다. 장면 {scenes.length}개의 영상을 이어 붙입니다.{voiceSource === 'APP_SPEECH' && ' 영상의 소리 대신 위에서 들은 앱 음성을 씁니다.'}</p>
-      <Facts facts={[['이번에 승인', namesOf(review, false) || again], ['이미 승인됨', namesOf(review, true)]]} />
+      {generated.length > 0 && (
+        <p>
+          장면 {scenes.length}개 가운데 {generated.length}개({sceneNames(generated)})는 앱이 시험용 공급사로 그림과 영상을 만듭니다.
+          {again && ' 이미 만든 것은 다시 만들지 않습니다.'} 장면을 모두 만든 뒤에 합성을 시작합니다.
+        </p>
+      )}
+      <p>{generated.length === 0 && '위의 내용으로 완성본 합성을 시작합니다. '}장면 {scenes.length}개의 영상을 이어 붙입니다.{voiceSource === 'APP_SPEECH' && ' 영상의 소리 대신 위에서 들은 앱 음성을 씁니다.'}</p>
+      <Facts facts={[['이번에 승인', namesOf(review, false) || renewed], ['이미 승인됨', namesOf(review, true)]]} />
       <ul className="list-disc space-y-1 pl-5 text-sm">
         {script.approvalId === null && (
           <li>
@@ -562,7 +593,12 @@ function Confirmation({ review, read }: { review: FirstReview; read: Read }) {
             나중에 바꾼 제작 설정은 이 승인에 적용되지 않습니다.
           </li>
         )}
-        {currentProduction && <li>끝나지 않은 앞의 작업이 있으면 취소되고 새 합성 작업이 생깁니다.</li>}
+        {currentProduction && (
+          <li>
+            {again ? '앞의 합성 작업은 취소되고 새 합성 작업이 생깁니다. 만들고 있는 장면의 작업은 그대로 이어집니다. 서버가 새로 만들 것이 없다고 보면 지금 제작을 그대로 둡니다.'
+              : '끝나지 않은 앞의 작업이 있으면 취소되고 새 합성 작업이 생깁니다.'}
+          </li>
+        )}
         <li>완성본은 2차 확인을 따로 받습니다. 이 승인으로 올리거나 공개하지 않습니다.</li>
       </ul>
     </>
@@ -678,7 +714,7 @@ function Refused({ error, reread, failed, review }: RefusedProps) {
           <ul className="list-disc pl-5">
             {details.map(({ path, reason }) => {
               const sceneNo = /^\/?scenes\/(\d+)$/.exec(path)?.[1];
-              return <li key={path}>{sceneNo ? `장면 ${sceneNo}` : '제작 전체'} · {reason}</li>;
+              return <li key={path}>{sceneNo ? `장면 ${sceneNo}` : path.endsWith('providerAccount') ? '공급사 계정' : '제작 전체'} · {reason}</li>;
             })}
           </ul>
         </>

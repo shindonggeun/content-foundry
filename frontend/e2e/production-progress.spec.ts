@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import type { ContentState } from '@/api/contents';
 import type { Job } from '@/api/jobs';
+import type { MadeScene } from '@/jobs/first-review-data';
 import { expectNoOverflow, fakeClock } from './support';
 
 const mp4 = readFileSync(new URL('./portrait.mp4', import.meta.url));
@@ -11,6 +12,8 @@ const [contentId, channelId, topicId, userId, revisionId, evidenceId, production
 const at = '2026-11-01T00:00:00Z';
 const hash = (letter: string) => letter.repeat(64);
 const scene = { sceneId: 'scene-1', seq: 1, durationMs: 6000, narration: '내레이션', caption: '자막', imagePrompt: null, videoPrompt: null, claims: [] };
+/** 앱이 만들 장면. 영상은 연결하지 않고 프롬프트만 있다. */
+const madeScenes = [2, 3].map((seq) => ({ ...scene, sceneId: `scene-${seq}`, seq, imagePrompt: `장면 ${seq}의 궁궐과 학자들`, videoPrompt: `장면 ${seq}에서 카메라가 천천히 다가간다` }));
 const LABEL = '1차 확인 승인하고 제작 시작';
 const allowed = { allowed: true, reasonCode: null };
 const wrongState = { allowed: false, reasonCode: 'JOB_STATE_CONFLICT' as const };
@@ -23,8 +26,24 @@ const jobOf = (jobId: string, status: Job['status'], values: Partial<Job> = {}):
 const attempt = (attemptNo: number, errorCode: string | null = null) => (
   { attemptNo, startedAt: '2026-11-01T01:00:00Z', endedAt: errorCode && '2026-11-01T01:05:00Z', outcome: errorCode && ('RETRYABLE_ERROR' as const), errorCode });
 
-async function open(page: Page) {
-  const server = { state: 'AWAITING_SCRIPT_REVIEW' as ContentState, approved: false, jobs: [] as Job[], down: false };
+type Step = MadeScene['steps'][number];
+const stepIds = Array.from({ length: 8 }, () => randomUUID());
+/** round 는 몇 번째로 넣은 작업인지다. */
+const progressOf = (sceneNo: 2 | 3, image: Step['status'], video: Step['status'], { code = null, regenerated = false, round = 0 }: { code?: string | null; regenerated?: boolean; round?: 0 | 1 } = {}): MadeScene => ({
+  sceneId: `scene-${sceneNo}`, sceneNo, regenerated, steps: [
+    { step: 'IMAGE', jobId: stepIds[sceneNo - 2]!, status: image, lastErrorCode: null },
+    { step: 'VIDEO', jobId: stepIds[sceneNo + 2 * round]!, status: video, lastErrorCode: code },
+  ],
+});
+
+/** made 면 장면 2와 3을 앱이 만든다. 음성을 듣는 것은 first-review 에서 확인해, 장면 영상의 목소리로 둔다. */
+async function open(page: Page, made = false) {
+  const scenes = made ? [scene, ...madeScenes] : [scene];
+  const server = {
+    /** 지금 제작의 장면 작업과, 접수하면 기다릴 장면 작업. */
+    progress: [] as MadeScene[], next: [] as MadeScene[],
+    state: 'AWAITING_SCRIPT_REVIEW' as ContentState, approved: false, jobs: [] as Job[], down: false,
+  };
   const reviews: string[] = [];
   const target = (subjectId: string, subjectVersion: number, letter: string, approved = server.approved) => (
     { subjectId, subjectVersion, subjectHash: hash(letter), approvalId: approved ? evidenceId : null });
@@ -53,7 +72,7 @@ async function open(page: Page) {
       currentRevision: { revisionId, revisionNo: 3, title: '한글을 만든 까닭', authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at },
     } });
     if (path === `/contents/${contentId}/revisions/3`) return route.fulfill({ json: {
-      revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', sceneCount: 1, authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes: [scene] } });
+      revisionId, contentId, revisionNo: 3, title: '한글을 만든 까닭', sceneCount: scenes.length, authorType: 'HUMAN', scriptSubjectHash: hash('c'), createdAt: at, scenes } });
     if (path === `/revisions/${revisionId}/script-approvals`) return route.fulfill({ json: { items: [], effectiveApprovalId: evidenceId, reapproval: null } });
     if (path === `/contents/${contentId}/first-review`) {
       reviews.push(path);
@@ -61,14 +80,17 @@ async function open(page: Page) {
       return route.fulfill({ json: {
         topic: { ...target(topicId, 1, 'a'), title: '한글은 누가 만들었나', brief: null }, evidence: target(topicId, 4, 'b', true), script: target(revisionId, 3, 'c'), production: target(revisionId, 3, 'd'),
         productionSettingsVersion: 7, voiceSource: 'SCENE_VIDEO', captionPresetId: 'caption-bold-01', problems: [], narrationTrackId: null, lastScriptDecisionId: null, acceptanceEnabled: true,
-        currentProduction: last ? { productionId, productionNo: 1, valid: true, finished: server.state === 'REVIEW_REQUIRED', jobId: last.jobId, jobStatus: last.status, scenes: [] } : null,
-        scenes: [{ sceneId: 'scene-1', sceneNo: 1, assetId: clip, voiceChecked: true, tool: 'MUSE', visibleWatermark: false, willGenerate: false }],
+        currentProduction: last ? { productionId, productionNo: 1, valid: true, finished: server.state === 'REVIEW_REQUIRED', jobId: last.jobId, jobStatus: last.status, scenes: server.progress } : null,
+        scenes: scenes.map(({ sceneId, seq }) => (seq === 1 ? { sceneId, sceneNo: seq, assetId: clip, voiceChecked: true, tool: 'MUSE', visibleWatermark: false, willGenerate: false }
+          : { sceneId, sceneNo: seq, assetId: null, voiceChecked: false, tool: null, visibleWatermark: null, willGenerate: true })),
       } });
     }
     if (path === `/contents/${contentId}/first-approvals` && request.method() === 'POST') {
       const jobId = server.jobs.length === 0 ? first : second;
-      Object.assign(server, { approved: true, state: 'RENDER_READY', jobs: [jobOf(jobId, 'READY', { createdAt: new Date().toISOString() }), ...server.jobs] });
-      return route.fulfill({ status: 202, json: { productionId, productionNo: 1, finished: false, jobId, jobStatus: 'READY' } });
+      const jobStatus = made ? 'WAITING_DEPENDENCY' : 'READY';
+      const ended = server.jobs.map((each) => (made ? { ...each, status: 'CANCELLED' as const } : each));
+      Object.assign(server, { approved: true, state: 'RENDER_READY', progress: server.next, jobs: [jobOf(jobId, jobStatus, { createdAt: new Date().toISOString() }), ...ended] });
+      return route.fulfill({ status: 202, json: { productionId, productionNo: 1, finished: false, jobId, jobStatus } });
     }
     return fail(404, 'RESOURCE_NOT_FOUND');
   });
@@ -159,6 +181,71 @@ for (const width of [360, 1280]) {
     await expect(page.getByRole('heading', { name: '완성본 합성' })).toBeVisible();
     await fits(page);
     await shoot(page, '8-new-job');
+  });
+
+  test(`앱이 만들 장면을 접수하기 전에 알리고, 장면마다 진행과 실패를 보이며 다시 접수한다 (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const { server, reviews, tick } = await open(page, true);
+    await page.goto(`/contents/first-review?id=${contentId}`);
+    const notice = area(page).getByRole('heading', { name: '접수하면 앱이 장면 2개의 그림과 영상을 만듭니다' });
+    await expect(notice).toBeVisible();
+    await expect(page.locator('#scene-2')).toContainText('접수하면 앱이 그림을 만들고, 그 그림으로 이 장면의 영상을 만듭니다.');
+    await expect(page.getByText('장면 2의 궁궐과 학자들')).toBeVisible();
+    await expect(page.getByText('공급사 계정과 한도는 관리자만 볼 수 있습니다.')).toBeVisible();
+    await fits(page);
+    await shoot(page, '11-made-before');
+    await area(page).getByRole('link', { name: '장면 3' }).click();
+    await expect(page.locator('#scene-3')).toBeInViewport();
+    server.next = [progressOf(2, 'READY', 'WAITING_DEPENDENCY'), progressOf(3, 'READY', 'WAITING_DEPENDENCY')];
+    await area(page).getByRole('button', { name: LABEL }).click();
+    await expect(area(page)).toContainText('장면 3개 가운데 2개(장면 2, 3)는 앱이 시험용 공급사로 그림과 영상을 만듭니다.');
+    await fits(page);
+    await shoot(page, '12-made-confirm');
+    await area(page).getByRole('button', { name: LABEL }).click();
+
+    const summary = page.getByRole('status').filter({ hasText: '앱이 만드는 장면' });
+    const rowOf = (sceneNo: number) => area(page).getByRole('list', { name: '앱이 만드는 장면' }).getByRole('listitem').filter({ hasText: `장면 ${sceneNo}` });
+    await expect(state(page)).toHaveText('합성 작업 · 선행 작업 대기');
+    await expect(area(page)).toContainText('장면 2, 3의 영상 작업이 끝나면 합성을 시작합니다.');
+    await expect(summary).toHaveText('앱이 만드는 장면 2개 가운데 0개의 작업이 끝났습니다.');
+    await expect(area(page)).toBeFocused();
+    const read = reviews.length;
+
+    server.progress = [progressOf(2, 'SUCCEEDED', 'SUCCEEDED'), progressOf(3, 'SUCCEEDED', 'RETRY_WAIT', { code: 'SCENE_GENERATION_FAILED', regenerated: true })];
+    await tick();
+    await expect(summary).toHaveText('앱이 만드는 장면 2개 가운데 1개의 작업이 끝났습니다.');
+    await expect(rowOf(3)).toContainText('스스로 다시 만드는 한 번을 이미 썼습니다');
+    await expect(area(page).getByRole('button', { name: LABEL })).toHaveCount(0);
+    expect(reviews).toHaveLength(read + 1);
+    await fits(page);
+    await shoot(page, '13-made-progress');
+
+    server.progress = [progressOf(2, 'SUCCEEDED', 'SUCCEEDED'), progressOf(3, 'SUCCEEDED', 'FAILED', { code: 'SCENE_GENERATION_FAILED', regenerated: true })];
+    await tick();
+    await expect(summary).toContainText('장면 3의 작업은 멈췄습니다.');
+    await expect(rowOf(3)).toContainText('공급사가 만들기를 실패로 끝냈습니다.');
+    await expect(rowOf(3).getByRole('link', { name: '장면 3 영상 · 실패' })).toHaveAttribute('href', `/jobs/view?id=${stepIds[3]}`);
+    await expect(area(page)).toContainText('다시 접수하면 결과가 없는 장면만 새로 만듭니다.');
+    await expect(area(page)).not.toContainText('바뀐 것');
+    await expect(area(page)).toBeFocused();
+    expect(reviews).toHaveLength(read + 3);
+    await fits(page);
+    await shoot(page, '14-made-failed');
+
+    server.next = [progressOf(2, 'SUCCEEDED', 'SUCCEEDED'), progressOf(3, 'SUCCEEDED', 'NEEDS_RECONCILIATION', { code: 'LEASE_EXPIRED', regenerated: true, round: 1 })];
+    await approve(page);
+    await expect(rowOf(3)).toContainText('영상 · 결과 대조 필요');
+    await expect(rowOf(3)).toContainText('다시 접수해도 이 작업은 풀리지 않습니다.');
+    await expect(area(page).getByRole('button', { name: LABEL })).toHaveCount(0);
+    await fits(page);
+    await shoot(page, '15-made-reconcile');
+
+    Object.assign(server, { state: 'RENDERING', progress: [progressOf(2, 'SUCCEEDED', 'SUCCEEDED'), progressOf(3, 'SUCCEEDED', 'SUCCEEDED', { regenerated: true, round: 1 })],
+      jobs: [{ ...server.jobs[0]!, status: 'RUNNING', attempts: [attempt(1)] }, server.jobs[1]!] });
+    await tick();
+    await expect(state(page)).toHaveText('합성 작업 · 실행 중');
+    await expect(summary).toHaveText('앱이 만드는 장면 2개 가운데 2개의 작업이 끝났습니다.');
+    await shoot(page, '16-made-rendering');
   });
 
   test(`콘텐츠 화면의 안내는 진행 자리로 바로 간다 (${width}px)`, async ({ page }) => {

@@ -24,6 +24,8 @@ const TOOLS: Record<string, string> = { MUSE: 'Muse', GOOGLE_FLOW: 'Google Flow'
 type Props = {
   target: Target;
   contentId: string;
+  /** 이미 접수한 제작을 잇는다. 앱이 벌써 만든 장면이 있을 수 있다. */
+  accepted: boolean;
   changes: string[];
   clips: Clips;
   onClip: (key: string, clip: Clip) => void;
@@ -34,11 +36,11 @@ type Props = {
 };
 
 /** 대본의 모든 장면. 승인할 영상을 그 장면의 글 옆에서 재생한다. */
-export function ReviewScenes({ target: { review, revision }, contentId, changes, clips, onClip, children, barred }: Props) {
+export function ReviewScenes({ target: { review, revision }, contentId, accepted, changes, clips, onClip, children, barred }: Props) {
   return (
     <ol className={`${rows} ${barred ? '[@media(min-height:501px)]:[&_:is(a,button,summary,video,input)]:scroll-mb-64' : ''}`}>
       {review.scenes.map((scene, index) => {
-        const { sceneId, sceneNo, assetId, tool, visibleWatermark, voiceChecked } = scene;
+        const { sceneId, sceneNo, assetId, tool, visibleWatermark, voiceChecked, willGenerate } = scene;
         const reasons = review.problems.filter((problem) => problem.sceneNo === sceneNo);
         return (
           <li key={sceneId} id={`scene-${sceneNo}`} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-3 py-5 wrap-anywhere">
@@ -47,7 +49,12 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
               {sceneChanged(changes, sceneNo) && <span className={dangerBadge}>바뀜</span>}
             </h3>
             <div className="flex flex-col gap-3 sm:grid sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-5">
-              {assetId === null ? <p>연결한 영상이 없습니다.</p> : (
+              {assetId === null ? (!willGenerate ? <p>연결한 영상이 없습니다.</p> : accepted ? <p>앱이 그림을 만들고, 그 그림으로 영상을 만드는 장면입니다.</p> : (
+                <div>
+                  <p>접수하면 앱이 그림을 만들고, 그 그림으로 이 장면의 영상을 만듭니다.</p>
+                  <Link href={`/scene-videos?id=${contentId}`} className={openFile}>영상을 직접 연결하기</Link>
+                </div>
+              )) : (
                 <figure className="flex min-w-0 flex-col gap-2">
                   <SceneClip key={assetId} sceneNo={sceneNo} assetId={assetId} clip={clips[clipKey(scene)] ?? {}} onClip={(clip) => onClip(clipKey(scene), clip)} />
                   <figcaption>
@@ -59,7 +66,7 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
                   </figcaption>
                 </figure>
               )}
-              <SceneText scene={revision.scenes[index]!}>{children(sceneId)}</SceneText>
+              <SceneText scene={revision.scenes[index]!} open={!!willGenerate}>{children(sceneId)}</SceneText>
             </div>
             {reasons.length > 0 && (
               <div className={alertBox}>
@@ -74,7 +81,8 @@ export function ReviewScenes({ target: { review, revision }, contentId, changes,
   );
 }
 
-function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt }, children }: { scene: Scene; children: ReactNode }) {
+/** open 이면 앱이 프롬프트로 만들 장면이라, 무엇을 만들지 바로 보인다. */
+function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt }, open, children }: { scene: Scene; open: boolean; children: ReactNode }) {
   const list = (texts: [string, string | null][]) => (
     <dl className="flex flex-col gap-3">
       {texts.map(([name, text]) => (
@@ -85,13 +93,14 @@ function SceneText({ scene: { narration, caption, imagePrompt, videoPrompt }, ch
       ))}
     </dl>
   );
+  const prompts: [string, string | null][] = [['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]];
   return (
     <div className="min-w-0">
-      {list([['내레이션', narration], ['자막', caption]])}
-      {(imagePrompt || videoPrompt) && (
+      {list([['내레이션', narration], ['자막', caption], ...(open ? prompts : [])])}
+      {!open && (imagePrompt || videoPrompt) && (
         <details>
           <summary className="min-h-11 cursor-pointer py-3 text-sm text-muted underline">이미지와 영상 프롬프트</summary>
-          {list([['이미지 프롬프트', imagePrompt], ['영상 프롬프트', videoPrompt]])}
+          {list(prompts)}
         </details>
       )}
       {children}

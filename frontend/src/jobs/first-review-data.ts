@@ -40,7 +40,7 @@ function readable({
     evidence.approvalId !== null && Number.isInteger(productionSettingsVersion) && !!voiceSource && !!captionPresetId &&
     Array.isArray(scenes) && scenes.every((scene) => scene && Number.isInteger(scene.sceneNo) &&
       (scene.assetId === null || UUID.test(scene.assetId)) && typeof scene.voiceChecked === 'boolean' &&
-      nullOr('string', scene.tool) && nullOr('boolean', scene.visibleWatermark)) &&
+      nullOr('string', scene.tool) && nullOr('boolean', scene.visibleWatermark) && ['boolean', 'undefined'].includes(typeof scene.willGenerate)) &&
     Array.isArray(problems) && problems.every((problem) => problem && nullOr('number', problem.sceneNo) && typeof problem.reason === 'string') &&
     (current === null || (!!current && typeof current.valid === 'boolean' && typeof current.finished === 'boolean' &&
       UUID.test(current.jobId) && Object.hasOwn(statuses, current.jobStatus))) &&
@@ -71,8 +71,8 @@ async function readDecision(review: FirstReview, signal: AbortSignal) {
   return last;
 }
 
-/** 접수하면 앱이 그림과 영상을 만들 장면이 있는지. 만드는 것과 드는 한도를 보이는 기능이 생길 때까지 화면이 접수를 막는다. */
-export const generates = ({ scenes }: FirstReview) => scenes.some(({ willGenerate }) => willGenerate);
+/** 접수하면 앱이 그림과 영상을 만들 장면. 이미 접수했으면 그 제작이 앞서 만든 장면도 든다. */
+export const generatedOf = ({ scenes }: FirstReview) => scenes.filter(({ willGenerate }) => willGenerate);
 
 /** 저장한 줄 계획의 앱 음성을 쓰는지. */
 const speaks = ({ voiceSource, narrationTrackId }: FirstReview) => voiceSource === 'APP_SPEECH' && narrationTrackId !== null;
@@ -129,12 +129,49 @@ export async function readFirstReview(contentId: string, signal: AbortSignal) {
   return (read.target || read.refusal) && !crossed(read) ? read : readOnce(contentId, signal);
 }
 
+type Production = NonNullable<FirstReview['currentProduction']>;
+export type MadeScene = Production['scenes'][number];
+
+/** 지금 제작만 읽는다. 진행을 보일 때만 쓰고, 사람이 확인한 값으로 쓰지 않는다. */
+export async function readProduction(contentId: string, signal: AbortSignal) {
+  const review = await getFirstReview(contentId, signal);
+  if (!readable(review)) throw new Error('모르는 1차 확인');
+  return review.currentProduction;
+}
+
+/** 그 제작에서 앱이 만드는 장면. 앞의 버전이 답하면 없으므로 비우고, 모양이 다르면 모르므로 null 이다. */
+export function scenesOf({ scenes }: Production): MadeScene[] | null {
+  if (scenes === undefined) return [];
+  return Array.isArray(scenes) && scenes.every((scene) => scene && Number.isInteger(scene.sceneNo) && Array.isArray(scene.steps) && scene.steps.every(Boolean)) ? scenes : null;
+}
+
+/** 장면이 지금 걸린 단계. 영상이 그림을 기다리면 그림이다. 그 밖에는 그림을 이미 만들었으므로 그림 작업의 상태를 보지 않는다. */
+export function stepOf({ steps }: MadeScene) {
+  const video = steps.find(({ step }) => step === 'VIDEO');
+  return video?.status === 'WAITING_DEPENDENCY' ? steps.find(({ step }) => step === 'IMAGE') ?? video : video;
+}
+
+/** 스스로 이어지지 않는 상태. 대조할 작업은 다시 접수해도 새로 만들지 않아 들지 않는다. */
+const ENDED: Job['status'][] = ['FAILED', 'CANCELLED', 'BLOCKED'];
+export const isEnded = (scene: MadeScene) => ENDED.includes(stepOf(scene)?.status as Job['status']);
+/** 만든 파일을 쓸 수 없어, 다시 접수해도 서버가 새로 만들지 않고 거절하는 장면. */
+export const needsClip = (scene: MadeScene) => isEnded(scene) && ['SCENE_FILE_UNREADABLE', 'SCENE_IMAGE_MISSING'].includes(stepOf(scene)!.lastErrorCode ?? '');
+export const sceneNames = (scenes: { sceneNo: number }[]) => `장면 ${scenes.map(({ sceneNo }) => sceneNo).join(', ')}`;
+
+/** 합성이 기다리는 장면이 멈춰 스스로 시작할 수 없는지. 받을 결과가 남아 서버가 새로 만들지 않을 작업은 응답으로 가를 수 없어 함께 센다. */
+export const isStuck = (current: Production) => current.jobStatus === 'WAITING_DEPENDENCY' && !!scenesOf(current)?.some(isEnded);
+
+/** 다시 접수하면 같은 제작을 이어 이미 만든 장면을 다시 만들지 않는지. 아니면 새 제작이라 앞에서 만든 것을 쓰지 않는다. */
+export const continues = ({ currentProduction: current, production }: FirstReview) => !!current?.valid && !current.finished && production.approvalId !== null;
+
 /** 사람이 본 것. 이름마다 견줘 달라진 것을 그 이름으로 알린다. */
 export type Seen = Record<string, unknown>;
 const STATE = '콘텐츠의 상태';
 const APPROVED = '이미 승인된 대상';
 const SIZES = '연결한 영상의 크기나 길이';
 const SPEECH = `앱 음성이나 ${SIZES}`;
+/** 제작의 해시에 들지 않아 서버가 접수할 때 견주지 않는다. 사람이 보지 못한 장면을 만들게 하지 않게 화면이 견준다. */
+export const GENERATED = '앱이 만들 장면';
 /** 승인이 묶을 줄 계획. */
 export const VOICE = '앱 음성';
 export const TOPIC = '주제';
@@ -165,6 +202,7 @@ export function seenOf({ state, archivedAt }: Content, { review }: Target): Seen
       [clipOf(sceneNo), assetId],
       [`${ofScene(sceneNo)}도구, 워터마크나 목소리 확인`, [tool, visibleWatermark, voiceChecked]],
     ])),
+    [GENERATED]: generatedOf(review).map(({ sceneNo }) => sceneNo),
     ...(speaks(review) && { [VOICE]: narrationTrackId }),
     [voiceSource === 'APP_SPEECH' ? SPEECH : SIZES]: production.subjectHash,
     [APPROVED]: [topic, evidence, script, production].map(({ approvalId }) => approvalId !== null),
@@ -197,7 +235,7 @@ export function lastJobOf({ target, render }: Read) {
 /**
  * 지금 제작을 그대로 쓸 수 있는지. 1차 확인을 읽을 수 없으면 모르므로 null 이다. FINISHED 와 MOVING 이면 서버가 새로 만들지 않고 그 제작을
  * 돌려주고, 나머지는 다시 접수할 때 새 작업이 생긴다. STALE 은 접수한 뒤 내용이나 승인이 바뀐 것, RETURNED 는 승인은 그대로지만 콘텐츠가
- * 제작 준비로 돌아온 것, REVOICED 는 앞의 제작이 유효해도 확인할 앱 음성이 바뀐 것, STOPPED 는 작업이 멈춘 것이다. BLOCKED 면 서버가 앞의 제작을 보기 전에 문제를 보고 접수를 거절한다.
+ * 제작 준비로 돌아온 것, REVOICED 는 앞의 제작이 유효해도 확인할 앱 음성이 바뀐 것, STOPPED 는 합성이나 합성이 기다리는 장면의 작업이 멈춘 것이다. BLOCKED 면 서버가 앞의 제작을 보기 전에 문제를 보고 접수를 거절한다.
  */
 export function standingOf({ content: { state }, target }: Read) {
   const current = target?.review.currentProduction;
@@ -207,7 +245,7 @@ export function standingOf({ content: { state }, target }: Read) {
   if (target.review.production.approvalId === null) return 'REVOICED';
   if (target.review.problems.length > 0) return 'BLOCKED';
   if (current.finished) return 'FINISHED';
-  return MOVING.includes(current.jobStatus) ? 'MOVING' : 'STOPPED';
+  return MOVING.includes(current.jobStatus) && !isStuck(current) ? 'MOVING' : 'STOPPED';
 }
 
 /** 다시 접수할 것이 없으면 그 제작의 상태. */

@@ -7,7 +7,7 @@ import { Meta } from '@/components/meta';
 import { button } from '@/components/styles';
 import { FINAL_APPROVED, STATES } from '@/contents/states';
 import { useSession } from '@/session/auth-gate';
-import { acceptedOf, generates, lastJobOf, MOVING, standingOf, type Read } from './first-review-data';
+import { acceptedOf, isEnded, lastJobOf, MOVING, needsClip, sceneNames, scenesOf, standingOf, stepOf, type Read } from './first-review-data';
 import { statuses } from './progress';
 
 /** REVIEW 는 승인할 수 없는 이유를 먼저 보는 것이고, SCENE 과 FILE 은 장면 영상을 바꿔야 하는 것이다. ask 는 재시도하기 전에 관리자가 볼 것이다. */
@@ -46,7 +46,7 @@ export const RENDER_REASONS: Record<string, Reason> = {
 };
 
 /** 자동 제작을 정지해 시작하지 않은 작업의 코드. 오류가 아니다. */
-const HELD = 'PRODUCTION_HELD';
+export const HELD = 'PRODUCTION_HELD';
 
 /** 작업이 지금 내용의 것인지. 지금 제작의 값은 그 제작의 마지막 작업에만 쓴다. 1차 확인을 읽을 수 없으면 유효한지 단정하지 않는다. */
 function fitOf(job: Job, read: Read | null) {
@@ -141,7 +141,7 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
   const again = (when = '') => shut ||
     (!read ? '1차 확인에서 지금 상태를 먼저 확인하세요.'
       : read.refusal?.code === 'APPROVAL_STALE' ? '유효한 근거 승인이 없어 지금은 접수할 수 없습니다. 근거부터 다시 승인하세요.'
-      : !read.target || read.target.review.problems.length > 0 || generates(read.target.review) ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
+      : !read.target || read.target.review.problems.length > 0 ? `지금은 접수할 수 없습니다. ${here} 막힌 이유를 보고 먼저 해결하세요.`
       : off ? '' : `${when}${here} 지금 내용을 확인하고 다시 접수하세요.`);
 
   if (fit === 'NEWER') {
@@ -188,7 +188,22 @@ function explain({ job, read, archived, onJobPage }: Props, fit: ReturnType<type
         '합성을 맡은 worker가 아직 이 작업을 받지 않았습니다. 다른 작업을 하고 있으면 끝날 때까지 기다립니다.',
         '오래 그대로면 서버 관리자에게 합성을 맡은 worker가 떠 있는지, 제작을 멈춰 두었는지 확인해 달라고 하세요.',
       ] };
-      default: return { lines: [doubt, '먼저 끝나야 하는 작업을 기다립니다.'] };
+      default: {
+        const current = read?.target?.review.currentProduction;
+        const waited = (current && scenesOf(current)) ?? [];
+        const ended = waited.filter(isEnded);
+        const clipless = waited.filter(needsClip);
+        const left = waited.filter((scene) => stepOf(scene)?.status !== 'SUCCEEDED');
+        if (waited.length === 0) return { lines: [doubt, '먼저 끝나야 하는 작업을 기다립니다.'] };
+        if (ended.length === 0) {
+          return { lines: [doubt, left.length > 0 ? `${sceneNames(left)}의 영상 작업이 끝나면 합성을 시작합니다.` : '장면의 작업이 모두 끝나 합성이 시작되기를 기다립니다.'] };
+        }
+        return { scenes: clipless.length > 0, lines: [
+          doubt, `${sceneNames(ended)}의 작업이 멈춰 합성을 시작할 수 없습니다.`,
+          !doubt && clipless.length > 0 && `그대로 다시 접수하면 ${sceneNames(clipless)}의 만든 파일을 쓸 수 없어 거절됩니다. 먼저 그 장면에 영상을 직접 연결하세요.`,
+          !doubt && again(),
+        ] };
+      }
     }
   }
   if (!stopped && status !== 'CANCELLED') return { lines: ['합성 작업에서는 쓰지 않는 상태입니다. 서버 관리자에게 작업 ID와 이 상태를 알려 주세요.'] };

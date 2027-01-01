@@ -7,7 +7,7 @@ export const statuses: Record<Job['status'], string> = {
   RETRY_WAIT: '자동 재시도 대기', AWAITING_INPUT: '입력 대기', WAITING_DEPENDENCY: '선행 작업 대기',
 };
 
-const names: Record<string, string> = { DISCOVERY_RUN: '소재 발굴', RENDER_FINAL: '완성본 합성' };
+const names: Record<string, string> = { DISCOVERY_RUN: '소재 발굴', RENDER_FINAL: '완성본 합성', SCENE_ASSET: '장면 만들기' };
 export const jobName = ({ type }: Job) => names[type] ?? type;
 
 // EventSource 가 retry 와 Last-Event-ID 를 관리한다. id 는 버전이 아니며 같은 버전에서도 작업 수는 바뀐다.
