@@ -4626,7 +4626,7 @@ components:
           maxItems: 50
           items: { $ref: '#/components/schemas/TopicSignal' }
     PickOutcome:
-      description: WAITING_LIMIT 은 확인을 기다리는 것이 3건이라 고르지 않음, NO_CANDIDATE 는 고를 후보가 없음, SUPERSEDED 는 더 늦은 날짜의 실행이 이미 있음
+      description: WAITING_LIMIT 은 확인을 기다리는 것이 3건이라 고르지 않음, NO_CANDIDATE 는 고를 후보가 없음, SUPERSEDED 는 더 늦은 날짜의 예약이 이미 됐거나 예약 시각을 지움
       type: string
       enum: [PICKED, WAITING_LIMIT, NO_CANDIDATE, SUPERSEDED]
     DiscoveryRun:

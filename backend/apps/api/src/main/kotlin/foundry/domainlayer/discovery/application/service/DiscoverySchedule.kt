@@ -81,6 +81,10 @@ class DiscoverySchedule(
 private fun ProductionSettings.dueDate(now: Instant) =
     values.discoveryTime?.let { dueDate(it, ZoneId.of(zoneId), now) }
 
+/** [date] 의 예약을 이제 실행하지 않는다. 그 뒤의 예약이 이미 됐거나 예약 시각을 지웠다. */
+internal fun ProductionSettings.outdated(date: LocalDate, now: Instant): Boolean =
+    values.discoveryTime == null || dueDate(now)?.let { it > date } == true
+
 /** 지난 것 가운데 가장 최근 예약의 날짜. [LATEST_START] 보다 오래됐으면 null. 자정 가까운 시각은 다음 날에 시작할 수 있다. */
 internal fun dueDate(time: LocalTime, zone: ZoneId, now: Instant): LocalDate? {
     val today = now.atZone(zone).toLocalDate()

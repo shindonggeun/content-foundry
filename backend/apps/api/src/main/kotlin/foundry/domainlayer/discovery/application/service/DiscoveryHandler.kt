@@ -23,6 +23,8 @@ import foundry.global.error.kinds
 import foundry.global.hash.stableHash
 import org.slf4j.LoggerFactory
 import org.springframework.transaction.support.TransactionOperations
+import java.time.Clock
+import java.time.LocalDate
 
 /** 확인을 기다리는 것이 이만큼이면 새 소재를 고르지 않는다. */
 private const val MAX_WAITING = 3
@@ -49,6 +51,7 @@ class DiscoveryHandler(
     private val feeds: FeedPort,
     private val completion: JobCompletion,
     private val transactions: TransactionOperations,
+    private val clock: Clock = Clock.systemUTC(),
 ) : JobHandler {
     private val log = LoggerFactory.getLogger(javaClass)
     override val type = JobType.DISCOVERY_RUN
@@ -106,10 +109,12 @@ class DiscoveryHandler(
     private fun pick(job: AcceptedJob) {
         val run = runs.lock(job.id)
         if (run.outcome != null) return
-        if (run.superseded) return runs.finish(run.id, PickOutcome.SUPERSEDED, waitingCount = null)
+        val current = checkNotNull(settings.findCurrent(job.channelId))
+        // 정지한 동안에는 다음 예약의 실행 행이 생기지 않아 행만 봐서는 밀린 것을 모른다
+        val outdated = run.superseded || current.outdated(LocalDate.parse(job.input.getValue(SCHEDULED_DATE)), clock.instant())
+        if (outdated) return runs.finish(run.id, PickOutcome.SUPERSEDED, waitingCount = null)
         val waiting = candidates.countWaiting(job.channelId, AWAITING_PERSON)
-        val daily = checkNotNull(settings.findCurrent(job.channelId)).values.dailyTopicCount
-        val room = minOf(daily, MAX_WAITING - waiting)
+        val room = minOf(current.values.dailyTopicCount, MAX_WAITING - waiting)
         if (room <= 0) return runs.finish(run.id, PickOutcome.WAITING_LIMIT, waiting)
         val best = candidates.findTopOpen(job.channelId, room)
         if (best.isEmpty()) return runs.finish(run.id, PickOutcome.NO_CANDIDATE, waiting)

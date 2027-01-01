@@ -676,6 +676,35 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         assertEquals(listOf(FIRST), feeds.reads)
     }
 
+    /**
+     * P2-73. 정지한 동안에는 다음 예약의 실행 행이 없다. 재개한 직후 밀린 작업이 먼저 돌아도 다음 예약이 됐으면 물러나고, 아직이거나
+     * 6시간이 지나 건너뛰었으면 밀린 작업이 고른다.
+     */
+    @ParameterizedTest
+    @CsvSource(
+        "2026-06-01T23:00, PICKED", "2026-06-02T06:59, PICKED", "2026-06-02T07:00, SUPERSEDED", "2026-06-02T13:00, SUPERSEDED",
+        "2026-06-02T13:01, PICKED",
+    )
+    fun `a delayed run steps aside once the next one is due`(now: String, expected: String) {
+        record("하나", "둘")
+        val job = startScheduled()
+        handler(accepting = true, now = now).run(job, Lease())
+        assertEquals(expected, outcome(job).first)
+        val picked = if (expected == "PICKED") 1 else 0
+        assertEquals(picked to picked, selected() to research())
+    }
+
+    /** P2-73. 예약을 끈 뒤에는 남은 작업도 고르거나 조사하지 않는다. */
+    @Test
+    fun `a run picks nothing once the schedule is cleared`() {
+        record("하나")
+        val job = startScheduled()
+        settings.insert(channel, 3, defaultSettings, owner.id)
+        handler(accepting = true).run(job, Lease())
+        assertEquals("SUPERSEDED" to null, outcome(job))
+        assertEquals(0 to 0, selected() to research())
+    }
+
     /** P2-73. 고를 것이 없으면 시작할 조사도 없어 정지를 기다리지 않는다. */
     @Test
     fun `a pause does not delay a run that picks nothing`() {
@@ -707,9 +736,10 @@ class DiscoveryRunPostgresTest @Autowired constructor(
         val mine = object : ProductionSettingsStore by settings {
             override fun findWithDiscoveryTime() = settings.findWithDiscoveryTime().filter { it.channelId in channels }
         }
-        val clock = Clock.fixed(LocalDateTime.parse(now).atZone(SEOUL).toInstant(), SEOUL)
-        return DiscoverySchedule(mine, connections, runs, jobs, outbox, transactions, clock)
+        return DiscoverySchedule(mine, connections, runs, jobs, outbox, transactions, clockAt(now))
     }
+
+    private fun clockAt(now: String) = Clock.fixed(LocalDateTime.parse(now).atZone(SEOUL).toInstant(), SEOUL)
 
     /** [user] 가 연결하고 예약 작업에도 동의했다. */
     private fun connect(user: TestUser) {
@@ -721,9 +751,10 @@ class DiscoveryRunPostgresTest @Autowired constructor(
     /** [accepting] 이면 이 환경이 조사를 접수한다. */
     private fun handler(
         candidates: TopicCandidateStore = this.candidates, runs: DiscoveryRunStore = this.runs, accepting: Boolean = false,
+        now: String = "${DATE}T07:00",
     ): DiscoveryHandler {
         val started = ScheduledResearch(ResearchAcceptance { accepting }, connections, access, jobs, outbox, researchRuns)
-        return DiscoveryHandler(sources, runs, candidates, recorder, topics, settings, started, feeds, completion, transactions)
+        return DiscoveryHandler(sources, runs, candidates, recorder, topics, settings, started, feeds, completion, transactions, clockAt(now))
     }
 
     /** [date] 의 예약을 접수하고 worker 처럼 수락한다. */
