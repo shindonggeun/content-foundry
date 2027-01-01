@@ -16,13 +16,15 @@
 - `AssetReferenceCatalogPostgresTest`가 DB 카탈로그의 외래 키를 조회 범위와 비교한다. 새 표가 파일을 가리키는데 조회에 넣지 않았거나, `CASCADE`·`SET NULL`·`DEFERRABLE`로 걸면 실패한다.
 - 외래 키 없이 파일을 적는 열은 이름을 `asset_id`나 `asset_ids`로 끝내고, 붙잡지 않는 이유를 같은 시험에 적는다. JSON 안의 파일 ID는 붙잡지 않는다.
 
-## PostgreSQL 조회 범위 (V40 기준)
+## PostgreSQL 조회 범위 (V44 기준)
 
 | 종류 | 확인 경로와 반환 ID |
 | --- | --- |
 | SCENE_VIDEO | #151의 scene_videos.asset_id에 연결된 장면 ID. 이전 대본과 보관한 콘텐츠도 포함한다. |
 | MUSIC, EFFECT | audio_tracks.asset_id로 등록한 트랙 ID |
 | RIGHTS_EVIDENCE | audio_track_rights.evidence_asset_id가 가리키는 파일을 증빙으로 쓴 권리 판정 ID. 과거 판정도 포함한다. |
+| ASSET_RIGHTS | asset_rights.asset_id(V44)로 이 영상의 권리를 확인한 마지막 기록의 ID. 거둔 뒤에도 포함한다. |
+| ASSET_RIGHTS_EVIDENCE | asset_rights.evidence_asset_id가 가리키는 파일을 증빙으로 쓴 영상 권리 기록의 ID. 과거 기록도 포함한다. |
 | SOUND_PLAN | 해당 트랙을 sound_plan_items에서 사용한 계획 ID. 반복 재생은 한 계획으로 센다. |
 | CLAIM_EVIDENCE | claim_evidence_assets(V31)에서 봉인된 조사 회차의 근거와 파일을 잇는 행 ID |
 | NARRATION_LINE | narration_lines.asset_id로 연결된 줄 음성 ID. 줄 음성은 지우지 않고 다음 대본이 다시 쓰므로 지금 쓰는 트랙이 없어도 포함한다. |
@@ -44,9 +46,9 @@
 
 1. 호출자가 PostgreSQL의 쓰기 가능한 `READ COMMITTED` 트랜잭션 안에서 `AssetRetentionCheck.recheck(actor, channelId, assetId)`를 호출한다.
    트랜잭션이 없거나 스냅샷이 고정되는 격리 수준이면 중단한다.
-2. 권한을 확인하고 같은 채널의 `READY` 에셋 행을 `FOR UPDATE`로 잠근다. 장면 영상·오디오 트랙·권리 증빙·줄 음성의 외래 키 검사가 얻는 `KEY SHARE`, 주장 근거의 연결이 얻는 `SHARE`와 충돌하는 잠금이다.
+2. 권한을 확인하고 같은 채널의 `READY` 에셋 행을 `FOR UPDATE`로 잠근다. 장면 영상·오디오 트랙·권리 증빙·줄 음성의 외래 키 검사가 얻는 `KEY SHARE`, 주장 근거의 연결이 얻는 `SHARE`, 영상의 권리 기록이 얻는 `NO KEY UPDATE`와 충돌하는 잠금이다.
 3. 먼저 연결한 트랜잭션이 끝날 때까지 기다린 경우도 포함해 권한과 사용처를 별도 SQL로 다시 읽는다. 잠금 SQL과 조회를 합치면 대기 중 커밋된 참조를 놓칠 수 있다.
-4. 호출자 트랜잭션이 끝나면 대기하던 연결이 진행된다. 그 트랜잭션이 파일의 행을 지웠으면 장면 연결은 404, 음악·효과음 등록과 권리 증빙은 422로 거절되고 아무것도 남지 않는다. 연결하는 쪽이 파일을 `KEY SHARE`로 읽기 때문이다.
+4. 호출자 트랜잭션이 끝나면 대기하던 연결이 진행된다. 그 트랜잭션이 파일의 행을 지웠으면 장면 연결과 영상의 권리 기록은 404, 음악·효과음 등록과 권리 증빙은 422로 거절되고 아무것도 남지 않는다. 연결하는 쪽이 파일을 잠그고 읽기 때문이다.
 
 ## 삭제 접수와 저장소 정리
 

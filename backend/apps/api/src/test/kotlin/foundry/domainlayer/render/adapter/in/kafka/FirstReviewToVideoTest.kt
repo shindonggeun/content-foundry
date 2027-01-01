@@ -102,7 +102,7 @@ class FirstReviewToVideoTest @Autowired constructor(private val workflow: Workfl
         approve(api, session, video)
     }
 
-    /** P3-56. 합성이 남긴 기록 그대로 2차 확인까지 간다. 장면 영상의 권리를 확인하는 API 는 아직 없어 SQL 로 적는다. */
+    /** P3-56. 합성이 남긴 기록 그대로 2차 확인까지 간다. 장면 영상의 권리는 SQL 로 적는다. */
     private fun approve(api: ConfigurableApplicationContext, session: TestSession, video: UUID) {
         val screen = FinalVideoScreen(api.apiPort, workflow.jdbc, reviewed, session)
         val review = screen.read()

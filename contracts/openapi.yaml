@@ -3,7 +3,7 @@ info:
   title: Content Foundry API
   version: 1.0.0-draft
   description: |
-    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 줄 음성 작업 접수(/api/v1/revisions/{revisionId}/narration-jobs. 새 작업은 서버가 접수를 켰을 때만 만든다), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 주장 연결(/api/v1/revisions/{revisionId}/claim-links), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), 2차 확인의 조회와 접수(/api/v1/contents/{contentId}/final-review, /api/v1/renders/{renderId}/approvals), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
+    P0 에서 고정한 v1 초안이다. 지금 동작하는 경로는 /actuator/health, /api/v1/auth/*, /api/v1/channels, 채널·콘텐츠 보관과 복원, 채널 이름 변경(/api/v1/channels/{channelId}), 채널 제작 설정(/api/v1/channels/{channelId}/production-settings), 채널 말투(/api/v1/channels/{channelId}/writing-style), 채널 발음 사전(/api/v1/channels/{channelId}/pronunciation-dictionary), 프롬프트 템플릿(/api/v1/channels/{channelId}/prompt-templates, /api/v1/prompt-templates/*), 소재 수집의 접수와 최근 결과(/api/v1/channels/{channelId}/discovery-runs), 소재 출처(/api/v1/channels/{channelId}/topic-sources, /api/v1/topic-sources/{sourceId}/archive), 소재 후보(/api/v1/channels/{channelId}/topic-candidates, /api/v1/channels/{channelId}/topic-candidates/import, /api/v1/topic-candidates/*), 작업의 목록과 조회, 재시도·취소·대조(/api/v1/channels/{channelId}/jobs, /api/v1/jobs/{jobId}, /api/v1/jobs/{jobId}/retry, /api/v1/jobs/{jobId}/cancel, /api/v1/jobs/{jobId}/reconcile), 파일 가져오기와 미리보기, 가져온 영상의 권리 확인(/api/v1/assets/*), 음악과 효과음의 등록과 권리 확인(/api/v1/channels/{channelId}/audio-tracks, /api/v1/audio-tracks/{trackId}, /api/v1/audio-tracks/{trackId}/rights), 주제 등록(/api/v1/channels/{channelId}/topics), 조사 결과 조회와 원문 검토, 근거 승인(/api/v1/topics/{topicId}/research, /api/v1/topics/{topicId}/research-reviews, /api/v1/topics/{topicId}/evidence-approvals), 조사 작업의 접수와 실행의 조회(/api/v1/topics/{topicId}/research-jobs, /api/v1/topics/{topicId}/research-runs), 줄 음성 작업 접수(/api/v1/revisions/{revisionId}/narration-jobs. 새 작업은 서버가 접수를 켰을 때만 만든다), 콘텐츠 생성과 조회, 편집(/api/v1/topics/{topicId}/contents, /api/v1/channels/{channelId}/contents, /api/v1/contents/{contentId}, /api/v1/contents/{contentId}/revisions/{revisionNo}, /api/v1/contents/{contentId}/revisions/{revisionNo}/diff, /api/v1/contents/{contentId}/history), 콘텐츠의 진행 스트림(/api/v1/contents/{contentId}/events), 대본 검수 요청(/api/v1/revisions/{revisionId}/script-review-requests), 대본 승인(/api/v1/revisions/{revisionId}/script-approvals), 주장 연결(/api/v1/revisions/{revisionId}/claim-links), 제작 계획 미리보기(/api/v1/revisions/{revisionId}/generation-plans), 줄 계획 조회(/api/v1/revisions/{revisionId}/narration-plan), 2차 확인의 조회와 접수(/api/v1/contents/{contentId}/final-review, /api/v1/renders/{renderId}/approvals), GPT 대화와 답변의 저장(/api/v1/channels/{channelId}/conversations, /api/v1/conversations/*. 답변의 주장을 조사 회차로 저장하는 /api/v1/conversations/{conversationId}/research-drafts 도 여기에 든다), ChatGPT 연결(/api/v1/provider-connections/chatgpt/*), 알림함과 푸시 설정(/api/v1/notifications/*, /api/v1/notification-settings/*, /api/v1/push-subscriptions/*), 공급사 예산의 조회와 관리(/api/v1/budgets, /api/v1/provider-accounts, /api/v1/provider-accounts/{accountId}/quota-observations, /api/v1/quota-pools/{poolId}/policy, /api/v1/provider-requests/{requestId}/reconcile)이고, 나머지는 x-phase 에 적은 단계에서 구현한다.
 
     - 로그인하면 세션 쿠키(cf_session)와 CSRF 토큰을 받는다. 조회는 쿠키만, 변경은 쿠키와 X-CSRF-Token 이 필요하다.
     - 2단계 인증이 필수이거나 사용자가 TOTP 를 켰으면 로그인 직후의 세션은 대기 상태다(SessionInfo.mfa.pending). 대기 세션은 세션 조회, 로그아웃, mfa/verify, mfa/totp, mfa/totp/confirm 만 쓸 수 있고 나머지는 401 MFA_REQUIRED 다. 확인할 때마다 쿠키와 CSRF 토큰이 바뀐다.
@@ -2343,6 +2343,61 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/StorageUnavailable' }
 
+  /api/v1/assets/{assetId}/rights:
+    get:
+      operationId: getAssetRights
+      tags: [assets]
+      summary: 가져온 영상의 권리 확인 조회
+      x-phase: P3
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+      responses:
+        '200':
+          description: 지금의 권리 상태와 마지막 기록. 기록이 없는 파일도 준다. 음악과 효과음의 기록은 getAudioTrack 으로 본다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetRights' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      operationId: confirmAssetRights
+      tags: [assets]
+      summary: 가져온 영상의 이용 권리 확인 기록
+      description: |
+        가져와서 확정한 영상(VIDEO, MANUAL_IMPORT, READY)만 받는다. 음악과 효과음은 confirmAudioTrackRights 로 기록한다. REVIEWER 이상이 기록한다.
+        기록은 쌓이고 마지막 기록만 유효하다. 철회는 NOT_PUBLISHABLE, 기한 연장은 CLEARED 를 새로 기록한다. 서버는 근거가 있는지만 보고 이용 조건을 판단하지 않는다.
+        파일의 rightsStatus 는 기한이 없는 CLEARED 일 때만 CLEARED 가 되고, 기한이 있으면 REVIEW_REQUIRED 로 남는다.
+      x-phase: P3
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/AssetId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetRightsCreate' }
+      responses:
+        '201':
+          description: 기록됨. 새 기록이 rights 에 있다
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AssetRights' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: 같은 요청 키를 다른 본문에 쓰면 IDEMPOTENCY_CONFLICT, 가져와서 확정한 영상이 아니면 ASSET_STATE_CONFLICT, CLEARED 인데 lastRightsId 가 지금의 마지막 기록이 아니면 APPROVAL_STALE
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+          description: 판정에 맞지 않는 필드, NFC 가 아닌 표시 문구, 이 채널에 가져와서 확정한 이미지가 아닌 증빙(없는 파일, 다른 채널의 파일, MOCK 파일은 같은 본문), 이미 지난 만료 시각. UNPROCESSABLE_REQUEST
+        '500': { $ref: '#/components/responses/InternalError' }
+
   /api/v1/assets/{assetId}/content:
     put:
       operationId: uploadAssetContent
@@ -3050,7 +3105,7 @@ paths:
       summary: 2차 확인에서 볼 완성본
       description: |
         지금 제작의 완성본, 최종 영상 승인이 묶을 해시, 마지막 결정, 승인할 수 없는 이유를 준다. 완성본은 /api/v1/assets/{assetId}/content 로 재생한다. 화면이 재생해 준 파일이 video 의 assetId 와 다르면 다시 보여 준다. 사람이 본 이 값을 approveRender 에 그대로 보낸다.
-        problems 는 완성본에 실제로 든 파일과 소리의 지금 권리로 읽을 때마다 다시 판정한다. 완성한 뒤 권리를 확인하거나 거두거나 음원의 기한이 지나면 같은 완성본의 답이 바뀐다. 제작이 묶은 주제, 근거, 대본, 제작의 승인이 끝난 것도 이유로 알린다. 이유에 적힌 할 일은 state 에 따라 다르다.
+        problems 는 완성본에 실제로 든 파일과 소리의 지금 권리로 읽을 때마다 다시 판정한다. 완성한 뒤 권리를 확인하거나 거두거나 영상이나 음원의 기한이 지나면 같은 완성본의 답이 바뀐다. 제작이 묶은 주제, 근거, 대본, 제작의 승인이 끝난 것도 이유로 알린다. 이유에 적힌 할 일은 state 에 따라 다르다.
         problems 가 비어 있어도 state 가 REVIEW_REQUIRED 가 아니면 승인할 수 없다.
       x-phase: P3
       parameters:
@@ -5950,7 +6005,7 @@ components:
         sha256: { $ref: '#/components/schemas/Sha256' }
         durationMs: { description: 올린 쪽이 적은 값. 이미지와 자막은 null, type: [integer, 'null'], minimum: 1 }
         sourceMode: { type: string, enum: [MOCK, MANUAL_IMPORT, LOCAL, OFFICIAL_API] }
-        rightsStatus: { type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
+        rightsStatus: { description: '음악과 효과음은 마지막 판정이고 만료를 반영하지 않는다. 가져온 영상은 기한이 없는 CLEARED 일 때만 CLEARED 다. 이 값만 보고 공개하지 않는다', type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
         sourceNote: { type: [string, 'null'] }
         status: { description: 'PENDING 은 확정 전, EXPIRED 는 확정하지 않은 채 기한이 지난 것', type: string, enum: [PENDING, READY, EXPIRED] }
         uploaded: { description: 확인을 통과한 본문을 올린 적이 있음. PENDING 이고 기한 안이면 complete 를 부를 수 있다, type: boolean }
@@ -6001,6 +6056,66 @@ components:
     RightsDecision:
       type: string
       enum: [CLEARED, NOT_PUBLISHABLE]
+    AssetRightsCreate:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      description: note 와 lastRightsId 를 뺀 나머지는 CLEARED 에만 적는다. 보이지 않는 태그 문자와 방향 제어 문자는 받지 않는다. null 은 보내지 않은 것과 같다
+      properties:
+        decision: { $ref: '#/components/schemas/RightsDecision' }
+        toolName: { description: '영상을 만든 도구. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 100, pattern: '\S' }
+        licenseName: { description: '확인한 이용 조건의 이름. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 100, pattern: '\S' }
+        source: { description: '이용 조건을 본 곳의 주소나 이름. CLEARED 는 필수', type: [string, 'null'], minLength: 1, maxLength: 500, pattern: '\S' }
+        attributionText: { description: '설명란에 적어야 하는 문구. NFC 한 줄이고, 표시 의무가 없으면 적지 않는다', type: [string, 'null'], minLength: 1, maxLength: 300, pattern: '\S' }
+        evidenceAssetId:
+          description: 이용 조건을 찍어 가져온(MANUAL_IMPORT) 확정한(READY) IMAGE 파일. 여러 영상에 같은 파일을 쓸 수 있다. CLEARED 는 필수
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        expiresAt:
+          description: 이 시각부터 만료다. 기한이 없으면 적지 않는다
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        note: { description: 줄바꿈 말고는 제어 문자를 받지 않는다, type: [string, 'null'], minLength: 1, maxLength: 500, pattern: '\S' }
+        lastRightsId:
+          description: 확인하면서 본 마지막 기록의 rightsId. 기록이 없는 것을 봤으면 null. NOT_PUBLISHABLE 에는 비교하지 않는다
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+    AssetRights:
+      type: object
+      required: [assetId, rightsStatus, rights]
+      properties:
+        assetId: { $ref: '#/components/schemas/Uuid' }
+        rightsStatus: { description: '응답을 만든 때의 상태. 마지막 기록의 판정이고 만료됐으면 REVIEW_REQUIRED 다. 기록이 없으면 파일의 rightsStatus 와 같다', type: string, enum: [REVIEW_REQUIRED, CLEARED, NOT_PUBLISHABLE] }
+        rights:
+          description: 마지막 권리 기록. 없으면 null
+          oneOf:
+            - $ref: '#/components/schemas/AssetRightsRecord'
+            - type: 'null'
+    AssetRightsRecord:
+      type: object
+      required: [rightsId, decision, toolName, licenseName, source, attributionText, evidenceAssetId, expiresAt, note, confirmedBy, confirmedAt, expired]
+      properties:
+        rightsId: { $ref: '#/components/schemas/Uuid' }
+        decision: { $ref: '#/components/schemas/RightsDecision' }
+        toolName: { type: [string, 'null'] }
+        licenseName: { type: [string, 'null'] }
+        source: { type: [string, 'null'] }
+        attributionText: { type: [string, 'null'] }
+        evidenceAssetId:
+          oneOf:
+            - $ref: '#/components/schemas/Uuid'
+            - type: 'null'
+        expiresAt:
+          oneOf:
+            - $ref: '#/components/schemas/UtcInstant'
+            - type: 'null'
+        note: { type: [string, 'null'] }
+        confirmedBy: { description: 확인한 사용자, $ref: '#/components/schemas/Uuid' }
+        confirmedAt: { $ref: '#/components/schemas/UtcInstant' }
+        expired: { description: 응답을 만든 때에 만료됐음, type: boolean }
     AudioTrackCreate:
       type: object
       additionalProperties: false
@@ -6412,7 +6527,7 @@ components:
         sizeBytes: { type: integer, minimum: 1 }
         durationMs: { type: integer, minimum: 1 }
         createdAt: { $ref: '#/components/schemas/UtcInstant' }
-        subjectHash: { description: 최종 영상 승인이 묶을 해시. 음원의 권리 기록이 바뀌거나 기한이 지나면 달라진다. 장면 영상의 권리는 들어 있지 않아 바뀌어도 같다, $ref: '#/components/schemas/Sha256' }
+        subjectHash: { description: 최종 영상 승인이 묶을 해시. 영상이나 음원의 권리 기록이 바뀌거나 기한이 지나면 달라진다, $ref: '#/components/schemas/Sha256' }
     FirstApprovalRequest:
       description: getFirstReview 의 값이다. 사람이 본 값을 보내고, 접수하기 직전에 다시 읽어 채우지 않는다
       type: object

@@ -410,15 +410,19 @@ class FinalVideoDecisionPostgresTest @Autowired constructor(
     @Test
     fun `an approval ends when the rights are withdrawn or another decision follows`() {
         assertNull(effective())
-        val approval = screen.decide().json("Approval", 201)["approvalId"].asString()
+        screen.decide().json("Approval", 201)
         listOf("REVIEW_REQUIRED", "NOT_PUBLISHABLE").forEach {
             jdbc.setRights(mine.clips[0], it)
             assertNull(effective(), it)
         }
-        // 장면 영상의 권리는 해시에 없으므로 다시 확인하면 같은 승인을 쓴다
+        // 다시 확인하면 막을 것은 없지만 기록이 달라 앞의 승인은 살아나지 않는다
         jdbc.setRights(mine.clips[0], "CLEARED")
-        assertEquals(approval, "${effective()}")
+        assertEquals(emptyList<JsonNode>(), screen.problems())
+        assertNull(effective())
 
+        jdbc.setContentState(mine.content, ContentState.REVIEW_REQUIRED)
+        screen.decide().json("Approval", 201)
+        assertNotEquals(null, effective())
         jdbc.setContentState(mine.content, ContentState.REVIEW_REQUIRED)
         screen.decide(screen.see("REJECT")).json("Approval", 201)
         // 상태만 승인한 것으로 돌려도 마지막 결정은 반려다

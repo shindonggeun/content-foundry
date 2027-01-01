@@ -17,6 +17,7 @@ import foundry.domainlayer.production.domain.model.ProductionStop
 import foundry.domainlayer.publishing.domain.model.FinalVideo
 import foundry.domainlayer.render.application.service.FinishedRenders
 import foundry.domainlayer.render.domain.model.RenderBlock
+import foundry.domainlayer.render.domain.model.renderBlocks
 import foundry.domainlayer.render.domain.model.sceneVideos
 import foundry.domainlayer.speech.application.service.NarrationCommercialUse
 import foundry.domainlayer.speech.application.service.NarrationTimingService
@@ -49,7 +50,7 @@ class FinalVideos(
      * 승인한 뒤의 상태가 아니거나, 승인한 뒤 대본, 장면 영상, 제작이 묶은 승인, 든 파일이나 소리의 권리가 바뀌었거나, 새 제작이 있으면
      * null 이다. 장면 영상을 풀었다가 같은 파일을 다시 연결하면 해시와 제작은 다시 맞지만 상태가 돌아가 있어 null 이다.
      *
-     * 커밋할 때까지 콘텐츠와 주제를 잠그지만 근거의 만료와 권리의 변경은 막지 못하므로 결과를 들고 있지 않는다. 소리의 기한은 지금을
+     * 커밋할 때까지 콘텐츠와 주제를 잠그지만 근거의 만료와 권리의 변경은 막지 못하므로 결과를 들고 있지 않는다. 영상과 소리의 기한은 지금을
      * 기준으로 본다. 예약한 시각까지 유효한지는 공개하는 쪽이 본다. 권한과 보관은 보지 않는다. 작업 행도 잠그는 트랜잭션은 이것을 먼저
      * 부른다. 접수는 콘텐츠, 주제, 작업 순서로 잠근다.
      *
@@ -59,7 +60,7 @@ class FinalVideos(
     @Transactional(propagation = Propagation.MANDATORY)
     fun findEffective(channelId: UUID, contentId: UUID): FinalVideoDecision? {
         val content = decisions.lockApproved(channelId, contentId) ?: return null
-        // 주제의 잠금을 기다리는 동안 소리의 기한이 지나거나 권리 기록이 바뀔 수 있어 모두 잠근 뒤에 읽는다
+        // 주제의 잠금을 기다리는 동안 영상이나 소리의 기한이 지나거나 권리 기록이 바뀔 수 있어 모두 잠근 뒤에 읽는다
         productions.lock(channelId, contentId)
         val video = find(content) ?: return null
         val approval = decisions.findLatest(channelId, video.render.id) ?: return null
@@ -75,7 +76,8 @@ class FinalVideos(
         val revision = content.currentRevision?.takeIf { it.id == production.revisionId } ?: return null
         val render = renders.find(production) ?: return null
         // 소리는 합성할 때 쓴 계획으로 본다. 대본의 마지막 계획으로 보면 다시 만들지 않은 완성본이 통과한다
-        return FinalVideo(render, production, revision, render.soundPlan?.id?.let { sounds.checkPublishable(render.channelId, it) })
+        val sounds = render.soundPlan?.id?.let { sounds.checkPublishable(render.channelId, it) }
+        return FinalVideo(render, production, revision, sounds, renders.findFiles(render))
     }
 
     /**
@@ -87,7 +89,8 @@ class FinalVideos(
         val voices = findVoices(video.production, scenes, state)
         val sounds = video.sounds?.blockers.orEmpty()
         val videos = sceneVideos(scenes, productions.findGeneratedVideos(video.production), voices.narrated)
-        val files = renders.findBlocks(video.render, videos, voices.assetIds, voices.reported + sounds.map { it.assetId })
+        val reported = voices.reported + sounds.map { it.assetId }
+        val files = renderBlocks(video.render, videos, video.contents, voices.assetIds, reported, state)
         val problems = voices.problems + sounds.map { RenderBlock(sceneNo = null, it.reason(state)) } + files
         // 완성본 전체의 문제가 앞이고 나머지는 장면 순서다
         return problems.sortedBy { it.sceneNo ?: 0 }

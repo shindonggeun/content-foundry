@@ -65,7 +65,7 @@ class FinalReviewPostgresTest @Autowired constructor(
         mine.start()
         val production = mine.start()
         val render = jdbc.addRender(mine, production)
-        clearInputs()
+        val rights = clearInputs()
         jdbc.setContentState(mine.content, ContentState.REVIEW_REQUIRED)
         val review = review()
         assertEquals("${mine.content}" to "REVIEW_REQUIRED", review["contentId"].asString() to review["state"].asString())
@@ -73,9 +73,30 @@ class FinalReviewPostgresTest @Autowired constructor(
         val expected = mapOf(
             "renderId" to render.id, "productionId" to production.id, "productionNo" to 2, "revisionId" to mine.revision.id,
             "revisionNo" to mine.revision.revisionNo, "assetId" to render.assetId, "sha256" to render.sha256, "sizeBytes" to 12345,
-            "durationMs" to 16000, "subjectHash" to hash(production.id, render),
+            "durationMs" to 16000, "subjectHash" to hash(production.id, render, *rights),
         ).mapValues { "${it.value}" }
         assertEquals(expected, expected.mapValues { (name, _) -> review["video"][name].asString() })
+    }
+
+    /** 순서는 렌더 기록이 정한다. DB 가 준 순서로 묶으면 바뀐 것이 없어도 승인이 끝난다. */
+    @Test
+    fun `the rights are bound in the order of the record`() {
+        val rights = clearInputs()
+        val production = mine.start()
+        val render = jdbc.addRender(mine, production, record = renderRecord(mine.clips.reversed()))
+        val bound = rights.take(2) + rights.drop(2).reversed()
+        assertEquals(hash(production.id, render, *bound.toTypedArray()), review()["video"]["subjectHash"].asString())
+    }
+
+    /** 모르는 파일이 있으면 나머지 영상의 기록도 묶지 않는다. */
+    @Test
+    fun `the rights are not bound while a file is unknown`() {
+        clearInputs()
+        for (record in listOf("{}", renderRecord(mine.clips + UUID.randomUUID()))) {
+            val production = mine.start()
+            val render = jdbc.addRender(mine, production, record = record)
+            assertEquals(hash(production.id, render), review()["video"]["subjectHash"].asString())
+        }
     }
 
     /** 완성본의 기록에는 합성할 때의 권리가 남지만 판정에 쓰지 않는다. 같은 파일을 다시 만들지 않아도 이유가 사라진다. */
@@ -84,8 +105,9 @@ class FinalReviewPostgresTest @Autowired constructor(
         val production = mine.start()
         val render = jdbc.addRender(mine, production)
         assertEquals(listOf(1, 2), problems().map { it["sceneNo"].asInt() })
-        clearInputs()
+        val rights = clearInputs()
         assertEquals(emptyList<JsonNode>(), problems())
+        assertEquals(hash(production.id, render, *rights), review()["video"]["subjectHash"].asString())
         jdbc.setRights(mine.clips[1], "NOT_PUBLISHABLE")
         assertEquals(listOf(2), problems().map { it["sceneNo"].asInt() })
         assertEquals(hash(production.id, render), review()["video"]["subjectHash"].asString())
@@ -104,7 +126,15 @@ class FinalReviewPostgresTest @Autowired constructor(
         jdbc.setRights(linked, "CLEARED")
         jdbc.setRights(used, "NOT_PUBLISHABLE")
         assertWhole(ENDED, "장면 영상이 바뀌었습니다")
-        // 장면에서 뺀 파일은 지울 수 있다
+    }
+
+    /** 권리를 기록하지 않은 영상은 장면에서 빼면 지울 수 있다. */
+    @Test
+    fun `a clip deleted after it was taken out is told once as a change`() {
+        jdbc.addRender(mine, mine.start())
+        jdbc.setRights(mine.clips[0], "CLEARED")
+        val used = mine.clips[1]
+        mine.link(mine.scenes[1])
         jdbc.sql("DELETE FROM assets WHERE id = ?").param(used).update()
         assertWhole(ENDED, "장면 영상이 바뀌었습니다")
     }
@@ -153,9 +183,9 @@ class FinalReviewPostgresTest @Autowired constructor(
         val production = mine.start()
         val record = renderRecord(mine.clips, soundPlanId = "plan").replace(""""plan"""", plan)
         val render = jdbc.addRender(mine, production, record = record)
-        clearInputs()
+        val rights = clearInputs()
         assertWhole("어떤 소리를 썼는지")
-        val bound = arrayOf("soundPlanId", plan.removeSurrounding("\""))
+        val bound = arrayOf("soundPlanId", plan.removeSurrounding("\""), *rights)
         assertEquals(hash(production.id, render, *bound), review()["video"]["subjectHash"].asString())
     }
 
@@ -275,8 +305,11 @@ class FinalReviewPostgresTest @Autowired constructor(
         "contentHash", mine.revision.contentHash, "outputSha256", render.sha256, "timelineSha256", render.timelineSha256, *bound,
     )
 
-    /** 장면 영상의 권리를 확인하는 API 는 아직 없다. */
-    private fun clearInputs() = mine.clips.forEach { jdbc.setRights(it, "CLEARED") }
+    /** 든 영상의 권리를 모두 확인하고, 그때 해시 뒤에 붙는 값을 돌려준다. */
+    private fun clearInputs(): Array<String> {
+        val rights = mine.clips.map { jdbc.setRights(it, "CLEARED") }
+        return arrayOf("videoRightsRecordIds", "${rights.size}", *rights.map { "$it" }.toTypedArray())
+    }
 
     private companion object {
         /** 제작이 더 유효하지 않을 때의 이유. */
