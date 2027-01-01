@@ -500,14 +500,14 @@ migration은 없다. API는 `main`에 머지되면 배포되고 worker와 orches
 
 스위치와 관계없이 새 버전의 API가 V41을 적용한다. `jobs`의 읽기와 쓰기가 커밋할 때까지 기다린다. 잠금 하나를 5초 넘게 기다리면 되돌리고 API가 뜨지 않으므로 다시 기동한다.
 
-아직 켜지 않는다. 지금 handler는 조사 회차를 저장하거나, 두 번 다시 써도 확인되지 않는 주장을 보류하는 데까지만 하고, 회차를 저장한 작업을 `FAILED`로 끝낸다. 회차를 저장한 작업의 `RESEARCH_STAGE_UNSUPPORTED`도 [자동 정지](production-pause-policy.md#스스로-정지하는-기준)에서 세므로, 조사 3건이면 그 채널의 제작이 모두 멈춘다. API에만 `RESEARCH_JOB_ACCEPT=true`를 적으면 받을 worker가 없어 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. `DONE`까지 하는 handler가 생기면 아래 순서로 켠다. 스위치와 관계없이 이 버전의 worker는 DB 연결을 16개까지 열므로, 올리기 전에 [연결 예산](#infra-레포에-등록할-작업)을 늘린다.
+아직 켜지 않는다. handler는 초안까지 하지만 가짜 공급사와 가짜 검색으로만 시험했고, 아래 준비가 남아 있다. API에만 `RESEARCH_JOB_ACCEPT=true`를 적으면 받을 worker가 없어 작업이 `READY`로 남고 그 주제에는 다시 접수하지 못한다. 초안을 모르는 앞 버전의 worker가 받으면 회차를 저장한 작업을 `RESEARCH_STAGE_UNSUPPORTED`로 끝낸다. 이것도 [자동 정지](production-pause-policy.md#스스로-정지하는-기준)에서 세므로 조사 3건이면 그 채널의 제작이 모두 멈춘다. 켤 때는 아래 순서를 따른다. 스위치와 관계없이 이 버전의 worker는 DB 연결을 16개까지 열므로, 올리기 전에 [연결 예산](#infra-레포에-등록할-작업)을 늘린다.
 
 1. Infra에서 `job.research.v1`과 `job.research.v1.dlt`, 그룹 `research-v1`의 [Kafka 권한](#필요한-권한)을 만든다. 토픽이 없으면 다른 작업 명령의 발행까지 늦어진다.
 2. orchestrator를 worker보다 먼저, 이 종류와 [세지 않는 오류](production-pause-policy.md#스스로-정지하는-기준)를 아는 버전으로 올린다. 이전 orchestrator는 만료된 작업을 회수하지 않고, 한도에 닿았거나 사람이 멈춘 조사를 고장으로 세어 채널을 정지할 수 있다.
-3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker를 올리고 그룹 `research-v1`에 멤버가 있는지 확인한다. 이 worker에는 `RESEARCH_RUN_ON=worker`와 API와 같은 글·검색 설정, 토큰 폴더를 준다. 올리기 전에 외부 자료를 다루는 프로세스의 DB 계정을 나누고([ADR-049](decisions.md)), SearXNG에 닿는 길을 열고, 원문 읽기의 내부망과 자기 공인 주소 차단을 이 worker에도 적용한다.
+3. 회차, 주제의 상태, 근거 승인을 [다시 확인하고](workflow-design.md#조사-실행의-단계) `DONE`까지 실행하는 handler가 있는 worker만 남기고 그룹 `research-v1`에 멤버가 있는지 확인한다. 앞 버전의 조사 worker가 함께 떠 있으면 그쪽이 받은 작업은 초안 앞에서 실패한다. 실패한 작업은 OWNER가 다시 열면 저장한 회차부터 이어 간다. 이 worker에는 `RESEARCH_RUN_ON=worker`와 API와 같은 글·검색 설정, 토큰 폴더를 준다. 올리기 전에 외부 자료를 다루는 프로세스의 DB 계정을 나누고([ADR-049](decisions.md)), SearXNG에 닿는 길을 열고, 원문 읽기의 내부망과 자기 공인 주소 차단을 이 worker에도 적용한다.
 4. API에 `RESEARCH_JOB_ACCEPT=true`를 넘긴다.
 
-끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. worker의 handler만 앞 버전으로 되돌릴 때도 같다. 앞 버전은 다시 쓴 답변의 근거를 어디서 찾는지 몰라, 이어 받으면 나아가지 못하고 실패한다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
+끌 때는 이 값을 먼저 비운다. 이미 접수한 작업은 그대로 있다. 이 종류를 모르는 버전으로 되돌릴 때는 먼저 끝나지 않은 `TOPIC_RESEARCH` 작업을 모두 닫는다. worker의 handler만 앞 버전으로 되돌릴 때도 같다. 앞 버전은 초안을 쓸 줄 모르고, 더 앞 버전은 다시 쓴 답변의 근거를 어디서 찾는지도 몰라, 이어 받으면 나아가지 못하고 실패한다. `RUNNING`은 끝나기를 기다린다. 실행 중에 취소하면 `NEEDS_RECONCILIATION`이 된다. `NEEDS_RECONCILIATION`은 취소할 수 없으므로 OWNER가 확인하고 [`ABANDON`](workflow-design.md#사람이-하는-재처리)으로 닫는다. 나머지는 취소한다. 이전 API는 이 종류의 작업 조회와 취소, 대조를 500으로 끝낸다. V41은 되돌리지 않는다. 이전 앱의 작업은 그대로 들어간다.
 
 V42도 스위치와 관계없이 새 버전의 API가 적용한다. 새 테이블 `research_runs`만 만들지만 커밋할 때까지 `jobs`, `topics`, `claim_pack_seals`, `conversations`, `conversation_messages`, `users`의 쓰기가 기다린다. 읽기는 막지 않는다. 잠금 하나를 5초 넘게 기다리거나 이전 앱의 요청과 교착하면 되돌리고 API가 뜨지 않으므로 다시 기동한다. 되돌릴 때는 이전 이미지를 배포하고 테이블은 남긴다. 이전 앱의 쓰기는 그대로 들어간다. V42를 모르는 버전이 접수한 조사 작업에는 실행 행이 없어 [실행 목록](contracts.md#조사-실행의-조회)에 나오지 않는다. 그런 작업은 접수를 켜기 전에 모두 닫는다.
 

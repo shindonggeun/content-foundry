@@ -136,8 +136,8 @@ foundry:
     # 영상을 연결하지 않은 장면도 받아 앱이 만든다. 장면을 만들 worker 를 올린 뒤에 켠다. 꺼져 있으면 그런 장면은 422 다
     generate: ${FIRST_REVIEW_GENERATE:false}
   research:
-    # 주제의 조사 작업 접수. API 만 읽는다. 조사할 worker 를 올린 뒤에 켠다. 지금 handler 는 초안을 만들지 못해, 조사 회차를
-    # 저장한 작업을 실패로 끝내므로 아직 켜지 않는다. 꺼져 있으면 접수는 409 다
+    # 주제의 조사 작업 접수. API 만 읽는다. 초안까지 쓰는 worker 만 남긴 뒤에 켠다. 앞 버전의 worker 가 받으면 조사
+    # 회차만 저장하고 실패로 끝낸다. 꺼져 있으면 접수는 409 다
     accept: ${RESEARCH_JOB_ACCEPT:false}
     # 조사를 실행하는 곳. off 나 worker 이고 worker 만 읽는다. worker 면 그 worker 에도 위의 글 공급사와 검색을 만든다.
     # 모르는 값이면 worker 가 기동하지 않는다. 검색이 꺼져 있으면 조사 작업을 받지 않고 다른 작업만 받는다

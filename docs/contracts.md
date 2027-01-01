@@ -996,7 +996,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `POST /api/v1/topics/{id}/research-jobs`는 주제의 조사 작업(`TOPIC_RESEARCH`)을 접수한다([ADR-089](decisions.md)). `EDITOR`부터 할 수 있고 `Idempotency-Key`가 필요하다. 본문은 `{"subjectVersion": 0}`이고 요청할 때 본 가장 최근 조사 회차다. [조사 결과 조회](#조사-결과-조회)의 `latestRevision`이고 조사한 적이 없으면 0이다. 응답은 202 `{jobId, status, statusUrl}`이고 `Location`은 `statusUrl`과 같다.
 
-**아직 켜지 않는다.** 실행은 조사 회차를 저장하거나 [보류](#조사-실행의-조회)하는 데까지만 있고, 회차를 저장한 작업은 `FAILED`(`RESEARCH_STAGE_UNSUPPORTED`)로 끝난다. 조사를 켠 worker가 없으면 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
+**아직 켜지 않는다.** 실행은 조사 회차를 저장하고 그 회차로 쓴 대본과 장면의 초안을 대화의 답변으로 받거나, [보류](#조사-실행의-조회)하고 끝난다. 켜기 전에 [준비할 것](infra-integration.md#조사-작업을-켜기-전에)이 남아 있고, 조사를 켠 worker가 없으면 작업이 `READY`로 남는다. 그래서 API는 [`RESEARCH_JOB_ACCEPT`](infra-integration.md#조사-작업을-켜기-전에)가 `true`인 환경에서만 받는다. 거절은 아래 순서로 본다.
 
 1. 주제가 없거나 멤버가 아니면 404, 역할이 부족하면 403이다. 같은 키를 다른 요청에 쓰면 409 `IDEMPOTENCY_CONFLICT`다. 같은 키로 다시 보낸 요청은 접수를 끈 뒤에도 처음의 202를 받는다.
 2. 이 환경이 조사를 접수하지 않으면 409 `JOB_STATE_CONFLICT`다.
@@ -1016,7 +1016,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 
 `GET /api/v1/topics/{id}/research-runs`는 주제의 조사 실행을 최근에 접수한 것부터 준다([ADR-092](decisions.md)). 채널 멤버면 볼 수 있고 쪽을 넘기는 방법은 다른 목록과 같다. 주제가 없거나 멤버가 아니면 같은 본문의 404다.
 
-**지금 실행은 `DRAFT` 앞에서 멈춘다.** 그때 작업은 `FAILED`이고 결과는 null이며, 저장한 회차는 `researchRevision`에 남는다. 이어 갈 수 없거나, 쓸 수 없는 답을 받거나, 다시 써도 확인되지 않는 주장이 남으면 `HELD`로 끝난다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
+초안까지 받으면 `COMPLETED`이고 저장한 회차는 `researchRevision`, 초안이 든 답변은 `draftMessageId`다. 콘텐츠는 만들지 않는다. `EDITOR`부터 그 답변을 [초안으로 저장](#답변을-초안으로-저장)한다. 이어 갈 수 없거나, 쓸 수 없는 답을 받거나, 다시 써도 확인되지 않는 주장이 남거나, 초안에 쓸 주장이 없으면 `HELD`로 끝난다. 초안을 쓰다 보류해도 저장한 회차는 `researchRevision`에 남는다. 단계의 뜻과 순서는 [워크플로 설계](workflow-design.md#조사-실행의-단계)에 있다.
 
 | 필드 | 값 |
 | --- | --- |
@@ -1024,7 +1024,7 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 | `startedBy` | `USER`는 사람이, `SCHEDULE`은 예약이 시작함. 예약해 시작하는 기능은 아직 없다 |
 | `baseResearchRevision` | 접수할 때 가장 최근 조사 회차. 조사한 적이 없으면 0 |
 | `stage`, `rewriteCount` | 지금 하거나 멈춘 단계와 다시 쓴 횟수(0~2). 지금 하는 다시 쓰기도 센다 |
-| `conversationId`, `draftMessageId` | 지시와 답변이 남는 대화와 초안이 든 답변. 아직 없으면 null |
+| `conversationId`, `draftMessageId` | 지시와 답변이 남는 대화와 초안이 든 답변. 아직 없으면 null. `draftMessageId`는 `COMPLETED`에만 있다. 읽을 수 없어 보류한 초안은 대화에서만 본다 |
 | `researchRevision` | 이 실행이 저장한 조사 회차. 저장하기 전이면 null |
 | `outcome`, `holdReason`, `endedAt` | `COMPLETED`나 `HELD`, 보류한 이유, 끝난 시각. 끝나지 않았으면 null |
 | `heldClaims` | 보류한 실행에 남은 주장 `{claim, evidence, reason, statement}`. 앞에서부터 100개, 모두 합해 약 2만 자까지. 순서는 답변 속의 위치이고 0부터다. 주장 전체의 문제면 `evidence`가 null |
@@ -1033,6 +1033,17 @@ GPT 대화의 모델이 쓰는 도구다. 고른 이유와 한계는 [ADR-055](d
 - `status`와 `outcome`은 따로 본다. 보류는 실행에만 있어 작업은 `SUCCEEDED`이고 주제의 상태는 그대로다. 실행을 끝내지 못한 작업은 `FAILED`나 `CANCELLED`로 끝나도 `outcome`이 null로 남는다. 반대로 실행을 끝낸 뒤 작업을 닫기 전에 멈추거나 취소하면 `outcome`이 있어도 `status`가 `SUCCEEDED`가 아닐 수 있다.
 - 지금 도는 실행은 순서가 아니라 `status`로 찾는다. 앞서 실패한 작업을 다시 열면 아래쪽 실행이 돈다.
 - `stage`, `holdReason`, `heldClaims`의 `reason`은 닫힌 목록이 아니다. 새 버전을 배포하는 동안 이전 서버가 모르는 값도 적힌 그대로 답한다.
+- `holdReason`은 아래와 같다.
+
+  | `holdReason` | 뜻 |
+  | --- | --- |
+  | `TOPIC_CLOSED` | 그 사이 주제를 보류하거나 반려함 |
+  | `RESEARCH_CHANGED` | 그 사이 다른 조사 회차가 생김 |
+  | `EVIDENCE_APPROVED` | 회차를 저장하기 전에 사람이 근거를 승인함 |
+  | `RESEARCH_INVALID` | 조사 답변의 형식이 틀리거나 주장이 없거나 잘렸거나 모델이 거절함 |
+  | `UNSUPPORTED_CLAIMS` | 확인되지 않은 주장이 남음. `heldClaims`에 있다 |
+  | `NO_USABLE_CLAIMS` | 저장한 회차의 주장이 모두 반박돼 초안을 묻지 않음 |
+  | `DRAFT_INVALID` | 초안의 형식이 틀리거나 잘렸거나 너무 길거나 모델이 거절함 |
 - `heldClaims`의 `reason`은 아래와 같다. 한 주장에 문제가 여럿이면 항목도 여럿이다. 다시 쓰게 할 때 모델에 보내는 문제와 같은 것이다.
 
   | `reason` | 뜻 |
