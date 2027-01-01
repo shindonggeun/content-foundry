@@ -34,7 +34,7 @@ private val AWAITING_PERSON =
 private const val MAX_ITEMS = 30
 
 /**
- * 등록한 출처를 읽어 후보로 묶고, 예약한 작업이면 오늘의 소재를 고른다.
+ * 등록한 출처를 읽어 후보로 묶고, 예약한 작업이면 오늘의 소재를 골라 그 조사까지 시작한다([ScheduledResearch]).
  *
  * 출처마다 커밋한다. 다시 실행하면 이미 읽은 출처를 건너뛰고, 고르기는 실행 하나에 한 번만 커밋된다.
  */
@@ -45,6 +45,7 @@ class DiscoveryHandler(
     private val recorder: CandidateRecorder,
     private val topics: TopicStore,
     private val settings: ProductionSettingsStore,
+    private val research: ScheduledResearch,
     private val feeds: FeedPort,
     private val completion: JobCompletion,
     private val transactions: TransactionOperations,
@@ -115,7 +116,10 @@ class DiscoveryHandler(
         val picked = candidates.lockOpen(best)
         // 고르는 사이 사람이 모두 처리했다. 남은 후보가 있을 수 있어 처음부터 다시 한다
         if (picked.isEmpty()) throw RetryableJobException("CANDIDATES_CHANGED")
-        picked.forEach { candidates.select(it.id, topics.insertFrom(it), selectedBy = null, runId = run.id) }
+        val topicIds = picked.map { candidate ->
+            topics.insertFrom(candidate).also { candidates.select(candidate.id, it, selectedBy = null, runId = run.id) }
+        }
+        research.start(job, topicIds)
         runs.finish(run.id, PickOutcome.PICKED, waiting)
         log.info("오늘의 소재를 골랐습니다 channelId={} jobId={} count={}", job.channelId, job.id, picked.size)
     }

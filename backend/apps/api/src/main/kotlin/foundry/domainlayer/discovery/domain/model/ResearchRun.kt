@@ -14,7 +14,7 @@ import java.util.UUID
 class ResearchRun(
     val id: UUID,
     val status: JobStatus,
-    /** `USER` 는 사람이, `SCHEDULE` 은 예약이 시작했다. */
+    /** [ResearchStarter] 의 이름. */
     val startedBy: String,
     /** 접수할 때 가장 최근 조사 회차. 조사한 적이 없으면 0 이다. */
     val baseResearchRevision: Int,
@@ -37,6 +37,9 @@ class ResearchRun(
  * 원문, 인용, 주소는 따로 담지 않는다. [statement] 도 확인되지 않은 외부 글이라 주소나 지시문이 들어 있을 수 있다.
  */
 class HeldClaim(val claim: Int, val evidence: Int?, val reason: String, val statement: String)
+
+/** 조사를 시작한 쪽. 사람이 접수했거나, 예약한 수집이 소재를 고르고 시작했다. */
+enum class ResearchStarter { USER, SCHEDULE }
 
 /** 실행이 하는 일. 앞에서부터 한 단계씩 간다. 마친 실행에 적는 `DONE` 은 할 일이 아니라 여기에 없다. */
 enum class ResearchStage { COLLECT, VERIFY, REWRITE, DRAFT }

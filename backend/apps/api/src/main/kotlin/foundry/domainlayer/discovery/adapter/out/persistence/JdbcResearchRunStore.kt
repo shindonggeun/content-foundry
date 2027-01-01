@@ -7,6 +7,7 @@ import foundry.domainlayer.discovery.domain.model.ResearchProgress
 import foundry.domainlayer.discovery.domain.model.ResearchRun
 import foundry.domainlayer.discovery.domain.model.ResearchRunPosition
 import foundry.domainlayer.discovery.domain.model.ResearchStage
+import foundry.domainlayer.discovery.domain.model.ResearchStarter
 import foundry.domainlayer.job.domain.model.Job
 import foundry.domainlayer.job.domain.model.JobStatus
 import foundry.domainlayer.job.domain.model.JobType
@@ -31,18 +32,19 @@ private const val NOTHING_OPEN = "open_message_id = NULL, open_generation = NULL
 @Repository
 class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonMapper) : ResearchRunStore {
     /** DB 는 작업의 종류와 주제, 회차를 견주지 않는다. 어긋나지 않게 모두 [job] 에서 옮긴다. */
-    override fun insert(job: Job, requestedBy: UUID) {
+    override fun insert(job: Job, startedBy: ResearchStarter, requestedBy: UUID) {
         val topic = requireNotNull(job.topic.takeIf { job.type == JobType.TOPIC_RESEARCH }) { "조사 작업이 아닙니다" }
         jdbc.sql(
             """
             INSERT INTO research_runs (id, channel_id, topic_id, base_research_revision, started_by, requested_by)
-            VALUES (:id, :channelId, :topicId, :researchRevision, 'USER', :requestedBy)
+            VALUES (:id, :channelId, :topicId, :researchRevision, :startedBy, :requestedBy)
             """,
         )
             .param("id", job.id)
             .param("channelId", job.channelId)
             .param("topicId", topic.id)
             .param("researchRevision", topic.researchRevision)
+            .param("startedBy", startedBy.name)
             .param("requestedBy", requestedBy)
             .update()
     }
@@ -113,7 +115,7 @@ class JdbcResearchRunStore(private val jdbc: JdbcClient, private val json: JsonM
     private fun ResultSet.toProgress() = ResearchProgress(
         id = uuid("id"),
         topicId = uuid("topic_id"),
-        startedByUser = getString("started_by") == "USER",
+        startedByUser = getString("started_by") == ResearchStarter.USER.name,
         requestedBy = uuid("requested_by"),
         baseResearchRevision = getInt("base_research_revision"),
         stage = getString("stage").let { saved -> ResearchStage.entries.find { it.name == saved } },

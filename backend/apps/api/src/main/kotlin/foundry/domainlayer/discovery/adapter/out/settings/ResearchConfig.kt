@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Profile
 class ResearchProperties(val accept: Boolean?)
 
 @Configuration(proxyBeanMethods = false)
-@Profile("api")
+@Profile("api | worker")
 @EnableConfigurationProperties(ResearchProperties::class)
 class ResearchConfig {
     @Bean

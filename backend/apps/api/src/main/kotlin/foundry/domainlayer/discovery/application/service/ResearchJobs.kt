@@ -6,6 +6,7 @@ import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.discovery.application.port.out.ResearchAcceptance
 import foundry.domainlayer.discovery.application.port.out.ResearchReader
 import foundry.domainlayer.discovery.application.port.out.ResearchRunStore
+import foundry.domainlayer.discovery.domain.model.ResearchStarter
 import foundry.domainlayer.job.application.service.JobIntake
 import foundry.domainlayer.job.application.service.JobStateConflictException
 import foundry.domainlayer.job.domain.model.Job
@@ -75,12 +76,13 @@ class ResearchJobs(
             if (approvals.findEffective(channelId, topicId, researchRevision) != null) {
                 throw UnprocessableRequestException(mapOf("topicId" to "근거를 이미 승인한 주제입니다"))
             }
-            // 실패하거나 취소한 뒤 같은 회차에서 다시 접수할 수 있게 요청마다 다른 값을 넣는다
-            val input = mapOf("requestId" to "$requestId")
-            val job = NewJob(
-                UUID.randomUUID(), channelId, JobType.TOPIC_RESEARCH, input, traceId, topic = JobTopic(topicId, researchRevision),
-            )
-            respond(jobs.enqueue(actor.userId, job).also { runs.insert(it, actor.userId) })
+            val job = researchJob(channelId, JobTopic(topicId, researchRevision), requestId, traceId)
+            respond(jobs.enqueue(actor.userId, job).also { runs.insert(it, ResearchStarter.USER, actor.userId) })
         }
     }
 }
+
+/** [topic] 의 조사 작업. 실패하거나 취소한 뒤 같은 회차에서 다시 접수할 수 있게 [requestId] 는 요청마다 달라야 한다. */
+internal fun researchJob(channelId: UUID, topic: JobTopic, requestId: UUID, traceId: String) = NewJob(
+    UUID.randomUUID(), channelId, JobType.TOPIC_RESEARCH, mapOf("requestId" to "$requestId"), traceId, topic = topic,
+)

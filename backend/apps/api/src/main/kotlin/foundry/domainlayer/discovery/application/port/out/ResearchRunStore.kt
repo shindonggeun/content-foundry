@@ -5,12 +5,13 @@ import foundry.domainlayer.discovery.domain.model.ResearchHold
 import foundry.domainlayer.discovery.domain.model.ResearchProgress
 import foundry.domainlayer.discovery.domain.model.ResearchRun
 import foundry.domainlayer.discovery.domain.model.ResearchRunPosition
+import foundry.domainlayer.discovery.domain.model.ResearchStarter
 import foundry.domainlayer.job.domain.model.Job
 import java.util.UUID
 
 interface ResearchRunStore {
-    /** 사람이 접수한 조사 작업 [job] 의 실행을 첫 단계로 만든다. 작업을 만든 트랜잭션에서 부른다. */
-    fun insert(job: Job, requestedBy: UUID)
+    /** 조사 작업 [job] 의 실행을 첫 단계로 만든다. 작업을 만든 트랜잭션에서 부른다. [requestedBy] 의 구독으로 조사한다. */
+    fun insert(job: Job, startedBy: ResearchStarter, requestedBy: UUID)
 
     /** 실행 행이 없는 작업이면 null. */
     fun find(jobId: UUID): ResearchProgress?
