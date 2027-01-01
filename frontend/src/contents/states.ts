@@ -39,6 +39,9 @@ export const FINAL_APPROVED: ContentState[] = [
   'APPROVED', 'UPLOAD_PRIVATE_PENDING', 'PRIVATE_UPLOADED', 'PUBLISH_APPROVAL_REQUIRED', 'SCHEDULED', 'PUBLISHED',
 ];
 
+/** 장면 영상을 바꿀 수 있는 상태. 업로드를 시작한 뒤와 멈춘 콘텐츠에서는 서버가 받지 않는다. */
+export const SCENE_VIDEOS_OPEN: ContentState[] = ['DRAFT', 'RESEARCH_READY', 'CLAIMS_VERIFIED', 'SCRIPT_READY', ...FIRST_REVIEW, 'APPROVED'];
+
 /** 끝에 가까운 상태부터. */
 export const statesIn = (group: Group) =>
   (Object.keys(STATES) as ContentState[]).filter((state) => STATES[state].group === group).reverse();

@@ -24,7 +24,8 @@ async function open(page: Page) {
     const path = new URL(request.url()).pathname.slice('/api/v1'.length);
     const fail = (status: number, code: string) => route.fulfill({ status, json: { code, message: '처리할 수 없습니다', details: [], traceId: 'test' } });
     if (path === `/assets/${assetId}/content`) {
-      if (server.broken) return fail(404, 'RESOURCE_NOT_FOUND');
+      // 받을 수는 있지만 재생할 수 없는 파일이다
+      if (server.broken) return route.fulfill({ contentType: 'video/mp4', body: 'broken' });
       // 범위를 나눠 주지 않으면 재생 위치를 옮길 수 없다
       const from = Number(/^bytes=(\d+)-/.exec(request.headers().range ?? '')?.[1] ?? 0);
       return route.fulfill({ status: 206, contentType: 'video/mp4', body: mp4.subarray(from), headers: {
@@ -106,7 +107,7 @@ for (const width of [360, 1280]) {
     // 확인하는 사이 권리가 바뀌었다
     server.subjectHash = hash('b');
     await press(page, APPROVE).click();
-    await expect(result(page)).toContainText('승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 완성본에 든 영상이나 소리의 권리.');
+    await expect(result(page)).toContainText('승인을 보내지 않았습니다. 앞에서 본 것과 다릅니다. 바뀐 것: 완성본에 넣은 음악이나 효과음의 권리 기록.');
     expect(sent).toHaveLength(0);
     await press(page, APPROVE).click();
     await fits(page);

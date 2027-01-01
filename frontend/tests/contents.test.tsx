@@ -273,15 +273,20 @@ describe('보기', () => {
     else expect(screen.queryByRole('link', { name: '1차 확인 열기' })).toBeNull();
   });
 
-  it.each<[ContentState, string | null, boolean]>([
-    ['RENDERING', null, false], ['REVIEW_REQUIRED', null, true], ['APPROVED', null, true], ['PUBLISHED', null, true], ['BLOCKED', null, false],
+  it.each<[ContentState, string | null, string | null]>([
+    ['RENDERING', null, null], ['REVIEW_REQUIRED', null, '2차 확인 열기'], ['APPROVED', null, '2차 확인 열기'], ['PUBLISHED', null, '2차 확인 열기'], ['BLOCKED', null, null],
+    // 반려해서 돌아온 것인지는 모른다
+    ['ASSETS_PENDING', null, '앞의 완성본과 결정 보기'],
     // 보관해도 완성본은 볼 수 있다
-    ['REVIEW_REQUIRED', '2026-10-05T00:00:00Z', true],
-  ])('%s 상태(보관 %s)에서 2차 확인으로 가는 링크를 두는지: %s', async (state, archivedAt, linked) => {
+    ['REVIEW_REQUIRED', '2026-10-05T00:00:00Z', '2차 확인 열기'],
+  ])('%s 상태(보관 %s)에서 2차 확인으로 가는 링크: %s', async (state, archivedAt, name) => {
     openView({ [VIEW]: () => reply(200, withScript('한글', { state, archivedAt })), [REVISION]: () => reply(200, revision()) });
     await screen.findByText('백성을 위해');
     await waitFor(() => expect(screen.queryByText(/채널 상태를 확인하고 있습니다/)).toBeNull());
-    expect(screen.queryByRole('link', { name: '2차 확인 열기' })?.getAttribute('href') ?? null).toBe(linked ? `/contents/final-review?id=${CONTENT_ID}` : null);
+    const links = screen.getAllByRole('link').filter((link) => link.getAttribute('href') === `/contents/final-review?id=${CONTENT_ID}`);
+    // 제작 안내의 버튼은 따로 본다
+    const outside = links.filter((link) => !link.closest('[aria-label="영상 제작 안내"]'));
+    expect(outside.map((link) => link.textContent)).toEqual(name ? [name] : []);
   });
 
   it('대본만 읽지 못하면 콘텐츠는 보이고 대본만 다시 읽는다', async () => {

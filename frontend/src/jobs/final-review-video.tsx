@@ -8,8 +8,20 @@ import { Facts, seconds } from '@/components/sound-parts';
 import { button, section, sectionHeading } from '@/components/styles';
 import { useSession } from '@/session/auth-gate';
 
-/** 완성본 파일마다 이 화면에서 있었던 일. broken 은 재생하지 못한 것, watched 는 끝까지 재생한 것, vouched 는 사람이 다른 방법으로 봤다고 표시한 것이다. */
-export type Clip = { broken?: boolean; watched?: boolean; vouched?: boolean };
+/** 완성본 파일마다 이 화면에서 있었던 일. */
+export type Clip = {
+  /** 재생하지 못했다. */
+  broken?: boolean;
+  /** 재생하지 못한 뒤 물어보니 파일은 받을 수 있다. */
+  obtainable?: boolean;
+  /** 끝까지 재생했다. */
+  watched?: boolean;
+  /** 재생하지 못하는 동안 사람이 다른 방법으로 봤다고 표시했다. 다시 열리면 지운다. */
+  vouched?: boolean;
+};
+
+/** 완성본을 확인한 것으로 치는지. 파일도 받을 수 없으면 다른 방법으로 볼 수도 없다. */
+export const isChecked = ({ obtainable, watched, vouched }: Clip) => !!watched || !!(obtainable && vouched);
 
 /** 브라우저가 재생을 시작하고 끝낸 시각은 조금씩 어긋난다. */
 const SLACK_SECONDS = 0.5;
@@ -24,7 +36,7 @@ function playedThrough({ played, duration }: HTMLVideoElement) {
 type Props = { video: FinalReviewVideo; clip: Clip; onClip: (clip: Clip) => void };
 
 export function FinalVideo({ video: { assetId, productionNo, revisionNo, durationMs, createdAt }, clip, onClip }: Props) {
-  const { broken, watched, vouched } = clip;
+  const { broken, obtainable, watched, vouched } = clip;
   const { user } = useSession();
   const player = useRef<HTMLVideoElement>(null);
   const path = assetContentPath(assetId);
@@ -50,12 +62,13 @@ export function FinalVideo({ video: { assetId, productionNo, revisionNo, duratio
             playsInline
             preload="metadata"
             className={`w-full max-w-80 rounded-lg bg-black object-contain ${broken ? 'h-28' : 'aspect-[9/16]'}`}
-            onLoadedMetadata={() => onClip({ broken: false })}
+            // 다시 열렸으면 여기서 보면 된다
+            onLoadedMetadata={() => onClip({ broken: false, vouched: false })}
             onTimeUpdate={onPlayed}
             onEnded={onPlayed}
             onError={() => {
               onClip({ broken: true });
-              void check.refetch();
+              void check.refetch().then(({ isSuccess }) => onClip({ obtainable: isSuccess }));
             }}
           />
           {/* 글과 함께 나타나면 낭독되지 않을 수 있어 비어 있어도 둔다 */}
@@ -64,19 +77,21 @@ export function FinalVideo({ video: { assetId, productionNo, revisionNo, duratio
             <div className="flex flex-col items-start gap-2 rounded-lg border border-line p-4">
               <p role="status">
                 완성본을 재생하지 못했습니다.{' '}
-                {checking ? '까닭을 확인하고 있습니다.' : !check.error && '파일은 받을 수 있습니다. 이 브라우저가 재생하지 못하는 형식일 수 있습니다.'}
+                {checking ? '까닭을 확인하고 있습니다.' : obtainable && '파일은 받을 수 있습니다. 이 브라우저가 재생하지 못하는 형식일 수 있습니다.'}
               </p>
               {!checking && check.error && <ErrorNotice error={check.error}><StorageHint error={check.error} /></ErrorNotice>}
               <div className="flex flex-wrap gap-2">
                 <button type="button" className={button} onClick={() => player.current?.load()}>다시 열기</button>
                 {/* download 가 있으면 503 이 와도 화면이 오류 본문으로 바뀌지 않는다 */}
-                <a href={`${path}?download`} download className={button}>내려받기</a>
+                {obtainable && <a href={`${path}?download`} download className={button}>내려받기</a>}
               </div>
-              <label className="flex min-h-11 items-center gap-3">
-                <input type="checkbox" className="size-5 shrink-0" checked={vouched ?? false}
-                  onChange={({ target }) => onClip({ vouched: target.checked })} />
-                이 완성본을 내려받거나 다른 방법으로 끝까지 확인했습니다.
-              </label>
+              {obtainable && (
+                <label className="flex min-h-11 items-center gap-3">
+                  <input type="checkbox" className="size-5 shrink-0" checked={vouched ?? false}
+                    onChange={({ target }) => onClip({ vouched: target.checked })} />
+                  이 완성본을 내려받거나 다른 방법으로 끝까지 확인했습니다.
+                </label>
+              )}
             </div>
           )}
         </div>
