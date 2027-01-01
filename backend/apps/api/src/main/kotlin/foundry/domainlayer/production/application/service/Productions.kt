@@ -6,6 +6,7 @@ import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.application.service.EvidenceDecisions
 import foundry.domainlayer.content.application.service.FirstReviewDecisions
 import foundry.domainlayer.content.application.service.ScriptApprovals
+import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.EvidenceDecision
 import foundry.domainlayer.content.domain.model.FirstReviewSubject
 import foundry.domainlayer.content.domain.model.RevisionSummary
@@ -55,6 +56,9 @@ class Productions(
     /** 지금 확인할 줄 계획. 없으면 [problems] 가 그 이유다. [reviewedTrackId] 는 모든 줄을 들을 수 있을 때만 있다. */
     private class Narration(val trackId: UUID?, val reviewedTrackId: UUID?, val problems: List<ProductionProblem>)
 
+    /** 승인과 그때 고정한 설정을 함께 다룬다. 실행 중에는 현재 채널 설정으로 보충하지 않는다. */
+    private class ApprovedScript(val approval: ScriptApproval, val settings: ApprovedProductionSettings)
+
     /** 제작 승인이 확인한 줄 계획. 장면 영상의 목소리를 쓰면 null. */
     private class Confirmed(val narrationTrackId: UUID?)
 
@@ -75,10 +79,12 @@ class Productions(
     fun findGeneratedVideos(production: Production): Map<UUID, UUID> = sceneAssets.findVideos(production)
 
     /**
-     * 제작이 묶은 대본 승인에 고정한 자막 모양. 그 승인이 지금 유효하지 않으면 null 이다. 근거의 만료는 잠금이 막지 못해
+     * 제작이 묶은 대본 승인에 고정한 실행 설정. 그 승인이 지금 유효하지 않으면 null 이다. 근거의 만료는 잠금이 막지 못해
      * [findStop] 이 null 을 준 트랜잭션에서도 그럴 수 있다.
      */
-    fun findCaptionPreset(production: Production): String? = findScript(production)?.productionSettings?.values?.captionPresetId
+    internal fun findApprovedSettings(production: Production): ApprovedProductionSettings? = findScript(production)?.settings
+
+    fun findCaptionPreset(production: Production): String? = findApprovedSettings(production)?.values?.captionPresetId
 
     /**
      * 앱이 만든 음성을 쓰는 제작이면 사람이 확인한 줄 계획. 그 뒤에 발음 사전이 바뀌어도 그대로다. 장면 영상의 목소리를 쓰면 null.
@@ -104,11 +110,15 @@ class Productions(
         if (content.revisionId != revision.id) throw ApprovalStaleException()
         val approvedEvidence = findEvidence(channelId, content) ?: throw ApprovalStaleException()
         // 설정을 적지 않던 때(V30 전)의 승인은 쓰지 않고 다시 승인한다
-        val script = scripts.findEffective(channelId, revision.id)?.takeIf { it.productionSettings != null }
+        val approved = approvedScript(channelId, revision.id)
+        val script = approved?.approval
         val scriptHash = scriptSubjectHash(script?.revision ?: revision, approvedEvidence.id)
         // 연결 묶음이 있는 대본의 승인은 근거 승인에 묶여 있다. 두 조회 사이에 근거를 다시 승인했으면 어긋난 짝을 내지 않는다
         if (script != null && script.subjectHash != scriptHash) throw ApprovalStaleException()
-        val settings = script?.productionSettings?.values ?: current.values
+        // 대본도 함께 승인할 때만 지금 설정을 미리 본다. 버전과 실행 값은 같은 스냅샷에서 꺼낸다.
+        val snapshot = approved?.settings
+            ?: ApprovedProductionSettings(current.version, current.values, current.zoneId, current.usingDefaults)
+        val settings = snapshot.values
         val scenes = sources.findScenes(channelId, revision.id)
         val appSpeech = settings.voiceSource == VoiceSource.APP_SPEECH
         val narration = if (appSpeech) findNarration(channelId, script) else null
@@ -123,7 +133,7 @@ class Productions(
             content.topic, targets, approvedEvidence.id, script?.id,
             topicApprovalId = findApproval(channelId, FirstReviewSubject.TOPIC, targets.topic),
             productionApprovalId = findApproval(channelId, FirstReviewSubject.PRODUCTION, targets.production),
-            settingsVersion = script?.productionSettings?.version ?: current.version,
+            settingsVersion = snapshot.version,
             voiceSource = settings.voiceSource, captionPresetId = settings.captionPresetId, narrationTrackId = narration?.trackId,
             scenes = scenes, generates = generates,
             problems = (productionProblems(content.topic, settings.voiceSource, scenes, generates) + narration?.problems.orEmpty())
@@ -160,7 +170,7 @@ class Productions(
     fun peekStop(production: Production): ProductionStop? {
         val channelId = production.channelId
         // 현재 revision 이 아니면 유효한 대본 승인도 없다
-        val script = findScript(production)?.takeIf { it.productionSettings != null } ?: return ProductionStop.APPROVAL_STALE
+        val script = findScript(production) ?: return ProductionStop.APPROVAL_STALE
         val content = sources.findContent(channelId, production.contentId) ?: throw ResourceNotFoundException()
         val valid = productions.findCurrent(channelId, production.contentId)?.id == production.id &&
             content.topic.status.allowsContent &&
@@ -177,9 +187,15 @@ class Productions(
             decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
                 ?.takeIf { it.id == production.approvals.production },
         ) { "제작의 승인이 마지막 결정이 아닙니다" }.decidedBy
-    /** 제작이 묶은 대본 승인. 지금 유효한 승인이 아니면 null. */
-    private fun findScript(production: Production): ScriptApproval? =
-        scripts.findEffective(production.channelId, production.revisionId)?.takeIf { it.id == production.approvals.script }
+
+    private fun approvedScript(channelId: UUID, revisionId: UUID): ApprovedScript? {
+        val approval = scripts.findEffective(channelId, revisionId) ?: return null
+        return ApprovedScript(approval, approval.productionSettings ?: return null)
+    }
+
+    /** 같은 대본을 다시 승인해도 이전 제작에 새 승인의 설정을 끼워 넣지 않는다. */
+    private fun findScript(production: Production): ApprovedScript? =
+        approvedScript(production.channelId, production.revisionId)?.takeIf { it.approval.id == production.approvals.script }
 
     /** 음성은 승인에 묶이므로 [script] 가 없으면 계획도 없다. 계산만 하고 저장하지 않는다. */
     private fun findNarration(channelId: UUID, script: ScriptApproval?): Narration {
@@ -200,10 +216,11 @@ class Productions(
 
     /**
      * 제작이 묶은 제작 승인이 마지막 결정이고 지금 대상을 본 대로 승인했으면 그때의 줄 계획. 아니면 null. 줄 계획은 제작에 따로 적지
-     * 않는다. [script] 로 저장한 트랙 가운데 승인의 해시를 내는 것이 확인한 트랙이라 다른 것으로 바꿀 수 없다.
+     * 않는다. [approved] 로 저장한 트랙 가운데 승인의 해시를 내는 것이 확인한 트랙이라 다른 것으로 바꿀 수 없다.
      */
-    private fun findConfirmed(production: Production, script: ScriptApproval): Confirmed? {
-        val settings = script.productionSettings?.values ?: return null
+    private fun findConfirmed(production: Production, approved: ApprovedScript): Confirmed? {
+        val script = approved.approval
+        val settings = approved.settings.values
         val approval = decisions.findLatest(production.channelId, FirstReviewSubject.PRODUCTION, production.revisionId)
             ?.takeIf { it.id == production.approvals.production } ?: return null
         val scenes = findScenes(production)
