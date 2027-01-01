@@ -4,7 +4,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { confirmAssetRights, getAsset, getAssetRights, type Asset, type AssetRights } from '@/api/client';
+import {
+  confirmAssetRights,
+  getAsset,
+  getAssetRights,
+  type ApiError,
+  type Asset,
+  type AssetRights,
+} from '@/api/client';
 import { KIND_NAMES } from '@/files/formats';
 import { rightsMemory, takesRights, videoBody, videoDraft } from '@/files/rights';
 import { useSession } from '@/session/auth-gate';
@@ -52,8 +59,8 @@ function File({ assetId }: { assetId: string }) {
     queryFn: ({ signal }) => getAsset(assetId, signal),
     refetchOnWindowFocus: false,
   });
-  // 기록하던 입력을 잃지 않게, 읽어 둔 파일이 있으면 다시 읽다 실패해도 남긴다
-  if (error && (!asset || error.status === 404)) return <Failed error={error} retry={() => void refetch()} />;
+  // 기록하던 입력을 잃지 않게, 읽어 둔 파일이 있으면 다시 읽다 실패해도 남긴다. 실패는 권리 조회가 알린다
+  if (error && !asset) return <Failed error={error} retry={() => void refetch()} />;
   if (!asset) return <p role="status">파일을 불러오는 중입니다</p>;
   if (asset.assetId !== assetId) return <p role="alert">파일을 찾을 수 없습니다.</p>;
   return (
@@ -67,11 +74,14 @@ function File({ assetId }: { assetId: string }) {
   );
 }
 
-function Failed({ error, retry, children }: { error: Parameters<typeof ErrorNotice>[0]['error']; retry: () => void; children?: ReactNode }) {
+/** keep 은 읽어 둔 내용이 아직 화면에 있다는 뜻이다. 그때는 404 도 잠깐의 일일 수 있어 다시 읽을 길을 둔다. */
+type FailedProps = { error: ApiError; retry: () => void; keep?: boolean; children?: ReactNode };
+
+function Failed({ error, retry, keep = false, children }: FailedProps) {
   return (
     <ErrorNotice error={error}>
       {children}
-      {error.status !== 404 && (
+      {(keep || error.status !== 404) && (
         <button type="button" className={button} onClick={retry}>
           다시 시도
         </button>
@@ -104,7 +114,7 @@ function About({ asset }: { asset: Asset }) {
 }
 
 /** 서버가 받지 않는 파일이다. 어디로 가야 하는지 알린다. */
-function NotRecorded({ asset: { kind, sourceMode, channelId } }: { asset: Asset }) {
+function NotRecorded({ asset: { kind, sourceMode, status, channelId } }: { asset: Asset }) {
   if (kind === 'AUDIO') {
     return (
       <>
@@ -122,6 +132,16 @@ function NotRecorded({ asset: { kind, sourceMode, channelId } }: { asset: Asset 
         <p>앱이 만든 영상에는 이용 권리를 기록할 수 없습니다. 공개할 영상에는 장면마다 직접 가져온 영상을 연결하세요.</p>
         <Link href={`/channels/contents?id=${channelId}`} className={button}>
           이 채널의 콘텐츠
+        </Link>
+      </>
+    );
+  }
+  if (status === 'EXPIRED') {
+    return (
+      <>
+        <p>가져오기 기한이 지났습니다. 이 채널로 다시 가져오세요.</p>
+        <Link href="/files" className={button}>
+          파일 가져오기
         </Link>
       </>
     );
@@ -151,7 +171,8 @@ function Record({ asset }: { asset: Asset }) {
     if (recorded.count > 0) title.current?.focus();
   }, [recorded.count]);
 
-  if (error?.status === 404) {
+  // 읽어 둔 기록이 있으면 적던 입력과 결과를 모르는 요청의 확인을 남긴다
+  if (error?.status === 404 && !data) {
     return (
       <div role="alert" className={alertBox}>
         <p>서버가 아직 이용 권리 기록을 제공하지 않거나 파일이 지워졌습니다. 지금은 기록할 수 없습니다.</p>
@@ -169,7 +190,7 @@ function Record({ asset }: { asset: Asset }) {
   return (
     <>
       {error && (
-        <Failed error={error} retry={() => void refetch()}>
+        <Failed error={error} retry={() => void refetch()} keep={Boolean(data)}>
           {data && <p>최신 내용을 읽지 못해 앞서 읽은 내용을 보이고 있습니다.</p>}
         </Failed>
       )}
@@ -187,8 +208,9 @@ function Record({ asset }: { asset: Asset }) {
                   기록했습니다
                 </p>
                 <Link href={`/channels/files?id=${channelId}&kind=VIDEO&rights=REVIEW_REQUIRED`} className={button}>
-                  확인이 필요한 다음 영상 찾기
+                  이 채널의 다른 영상 찾기
                 </Link>
+                <p className="text-sm text-muted">기한을 적어 확인한 영상도 그 목록에는 &ldquo;확인 안 됨&rdquo;으로 나옵니다.</p>
               </>
             )}
             <p>

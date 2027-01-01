@@ -49,7 +49,7 @@ export function RightsCopy({ asset, recent, now, filled, onCopy }: Props) {
               setPicked(assetId);
               load.reset();
             }}
-            options={videos.map((video) => ({ value: video.assetId, label: labelOf(video) }))}
+            options={videos.map((video) => ({ value: video.assetId, label: labelOf(video, video === recent) }))}
           />
         )}
         <MoreAssets query={query} name="영상" empty="가져온 영상이 없습니다" />
@@ -89,13 +89,16 @@ function resultOf(rights: AssetRightsRecord | null, now: number): string {
     .join(' ');
 }
 
-/** 목록의 값에는 기한이 있는 확인이 나타나지 않는다. 확인 안 됨은 그대로 보이면 틀릴 수 있어 적지 않는다. */
-function labelOf({ sourceNote, durationMs, readyAt, rightsStatus }: Asset): string {
+/**
+ * 목록의 값에는 기한이 있는 확인이 나타나지 않는다. 확인 안 됨은 그대로 보이면 틀릴 수 있어 적지 않는다. 방금 기록한
+ * 영상에는 기록하기 전의 값이 남아 있어 아예 적지 않는다.
+ */
+function labelOf({ sourceNote, durationMs, readyAt, rightsStatus }: Asset, justRecorded: boolean): string {
   return [
     sourceNote ?? '출처 메모 없음',
     durationMs !== null && seconds(durationMs),
     readyAt && localTime(readyAt),
-    rightsStatus !== 'REVIEW_REQUIRED' && RIGHTS[rightsStatus],
+    !justRecorded && rightsStatus !== 'REVIEW_REQUIRED' && RIGHTS[rightsStatus],
   ]
     .filter(Boolean)
     .join(' · ');

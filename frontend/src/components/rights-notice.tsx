@@ -27,17 +27,27 @@ const MESSAGES: Record<Notice['is'], string> = {
   replayed: '앞서 보낸 내용이 이미 기록됐고 그 뒤에 다른 기록이 남았습니다. 이번에는 새로 기록되지 않았습니다.',
 };
 
-type Props = { notice: Notice | null; names: RightsNames; busy: boolean; onCheck: () => void };
+/** 거두기처럼 같은 요청을 다시 보내도 되는 것에는 확인만 하라고 하지 않는다. */
+const RESENDABLE = '기록됐는지 알 수 없습니다. 같은 내용으로 다시 보내도 한 번만 기록됩니다.';
 
-export function RightsNotice({ notice, names, busy, onCheck }: Props) {
+type Props = {
+  notice: Notice | null;
+  names: RightsNames;
+  busy: boolean;
+  onCheck: () => void;
+  onResend?: () => void;
+};
+
+export function RightsNotice({ notice, names, busy, onCheck, onResend }: Props) {
   if (!notice) return null;
+  const unknown = notice.is === 'unknown' || notice.is === 'left';
   const error = 'error' in notice ? notice.error : null;
   const content = (
     <>
       {error?.code === 'CHANNEL_ACCESS_DENIED' && (
         <p>권리 기록은 이 채널의 REVIEWER 이상만 할 수 있습니다.</p>
       )}
-      <p>{MESSAGES[notice.is]}</p>
+      <p>{unknown && onResend ? RESENDABLE : MESSAGES[notice.is]}</p>
       {'record' in notice &&
         (notice.record ? (
           <div className="flex w-full flex-col gap-2">
@@ -48,7 +58,7 @@ export function RightsNotice({ notice, names, busy, onCheck }: Props) {
         ) : (
           notice.record === undefined && <p>지금 마지막 기록을 읽지 못했습니다.</p>
         ))}
-      {(notice.is === 'unknown' || notice.is === 'left') && (
+      {unknown && (
         <button
           type="button"
           className={`${button} aria-disabled:opacity-60`}
@@ -56,6 +66,11 @@ export function RightsNotice({ notice, names, busy, onCheck }: Props) {
           onClick={onCheck}
         >
           {busy ? '확인하는 중' : '다시 확인'}
+        </button>
+      )}
+      {unknown && onResend && !busy && (
+        <button type="button" className={button} onClick={onResend}>
+          같은 내용으로 다시 보내기
         </button>
       )}
     </>

@@ -1,10 +1,11 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Asset, AssetRights, AssetRightsCreate, AssetRightsRecord, Channel } from '@/api/client';
 import { AssetRightsView } from '@/components/asset-rights-view';
 import { AssetView } from '@/components/asset-view';
 import { copyOf } from '@/files/rights';
+import { replaceSession } from '@/session/session';
 import { expiryOf } from '@/sounds/track';
 import {
   asset,
@@ -193,6 +194,7 @@ describe('보기', () => {
     ['모의 영상', { sourceMode: 'MOCK' }, /직접 가져온 영상을 연결하세요/, `/channels/contents?id=${CHANNEL_ID}`],
     ['이미지', { kind: 'IMAGE', mediaType: 'image/png' }, /이 파일의 종류는 이미지입니다/, null],
     ['확정 전 영상', { status: 'PENDING', readyAt: null }, /아직 확정하지 않은 영상입니다/, null],
+    ['기한이 지난 영상', { status: 'EXPIRED', readyAt: null }, /가져오기 기한이 지났습니다/, '/files'],
   ])('%s에는 폼 대신 이유를 보이고 권리를 묻지 않는다', async (_, values, text, href) => {
     const api = stubApi(base(values));
     renderApp(<AssetRightsView />);
@@ -218,6 +220,21 @@ describe('보기', () => {
     api.routes[RIGHTS] = () => reply(200, state(null));
     await user.click(again);
     await screen.findByText('권리 기록 없음');
+  });
+
+  it('읽어 둔 기록이 있으면 다시 읽다 404 를 받아도 입력을 남기고 다시 시도하게 한다', async () => {
+    const { api, client, pick, press, serve } = await open();
+    await pick('사용 가능');
+    type('만든 도구', '적던 것');
+    for (const route of [ASSET, RIGHTS]) api.routes[route] = () => failure(404, 'RESOURCE_NOT_FOUND');
+    await act(() => client.invalidateQueries());
+    expect((await screen.findByRole('alert')).textContent).toContain('앞서 읽은 내용을 보이고 있습니다');
+    expect(screen.queryByText(/제공하지 않거나/)).toBeNull();
+    expect(input('만든 도구').value).toBe('적던 것');
+    serve(state(rightsRecord()));
+    await press('다시 시도');
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(input('만든 도구').value).toBe('적던 것');
   });
 
   it('주소가 틀리면 요청하지 않는다', async () => {
@@ -261,9 +278,10 @@ describe('기록', () => {
     expect(sent().map((request) => request.body)).toEqual([body]);
     expect(api.callsTo(RECORD)[0].init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf-1' });
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: '마지막 권리 기록' }));
-    expect(screen.getByRole('link', { name: '확인이 필요한 다음 영상 찾기' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: '이 채널의 다른 영상 찾기' }).getAttribute('href')).toBe(
       `/channels/files?id=${CHANNEL_ID}&kind=VIDEO&rights=REVIEW_REQUIRED`,
     );
+    screen.getByText(/기한을 적어 확인한 영상도 그 목록에는/);
   });
 
   it('증빙 이미지가 보이기 전에는 직접 확인을 켜도 보내지 않는다', async () => {
@@ -411,7 +429,133 @@ describe('거두기', () => {
   });
 });
 
+describe('거두기의 응답도 다시 읽기도 잃었을 때', () => {
+  const RESEND = '같은 내용으로 다시 보내기';
+
+  async function lost() {
+    const app = await open();
+    await app.pick(WITHDRAW);
+    type('메모', '계약 해지');
+    await app.press('내용 확인');
+    app.api.routes[RECORD] = () => {
+      app.api.routes[RIGHTS] = networkError;
+      return networkError();
+    };
+    await app.press('기록');
+    await screen.findByText(/다시 보내도 한 번만 기록됩니다/);
+    noButtons('기록', '고치기');
+    screen.getByRole('button', { name: '다시 확인' });
+    return app;
+  }
+  const ours = () => state(withdrawn({ note: '계약 해지' }));
+
+  it.each([
+    ['그 자리에서', false],
+    ['떠났다 돌아와서', true],
+  ])('%s 같은 키와 같은 본문으로 다시 보낼 수 있고, 마지막 기록을 읽은 뒤에 기록했다고 한다', async (_, away) => {
+    const { api, press, sent, serve } = await lost();
+    if (away) {
+      await press('화면 전환');
+      serve(state(rightsRecord()));
+      await press('화면 전환');
+      await screen.findByText(/다시 보내도 한 번만 기록됩니다/);
+      api.routes[RIGHTS] = networkError;
+    }
+    // 앞 요청이 이미 기록됐는지 모른 채 답을 받았다
+    api.routes[RECORD] = () => reply(201, ours());
+    await press(RESEND);
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    await screen.findByRole('button', { name: RESEND });
+    expect(screen.queryByText(DONE)).toBeNull();
+    expect(sent()[1]).toEqual(sent()[0]);
+    expect(sent()[1].body).toEqual({ decision: 'NOT_PUBLISHABLE', note: '계약 해지' });
+    serve(ours());
+    await press('다시 확인');
+    await screen.findByText(DONE);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it('다시 보내기 전에 읽어 보니 기록돼 있으면 보내지 않는다', async () => {
+    const { press, sent, serve } = await lost();
+    serve(ours());
+    await press(RESEND);
+    await screen.findByText(DONE);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('옛 응답이 재생됐는데 그 뒤 다른 사람의 사용 가능이 있으면 거뒀다고 하지 않고, 다음에는 새 키로 보낸다', async () => {
+    const { api, press, sent, serve } = await lost();
+    serve(state(byOther('2026-11-02T00:00:00Z')));
+    api.routes[RECORD] = () => reply(201, ours());
+    await press(RESEND);
+    await screen.findByText(/그 뒤에 다른 기록이 남았습니다. 이번에는 새로 기록되지 않았습니다/);
+    expect(screen.queryByText(DONE)).toBeNull();
+    screen.getByText('사용 가능으로 기록됨');
+    api.routes[RECORD] = () => reply(201, state(withdrawn({ confirmedAt: '2026-11-03T00:00:00Z' })));
+    await press('내용 확인');
+    await press('기록');
+    await screen.findByText(DONE);
+    const keys = sent().map(({ key }) => key);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('앞에서 본 기록과 견주어, 읽지 못한 채 다시 보냈어도 기록되지 않은 것을 안다', async () => {
+    const { api, press, confirmWithdraw, serve } = await open();
+    await confirmWithdraw();
+    serve(state(byOther('2026-10-20T00:00:00Z')));
+    api.routes[RECORD] = () => {
+      api.routes[RIGHTS] = networkError;
+      return networkError();
+    };
+    await press('기록');
+    await screen.findByRole('button', { name: RESEND });
+    await press(RESEND);
+    await screen.findByRole('button', { name: RESEND });
+    serve(state(byOther('2026-10-20T00:00:00Z')));
+    await press('다시 확인');
+    await screen.findByText(/아직 기록되지 않았습니다/);
+  });
+
+  it('사용 가능은 확인만 할 수 있다', async () => {
+    const { api, press, confirmCleared } = await open();
+    await confirmCleared();
+    api.routes[RECORD] = () => {
+      api.routes[RIGHTS] = networkError;
+      return networkError();
+    };
+    await press('기록');
+    await screen.findByText(/다시 보내지 말고 확인하세요/);
+    noButtons(RESEND);
+  });
+});
+
 describe('응답을 잃었을 때', () => {
+  it('사용 가능의 응답을 잃은 뒤 거두기로 바꿔 보내면, 앞의 것이 기록됐다고 알리고 새 키로 거두게 한다', async () => {
+    const { api, press, confirmCleared, confirmWithdraw, sent, serve } = await open();
+    await confirmCleared();
+    await press('기록');
+    await screen.findByText(/아직 기록되지 않았습니다/);
+    await press('고치기');
+    await confirmWithdraw();
+    api.routes[RECORD] = () => {
+      serve(recordedAs(CLEARED));
+      return failure(409, 'IDEMPOTENCY_CONFLICT');
+    };
+    await press('기록');
+    await screen.findByText(/고친 내용은 기록되지 않았습니다/);
+    screen.getByText('사용 가능으로 기록됨');
+    api.routes[RECORD] = () => reply(201, state(withdrawn({ rightsId: OTHER_ID, confirmedAt: '2026-11-02T00:00:00Z' })));
+    await press('내용 확인');
+    await press('기록');
+    await screen.findByText(DONE);
+    screen.getByText('사용 불가로 기록됨');
+    const requests = sent();
+    expect(requests.map(({ body }) => body.decision)).toEqual(['CLEARED', 'NOT_PUBLISHABLE', 'NOT_PUBLISHABLE']);
+    expect(requests[1].key).toBe(requests[0].key);
+    expect(requests[2].key).not.toBe(requests[0].key);
+  });
+
   it('기록돼 있으면 다시 보내지 않는다', async () => {
     const { press, confirmCleared, sent, loseAfter } = await open();
     loseAfter(recordedAs(CLEARED));
@@ -509,6 +653,28 @@ describe('403 을 받으면', () => {
     screen.getByRole('button', { name: REOPEN });
   });
 
+  it('고친 증빙이 아니라 확인할 앞 요청의 증빙을 보인다', async () => {
+    const { api, user, press, confirmCleared } = await open(undefined, {
+      [`${ASSETS}?kind=IMAGE`]: () => reply(200, { items: [asset({ assetId: OTHER_ID, sourceNote: '새 약관' })], nextCursor: null }),
+    });
+    await confirmCleared();
+    await press('기록');
+    await screen.findByText(/아직 기록되지 않았습니다/);
+    await press('고치기');
+    await press('이 채널에 가져온 이미지 불러오기');
+    await user.click(await screen.findByRole('radio', { name: /새 약관/ }));
+    await press('내용 확인');
+    const evidence = () => screen.getAllByText('증빙').map((name) => name.nextElementSibling?.textContent).at(-1);
+    expect(evidence()).toMatch(/새 약관/);
+    showEvidence();
+    await user.click(statement());
+    api.routes[RECORD] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+    await press('기록');
+    await screen.findByText(/앞서 보낸 권리 기록의 결과를 확인하지 못했습니다/);
+    expect(evidence()).toBe('마지막 기록의 증빙 이미지');
+    expect(screen.getByAltText('고른 증빙 이미지').getAttribute('src')).toContain(EVIDENCE_ID);
+  });
+
   it('확인해 보니 기록되지 않았으면 다시 누르라고 하지 않고 닫는다', async () => {
     const { api, press, confirmCleared } = await open();
     await confirmCleared();
@@ -547,6 +713,22 @@ describe('내 역할', () => {
     await waitFor(() => expect(api.callsTo(CHANNELS)).toHaveLength(1));
     screen.getByRole('button', { name: '내용 확인' });
     noButtons(REOPEN);
+  });
+
+  it.each([
+    ['폼 안에 있으면 제목으로 옮긴다', true],
+    ['폼 밖에 있으면 그대로 둔다', false],
+  ])('역할이 늦게 와 폼이 닫힐 때 초점이 %s', async (_, inside) => {
+    let answer: (response: Response) => void = () => {};
+    const { pick } = await open(undefined, { [CHANNELS]: () => new Promise((resolve) => (answer = resolve)) });
+    // 늘 있던 자리에 글이 들어가야 읽힌다
+    const status = screen.getAllByRole('status').find((found) => found.closest('section') && found.textContent === '')!;
+    await pick('사용 가능');
+    const outside = screen.getByRole('link', { name: '파일 열기' });
+    act(() => (inside ? input('만든 도구') : outside).focus());
+    await act(async () => answer(await channels('VIEWER')()));
+    await waitFor(() => expect(status.textContent).toContain('REVIEWER 이상만 기록할 수 있습니다'));
+    expect(document.activeElement).toBe(inside ? screen.getByRole('heading', { name: '권리 기록하기' }) : outside);
   });
 
   it('다시 열기를 누르면 목록을 다시 읽어, 권한을 받았을 때만 연다', async () => {
@@ -680,6 +862,55 @@ describe('다른 영상의 기록 불러오기', () => {
     expect(input('만든 도구').value).toBe('영상 도구');
   });
 
+  it('확인 단계로 간 뒤에 온 응답은 확인한 내용도 입력도 바꾸지 않는다', async () => {
+    let answer: (response: Response) => void = () => {};
+    const { press, pick } = await open(undefined, {
+      [LIST]: () => reply(200, { items: [video({ assetId: OTHER_ID, sourceNote: '둘째 장면' })], nextCursor: null }),
+      [`${OTHER}/rights`]: () => new Promise((resolve) => (answer = resolve)),
+    });
+    await pick('사용 가능');
+    await pick('마지막 기록의 증빙 이미지');
+    await press(OPEN);
+    fireEvent.click(await screen.findByRole('radio', { name: /둘째 장면/ }));
+    await press(FILL);
+    await press('내용 확인');
+    await act(async () => answer(reply(200, state(rightsRecord({ toolName: '늦은 도구' }), { assetId: OTHER_ID }))));
+    await press('고치기');
+    expect(input('만든 도구').value).toBe('영상 도구');
+    expect(screen.queryByText(/칸을 채웠습니다/)).toBeNull();
+  });
+
+  it('거뒀던 영상을 다시 사용 가능으로 기록했으면 앞의 판정을 붙이지 않는다', async () => {
+    const { api, press, pick, agree, serve } = await open(state(withdrawn()), {
+      [ASSET]: () => reply(200, video({ rightsStatus: 'NOT_PUBLISHABLE' })),
+      [`${ASSETS}?kind=IMAGE`]: () => reply(200, { items: [asset({ assetId: EVIDENCE_ID, sourceNote: '약관 화면' })], nextCursor: null }),
+      [LIST]: () => reply(200, { items: [], nextCursor: null }),
+      [OTHER]: () => reply(200, video({ assetId: OTHER_ID, sourceNote: '둘째 장면' })),
+      [`${OTHER}/content`]: () => new Response('x', { status: 206 }),
+      [`${OTHER}/rights`]: () => reply(200, state(null, { assetId: OTHER_ID })),
+    });
+    await pick('사용 가능');
+    for (const label of ['만든 도구', '이용 조건의 이름', '이용 조건을 본 곳']) type(label, '값');
+    await press('이 채널에 가져온 이미지 불러오기');
+    fireEvent.click(await screen.findByRole('radio', { name: /약관 화면/ }));
+    await agree();
+    const saved = recordedAs(CLEARED, { rightsId: FIRST, confirmedAt: '2026-11-02T00:00:00Z' });
+    api.routes[RECORD] = () => {
+      serve(saved);
+      return reply(201, saved);
+    };
+    await press('기록');
+    await screen.findByText(DONE);
+    await press('화면 전환');
+    search = `id=${OTHER_ID}`;
+    await press('화면 전환');
+    await screen.findByText('권리 기록 없음');
+    await pick('사용 가능');
+    await press(OPEN);
+    const recent = screen.getByRole('radio', { name: /첫 장면/ });
+    expect(recent.closest('label')!.textContent).not.toContain('공개할 수 없음');
+  });
+
   it('만료 시각이 하루의 중간이면 앞의 기한보다 길어지지 않게 전날로 줄인다', () => {
     const now = new Date(2026, 5, 1, 12).getTime();
     const lastDay = (expiry: Date) => copyOf(rightsRecord({ expiresAt: expiry.toISOString() }), now).lastDay;
@@ -688,6 +919,45 @@ describe('다른 영상의 기록 불러오기', () => {
     expect(lastDay(new Date(2026, 5, 1, 15))).toBe('');
     expect(copyOf(rightsRecord(), now).lastDay).toBe('');
   });
+});
+
+it('다른 사용자로 로그인하면 결과를 모르는 요청, 권한 거절, 방금 기록한 영상이 넘어오지 않는다', async () => {
+  const other = `GET /api/v1/assets/${OTHER_ID}`;
+  const { api, client, press, pick, confirmCleared, serve } = await open(undefined, {
+    [`${ASSETS}?kind=VIDEO`]: () => reply(200, { items: [], nextCursor: null }),
+    [other]: () => reply(200, video({ assetId: OTHER_ID, sourceNote: '둘째 장면' })),
+    [`${other}/content`]: () => new Response('x', { status: 206 }),
+    [`${other}/rights`]: () => reply(200, state(null, { assetId: OTHER_ID })),
+  });
+  api.routes[RECORD] = () => {
+    serve(recordedAs(CLEARED));
+    return reply(201, recordedAs(CLEARED));
+  };
+  await confirmCleared();
+  await press('기록');
+  await screen.findByText(DONE);
+  api.routes[RECORD] = networkError;
+  await confirmCleared();
+  await press('기록');
+  await screen.findByText(/아직 기록되지 않았습니다/);
+  api.routes[RECORD] = () => failure(403, 'CHANNEL_ACCESS_DENIED');
+  await press('기록');
+  await screen.findByText(/앞서 보낸 권리 기록의 결과를 확인하지 못했습니다/);
+
+  const next = session({ userId: 'user-2' });
+  api.routes[SESSION] = () => reply(200, next);
+  act(() => replaceSession(client, next));
+  await screen.findByRole('button', { name: '내용 확인' });
+  noButtons('다시 확인', REOPEN);
+  expect(screen.queryByText(/결과를 확인하지 못했습니다/)).toBeNull();
+  await press('화면 전환');
+  search = `id=${OTHER_ID}`;
+  await press('화면 전환');
+  await screen.findByText('권리 기록 없음');
+  await pick('사용 가능');
+  await press('다른 영상의 기록 불러오기');
+  await screen.findByText('가져온 영상이 없습니다');
+  expect(screen.queryByRole('radio', { name: /첫 장면/ })).toBeNull();
 });
 
 describe('파일 화면', () => {

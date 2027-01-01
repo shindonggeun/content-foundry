@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { assetContentPath, newKey, type ApiError } from '@/api/client';
 import { useSession } from '@/session/auth-gate';
@@ -28,6 +28,8 @@ type Errors = Partial<Record<keyof RightsDraft, string[]>>;
 type Recorded = { rights: RightsRecord | null };
 
 const LIMITS = { toolName: 100, licenseName: 100, source: 500, attributionText: 300, note: 500 };
+
+const PICKED = '앞서 고른 증빙 이미지';
 
 /** 권리를 기록하는 대상. 소리와 가져온 영상이 다른 것은 모두 여기에 둔다. */
 export type RightsTarget<T extends Recorded> = {
@@ -94,6 +96,8 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
   /** 다른 영상의 기록에서 불러온 증빙. */
   const [copied, setCopied] = useState<Evidence[]>([]);
   const form = useRef<HTMLFormElement>(null);
+  /** 초점이 이 폼 안에 있다. */
+  const focused = useRef(false);
   const { options: recent, uploading } = useEvidence(channelId, current.rights?.evidenceAssetId ?? null);
   const library = useLibraryImages(channelId);
   const evidence = video ? withPicked([...recent, ...library.images, ...copied], draft.evidenceAssetId) : recent;
@@ -147,10 +151,13 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
     reconsider(latest, { is: 'other', error, record: latest.rights });
   }
 
+  /** 거두기는 서버가 앞의 기록과 견주지 않고, 같은 키로 다시 보내면 새로 기록하지 않고 처음 답을 준다. */
+  const resendable = (body: RightsBody) => Boolean(video) && body.decision === 'NOT_PUBLISHABLE';
+
   async function record(body: RightsBody) {
     setNotice(null);
-    // 영상의 거두기는 서버가 그 사이의 기록과 견주지 않고 받는다. 여기서도 막지 않는다
-    const always = Boolean(video) && body.decision === 'NOT_PUBLISHABLE';
+    // 거두기는 앞의 기록을 읽지 못했거나 그 사이 바뀌었어도 막지 않는다
+    const always = resendable(body);
     const { value: before, error: unread } = await readAgain();
     if (unread && !always) return setNotice({ is: 'unread', error: unread });
     const earlier = attempts.get(attemptId);
@@ -159,7 +166,9 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
       if (earlier?.unsettled && isMine(before, body)) return recorded(before);
       if (!always) return reconsider(before, { is: 'changed', record: before.rights });
     }
-    const seen = before ? before.rights : base;
+    // 읽지 못했으면 지금까지 본 것 가운데 가장 나중 것이다
+    const known = earlier && recordTime(earlier.base) > recordTime(base) ? earlier.base : base;
+    const seen = before ? before.rights : known;
 
     // 실패한 뒤 내용을 고쳐도 같은 키를 쓴다. 앞 요청이 처리됐는데 응답만 잃었다면 409 로 알 수 있다
     const idempotencyKey = earlier?.idempotencyKey ?? newKey();
@@ -268,6 +277,10 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
   const locked = notice?.is === 'unknown' || notice?.is === 'left';
   // 결과를 모르는 요청이 있으면 그 확인을 먼저 할 수 있게 닫지 않는다
   const closed = Boolean(video?.denied) && !locked && !busy;
+  useLayoutEffect(() => {
+    // 역할이 늦게 오거나 낮아져 쓰던 칸이 사라졌다. 폼 밖을 보고 있었으면 옮기지 않는다
+    if (closed && focused.current) heading.current?.focus();
+  }, [closed, heading]);
   const needsStatement = Boolean(video) && body?.decision === 'CLEARED';
 
   const facts = (body: RightsBody): Fact[] => [
@@ -279,14 +292,18 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
           [names.source, body.source],
           ['설명란 표시 문구', body.attributionText ?? '적지 않음'],
           ['만료', body.expiresAt ? `${localTime(body.expiresAt)}부터 만료로 봅니다 (${zone})` : '기한 없음'],
-          ['증빙', chosen?.label ?? body.evidenceAssetId],
+          ['증빙', evidence.find(({ assetId }) => assetId === body.evidenceAssetId)?.label ?? (video ? PICKED : body.evidenceAssetId)],
         ] as Fact[])
       : []),
     ['메모', body.note ?? '없음'],
   ];
 
   return (
-    <section className="flex flex-col gap-4">
+    <section
+      className="flex flex-col gap-4"
+      onFocus={() => (focused.current = true)}
+      onBlur={() => (focused.current = false)}
+    >
       <h2 ref={heading} tabIndex={-1} className={sectionHeading}>
         {body && !closed ? '이 내용으로 기록할까요?' : '권리 기록하기'}
       </h2>
@@ -296,33 +313,35 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
         names={names}
         busy={busy}
         onCheck={() => body && void once(() => check(body, notice?.is === 'unknown' ? notice.error : null))}
+        onResend={body && resendable(body) && !video?.denied ? () => void once(() => record(body)) : undefined}
       />
 
-      {video?.denied && (
-        <>
-          <p className="font-semibold">
-            이 채널의 권리를 기록할 권한이 없습니다. REVIEWER 이상만 기록할 수 있습니다. 채널 관리자에게 권한을 요청하세요.
-          </p>
-          {closed && (
-            <>
-              <button
-                type="button"
-                className={button}
-                onClick={() => {
-                  video.reopen();
-                  setReopened(true);
-                  setNotice(null);
-                  heading.current?.focus();
-                }}
-              >
-                권한을 받았으면 다시 열기
-              </button>
-              <p role="status" className="empty:hidden">
-                {reopened && (video.rechecking ? '권한을 다시 확인하는 중입니다' : '다시 확인했지만 아직 권한이 없습니다')}
-              </p>
-            </>
+      {/* 늘 있어야 역할이 늦게 와 폼이 닫힌 것을 화면 낭독기가 읽는다 */}
+      {video && (
+        <div role="status" className="flex flex-col gap-2 empty:hidden">
+          {video.denied && (
+            <p className="font-semibold">
+              이 채널의 권리를 기록할 권한이 없습니다. REVIEWER 이상만 기록할 수 있습니다. 채널 관리자에게 권한을 요청하세요.
+            </p>
           )}
-        </>
+          {closed && reopened && (
+            <p>{video.rechecking ? '권한을 다시 확인하는 중입니다' : '다시 확인했지만 아직 권한이 없습니다'}</p>
+          )}
+        </div>
+      )}
+      {video && closed && (
+        <button
+          type="button"
+          className={button}
+          onClick={() => {
+            video.reopen();
+            setReopened(true);
+            setNotice(null);
+            heading.current?.focus();
+          }}
+        >
+          권한을 받았으면 다시 열기
+        </button>
       )}
 
       {body && !closed && (
@@ -387,7 +406,8 @@ export function RightsForm<T extends Recorded>({ target, saved: current, now, on
           <Warning text={target.warningOf(draft.decision, base)} />
           {cleared && (
             <>
-              {video?.copier({
+              {/* 확인 단계에서는 걷어, 늦게 온 응답이 이미 확인한 내용의 입력을 바꾸지 않게 한다 */}
+              {body === null && video?.copier({
                 filled: [draft.toolName, draft.licenseName, draft.source, draft.attributionText, draft.evidenceAssetId, draft.lastDay].some(Boolean),
                 onCopy,
               })}
@@ -461,7 +481,7 @@ function Warning({ text }: { text: string | null }) {
 
 /** 겹치는 이미지는 앞의 이름으로 한 번만 보인다. 고른 증빙은 목록에서 빠져도 다시 찾지 않게 남긴다. */
 function withPicked(options: Evidence[], picked: string): Evidence[] {
-  const all = picked ? [...options, { assetId: picked, label: '앞서 고른 증빙 이미지' }] : options;
+  const all = picked ? [...options, { assetId: picked, label: PICKED }] : options;
   return all.filter(({ assetId }, index) => all.findIndex((other) => other.assetId === assetId) === index);
 }
 

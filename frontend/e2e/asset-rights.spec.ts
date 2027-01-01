@@ -34,6 +34,7 @@ async function recordCleared(page: Page) {
   await page.getByRole('checkbox', { name: /직접 읽었고/ }).check();
   await expect(record).toHaveAttribute('aria-disabled', 'false');
   await record.click();
+  await expect(page.getByRole('heading', { name: '마지막 권리 기록' })).toBeFocused();
   await expect(page.getByText('기록했습니다')).toBeVisible();
   await expect(page.getByText('사용 가능으로 기록됨')).toBeVisible();
   await expectNoOverflow(page);
@@ -77,6 +78,13 @@ async function walk(page: Page, channelName: string, refusal: RegExp) {
   await expectNoOverflow(page);
   await recordCleared(page);
 
+  // 이미 기록이 있는 영상을 다시 확인한다. 앞 기록이 칸을 채우고 기한은 비어 있다
+  await page.getByRole('radio', { name: '사용 가능' }).check();
+  await expect(page.getByText(/이미 확인한 영상입니다/).filter({ visible: true })).toBeVisible();
+  await page.getByRole('radio', { name: '마지막 기록의 증빙 이미지' }).check();
+  await recordCleared(page);
+  await expect(page.getByText('기한 없음', { exact: true })).toBeVisible();
+
   await page.getByRole('radio', { name: '사용 불가(앞의 확인 거두기)' }).check();
   await page.getByLabel('메모', { exact: true }).fill('다시 확인할 때까지 쓰지 않음');
   await press(page, '내용 확인');
@@ -94,28 +102,25 @@ async function walk(page: Page, channelName: string, refusal: RegExp) {
   await expectNoOverflow(page);
 }
 
-for (const viewport of WIDTHS) {
-  test.describe(`실제 API, 너비 ${viewport.width}px`, () => {
-    test.use({ viewport });
-
-    test('없는 파일은 찾을 수 없다고 하고 폼을 열지 않는다', async ({ page }) => {
-      await logIn(page, `/files/rights?id=${randomUUID()}`);
-      await expect(notice(page)).toContainText('HTTP 404 · RESOURCE_NOT_FOUND');
-      await expect(page.getByRole('radio')).toHaveCount(0);
-      await expectNoOverflow(page);
-    });
-
-    // CI 의 API 는 저장소가 꺼져 있다. 같은 흐름을 아래에서 가짜 API 로도 본다
-    test('가져온 영상의 권리를 기록하고, 다른 영상에서 불러오고, 거둔다', async ({ page }) => {
-      await logIn(page);
-      const channelName = await createChannel(page, newSlug());
-      const stored = await importVideo(page, channelName, '첫 장면');
-      test.skip(!stored, '이 API 의 저장소가 꺼져 있다');
-      // 서버가 삭제를 켜지 않았으면 사용처를 세기 전에 거절한다
-      await walk(page, channelName, /이 영상의 이용 권리 기록 1건|파일 삭제를 켜지 않은/);
-    });
+// 너비마다의 모양은 아래의 가짜 API 가 본다
+test.describe('실제 API', () => {
+  test('없는 파일은 찾을 수 없다고 하고 폼을 열지 않는다', async ({ page }) => {
+    await logIn(page, `/files/rights?id=${randomUUID()}`);
+    await expect(notice(page)).toContainText('HTTP 404 · RESOURCE_NOT_FOUND');
+    await expect(page.getByRole('radio')).toHaveCount(0);
+    await expectNoOverflow(page);
   });
-}
+
+  // CI 의 API 는 저장소가 꺼져 있다. 같은 흐름을 아래에서 가짜 API 로도 본다
+  test('가져온 영상의 권리를 기록하고, 다른 영상에서 불러오고, 거둔다', async ({ page }) => {
+    await logIn(page);
+    const channelName = await createChannel(page, newSlug());
+    const stored = await importVideo(page, channelName, '첫 장면');
+    test.skip(!stored, '이 API 의 저장소가 꺼져 있다');
+    // 서버가 삭제를 켜지 않았으면 사용처를 세기 전에 거절한다
+    await walk(page, channelName, /이 영상의 이용 권리 기록 1건|파일 삭제를 켜지 않은/);
+  });
+});
 
 const channel = {
   channelId: randomUUID(), slug: 'history', name: '역사 이야기', locale: 'ko-KR', zoneId: 'Asia/Seoul', createdAt: '2026-10-01T03:04:05Z',
@@ -227,31 +232,33 @@ test.describe('저장소가 켜진 가짜 API', () => {
         expect(await importVideo(page, channel.name, '첫 장면')).toBe(true);
         await walk(page, channel.name, /이 영상의 이용 권리 기록 1건/);
         const expiresAt = await page.evaluate(() => new Date(2999, 1, 1).toISOString());
-        const cleared = {
+        const unlimited = {
           decision: 'CLEARED',
           toolName: '영상 도구',
           licenseName: '유료 요금제 약관',
           source: SOURCE,
           evidenceAssetId: [...assets].find(([, { fields }]) => fields.kind === 'IMAGE')![0],
-          expiresAt,
           lastRightsId: null,
         };
+        const cleared = { ...unlimited, expiresAt };
+        const last = expect.stringMatching(/^[0-9a-f-]{36}$/) as unknown;
         expect(posts).toEqual([
           cleared,
           cleared,
+          { ...unlimited, lastRightsId: last },
           { decision: 'NOT_PUBLISHABLE', note: '다시 확인할 때까지 쓰지 않음', lastRightsId: null },
         ]);
       });
-
-      test('EDITOR 에게는 기록 폼 없이 지금 권리만 보인다', async ({ page }) => {
-        myRole = 'EDITOR';
-        await importVideo(page, channel.name, '첫 장면');
-        await page.getByRole('link', { name: '이용 권리 보기' }).click();
-        await expect(page.getByText('권리 기록 없음')).toBeVisible();
-        await expect(page.getByText(/REVIEWER 이상만 기록할 수 있습니다/)).toBeVisible();
-        await expect(page.getByRole('radio')).toHaveCount(0);
-        await expectNoOverflow(page);
-      });
     });
   }
+
+  test('EDITOR 에게는 기록 폼 없이 지금 권리만 보인다', async ({ page }) => {
+    myRole = 'EDITOR';
+    await importVideo(page, channel.name, '첫 장면');
+    await page.getByRole('link', { name: '이용 권리 보기' }).click();
+    await expect(page.getByText('권리 기록 없음')).toBeVisible();
+    await expect(page.getByText(/REVIEWER 이상만 기록할 수 있습니다/)).toBeVisible();
+    await expect(page.getByRole('radio')).toHaveCount(0);
+    await expectNoOverflow(page);
+  });
 });
