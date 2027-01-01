@@ -16,7 +16,7 @@ TOLERANCE_MS = 50  # workers/render/src/render-checks.ts와 동일
 def check_probe(probe, duration_ms):
     streams = probe["streams"]
     if sorted(s["codec_type"] for s in streams) != ["audio", "video"]:
-        raise ValueError("비디오와 무음 오디오가 각각 한 트랙이어야 합니다")
+        raise ValueError("비디오와 오디오가 각각 한 트랙이어야 합니다")
     tracks = {s["codec_type"]: s for s in streams}
     video, audio = tracks["video"], tracks["audio"]
     expected = {
@@ -44,6 +44,15 @@ def execute(command, env):
     return result.stdout
 
 
+def probe_movie(movie, env):
+    """[check_probe] 가 읽는 ffprobe 의 결과."""
+    return execute([
+        "ffprobe", "-v", "error", "-count_frames", "-show_entries",
+        "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames,"
+        "sample_rate,channels,duration:format=duration", "-of", "json", str(movie),
+    ], env)
+
+
 def render(directory, report):
     duration = sum(scene["durationMs"] for scene in json.loads(DRAFT.read_text(encoding="utf-8"))["scenes"])
     report["expectedDurationMs"] = duration
@@ -57,11 +66,7 @@ def render(directory, report):
         report["stage"] = "render"
         execute(["node", "scripts/fixture-preview-smoke.mjs", str(directory)], env)
         report["stage"] = "ffprobe"
-        data = execute([
-            "ffprobe", "-v", "error", "-count_frames", "-show_entries",
-            "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames,"
-            "sample_rate,channels,duration:format=duration", "-of", "json", str(movie),
-        ], env)
+        data = probe_movie(movie, env)
         (directory / "ffprobe.json").write_bytes(data)
         channels = check_probe(json.loads(data), duration)
         report["stage"] = "decode"
