@@ -3,13 +3,27 @@ package foundry.domainlayer.asset.adapter.out.persistence
 import foundry.domainlayer.asset.application.port.out.AssetReference
 import foundry.domainlayer.asset.application.port.out.AssetReferenceKind
 import foundry.domainlayer.asset.application.port.out.AssetReferenceReader
+import foundry.domainlayer.asset.application.port.out.ContentAssetReader
+import foundry.domainlayer.asset.domain.model.Asset
+import foundry.domainlayer.asset.domain.model.AssetKind
+import foundry.domainlayer.asset.domain.model.AssetPosition
+import foundry.domainlayer.asset.domain.model.AssetStatus
+import foundry.domainlayer.asset.domain.model.RightsStatus
+import foundry.domainlayer.provider.domain.model.SourceMode
+import foundry.domainlayer.storage.domain.model.FinalKey
+import foundry.domainlayer.storage.domain.model.TempKey
+import foundry.global.persistence.instant
+import foundry.global.persistence.instantOrNull
 import foundry.global.persistence.uuid
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
+import java.sql.ResultSet
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 @Repository
-class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceReader {
+class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceReader, ContentAssetReader {
     override fun lockReady(channelId: UUID, assetId: UUID): Boolean {
         // 상위 트랜잭션이 스냅샷을 고정하면 잠금 대기 중 커밋된 참조가 보이지 않는다.
         check(jdbc.sql("SHOW transaction_isolation").query(String::class.java).single() == "read committed")
@@ -104,4 +118,89 @@ class JdbcAssetReferenceReader(private val jdbc: JdbcClient) : AssetReferenceRea
         // LEFT JOIN의 빈 쪽은 한 행, 대상 자체가 없으면 0행이다.
         return if (rows.isEmpty()) null else rows.filterNotNull()
     }
+
+    override fun findReadyByContent(
+        channelId: UUID,
+        contentId: UUID,
+        kind: AssetKind?,
+        rightsStatus: RightsStatus?,
+        after: AssetPosition?,
+        limit: Int,
+    ): List<Asset> {
+        // IN은 장면이나 제작이 반복 참조해도 파일 하나를 한 번만 고른다.
+        // 마지막 CTE에서 목록의 입력만 좁혀 기존 READY 조건, 정렬과 페이지 경계를 그대로 쓴다.
+        val start = after ?: AssetPosition(Instant.parse("9999-12-31T23:59:59.999999Z"), UUID(-1, -1))
+        return jdbc.sql(
+            """
+            WITH revisions AS (
+                SELECT channel_id, id FROM content_revisions
+                WHERE channel_id = :channelId AND content_id = :contentId
+            ), runs AS (
+                SELECT channel_id, id FROM productions
+                WHERE channel_id = :channelId AND content_id = :contentId
+            ), tracks AS (
+                SELECT t.channel_id, t.id, t.asset_id
+                FROM sound_plans p
+                JOIN sound_plan_items i ON i.channel_id = p.channel_id AND i.plan_id = p.id
+                JOIN audio_tracks t ON t.channel_id = i.channel_id AND t.id = i.track_id
+                WHERE p.channel_id = :channelId AND p.content_id = :contentId
+            ), linked AS (
+                SELECT v.asset_id FROM revisions r
+                JOIN scenes s ON s.channel_id = r.channel_id AND s.revision_id = r.id
+                JOIN scene_videos v ON v.channel_id = s.channel_id AND v.scene_id = s.id
+                UNION ALL
+                SELECT a.asset_id FROM runs p
+                JOIN scene_assets a ON a.channel_id = p.channel_id AND a.production_id = p.id
+                UNION ALL
+                SELECT f.asset_id FROM runs p
+                JOIN renders f ON f.channel_id = p.channel_id AND f.production_id = p.id
+                UNION ALL
+                SELECT n.asset_id FROM revisions r
+                JOIN narration_tracks t ON t.channel_id = r.channel_id AND t.revision_id = r.id
+                JOIN narration_track_lines l ON l.channel_id = t.channel_id AND l.track_id = t.id
+                JOIN narration_lines n ON n.channel_id = l.channel_id AND n.line_key = l.line_key
+                UNION ALL
+                SELECT asset_id FROM tracks
+                UNION ALL
+                SELECT a.evidence_asset_id FROM tracks t
+                JOIN audio_track_rights a ON a.channel_id = t.channel_id AND a.track_id = t.id
+                UNION ALL
+                SELECT e.asset_id FROM revisions r
+                JOIN revision_claims c ON c.channel_id = r.channel_id AND c.revision_id = r.id
+                JOIN claim_pack_claims p USING (topic_id, research_revision, claim_id, claim_version)
+                JOIN claim_evidence_assets e ON e.channel_id = p.channel_id AND e.topic_id = p.topic_id
+                    AND e.research_revision = p.research_revision AND e.claim_position = p.claim_position
+                WHERE p.channel_id = c.channel_id
+            ), assets AS (
+                SELECT * FROM assets WHERE channel_id = :channelId AND id IN (SELECT asset_id FROM linked)
+            )
+            ${findReadySql(kind, rightsStatus)}
+            """,
+        ).param("channelId", channelId).param("contentId", contentId)
+            .param("kind", kind?.name).param("rightsStatus", rightsStatus?.name)
+            .param("afterReadyAt", start.readyAt.atOffset(ZoneOffset.UTC)).param("afterId", start.id)
+            .param("limit", limit)
+            .query { rs, _ -> rs.toAsset() }
+            .list()
+    }
+
+    private fun ResultSet.toAsset() = Asset(
+        id = uuid("id"),
+        channelId = uuid("channel_id"),
+        kind = AssetKind.valueOf(getString("kind")),
+        mediaType = getString("media_type"),
+        objectKey = FinalKey(getString("object_key")),
+        sha256 = getString("sha256"),
+        sizeBytes = getLong("size_bytes"),
+        durationMs = getInt("duration_ms").takeUnless { wasNull() },
+        sourceMode = SourceMode.valueOf(getString("source_mode")),
+        rightsStatus = RightsStatus.valueOf(getString("rights_status")),
+        sourceNote = getString("source_note"),
+        status = AssetStatus.valueOf(getString("status")),
+        tempKey = getString("temp_key")?.let(::TempKey),
+        expiresAt = instant("expires_at"),
+        overdue = getBoolean("overdue"),
+        readyAt = instantOrNull("ready_at"),
+        createdAt = instant("created_at"),
+    )
 }

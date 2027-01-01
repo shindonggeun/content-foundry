@@ -1,6 +1,7 @@
 package foundry.domainlayer.asset.application.service
 
 import foundry.domainlayer.asset.application.port.out.AssetStore
+import foundry.domainlayer.asset.application.port.out.ContentAssetReader
 import foundry.domainlayer.asset.domain.model.Asset
 import foundry.domainlayer.asset.domain.model.AssetKind
 import foundry.domainlayer.asset.domain.model.AssetPosition
@@ -19,7 +20,11 @@ class AssetPage(val items: List<Asset>, val next: AssetPosition?)
 /** 채널에 확정한 파일의 목록과 용량. DB 만 읽으므로 저장소가 꺼져 있어도 된다. */
 @Service
 @Profile("api")
-class AssetLibraryService(private val access: ChannelAccess, private val assets: AssetStore) {
+class AssetLibraryService(
+    private val access: ChannelAccess,
+    private val assets: AssetStore,
+    private val contentAssets: ContentAssetReader,
+) {
     fun list(
         actor: Actor,
         channelId: UUID,
@@ -27,9 +32,14 @@ class AssetLibraryService(private val access: ChannelAccess, private val assets:
         rightsStatus: RightsStatus?,
         after: AssetPosition?,
         limit: Int,
+        contentId: UUID? = null,
     ): AssetPage {
         access.require(actor, channelId, ChannelAction.VIEW)
-        val found = assets.findReady(channelId, kind, rightsStatus, after, limit + 1)
+        val found = if (contentId == null) {
+            assets.findReady(channelId, kind, rightsStatus, after, limit + 1)
+        } else {
+            contentAssets.findReadyByContent(channelId, contentId, kind, rightsStatus, after, limit + 1)
+        }
         val items = found.take(limit)
         val last = items.lastOrNull()?.takeIf { found.size > limit }
         return AssetPage(items, last?.let { AssetPosition(checkNotNull(it.readyAt), it.id) })
