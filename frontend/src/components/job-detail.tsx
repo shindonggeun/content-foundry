@@ -142,10 +142,11 @@ function Render({ job, contentId, stale, version }: { job: Job; contentId: strin
   const reading = isPending || (isPlaceholderData && !MOVING.includes(job.status));
   const latest = !reading && !!data && lastJobOf(data) === job.jobId;
   const { read, unread } = useLiveScenes(reading ? undefined : data ?? null, dataUpdatedAt, !latest, () => void refetch());
+  const failed = latest && error;
   return (
     <div ref={root} tabIndex={-1} className="flex flex-col gap-5">
-      {latest && error && (
-        <ErrorNotice error={error}>
+      {failed && (
+        <ErrorNotice error={failed}>
           <p>1차 확인의 내용을 다시 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.</p>
           <button type="button" className={button}
             onClick={() => void refetch().then((result) => !result.error && recoverFocus(root.current, root.current, { preventScroll: true }))}>
@@ -153,7 +154,7 @@ function Render({ job, contentId, stale, version }: { job: Job; contentId: strin
           </button>
         </ErrorNotice>
       )}
-      <RenderProgress job={job} read={read} stale={stale || unread} onJobPage />
+      <RenderProgress job={job} read={read} stale={stale || (unread && !failed)} onJobPage />
       {latest && <SceneProgress read={read!} />}
     </div>
   );

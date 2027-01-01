@@ -802,7 +802,9 @@ test('합성 작업 화면에서 콘텐츠를 볼 수 없게 되면 진행을 �
   await screen.findByText('장면 1의 영상 작업이 끝나면 합성을 시작합니다.');
   api.routes[REVIEW] = () => failure(404, 'RESOURCE_NOT_FOUND');
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  await screen.findByText(/앞에서 읽은 상태입니다/);
+  await screen.findByText('1차 확인의 내용을 다시 읽지 못했습니다. 아래는 앞에서 읽은 상태입니다.');
+  // 작업은 읽었다. 같은 안내를 겹쳐 하지 않는다
+  expect(screen.queryByText(/작업의 지금 상태를 읽지 못했습니다/)).toBeNull();
   const asked = api.callsTo(REVIEW).length;
   await act(() => vi.advanceTimersByTimeAsync(15000));
   expect(api.callsTo(REVIEW)).toHaveLength(asked);
