@@ -11,7 +11,7 @@ import { createConversation } from '@/api/conversations';
 import { addIdea, listCandidates, type Candidate } from '@/api/topics';
 import { writeDraft } from '@/conversations/drafts';
 import { Score, states } from '@/ideas/candidate';
-import { Review } from '@/ideas/review';
+import { Review, type ResearchState } from '@/ideas/review';
 import { Collection } from '@/ideas/collection';
 import { useSession } from '@/session/auth-gate';
 import { currentCsrfToken } from '@/session/session';
@@ -133,6 +133,7 @@ function Board({ channel }: { channel: string }) {
   const writing = useIsMutating({ mutationKey: ['idea-note', user.userId, channel] }) > 0;
   const [note, setNote] = useState(() => ({ text: '', key: newKey() }));
   const [status, setStatus] = useState<Candidate['status'] | ''>('');
+  const [runs, setRuns] = useState<Record<string, ResearchState>>({});
   const [open, setOpen] = useState('');
   const list = useInfiniteQuery({
     queryKey: ['ideas', user.userId, channel, 'list', status],
@@ -145,7 +146,9 @@ function Board({ channel }: { channel: string }) {
   return <>
     <Note channel={channel} note={note} setNote={setNote} onSaved={id => { setOpen(id); setStatus(''); }} />
     <Collection channel={channel} onCreated={() => { setOpen(''); setStatus(''); }} />
-    {open && !list.error && <Review writing={writing} key={open} channel={channel} id={open} close={() => setOpen('')} reuse={text => {
+    {open && !list.error && <Review writing={writing} key={open} channel={channel} id={open}
+      run={runs[open]} onResearch={state => setRuns(previous => ({ ...previous, [open]: state }))}
+      close={() => setOpen('')} reuse={text => {
       if (note.text && !window.confirm('입력 중인 메모를 이 후보로 바꿀까요?')) return;
       setNote({ text, key: newKey() });
       document.getElementById('idea')?.focus();
