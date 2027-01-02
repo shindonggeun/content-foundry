@@ -3,9 +3,11 @@ package foundry.domainlayer.production.application.service
 import foundry.domainlayer.auth.application.port.out.PasswordHasher
 import foundry.domainlayer.auth.domain.model.Actor
 import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
+import foundry.domainlayer.channel.domain.model.ProductionMode
 import foundry.domainlayer.channel.domain.model.VideoTool
 import foundry.domainlayer.channel.domain.model.VoiceSource
 import foundry.domainlayer.content.domain.model.ApprovalDecision.REJECT
+import foundry.domainlayer.content.domain.model.ApprovedProductionSettings
 import foundry.domainlayer.content.domain.model.ClaimEntry
 import foundry.domainlayer.content.domain.model.ClaimPlace
 import foundry.domainlayer.content.domain.model.ClaimTarget
@@ -22,12 +24,16 @@ import foundry.domainlayer.production.domain.model.SceneClip
 import foundry.domainlayer.production.domain.model.productionSubjectHash
 import foundry.global.error.ApprovalStaleException
 import foundry.global.error.ResourceNotFoundException
+import foundry.global.hash.stableHash
+import foundry.global.idempotency.IdempotentRequest
+import foundry.global.idempotency.StoredResponse
 import foundry.support.PostgresApiTest
 import foundry.support.ReviewedProduction
 import foundry.support.addMember
 import foundry.support.addUser
 import foundry.support.count
 import foundry.support.defaultSettings
+import foundry.support.randomKey
 import foundry.support.randomSlug
 import foundry.support.sampleDraft
 import foundry.support.whileLocked
@@ -195,6 +201,61 @@ class ProductionsPostgresTest @Autowired constructor(
         assertEquals(before.targets.script, after.targets.script)
         assertNotEquals(before.targets.production, after.targets.production)
         assertNull(after.productionApprovalId)
+    }
+
+    @Test
+    fun `production intake and execution inputs follow the bound script approval`() {
+        val firstReviews = beans.getBean(FirstReviews::class.java)
+        val actor = Actor(owner.id, owner.loginId, admin = false)
+
+        fun start(approvalId: UUID, expected: ApprovedProductionSettings): Production {
+            val review = firstReviews.get(actor, mine.content).review
+            assertEquals(approvalId, review.scriptApprovalId)
+            assertEquals(expected.version, review.settingsVersion)
+            assertEquals(expected.values.voiceSource, review.voiceSource)
+            assertEquals(expected.values.captionPresetId, review.captionPresetId)
+            val seen = with(review.targets) {
+                ReviewedTargets(
+                    topic.hash, evidence.version, evidence.hash, script.version, script.hash, production.hash, review.settingsVersion,
+                )
+            }
+            val request = IdempotentRequest("approveFirstReview", randomKey(), stableHash("test"))
+            val result = firstReviews.approve(actor, mine.content, seen, request, "trace") {
+                assertEquals(approvalId, it.job.revision?.approvalId)
+                StoredResponse(202, it.production.id.toString())
+            }
+            val production = checkNotNull(productions.find(channel, UUID.fromString(result.body)))
+            assertEquals(approvalId, production.approvals.script)
+            assertNull(mine.findStop(production))
+            assertEquals(expected, productions.findApprovedSettings(production))
+            assertEquals(expected.values.captionPresetId, productions.findCaptionPreset(production))
+            assertNull(productions.findNarrationTrack(production))
+            return production
+        }
+
+        val initial = checkNotNull(settings.findCurrent(channel))
+        val changed = initial.values.copy(
+            captionPresetId = "test-outline", targetDurationSeconds = 60, targetSceneCount = 10,
+            productionModePriority = listOf(ProductionMode.AI_VIDEO_INCLUDED, ProductionMode.IMAGE_CENTRIC),
+        )
+        assertTrue(settings.insert(channel, initial.version + 1, changed, owner.id))
+        val original = ApprovedProductionSettings(initial.version, initial.values, initial.zoneId, initial.usingDefaults)
+        val first = start(mine.scriptApproval, original)
+
+        mine.script.decide(mine.revision, REJECT)
+        val nextApproval = mine.script.decide(mine.revision)
+        assertNotEquals(mine.scriptApproval, nextApproval)
+        assertEquals(APPROVAL_STALE, mine.findStop(first))
+        assertNull(productions.findApprovedSettings(first))
+        assertNull(productions.findCaptionPreset(first))
+        assertThrows(ApprovalStaleException::class.java) { productions.findNarrationTrack(first) }
+
+        // 두 번째 접수 때도 채널의 최신 설정은 승인 당시와 다르다.
+        val latest = initial.values.copy(voiceId = "fake-ko", chosenVoiceSource = VoiceSource.APP_SPEECH)
+        assertTrue(settings.insert(channel, initial.version + 2, latest, owner.id))
+        val updated = ApprovedProductionSettings(initial.version + 1, changed, initial.zoneId, usingDefaults = false)
+        val second = start(nextApproval, updated)
+        assertNotEquals(first.id, second.id)
     }
 
     @Test
