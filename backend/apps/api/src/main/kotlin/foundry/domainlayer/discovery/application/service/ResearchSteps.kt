@@ -6,6 +6,7 @@ import foundry.domainlayer.discovery.domain.model.HeldClaim
 import foundry.domainlayer.discovery.domain.model.ResearchDraft
 import foundry.domainlayer.discovery.domain.model.ResearchHold
 import foundry.domainlayer.discovery.domain.model.ResearchProgress
+import foundry.domainlayer.discovery.domain.model.ResearchRevision
 import foundry.domainlayer.job.application.service.JobCompletion
 import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.PermanentJobException
@@ -29,6 +30,7 @@ class ResearchSteps(
     private val research: ResearchReader,
     private val approvals: EvidenceApprovals,
     private val recorder: ResearchRecorder,
+    private val sealed: SealedResearchReader,
     private val completion: JobCompletion,
     private val transactions: TransactionOperations,
 ) {
@@ -74,7 +76,7 @@ class ResearchSteps(
         /** 커밋한 뒤에 [answerId] 를 보낸다. */
         fun ask(conversationId: UUID, answerId: UUID) = runs.open(run.id, conversationId, answerId, job.generation)
 
-        /** 기다리던 답변을 온전히 받았다. */
+        /** 기다리던 답변을 온전히 받았다. 확인할 주장이 들었다. */
         fun collected() = runs.saveCollected(run.id)
 
         /** 기다리던 답변이 쓸 수 없이 끝났다. 다음에 새로 보낸다. */
@@ -89,6 +91,15 @@ class ResearchSteps(
             runs.saveRecorded(run.id, recorder.save(inspected).pack.revision.researchRevision)
 
         fun rewrite() = runs.startRewrite(run.id)
+
+        /** 이 실행이 저장한 회차. `DRAFT` 에서만 부른다. */
+        fun recorded(): SealedResearch {
+            val revision = ResearchRevision(topic.channelId, topic.id, checkNotNull(run.researchRevision))
+            return checkNotNull(sealed.find(revision)) { "저장한 회차가 없습니다: $revision" }
+        }
+
+        /** 기다리던 답변을 온전히 받았고 읽을 수 있는 초안이다. 실행을 끝낸다. */
+        fun complete() = runs.complete(run.id)
 
         fun hold(reason: ResearchHold, claims: List<HeldClaim> = emptyList()) = runs.hold(run.id, reason, claims)
     }

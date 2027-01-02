@@ -43,7 +43,7 @@ sealed interface MessageInput {
 /** 저장할 질문. [title] 은 대화에 제목이 없을 때만 쓴다. */
 class Question(val text: String, val title: String, val template: TemplateRef?)
 
-/** [omittedMessages] 는 공급사에 보내지 않은 앞 메시지 수다. 길이를 넘었거나 답변 글이 없는 턴이다. */
+/** [omittedMessages] 는 공급사에 보내지 않은 앞 메시지 수다. 길이를 넘었거나 답변 글이 없는 턴이고, 조사 작업은 앞 단계의 것을 일부러 뺀다. */
 class Answer(
     val state: AnswerState,
     val reason: AnswerReason?,

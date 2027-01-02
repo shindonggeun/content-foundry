@@ -15,6 +15,7 @@ import foundry.domainlayer.discovery.application.service.DiscoverySchedule
 import foundry.domainlayer.discovery.application.service.EvidenceApprovals
 import foundry.domainlayer.discovery.application.service.ResearchRecorder
 import foundry.domainlayer.discovery.application.service.ResearchSteps
+import foundry.domainlayer.discovery.application.service.SealedResearchReader
 import foundry.domainlayer.job.application.port.out.JobStore
 import foundry.domainlayer.job.application.port.out.OutboxStore
 import foundry.domainlayer.job.application.service.JobCompletion
@@ -78,7 +79,8 @@ class DiscoveryWorkerConfig {
         research: ResearchReader,
         approvals: EvidenceApprovals,
         recorder: ResearchRecorder,
+        sealed: SealedResearchReader,
         completion: JobCompletion,
         transactions: TransactionOperations,
-    ) = ResearchSteps(topics, runs, research, approvals, recorder, completion, transactions)
+    ) = ResearchSteps(topics, runs, research, approvals, recorder, sealed, completion, transactions)
 }

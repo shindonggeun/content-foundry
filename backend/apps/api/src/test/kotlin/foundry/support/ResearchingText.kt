@@ -42,8 +42,8 @@ fun researchClaim(
 )
 
 /**
- * [web] 을 한 번 검색하고 찾은 원문을 읽은 뒤 [answer] 로 답하는 가짜 공급사. 도구를 주지 않으면 바로 [rewrite] 로 답한다. 끝
- * 사건이 없으면 [awaitCall] 로 꺼낸 답변에 이어서 낸다.
+ * [web] 을 한 번 검색하고 찾은 원문을 읽은 뒤 [answer] 로 답하는 가짜 공급사. 도구를 주지 않으면 바로 답한다. 대본의 형식을
+ * 물었으면 [draft], 아니면 [rewrite] 다. 끝 사건이 없으면 [awaitCall] 로 꺼낸 답변에 이어서 낸다.
  */
 class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
     override val provider = TextProvider.FAKE
@@ -53,15 +53,22 @@ class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
     @Volatile
     var answer: () -> List<TextEvent> = { done(researchAnswer()) }
 
-    /** 도구 없이 답할 때의 사건. 답변마다 부른다. */
+    /** 도구 없이 주장을 다시 쓸 때의 사건. 답변마다 부른다. */
     @Volatile
     var rewrite: () -> List<TextEvent> = { done(researchAnswer()) }
+
+    /** 초안을 쓸 때의 사건. 답변마다 부른다. */
+    @Volatile
+    var draft: () -> List<TextEvent> = { done(sampleDraft.toBody()) }
 
     /** 받은 모든 요청. 도구를 쓸 때마다 하나씩 는다. */
     val requests = CopyOnWriteArrayList<TextRequest>()
 
-    /** 도구 없이 답하게 한 요청. */
-    val rewrites: List<TextRequest> get() = requests.filter { it.tools.isEmpty() && it.webSearchLimit == 0 }
+    /** 도구 없이 주장을 다시 쓰게 한 요청. */
+    val rewrites: List<TextRequest> get() = requests.filter { it.isToolless && !it.asksDraft }
+
+    /** 도구 없이 초안을 쓰게 한 요청. */
+    val drafts: List<TextRequest> get() = requests.filter { it.isToolless && it.asksDraft }
 
     /** 새로 보낸 질문의 수. */
     val questions: Int get() = requests.count { it.turns.isEmpty() }
@@ -71,7 +78,7 @@ class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
 
     override fun start(request: TextRequest): TextStream {
         requests += request
-        if (request.tools.isEmpty()) return ScriptedStream(rewrite()).also(streams::put)
+        if (request.tools.isEmpty()) return ScriptedStream(if (request.asksDraft) draft() else rewrite()).also(streams::put)
         return when (request.turns.size) {
             0 -> ScriptedStream(listOf(call("search_web", "query", "해저 케이블 수리")))
             1 -> ScriptedStream(listOf(call("read_page", "url", web.asked)))
@@ -79,9 +86,14 @@ class ResearchingText(val web: CableWeb = CableWeb()) : TextPort {
         }
     }
 
-    /** 검색과 읽기를 마쳤거나 다시 쓰는 다음 답변. */
+    /** 검색과 읽기를 마쳤거나 도구 없이 쓰는 다음 답변. */
     fun awaitCall(): ScriptedStream =
         checkNotNull(streams.poll(20, SECONDS)) { "공급사를 부르지 않았다" }
+
+    private val TextRequest.isToolless get() = tools.isEmpty() && webSearchLimit == 0
+
+    /** 대본의 출력 형식을 적은 질문. */
+    private val TextRequest.asksDraft get() = "\"scenes\":[" in messages.last().text
 
     private fun call(name: String, parameter: String, value: String) =
         TextEvent.ToolCalls(listOf(ToolCall("call-$name", name, mapOf(parameter to value))), carry = null)

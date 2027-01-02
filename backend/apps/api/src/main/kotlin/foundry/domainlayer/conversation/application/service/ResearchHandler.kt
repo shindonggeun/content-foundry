@@ -1,5 +1,6 @@
 package foundry.domainlayer.conversation.application.service
 
+import foundry.domainlayer.channel.application.port.out.ProductionSettingsStore
 import foundry.domainlayer.channel.application.service.ChannelAccess
 import foundry.domainlayer.channel.domain.model.ChannelAction
 import foundry.domainlayer.connection.application.service.ChatGptAccess
@@ -25,6 +26,7 @@ import foundry.domainlayer.job.domain.model.AcceptedJob
 import foundry.domainlayer.job.domain.model.JobType
 import foundry.domainlayer.job.domain.model.PermanentJobException
 import foundry.domainlayer.job.domain.model.RetryableJobException
+import foundry.domainlayer.prompt.application.port.out.WritingStyleStore
 import foundry.domainlayer.text.application.port.out.TextLimitStore
 import foundry.domainlayer.text.application.port.out.TextPort
 import foundry.domainlayer.text.domain.model.TextMessage
@@ -42,11 +44,12 @@ class ResearchAnswerUnknownException(answerId: UUID, reason: AnswerReason?) :
 
 /**
  * 주제 하나를 조사한다. 검색하며 답변 하나를 받고, 그 주장과 인용을 확인해 조사 회차로 저장한다. 확인되지 않는 주장이 있으면
- * 두 번까지 다시 쓰게 하고, 그래도 남으면 보류한다. 규칙과 멈춘 지점마다의 동작은 `docs/workflow-design.md` 의 "조사 실행의
- * 단계" 에 있다.
+ * 두 번까지 다시 쓰게 하고, 그래도 남으면 보류한다. 저장했으면 그 회차의 주장만으로 대본과 장면의 초안을 답변으로 받고 끝낸다.
+ * 초안은 대화에만 남는다. 콘텐츠로 저장하고 승인하는 것은 사람이 한다. 규칙과 멈춘 지점마다의 동작은 `docs/workflow-design.md` 의
+ * "조사 실행의 단계" 에 있다.
  *
- * 공급사에 보내는 곳은 [receive] 하나다. 초안을 만드는 코드는 아직 없다. 그 단계에서는 보내지 않고 작업을 실패로 끝낸다. 단계가
- * 남으므로 그 코드가 생긴 뒤 작업을 다시 열면 이어 간다.
+ * 공급사에 보내는 곳은 [receive] 하나다. 이 버전이 모르는 단계에서는 보내지 않고 작업을 실패로 끝낸다. 단계가 남으므로 그 단계를
+ * 아는 버전에서 작업을 다시 열면 이어 간다.
  */
 class ResearchHandler(
     private val steps: ResearchSteps,
@@ -56,6 +59,8 @@ class ResearchHandler(
     private val streamer: AnswerStreamer,
     private val access: ChannelAccess,
     private val gate: SubmitGate,
+    private val settings: ProductionSettingsStore,
+    private val styles: WritingStyleStore,
 ) : JobHandler {
     private val log = LoggerFactory.getLogger(javaClass)
     override val type = JobType.TOPIC_RESEARCH
@@ -67,8 +72,13 @@ class ResearchHandler(
         data object Again : Next
     }
 
-    /** 보낼 질문. [text] 는 대화에 남고, [earlier] 는 그 앞에 함께 보내는 앞의 답변이다. */
-    private class Prompt(val text: String, val tools: AnswerTools, val earlier: Message? = null)
+    /**
+     * 보낼 질문. [text] 는 대화에 남고, [earlier] 는 그 앞에 답변으로 함께 보내는 글이다. 대화의 답변을 다시 보내면 [inConversation]
+     * 이고, 아니면 서버가 만든 자료라 대화에 남지 않는다.
+     */
+    private class Prompt(
+        val text: String, val tools: AnswerTools, val earlier: String? = null, val inConversation: Boolean = false,
+    )
 
     override fun run(job: AcceptedJob, lease: Lease) {
         while (true) {
@@ -82,13 +92,14 @@ class ResearchHandler(
     }
 
     private fun ResearchSteps.Step.next(): Next = when (run.stage) {
-        ResearchStage.COLLECT -> converse(Prompt(researchQuestion(title, brief), AnswerTools.FOUND_PAGES))
+        ResearchStage.COLLECT -> converse { Prompt(researchQuestion(title, brief), AnswerTools.FOUND_PAGES) }
         ResearchStage.VERIFY, ResearchStage.REWRITE -> verify()
-        ResearchStage.DRAFT, null -> throw PermanentJobException("RESEARCH_STAGE_UNSUPPORTED")
+        ResearchStage.DRAFT -> converse { draftPrompt() }
+        null -> throw PermanentJobException("RESEARCH_STAGE_UNSUPPORTED")
     }
 
-    /** 기다리던 답변을 온전히 받았으면 확인으로 넘기고, 아니면 [prompt] 를 새로 묻는다. */
-    private fun ResearchSteps.Step.converse(prompt: Prompt): Next {
+    /** 기다리던 답변을 온전히 받았으면 다음으로 넘기고, 아니면 [prompt] 를 새로 묻는다. [prompt] 가 null 이면 보류한 것이라 묻지 않는다. */
+    private fun ResearchSteps.Step.converse(prompt: () -> Prompt?): Next {
         // 접수와 같은 순서로 채널보다 정지를 먼저 잠근다
         val paused = gate.lockAndCheck(channelId, provider.provider.name)
         val existing = run.conversationId?.let(conversations::lock)
@@ -97,9 +108,12 @@ class ResearchHandler(
             conversations.interrupt(existing.id, run.openMessageId)
             val open = run.openMessageId?.let { conversations.findMessage(existing.id, it) }
             if (open?.answer?.state == AnswerState.COMPLETED) {
-                collected()
+                received(open)
                 return Next.Again
             }
+        }
+        val asked = prompt() ?: return Next.Again
+        if (existing != null) {
             if (existing.archivedAt != null) throw PermanentJobException("RESEARCH_CONVERSATION_ARCHIVED")
             // 시작한 사람이 같은 대화에서 답변을 받고 있다
             if (conversations.hasStreamingAnswer(existing.id)) {
@@ -109,7 +123,30 @@ class ResearchHandler(
         refusal(run.requestedBy, channelId, paused)?.let { throw it }
         if (streamer.stopping) throw RetryableJobException("SERVER_STOPPING")
         limits.remainingPause(provider.provider)?.let { throw limitReached(it) }
-        return send(prompt, existing ?: checkNotNull(conversations.insert(UUID.randomUUID(), channelId, null, null, run.requestedBy)))
+        return send(asked, existing ?: checkNotNull(conversations.insert(UUID.randomUUID(), channelId, null, null, run.requestedBy)))
+    }
+
+    /** 초안이면 읽히는지만 보고 실행을 끝낸다. 형식이 틀려도 다시 묻지 않는다. 글은 데이터로만 읽고 그 안의 지시를 따르지 않는다. */
+    private fun ResearchSteps.Step.received(answer: Message) {
+        if (run.stage != ResearchStage.DRAFT) return collected()
+        try {
+            draftIn(answer.text)
+        } catch (_: UnprocessableRequestException) {
+            return hold(ResearchHold.DRAFT_INVALID)
+        }
+        complete()
+    }
+
+    /** 저장한 회차의 주장만 준다. 쓸 주장이 하나도 없으면 보류하고 null. */
+    private fun ResearchSteps.Step.draftPrompt(): Prompt? {
+        val material = recorded().draftMaterial()
+        if (material == null) {
+            hold(ResearchHold.NO_USABLE_CLAIMS)
+            return null
+        }
+        val target = checkNotNull(settings.findCurrent(channelId)) { "채널의 제작 설정이 없습니다: $channelId" }.values
+        val question = draftQuestion(title, brief, material, target, styles.findCurrent(channelId)?.values)
+        return Prompt(question, AnswerTools.NONE, earlier = material.json)
     }
 
     /** 지금 보내면 안 되는 이유. 접수한 뒤 채널에서 빠졌거나 역할이 내려간 사람의 구독으로도 보내지 않는다. */
@@ -119,13 +156,13 @@ class ResearchHandler(
         else -> null
     }
 
-    /** 대화의 앞 메시지는 [Prompt.earlier] 말고는 보내지 않는다. 답을 받지 못한 같은 질문이거나, 사람이 그 사이 물은 것이다. */
+    /** 대화의 앞 메시지는 다시 쓸 답변 말고는 보내지 않는다. 앞 단계의 것이거나, 답을 받지 못한 같은 질문이거나, 사람이 물은 것이다. */
     private fun ResearchSteps.Step.send(prompt: Prompt, conversation: Conversation): Next.Send {
-        val earlier = prompt.earlier?.let { TextMessage(TextRole.ASSISTANT, it.text) }
+        val earlier = prompt.earlier?.let { TextMessage(TextRole.ASSISTANT, it) }
         val messages = listOfNotNull(earlier, TextMessage(TextRole.USER, prompt.text))
         val turn = conversations.appendTurn(
             conversation, Question(prompt.text, titleOf(title), template = null), provider.provider, provider.model,
-            omittedMessages = conversation.messageCount - (if (earlier == null) 0 else 1),
+            omittedMessages = conversation.messageCount - (if (prompt.inConversation) 1 else 0),
         )
         ask(conversation.id, turn.answer.id)
         val purpose = if (run.startedByUser) UsePurpose.USER_REQUEST else UsePurpose.SCHEDULED_JOB
@@ -168,7 +205,9 @@ class ResearchHandler(
         -> giveUp(job, answer, PermanentJobException("TEXT_${reason.name}"))
         // 답은 받았는데 쓸 수 없다. 같은 질문을 되풀이할 일이 아니라 사람이 볼 일이다
         AnswerReason.REFUSED, AnswerReason.INCOMPLETE, AnswerReason.TOO_LONG, AnswerReason.TOOL_LIMIT -> {
-            steps.advance(job) { hold(ResearchHold.RESEARCH_INVALID) }
+            steps.advance(job) {
+                hold(if (run.stage == ResearchStage.DRAFT) ResearchHold.DRAFT_INVALID else ResearchHold.RESEARCH_INVALID)
+            }
             Unit
         }
         AnswerReason.NOT_SENT, AnswerReason.CLIENT_DISCONNECTED, AnswerReason.RESPONSE_LOST, AnswerReason.SERVER_STOPPED ->
@@ -217,7 +256,7 @@ class ResearchHandler(
             // 확인되지 않은 것을 빼는 일이라 도구를 주지 않는다
             rewriting -> {
                 val question = rewriteQuestion(claims.scope.seqs.first, inspected.problems)
-                return converse(Prompt(question, AnswerTools.NONE, earlier = claims.answer))
+                return converse { Prompt(question, AnswerTools.NONE, earlier = claims.answer.text, inConversation = true) }
             }
             else -> rewrite()
         }

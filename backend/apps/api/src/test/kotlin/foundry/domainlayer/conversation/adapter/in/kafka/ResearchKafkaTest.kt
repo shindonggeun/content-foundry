@@ -28,7 +28,9 @@ import foundry.support.count
 import foundry.support.eventually
 import foundry.support.randomKey
 import foundry.support.researchAnswer
+import foundry.support.sampleDraft
 import foundry.support.startRole
+import foundry.support.toBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -71,13 +73,16 @@ class ResearchKafkaTest @Autowired constructor(
             startRole(env, "worker", text = text).use { eventually { workflow.outboxStatus(workflow.eventId(job)) == "SENT" } }
             assertEquals("READY" to 0, workflow.status(job) to workflow.attempts(job))
             startRole(env, "worker", *RESEARCH, text = text).use {
-                startRole(env, "worker", *RESEARCH, text = text).use { eventually { workflow.status(job) == "FAILED" } }
+                startRole(env, "worker", *RESEARCH, text = text).use { eventually { workflow.status(job) == "SUCCEEDED" } }
             }
         }
-        // 회차까지 저장했고 다음 단계를 실행할 코드가 없다
-        assertEquals("RESEARCH_STAGE_UNSUPPORTED", workflow.jobRow(job)["last_error_code"].asString())
-        assertEquals("DRAFT" to 1, row(job).let { it["stage"] to it["research_revision"] })
-        assertEquals(Triple(1, 1, 1), Triple(text.questions - text.rewrites.size, text.rewrites.size, workflow.attempts(job)))
+        // 회차를 저장하고 초안까지 받았다
+        val run = row(job)
+        assertEquals(listOf("DONE", "COMPLETED", 1), listOf("stage", "outcome", "research_revision").map(run::get))
+        assertEquals(listOf("COMPLETED", "COMPLETED", "COMPLETED"), answers(job))
+        val drafted = workflow.jdbc.sql("SELECT body FROM conversation_messages WHERE id = ?").param(run["draft_message_id"])
+        assertEquals(sampleDraft.toBody(), drafted.query(String::class.java).single())
+        assertEquals(listOf(3, 1, 1, 1), listOf(text.questions, text.rewrites.size, text.drafts.size, workflow.attempts(job)))
     }
 
     /** P3-52. 정지한 채널의 명령은 묻지 않고 보류하고, 재개하면 한 번만 실행한다. 첫 실행이어도 generation 은 1이 아니다. */
@@ -102,13 +107,13 @@ class ResearchKafkaTest @Autowired constructor(
                 pauses.change(channel, false)
                 // 재개 직전에 보류한 작업은 최대 60초를 기다린다
                 workflow.makeDue(job)
-                eventually { workflow.status(job) == "FAILED" }
+                eventually { workflow.status(job) == "SUCCEEDED" }
             }
         }
         val ended = workflow.jobRow(job)
-        assertEquals("RESEARCH_STAGE_UNSUPPORTED", ended["last_error_code"].asString())
         assertEquals(listOf(1, 2), listOf("attempt", "dispatch_generation").map { ended[it].asInt() })
-        assertEquals(Triple(1, 2, 1), Triple(text.questions, open, row(job)["research_revision"]))
+        assertEquals("COMPLETED" to 1, row(job).let { it["outcome"] to it["research_revision"] })
+        assertEquals(Triple(2, 1, 2), Triple(text.questions, text.drafts.size, open))
         assertEquals(2, workflow.commands(job).size)
     }
 
@@ -149,12 +154,12 @@ class ResearchKafkaTest @Autowired constructor(
                 assertTrue(lost.awaitClosed())
                 text.answer = { done(researchAnswer()) }
                 redispatch(job)
-                eventually { workflow.status(job) == "FAILED" }
+                eventually { workflow.status(job) == "SUCCEEDED" }
             }
         }
-        assertEquals("DRAFT" to 1, row(job).let { it["stage"] to it["research_revision"] })
-        assertEquals(2 to 2, text.questions to workflow.attempts(job))
-        assertEquals("COMPLETED", answers(job).last())
+        assertEquals("DONE" to 1, row(job).let { it["stage"] to it["research_revision"] })
+        assertEquals(Triple(3, 1, 2), Triple(text.questions, text.drafts.size, workflow.attempts(job)))
+        assertEquals(listOf("INTERRUPTED", "COMPLETED", "COMPLETED"), answers(job).map { it.substringBefore('/') })
         assertEquals(1, workflow.jdbc.count("claim_pack_seals WHERE channel_id = ?", workflow.channel))
     }
 
